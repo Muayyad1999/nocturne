@@ -1659,7 +1659,7 @@ gets its failing test first.
    configuration the plan was made from.
 
 `Check.not_run` is not in the interface's types, so a check that did not run is
-drawn with a tick (seen in the code, `ApplyStepper.tsx`). It gets a third look:
+drawn with a tick (read, `ApplyStepper.tsx`). It gets a third look:
 a dash in a circle, "Not run", and its reason; the headline counts it: "5 checks
 passed, 1 could not be made".
 
@@ -1712,5 +1712,243 @@ passed, 1 could not be made".
 `a_check_that_did_not_run_is_not_drawn_as_passed`. End to end: a lab switch with
 unsaved lines is saved, then restarted, and the page follows it until it is
 back.
+
+---
+## 10. What reviews left open
+
+Each point was looked up in the code again; all of them are still there. (c) and
+(e) are in parts 9 and 10e; the letters are those of the reviews' list.
+
+### a. Text that turns the text around it
+
+A title, a note or an interface description may hold a character that makes
+what follows read from right to left (U+202E and its kind). The interface has
+two rules for it: `visibleText` in Operations (the engine's own rule,
+`nocturne-ops`, `text::visible`), and `Shown`/`runsOf` in the assistant. Titles
+of incidents, notes and reports go through neither.
+
+One rule, in `ui/src/lib/visible.ts`: `visibleText(text)` and `runsOf(text)`,
+moved there from both places, with the engine's table of characters; and
+`design/Shown`, which marks such a character where it stands. It is applied
+where text is drawn, not page by page: string cells of `design/Table`, values
+of `KeyValue`, titles of `Panel`, `Drawer`, `Dialog` and `Toast`,
+`usePageHeader` (and so `document.title` and the breadcrumbs), `Badge`, menu
+labels, the map's names and notes. Each of these also isolates its text
+(`unicode-bidi: isolate`), so that an honest Arabic or Hebrew name reads as it
+should beside English. The places that call `visibleText` themselves stop.
+
+Tests: `a_title_with_an_override_reads_the_same_in_every_component` (a table
+over the components), `an_arabic_name_is_left_as_it_is`, and an end-to-end test
+that opens an incident, a note and a report with such a title and looks at the
+list, the page, the breadcrumb and the tab.
+
+### b. The lab editor while its lab resets
+
+`Editor.tsx` answers any failed read of `labs.get` with a full-page error, and
+while a lab resets the engine refuses with `conflict`: "the lab … is being
+reset". During a reset the screen shows the old picture with a stopped clock
+and no word (seen). It becomes: the last picture stays, with a band "Resetting:
+every device is restarting from its saved configuration" and the time since it
+began; the tools are off; a read that fails while there is a picture is a line
+above it, never instead of it. The same rule goes into `useRpc`'s callers with
+a helper, `design/Kept` (`data`, `error`, `since`), used here first.
+
+Tests: `a_lab_being_reset_keeps_its_picture`, `a_first_read_that_fails_is_a_page`.
+
+### d. Types that say less than the wire
+
+`ui/src/api/types/`: `topology.ts` — `Link.util_at`, `NeighborRow.util_at`,
+`Neighbors.generated_at`; `insights.ts` — `Insight.suggestion` is `null` when
+there is none, `CheckCoverage.scanned_at`, `Coverage.settings_problems`,
+`ScanSummary.settings_problems`; `changes.ts` — `Check.not_run` (part 9);
+`core.ts` — `AppInfo.local_access`. And so that it does not happen again: a
+test in the suite calls the read methods the interface uses against the demo
+lab and compares the keys of each answer with a list generated from the type
+files (`ui/scripts/type-keys.mjs`, TypeScript's own parser):
+`every_key_the_engine_sends_is_in_the_types`. The suite is not a builder's to
+edit: the list's generator and the test are handed over for it.
+
+### e. Quality of service on the screen
+
+The engine reads, records and judges QoS, and no screen shows it; `spec-qos.md`,
+"The interface", says what should be there and stands as written. Precisely:
+
+* **An interface's drawer** (Monitoring) gains *Quality of service*:
+  `monitor.qos {device_id, interface}`, a table with direction, policy, class
+  (indented under its parent), configured rate, traffic now, drops a second,
+  drops in per cent, queue; under it a chart of `qos.queue_drop_ps` — or
+  `qos.drop_ps` where the platform does not tell congestion from policing, and
+  the title says which — for the classes that dropped in the period, eight at
+  most, by `instance`. The section is absent when nothing is attached to any
+  port of the device, and otherwise says one of:
+
+  | `coverage.state` | Words |
+  |---|---|
+  | `ok`, no rows here | "No policy is attached to this interface" |
+  | `ok`, `bps` null | "—", "the interval could not be measured" |
+  | `unsupported` | "This device type has no way to read QoS" |
+  | `failed` | "QoS could not be read: …" with the error and since when |
+  | `never` | "QoS has not been read yet" |
+
+  With `unverified` a line above the table: "This read has not been checked
+  against a real Cisco IOS device." With `series_capped`: "Series are kept for
+  the first 256 of 1,300 classes; the table has them all."
+* **Monitoring → Interfaces** gains the filter *Dropping*: `monitor.qos
+  {problem_only: true}` over the network, by drops, each row opening the
+  drawer.
+* **Devices → Data** lists every kind of data there is, not nine: it takes its
+  list from `collect.status` and the device type, and shows a kind it has no
+  name for under its own id with a table made of its columns (`qos`, `radio`,
+  `radio_peers`, and what comes later; today `KINDS` in `core.ts` is fixed at
+  nine).
+
+And, in the same files (seen): **"Interfaces needing a look: 108, down or
+erroring"** on six simulated switches, all of it unused ports. A port that is
+switched on and has no link is a problem only if it is known to be used: it was
+up in the last 30 days (`if.oper`, `last_up_at` new in the interface table), or
+has a description, a neighbour or an address. The others are counted apart:
+"96 ports have nothing on them". `monitor.interfaces` answers `use: "used" |
+"unused" | "unknown"`; `problem_only`, the status strip and the insight "up
+without link" follow it.
+
+Tests: `each_absence_of_qos_reads_differently`,
+`a_class_under_a_class_is_indented_once`,
+`a_kind_nobody_named_is_still_shown`,
+`a_port_that_never_had_a_link_is_not_a_problem`,
+`a_port_that_had_one_last_week_is`.
+
+### f. Who looked at secrets, counted right
+
+`unredacted_config_views` and `unredacted_terminal_views` count entries of the
+audit trail. Reading one raw session log page by page makes ten entries and an
+alarm; reading ten labs or changes with their values showing makes none, because
+their entries are looked at by nothing.
+
+They count *subjects*: different things opened within the window.
+
+| Entry | Subject |
+|---|---|
+| `config.view_unredacted` | the version, or `intended:<device>` |
+| `config.export` with `redacted: false` | one for each device in it |
+| `changes.view_unredacted` | the change; a preview: its device |
+| `labs.view_unredacted` | the lab and node; a whole export: the lab |
+| `terminal.view_unredacted` | the session, or the log's name whatever the page |
+| `probe.view_unredacted` (part 7) | the run |
+
+The first four and the last are counted together as configuration views, the
+fifth as terminal views, both against `unredacted_views`. A subject counted in a
+hit does not count towards the next one inside the window. The title says what
+it counted: "7 configurations, changes or labs were read with their secrets
+showing in 10 minutes". `watch.rs`, `catalogue.rs` and
+`docs/dev/features/detect.md` name the entries.
+
+`config.export` writes configurations *with* their secrets unless told otherwise,
+against the rule that they are hidden by default. Its default becomes
+`redact: true`; `redact: false` is what a caller must write.
+
+Tests: `paging_one_log_is_one_view`,
+`five_changes_read_with_their_values_are_counted`,
+`an_export_of_forty_devices_is_forty_views`,
+`the_same_five_do_not_ring_twice`, `an_export_hides_secrets_unless_told`.
+
+### g. Backups of a lab twin
+
+A twin of a RouterOS device runs in a simulator that speaks IOS, so its device
+type is not the one its configuration came from, and what redacts its backups,
+changes, sessions and evidence knows the wrong platform's secrets. The lab knows
+the right ones (`LabRecord.source_profiles`) and nobody can ask it.
+
+`LabRef` in the core gains `source_profiles: Vec<String>`; the lab writes it when
+it makes the inventory device of a node, and at start for labs that exist. One
+function answers for everybody: `nocturne_app::profiles::secret_patterns(app,
+&device) -> Vec<String>`: the device's own type and the types it came from. It
+replaces the look-ups by one profile in config (`redact.rs`, `versions.rs`,
+`diff.rs`, `intended.rs`, `search.rs`, `export.rs`, `compliance.rs`,
+`compliance/run.rs`), changes (`redact.rs`, and its callers), terminal
+(`platform.rs`), ops (`redact.rs`) and the assistant (`redact.rs`).
+
+Tests: `a_twins_backup_hides_what_its_source_would`, one through each of the
+five features; `a_lab_from_before_gets_its_sources_at_the_next_start`.
+
+### h. A line of syslog costs a disk sync
+
+The writers (`syslog.rs`, `traps/mod.rs`) take whatever is there and commit it, so
+at five lines a second there are five commits a second, each with a sync, on the
+one connection every feature shares. After the first line of a batch the writer
+waits for more: at most 200 ms, or until 500 rows. Nothing is weaker than
+today: a line is stored when it is committed, and the queue in front holds it
+until then. A stop writes at once.
+
+Tests (with the test clock): `a_trickle_is_written_five_times_a_second_at_most`,
+`a_storm_is_not_held_back`, `stopping_writes_what_is_waiting`.
+
+### i. Work limits for the expressions of a playbook
+
+A template may use 500,000 steps a device (`render.rs`). `when`, `assert`, `set`
+and the message of an assertion go through `nocturne_drivers::expr` without any
+limit, and `regex_search` and its kind compile their pattern at every use.
+`Expressions` gains `with_budget(Budget { fuel: 50_000, output_bytes: 65_536 })`,
+used for every expression a person can write; the workspace's `minijinja` gets
+the feature `fuel` that automation already uses. Compiled patterns are kept, 256
+of them, with a size limit (`RegexBuilder::size_limit`, 1 MiB) and each use
+charged by the length of the text. The refusal reads as the template's does and
+names the step: "step 4, `when`: this expression did not finish within the work
+one step may do".
+
+Tests: `an_expression_that_never_ends_is_stopped_and_named`,
+`a_device_profile_is_not_limited`, `a_pattern_is_compiled_once`.
+
+### j. Utilisation that stopped being measured
+
+`high_utilisation` sums up a window whatever holes it has, so a port whose
+readings ended an hour ago "has been over 90 % for 40 minutes".
+`qos_class_dropping` has the right rule already (`summarise_unbroken`,
+`CheckReport::undecided`): only the run of samples since the last hole counts,
+and when the newest sample is older than `sustained_minutes` the check says it
+could not judge. `high_utilisation` and the three checks of CPU, memory and
+temperature use it.
+
+And the scan that follows new data waits until nothing has arrived for five
+seconds (`scan.rs`, `watcher`): every `collect.updated` puts it off again. With
+tables read around the clock that moment never comes. The first event sets the
+time and later ones do not move it past a minute.
+
+And findings as alerts: a fresh demo raises twelve "high" alerts, two for each of
+six switches (seen): a default SNMP community, unsaved lines. These are standing
+weaknesses, one piece of work for one person. A check in `catalogue.rs` says
+`alert: each | together`: *each* for what breaks one place (a duplex mismatch, a
+flapping port), *together* for what is a habit of the network: one alert, key
+`insight:<check>`, "6 devices have the default SNMP community `public`", its
+detail naming ten of them, resolved when the last is gone. The alert opens the
+findings.
+
+Tests: `a_port_that_stopped_answering_is_undecided`,
+`a_steady_stream_of_readings_does_not_starve_the_scan`,
+`the_same_weakness_on_six_devices_is_one_alert`.
+
+### k. A token inherited by the tests
+
+`ui/tests/support/backend.ts` starts the server with the whole environment. On a
+machine where `NOCTURNE_TOKEN` or `NOCTURNE_DATA_DIR` is set the tests' server
+would take that token, or that folder. Both are taken out of the environment the
+child gets; a unit test sets them and looks.
+
+### l. Documents behind the code
+
+Listed for whoever edits them (part 13, delivery `last`); a builder does not:
+
+* `README.md` says the Lab can "trace packets hop by hop" and that a design is
+  made "in the Lab screen". Neither can be reached (part 11.8, 11.9). Until they
+  can, the two rows should say so.
+* `docs/STATUS.md`: the counts of methods (413; the engine answers about 480),
+  tests and features are old; the Discovery screen, detections, forwarding,
+  evidence, snippets, QoS and radio are missing or partial in its tables; it
+  says no neighbour template exists for EOS, and two are bundled
+  (`arista_eos_show_lldp_neighbors.textfsm` and its detail).
+* `docs/TRYING-IT.md` says nothing of making a copy of the data (part 11.11) or
+  of what happens when a master password is forgotten.
+* `docs/dev/features/logs.md` describes `logs.follow` differently from what it
+  does; the notes in `pages/{overview,monitoring,lab}/NOTES.md` list as missing
+  what exists, and the lab's as not in the build what is.
 
 ---
