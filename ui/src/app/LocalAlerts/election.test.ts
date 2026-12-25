@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElection, electFrom, SPEAKER_LOCK, type Election } from './election';
+import { browserElection, createElection, electFrom, SPEAKER_LOCK, type Election } from './election';
 import { fakeBroadcast, fakeLocks, fakeStorage } from './fakes.fixture';
 import { SETTLE_MS } from './gate';
 import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -270,6 +271,34 @@ describe('one tab plays', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect([alone.mode, alone.isSpeaker()]).toEqual(['every_tab', true]);
     }
+  });
+
+  it('a page elects with what its browser has, and tells the other tabs when it is closed', async () => {
+    const locks = fakeLocks();
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('navigator', { locks: locks.manager });
+    const secure = browserElection(false);
+    secure.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([secure.mode, secure.isSpeaker(), locks.holders.has(SPEAKER_LOCK)]).toEqual(['locks', true, true]);
+    secure.dispose();
+
+    // Over plain HTTP a page has no locks, and is given no id for the asking.
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('crypto', {});
+    const Channel = fakeBroadcast();
+    vi.stubGlobal('BroadcastChannel', Channel);
+    const pages = [browserElection(false), browserElection(false)];
+    for (const page of pages) page.setCanPlay(true);
+    expect(pages.map((page) => page.mode)).toEqual(['broadcast', 'broadcast']);
+    expect(pages.filter((page) => page.isSpeaker())).toHaveLength(1);
+    pages[1]?.dispose();
+    const staying = createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id: 'staying', now: () => Date.now() });
+    staying.setCanPlay(true);
+    expect([pages[0]?.isSpeaker(), staying.isSpeaker()]).toEqual([true, false]);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(staying.isSpeaker()).toBe(true);
+    for (const page of [pages[0], staying]) page?.dispose();
   });
 
   it('two hidden tabs whose timers run once a minute know each other, and only one is the speaker throughout', async () => {

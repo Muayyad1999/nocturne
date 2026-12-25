@@ -637,10 +637,11 @@ HTTP (a server started with `--allow-insecure-http`) the tabs elect over a
 `BroadcastChannel` named `nocturne.screen` (a heartbeat each second; of the
 tabs whose audio runs, the one clicked last plays, else the one with the
 lowest id; a tab answers another's heartbeat, since a hidden tab's own timer
-may run only once a minute). A browser that has locks and refuses them to
-the page (site data blocked) is treated as one that has none. Where neither
-exists every tab plays, and the settings say so. The desktop application has
-one window and elects nothing. What has been played is shared between tabs
+may run only once a minute and a tab just opened must know at once who
+plays). A browser that has locks and refuses them to the page (site data
+blocked) is treated as one that has none. Where neither exists every tab
+plays, and the settings say so. The desktop application has one window and
+elects nothing. What has been played is shared between tabs
 (`nocturne.screen.heard` in `localStorage`: alert id → the last slot this
 screen is done with, how often it sounded and when, pruned of alerts no longer
 ringing), so a tab that takes over does not play again what another tab

@@ -248,7 +248,9 @@ export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | undefin
  * another tab still reaches it at once. So a tab answers a heartbeat unless
  * it has just sent one, and a tab is taken for gone only when it did neither
  * around this one's last. By time alone, two hidden tabs would each forget
- * the other every minute, and both would play.
+ * the other every minute, and both would play. A tab it did not know is
+ * always answered: one just opened would take itself for the only one until
+ * the next heartbeat.
  */
 function broadcastElection(
   Channel: typeof BroadcastChannel,
@@ -287,8 +289,9 @@ function broadcastElection(
     if (data.gone) peers.delete(data.id);
     else {
       const now = apis.now();
+      const known = peers.has(data.id);
       peers.set(data.id, { ...data, seen: now });
-      if (now - beatAt >= HEARTBEAT_MS) beat();
+      if (!known || now - beatAt >= HEARTBEAT_MS) beat();
     }
     recount();
   };
