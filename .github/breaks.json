@@ -1,0 +1,109 @@
+[
+ {
+  "name": "two patterns that find the same secret find two",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "let same = next.1 <= last.2;",
+  "new": "let same = false && next.1 <= last.2;",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "what is asked of each radio comes after every other step",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/collect.rs",
+    "for run in asked.into_iter().rev() {",
+    "for run in asked {"
+   ],
+   [
+    "crates/nocturne-drivers/src/collect.rs",
+    "runs.push_front(run);",
+    "runs.push_back(run);"
+   ]
+  ],
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a per-radio command is refused when one common name makes it no read",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": ".min_by_key(|verdict| verdict.class)",
+  "new": ".max_by_key(|verdict| verdict.class)",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "the quotes around a secret are taken for a part of it",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "trim_start_matches('\"')",
+  "new": "trim_start_matches('\\0')",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a value with no word in front is hidden wherever it stands, however short",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if !key.trim().is_empty() {",
+  "new": "if key.trim().is_empty() || !key.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "what is left of a short value is hidden everywhere",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": ".into_iter().filter(tells);",
+  "new": ".into_iter().filter(|value| tells(value) || value.len() == 3);",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "nobody is told that some radios were not asked",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if count > radios.len() {",
+  "new": "if false && count > radios.len() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "the words of a refusal nobody knows are left out",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "unmerged.push(match outputs.first_line(command) {",
+  "new": "unmerged.push(match outputs.first_line(command).filter(|_| false) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a row the profile leaves out is a gap",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                            && !mapped.left_out\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "two secrets that overlap leave a mask in the middle of one",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if from <= at.start {",
+  "new": "if from <= at.start || from > 0 {",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a file name with a byte in it is read as it stands",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "u8::from_str_radix(code, 16)",
+  "new": "u8::from_str_radix(code, 10)",
+  "test": "cargo test -p nocturne-drivers --lib -- a_file_name && cargo test -p nocturne-drivers --test harness_rules"
+ },
+ {
+  "name": "half a pattern in somebody else's brackets is a pattern",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "    Regex::new(pattern)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a stack may be called by two words",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "        if name.is_empty()\n            || !name",
+  "new": "        if name.is_empty()\n            || false && !name",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a secret longer than a message shows its end",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "said.truncate(beginning(said, MESSAGE_LIMIT).len());",
+  "new": "let _ = beginning(said, MESSAGE_LIMIT);",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ }
+]
