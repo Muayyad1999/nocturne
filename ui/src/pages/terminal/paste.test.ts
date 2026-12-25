@@ -15,6 +15,7 @@ import {
   pasteTitle,
   splitLines,
   TAB_DRAG_TYPE,
+  takesSomethingDown,
 } from './paste';
 
 const line = (text: string, cls: TerminalLineClass['class'], reason = ''): TerminalLineClass => ({
@@ -22,6 +23,16 @@ const line = (text: string, cls: TerminalLineClass['class'], reason = ''): Termi
   class: cls,
   reason,
 });
+
+/** A line of every class, with the words the backend's policy gives for it. */
+const VERSION = line('show version', 'read_only', 'read-only command');
+const CONF_T = line('conf t', 'change', "`conf t` is not on this platform's read-only list");
+const SURVEY = line(
+  'radio scan wlan1',
+  'disruptive',
+  '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+);
+const RELOAD = line('reload', 'dangerous', '`reload` can take the device, its configuration or its software away');
 
 describe('splitLines', () => {
   it('keeps blank lines and takes any line ending', () => {
@@ -88,8 +99,9 @@ describe('needsConfirmation', () => {
   });
 
   it('asks about a single line the policy flags', () => {
-    expect(needsConfirmation('reload', [line('reload', 'dangerous', 'disruptive')])).toBe(true);
-    expect(needsConfirmation('conf t', [line('conf t', 'change', 'not read-only')])).toBe(true);
+    expect(needsConfirmation('reload', [RELOAD])).toBe(true);
+    expect(needsConfirmation('radio scan wlan1', [SURVEY])).toBe(true);
+    expect(needsConfirmation('conf t', [CONF_T])).toBe(true);
   });
 
   it('does not block a one-liner when the policy could not be asked', () => {
@@ -99,17 +111,35 @@ describe('needsConfirmation', () => {
 
 describe('pasteRisk', () => {
   it('counts the classes and keeps the worst reason', () => {
-    expect(
-      pasteRisk([
-        line('show version', 'read_only', 'read-only command'),
-        line('conf t', 'change', 'not on the read-only list'),
-        line('reload', 'dangerous', '`reload` is disruptive'),
-      ]),
-    ).toEqual({ lines: 3, changes: 1, dangerous: 1, headline: '`reload` is disruptive' });
+    expect(pasteRisk([VERSION, CONF_T, SURVEY, RELOAD, CONF_T])).toEqual({
+      lines: 5,
+      changes: 2,
+      disruptive: 1,
+      dangerous: 1,
+      headline: RELOAD.reason,
+    });
+  });
+
+  it('ranks a disruptive line between a change and a dangerous one', () => {
+    // Whichever comes first: the reason shown is the worst line's.
+    expect(pasteRisk([CONF_T, SURVEY]).headline).toBe(SURVEY.reason);
+    expect(pasteRisk([SURVEY, CONF_T]).headline).toBe(SURVEY.reason);
+    expect(pasteRisk([SURVEY, RELOAD]).headline).toBe(RELOAD.reason);
+    expect(pasteRisk([RELOAD, SURVEY]).headline).toBe(RELOAD.reason);
   });
 
   it('has no headline when everything is read-only', () => {
-    expect(pasteRisk([line('show version', 'read_only', 'read-only command')]).headline).toBeNull();
+    expect(pasteRisk([VERSION]).headline).toBeNull();
+  });
+});
+
+describe('takesSomethingDown', () => {
+  it('is said of a line that interrupts service or takes the device away, and not of a change', () => {
+    expect(takesSomethingDown(pasteRisk([VERSION, SURVEY]))).toBe(true);
+    expect(takesSomethingDown(pasteRisk([VERSION, RELOAD]))).toBe(true);
+    expect(takesSomethingDown(pasteRisk([VERSION, CONF_T]))).toBe(false);
+    // The policy could not be asked: nothing is known, so nothing is claimed.
+    expect(takesSomethingDown(null)).toBe(false);
   });
 });
 
@@ -194,10 +224,28 @@ describe('pasteTitle', () => {
 });
 
 describe('pasteSummary', () => {
-  it('says what will happen in one sentence', () => {
-    expect(pasteSummary('show version', null)).toMatch(/^one line will be sent/);
-    expect(pasteSummary('a\nb\nc', { lines: 3, changes: 2, dangerous: 1, headline: null })).toBe(
-      '3 lines, 1 disruptive and 2 that change the configuration.',
+  it('says what will happen when no line is worth a second look, or none could be judged', () => {
+    expect(pasteSummary('show version', null)).toBe('One line will be sent to the device as if you had typed it.');
+    expect(pasteSummary('show version\nshow clock\n', pasteRisk([VERSION, VERSION, line('', 'read_only')]))).toBe(
+      '2 lines will be sent to the device as if you had typed them.',
     );
+  });
+
+  it('counts the lines worth a second look by their class, the worst first', () => {
+    expect(pasteSummary('a\nb\nc\nd\ne', pasteRisk([CONF_T, SURVEY, CONF_T, RELOAD, VERSION]))).toBe(
+      '5 lines, of which 1 is dangerous, 1 is disruptive and 2 change the configuration.',
+    );
+    expect(pasteSummary('a\nb\nc', pasteRisk([SURVEY, SURVEY, CONF_T]))).toBe(
+      '3 lines, of which 2 are disruptive and 1 changes the configuration.',
+    );
+    expect(pasteSummary('a\nb\nc', pasteRisk([RELOAD, RELOAD, VERSION]))).toBe('3 lines, of which 2 are dangerous.');
+  });
+
+  it('says of a single line what it is, and counts nothing', () => {
+    // As a clipboard often has it: the Enter that ends the line is a blank one to the policy.
+    const blank = line('', 'read_only');
+    expect(pasteSummary('radio scan wlan1\n', pasteRisk([SURVEY, blank]))).toBe('One line, and it is disruptive.');
+    expect(pasteSummary('reload', pasteRisk([RELOAD]))).toBe('One line, and it is dangerous.');
+    expect(pasteSummary('conf t', pasteRisk([CONF_T]))).toBe('One line, and it changes the configuration.');
   });
 });

@@ -108,6 +108,26 @@ describe('PasteFunnel', () => {
     expect(sent).toEqual([]);
   });
 
+  it('asks about one line that takes the radio off the air, and sends it only after a yes', async () => {
+    const survey: TerminalLineClass = {
+      line: 'radio scan wlan1',
+      class: 'disruptive',
+      reason: '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+    };
+    const { funnel, sent, asked, answer } = world({ classify: async () => [survey] });
+
+    const outcome = funnel.offer('s1', 'radio scan wlan1');
+    await settle();
+    expect(asked).toHaveLength(1);
+    // The question carries the class and the reason as the policy gave them.
+    expect(asked[0]?.classes).toEqual([survey]);
+    expect(sent).toEqual([]);
+
+    answer(true);
+    await expect(outcome).resolves.toBe('sent');
+    expect(sent).toEqual([['s1', 'radio scan wlan1']]);
+  });
+
   it('lets one read-only line straight through, without a question', async () => {
     const { funnel, sent, asked } = world();
 
@@ -256,7 +276,7 @@ describe('PasteFunnel', () => {
     const outcome = funnel.offer('s1', 'reload\n');
     expect(funnel.typed('s1', '\r')).toBe(true);
     answerPolicy.resolve([
-      { line: 'reload', class: 'dangerous', reason: '`reload` is disruptive' },
+      { line: 'reload', class: 'dangerous', reason: '`reload` can take the device, its configuration or its software away' },
       readOnly(''),
     ]);
     await settle();

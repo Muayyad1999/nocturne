@@ -228,6 +228,43 @@ describe('a screen that lends a terminal without a paste sheet of its own', () =
     });
   });
 
+  it('says what a line would take down, on a button in the colour for that', async () => {
+    const reasons: Partial<Record<TerminalLineClass['class'], string>> = {
+      change: "`radio set wlan1` is not on this platform's read-only list",
+      disruptive:
+        '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+      dangerous: '`reload` can take the device, its configuration or its software away',
+    };
+    const asked = async (cls: TerminalLineClass['class']) => {
+      backendAt(0, (text) => text.split('\n').map((line) => ({ line, class: cls, reason: reasons[cls] ?? '' })));
+      const id = await adopt();
+      await act(async () => {
+        browserPaste(id, 'one line');
+        await settle();
+      });
+      const seen = {
+        text: document.querySelector('[role="dialog"]')?.textContent ?? '',
+        yes: button('Paste anyway')?.dataset.variant,
+      };
+      await act(async () => {
+        button('Cancel')?.click();
+        await settle();
+      });
+      expect(sentTo(id)).toEqual([]);
+      return seen;
+    };
+
+    await withConfirmHost(async () => {
+      const survey = await asked('disruptive');
+      expect(survey.text).toContain(`One line, and it is disruptive. ${reasons.disruptive}.`);
+      expect(survey.yes).toBe('danger');
+      expect((await asked('dangerous')).yes).toBe('danger');
+      const change = await asked('change');
+      expect(change.text).toContain(`One line, and it changes the configuration. ${reasons.change}.`);
+      expect(change.yes).toBe('primary');
+    });
+  });
+
   it('sends nothing when the plain dialog is cancelled', async () => {
     const id = await adopt();
 

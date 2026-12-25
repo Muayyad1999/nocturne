@@ -44,7 +44,7 @@ import type {
 } from '@/api/types/terminal';
 import { confirm } from '@/design/Dialog';
 import { toast } from '@/design/Toast';
-import { pasteConfirmLabel, pasteRisk, pasteSummary, pasteTitle } from './paste';
+import { pasteConfirmLabel, pasteRisk, pasteSummary, pasteTitle, takesSomethingDown } from './paste';
 import { PasteFunnel, type PasteQuestion, type PasteSource } from './pasteFunnel';
 import { decodeBase64, SessionStream } from './stream';
 
@@ -120,7 +120,7 @@ function askPlainly(question: PasteQuestion): Promise<boolean> {
     title: pasteTitle(question),
     description: sentences.join(' '),
     confirmLabel: pasteConfirmLabel(question.source),
-    tone: risk && risk.dangerous > 0 ? 'danger' : 'default',
+    tone: takesSomethingDown(risk) ? 'danger' : 'default',
   });
 }
 

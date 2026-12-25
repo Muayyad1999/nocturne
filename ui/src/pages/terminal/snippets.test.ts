@@ -251,6 +251,15 @@ describe('where a snippet goes', () => {
     expect(worstClasses([one, other])).toEqual([reads('show clock'), other[1]]);
     expect(worstClasses([other, one])).toEqual([reads('show clock'), other[1]]);
     expect(worstClasses([])).toEqual([]);
+
+    // A line that is a change on a switch and a survey on a radio is a survey,
+    // and a dangerous one is worse than either, whichever device comes first.
+    const as = (cls: TerminalLineClass['class']): TerminalLineClass[] => [{ line: 'scan', class: cls, reason: cls }];
+    const [change, disruptive, dangerous] = [as('change'), as('disruptive'), as('dangerous')];
+    expect(worstClasses([change, disruptive])).toEqual(disruptive);
+    expect(worstClasses([disruptive, change])).toEqual(disruptive);
+    expect(worstClasses([disruptive, dangerous])).toEqual(dangerous);
+    expect(worstClasses([dangerous, disruptive])).toEqual(dangerous);
   });
 
   it('reports a send session by session', () => {

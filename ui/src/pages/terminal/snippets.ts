@@ -272,7 +272,7 @@ export function initialTargets(
   return focusedId && available.has(focusedId) ? [focusedId] : [];
 }
 
-const RANK: Record<TerminalLineClass['class'], number> = { read_only: 0, change: 1, dangerous: 2 };
+const RANK: Record<TerminalLineClass['class'], number> = { read_only: 0, change: 1, disruptive: 2, dangerous: 3 };
 
 /**
  * What several devices' policies think of the same lines, as one verdict
