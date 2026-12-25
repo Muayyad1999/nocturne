@@ -567,20 +567,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return null;
     if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) return null;
     if (!item.heldBack && dueSlot(alert, channel.screen, now, heard[alert.id]) !== item.slot) return null;
-    return slotItem(alert, channel, item.slot, item.kind === 'firing', item.heldBack);
+    // A sound held back and played late stands for the slot it is in now,
+    // which must not ring again a moment later.
+    const slot = item.heldBack ? Math.max(item.slot, slotAt(alert, channel.screen, now) ?? 0) : item.slot;
+    return slotItem(alert, channel, slot, item.kind === 'firing', item.heldBack);
   };
-
-  /** The slots a burst's alerts are done with, once it has been played or dropped. */
-  const doneBy = (items: readonly BurstItem[], now: number): DoneSlot[] =>
-    items.flatMap((item) => {
-      if (item.alertId === null || item.slot === null) return [];
-      // A sound held back and played late stands for the slot it is in now,
-      // which must not ring again a moment later.
-      const alert = alerts.get(item.alertId);
-      const channel = alert && ringingChannel(alert, context());
-      const current = alert && channel ? slotAt(alert, channel.screen, now) : null;
-      return [{ id: item.alertId, slot: Math.max(item.slot, item.heldBack ? (current ?? 0) : 0) }];
-    });
 
   function flush(items: readonly BurstItem[]): void {
     if (disposed) return;
@@ -591,18 +582,19 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const wanted = canPlay() ? items.flatMap((item) => asItIsNow(item, now, marks, heard) ?? []) : [];
     if (wanted.length > 0) {
       const composed = composeBurst(wanted);
-      const about = wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId]));
       const played = composed.sound === null || rate.allow(local);
+      /** The slots its alerts are done with, whether it was played or dropped. */
+      const done: DoneSlot[] = wanted.flatMap(({ alertId, slot }) => (alertId === null || slot === null ? [] : [{ id: alertId, slot }]));
       if (played) {
         player.play(composed, prefs);
-        for (const { id } of doneBy(wanted, now)) {
+        for (const { id } of done) {
           const alert = alerts.get(id);
           if (alert) ring(alert);
         }
       } else {
-        dropped.push({ at: local, ids: about });
+        dropped.push({ at: local, ids: wanted.flatMap(({ alertId }) => alertId ?? []) });
       }
-      recordHeard(memory, doneBy(wanted, now), played, now, forgotten);
+      recordHeard(memory, done, played, now, forgotten);
     }
     // Whatever changed in the meantime — a mute, a tab that took over, sound
     // that stopped running — is looked at again from the start.

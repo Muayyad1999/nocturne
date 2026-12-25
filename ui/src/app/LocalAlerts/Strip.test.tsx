@@ -268,6 +268,7 @@ describe('the strip', () => {
       act(() => button('Mute here', strip()!).click());
       expect(document.querySelector('[role="menu"]')?.textContent).toContain('Sound and speech on this screen only');
       const choice = items().find((item) => item.textContent === label);
+      expect(items().some((item) => item.textContent === 'Unmute this screen')).toBe(getThisScreen().muted_until !== null);
       if (!choice) throw new Error(`"${label}" is not among: ${items().map((item) => item.textContent).join(', ')}`);
       act(() => choice.click());
     };
