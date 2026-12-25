@@ -763,6 +763,7 @@ impl Seeking<'_> {
             interface: Some(peer.interface.clone()),
             mac: address,
             seen_as: self.known_as(&slave, address),
+            ..EndRecord::default()
         };
         Ok(Pair {
             world: self.world.clone(),
