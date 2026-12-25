@@ -4,7 +4,7 @@ Spec: `docs/dev/features/automation.md`. Conventions: `docs/dev/features/README.
 
 ## State: complete
 
-145 tests (20 unit + 125 integration, all but one through `App::rpc`), `cargo clippy -p nocturne-automation
+158 tests (20 unit + 138 integration, all but one through `App::rpc`), `cargo clippy -p nocturne-automation
 --all-targets -- -D warnings` clean, `cargo fmt -p nocturne-automation --check`
 clean, no `unsafe`. A real `ansible-playbook` was run during development (see
 "Ansible" below).

@@ -27,7 +27,7 @@ Splunk` header are written from what that interface is documented to take.
 The trap receiver has met net-snmp's `snmptrap` and `snmpinform` and
 nothing else: no datagram in its tests was sent by a switch or a router.
 
-276 tests (120 unit, 156 through `App::rpc` and real sockets — two of
+277 tests (120 unit, 157 through `App::rpc` and real sockets — two of
 those run inside another test, in a process of their own),
 `cargo clippy -p nocturne-logs --all-targets -- -D warnings` clean,
 `cargo fmt -p nocturne-logs --check` clean, no `unsafe`.

@@ -175,7 +175,12 @@ mod tests {
                 "it waits while another is looked at"
             );
         }
-        let sent_away = attempts.turn().await.err().expect("no room for a fifth");
+        // Within a time limit, because one let in would wait here for ever.
+        let sent_away = tokio::time::timeout(LONGEST, attempts.turn())
+            .await
+            .expect("an answer at once")
+            .err()
+            .expect("no room for a fifth");
         assert_eq!(sent_away.code, "unavailable");
         assert_eq!(sent_away.details.unwrap()["reason"], "busy");
 

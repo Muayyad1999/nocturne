@@ -4,7 +4,7 @@ Spec: `docs/dev/features/monitor.md`. Conventions: `docs/dev/features/README.md`
 
 ## State: complete
 
-383 tests, `cargo clippy -p nocturne-monitor --all-targets -- -D warnings`
+427 tests, `cargo clippy -p nocturne-monitor --all-targets -- -D warnings`
 clean, `cargo fmt` applied, no `unsafe`.
 
 ```

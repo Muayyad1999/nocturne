@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use nocturne_app::inventory;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 use super::notifications::{MINUTES, harness_with_a_channel, window};
 use crate::checks::model::CheckStatus;
@@ -388,6 +390,87 @@ async fn what_was_over_or_taken_on_before_the_vault_was_opened_is_not_announced(
         ]
     );
     assert_eq!(listener.events_after_a_pause().await.len(), 3);
+}
+
+/// A request a receiver has, and has not answered yet.
+async fn request(receiver: &TcpListener) -> (TcpStream, Value) {
+    let (mut stream, _) = receiver.accept().await.expect("a request");
+    let mut read = Vec::new();
+    loop {
+        let mut chunk = [0u8; 4096];
+        let got = stream.read(&mut chunk).await.expect("the request");
+        assert!(got > 0, "it ended early");
+        read.extend_from_slice(&chunk[..got]);
+        // A body that is not all there yet is no JSON.
+        if let Some((_, body)) = String::from_utf8_lossy(&read).split_once("\r\n\r\n")
+            && let Ok(body) = serde_json::from_str(body)
+        {
+            return (stream, body);
+        }
+    }
+}
+
+async fn answer(mut request: TcpStream, status: u16) {
+    let answer = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    request
+        .write_all(answer.as_bytes())
+        .await
+        .expect("answered");
+}
+
+/// Somebody locks the vault while a receiver that is in trouble is being
+/// asked: first with a notice of that moment, then with one that had waited.
+/// What stands in the way of the next attempt is the lock, and neither is
+/// given up on.
+#[tokio::test]
+async fn a_notice_still_being_tried_when_the_vault_is_locked_is_kept() {
+    let (harness, _clock, _) = harness_with_a_channel().await;
+    let receiver = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = receiver.local_addr().expect("its address");
+    harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": the_channel(&harness).await["id"], "name": "hook", "kind": "webhook",
+                   "url": format!("http://{address}/hook"), "own_network": true}),
+        )
+        .await;
+    harness
+        .rpc("vault.set_password", json!({"new": MASTER}))
+        .await;
+    let app = harness.app.clone();
+    // What the scheduler does every few seconds.
+    let passes = tokio::spawn(async move {
+        loop {
+            held::release(&app).expect("what waits is read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let channel_with = async |held: usize| -> Value {
+        for _ in 0..500 {
+            let channel = the_channel(&harness).await;
+            if channel["held"] == json!(held) {
+                return channel;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{held} notices were never kept");
+    };
+
+    raise(&harness, "outage").await;
+    for _ in 0..2 {
+        let (asked, notice) = request(&receiver).await;
+        assert_eq!(notice["alert"]["title"], json!("outage"));
+        harness.rpc("vault.lock", json!({})).await;
+        answer(asked, 503).await;
+        let channel = channel_with(1).await;
+        assert!(channel["last_error"].is_null(), "{channel:#}");
+        open(&harness).await;
+    }
+    let (asked, notice) = request(&receiver).await;
+    assert_eq!(notice["event"], json!("firing"));
+    answer(asked, 200).await;
+    channel_with(0).await;
+    passes.abort();
 }
 
 #[tokio::test]

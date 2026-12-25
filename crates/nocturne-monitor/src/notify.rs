@@ -493,6 +493,11 @@ pub async fn deliver_with_retries(
             Err(refused @ Undelivered::Refused(_)) => return Err(refused),
             Err(failed) => last = failed,
         }
+        if held::behind_the_lock(app, channel).unwrap_or(false) {
+            // Locked in the meantime. The next attempts could only find the
+            // same, and the notice is kept for when it is opened.
+            break;
+        }
     }
     Err(last)
 }

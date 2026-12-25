@@ -411,6 +411,117 @@ async fn a_schedule_that_needs_no_credential_runs_behind_a_locked_vault() {
     );
 }
 
+/// Each kind of work names what it is for in its own way, and the ones held
+/// back for nothing would be missed as much as the ones that fail.
+#[tokio::test(start_paused = true)]
+async fn only_what_would_need_a_stored_password_waits_for_the_vault_whatever_it_is() {
+    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    let created = async |method: &str, params: Value| -> String {
+        let made = lab.app.rpc(method, params).await.expect(method);
+        made["id"].as_str().expect("an id").to_string()
+    };
+    let simulated = created(
+        "devices.create",
+        json!({"name": "R1", "profile": "test_ios", "transport": "sim",
+               "lab": {"lab_id": "campus", "node": "R1"}}),
+    )
+    .await;
+    let community = created(
+        "credentials.create",
+        json!({"name": "Read-only", "snmp_version": "v2c", "snmp_community": "public"}),
+    )
+    .await;
+    let everywhere = created(
+        "tasks.save",
+        json!({"name": "Versions", "select": {"filter": {}},
+               "action": {"type": "commands", "commands": ["show version"]}}),
+    )
+    .await;
+    lock_the_vault(&lab).await;
+    // The scan that is let in is answered.
+    lab.app.state::<Gate>().open(10);
+
+    let commands = json!(["show version"]);
+    let yaml = "steps:\n  - commands: [show version]\n";
+    let cases = [
+        (
+            "waits: a task for every device",
+            "tasks.run",
+            json!({"id": everywhere}),
+        ),
+        (
+            "runs: that task for the lab alone",
+            "tasks.run",
+            json!({"id": everywhere, "device_ids": [simulated]}),
+        ),
+        (
+            "runs: a task that is gone",
+            "tasks.run",
+            json!({"id": "gone"}),
+        ),
+        (
+            "waits: commands",
+            "runner.run",
+            json!({"device_ids": ["SW1"], "commands": commands}),
+        ),
+        (
+            "runs: commands without that device",
+            "runner.run",
+            json!({"filter": {}, "exclude_device_ids": ["SW1"], "commands": commands}),
+        ),
+        (
+            "waits: a playbook",
+            "playbooks.run",
+            json!({"yaml": yaml, "filter": {}}),
+        ),
+        ("waits: a backup of everything", "config.backup", json!({})),
+        (
+            "waits: a collection",
+            "collect.run",
+            json!({"id": lab.id("SW1")}),
+        ),
+        (
+            "waits: a collection of two",
+            "collect.run",
+            json!({"device_ids": [simulated, lab.id("SW1")]}),
+        ),
+        (
+            "runs: a collection in the lab",
+            "collect.run",
+            json!({"id": simulated}),
+        ),
+        (
+            "waits: a scan that asks with a community",
+            "discovery.scan",
+            json!({"targets": "192.0.2.0/30", "snmp_credential_ids": [community]}),
+        ),
+        (
+            "runs: a scan that only knocks",
+            "discovery.scan",
+            json!({"targets": "192.0.2.0/30"}),
+        ),
+    ];
+    for (name, method, params) in &cases {
+        created(
+            "schedules.save",
+            json!({"name": name, "when": {"type": "interval", "every_s": 600},
+                   "action": {"method": method, "params": params}}),
+        )
+        .await;
+    }
+
+    tick(660).await;
+    let rows = listed(&lab).await;
+    let rows = rows.as_array().expect("schedules");
+    assert_eq!(rows.len(), cases.len());
+    for row in rows {
+        let name = row["name"].as_str().expect("a name");
+        let waits = row["waits_for_vault"] == json!(true);
+        assert_eq!(waits, name.starts_with("waits: "), "{row:#}");
+        assert_eq!(row["last_run_at"].is_null(), waits, "{row:#}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_schedule_that_waited_too_long_for_the_vault_moves_on_to_its_next_slot() {
     let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
