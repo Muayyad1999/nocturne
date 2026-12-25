@@ -118,7 +118,8 @@ that was not a second, quieter history screen; it is the obvious next piece.
   beside the real network is never sent to a cupboard by a simulated port. The
   offer is there under "Nothing found" as well, read from the refusal's
   `details`: the address of a lab's host typed by somebody who has a real
-  network is exactly that case. "Look there" asks the same question with
+  network is exactly that case. It says "too" only where the network that was
+  asked has it, or the panel would contradict itself in two sentences. "Look there" asks the same question with
   `lab_id`; the lab stays chosen for the path until another start is typed.
 * **What only a lab has seen cannot be added as a device.** It carries the LAB
   pill and the panel says who reported it. A lab puts the devices it has into

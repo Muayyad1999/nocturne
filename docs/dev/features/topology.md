@@ -51,7 +51,10 @@ the real network — and what is built beside a lab changes nothing in the lab.
   the answer says which: `network` is `null` for the real one, else
   `{lab_id, name}`; `also_in` names the others that have all of what was asked
   for (`null` in that list is the real one), so that a page can offer "The lab
-  Campus has this address too. [Look there]". `lab_id` asks in that lab and is
+  Campus has this address too. [Look there]" — "too" only where the network
+  that was asked has it. A network has an address when a device of it does, or
+  when an ARP table of it names the MAC address that answers there; an entry
+  nobody answered is not knowing it. `lab_id` asks in that lab and is
   followed. Without it a device decides, given by id or by a name: only a
   network that has every device named can be meant. Among those the real
   network answers, and also when it does not know an address only a lab has:
@@ -70,9 +73,9 @@ the real network — and what is built beside a lab changes nothing in the lab.
 * **Alerts, utilisation and `topology.rates`** go by device id, which no two
   networks share.
 
-A device reached over a console that `labs.expose` serves is a real device by
-its record (an address, a port, SSH or Telnet) although a lab answers: only
-its record says what it is, here.
+What a device is, its record says, and not whoever answers at the other end: a
+device somebody adds by hand for a console that `labs.expose` serves (an
+address, a port, SSH or Telnet) is a real one here.
 
 ## Graph (contract)
 
@@ -188,7 +191,7 @@ person placed is not moved, so the real drawing then goes beside.
 | `topology.path` | `{from, to, lab_id?}` (device ids, names or IP addresses) → `{network, also_in, from, to, destination?, hops: [{node, device_id?, in_interface?, out_interface?, via: route|arp|mac|connected, detail}], complete: bool, stopped_because?, notes}` — walks the collected routing tables of one network (longest prefix match), then ARP and MAC tables for the last hop; stops honestly ("no route data collected for R3") instead of guessing. An end or a next hop that several devices of the network have is said to be theirs, by name, and none of them is chosen |
 | `locate.host` | `{query, lab_id?}` (IP, MAC, or the name of a device) → `{network, also_in, mac?, ip?, vendor?, locations: [{device_id, device, interface, vlan?, kind: access|trunk|uplink, seen_at, macs_on_port, entry_kind, why}], best?: index, how: [..]}` — "which switch port is this plugged into": resolve IP→MAC through the collected ARP tables of one network, find the MAC in its MAC tables, prefer the port with no network neighbour (the edge), report the trunk sightings as the path. `locations` is in the order of the device names, then of the ports, so the same tables always give the same answer. Nothing to look for is `not_found` with `details {query, step: arp|name|interfaces, network, also_in}` |
 | `topology.changes` | `{since, lab_id?}` → `{since, network, also_in, …}`: links and nodes that appeared/disappeared between stored snapshots of one network (a snapshot of the physical graph is stored whenever it changes after a collect) |
-| `topology.export` | `{view?, format: svg|drawio|mermaid|dot|json}` → `{text}` — SVG is a clean standalone drawing (icons as simple shapes, labels, a legend, lab/unmanaged styling); draw.io XML opens in diagrams.net with editable shapes. Each lab in the drawing has a box or an outline of its own with its name on it, in every format but `json` (where every node says its `network`) |
+| `topology.export` | `{view?, format: svg|drawio|mermaid|dot|json}` → `{text}` — SVG is a clean standalone drawing (icons as simple shapes, labels, a legend, lab/unmanaged styling); draw.io XML opens in diagrams.net with editable shapes. A drawing says what is a lab's in every format: an outline (SVG, draw.io) or a box (Mermaid, DOT) with the lab's name on it around its devices, the name in the label of each of its subnets on the L3 layer, and in `json` the `network` of every node |
 
 Event (contract): `topology.changed {reason}` (after `collect.updated`,
 inventory or manual-link changes; debounced 1 s).
