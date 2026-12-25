@@ -645,7 +645,9 @@ elects nothing. What has been played is shared between tabs
 (`nocturne.screen.heard` in `localStorage`: alert id → the last slot this
 screen is done with, how often it sounded and when, pruned of alerts no longer
 ringing), so a tab that takes over does not play again what another tab
-played. What the browser will not keep there (blocked, or no room left) the
+played. The end of an alert and a test leave no such record: every tab gathers
+them in a burst, and the one that has the role when the burst has come is
+heard. What the browser will not keep there (blocked, or no room left) the
 page remembers itself until it is closed.
 
 ### Reload, reconnect and a screen that was away
