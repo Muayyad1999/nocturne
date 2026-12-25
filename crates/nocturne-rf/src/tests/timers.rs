@@ -491,3 +491,87 @@ fn measured_is_true_only_where_a_measured_figure_set_the_deadline() {
         (300, true)
     );
 }
+
+#[test]
+fn the_order_of_the_figures_never_decides_what_set_a_deadline() {
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let in_every_order = |input: &TimerInput| {
+        let mut answers = Vec::new();
+        for order in orders {
+            let mut given = input.clone();
+            given.follows = order.map(|i| input.follows[i].clone()).to_vec();
+            given.management_returns = order.map(|i| input.management_returns[i].clone()).to_vec();
+            given.leaving.waits = order.map(|i| input.leaving.waits[i].clone()).to_vec();
+            answers.push(timers(&given));
+        }
+        assert!(answers.iter().all(|answer| *answer == answers[0]));
+        answers.swap_remove(0)
+    };
+
+    // Of three equal times the latest is named; of three of one moment, the
+    // one of the first change.
+    let at = |figure: Figure, at: i64| Figure { at, ..figure };
+    let mut input = plan();
+    input.follows = vec![
+        follow(100, "c-1", NOV_21),
+        follow(100, "c-2", NOV_28),
+        follow(100, "c-3", NOV_21),
+    ];
+    input.management_returns = vec![
+        at(figure(50, "c-2"), NOV_21),
+        at(figure(50, "c-1"), NOV_21),
+        at(figure(50, "c-3"), NOV_21),
+    ];
+    input.leaving.radar = Radar::Radar;
+    input.leaving.waits = vec![
+        at(figure(70, "c-3"), NOV_28),
+        at(figure(70, "c-1"), NOV_21),
+        at(figure(70, "c-2"), NOV_21),
+    ];
+    let named = in_every_order(&input).unwrap();
+    assert_eq!(
+        named.follow,
+        FollowBasis::Measured {
+            figure: input.follows[1].clone()
+        }
+    );
+    assert_eq!(
+        named.management,
+        ManagementBasis::Measured {
+            figure: input.management_returns[1].clone()
+        }
+    );
+    assert_eq!(
+        named.wait,
+        WaitBasis::Measured {
+            figure: input.leaving.waits[0].clone()
+        }
+    );
+
+    // Told apart by their flags alone: a restart that cannot be ruled out,
+    // and a list whose length was read then and is not now.
+    input.scan_list_len = None;
+    input.follows = vec![
+        flagged(100, "c-1"),
+        follow(100, "c-1", NOV_21),
+        FollowFigure {
+            scan_list_len: None,
+            ..flagged(100, "c-1")
+        },
+    ];
+    let named = in_every_order(&input).unwrap();
+    assert_eq!(
+        named.follow,
+        FollowBasis::LengthKnownOnOneSide {
+            figure: input.follows[0].clone(),
+            capped: false
+        }
+    );
+}

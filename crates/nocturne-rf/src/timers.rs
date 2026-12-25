@@ -494,13 +494,17 @@ fn longest<'a>(figures: impl Iterator<Item = &'a Figure>) -> Option<&'a Figure> 
     })
 }
 
-/// The longest follow figure; of equal ones, the latest.
+/// The longest follow figure; of equal ones, the latest. Two that differ in
+/// their flags alone are told apart by those: the order the figures are given
+/// in never decides which one is named.
 fn longest_follow<'a>(figures: impl Iterator<Item = &'a FollowFigure>) -> Option<&'a FollowFigure> {
     figures.max_by(|a, b| {
         a.seconds
             .cmp(&b.seconds)
             .then(a.at.cmp(&b.at))
             .then_with(|| b.change_id.cmp(&a.change_id))
+            .then(a.may_include_restart.cmp(&b.may_include_restart))
+            .then(a.scan_list_len.cmp(&b.scan_list_len))
     })
 }
 
