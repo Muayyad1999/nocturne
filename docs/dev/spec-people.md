@@ -501,7 +501,7 @@ that has the file.
 | `tasks.run`, `schedules.run_now`, `triggers.fire_now` | what the method they start needs, for whoever pressed (`app.check`), before anything starts | P7b |
 | `playbooks.run`, a task or a schedule with a template in it | `propose`, asked before the first device | P7b |
 | the stream `audit` in `logs.{query, histogram, top, bursts, around, follow}`; detections made from it, their hits and alerts | `audit`: asked for by name it is `forbidden`, asked for among all streams it is left out | P7e |
-| entries of the ISP ledger (`isp.…`) in the trail, by whatever method | `ledger.see` | P1b, P7e |
+| entries of the ISP ledger (`isp.…`) in the trail, by whatever method | `ledger.see` | P1b, P7a, P7e |
 | `terminal.logs.{list, read}` of a session somebody else had | `audit`; shown hidden, and `redact: false` needs `unhide` on its device | P7d |
 | `terminal.{list, close}`, `sftp.{sessions, close}` of somebody else | `manage`: to see that it is open, to which device and since when, and to close it; never to read or type | P7d |
 | the bodies of evidence in `incidents.export`; a kept compliance report in `reports.get` | `read` | P7a |
@@ -595,6 +595,9 @@ ledger.see    whole   isp.{changed, invoices.changed, payments.changed, credits.
 * `dev`: ids outside are taken out of a list; an event left with none, or
   about no device, counts as `whole`.
 * `labs.*` of a lab nobody vouched for counts as `whole`.
+* `job`: whoever may see the job it names (`jobs.changed` is the job itself,
+  the others say `job_id`); `jobs.changed {cleared}` names none and goes to
+  everybody.
 * `own`: sent with `publish_to`; one that names nobody reaches nobody.
 * `whole`, for a limited person: not sent. The stream carries
   `events.withheld {}` instead, at most once in 30 s, on which
@@ -1872,9 +1875,9 @@ everything before P3 can go to `main` as it gets ready, and nobody notices.
 
 | # | Delivery | Owns | Needs | Size |
 |---|---|---|---|---|
-| **P1a** | **A name on every call**: the caller (`caller`, `through`, `background`), the trail's columns and their *Who* on the audit page, jobs with names | `crates/nocturne-app/src/access/{mod,caller}.rs` (new), `app.rs`, `store.rs` (one step of `SCHEMA`), `jobs.rs`, `system.rs`, `testing.rs`, `lib.rs`; the lines named above in `nocturne-lab`, `nocturne-logs` (`background`), and one each in `nocturne-assistant/src/turn.rs`, `nocturne-automation/src/{schedules,triggers}.rs` (`through`) and `nocturne-server/src/server.rs` (the name); `crates/nocturne-suite/tests/access.rs` (new); `ui/src/api/types/people.ts` (new, this document's types), `ui/src/pages/ops/Audit.tsx`, `ui/src/pages/settings/You.tsx` (new, with *Your name in records*, `general.my_name`) and its line in `sections.ts` and `index.tsx` | the SNMP work and the repair of the vault's and host keys' dialogs in `nocturne-app` landed | medium |
-| **P1b** | **One door**: rights, table, door, the other functions of `App` but `acting_for`, leases, the rules for events and settings (and the section `access`), hiding, `people.me` for the desk, `access.rights` | `access/{rights,table,door,lease,hide,sections,me}.rs` (new), its call in `app.rs`; `settings.rs`, `inventory.rs` (the rule about logins), `connect.rs` (the handler of `devices.exec`), `testing.rs`; `lab_is_made_up` in `nocturne-lab`; the suite's `access.rs`; `docs/dev/features/README.md`, `docs/ARCHITECTURE.md` (a paragraph each) | P1a | large |
-| **P2** | **People, the engine's half**: accounts, passwords, sessions, keys, links, waits, proof, `people.*`, `access.*`, `acting_for`, `holders`, the `Doorkeeper`; a link drawn as a picture | `access/{people,password,sessions,keys,links,slow,picture,rpc}.rs`, `access/common.txt` (new), a line in `access/mod.rs`, a person's own look in `settings.rs`; `qrcode` in the core's `Cargo.toml`; `THIRD-PARTY-NOTICES.md` | P1b | large |
+| **P1a** | **A name on every call**: the caller (`caller`, `through`, `background`), the trail's columns and their *Who* on the audit page, jobs with names | `crates/nocturne-app/src/access/{mod,caller}.rs` (new), `app.rs`, `store.rs` (one step of `SCHEMA`), `jobs.rs`, `system.rs`, `testing.rs`, `lib.rs`; the lines named above in `nocturne-lab`, `nocturne-logs` (`background`), and one each in `nocturne-assistant/src/turn.rs`, `nocturne-automation/src/{schedules,triggers}.rs` (`through`) and `nocturne-server/src/server.rs` (the name); `crates/nocturne-ops/src/audit.rs` (`who` and `via` in `audit.search` and `.actions`); `crates/nocturne-suite/tests/access.rs` (new); `ui/src/api/types/people.ts` (new, this document's types), `ui/src/pages/ops/Audit.tsx` with its types in `types/ops.ts`, `ui/src/pages/settings/You.tsx` (new, with *Your name in records*, `general.my_name`) and its line in `sections.ts` and `index.tsx` | the SNMP work and the repair of the vault's and host keys' dialogs in `nocturne-app` landed | medium |
+| **P1b** | **One door**: rights, table, door, the other functions of `App` but `acting_for`, leases, the rules for events and settings (and the section `access`), hiding, `people.me` and its `.save` for the desk, `access.rights` | `access/{rights,table,door,lease,hide,sections,me}.rs` (new), its call in `app.rs`; `settings.rs`, `inventory.rs` (the rule about logins), `connect.rs` (the handler of `devices.exec`), `jobs.rs` (who sees which), `system.rs` (`app.info`, `audit.list`), `testing.rs`; `lab_is_made_up` in `nocturne-lab`; the suite's `access.rs`; `docs/dev/features/README.md`, `docs/ARCHITECTURE.md` (a paragraph each) | P1a | large |
+| **P2** | **People, the engine's half**: accounts, passwords, sessions, keys, links, waits, proof, `people.*`, `access.*`, `acting_for`, `holders`, the `Doorkeeper`; a link drawn as a picture | `access/{people,password,sessions,keys,links,slow,picture,rpc}.rs`, `access/common.txt` (new), a person's own look in `settings.rs`, the waits of `vault.unlock` in `system.rs`, `testing.rs`; `qrcode` in the core's `Cargo.toml`; `THIRD-PARTY-NOTICES.md` | P1b | large |
 | **P3** | **People, the server's half**: nobody and the doorkeeper, routes, cookies, the filtered stream, proxies, `recover` | `crates/nocturne-server/src/{auth,events,guard,options,router,rpc,server,state,lib,token}.rs`, `session.rs`, `recover.rs` (new), `cli/{mod,serve}.rs`, `tests/it/*`; `docs/dev/spec-server.md` | P2, which lands the signatures of the `Doorkeeper` first. **It lands behind P6 and P7a to P7g**: each of them closes a door that stands open until then | medium |
 | **P4a** | **What a person may press**: `useMay`, `Who`, `ProofDialog`, `denied`, in their final form | `ui/src/app/Access/{useMay.ts,Who.tsx,ProofDialog.tsx,index.ts}` (new), `ui/src/api/hooks.ts`, `ui/src/design/{Button,Menu}`, `ui/src/dev/mock.ts` | P1a's types | small |
 | **P4b** | **Signing in**, and a shell that knows who is there | `ui/src/app/Access/{SignIn,Sheet,Person}.tsx` (new), `ui/src/api/{client,errors,token,queryClient}.ts`, `transports/http.ts`, `ui/src/main.tsx`, `ui/src/app/{App.tsx,AppShell.tsx,routes.tsx,destinations.ts,builtins.ts}`, `Nav/Nav.tsx`, `Header/Header.tsx`, `VaultGate/`, `TokenGate/`; `docs/dev/spec-ui.md` | P4a, P3 for the end-to-end test; the discovery screen and local alerts landed | medium |
@@ -1886,17 +1889,17 @@ everything before P3 can go to `main` as it gets ready, and nobody notices.
 | **P5** | **People, keys, rules, you** | `ui/src/pages/settings/{People,PersonDrawer,Keys,Rules}.tsx` (new), `You.tsx`, `sections.ts`, `index.tsx`; `ui/tests/people.{spec,shots}.ts` (new); `docs/dev/spec-ui-pages.md` | P3, P4b; P6 and P7b for *Rules* and *Take over* | medium |
 | **P6** | **Changes with two names**, and their lines for readers only | `crates/nocturne-changes/src/{model,rpc,db,apply,redact,rollback,autonomy,settings}.rs`, `tests/two_people.rs` (new); `ui/src/pages/changes/*`, `types/changes.ts`; `features/changes.md` | P1b, P4a, `holders` from P2; the dead-man-switch work in this crate landed | medium |
 | **P7a** | **Operations with names** | `crates/nocturne-ops/src/*`, `ui/src/pages/ops/*`, `ui/src/app/KeepAsEvidence/`, `types/ops.ts`; `features/ops.md` | P1b, P4a | medium |
-| **P7b** | **What runs by itself has a person**, and prints nothing to those who may not read | `crates/nocturne-automation/src/{model,db,schedules,triggers,tasks,runner,playbooks,templates}.rs`, `ui/src/pages/automation/*`, `types/automation.ts`; `features/automation.md` | P1b, P4a, `acting_for` from P2 | medium |
+| **P7b** | **What runs by itself has a person**, and prints nothing to those who may not read | `crates/nocturne-automation/src/{model,db,schedules,triggers,tasks,runner,compare,playbooks,templates}.rs`, `ui/src/pages/automation/*`, `types/automation.ts`; `features/automation.md` | P1b, P4a, `acting_for` from P2 | medium |
 | **P7c** | **The assistant as the person asking** | `crates/nocturne-assistant/src/{chats,turn,view,usage,prompt}.rs`, `tools/{mod,boundary}.rs`, `ui/src/pages/assistant/*`, `ui/src/app/AssistantDock/`, `types/ai.ts`; `features/assistant.md` | P1b, P4a; the approvals fix in this crate landed | small |
 | **P7d** | **Terminals of one's own** | `crates/nocturne-terminal/src/{model,session,api,open,sftp,logs}.rs`, `snippets/send.rs`, `ui/src/pages/terminal/*`, `types/terminal.ts`; `features/terminal.md` | P1b, P4a | small |
-| **P7e** | **Logs, detections, and a trail with a life of its own** | `crates/nocturne-logs/src/{query,tail,lib,db,settings}.rs`, `forward/{mod,wire}.rs`, `crates/nocturne-detect/src/{catalogue,hits,rpc}.rs`, `checks/audit.rs`; `features/{logs,detect}.md` | P1b | small |
+| **P7e** | **Logs, detections, and a trail with a life of its own** | `crates/nocturne-logs/src/{query,tail,lib,db,settings}.rs`, `forward/{mod,wire}.rs`, `crates/nocturne-detect/src/{catalogue,hits,rpc,sources}.rs`, `checks/audit.rs`; `features/{logs,detect}.md` | P1b | small |
 | **P7f** | **Alerts with names**, channels that keep their password | `crates/nocturne-monitor/src/{alerts,db,maintenance,model,notify}.rs`, `ui/src/pages/monitoring/*`, *Acknowledge* in `ui/src/app/LocalAlerts/`, `types/monitor.ts`; `features/monitor.md` | P1b, P4a; the alert work landed, engine and screen | small |
 | **P7g** | **What is kept and quoted**: rules tried, findings, probes; who saved the policy or the configuration a remedy comes from | `crates/nocturne-config/src/{compliance,intended,handoff,db}.rs`, `compliance/{eval,model,remediate}.rs`; `crates/nocturne-insights/src/{model,rpc,scan}.rs`; `crates/nocturne-toolbox/src/probe/{history,quick}.rs`; `features/{config,insights,toolbox}.md` | P1b | medium |
 | **P8a** | **Places, the core** | `access/places.rs` (new), `inventory.rs`, `credentials.rs`, `connect.rs` (host keys); *where* in `PersonDrawer.tsx`; `crates/nocturne-suite/tests/places.rs` (new) with the rows that are ready | P2, P5 | medium |
 | **P8b** | … monitoring, the map, labs | the handlers of the `narrow` and `thing` rows of `nocturne-monitor`, `-topology`, `-lab`; those rows, in the table and in the test | P8a, P7f | medium |
 | **P8c** | … configurations, logs, insights | the same in `nocturne-config`, `-logs`, `-detect`, `-insights` | P8a, P7e, P7g | medium |
 | **P8d** | … operations, changes, automation | the same in `nocturne-ops`, `-changes`, `-automation` | P8a, P6, P7a, P7b | medium |
-| **P9** | **Visits and codes on walls** | `access/{visits,public}.rs` (new); the visit's lines in the server's `session.rs` and `rpc.rs`; `ui/src/visit/`, `ui/src/pages/settings/Visits.tsx`, `ui/tests/visit.spec.ts` (new), a line each in `routes.tsx` and `sections.ts` | P2 to P5 | large |
+| **P9** | **Visits and codes on walls** | `access/{visits,public}.rs` (new), `as_visit` in `testing.rs`; the visit's lines in the server's `session.rs` and `rpc.rs`; `ui/src/visit/`, `ui/src/pages/settings/Visits.tsx`, `ui/tests/visit.spec.ts` (new), a line each in `routes.tsx` and `sections.ts` | P2 to P5 | large |
 | **P10** | **The second factor** | `access/second.rs`, `ui/src/app/Access/Second.tsx` (new), a line in `slow.rs` and in `You.tsx`; `hmac` and `sha1` in the core's `Cargo.toml` | P2, P5 | small |
 | **P11** | **A phone by picture** | `access/phones.rs`, `ui/src/app/Access/Phone.tsx` (new), a line in `You.tsx` and in the person's menu, its lines in `session.rs` | P3 to P5 | medium |
 
@@ -1908,9 +1911,9 @@ P11; the appendices. The racks and the cameras need P1a to put real names in
 their records, P8a for rights by place and P9 for visits, and work without any
 of it until then.
 
-Shared lists (`access/table.rs` and `nocturne-assistant`'s `boundary.rs`) are
-edited by one hand: a delivery that runs beside another quotes its rows in its
-report, and they are added when it is merged.
+Shared lists (`access/{mod,table,sections}.rs` and `nocturne-assistant`'s
+`boundary.rs`) are edited by one hand: a delivery that runs beside another
+quotes its lines in its report, and they are added when it is merged.
 
 ## Not building, and why
 
