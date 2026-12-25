@@ -1,0 +1,149 @@
+[
+ {
+  "name": "arp: what answers for a whole network makes a host of each address",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "            .map_or(0, |addresses| addresses - 1)\n",
+  "new": "            .map_or(0, |addresses| addresses - addresses)\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::what_answers_arp_for_a_whole_network"
+ },
+ {
+  "name": "arp: the IPv6 addresses of a host count as others that it answers for",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    !typed_in(neighbour) && neighbour.address.parse::<Ipv4Addr>().is_ok()\n",
+  "new": "    !typed_in(neighbour)\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::what_answers_arp_for_a_whole_network"
+ },
+ {
+  "name": "arp: an address somebody typed in counts as one that was answered for",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    !typed_in(neighbour) && neighbour.address.parse::<Ipv4Addr>().is_ok()\n",
+  "new": "    neighbour.address.parse::<Ipv4Addr>().is_ok()\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::what_answers_arp_for_a_whole_network"
+ },
+ {
+  "name": "arp: an entry somebody typed in is taken for a host",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "            .filter(|neighbour| !typed_in(neighbour))\n",
+  "new": "            .filter(|neighbour| !neighbour.mac.is_empty())\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::a_host_that_answers_only_arp"
+ },
+ {
+  "name": "arp: nothing says how many addresses were left out",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "    if !answered_for.is_empty() {\n",
+  "new": "    if answered_for.len() > 1_000 {\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::what_answers_arp_for_a_whole_network"
+ },
+ {
+  "name": "arp: the evidence does not say that others have the same hardware address",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    let others = match neighbours.others(neighbour) {\n",
+  "new": "    let others = match 0 * neighbours.others(neighbour) {\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::what_answers_arp_for_a_whole_network"
+ },
+ {
+  "name": "data: a scan deleted in another window stays on the screen",
+  "file": "ui/src/pages/discovery/data.ts",
+  "old": "      'discovery.finished',\n      'discovery.scans_changed',\n",
+  "new": "      'discovery.finished',\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "again: identify: an agent that says nothing has answered",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "            Ok(info) if !info.is_empty() => {",
+  "new": "            Ok(info) if info != Default::default() || info.is_empty() => {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::an_agent_that_tells"
+ },
+ {
+  "name": "again: db: the oldest scan is listed first",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "    scans.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));",
+  "new": "    scans.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.id.cmp(&b.id)));",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::scans_are_listed"
+ },
+ {
+  "name": "again: scan: finds past the cap are not even told to be read",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "                if streamed.load(Ordering::Relaxed) >= FOUND_EVENTS {",
+  "new": "                if streamed.load(Ordering::Relaxed) >= u64::MAX {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::a_screen_is_told"
+ },
+ {
+  "name": "again: scan: a sweep of public space does not say so in its log",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "        ctx.warn(\"this scan covers public address space, as `allow_public` asked\");",
+  "new": "        let _ = &ctx;",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::targets"
+ },
+ {
+  "name": "again: index: a scan is deleted although the answer was no",
+  "file": "ui/src/pages/discovery/index.tsx",
+  "old": "    if (!sure) return;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "again: crawl: ARP entries past the first 256 are dropped in silence",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "        if arp.len() > ARP_PER_DEVICE {",
+  "new": "        if arp.len() > usize::MAX - 1 {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::a_switch_with_more_arp"
+ },
+ {
+  "name": "again: crawl: every ARP entry is a candidate however many there are",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "        for entry in arp.into_iter().take(ARP_PER_DEVICE) {",
+  "new": "        for entry in arp.into_iter() {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::a_switch_with_more_arp"
+ },
+ {
+  "name": "again: crawl: a table that could not be read is not mentioned",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    for problem in &snapshot.problems {",
+  "new": "    for problem in snapshot.problems.iter().take(0) {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::a_table_that_cannot"
+ },
+ {
+  "name": "again: crawl: a device it added still counts as new",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "            if find.lab_id.is_none() && find.address == found.address {",
+  "new": "            if find.lab_id.is_some() && find.address == found.address {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::what_a_crawl_adds"
+ },
+ {
+  "name": "again: identify: whatever port 443 says is an SSH banner",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "        if answer.port == SSH_PORT\n            && let Some(banner)",
+  "new": "        if answer.port != TELNET_PORT\n            && let Some(banner)",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping::what_an_ssh_server"
+ },
+ {
+  "name": "again: crawl: what is ignored is added all the same",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "            if plan.add && found.ignored {\n",
+  "new": "            if plan.add && found.ignored && !found.identified() {\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::an_ignored_address"
+ },
+ {
+  "name": "crawl: a device that showed none of its tables counts as read",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    if snapshot.neighbors.is_none() && snapshot.arp.is_none() && snapshot.routes.is_none() {\n",
+  "new": "    if snapshot.neighbors.is_none() && snapshot.arp.is_none() && snapshot.routes.is_some() {\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::a_table_that_cannot"
+ },
+ {
+  "name": "crawl: a device with one table missing counts as unread",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    if snapshot.neighbors.is_none() && snapshot.arp.is_none() && snapshot.routes.is_none() {\n",
+  "new": "    if snapshot.neighbors.is_none() || snapshot.arp.is_none() {\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::a_table_that_cannot"
+ },
+ {
+  "name": "crawl: a lab device that does not show its addresses is not mentioned",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "            Ok(snapshot) if snapshot.interfaces.is_some() => continue,\n",
+  "new": "            Ok(snapshot) if snapshot.interfaces.is_some() || !snapshot.problems.is_empty() => continue,\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling::a_lab_device_that_does_not"
+ }
+]
