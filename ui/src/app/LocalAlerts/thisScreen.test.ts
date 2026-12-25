@@ -27,22 +27,28 @@ describe('this screen', () => {
       own_sound: { name: 'gong.ogg', bytes: 48_000, duration_ms: 2_400, severities: ['critical'] },
     };
     expect(parsePrefs(mine)).toEqual(mine);
+    expect(parsePrefs(DEFAULT_PREFS)).toEqual(DEFAULT_PREFS);
 
+    const without = (field: string) => ({ ...mine, [field]: undefined });
+    const soundWith = (patch: object) => ({ ...mine, own_sound: { ...mine.own_sound, ...patch } });
     for (const odd of [
       null,
       'loud',
       [],
+      ...Object.keys(mine).map(without),
+      ...Object.keys(mine.own_sound ?? {}).map((field) => soundWith({ [field]: undefined })),
+      soundWith({ severities: ['critical', 'loud'] }),
+      soundWith({ severities: 'critical' }),
+      { ...mine, own_sound: 'gong.ogg' },
       { ...mine, v: 2 },
-      { ...mine, v: undefined },
-      { ...mine, volume: 'loud' },
       { ...mine, volume: 140 },
+      { ...mine, volume: -1 },
       { ...mine, listen: ['builtin.screens', 7] },
       { ...mine, listen: 'some' },
       { ...mine, muted_until: 'forever' },
       { ...mine, sound: 'yes' },
-      { ...mine, own_sound: { name: 'gong.ogg', severities: ['loud'] } },
     ]) {
-      expect(parsePrefs(odd)).toEqual(DEFAULT_PREFS);
+      expect(parsePrefs(odd), JSON.stringify(odd)).toEqual(DEFAULT_PREFS);
     }
 
     // What a browser has kept is read the same way.
@@ -59,6 +65,8 @@ describe('this screen', () => {
     setThisScreen({ volume: 150, sound: false });
     expect(getThisScreen()).toMatchObject({ volume: 100, sound: false, title_mark: true });
     expect(JSON.parse(storage.getItem(PREFS_KEY) ?? 'null')).toMatchObject({ v: 1, volume: 100, sound: false });
+    setThisScreen(({ volume }) => ({ volume: volume - 100.6 }));
+    expect(getThisScreen().volume).toBe(0);
     setThisScreen({ listen: 'some' as never });
     expect(getThisScreen().listen).toBe('all');
 

@@ -505,6 +505,12 @@ describe('a test of a channel', () => {
     expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
     await pass(3_000);
     expect(screen.sirens()).toBe(1);
+    // Played already, whatever the browser does with the page's audio now.
+    screen.audio.made[0]?.suspendByBrowser();
+    expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+    screen.click();
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
 
     screen.setPrefs({ muted_until: 'manual' });
     screen.emit('notify.screen_tested', tested);
@@ -525,6 +531,16 @@ describe('a test of a channel', () => {
       other.emit('notify.screen_tested', tested);
       expect(other.lines()).toMatchObject([{ kind: 'test', silence, heldBack: false }]);
     }
+  });
+
+  it('waits for no click once there was one, though another tab was clicked after it and plays', async () => {
+    const screen = await started(screenHarness());
+    screen.emit('notify.screen_tested', tested);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', heldBack: true }]);
+    vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
+    screen.click();
+    await pass(0);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
   });
 
   it('asked for twice in a row is one sound, and is said once', async () => {
