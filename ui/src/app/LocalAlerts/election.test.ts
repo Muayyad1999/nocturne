@@ -89,6 +89,64 @@ describe('one tab plays', () => {
     expect([silent.sirens(), able.sirens()]).toEqual([0, 1]);
   });
 
+  it('the click that turns sound on is heard at once, not at the next look', async () => {
+    const { tab } = tabsWithLocks();
+    const screen = tab('one');
+    screen.start();
+    await vi.advanceTimersByTimeAsync(0);
+    screen.announce(firing());
+    await vi.advanceTimersByTimeAsync(5_000);
+    screen.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.sirens()).toBe(1);
+  });
+
+  it('a tab leaves nothing behind: not a request for each click, and not the lock when it can no longer play', async () => {
+    const locks = fakeLocks();
+    const elect = (id: string) => createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() });
+    const [one, two] = [elect('one'), elect('two')];
+    for (const election of [one, two]) election.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(0);
+    // A person who goes from one to the other all day.
+    for (let click = 0; click < 50; click += 1) {
+      (click % 2 ? one : two).clicked();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect([one.isSpeaker(), two.isSpeaker()]).toEqual([true, false]);
+    expect(locks.waiting(SPEAKER_LOCK)).toBe(1);
+    // Clicked again where it plays already: nothing changes.
+    const lost = vi.fn();
+    one.subscribe(lost);
+    one.clicked();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lost).not.toHaveBeenCalled();
+
+    // The browser takes its sound away: the other one plays.
+    one.setCanPlay(false);
+    expect(lost).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.isSpeaker(), two.isSpeaker()]).toEqual([false, true]);
+    // Its sound comes and goes while the lock is on its way to it: it does not keep it.
+    two.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(locks.holders.size).toBe(0);
+    one.setCanPlay(true);
+    one.setCanPlay(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.isSpeaker(), locks.holders.size, locks.waiting(SPEAKER_LOCK)]).toEqual([false, 0, 0]);
+  });
+
+  it('the desktop application asks nobody, though its page has locks and channels too', async () => {
+    const { manager } = fakeLocks();
+    const request = vi.spyOn(manager, 'request');
+    const election = createElection({ desktop: true, locks: manager, BroadcastChannel: fakeBroadcast(), id: 'window', now: () => Date.now() });
+    expect([election.mode, election.isSpeaker()]).toEqual(['desktop', true]);
+    election.setCanPlay(true);
+    election.clicked();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('without locks the tab clicked last among those that can play plays', async () => {
     expect(electFrom([{ id: 'b', canPlay: true, clickedAt: 0 }, { id: 'a', canPlay: true, clickedAt: 0 }])).toBe('a');
     expect(electFrom([{ id: 'a', canPlay: true, clickedAt: 5 }, { id: 'b', canPlay: true, clickedAt: 9 }, { id: 'c', canPlay: false, clickedAt: 12 }])).toBe('b');
@@ -170,6 +228,8 @@ describe('one tab plays', () => {
     expect(request).toHaveBeenCalledTimes(2);
     expect([a.mode, b.mode]).toEqual(['broadcast', 'broadcast']);
     expect([a.isSpeaker(), b.isSpeaker()]).toEqual([true, false]);
+    // What each could play was known before the browser refused, and is not lost.
+    expect([await a.playsElsewhere(), await b.playsElsewhere()]).toEqual([false, true]);
     expect(changes).toHaveBeenCalled();
     b.clicked();
     expect([a.isSpeaker(), b.isSpeaker()]).toEqual([false, true]);

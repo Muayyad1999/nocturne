@@ -132,21 +132,20 @@ export function createElection(apis: ElectionApis): Election {
 
 /** Whether a lock request ended because it was withdrawn or its lock was taken over, and not because locks are refused. */
 function takenOver(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
+  return (error as Error | null)?.name === 'AbortError';
 }
 
 function lockElection(locks: LockManager, notify: () => void, onRefused: () => void): Behaviour {
   let canPlay = false;
   let holding = false;
-  let disposed = false;
   /** A click that came before this tab's audio ran: it takes the lock once it can. */
   let clickedWhileUnable = false;
-  /** The request in flight; a newer one makes an older one's outcome irrelevant. */
+  /** This tab's one request, from asking until the lock is given back or lost. What becomes of any other is not looked at. */
   let current: { abort: AbortController; release: () => void } | null = null;
 
   const ask = (steal: boolean) => {
+    // Clicked while it waits its turn: it need not wait any more.
     current?.abort.abort();
-    current?.release();
     const abort = new AbortController();
     let release = () => {};
     const held = new Promise<void>((resolve) => {
@@ -158,38 +157,31 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
     const options: LockOptions = steal ? { steal: true } : { signal: abort.signal };
     locks
       .request(SPEAKER_LOCK, options, async () => {
+        // Withdrawn when the lock was already on its way.
         if (current !== mine) return;
         holding = true;
         notify();
         await held;
       })
-      .then(
-        () => {
-          if (current !== mine) return;
-          holding = false;
-          current = null;
-          notify();
-        },
-        (error: unknown) => {
-          if (current !== mine) return;
-          holding = false;
-          current = null;
-          if (disposed) return;
-          if (!takenOver(error)) {
-            // The browser has locks and does not let this page use them (site
-            // data blocked). Asking again would be refused again, at once and
-            // for ever; the tabs elect without.
-            onRefused();
-            return;
-          }
-          notify();
-          // Taken over by a tab that was clicked: ask again and wait.
-          if (canPlay) ask(false);
-        },
-      );
+      .catch((error: unknown) => {
+        if (current !== mine) return;
+        holding = false;
+        current = null;
+        if (!takenOver(error)) {
+          // The browser has locks and does not let this page use them (site
+          // data blocked). Asking again would be refused again, at once and
+          // for ever; the tabs elect without.
+          onRefused();
+          return;
+        }
+        notify();
+        // Taken over by a tab that was clicked: ask again and wait.
+        ask(false);
+      });
   };
 
-  const releaseAll = () => {
+  /** Withdraws the request, or gives the lock back. */
+  const letGo = () => {
     const was = holding;
     current?.abort.abort();
     current?.release();
@@ -216,7 +208,7 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
       if (next === canPlay) return;
       canPlay = next;
       if (!canPlay) {
-        releaseAll();
+        letGo();
         return;
       }
       ask(clickedWhileUnable);
@@ -229,10 +221,7 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
       }
       if (!holding) ask(true);
     },
-    dispose() {
-      disposed = true;
-      releaseAll();
-    },
+    dispose: letGo,
   };
 }
 

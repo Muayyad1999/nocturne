@@ -86,12 +86,12 @@ export const RESOLVED_CHIME: readonly Note[] = chime(E6, C6);
 
 /**
  * The notes of a sound. The chime of a resolved notice falls where a firing
- * one rises; every other sound is the same for both. `none` is no notes.
+ * one rises; every other sound is the same for both. `none` is no notes, and
+ * so is a sound an engine newer than this page may name.
  */
 export function scoreFor(sound: ScreenSound, stage: 'firing' | 'resolved' = 'firing'): readonly Note[] {
-  if (sound === 'none') return [];
   if (sound === 'chime' && stage === 'resolved') return RESOLVED_CHIME;
-  return SCORES[sound] ?? [];
+  return (SCORES as Partial<Record<ScreenSound, readonly Note[]>>)[sound] ?? [];
 }
 
 /** When the last note of a score ends, in seconds. */

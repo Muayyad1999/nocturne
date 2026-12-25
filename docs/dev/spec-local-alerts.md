@@ -371,8 +371,12 @@ smallest difference between its own clock when an event arrived and that
 event's `at` (the network only ever adds to it), and reads engine time as its
 own clock minus that difference (`clock.ts`). Until an event has arrived it
 takes the difference as zero. In the desktop the engine is in the same
-process and the difference is a few milliseconds. Quiet hours and "muted
-until" are times of day on this screen's own clock (Decision 5).
+process and the difference is a few milliseconds. When either clock is set —
+an event stamped more than a second before the last one, or a clock here that
+moved otherwise than the time that passed — the differences seen before that
+are thrown away: kept for their ten minutes, they would make a new notice look
+minutes old, and one without repeats would never be heard. Quiet hours and
+"muted until" are times of day on this screen's own clock (Decision 5).
 
 ### Sounds
 
@@ -408,18 +412,25 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   may run only once a minute after five minutes (Chromium throttles them;
   whether a desktop window hidden in the tray is throttled the same way is a
   check by hand): at the default of 60 s every slot still falls inside its
-  window; at 30 s every other slot may pass in silence.
+  window; at 30 s every other slot may pass in silence. A look that comes so
+  late plays what is due at once: a burst's two seconds would be another
+  minute there, and the slot over.
 * **Stops** at once, on every screen, when the alert is acknowledged,
-  resolved or snoozed (its `alerts.changed`); a snoozed alert's slots pass
-  in silence, and the slots still ahead when `snoozed_until` passes sound —
-  no event says that a snooze ended, so each screen watches `snoozed_until`
-  in engine time. **Silence here** stops it on this screen only.
+  resolved or snoozed (its `alerts.changed`) — also in the middle of its
+  sound and of its line, once every alert they are for has been answered; a
+  line that also names what nobody can answer (a resolved notice, a test) is
+  said to its end. A snoozed alert's slots pass in silence, and the slots
+  still ahead when `snoozed_until` passes sound — no event says that a snooze
+  ended, so each screen watches `snoozed_until` in engine time. **Silence
+  here** stops it on this screen only.
 * **The cap.** After the last slot the strip says "Sound stopped after the
   channel's 10 rings; still firing, not acknowledged". The signs stay.
 * **Bursts.** Everything due within 2 s is one sound — the worst severity's
-  — and one spoken line. At most 12 sounds start in a minute; what the limit
-  holds back is counted on the strip ("4 alerts made no sound: too many at
-  once").
+  — and one spoken line, for the alerts as they are when it plays. At most 12
+  sounds start in a minute; what the limit holds back is counted on the strip
+  ("4 alerts made no sound: too many at once"). A person's own sound can
+  still be playing when the next burst is due: one for something worse goes
+  on and stands for both, any other gives way to the new one.
 
 ### Quiet hours, mute, silence here
 
@@ -473,7 +484,7 @@ the instance, the value and an acknowledgement note are never in either.
 |---|---|---|
 | Firing | "Critical alert: Device down." — with the device: "Critical alert on CORE-SW1: Device down." | "Critical alert" / "Device down" — with the device: "Critical alert on CORE-SW1" / "Device down" |
 | Resolved | "Resolved: Device down." — with the device: "Resolved on CORE-SW1: Device down." | none, as today |
-| More than three due at once | "5 new alerts, 2 critical." | one each; in the desktop the gap applies (below) |
+| More than three due at once | "5 new alerts, 2 critical." — with resolved ones among them: "5 new alerts, 2 critical. 4 alerts resolved." | one each; in the desktop the gap applies (below) |
 | A test | "This is a test of the screen channel Nocturne screens. No device is in trouble." | "Nocturne test notification" / "A test of the screen channel Nocturne screens. No device is in trouble." |
 
 Speech uses the platform's own synthesis, through the Web Speech API
@@ -508,11 +519,14 @@ Speech uses the platform's own synthesis, through the Web Speech API
   **Acknowledge…**, **Silence here** (then **Dismiss here**), **Open**
   (Monitoring → Alerts with `?alert=<id>`, which opens its drawer) and
   **Mute here** (15 minutes, an hour, four hours, until unmuted). A press on
-  the line in the half second after it changed does nothing, so a click
-  aimed at what was there acknowledges nothing. A resolved alert's line reads
-  "Resolved" for ten seconds and goes; a test takes the line for ten seconds
-  — "Test of Nocturne screens — no device is in trouble", with Dismiss — and
-  the line goes back to what rings.
+  an alert's own buttons in the half second after its line changed does
+  nothing, so a click aimed at what was there acknowledges nothing; **Mute
+  here** and the list belong to no one alert and always answer, so that a
+  storm that changes the line every moment takes neither away. A resolved
+  alert's line waits behind whatever rings, reads "Resolved" for ten seconds
+  and goes; a test takes the line for ten seconds — "Test of Nocturne screens
+  — no device is in trouble", with why this screen makes no sound for it when
+  it makes none, and Dismiss — and the line goes back to what rings.
 * **Acknowledge…** opens the strip's own small dialog (`AckDialog.tsx`: the
   alert, an optional note, Acknowledge and Cancel) and calls `alerts.ack
   {id, note}`. `Esc` and Cancel acknowledge nothing. (The Alerts tab's row
@@ -619,21 +633,28 @@ asks again and waits. Web Locks exist only in a secure context; over plain
 HTTP (a server started with `--allow-insecure-http`) the tabs elect over a
 `BroadcastChannel` named `nocturne.screen` (a heartbeat each second; of the
 tabs whose audio runs, the one clicked last plays, else the one with the
-lowest id). Where neither exists every tab plays, and the settings say so.
-The desktop application has one window and elects nothing. What has been
-played is shared between tabs (`nocturne.screen.heard` in `localStorage`:
-alert id → last slot played, pruned of alerts no longer ringing), so a tab
-that takes over does not play again what another tab played.
+lowest id; a tab answers another's heartbeat, since a hidden tab's own timer
+may run only once a minute). A browser that has locks and refuses them to
+the page (site data blocked) is treated as one that has none. Where neither
+exists every tab plays, and the settings say so. The desktop application has
+one window and elects nothing. What has been played is shared between tabs
+(`nocturne.screen.heard` in `localStorage`: alert id → the last slot this
+screen is done with, how often it sounded and when, pruned of alerts no longer
+ringing), so a tab that takes over does not play again what another tab
+played. What the browser will not keep there (blocked, or no room left) the
+page remembers itself until it is closed.
 
 ### Reload, reconnect and a screen that was away
 
 On start, on reconnect and after `events.lagged`, the screen reads
 `alerts.list {state: "firing", limit: 2000}` and the channels again and
-rebuilds what rings. It plays only the slot engine time is in, and an alert
-without repeats only if its notice went out in the last two minutes and
-`nocturne.screen.heard` says this screen has not played it. Everything else
-is on the strip in silence, marked "announced at 03:12 while this screen was
-closed". Opening Nocturne never sets off every open alert.
+rebuilds what rings; a read that fails is made again, after two seconds and
+then less and less often, up to once a minute. It plays only the slot engine
+time is in, and an alert without repeats only if its notice went out in the
+last two minutes and `nocturne.screen.heard` says this screen has not played
+it. Everything else is on the strip in silence, marked "announced at 03:12
+while this screen was closed". Opening Nocturne never sets off every open
+alert.
 
 ### A person's own sound
 
@@ -665,7 +686,8 @@ decodes falls back to the channel's sound, and the setting says why.
   page's own errors with `getByRole('alert')` across the whole page
   (`ui/tests/automation.spec.ts`), and a second element with that role would
   break them. They say what the strip shows — severity, title, device — to
-  this screen's own screen reader, never the detail.
+  this screen's own screen reader, never the detail; more than three new
+  lines at once are the first of them and how many more.
 * Severity is an icon and a word, never a colour alone. Nothing flashes
   faster than once a second, no large area flashes, and
   `prefers-reduced-motion` stops the alternation.
@@ -881,17 +903,29 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
 
 * from `thisScreen.ts`: `useThisScreen()` (the prefs and a setter),
   `useIsDesktop()`, `useSoundState()`, `useLocalVoices()` (voices load
-  late), `playSample(sound: ScreenSound | 'own')` → `Promise<'played' |
-  'waiting_for_click' | 'unavailable'>` (called from a click),
-  `askForBrowserNotifications()` → `Promise<NotificationPermission |
-  'unavailable'>`;
+  late; `null` without speech at all, `[]` without a local voice),
+  `playSample(sound: ScreenSound | 'own')` → `Promise<'played' |
+  'waiting_for_click' | 'unavailable'>` (called from a click; pressed again,
+  the sample starts over), `turnOnSound()` → `Promise<boolean>` (called from
+  a click), `useGate()` → `{state: 'unavailable' | 'waiting' | 'running',
+  reason: 'click' | 'policy' | null}` (whether sound waits, and whether for a
+  click or for the browser's policy), `muteThisScreen(ms | 'manual')`,
+  `unmuteThisScreen()` and `MUTE_CHOICES` (the four mutes, with their words),
+  `useNotificationAccess()` → `'desktop' | 'insecure' | 'unsupported' |
+  NotificationPermission` and `askForBrowserNotifications()` →
+  `Promise<NotificationPermission | 'unavailable'>`;
+* from `election.ts`: `useElectionMode()` → `'desktop' | 'locks' |
+  'broadcast' | 'every_tab'`, for the settings to say when every tab plays;
 * from `ownSound.ts`: `saveOwnSound(file, severities)` (resolves with
   `OwnSoundInfo`, or rejects with an `Error` whose message is the sentence
-  to show) and `removeOwnSound()`;
+  to show), `removeOwnSound()`, `canKeepOwnSound()`, the limits
+  `OWN_SOUND_MAX_BYTES` and `OWN_SOUND_MAX_MS`, and `useOwnSoundProblem()` →
+  `{problem: string | null}`, why the stored sound does not play;
 * from `speech.ts`: `spokenLine(alert, words, stage)` and
   `notificationWords(alert, words)` → `{title, body}`, where `alert` is
   `Pick<Alert, 'severity' | 'rule_name' | 'device' | 'title'>` and `words`
-  is `Pick<ScreenSettings, 'include_device' | 'include_title'>`.
+  is `Pick<ScreenSettings, 'include_device' | 'include_title'>`; and a
+  test's, `testSpokenLine(name)` and `testNotificationWords(name)`.
 
 ## Screens it touches
 
@@ -1092,6 +1126,12 @@ pass fakes.
   `acknowledging_from_the_strip_asks_first_and_sends_the_note`,
   `a_press_in_the_half_second_after_the_line_changed_does_nothing`,
   `critical_lines_are_announced_assertively_with_the_strips_words_and_never_the_detail`
+* `runtime`, `player`, `memory`, `LocalAlerts`, `statusItem`: what goes wrong
+  around all of it — storage that throws, timers that run once a minute, a
+  list or a method that fails, a clock that is set, a break in the
+  connection, two tabs, an answer in the middle of a sound — through a whole
+  screen (`harness.fixture.ts`) on stand-ins for the browser
+  (`fakes.fixture.ts`)
 * `ui/src/app/Header/pageHeader.test.ts` (new): `the_title_mark_and_the_page_title_have_one_writer`
 * `ui/src/design/Toast/toasts.test.ts` (new): `recording_adds_to_the_bell_without_showing_a_toast`
 
@@ -1231,7 +1271,7 @@ now (`ui/src/pages/discovery/`), and it edits `docs/dev/spec-ui-pages.md`,
 | # | Delivery | Owns | Needs | Size |
 |---|---|---|---|---|
 | 1 | **Screen channels in the engine** | `crates/nocturne-monitor/src/model.rs`, `notify.rs`, `alerts.rs`; `lib.rs` (one call in `on_start`, after `rules::ensure_builtins`); `src/tests/screens.rs` (new); `src/tests/mod.rs` (`mod screens;`); `src/tests/delivery.rs` (the `json!([])` compared after refused saves) and `src/tests/notifications.rs` (the one-channel count), both made to leave `builtin.screens` out; `docs/dev/features/monitor.md` (Notifications and its struct, the RPC rows of `notify.channels.*` and `alerts.summary`, Events, the sentence about lists and the desktop shell, Tests); `ui/src/api/types/monitor.ts` | nothing | medium |
-| 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `Strip.tsx`, `Strip.module.css`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new) | 1's TypeScript types (they can land first, alone) | large |
+| 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `prefs.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `runtime.ts`, `player.ts`, `memory.ts`, `severity.ts`, `Strip.tsx`, `Strip.module.css`, `SeverityMark.tsx`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new) | 1's TypeScript types (they can land first, alone) | large |
 | 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry) | 2's first step (below) | small |
 | 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `NOTES.md` (the files, and `alerts.get` among the methods used) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
 | 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`; `docs/dev/spec-desktop.md` ("Behaviour": Notifications and the tray; "Validation": the check by hand) | 1 | medium |
