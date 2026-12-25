@@ -4,7 +4,8 @@
 //! are in `candidates.rs` and `decide.rs`; these are the rest.
 
 use super::fixtures::{
-    MASTER_MAC, achieving, candidates, ch, figure, link, mbps, scored, share, usage,
+    MASTER_MAC, achieving, candidates, ch, figure, fresh, link, mbps, network, scan, scored, share,
+    usage,
 };
 use crate::{
     Class, Coupling, Decision, End, EngineInput, LinkInput, OtherLink, OwnRadio, evaluate,
@@ -155,6 +156,92 @@ fn a_move_beside_another_link_on_the_mast_pays_for_the_harm_it_does() {
     assert!(beside.not_a_target.is_empty(), "{:?}", beside.not_a_target);
     assert_eq!(synchronised.best, Some(ch(5765, 20)));
     assert_eq!(synchronised.decision, Decision::Proposal);
+}
+
+/// L1 on `from`/20 with 5765, 5745 and 5825 to go to, its surveys clean, and
+/// its master on one mast with the masters of `others`.
+fn on_the_mast(from: u32, others: Vec<OtherLink>) -> EngineInput {
+    let mut input = link(
+        ch(from, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5745, 20), ch(5765, 20), ch(5825, 20)]);
+    input.others = others;
+    input
+}
+
+/// A clean link on 5785/20 whose master hears L1 at `coupled_dbm`.
+fn beside(id: &str, coupled_dbm: Option<f64>) -> OtherLink {
+    OtherLink {
+        link: LinkInput {
+            id: id.to_string(),
+            ..link(
+                ch(5785, 20),
+                vec![usage(&format!("{id}-m"), End::Master, &[])],
+                vec![usage(&format!("{id}-s"), End::Slave, &[])],
+            )
+            .link
+        },
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: vec![MASTER_MAC.to_string()],
+            coupled_dbm,
+            synchronised: false,
+        }],
+    }
+}
+
+#[test]
+fn harm_is_added_over_the_neighbours_and_never_credited() {
+    // Two neighbours lose 0.700 each: the harm is both.
+    let two = vec![beside("link-2", Some(-48.0)), beside("link-3", Some(-48.0))];
+    let both = evaluate(&on_the_mast(5745, two.clone()));
+    let next_to_them = scored(&both, ch(5765, 20));
+    share(next_to_them.harm, 1.4, 1.400);
+    share(next_to_them.a, -0.4, -0.400);
+
+    // From 5765/20, where it harms them today, a move away does them good.
+    // That is no merit of the channel: the harm is 0, and `A` is no more than
+    // what the channel gives this link.
+    let away = evaluate(&on_the_mast(5765, two));
+    let farther = scored(&away, ch(5745, 20));
+    assert_eq!(farther.harm, 0.0);
+    assert_eq!(farther.a, 1.0);
+}
+
+#[test]
+fn a_neighbours_survey_that_heard_this_link_counts_it_once_and_where_it_goes() {
+    // L2's master was scanned while L1 was on 5745/20 and decoded it at
+    // -40 dBm. Left in L2's bins it would stay at 5745/20 wherever L1 goes,
+    // and be counted beside L1's coupling: L2 would seem to have 0.675 of its
+    // need now, and to lose 0.600 to L1 on 5765/20.
+    let mut heard = beside("link-2", None);
+    heard.link.master.surveys = vec![fresh(scan(
+        "l2-scan",
+        End::Master,
+        &[5745, 5765, 5785, 5805, 5825],
+        -95,
+        ch(5785, 20),
+        vec![network("00-0c-42-aa-00-01", 5745, 20, -40)],
+    ))];
+    let outcome = evaluate(&on_the_mast(5745, vec![heard]));
+    let next_to_it = scored(&outcome, ch(5765, 20));
+    share(next_to_it.harm, 0.675, 0.675);
+    // Its level was measured there: nothing stood in for it.
+    assert!(next_to_it.assumed.is_empty(), "{:?}", next_to_it.assumed);
+
+    // A coupling with no level a number could hold is named wherever L1
+    // might go, because nothing shows that it does not reach.
+    let unknown = on_the_mast(5745, vec![beside("link-2", Some(f64::NAN))]);
+    let outcome = evaluate(&unknown);
+    for candidate in [ch(5765, 20), ch(5825, 20)] {
+        assert_eq!(
+            scored(&outcome, candidate).assumed,
+            vec!["the harm to link link-2: the coupling of MAST/L1 is not a finite figure"]
+        );
+    }
 }
 
 #[test]

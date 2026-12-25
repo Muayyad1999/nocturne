@@ -72,6 +72,23 @@ fn the_airtime_is_split_by_the_traffic() {
     );
     figure(even.up_bps.unwrap() / 1e6, 171.428_571_428_571_43, 171.4, 1);
 
+    // Committed and carried: the larger of the two, never both. 50 down
+    // against 100 carried with its headroom, 90 up against 40.
+    let larger = need(
+        &NeedInput {
+            committed_down_bps: Some(50e6),
+            committed_up_bps: Some(90e6),
+            ..traffic(100.0, 40.0)
+        },
+        1.5,
+        0.7,
+        None,
+    )
+    .unwrap();
+    figure(larger.down_bps.unwrap() / 1e6, 300.0, 300.0, 1);
+    figure(larger.up_bps.unwrap() / 1e6, 450.0, 450.0, 1);
+    assert_eq!(larger.source, NeedSource::Committed);
+
     // A committed figure with no traffic history: the even split is an
     // assumption, and the evaluation names it.
     input.link.need = NeedInput {
@@ -145,6 +162,10 @@ fn what_a_link_achieves_is_a_mean_within_the_hour() {
     gaps.push(Sample {
         down_bps: None,
         up_bps: Some(0.0),
+    });
+    gaps.push(Sample {
+        down_bps: Some(0.0),
+        up_bps: None,
     });
     gaps.push(Sample {
         down_bps: Some(f64::NAN),

@@ -154,6 +154,7 @@ fn a_prediction_far_from_what_the_link_achieves_moves_nothing_either_way() {
     // The other way: the surveys predict 0.580 where the link achieves 0.40.
     // The cause is something they did not see, or is not the channel: held.
     let under = achieving_t1(Some(0.40));
+    share(under.base.unwrap(), 0.58, 0.580);
     assert_eq!(under.decision, Decision::Proposal);
     assert!(held_by_row(&under.held_by, 4), "{:?}", under.held_by);
     assert!(
@@ -212,6 +213,13 @@ fn ties_keep_the_current_channel() {
     let by_frequency = evaluate(&two);
     let order: Vec<_> = by_frequency.candidates.iter().map(|c| c.channel).collect();
     assert_eq!(order, vec![ch(5755, 40), ch(5815, 40)]);
+    // Both were measured, and are equal: that is a rank, not a scan that
+    // cannot tell.
+    assert_eq!(scored(&by_frequency, ch(5755, 40)).a, 1.0);
+    assert_eq!(scored(&by_frequency, ch(5815, 40)).a, 1.0);
+    for candidate in &by_frequency.candidates {
+        assert!(candidate.scan_cannot_tell.is_empty(), "{candidate:?}");
+    }
     two.achieved_need_on = vec![ch(5815, 40)];
     let by_history = evaluate(&two);
     let order: Vec<_> = by_history.candidates.iter().map(|c| c.channel).collect();
@@ -258,6 +266,106 @@ fn ties_among_undecoded_channels_do_not_all_go_to_the_lowest_frequency() {
     let order: Vec<_> = near_the_top.candidates.iter().map(|c| c.channel).collect();
     assert_eq!(order, vec![ch(5795, 40), ch(5815, 40)]);
     assert_eq!(near_the_top.best, Some(ch(5795, 40)));
+}
+
+#[test]
+fn ties_go_to_the_channel_that_harms_less_and_stands_farther_from_the_operators_own_radios() {
+    // L1 on 5745/20 may go to 5765/20 or 5825/20. On 5765/20 it has all it
+    // needs and takes 0.100 from L2 beside it; 5825/20 gives it 0.900 and
+    // takes nothing: 0.900 both ways, and the lower frequency is the one that
+    // harms.
+    let harming = |coupled_dbm: f64| {
+        let mut input = link(
+            ch(5745, 20),
+            vec![usage("m", End::Master, &[(5825, 20, -82.7, 100.0)])],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = candidates(&[ch(5765, 20), ch(5825, 20)]);
+        input.others = vec![OtherLink {
+            link: LinkInput {
+                id: "link-2".to_string(),
+                ..link(
+                    ch(5785, 20),
+                    vec![usage("l2-m", End::Master, &[])],
+                    vec![usage("l2-s", End::Slave, &[])],
+                )
+                .link
+            },
+            couplings: vec![Coupling {
+                end: End::Master,
+                name: "MAST/L1".to_string(),
+                addresses: Vec::new(),
+                coupled_dbm: Some(coupled_dbm),
+                synchronised: false,
+            }],
+        }];
+        evaluate(&input)
+    };
+    let order = |outcome: &crate::Outcome| -> Vec<_> {
+        outcome.candidates.iter().map(|c| c.channel).collect()
+    };
+    let tie = harming(-62.7);
+    share(scored(&tie, ch(5765, 20)).harm, 0.1, 0.100);
+    share(scored(&tie, ch(5765, 20)).a, 0.9, 0.900);
+    share(scored(&tie, ch(5825, 20)).a, 0.9, 0.900);
+    assert_eq!(order(&tie), vec![ch(5825, 20), ch(5765, 20)]);
+
+    // Nothing heard anywhere, and one of the operator's own radios on
+    // 5745/20 at the slave's site, too weak there to count: of two clean
+    // channels the farther from it goes first.
+    let mut beside_own = link(
+        ch(5785, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    beside_own.candidates = candidates(&[ch(5765, 20), ch(5825, 20)]);
+    assert_eq!(
+        order(&evaluate(&beside_own)),
+        vec![ch(5765, 20), ch(5825, 20)]
+    );
+    beside_own.link.slave.own = vec![OwnRadio {
+        name: "HILL/wlan3".to_string(),
+        addresses: Vec::new(),
+        channel: ch(5745, 20),
+        coupled_dbm: Some(-90.0),
+        synchronised: false,
+    }];
+    assert_eq!(
+        order(&evaluate(&beside_own)),
+        vec![ch(5825, 20), ch(5765, 20)]
+    );
+}
+
+#[test]
+fn a_tie_is_with_the_best_and_not_with_the_next() {
+    // Three channels, each 0.0006 under the one before it: 5785/20 clean,
+    // and a neighbour on 5825/20 and on 5745/20 for a moment of the day. The
+    // third is within 0.001 of the second and not of the first. A chain of
+    // small steps is not a tie, or the lowest frequency would win it.
+    let mut input = link(
+        ch(5660, 20),
+        vec![usage(
+            "m",
+            End::Master,
+            &[(5825, 20, -70.0, 0.085_714), (5745, 20, -70.0, 0.171_429)],
+        )],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5745, 20), ch(5785, 20), ch(5825, 20)]);
+    let outcome = evaluate(&input);
+    let ranked: Vec<_> = outcome
+        .candidates
+        .iter()
+        .map(|c| (c.channel, (c.a * 1e4).round() / 1e4))
+        .collect();
+    assert_eq!(
+        ranked,
+        vec![
+            (ch(5785, 20), 1.0),
+            (ch(5825, 20), 0.9994),
+            (ch(5745, 20), 0.9988)
+        ]
+    );
 }
 
 /// A usage survey of T1's link at one end, `hours_ago` before the
@@ -340,6 +448,27 @@ fn four_evaluations_of_one_survey_are_not_persistence() {
     assert_eq!(persisted.decision, Decision::Proposal);
     assert!(persisted.held_by.is_empty(), "{:?}", persisted.held_by);
     assert!(!persisted.trial);
+
+    // The same evidence resting on one assumption the caller made is a
+    // trial, with nothing held.
+    input.assumed = vec!["the busy hours".to_string()];
+    let assuming = evaluate(&input);
+    assert!(assuming.held_by.is_empty());
+    assert!(assuming.trial);
+    input.assumed.clear();
+
+    // Three days, the first of them six days ago at the slave: two within
+    // the last five.
+    let too_long_ago = t1_survey(End::Slave, 6 * 24, true, qualified(best));
+    let recent = std::mem::replace(&mut input.link.slave.surveys[0], too_long_ago);
+    let stretched = evaluate(&input).held_by;
+    assert!(
+        stretched.iter().any(|held| held.starts_with("row 5")
+            && held
+                .contains("on 3 different days at the master and 2 different days at the slave")),
+        "{stretched:?}"
+    );
+    input.link.slave.surveys[0] = recent;
 
     // Three surveys on one day are one day.
     let one_day = |end: End| {
@@ -454,6 +583,26 @@ fn a_master_only_candidate_is_a_trial_and_not_a_non_target() {
         statement.text,
         "Nocturne cannot read the slave's list: approving states that the slave looks on 5785 MHz"
     );
+
+    // Surveyed at both ends while it could still be asked, and since taken out
+    // of the inventory: every row that asks for evidence holds, and a person
+    // still has to state that the slave will follow. Always a trial.
+    let best = ch(5795, 40);
+    let mut gone = t1_achieving();
+    let three_days = |end: End| {
+        vec![
+            t1_survey(end, 49, false, qualified(best)),
+            t1_survey(end, 25, false, qualified(best)),
+            t1_survey(end, 1, true, None),
+        ]
+    };
+    gone.link.master.surveys = three_days(End::Master);
+    gone.link.slave.surveys = three_days(End::Slave);
+    gone.link.slave.radio = None;
+    let gone = evaluate(&gone);
+    assert_eq!(gone.best, Some(best));
+    assert!(gone.held_by.is_empty(), "{:?}", gone.held_by);
+    assert!(gone.trial);
 
     // A slave that can be asked and whose list could not be read is another
     // thing: then nothing may go where it cannot be shown to look.
@@ -1101,4 +1250,85 @@ fn a_busy_level_nobody_read_is_named_whatever_another_hour_measured() {
         assert!(outcome.assumed.contains(&named));
         assert!(outcome.trial);
     }
+}
+
+#[test]
+fn evidence_for_the_channel_in_use_is_asked_for_as_well() {
+    // The master measured 5795/40, and only scanned the channel in use,
+    // where it decoded a neighbour: the gain is the difference of a
+    // measurement and of something heard, and the proposal is a trial.
+    let mut input = t1_achieving();
+    let mut measured = usage("m", End::Master, &[]);
+    measured
+        .rows
+        .retain(|row| (5790..=5840).contains(&row.control_mhz) || row.control_mhz == 5780);
+    let heard = scan(
+        "m-scan",
+        End::Master,
+        &[5745, 5765],
+        -92,
+        ch(5755, 40),
+        vec![network("4C:5E:0C:11:22:33", 5745, 20, -70)],
+    );
+    input.link.master.surveys = vec![fresh(measured), fresh(heard)];
+    let outcome = evaluate(&input);
+    assert_eq!(
+        scored(&outcome, ch(5795, 40)).evidence.master,
+        Class::Measured
+    );
+    assert_eq!(outcome.decision, Decision::Proposal);
+    assert!(outcome.trial);
+    let row_2 = outcome
+        .held_by
+        .iter()
+        .find(|held| held.starts_with("row 2"))
+        .expect("held by row 2");
+    assert_eq!(
+        row_2,
+        "row 2 (measured): 5755/40 at the master: as if every network heard were always transmitting"
+    );
+}
+
+#[test]
+fn a_bottleneck_at_a_master_nobody_can_see_is_said_as_one_at_a_slave_is() {
+    // T9a turned round: the slave clean, and the uplink, received at a
+    // master nobody can ask, busy half the time. No channel can be shown to
+    // serve it better.
+    let mut input = link(ch(5755, 40), Vec::new(), vec![usage("s", End::Slave, &[])]);
+    slave_only(
+        &mut input,
+        crate::Present {
+            quiet_snr_db: 37.0,
+            busy_snr_db: 11.0,
+            busy: 0.5,
+            width_mhz: 40,
+        },
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let outcome = evaluate(&input);
+    mbps(outcome.current.as_ref().unwrap().up_bps, 220.5, 220.5);
+    assert_eq!(outcome.decision, Decision::Stay);
+    assert_eq!(
+        outcome.why,
+        "the worse direction is received at the master, which has no survey"
+    );
+    let kinds: Vec<FindingKind> = outcome.findings.iter().map(|f| f.kind).collect();
+    assert_eq!(kinds, vec![FindingKind::BlindBottleneck]);
+    // The best channel is still named, with what it would gain: nothing.
+    assert_eq!(outcome.best, Some(ch(5795, 40)));
+    assert_eq!(outcome.gain, Some(0.0));
+}
+
+#[test]
+fn a_gain_small_against_what_the_link_has_is_no_move() {
+    // T1's link achieving 0.85: the clean channel would gain 0.150, over the
+    // 0.10 a move needs, and is 1.176 times the baseline, under 1.20.
+    let mut input = t1();
+    input.achieved = achieving(0.85, 360e6);
+    let outcome = evaluate(&input);
+    share(outcome.gain.unwrap(), 0.15, 0.150);
+    assert_eq!(outcome.decision, Decision::Stay);
+    // At 0.83 it is 1.205 times.
+    input.achieved = achieving(0.83, 360e6);
+    assert_eq!(evaluate(&input).decision, Decision::Proposal);
 }

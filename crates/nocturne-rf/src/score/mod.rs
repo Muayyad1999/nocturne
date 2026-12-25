@@ -210,10 +210,10 @@ impl<'a> Ctx<'a> {
         let rankable = judged.reasons.is_empty() || for_the_master;
         // Doubled where an end is blind; and a radar channel is shown with
         // what it would have had to clear, twice what a clear one must. A
-        // master that cannot be asked leaves every channel's status unknown:
-        // what a recommendation to its owner must gain goes by the list that
-        // was read, or such a link would need four times what a link needs
-        // whose slave is the one that cannot be asked.
+        // master that cannot be asked makes every channel's status unknown,
+        // the present one's too: a recommendation to whoever controls it goes
+        // by the list that was read, or it would have to gain twice what a
+        // move of a link must whose slave is the end that cannot be asked.
         let policy = &self.input.policy;
         let clear = rules::radar_status_read(self.input, c) == Radar::NotRadar;
         let required =

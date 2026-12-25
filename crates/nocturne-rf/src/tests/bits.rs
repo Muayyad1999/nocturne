@@ -89,6 +89,35 @@ fn a_score_gives_the_same_bits_on_every_platform() {
         );
     }
 
+    // A 40 MHz channel whose halves are unlike: added from the top down, its
+    // bins come out four units in the last place higher, and the rate written
+    // as `quiet + busy * (rate - quiet)` one lower.
+    let mut halves = link(
+        ch(5755, 40),
+        vec![usage(
+            "m",
+            End::Master,
+            &[(5745, 20, -73.0, 55.9), (5765, 20, -86.2, 10.0)],
+        )],
+        vec![usage("s", End::Slave, &[])],
+    );
+    halves.link.master.signal_dbm = Some(-57.9);
+    let outcome = evaluate(&halves);
+    let master = &outcome.current.as_ref().unwrap().ends.master;
+    assert_eq!(
+        [
+            master.quiet_snr_db.to_bits(),
+            master.busy_snr_db.to_bits(),
+            master.rate_bps.to_bits()
+        ],
+        [
+            0x4041_08d8_45e7_6c35,
+            0x402d_cb15_16bb_20bc,
+            0x41aa_1f60_c000_0001
+        ],
+        "{master:?}"
+    );
+
     // A blind end beside the operator's radio, and on a channel twice as
     // wide.
     let mut blind = mast();
@@ -357,16 +386,28 @@ fn the_answer_does_not_depend_on_the_order_of_a_surveys_rows_and_networks() {
         synchronised: false,
     });
     input.others[0].link.master.own = vec![own("MAST/L9", 5825, -61.2)];
+    // Two more neighbours that nothing tells apart by name or channel, each
+    // harmed by another amount: three losses, whose sum's last digit is the
+    // order's.
+    for coupled_dbm in [-57.3, -61.9] {
+        let mut twin = input.others[0].clone();
+        twin.couplings[0].coupled_dbm = Some(coupled_dbm);
+        twin.link.need.committed_up_bps = Some(37e6);
+        input.others.push(twin);
+    }
     let first = evaluate(&input);
     assert!(scored(&first, ch(5765, 20)).harm > 0.0);
 
     let mut other_way = input.clone();
+    other_way.others.reverse();
     for survey in &mut other_way.link.master.surveys {
         survey.survey.rows.reverse();
         survey.survey.networks.reverse();
         survey.survey.covered.control_mhz.reverse();
     }
-    other_way.others[0].couplings.reverse();
+    for other in &mut other_way.others {
+        other.couplings.reverse();
+    }
     for facts in [
         facts(&mut other_way.link.master),
         facts(&mut other_way.link.slave),

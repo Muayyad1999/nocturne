@@ -2,8 +2,8 @@
 //! is not a possible target, and the figures that decide which.
 
 use super::fixtures::{
-    candidates, ch, clean_now, facts, figure, link, list, master_only, mbps, network, rows, scan,
-    scored, share, slave_only, usage,
+    achieving, candidates, ch, clean_now, facts, figure, link, list, master_only, mbps, network,
+    rows, scan, scored, share, slave_only, usage,
 };
 use crate::{
     Candidate, Channel, Class, Coupling, Decision, End, EngineInput, FindingKind, NeedInput,
@@ -64,6 +64,16 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
         &input,
         "a present figure at the slave is not a finite figure",
     );
+    for busy in [1.5, -0.1] {
+        input.link.slave.present = Some(Present {
+            busy,
+            ..clean_now()
+        });
+        unscored(
+            &input,
+            "the present busy fraction at the slave is not a fraction",
+        );
+    }
     input.link.slave.present = None;
     unscored(
         &input,
@@ -86,6 +96,11 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
     let mut input = clean();
     input.policy.bins.quiet_bin_dbm = f64::NAN;
     unscored(&input, "the setting quiet_bin_dbm is not a finite figure");
+    let mut input = clean();
+    for assumed_busy in [1.5, -0.5] {
+        input.policy.bins.assumed_busy = assumed_busy;
+        unscored(&input, "the setting assumed_busy is not a fraction");
+    }
     // A table whose modulations carry nothing gives a need of nothing to a
     // link whose need is not known: every share would be divided by zero.
     let mut input = clean();
@@ -200,6 +215,18 @@ fn a_radio_of_the_same_site_heard_by_a_survey_is_counted_once() {
     // The level was measured, so nothing stood in for it.
     assert!(!once.assumed.iter().any(|what| what.starts_with("coupling")));
     assert_eq!(scored(&once, ch(5745, 20)).evidence.master, Class::Measured);
+
+    // A level once measured stands beside the one this survey heard, and the
+    // stronger counts, whichever it is.
+    let quiet_with = |coupled_dbm| {
+        let mut input = input.clone();
+        input.link.master.own[0].coupled_dbm = Some(coupled_dbm);
+        let outcome = evaluate(&input);
+        scored(&outcome, ch(5765, 20)).ends.master.quiet_snr_db
+    };
+    let heard_alone = scored(&once, ch(5765, 20)).ends.master.quiet_snr_db;
+    assert_eq!(quiet_with(-60.0), heard_alone);
+    assert!(quiet_with(-40.0) < heard_alone - 7.0);
 
     // Not recognised as the site's own (its address unknown), the same
     // survey puts L2 in the bins as a stranger transmitting all the time on
@@ -528,6 +555,12 @@ fn a_radar_channel_is_priced_and_never_chosen() {
     assert_eq!(t7b.findings.len(), 1);
     assert_eq!(t7b.findings[0].kind, FindingKind::BestIsRadar);
 
+    // Five detections cost what they cost, and a sixth nothing more.
+    for detections in [5, 6, 40] {
+        let often = t7(40.0, 30.0, detections);
+        share(scored(&often, ch(5510, 40)).k_dfs, 0.7, 0.700);
+    }
+
     // T12 (f): a link that sits on a radar channel may be moved off it, and
     // its own channel is priced as what it is.
     let mut on_radar = link(
@@ -543,6 +576,10 @@ fn a_radar_channel_is_priced_and_never_chosen() {
     assert!(scored(&off, ch(5795, 40)).not_a_target.is_empty());
     assert_eq!(off.best, Some(ch(5795, 40)));
     assert_eq!(off.decision, Decision::Proposal);
+    // What the link achieves on a radar channel is priced as the channel is:
+    // 0.8 of its need there is worth 0.760.
+    on_radar.achieved = achieving(0.8, 360e6);
+    share(evaluate(&on_radar).base.unwrap(), 0.76, 0.760);
 }
 
 #[test]
@@ -1546,4 +1583,89 @@ fn a_neighbour_nobody_surveyed_is_harmed_all_the_same() {
             "the harm to link link-2: its need is not known and its table has no rate at its width"
         ]
     );
+}
+
+#[test]
+fn an_operators_radio_wider_than_the_channel_adds_the_share_of_it_that_falls_there() {
+    // A radio on 5775/40, -80 dBm in the master's receiver: half of it lies
+    // under 5765/20, so half of its power does.
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20), ch(5795, 40)]);
+    input.link.master.own = vec![OwnRadio {
+        name: "MAST/L2".to_string(),
+        addresses: Vec::new(),
+        channel: ch(5785, 40),
+        coupled_dbm: Some(-80.0),
+        synchronised: false,
+    }];
+    // A quarter: 5765/20 is 5755 to 5775, and the radio is on 5765 to 5805.
+    let outcome = evaluate(&input);
+    figure(
+        scored(&outcome, ch(5765, 20)).ends.master.quiet_snr_db,
+        30.501_004_246_919_09,
+        30.5,
+        1,
+    );
+}
+
+#[test]
+fn a_level_under_the_floor_makes_no_busy_channel_quieter_than_a_quiet_one() {
+    // A usage survey that printed a strongest level under its own noise
+    // floor: while the neighbour transmits the floor is still there.
+    let mut survey = usage("m", End::Master, &[(5745, 20, -95.0, 50.0)]);
+    survey.rows.last_mut().unwrap().noise_floor_dbm = Some(-85.0);
+    let input = link(
+        ch(5745, 20),
+        vec![survey],
+        vec![usage("s", End::Slave, &[])],
+    );
+    let outcome = evaluate(&input);
+    let master = outcome.current.as_ref().unwrap().ends.master;
+    figure(master.quiet_snr_db, 30.0, 30.0, 1);
+    assert!(
+        master.busy_snr_db <= master.quiet_snr_db,
+        "{} busy, {} quiet",
+        master.busy_snr_db,
+        master.quiet_snr_db
+    );
+}
+
+#[test]
+fn a_neighbour_nobody_surveyed_holds_this_link_as_it_is_in_its_present_figures() {
+    // L2, never surveyed, 40 dB at its master, which L1 reaches at -40 dBm
+    // on the same channel. L1 is on 5745/20 today, and what it adds to L2
+    // from there is in the 40 dB already: beside L2 it adds the difference,
+    // and L2 falls from its whole need to 0.075 of it.
+    let mut l2 = link(ch(5785, 20), Vec::new(), Vec::new()).link;
+    l2.id = "link-2".to_string();
+    for end in [&mut l2.master, &mut l2.slave] {
+        end.present = Some(Present {
+            quiet_snr_db: 40.0,
+            busy_snr_db: 40.0,
+            busy: 0.0,
+            width_mhz: 20,
+        });
+    }
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20)]);
+    input.others = vec![OtherLink {
+        link: l2,
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(-40.0),
+            synchronised: false,
+        }],
+    }];
+    let outcome = evaluate(&input);
+    share(scored(&outcome, ch(5765, 20)).harm, 0.925, 0.925);
 }
