@@ -758,8 +758,8 @@ describe('Settings → This screen', () => {
 
   // ------------------------------------------------------------------ sound
 
-  it('a sample plays here at this screen’s volume, muted or not, and says where to look when it is not heard', async () => {
-    await open({ prefs: { muted_until: 'manual' } });
+  it('a sample plays here at this screen’s volume, also while sound is muted or off, and says where to look when it is not heard', async () => {
+    await open({ prefs: { sound: false, muted_until: 'manual' } });
     await set(control<HTMLInputElement>('input', 'Volume'), '40');
     expect(kept()?.volume).toBe(40);
     await set(select('Sample'), 'double');
@@ -905,7 +905,8 @@ describe('Settings → This screen', () => {
 
   it('hear it here says the test line with that voice at this volume, and a voice that stays silent is told', async () => {
     const speech = speaks([voice('Samantha', 'en-US'), voice('Anna', 'de-DE')]);
-    await open({ prefs: { voice: 'voice:Anna', volume: 40 } });
+    // Asked for, it is heard also where sound is switched off.
+    await open({ prefs: { sound: false, voice: 'voice:Anna', volume: 40 } });
     await click(button('Hear it here'));
     expect(speech.lines).toEqual(['This is a test of the screen channel Nocturne screens. No device is in trouble.']);
     expect(speech.utterances[0]).toMatchObject({ voice: { name: 'Anna' }, lang: 'de-DE', volume: 0.4 });

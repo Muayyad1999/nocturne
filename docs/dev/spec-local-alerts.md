@@ -1001,8 +1001,10 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
     refused when the page loaded;
   * in both: sound and speech on or off; volume with **Play a sample here**;
     the voice (local voices only, or why there are none) with **Hear it
-    here**; a sound of one's own with **Play it here**. The two that use a
-    test's words name the first channel that rings here, or none.
+    here**; a sound of one's own with **Play it here**. What a person asks to
+    hear is heard also while sound is muted or off here. **Hear it here** and
+    **Show one here** use a test's words, with the name of the first channel
+    that rings here, or of none where none does.
 
   Every row of Settings folds its control under its label by the width of
   the section, not of the window (`Settings.module.css`): beside the
