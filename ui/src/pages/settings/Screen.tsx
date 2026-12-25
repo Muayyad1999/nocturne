@@ -630,7 +630,7 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
       <Setting
         narrow
         label="Sound on this screen"
-        help="With it off alerts make no sound and are not spoken here. They are still shown."
+        help="With it off, alerts make no sound and are not spoken here. They are still shown."
         saved={saved === 'sound'}
       >
         <Switch
