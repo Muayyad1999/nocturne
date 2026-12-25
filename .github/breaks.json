@@ -1,0 +1,9 @@
+[
+ {
+  "name": "G9 both sides of a key are not judged as one",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".chain([without_keys.as_str()])",
+  "new": ".chain([without_keys.as_str()].into_iter().skip(1))",
+  "test": "cargo test -p nocturne-drivers --lib policy::"
+ }
+]
