@@ -143,6 +143,23 @@ describe('a crawl that was told of more than it may probe', () => {
   });
 });
 
+describe('a crawl that brought no finds', () => {
+  const none: Scan = { ...CRAWL_SCAN, planned: 0, probed: 0, found: 0, identified: 0, new: 0, probes_sent: 0 };
+
+  it('says that nobody was named by a device that was read', async () => {
+    await open({ ...none, devices_read: 1, devices_failed: 0 });
+    expect(host?.textContent).toContain('The devices read named nobody');
+    expect(host?.textContent).not.toContain('could not be read');
+  });
+
+  it('says nothing of the kind when none could be: who they know is not known', async () => {
+    await open({ ...none, devices_read: 0, devices_failed: 1 });
+    expect(host?.textContent).toContain('No device could be read');
+    expect(host?.textContent).toContain('1 device could not be read, so what it knows is missing here');
+    expect(host?.textContent).not.toContain('named nobody');
+  });
+});
+
 describe('a scan that is deleted in another window', () => {
   it('is not left standing as if it were still kept', async () => {
     engine.hosts = [SWEEP_NEW];
