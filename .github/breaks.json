@@ -1,0 +1,65 @@
+[
+ {
+  "name": "running and startup are numbered together",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "ROW_NUMBER() OVER (PARTITION BY c.kind ORDER BY c.id)",
+  "new": "ROW_NUMBER() OVER (ORDER BY c.id)",
+  "test": "cargo test -p nocturne-config --test versions -- versions_stored_by_the_change_engine"
+ },
+ {
+  "name": "what is pressed next builds on what is still on screen",
+  "file": "ui/src/pages/config/index.tsx",
+  "old": "readPlace(asked.current), ...changes })), how),\n    [visit],",
+  "new": "readPlace(search), ...changes })), how),\n    [visit, search],",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/index.test.tsx"
+ },
+ {
+  "name": "a version pinned while a deletion is under way goes all the same",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "SELECT EXISTS (SELECT 1 FROM configs WHERE id = ?1)\n                    AND NOT EXISTS (SELECT 1 FROM config_pins WHERE version_id = ?1)",
+  "new": "SELECT EXISTS (SELECT 1 FROM configs WHERE id = ?1)",
+  "test": "cargo test -p nocturne-config --lib -- a_version_pinned_since_it_was_chosen"
+ },
+ {
+  "name": "a version against itself is asked for as a comparison",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "const place = at.against === (at.version ?? newest?.id) ? { ...at, against: null } : at;",
+  "new": "const place = at;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a device is compared with itself",
+  "file": "ui/src/pages/config/Compare.tsx",
+  "old": "const other = place.other === deviceId ? null : place.other;",
+  "new": "const other = place.other;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Compare.test.tsx"
+ },
+ {
+  "name": "Restore is offered without a change engine",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "      {canRestore && (",
+  "new": "      {(canRestore || true) && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a version from a link does not hear what becomes of its change",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "{ enabled: versionId !== null, invalidateOn: HISTORY_TOPICS },",
+  "new": "{ enabled: versionId !== null, invalidateOn: STORED },",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "a refused deletion goes on naming what is no longer there",
+  "file": "ui/src/pages/config/DeleteVersions.tsx",
+  "old": "      onError: () => void plan.refetch(),\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/DeleteVersions.test.tsx"
+ },
+ {
+  "name": "the name of a change that is cut short cannot be read",
+  "file": "ui/src/pages/config/VersionList.tsx",
+  "old": "      <Link to={`/changes/${encodeURIComponent(change.id)}`} title={change.title}>",
+  "new": "      <Link to={`/changes/${encodeURIComponent(change.id)}`}>",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/VersionList.test.tsx"
+ }
+]
