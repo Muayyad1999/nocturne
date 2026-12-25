@@ -823,6 +823,11 @@ async fn a_crawl_probes_as_many_at_once_as_the_settings_allow_and_reports_them_i
     arp_table(&fake, 12);
     let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
     probes.delay(std::time::Duration::from_millis(60));
+    // The first in the table is the last of its four to answer.
+    probes.host(
+        "10.0.4.1",
+        FakeHost::alive().slow(std::time::Duration::from_millis(300)),
+    );
     lab.app
         .rpc(
             "settings.set",

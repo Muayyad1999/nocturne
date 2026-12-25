@@ -12,6 +12,7 @@ import {
   emptyCrawl,
   emptySweep,
   parseBounded,
+  portsHint,
   portsProblem,
   shownPorts,
   withTarget,
@@ -41,12 +42,37 @@ describe('the ports of a sweep', () => {
     expect(built.ok && built.request.ports).toBe('22, 8000-8010');
   });
 
-  it('refuses no ports and no echo requests, since nothing could answer', () => {
+  it('refuses no ports, no echo requests and no SNMP, since nothing could answer', () => {
     const built = buildScan(sweep({ ports: '', icmp: false }), SETTINGS);
     expect(built).toEqual({
       ok: false,
-      errors: { ports: 'With no ports and no echo requests, nothing could answer.' },
+      errors: { ports: 'With no ports, no echo requests and no SNMP credential, nothing could answer.' },
     });
+  });
+
+  it('needs neither ports nor echo requests once an SNMP credential is chosen: every address is asked', () => {
+    const built = buildScan(sweep({ ports: '', icmp: false, snmpCredentialIds: ['ro'] }), SETTINGS);
+    expect(built).toMatchObject({
+      ok: true,
+      request: { ports: '', icmp: false, snmp_credential_ids: ['ro'] },
+    });
+  });
+
+  it('says what is left that could find anything when none is tried', () => {
+    const hint = (change: Parameters<typeof sweep>[0]) => {
+      const form = sweep(change);
+      return portsHint(form, shownPorts(form, SETTINGS));
+    };
+    expect(hint({})).toMatch(/^The settings’ ports/);
+    expect(hint({ ports: '22' })).toBe('Tried on every address. Empty: none.');
+    expect(hint({ ports: '' })).toBe('Empty: no port is tried, so only echo requests can find anything.');
+    expect(hint({ ports: '', snmpCredentialIds: ['ro'] })).toBe(
+      'Empty: no port is tried, so only echo requests and SNMP can find anything.',
+    );
+    expect(hint({ ports: '', icmp: false, snmpCredentialIds: ['ro'] })).toBe(
+      'Empty: no port is tried, so only SNMP can find anything.',
+    );
+    expect(hint({ ports: '', icmp: false })).toBe('Empty: no port is tried, and nothing else is sent either.');
   });
 
   it('refuses a list that is not one', () => {
@@ -115,10 +141,23 @@ describe('a sweep request', () => {
 
 describe('a crawl request', () => {
   it('starts from the engine’s own defaults', () => {
-    expect(emptyCrawl()).toMatchObject({ depth: 2, add: false, useArp: true, useRoutes: false });
+    expect(emptyCrawl()).toMatchObject({
+      depth: 2,
+      add: false,
+      useArp: true,
+      useRoutes: false,
+      allowPublic: false,
+    });
   });
 
-  it('never sends an empty seed list, which the engine reads as every device', () => {
+  it('asks for public address space only when that is ticked', () => {
+    const asked = buildCrawl({ ...emptyCrawl(), seedIds: ['x'], allowPublic: true }, SETTINGS);
+    expect(asked.ok && asked.request.allow_public).toBe(true);
+    const plain = buildCrawl({ ...emptyCrawl(), seedIds: ['x'] }, SETTINGS);
+    expect(plain.ok && 'allow_public' in plain.request).toBe(false);
+  });
+
+  it('never leaves its seeds to the engine, which would take every device', () => {
     const built = buildCrawl(emptyCrawl(), SETTINGS);
     expect(built).toEqual({ ok: false, errors: { seeds: 'Choose the devices to start from.' } });
   });

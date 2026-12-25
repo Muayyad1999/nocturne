@@ -38,6 +38,8 @@ pub struct FakeHost {
     pub snmp: BTreeMap<String, SysInfo>,
     /// What reverse DNS says.
     pub ptr: Option<String>,
+    /// How much longer than the others it takes to answer an echo request.
+    pub slow: Duration,
 }
 
 impl FakeHost {
@@ -55,6 +57,11 @@ impl FakeHost {
 
     pub fn snmp(mut self, credential: &str, info: SysInfo) -> FakeHost {
         self.snmp.insert(credential.to_string(), info);
+        self
+    }
+
+    pub fn slow(mut self, by: Duration) -> FakeHost {
+        self.slow = by;
         self
     }
 
@@ -182,6 +189,15 @@ impl Probes for FakeProbes {
             waiting.1 = waiting.1.max(waiting.0);
         }
         self.pause().await;
+        let slow = self
+            .hosts
+            .lock()
+            .get(&address.to_string())
+            .map(|host| host.slow)
+            .unwrap_or_default();
+        if !slow.is_zero() {
+            tokio::time::sleep(slow).await;
+        }
         self.waiting.lock().0 -= 1;
         self.hosts
             .lock()

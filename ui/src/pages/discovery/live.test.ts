@@ -1,7 +1,8 @@
 /**
  * A scan while it runs and after. The records are answers recorded from a
  * real engine (`recorded.fixture.ts`): a sweep that ended, one caught two
- * seconds in, the same one stopped, and a crawl.
+ * seconds in, the same one stopped, a crawl, and one that could not read
+ * every device it was started from.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -17,9 +18,12 @@ import {
   stateLabel,
   stateTone,
   streamedVisible,
+  unreadLine,
 } from './live';
 import {
   CANCELLED_SCAN,
+  CRAWL_LAB_ONLY,
+  CRAWL_PARTIAL_SCAN,
   CRAWL_SCAN,
   FINISHED_EVENT,
   FOUND_EVENT,
@@ -47,10 +51,21 @@ describe('finds that stream in', () => {
     expect(merged[0]?.device_id).toBe(SWEEP_MANAGED.device_id);
   });
 
+  it('are two finds when one address was met in a lab and on the real network', () => {
+    // The recorded lab find, and the same address as a crawl from a device on
+    // the real network would report it.
+    const inside = CRAWL_LAB_ONLY;
+    const outside = { ...SWEEP_NEW, address: inside.address };
+    const merged = mergeFinds([inside], [outside]);
+    expect(merged).toHaveLength(2);
+    expect(merged.map((host) => host.lab_id).sort()).toEqual([inside.lab_id, null].sort());
+  });
+
   it('are left out of "only new" when they are not new', () => {
     expect(streamedVisible(SWEEP_NEW, true)).toBe(true);
     expect(streamedVisible(SWEEP_MANAGED, true)).toBe(false);
     expect(streamedVisible(SWEEP_IGNORED, true)).toBe(false);
+    expect(streamedVisible(CRAWL_LAB_ONLY, true)).toBe(false);
     expect(streamedVisible(SWEEP_IGNORED, false)).toBe(true);
   });
 
@@ -61,8 +76,8 @@ describe('finds that stream in', () => {
 });
 
 describe('the counters of a scan', () => {
-  it('are not shown as zeroes while it runs: its record has none yet', () => {
-    expect(RUNNING_SCAN.found).toBe(0);
+  it('are not shown while it runs: its record is behind the table beside it', () => {
+    expect(RUNNING_SCAN.state).toBe('running');
     expect(countersOf(RUNNING_SCAN)).toBeNull();
   });
 
@@ -74,16 +89,43 @@ describe('the counters of a scan', () => {
     expect(counters.find((counter) => counter.label === 'Answered')?.detail).toMatch(/did not answer is not in the list/);
   });
 
-  it('count candidates and finds, not addresses that answered, for a crawl', () => {
-    // A crawl's finds include candidates that never answered (or were never probed).
-    const labels = (countersOf(CRAWL_SCAN) ?? []).map((counter) => counter.label);
-    expect(labels).toEqual(['Candidates', 'Probed', 'Finds', 'Identified', 'New when it ran', 'Probes sent']);
+  it('count devices read and finds, not addresses that answered, for a crawl', () => {
+    // A crawl's finds include addresses that never answered, or were never probed.
+    const counters = countersOf(CRAWL_SCAN) ?? [];
+    expect(counters.map((counter) => counter.label)).toEqual([
+      'Devices read',
+      'Finds',
+      'Probed',
+      'Identified',
+      'New when it ran',
+      'Probes sent',
+    ]);
+    // It was made from a lab device: many finds, and nothing was sent anywhere.
+    const value = (label: string) => counters.find((counter) => counter.label === label)?.value;
+    expect(CRAWL_SCAN.found).toBeGreaterThan(0);
+    expect(value('Finds')).toBe(formatCount(CRAWL_SCAN.found));
+    expect(value('Probed')).toBe('0');
+    expect(value('Probes sent')).toBe('0');
+  });
+
+  it('do not claim how many devices an old crawl read: its record does not say', () => {
+    // The recorded crawl as a version that did not count them left it.
+    const old = { ...CRAWL_SCAN, devices_read: null, devices_failed: null };
+    expect((countersOf(old) ?? []).map((counter) => counter.label)).not.toContain('Devices read');
+    expect(unreadLine(old)).toBeNull();
+  });
+
+  it('come with what is missing when a device could not be read', () => {
+    expect(CRAWL_PARTIAL_SCAN).toMatchObject({ devices_read: 1, devices_failed: 1 });
+    expect(unreadLine(CRAWL_PARTIAL_SCAN)).toMatch(/^1 device could not be read, so what it knows is missing here/);
+    expect(unreadLine(CRAWL_SCAN)).toBeNull();
+    expect(unreadLine(SWEEP_SCAN)).toBeNull();
   });
 
   it('read as one line in the list of scans', () => {
     expect(scanLine(SWEEP_SCAN)).toBe('3 of 6 addresses answered · 3 new then');
     expect(scanLine(RUNNING_SCAN)).toBe('Running…');
-    expect(scanLine(CRAWL_SCAN)).toBe('18 finds · 3 new then');
+    expect(scanLine(CRAWL_SCAN)).toBe(`${formatCount(CRAWL_SCAN.found)} finds · 0 new then`);
     expect(scanLine({ ...CANCELLED_SCAN, state: 'failed' })).toBe('Failed before anything answered');
   });
 });
@@ -96,7 +138,7 @@ describe('the progress of a running scan', () => {
   });
 
   it('is not a fraction for a crawl, whose total grows as it goes', () => {
-    expect(progressLine('crawl', { done: 1, total: 3, message: '' })).toBe('1 of 3 devices read so far');
+    expect(progressLine('crawl', { done: 1, total: 3, message: '' })).toBe('1 of 3 devices asked so far');
     expect(progressLine('crawl', { done: 0, total: 0, message: '' })).toBe('Reading the first devices');
   });
 

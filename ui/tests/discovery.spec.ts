@@ -18,12 +18,13 @@
  * * **Why echo requests are off.** Every address of 127/8 answers an echo
  *   request, so with them on all six addresses of the block are finds —
  *   true, and beside the point of these tests.
- * * **The crawl** reads the neighbour table of a simulated router through the
- *   real collectors. Its neighbours are already in the inventory (their
- *   interfaces are collected first, and the test checks that before it
- *   crawls), so the engine probes none of them: the lab's addresses exist
- *   only inside the simulation, and nothing is sent to them on the real
- *   network.
+ * * **The SNMP find** is a small agent on a loopback address of its own
+ *   (`support/snmp-agent.ts`), asked with real SNMPv2c packets and nothing
+ *   else: no echo request, no connection.
+ * * **The crawls** read the tables of simulated devices through the real
+ *   collectors, in labs nothing has been read from before. What those tables
+ *   name exists only inside the simulation, so the engine must send nothing
+ *   at all: the tests check that it says it sent nothing.
  *
  * Every test asserts the browser console stayed clean, and the figures it
  * checks on screen are compared with what the engine itself answered.
@@ -40,6 +41,7 @@ import type { DeviceRow, Job } from '../src/api/types/core';
 import type { Ignored, Scan, ScanGetResult } from '../src/api/types/discovery';
 import { openApp, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
+import { startSnmpAgent, type SnmpAgent } from './support/snmp-agent';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -53,15 +55,19 @@ const TELNET_CONSOLE = '127.211.0.3';
 const OTHER_CONSOLE = '127.211.0.4';
 /** A block where nothing listens, for a scan that must still be running when it is stopped. */
 const QUIET_BLOCK = '127.211.1.0/28';
+/** Where the SNMP agent answers, and nothing else does. */
+const AGENT = '127.211.2.9';
 const CREDENTIAL = 'Lab read-only community';
 /** The community the credential holds. The screen must never show it. */
 const COMMUNITY = 'not-a-real-community-7f3a';
 
 let backend: Backend;
+let agent: SnmpAgent;
 let uiDir: string;
 /** The ports `labs.expose` was given by the system, in the order of the three consoles. */
 let ports: number[] = [];
 let routerId = '';
+let triangle: Record<string, string> = {};
 
 async function rpc<T>(method: string, params?: unknown): Promise<T> {
   const response = await fetch(`${backend.url}/api/rpc`, {
@@ -74,15 +80,6 @@ async function rpc<T>(method: string, params?: unknown): Promise<T> {
     | { ok: false; error: { code: string; message: string } };
   if (!envelope.ok) throw new Error(`${method}: ${envelope.error.code} — ${envelope.error.message}`);
   return envelope.result;
-}
-
-async function waitForJob(id: string): Promise<Job> {
-  for (let attempt = 0; attempt < 180; attempt += 1) {
-    const job = await rpc<Job>('jobs.get', { id });
-    if (job.state !== 'running') return job;
-    await new Promise((done) => setTimeout(done, 1_000));
-  }
-  throw new Error(`job ${id} did not finish`);
 }
 
 async function seed(): Promise<void> {
@@ -105,19 +102,14 @@ async function seed(): Promise<void> {
 
   await rpc('credentials.create', { name: CREDENTIAL, snmp_version: 'v2c', snmp_community: COMMUNITY });
 
-  // A router whose neighbours are collected, so a crawl from it reaches only
-  // devices already managed — which the engine does not probe.
-  const triangle = await rpc<{ id: string; devices: Record<string, string> }>('labs.create', {
+  // Three routers that know each other. Nothing is collected from them here:
+  // what a crawl needs to know about the lab, it has to read for itself.
+  const lab = await rpc<{ id: string; devices: Record<string, string> }>('labs.create', {
     example: 'ospf_triangle',
   });
-  await rpc('labs.start', { id: triangle.id });
-  routerId = triangle.devices.R1 ?? '';
-  const started = await rpc<{ job_id: string }>('collect.run', {
-    device_ids: Object.values(triangle.devices),
-    kinds: ['interfaces', 'neighbors'],
-  });
-  const job = await waitForJob(started.job_id);
-  if (job.state !== 'succeeded') throw new Error(`collecting the triangle ended ${job.state}: ${job.error}`);
+  await rpc('labs.start', { id: lab.id });
+  triangle = lab.devices;
+  routerId = triangle.R1 ?? '';
 }
 
 test.beforeAll(async () => {
@@ -130,10 +122,18 @@ test.beforeAll(async () => {
     timeout: 300_000,
   });
   backend = await startBackend({ uiDir });
+  agent = await startSnmpAgent({
+    address: AGENT,
+    community: COMMUNITY,
+    sysName: 'ups-server-room',
+    sysDescr: 'Linux ups-server-room 6.1.0-28-amd64 #1 SMP Debian 6.1.119-1 x86_64',
+    sysObjectId: '1.3.6.1.4.1.8072.3.2.10',
+  });
   await seed();
 });
 
 test.afterAll(async () => {
+  await agent?.stop();
   await backend?.stop();
   if (uiDir) await rm(uiDir, { recursive: true, force: true });
 });
@@ -227,7 +227,11 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   await add.getByLabel('Site').fill('HQ');
   await add.getByLabel('Role').fill('access');
   const preview = add.getByRole('table', { name: 'What would be created' });
-  await expect(preview.locator(`tr[data-row="${SSH_CONSOLE}"]`)).toContainText('Will be added');
+  const console1 = preview.locator(`tr[data-row="${SSH_CONSOLE}"]`);
+  await expect(console1).toContainText('Will be added');
+  await expect(console1).toContainText('None · ping');
+  await add.getByRole('checkbox', { name: 'Monitor them' }).uncheck();
+  await expect(console1).toContainText('None · not monitored');
   await expect(add).toContainText('1 device will be added');
   await add.getByRole('button', { name: 'Add 1 device' }).click();
   const added = page.getByRole('dialog', { name: 'Added 1 device' });
@@ -251,6 +255,7 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   const fromScan = devices.filter((device) => device.address.startsWith('127.211.'));
   expect(fromScan).toHaveLength(1);
   expect(fromScan[0]).toMatchObject({ address: SSH_CONSOLE, site: 'HQ', role: 'access', transport: 'none' });
+  expect(fromScan[0]?.monitor).toMatchObject({ enabled: false, icmp: true });
   expect(fromScan[0]?.lab ?? null).toBeNull();
   expect(fromScan[0]?.notes).toContain('Added by discovery.');
   const ignored = await rpc<Ignored[]>('discovery.ignored');
@@ -277,6 +282,82 @@ test('an ignored address can be given back, and is new again', async ({ page }) 
 
   await page.getByRole('tab', { name: 'Scans' }).click();
   await expect(row(page, OTHER_CONSOLE)).toContainText('New');
+
+  expect(console.messages).toEqual([]);
+});
+
+test('every new find is added at once when that is what is asked for, and nothing else is', async ({ page }) => {
+  const console = watchConsole(page);
+  const before = (await rpc<DeviceRow[]>('devices.list')).length;
+  await openApp(page, '/discovery', { backend });
+
+  await expect(row(page, SSH_CONSOLE)).toContainText('In the inventory');
+  await page.getByRole('button', { name: 'Add every new find…' }).click();
+  const add = page.getByRole('dialog', { name: 'Add every new find to the inventory' });
+  const preview = add.getByRole('table', { name: 'What would be created' });
+  // The one that is managed already is not in it.
+  await expect(preview.locator('tbody tr[data-row]')).toHaveCount(2);
+  await expect(preview).not.toContainText(SSH_CONSOLE);
+  await add.getByRole('button', { name: 'Add 2 devices' }).click();
+  const added = page.getByRole('dialog', { name: 'Added 2 devices' });
+  await expect(added.getByRole('link', { name: TELNET_CONSOLE })).toBeVisible();
+  await expect(added.getByRole('link', { name: OTHER_CONSOLE })).toBeVisible();
+  await added.getByRole('button', { name: 'Close' }).first().click();
+  expect((await rpc<DeviceRow[]>('devices.list')).length).toBe(before + 2);
+
+  // Nothing is left to add, and the screen says so instead of offering it.
+  await expect(page.getByText('None of these can be added')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add every new find…' })).toHaveCount(0);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a sweep finds a host that answers SNMP and nothing else, and says so', async ({ page }) => {
+  const console = watchConsole(page);
+  await openApp(page, '/discovery', { backend });
+
+  const drawer = await newScan(page);
+  await drawer.getByLabel('Targets').fill(AGENT);
+  await drawer.getByRole('checkbox', { name: 'Send echo requests (ping)' }).uncheck();
+  await drawer.getByLabel('TCP ports').fill('');
+  await expect(drawer).toContainText('no port is tried, and nothing else is sent either');
+  await drawer
+    .getByRole('group', { name: 'SNMP credentials to try' })
+    .getByRole('checkbox', { name: new RegExp(CREDENTIAL) })
+    .check();
+  await expect(drawer).toContainText('no port is tried, so only SNMP can find anything');
+  await drawer.getByRole('button', { name: 'More' }).click();
+  await drawer.getByLabel('SNMP port').fill(String(agent.port));
+  await drawer.getByRole('button', { name: 'Start the sweep' }).click();
+
+  const view = scanRegion(page, AGENT);
+  await expect(view.getByText('Finished', { exact: true })).toBeVisible({ timeout: 60_000 });
+  const line = row(page, AGENT);
+  await expect(line).toContainText('SNMP');
+  await expect(line).toContainText('ups-server-room');
+  await expect(line).toContainText('Linux · from SNMP');
+  // One packet: the GET it was found by.
+  await expect(view).toContainText('Probes sent1');
+
+  await line.dblclick();
+  const detail = page.getByRole('dialog', { name: AGENT });
+  await expect(detail).toContainText('answered SNMP; no echo request was sent and no TCP port was tried');
+  await expect(detail).toContainText(`On UDP port${agent.port}`);
+  await expect(detail).not.toContainText(COMMUNITY);
+  // Its monitoring will ask where it answered, not on the usual port.
+  await detail.getByRole('button', { name: 'Add to the inventory…' }).click();
+  const add = page.getByRole('dialog', { name: 'Add 1 find to the inventory' });
+  await expect(add.getByRole('table', { name: 'What would be created' })).toContainText(
+    `None · ping, SNMP :${agent.port}`,
+  );
+  await add.getByRole('button', { name: 'Add 1 device' }).click();
+  await expect(page.getByRole('dialog', { name: 'Added 1 device' })).toBeVisible();
+  const device = (await rpc<DeviceRow[]>('devices.list')).find((entry) => entry.address === AGENT);
+  expect(device).toMatchObject({
+    name: 'ups-server-room',
+    profile: 'linux',
+    monitor: { enabled: true, snmp: true, snmp_port: agent.port },
+  });
 
   expect(console.messages).toEqual([]);
 });
@@ -329,23 +410,18 @@ test('a scan the engine refuses says why, and nothing is scanned', async ({ page
   await drawer.getByRole('checkbox', { name: 'Send echo requests (ping)' }).uncheck();
   await drawer.getByLabel('TCP ports').fill('');
   await drawer.getByRole('button', { name: 'Start the sweep' }).click();
-  await expect(drawer).toContainText('With no ports and no echo requests, nothing could answer.');
+  await expect(drawer).toContainText('With no ports, no echo requests and no SNMP credential, nothing could answer.');
   expect((await scansKept()).length).toBe(before);
 
   expect(console.messages).toEqual([]);
 });
 
-test('a crawl reads a router’s neighbours and probes nothing it already manages', async ({ page }) => {
+test('a crawl from a lab device names the lab’s devices and sends nothing on the real network', async ({ page }) => {
   const console = watchConsole(page);
-  // The neighbours' addresses are on record before the crawl, or the engine
-  // would probe them — and they exist only inside the simulation.
-  const neighbours: string[] = [];
-  for (const name of ['R2', 'R3']) {
-    const device = (await rpc<DeviceRow[]>('devices.list')).find((entry) => entry.name === `OSPF triangle/${name}`);
-    const stored = await rpc<{ rows: { ipv4: string[] }[] } | null>('collect.get', { id: device?.id, kind: 'interfaces' });
-    const loopback = stored?.rows.flatMap((entry) => entry.ipv4).find((cidr) => cidr.endsWith('/32'));
-    expect(loopback, `${name}'s interfaces must be collected first`).toBeTruthy();
-    neighbours.push(loopback?.split('/')[0] ?? '');
+  // Nothing has read the lab before: which of its devices holds an address is
+  // the engine's to find out, inside the simulation.
+  for (const id of Object.values(triangle)) {
+    expect(await rpc<unknown>('collect.get', { id, kind: 'interfaces' })).toBeNull();
   }
 
   await openApp(page, '/discovery', { backend });
@@ -357,27 +433,53 @@ test('a crawl reads a router’s neighbours and probes nothing it already manage
   await seeds.locator(`tr[data-row="${routerId}"]`).getByRole('checkbox', { name: 'Select row' }).check();
   // A lab seed is labelled, and the drawer says what that means.
   await expect(seeds.locator(`tr[data-row="${routerId}"]`)).toContainText('LAB');
-  await expect(drawer).toContainText('Their neighbours have simulated addresses');
+  await expect(drawer).toContainText('nothing is sent to them on the real network');
   await drawer.getByLabel('Depth').selectOption('1');
-  await drawer.getByRole('checkbox', { name: /Also read ARP tables/ }).uncheck();
+  // With a credential to offer and ports to try, there would be plenty to send.
+  await drawer
+    .getByRole('group', { name: 'SNMP credentials to try on candidates' })
+    .getByRole('checkbox', { name: new RegExp(CREDENTIAL) })
+    .check();
   await drawer.getByRole('button', { name: 'Start the crawl' }).click();
 
   const view = scanRegion(page, 'OSPF triangle/R1');
   await expect(view.getByText('Finished', { exact: true })).toBeVisible({ timeout: 120_000 });
   const scanId = page.url().split('/discovery/')[1] ?? '';
   const answer = await rpc<ScanGetResult>('discovery.scan_get', { scan_id: scanId });
-  expect(answer.scan.probes_sent).toBe(0);
-  expect(answer.hosts.map((host) => host.address).sort()).toEqual([...neighbours].sort());
+  expect(answer.scan).toMatchObject({ probes_sent: 0, probed: 0, new: 0, devices_read: 1, devices_failed: 0 });
   await expect(view).toContainText('Probes sent0');
+  await expect(view).toContainText('Devices read1');
 
+  // R2 and R3, each known by the lab device that holds the address.
+  const named = new Set(answer.hosts.map((host) => host.device_name));
+  expect(named).toContain('OSPF triangle/R2');
+  expect(named).toContain('OSPF triangle/R3');
+  await expect(finds(page).locator('tbody tr[data-row]')).toHaveCount(answer.hosts.length);
   for (const host of answer.hosts) {
-    const line = row(page, host.address);
-    await expect(line).toContainText('In the inventory');
+    expect(host).toMatchObject({ alive: false, via: 'neighbor' });
+    expect(host.lab_id).not.toBeNull();
+    const line = finds(page).locator('tbody tr[data-row]').filter({ hasText: host.address });
+    await expect(line).toContainText('LAB');
+    await expect(line).toContainText(host.device_id ? 'In the inventory' : 'Only in a lab');
     // Not "No answer", and not "Unknown device": nothing was sent to it.
     await expect(line).toContainText('Not probed');
     await expect(line).toContainText('Not identified');
     await expect(line).toContainText(`OSPF triangle/R1 · ${host.told_by?.protocol}`);
   }
+
+  // A find says why it was not probed, in the engine's own words, and nothing
+  // about it reads as a question that went unanswered.
+  const neighbour = answer.hosts.find((host) => host.device_name === 'OSPF triangle/R2');
+  await finds(page)
+    .locator('tbody tr[data-row]')
+    .filter({ hasText: neighbour?.address ?? '' })
+    .dblclick();
+  const detail = page.getByRole('dialog', { name: neighbour?.address });
+  await expect(detail).toContainText('Why it was not probed');
+  await expect(detail).toContainText('exists only inside its lab: nothing was sent to it on the real network');
+  await expect(detail).toContainText('no SNMP agent was asked');
+  await expect(detail).not.toContainText('What adding it would create');
+  await expect(detail.getByRole('button', { name: /Add to the inventory/ })).toHaveCount(0);
 
   expect(console.messages).toEqual([]);
 });

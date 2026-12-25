@@ -4,11 +4,13 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-63 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+TESTCOUNT tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
-crate for CIDR containment and block sizes; `nocturne-transport`, a workspace
-engine, is a dev-dependency for serving a fake device over SSH on loopback).
+crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
+engine the core already depends on, is a **dev**-dependency: the core's fake
+devices are lab devices, and a crawl treats those differently from a device
+on the real network, so the tests serve a fake over real SSH on loopback.
 
 ```
 src/
@@ -73,6 +75,10 @@ Written in full at the top of `lib.rs`; in short:
   (`ToldBy.capabilities`, from CDP/LLDP). Nothing is inferred from open ports
   or from `sysDescr` — the profile has no role field, so there was nothing
   honest to read there, and port 8291 is a hint, not a fact.
+* **Why nothing was sent is evidence too.** A candidate the leash refuses
+  gets an `address` line whose source is `settings` (the never-scan list, or
+  public space the settings do not allow) or `user` (public space the settings
+  allow and this crawl did not ask for): two different things to do about it.
 * **An already-managed crawl candidate is still reported as a find** (with
   `device_id` set) and becomes a seed for the next level. "That is SW2, which
   you already have" is what makes a crawl's coverage readable, and nothing is
@@ -141,6 +147,37 @@ Written in full at the top of `lib.rs`; in short:
   never-scan list, and public space only with `allow_public` on the request
   and in the settings (added to `CrawlRequest` for that). Refused candidates
   are reported with an `address`/`settings` evidence line and sent nothing.
+* **A lab console served over SSH is still a lab device.** `labs.expose`
+  puts a node's console on a real TCP port, and it can be joined to the
+  inventory like any SSH device; its record then names no lab, but its tables
+  name simulated addresses all the same. A crawl asks `labs.exposed` (by name;
+  a build without labs has none) and treats a seed reached at a served
+  address and port as the lab's device. Matched by address and port, so it
+  ends when the console is no longer served there.
+* **A crawl ends like a sweep.** `run` closes the record around `walk`, so
+  that a crawl the user stops keeps its finds and says `cancelled`. (The walk
+  used to leave by `?`, and a stopped crawl stayed `running` until the next
+  start.) Each probe is raced against the cancel token too.
+* **A crawl probes like a sweep.** Up to `concurrency` candidates at a time:
+  an ARP table is mostly machines that answer nothing, and one after another
+  each costs every probe's timeout. `buffered`, not `buffer_unordered`: the
+  answers are taken in the order of the tables, so the same network gives the
+  same finds, paths and order of adding.
+* **A crawl says what it could not read.** `Scan.devices_read` and
+  `.devices_failed`: what an unreadable device knows is missing from the
+  finds, and a record that only said "finished" hid that.
+* **`discovery.found` for every find of a crawl, up to the sweep's cap.**
+  Managed devices used not to be announced, and the screen learned of them
+  only at the end; and finds nothing is sent to come as fast as a table is
+  read, so a crawl through a lab needs the cap even more than a sweep.
+* **One lock for a scan's documents** (`DiscoveryState::records`). The call
+  that starts a scan writes the job's id into a record the job may already be
+  closing, and a person may delete it meanwhile; every change goes through
+  `db::update_scan`, `put_hosts` and `delete_scan` under that lock. The
+  sweep's ticker is stopped *and waited for* before the final write.
+* **`probes_sent` counts a permit when its turn has come**, not when a task
+  queued up for one: a sweep stopped after two seconds at three probes a
+  second said it had sent 21.
 * **SNMP is asked of every swept address** when the request names
   credentials, not only of those that answered an echo or a port: a host
   that filters both and answers SNMP is common (printers, UPSes, switches
@@ -159,6 +196,13 @@ Written in full at the top of `lib.rs`; in short:
   `defaults.monitor: false` is honoured (the device joins with monitoring
   off but configured), the preview row says `monitor`, and a transport
   other than `ssh`/`telnet`/`none` is refused instead of becoming `none`.
+  `discovery.crawl` has the same rule for its seeds: left out means every
+  device, an empty list is refused (`Option<Vec<String>>`, because serde
+  cannot tell the two apart otherwise).
+* **A device is asked where it answered.** The find keeps the UDP port its
+  agent answered on, and a port other than 161 becomes the device's
+  `monitor.snmp_port`. Without it a device found by SNMP alone on 1161 was
+  polled on 161 and reported down.
 
 ## Needed from the core (worked around for now)
 
