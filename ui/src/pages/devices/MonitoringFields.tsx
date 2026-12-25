@@ -6,7 +6,7 @@
  */
 
 import { Pencil, Plus } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import type { Credential, DeviceRow } from '@/api/types/core';
 import { Button } from '@/design/Button';
 import { Combobox } from '@/design/Combobox';
@@ -32,7 +32,7 @@ export interface MonitoringFieldsProps {
   form: DeviceForm;
   onChange: (patch: Partial<DeviceForm>) => void;
   /** What is said at a field that keeps the form from being saved. */
-  said: (field: FormField) => string | undefined;
+  said: (field: FormField) => ReactNode;
   /** Null until they have been read. */
   logins: readonly Credential[] | null;
   /** Why they could not be read. */

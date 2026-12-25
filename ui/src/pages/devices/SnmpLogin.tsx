@@ -19,6 +19,7 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { formatCount } from '@/lib/format';
+import { Quoted } from '@/pages/config/Quoted';
 import {
   draftInput,
   draftOf,
@@ -155,7 +156,8 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
   const has = draft.of?.snmp;
   const said = (field: DraftProblem['field']) =>
     problem?.field === field ? problem.message : undefined;
-  const nameTaken = refusal?.code === 'conflict' ? refusal.message : undefined;
+  const nameTaken =
+    refusal?.code === 'conflict' ? <Quoted text={refusal.message} /> : undefined;
   const authenticated = draft.auth_protocol !== '';
   const keep = () => {
     void state.keep().then((kept) => {
@@ -302,7 +304,7 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
       )}
       {refusal && !nameTaken && (
         <p className={styles.error} role="alert">
-          {refusal.message}
+          <Quoted text={refusal.message} />
         </p>
       )}
 

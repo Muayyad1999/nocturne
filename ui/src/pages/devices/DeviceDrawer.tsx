@@ -11,7 +11,7 @@
  */
 
 import { KeyRound, Plug, Plus, Radio } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { toRpcError, type RpcError } from '@/api/errors';
 import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
@@ -34,6 +34,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
+import { Quoted } from '@/pages/config/Quoted';
 import { defaultPort, TRANSPORT_LABEL, TRANSPORT_OPTIONS } from './device';
 import {
   BLANK,
@@ -219,8 +220,8 @@ function OpenDrawer({
   const about = fieldOf(refusal);
   const refusedAt = about && usable(about, form, simulated) ? about : null;
 
-  const said = (field: FormField): string | undefined => {
-    if (refusal && refusedAt === field) return refusal.message;
+  const said = (field: FormField): ReactNode => {
+    if (refusal && refusedAt === field) return <Quoted text={refusal.message} />;
     if (tried && problems[field] !== undefined) return problems[field];
     // What brought somebody here is said without their having to save first.
     if (field === 'monitor.snmp_credential_id' && broken && form.monitor_enabled && logins) {
@@ -516,8 +517,11 @@ function OpenDrawer({
                   label="Name"
                   required
                   error={
-                    createCredential.error?.message ??
-                    (askedToKeep && !newLogin.name?.trim() ? 'Give the login a name.' : undefined)
+                    createCredential.error ? (
+                      <Quoted text={createCredential.error.message} />
+                    ) : askedToKeep && !newLogin.name?.trim() ? (
+                      'Give the login a name.'
+                    ) : undefined
                   }
                 >
                   <Input
@@ -678,7 +682,7 @@ function OpenDrawer({
 
         {refusal && refusedAt === null && (
           <p className={styles.error} role="alert" tabIndex={-1}>
-            {refusal.message}
+            <Quoted text={refusal.message} />
           </p>
         )}
       </div>

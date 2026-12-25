@@ -19,6 +19,7 @@ import { Icon } from '@/design/Icon';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
 import { formatDuration } from '@/lib/format';
+import { Quoted } from '@/pages/config/Quoted';
 import type { ConnectionTest, SnmpAnswer, TestStage } from '@/api/types/core';
 import { NamedButton } from './NamedButton';
 import styles from './TestResult.module.css';
@@ -86,7 +87,11 @@ function NothingTested({ result }: { result: ConnectionTest }) {
       <div className={styles.head}>
         <h4 className={styles.headline}>There is nothing to test</h4>
       </div>
-      {result.error && <p className={styles.message}>{result.error.message}</p>}
+      {result.error && (
+        <p className={styles.message}>
+          <Quoted text={result.error.message} />
+        </p>
+      )}
     </div>
   );
 }
@@ -156,7 +161,9 @@ function LoginResult({
 
       {!result.ok && result.error && (
         <>
-          <p className={styles.message}>{result.error.message}</p>
+          <p className={styles.message}>
+            <Quoted text={result.error.message} />
+          </p>
           {stopped && <p className={styles.hint}>{STAGE_HINT[stopped]}</p>}
         </>
       )}
@@ -166,7 +173,9 @@ function LoginResult({
           {result.warnings.map((warning) => (
             <li key={warning} className={styles.warning}>
               <Icon icon={TriangleAlert} size={14} className={styles.warningIcon} />
-              <span>{warning}</span>
+              <span>
+                <Quoted text={warning} />
+              </span>
             </li>
           ))}
         </ul>
@@ -264,7 +273,11 @@ function SnmpResult({
         )}
       </div>
 
-      {snmp.error && <p className={styles.message}>{snmp.error.message}</p>}
+      {snmp.error && (
+        <p className={styles.message}>
+          <Quoted text={snmp.error.message} />
+        </p>
+      )}
       {silent && (
         <p className={styles.hint}>
           Look at the SNMP page of the device itself: is SNMP switched on, and which community may
@@ -277,7 +290,9 @@ function SnmpResult({
           {snmp.warnings.map((warning) => (
             <li key={warning} className={styles.warning}>
               <Icon icon={TriangleAlert} size={14} className={styles.warningIcon} />
-              <span>{warning}</span>
+              <span>
+                <Quoted text={warning} />
+              </span>
             </li>
           ))}
         </ul>

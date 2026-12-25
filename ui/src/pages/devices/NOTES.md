@@ -43,6 +43,10 @@ Owned paths: `ui/src/pages/devices/`, `ui/src/pages/settings/`,
   `MonitoringFields.tsx`, `SnmpLogin.tsx` (the box for a login typed in place)
   and `Ping.tsx` are the parts drawn with them. What it promises is in
   `docs/dev/spec-app.md`.
+- **What the engine says is drawn with `pages/config/Quoted.tsx`** in the form and
+  in the answer of a test: it writes names in backticks, and a backtick is
+  punctuation a reader has to decode. It would be better in `design/`, for every
+  screen.
 - **The form is not filled again while it is open.** It used to be, on every new
   row of `devices.list`, which is every poll: what was being typed was lost.
   Now only a change of the device itself reaches it (`updated_at`), field by

@@ -14,6 +14,7 @@ import type { Job } from '@/api/types/core';
 import type { PingParams, PingResult, StartedProbe } from '@/api/types/toolbox';
 import { Icon } from '@/design/Icon';
 import { formatNumber } from '@/lib/format';
+import { Quoted } from '@/pages/config/Quoted';
 import { hostOf } from './monitoring';
 import { bringIntoSight } from './sight';
 import { TestResultPending } from './TestResult';
@@ -139,7 +140,11 @@ function Words({ tone, headline, detail }: PingWords) {
         />
         <h4 className={styles.headline}>{headline}</h4>
       </div>
-      {detail && <p className={styles.message}>{detail}</p>}
+      {detail && (
+        <p className={styles.message}>
+          <Quoted text={detail} />
+        </p>
+      )}
     </div>
   );
 }
