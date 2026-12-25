@@ -29,10 +29,9 @@ import shared from '../Monitoring.module.css';
 import { Ask, type Asked } from './Asks';
 import type { Names } from './can';
 import {
-  MOVES_SHOWN,
   useDeviceNames,
-  useHistory,
   useLedger,
+  useMoves,
   useRadioLink,
   useRadioSettings,
   useRadioStatus,
@@ -67,7 +66,9 @@ export interface RadioLinkPageProps {
 export function RadioLinkPage({ id, onBack }: RadioLinkPageProps) {
   const link = useRadioLink(id);
 
-  if (!link.data) {
+  // Deleted while the page was open: what was read before is of nothing now.
+  const gone = link.error?.code === 'not_found';
+  if (!link.data || gone) {
     return (
       <Page>
         <Toolbar>
@@ -75,7 +76,7 @@ export function RadioLinkPage({ id, onBack }: RadioLinkPageProps) {
             Back
           </Button>
         </Toolbar>
-        {link.error?.code === 'not_found' ? (
+        {gone ? (
           <EmptyState
             icon={Trash}
             title="This link is no longer there"
@@ -126,7 +127,7 @@ function LinkView({
   const status = useRadioStatus();
   const settings = useRadioSettings();
   const surveys = useSurveys(link.id);
-  const history = useHistory(link.id, { limit: MOVES_SHOWN });
+  const moves = useMoves(link.id);
   const ledger = useLedger();
   const readAgain = useReadAgain();
   const canRead = useHasMethod('radio.links.refresh') === true;
@@ -237,7 +238,7 @@ function LinkView({
           <div className={styles.stackTight}>
             <p className={styles.quiet}>What could not be asked, and is therefore not known here:</p>
             <ul className={`${styles.list} ${styles.quiet}`}>
-              {detail.gaps?.map((gap) => <li key={gap}>{sentence(airText(gap))}</li>)}
+              {detail.gaps?.map((gap) => <li key={gap}>{sentence(gap)}</li>)}
             </ul>
           </div>
         )}
@@ -256,14 +257,14 @@ function LinkView({
         <RecommendationPanel
           detail={detail}
           names={names}
-          moves={history.data?.rows}
+          moves={moves.rows}
           settings={settings.data}
           onAsk={setAsked}
         />
-        <LinkCharts detail={detail} names={names} moves={history.data?.rows} />
+        <LinkCharts detail={detail} names={names} moves={moves.rows} />
         <EvidencePanel detail={detail} names={names} surveys={surveys} lab={lab} />
         <Ladder detail={detail} names={names} />
-        <HistoryPanel linkId={link.id} />
+        <HistoryPanel moves={moves} />
       </div>
 
       {asked && (
@@ -272,7 +273,7 @@ function LinkView({
           detail={detail}
           names={names}
           surveys={surveys.data?.rows}
-          moves={history.data?.rows}
+          moves={moves.rows}
           onClose={() => setAsked(null)}
         />
       )}
@@ -301,7 +302,7 @@ function Paired({ detail }: { detail: LinkDetail }) {
         {pairing.evidence.length > 0 && (
           <ul className={`${styles.list} ${styles.quiet}`}>
             {pairing.evidence.map((fact) => (
-              <li key={fact}>{sentence(airText(fact))}</li>
+              <li key={fact}>{sentence(fact)}</li>
             ))}
           </ul>
         )}

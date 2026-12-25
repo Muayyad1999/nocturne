@@ -92,7 +92,7 @@ export function HeldBy({ reasons }: { reasons: readonly string[] }) {
       ) : (
         <ul className={cx(styles.list, styles.quiet)}>
           {reasons.map((reason) => (
-            <li key={reason}>{sentence(airText(reason))}</li>
+            <li key={reason}>{sentence(reason)}</li>
           ))}
         </ul>
       )}
@@ -140,7 +140,7 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
             </Link>
           }
         >
-          <p className={styles.quiet}>{sentence(airText(entry.why))} It is sent only when you approve it.</p>
+          <p className={styles.quiet}>{sentence(entry.why)} It is sent only when you approve it.</p>
         </Notice>
       ))}
 
@@ -155,8 +155,8 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
             </>
           }
         >
-          <p className={styles.quiet}>{sentence(airText(entry.why))}</p>
-          <p className={styles.text}>{sentence(airText(entry.what_to_do))}</p>
+          <p className={styles.quiet}>{sentence(entry.why)}</p>
+          <p className={styles.text}>{sentence(entry.what_to_do)}</p>
         </Notice>
       ))}
 
@@ -172,7 +172,7 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
                 <li key={`${alert.link_id}:${alert.at}:${alert.text}`}>
                   <span className={styles.row}>
                     <Badge tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</Badge>
-                    <span>{sentence(airText(alert.text))}</span>
+                    <span>{sentence(alert.text)}</span>
                     {nameOf && <span>{nameOf(alert.link_id)}</span>}
                     <TimeAgo at={alert.at} />
                   </span>

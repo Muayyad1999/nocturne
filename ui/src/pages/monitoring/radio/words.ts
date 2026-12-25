@@ -451,13 +451,14 @@ export function needText({ need }: Pick<Evaluation, 'need'>): string {
 /** First words that are no name: a device called `tower-a` keeps its small letter. */
 const ORDINARY = /^(?:an?|cannot|how|its?|neither|no|nothing|one|only|paired|seen|the|there|this|two|what|which|why)\b/;
 
-/**
- * Makes a sentence of the backend's words, which come as `no station is
- * registered on TOWER-B wlan1`, so that they can stand in a list or in a
- * paragraph.
- */
+/** The backend's words with a full stop, for after a colon: `no station is registered on TOWER-B wlan1.` */
+export function ended(text: string): string {
+  const said = airText(text.trim());
+  return /[.!?…]$/.test(said) ? said : `${said}.`;
+}
+
+/** The same as a sentence of its own, in a list or in a paragraph. */
 export function sentence(text: string): string {
-  const trimmed = text.trim();
-  const begun = ORDINARY.test(trimmed) ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : trimmed;
-  return /[.!?…]$/.test(begun) ? begun : `${begun}.`;
+  const said = ended(text);
+  return ORDINARY.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 }

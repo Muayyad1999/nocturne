@@ -12,7 +12,7 @@
 
 import type { Radio } from '@/api/types/core';
 import type { Channel, EndStatus, LedgerGuard, LinkDetail, Move, Proof } from '@/api/types/radio';
-import { channelOf, channelText, megahertz, plainMac, REACH_LABEL, sameChannel, sentence } from './words';
+import { airText, channelOf, channelText, ended, megahertz, plainMac, REACH_LABEL, sameChannel } from './words';
 
 /** 0 is the master, 1 the slave: their places in `ends` and `reach`. */
 export type Side = 0 | 1;
@@ -46,7 +46,7 @@ function wayTo(detail: LinkDetail, side: Side): string {
   const { reach, via } = detail.reach[side];
   if (reach === 'unknown') return 'is reached in a way that is not known';
   const label = REACH_LABEL[reach];
-  return `is ${label.charAt(0).toLowerCase()}${label.slice(1)}${reach === 'behind_link' && via ? ` (${via})` : ''}`;
+  return `is ${label.charAt(0).toLowerCase()}${label.slice(1)}${reach === 'behind_link' && via ? ` (${airText(via)})` : ''}`;
 }
 
 // ------------------------------------------------------------ the slave's list
@@ -108,7 +108,7 @@ export function whyNoSurvey(detail: LinkDetail, side: Side, names: Names): strin
   if (side === 0) {
     if (way.last_test && !way.last_test.passed) {
       return `The latest channel change of ${names[0]} did not pass its reach test${
-        way.last_test.seen ? `: ${sentence(way.last_test.seen)}` : '.'
+        way.last_test.seen ? `: ${ended(way.last_test.seen)}` : '.'
       } It is not surveyed until a move passes that test.`;
     }
     // Only for the channel it is on now: an evaluation made before a move
@@ -202,7 +202,7 @@ export function whyNoMove(detail: LinkDetail, names: Names): string | null {
   const { radio } = detail.ends[0];
   if (radio?.auto_channel) return `${names[0]} chooses its own channel, so Nocturne watches this link and does not move it.`;
   if (radio?.managed_by && radio.managed_by !== 'none') {
-    return `${radio.managed_by} owns the settings of this radio on ${names[0]}, so Nocturne does not move it.`;
+    return `${airText(radio.managed_by)} owns the settings of this radio on ${names[0]}, so Nocturne does not move it.`;
   }
   const configured = Number(radio?.configured_frequency ?? Number.NaN);
   if (radio?.frequency_mhz != null && Number.isFinite(configured) && configured !== radio.frequency_mhz) {
@@ -214,7 +214,7 @@ export function whyNoMove(detail: LinkDetail, names: Names): string | null {
 
   const rung = detail.ladder.find((entry) => entry.rung === 2);
   if (rung?.done) return null;
-  if (rung?.missing) return `Test the revert first: ${sentence(rung.missing)}`;
+  if (rung?.missing) return `A move waits for a passed test of the revert: ${ended(rung.missing)}`;
   return revertUntested(detail, 0, names);
 }
 
@@ -261,7 +261,7 @@ export function moveCautions(detail: LinkDetail, names: Names, to: Channel | nul
   const test = detail.reach[0].last_test;
   if (test && !test.passed) {
     cautions.push(
-      `The latest channel change did not show ${names[0]} answering while its link was down${test.seen ? `: ${sentence(test.seen)}` : '.'} If it is reached through this link after all, this move will be put back the same way.`,
+      `The latest channel change did not show ${names[0]} answering while its link was down${test.seen ? `: ${ended(test.seen)}` : '.'} If it is reached through this link after all, this move will be put back the same way.`,
     );
   }
   return cautions;

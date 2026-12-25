@@ -21,11 +21,11 @@ import {
   channelText,
   coverageText,
   dbm,
+  ended,
   MEASURES,
   megahertz,
   nothingDecodedOn,
   outageText,
-  sentence,
 } from './words';
 
 const NETWORKS: readonly TableColumn<SurveyNetwork>[] = [
@@ -119,7 +119,7 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
         {survey.unverified && <Unverified />}
         {!survey.ok && (
           <p className={shared.error} role="status">
-            This survey failed: {survey.error ? sentence(airText(survey.error)) : 'no reason was given.'}
+            This survey failed: {survey.error ? ended(survey.error) : 'no reason was given.'}
           </p>
         )}
         <KeyValue

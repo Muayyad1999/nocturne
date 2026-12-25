@@ -18,7 +18,7 @@ import type { useSurveys } from './data';
 import styles from './Radio.module.css';
 import { SurveyDrawer } from './SurveyDrawer';
 import { WeekStrip } from './WeekStrip';
-import { airText, coverageText, HOURS, MEASURES, outageText, sentence } from './words';
+import { coverageText, ended, HOURS, MEASURES, outageText } from './words';
 
 export function EvidencePanel({
   detail,
@@ -95,7 +95,7 @@ export function EvidencePanel({
       header: 'Result',
       cell: (row) => {
         if (row.ok) return row.unverified ? <Badge variant="outline">unchecked read</Badge> : 'Stored';
-        const reason = `Failed: ${row.error ? sentence(airText(row.error)) : 'no reason was given.'}`;
+        const reason = `Failed: ${row.error ? ended(row.error) : 'no reason was given.'}`;
         return <span title={reason}>{reason}</span>;
       },
     },

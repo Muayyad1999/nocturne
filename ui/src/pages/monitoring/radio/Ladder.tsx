@@ -15,7 +15,7 @@ import { formatDuration } from '@/lib/format';
 import shared from '../Monitoring.module.css';
 import type { Names } from './can';
 import styles from './Radio.module.css';
-import { airText, REACH_LABEL, sentence } from './words';
+import { ended, REACH_LABEL, sentence } from './words';
 
 const RUNGS: readonly { title: string; detail: string }[] = [
   { title: 'Observe', detail: 'The link is read, charted and evaluated. This needs nothing.' },
@@ -65,7 +65,7 @@ export function Ladder({ detail, names }: { detail: LinkDetail; names: Names }) 
                 </div>
                 <p className={styles.quiet}>{what}</p>
                 {rung && !rung.done && rung.missing && (
-                  <p className={styles.text}>Missing: {sentence(airText(rung.missing))}</p>
+                  <p className={styles.text}>{sentence(rung.missing)}</p>
                 )}
                 {proofs.length > 0 && (
                   <ul className={styles.list}>
@@ -108,7 +108,7 @@ function ProofLine({ proof, detail, names }: { proof: Proof; detail: LinkDetail;
           {' '}
           <strong>
             No longer counts
-            {proof.invalid_because ? `: ${sentence(airText(proof.invalid_because))}` : '.'}
+            {proof.invalid_because ? `: ${ended(proof.invalid_because)}` : '.'}
           </strong>
         </>
       )}

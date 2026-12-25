@@ -21,7 +21,7 @@ import { leftovers, listOf, whyNoDrill, whyNoPrepare, whyNoSurvey, type Names, t
 import { figuresOf } from './figures';
 import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
-import { airText, dbm, MANAGEABLE, REACH_LABEL, REACH_TONE, sentence, stackText } from './words';
+import { airText, dbm, ended, MANAGEABLE, REACH_LABEL, REACH_TONE, sentence, stackText } from './words';
 
 /** Old enough that a figure should not be taken for the present one, in milliseconds. */
 const OLD = 3_600_000;
@@ -137,7 +137,7 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
 
         {status.read_error && (
           <p className={shared.error} role="status">
-            The latest read failed: {sentence(airText(status.read_error))}
+            Not read at the latest attempt: {ended(status.read_error)}
             {status.read_at != null && (
               <>
                 {' '}
@@ -216,7 +216,7 @@ function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
           <Link className={shared.deviceLink} to={`/changes/${encodeURIComponent(test.change_id)}`}>
             channel change
           </Link>{' '}
-          <TimeAgo at={test.at} /> did not bear this out{test.seen ? `: ${sentence(airText(test.seen))}` : '.'}
+          <TimeAgo at={test.at} /> did not bear this out{test.seen ? `: ${ended(test.seen)}` : '.'}
         </p>
       )}
       <details className={styles.disclosure}>
@@ -228,7 +228,7 @@ function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
           {way.evidence.length > 0 && (
             <ul className={cx(styles.list, styles.quiet)}>
               {way.evidence.map((step) => (
-                <li key={step}>{airText(step)}</li>
+                <li key={step}>{sentence(step)}</li>
               ))}
             </ul>
           )}
@@ -237,7 +237,7 @@ function ReachFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
               <p className={styles.quiet}>What could not be seen on the way:</p>
               <ul className={cx(styles.list, styles.quiet)}>
                 {way.not_seen.map((gap) => (
-                  <li key={gap}>{airText(gap)}</li>
+                  <li key={gap}>{sentence(gap)}</li>
                 ))}
               </ul>
             </>

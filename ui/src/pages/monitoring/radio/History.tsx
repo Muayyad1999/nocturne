@@ -1,7 +1,6 @@
 /** Every channel the link has been on, who moved it, and what each move was worth. */
 
 import { History as HistoryIcon } from 'lucide-react';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import type { Move } from '@/api/types/radio';
 import { Button } from '@/design/Button';
@@ -11,8 +10,9 @@ import { Panel } from '@/design/Panel';
 import { Skeleton } from '@/design/Skeleton';
 import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
+import { formatCount } from '@/lib/format';
 import shared from '../Monitoring.module.css';
-import { MOVES_SHOWN, useHistory } from './data';
+import type { Moves } from './data';
 import { Two } from './parts';
 import styles from './Radio.module.css';
 import { airText, gainText, isFirstSeen, MOVED_BY, movedFrom, movedTo } from './words';
@@ -88,22 +88,17 @@ const COLUMNS: readonly TableColumn<Move>[] = [
   },
 ];
 
-export function HistoryPanel({ linkId }: { linkId: string }) {
-  const [all, setAll] = useState(false);
-  const history = useHistory(linkId, { limit: all ? 1_000 : MOVES_SHOWN });
-  const rows = history.data?.rows ?? [];
+export function HistoryPanel({ moves }: { moves: Moves }) {
+  const { rows, error, retry, older, isReadingOlder } = moves;
 
   return (
     <Panel title="Moves" padding="none">
-      {history.isError && !history.data ? (
-        <ErrorState
-          size="compact"
-          title="The history could not be read"
-          error={history.error}
-          onRetry={() => void history.refetch()}
-        />
-      ) : history.isPending ? (
-        <Skeleton shape="block" height={72} />
+      {rows === undefined ? (
+        error ? (
+          <ErrorState size="compact" title="The history could not be read" error={error} onRetry={retry} />
+        ) : (
+          <Skeleton shape="block" height={72} />
+        )
       ) : (
         <Table
           className={styles.inset}
@@ -123,12 +118,14 @@ export function HistoryPanel({ linkId }: { linkId: string }) {
           }
         />
       )}
-      {history.data?.next_cursor && (
+      {rows !== undefined && (older || error) && (
         <div className={styles.foot}>
-          <span className={styles.quiet}>Only the latest {rows.length} are shown.</span>
-          {!all && (
-            <Button size="sm" onClick={() => setAll(true)}>
-              Show more
+          <span className={error ? shared.error : styles.quiet} role={error ? 'status' : undefined}>
+            {error ? `The history could not be read again (${error.message}).` : `The latest ${formatCount(rows.length)} are shown.`}
+          </span>
+          {older && (
+            <Button size="sm" loading={isReadingOlder} onClick={older}>
+              Show older moves
             </Button>
           )}
         </div>

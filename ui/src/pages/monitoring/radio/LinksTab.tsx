@@ -49,7 +49,7 @@ import { countStates, coverageSentence, unread, whyNoLinks } from './coverage';
 import {
   MOST_LINKS,
   useDeviceNames,
-  useHistory,
+  useLastMove,
   useRadioLinks,
   useRadioSettings,
   useRadioStatus,
@@ -581,7 +581,7 @@ function State({ row }: { row: LinkSummary }) {
     );
   }
 
-  const why = [...row.held_by, ...(row.problems ?? [])].map((reason) => sentence(airText(reason)));
+  const why = [...row.held_by, ...(row.problems ?? [])].map(sentence);
   const second =
     why.length > 0
       ? why.join(' ')
@@ -613,13 +613,12 @@ const DECIDED: Record<Decision, string> = {
 
 /** From the row where the backend sends it there, else asked for: only the rows in view are. */
 function LastMove({ row }: { row: LinkSummary }) {
-  const asks = row.last_move === undefined;
-  const history = useHistory(row.id, { limit: 1, enabled: asks });
-  const move = asks ? (history.data ? (history.data.rows[0] ?? null) : undefined) : row.last_move;
+  const asked = useLastMove(row.id, { enabled: row.last_move === undefined });
+  const move = row.last_move === undefined ? asked.move : row.last_move;
 
   if (move === undefined) {
-    return history.isError ? (
-      <span className={styles.absent} title={history.error.message}>
+    return asked.error ? (
+      <span className={styles.absent} title={asked.error.message}>
         Not read
       </span>
     ) : (
@@ -785,7 +784,7 @@ function Unpaired({ rows, names }: { rows: readonly UnpairedRadio[]; names: Read
           },
           { id: 'interface', header: 'Radio', width: 140, mono: true, sortValue: (row) => row.interface, cell: (row) => row.interface },
           { id: 'role', header: 'Role', width: 90, sortValue: (row) => row.role, cell: (row) => row.role },
-          { id: 'why', header: 'Why', cell: (row) => <span title={airText(row.why)}>{airText(row.why)}</span> },
+          { id: 'why', header: 'Why', cell: (row) => <span title={sentence(row.why)}>{sentence(row.why)}</span> },
         ]}
         rows={rows}
         rowKey={(row) => `${row.device_id}:${row.interface}`}
@@ -814,7 +813,7 @@ function Coverage({
         {gaps.length > 0 && (
           <ul className={cx(styles.list, styles.quiet)}>
             {gaps.map((gap) => (
-              <li key={gap}>{airText(gap)}</li>
+              <li key={gap}>{sentence(gap)}</li>
             ))}
           </ul>
         )}
@@ -836,7 +835,7 @@ function Coverage({
               id: 'error',
               header: 'Reason',
               cell: (row) => {
-                const reason = row.error ? airText(row.error) : row.state === 'failed' ? 'The device gave none.' : EMPTY;
+                const reason = row.error ? sentence(row.error) : row.state === 'failed' ? 'The device gave none.' : EMPTY;
                 return <span title={reason}>{reason}</span>;
               },
             },

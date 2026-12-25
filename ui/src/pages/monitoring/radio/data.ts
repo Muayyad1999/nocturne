@@ -7,7 +7,7 @@
  * would not finish being read before the last of them.
  */
 
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, type InfiniteData, type QueryKey } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { rpc, subscribe, type AppEvent } from '@/api/client';
@@ -48,32 +48,46 @@ const EVERY_MS = 2_000;
 const TOGETHER_MS = 50;
 
 /**
- * Runs `refetch` soon after an event `matches`, once for a burst, and again
- * after the last one of a longer run.
+ * Runs `refetch` soon after an event `matches`: once for a burst, never while
+ * the read before it is still under way (starting over is how a slow one
+ * never ends), and once more after the last event.
  */
 function useRefetchOn(
   topics: readonly string[],
   matches: (event: AppEvent) => boolean,
-  refetch: () => unknown,
+  refetch: () => Promise<unknown>,
 ): void {
-  const run = useEffectEvent(() => void refetch());
+  const run = useEffectEvent(() => refetch());
   const wanted = useEffectEvent((event: AppEvent) => matches(event));
   const key = topics.join('\n');
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let reading = false;
+    let again = false;
+    let gone = false;
     let last = Number.NEGATIVE_INFINITY;
-    const onEvent = (event: AppEvent) => {
-      if (timer !== null || !wanted(event)) return;
+    const plan = () => {
       const wait = Math.max(TOGETHER_MS, last + EVERY_MS - performance.now());
       timer = setTimeout(() => {
         timer = null;
+        reading = true;
         last = performance.now();
-        run();
+        void run().finally(() => {
+          reading = false;
+          if (again && !gone) plan();
+          again = false;
+        });
       }, wait);
+    };
+    const onEvent = (event: AppEvent) => {
+      if (timer !== null || !wanted(event)) return;
+      if (reading) again = true;
+      else plan();
     };
     const stops = key.split('\n').map((topic) => subscribe(topic, onEvent));
     return () => {
+      gone = true;
       if (timer !== null) clearTimeout(timer);
       for (const stop of stops) stop();
     };
@@ -207,12 +221,51 @@ export function useSurvey(id: string) {
   return useRpc<RadioPage<Survey>>('radio.surveys', { id });
 }
 
-export const MOVES_SHOWN = 200;
+/** The latest move of a link, for a list whose rows do not carry it. */
+export function useLastMove(linkId: string, { enabled }: { enabled: boolean }) {
+  const history = useRpc<RadioPage<Move>>('radio.history', { link_id: linkId, limit: 1 }, { enabled });
+  useRefetchOn(['radio.moved'], (event) => names(event, linkId), history.refetch);
+  return { move: history.data ? (history.data.rows[0] ?? null) : undefined, error: history.error };
+}
 
-export function useHistory(linkId: string, { limit, enabled }: { limit: number; enabled?: boolean }) {
-  const history = useRpc<RadioPage<Move>>('radio.history', { link_id: linkId, limit }, { enabled });
-  useRefetchOn(['radio.moved', 'radio.state'], (event) => names(event, linkId), history.refetch);
-  return history;
+const MOVES_AT_ONCE = 200;
+
+export interface Moves {
+  /** Newest first, as far back as was asked for. */
+  rows: Move[] | undefined;
+  error: RpcError | null;
+  retry: () => void;
+  /** Asks for the ones before these, when there are any. */
+  older: (() => void) | null;
+  isReadingOlder: boolean;
+}
+
+/** Every move of one link, page by page. */
+export function useMoves(linkId: string): Moves {
+  const params = { link_id: linkId, limit: MOVES_AT_ONCE };
+  const moves = useInfiniteQuery<
+    RadioPage<Move>,
+    RpcError,
+    InfiniteData<RadioPage<Move>, string | null>,
+    QueryKey,
+    string | null
+  >({
+    queryKey: ['radio.history', params, 'pages'],
+    queryFn: ({ pageParam }) => rpc('radio.history', pageParam === null ? params : { ...params, cursor: pageParam }),
+    initialPageParam: null,
+    getNextPageParam: (page) => page.next_cursor ?? null,
+  });
+  useRefetchOn(['radio.moved', 'radio.state'], (event) => names(event, linkId), moves.refetch);
+
+  const pages = moves.data?.pages;
+  const rows = useMemo(() => pages?.flatMap((page) => page.rows), [pages]);
+  return {
+    rows,
+    error: moves.error,
+    retry: () => void moves.refetch(),
+    older: moves.hasNextPage ? () => void moves.fetchNextPage() : null,
+    isReadingOlder: moves.isFetchingNextPage,
+  };
 }
 
 /** The reverts the change engine armed and has not seen gone. */

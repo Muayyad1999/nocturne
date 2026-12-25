@@ -181,7 +181,7 @@ function Lines({ items }: { items: readonly string[] }) {
   return (
     <ul className={styles.list}>
       {items.map((item) => (
-        <li key={item}>{sentence(airText(item))}</li>
+        <li key={item}>{sentence(item)}</li>
       ))}
     </ul>
   );

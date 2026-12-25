@@ -249,7 +249,7 @@ function PrepareAsk({ add, detail, names, onClose }: Common & { add?: readonly n
         <div className={styles.row}>
           <span className={styles.quiet}>From the latest evaluation:</span>
           {offered.map((frequency) => (
-            <Button key={frequency} size="sm" variant="ghost" onClick={() => setTags([...tags, String(frequency)])}>
+            <Button key={frequency} size="sm" onClick={() => setTags([...tags, String(frequency)])}>
               Add {megahertz(frequency)}
             </Button>
           ))}
@@ -324,7 +324,7 @@ function MoveAsk({ to, detail, names, moves, onClose }: Common & { to: Channel |
             <div className={styles.row}>
               <span className={styles.quiet}>{names[1]} looks on:</span>
               {picks.map((mhz) => (
-                <Button key={mhz} size="sm" variant="ghost" onClick={() => setText(String(mhz))}>
+                <Button key={mhz} size="sm" onClick={() => setText(String(mhz))}>
                   {mhz}
                   {home?.control_mhz === mhz ? ' (left last)' : ''}
                 </Button>
