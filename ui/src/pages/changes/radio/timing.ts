@@ -96,7 +96,12 @@ export function timingOf(facts: RadioFacts): Timing | undefined {
 
   if (step === 'retune') {
     moments.push(
-      { id: 'set', at_s: 0, title: `${to} is set`, detail: 'The link is down from here on.' },
+      {
+        id: 'set',
+        at_s: 0,
+        title: `${to} is set`,
+        detail: plan.home ? 'If the link was still up, it is down from here on.' : 'The link is down from here on.',
+      },
       {
         id: 'follow',
         at_s: plan.follow_deadline_s,

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type OpenOptions, type Theme } from './support/app';
 import * as radio from './support/radioChanges';
-import { serve, type World } from './support/radioWorld';
+import { replaceChange, serve, type World } from './support/radioWorld';
 
 const SHOTS = resolve(fileURLToPath(new URL('./shots/changes-radio', import.meta.url)));
 const THEME_FOLDER: Record<Theme, string> = { dark: 'night', light: 'day' };
@@ -45,27 +45,30 @@ const own = radio.guardEntry({
   name: radio.guardName(radio.RETUNE),
   change_id: radio.RETUNE,
   restores: [{ property: 'frequency', value: '5745' }],
-  armed_at: radio.NOW - 4 * MINUTE,
-  due_at: radio.NOW + 4 * MINUTE,
+  armed_at: radio.NOW - 20 * MINUTE + 23_000,
+  due_at: radio.NOW - 20 * MINUTE + 533_000,
 });
+
+/** What every radio change goes through before anything is sent. */
+const BEFORE: radio.StepEntry[] = [
+  ['lock', 'the radio lock of the network'],
+  ['hold', 'TOWER-A and TOWER-B'],
+  ['connect', 'ssh', true, 3],
+  ['ledger', 'nothing is armed on either end'],
+  ['reach', 'as planned', true, 6],
+  ['drift check', 'unchanged since the plan'],
+  ['backup', 'version 42', true, 4],
+  ['arm', 'one line', true, 1],
+  ['armed', 'due in 510 s by its own clock', true, 1],
+  ['set', 'frequency', true, 1],
+  ['reach_test', 'two reads in a row showed TOWER-B gone', true, 5],
+];
 
 const applying = radio.retune({
   state: 'applying',
   result: radio.resultOf({
     state: 'applying',
-    steps: radio.steps(
-      ['lock', 'the radio lock of the network'],
-      ['hold', 'TOWER-A and TOWER-B'],
-      ['connect', 'ssh'],
-      ['ledger', 'nothing is armed on either end'],
-      ['reach', 'as planned'],
-      ['drift check', 'unchanged since the plan'],
-      ['backup', 'version 42'],
-      ['arm', 'one line'],
-      ['armed', 'due in 510 s by its own clock'],
-      ['set', 'frequency'],
-      ['reach_test', 'two reads in a row showed TOWER-B gone'],
-    ),
+    steps: radio.steps(...BEFORE),
     sent: radio.SENT_RETUNE.slice(0, 2),
   }),
 });
@@ -75,24 +78,14 @@ const applied = radio.retune({
   result: radio.resultOf({
     state: 'applied',
     steps: radio.steps(
-      ['lock', 'the radio lock of the network'],
-      ['hold', 'TOWER-A and TOWER-B'],
-      ['connect', 'ssh'],
-      ['ledger', 'nothing is armed on either end'],
-      ['reach', 'as planned'],
-      ['drift check', 'unchanged since the plan'],
-      ['backup', 'version 42'],
-      ['arm', 'one line'],
-      ['armed', 'due in 510 s by its own clock'],
-      ['set', 'frequency'],
-      ['reach_test', 'two reads in a row showed TOWER-B gone'],
-      ['follow', 'TOWER-B registered after 41 s'],
-      ['management', 'TOWER-B answered 27 s after that'],
-      ['verify', 'held for 60 s'],
+      ...BEFORE,
+      ['follow', 'TOWER-B registered after 41 s', true, 36],
+      ['management', 'TOWER-B answered 27 s after that', true, 27],
+      ['verify', 'held for 60 s', true, 63],
       ['confirm', '358 s were left on the dead-man'],
       ['disarmed', 'read back as gone'],
       ['witness', 'TOWER-B has been up for 41 days'],
-      ['final backup', 'version 43'],
+      ['final backup', 'version 43', true, 4],
     ),
     sent: radio.SENT_RETUNE,
     verification: [
@@ -111,22 +104,12 @@ const lost = radio.retune({
   result: radio.resultOf({
     state: 'failed',
     error:
-      'the link did not come back: frequency was set back on TOWER-A at 21:24, and TOWER-B has not registered since. TOWER-A last answered at 21:29, TOWER-B at 21:14.',
+      'the link did not come back: frequency was set back on TOWER-A at 21:13, and TOWER-B has not registered since. TOWER-A last answered at 21:19, TOWER-B at 21:10.',
     steps: radio.steps(
-      ['lock', 'the radio lock of the network'],
-      ['hold', 'TOWER-A and TOWER-B'],
-      ['connect', 'ssh'],
-      ['ledger', 'nothing is armed on either end'],
-      ['reach', 'as planned'],
-      ['drift check', 'unchanged since the plan'],
-      ['backup', 'version 42'],
-      ['arm', 'one line'],
-      ['armed', 'due in 510 s by its own clock'],
-      ['set', 'frequency'],
-      ['reach_test', 'two reads in a row showed TOWER-B gone'],
-      ['follow', 'TOWER-B did not register within 180 s', false],
+      ...BEFORE,
+      ['follow', 'TOWER-B did not register within 180 s', false, 180],
       ['revert', 'frequency'],
-      ['home', 'TOWER-B did not register within 360 s', false],
+      ['home', 'TOWER-B did not register within 360 s', false, 360],
     ),
     sent: radio.SENT_RETUNE.slice(0, 2),
     verification: [
@@ -145,6 +128,29 @@ const heard = radio.survey({
     survey: radio.surveyResult(),
   }),
 });
+
+const crowded = radio.survey({
+  state: 'applied',
+  result: radio.resultOf({
+    state: 'applied',
+    steps: radio.steps(['connect', 'ssh'], ['backup', 'version 42'], ['survey', '6 s', true, 6], ['verify', 'TOWER-B is registered again', true, 40]),
+    sent: [{ command: '/interface wireless scan wlan1 rounds=1', output: '', elapsed_ms: 6200 }],
+    survey: radio.surveyResult({
+      networks: Array.from({ length: 1000 }, (_, index) => ({
+        address: `02:00:5E:3${(index >> 16) & 15}:${((index >> 8) & 255).toString(16).padStart(2, '0')}:${(index & 255).toString(16).padStart(2, '0')}`.toUpperCase(),
+        ssid: index % 7 === 0 ? '' : `network ${index}`,
+        control_mhz: 5180 + (index % 40) * 20,
+        width_mhz: 20,
+        signal_dbm: -50 - (index % 45),
+        own: false,
+      })),
+    }),
+  }),
+});
+
+const LONG_A = 'TOWER-A.north-ridge.backhaul.example.net-rack-04-mast-2-sector-west';
+const LONG_B = 'TOWER-B.south-valley.backhaul.example.net-rack-01-mast-1-sector-east';
+const longNames = radio.retune({ title: 'Move the backhaul between the north ridge and the south valley to 5805/40 before the maintenance window' });
 
 const refused = radio.retune({ plan: undefined, over: { job_id: 'job2job2job2job2' } });
 
@@ -188,6 +194,86 @@ const SHOTS_OF: Record<string, Shot> = {
   applying: { world: { changes: [applying], guards: [own] }, route: change(radio.RETUNE), width: 1280 },
   applied: { world: { changes: [applied], guards: [{ ...own, open: false }] }, route: change(radio.RETUNE), width: 1280 },
   lost: { world: { changes: [lost], guards: [own] }, route: change(radio.RETUNE), width: 1280 },
+  lab: {
+    world: {
+      changes: [
+        radio.retune({}, {
+          follow_deadline_s: 20,
+          management_return_s: 10,
+          return_deadline_s: 40,
+          outage_worst_s: 95,
+          follow_set_by: 'this lab link has a longer list than the others',
+          guard: { ...radio.retunePlan().guard!, delay_s: 55 },
+        }),
+      ],
+      devices: radio.DEVICES.map((device) => ({ ...device, transport: 'sim', profile: 'lab_radio' })),
+    },
+    route: change(radio.RETUNE),
+    width: 1280,
+  },
+  'long-names': {
+    world: {
+      changes: [longNames],
+      devices: [radio.device(radio.TOWER_A, LONG_A), radio.device(radio.TOWER_B, LONG_B)],
+    },
+    route: change(radio.RETUNE),
+    width: 1024,
+    options: { dock: true },
+  },
+  narrow: { world: { changes: [applied] }, route: change(radio.RETUNE), width: 760 },
+  doubtful: {
+    world: {
+      changes: [
+        radio.retune({}, {
+          reach: {
+            ...radio.retunePlan().reach,
+            not_seen: ['RIDGE-1 to RIDGE-2', 'CORE-1 to CORE-2'],
+            last_test: {
+              change_id: radio.EARLIER,
+              at: radio.NOW - 2 * 24 * 60 * MINUTE,
+              passed: false,
+              seen: 'No two reads in a row showed TOWER-B gone between 22:14:03 and 22:14:41.',
+            },
+          },
+          engine: {
+            input_hash: 'c0ffee',
+            claimed: { channel: radio.CH_5795, q: 1, gain: 0.42 },
+            recomputed: { channel: radio.CH_5795, q: 0.61, gain: 0.08 },
+            agrees: false,
+          },
+        }),
+      ],
+      failing: { 'changes.guards': { code: 'internal', message: 'the database is locked' } },
+      proofs: [
+        radio.guardProof({ valid: false, invalid_because: 'the software on TOWER-A changed from 7.16.2 to 7.17' }),
+      ],
+    },
+    route: change(radio.RETUNE),
+    width: 1280,
+  },
+  lapsed: {
+    world: {
+      changes: [
+        radio.retune({ plan: radio.planOf(radio.retunePlan(), { planned_at: radio.NOW - 13 * 60 * MINUTE }) }),
+      ],
+    },
+    route: change(radio.RETUNE),
+    width: 1280,
+  },
+  replaced: {
+    world: { changes: [radio.retune()] },
+    route: change(radio.RETUNE),
+    width: 1280,
+    before: async (page) => {
+      await replaceChange(
+        page,
+        radio.retune({ plan: radio.planOf(radio.retunePlan(), { plan_hash: 'f'.repeat(64), planned_at: radio.NOW - MINUTE }) }),
+      );
+      await page.getByTestId('plans-replaced').waitFor();
+    },
+  },
+  'drill-one-stage': { world: { changes: [radio.drill(1)] }, route: change('drill2drill2dril'), width: 1280 },
+  'thousand-networks': { world: { changes: [crowded] }, route: change('survey2survey2su'), width: 1280 },
   list: {
     world: { changes: [lost, applied, radio.prepare()].map((entry, index) => ({ ...entry, id: `${entry.id.slice(0, 15)}${index + 2}` })), guards: [armed] },
     route: '/changes',

@@ -116,7 +116,7 @@ function before(facts: RadioFacts): OrderStep {
     id: 'before',
     on: both(facts),
     title: 'Before anything is sent',
-    text: `One radio change at a time: Nocturne takes the lock and holds ${both(facts)}, so that no backup and no monitor read gets in between. It looks for reverts left armed, reads everything again and compares it with this plan, checks the configuration for drift, backs up ${facts.device}, opens a maintenance window and notes the signal, the uptime and the clock. If any of this fails, the change ends with nothing sent.`,
+    text: `One radio change at a time: Nocturne takes the lock and holds ${both(facts)}, so that no backup and no monitor read gets in between. It looks for reverts left armed, reads everything again and compares it with this plan, checks the configuration for drift, backs up ${facts.device}, opens a maintenance window and notes ${facts.plan?.home ? `whether ${facts.peer.name} is registered` : 'the signal'}, the uptime and the clock. If any of this fails, the change ends with nothing sent.`,
   };
 }
 
@@ -153,7 +153,9 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
           id: 'set',
           on: device,
           title: 'Set the frequency',
-          text: 'The link goes down here, and every deadline below starts.',
+          text: radio.home
+            ? 'If the link is up, it goes down here. Every deadline below starts.'
+            : 'The link goes down here, and every deadline below starts.',
           lines: [...own, ...run],
         },
         {
