@@ -488,6 +488,15 @@ the free edition's identifier and name.
    `default` action and its `ActionInvoked` brings the window back, the
    menu's Show and Quit do what they say, turning the setting off takes the
    icon down, and with it off closing quits.
+   The locked vault too, with a window manager on the display: with a master
+   password set, the program is quit and started again. The window asks for
+   it, and while it is on the screen the system says nothing. Closed to the
+   tray, it is followed within a few seconds by one notification, and by no
+   second one; its click brings the window to the front with the question in
+   it, also after *Carry on without it*, when the band had taken its place. A
+   wrong password typed on the keyboard keeps the question, the right one ends
+   it. Locked again and minimised, there is one more. What was typed is
+   neither in the log nor on the bus.
    The parts that need no window are ordinary unit tests: the startup error
    and its log line (`src/startup.rs`), the late log file (`src/logging.rs`),
    which folder a second launch asked for and which arguments are refused
