@@ -116,6 +116,9 @@ pub struct EvidenceSurvey {
     /// Its start fell inside the link's busy hours, by the machine's local
     /// clock: the engine has neither.
     pub in_busy_hours: bool,
+    /// How far that clock stood from UTC at its start, seconds east. Row 5
+    /// counts days, and a day is the machine's own.
+    pub utc_offset_s: i32,
     /// What the evaluation made when this survey was stored concluded.
     /// `None`: this evaluation is that one.
     pub verdict: Option<Verdict>,

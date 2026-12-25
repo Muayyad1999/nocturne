@@ -44,10 +44,10 @@ pub use output::{
 use std::collections::BTreeMap;
 
 use crate::channel::{Channel, MAX_WIDTH_MHZ, Radar, Span};
-use crate::need::{self, Need};
+use crate::need::{self, Need, of_need};
 use crate::survey::End;
 
-use end::{Arith, EndEvidence, Figured, Source};
+use end::{Arith, Case, EndEvidence, Figured, Source};
 
 /// What a radar channel costs, and what each detection on it in the last 30
 /// days adds, up to `RADAR_DETECTIONS_COUNTED` of them: the definition of
@@ -76,8 +76,7 @@ pub fn evaluate(input: &EngineInput) -> Outcome {
             );
         }
     };
-    // A need of nothing would divide every share by zero.
-    let Some(used) = need.used().filter(|(down, up)| *down > 0.0 && *up > 0.0) else {
+    let Some(used) = need.used() else {
         let why = format!(
             "the link's need is not known, and the radio's band gives no rate at its present width ({} MHz)",
             link.current.width_mhz
@@ -112,6 +111,8 @@ struct Draft {
     /// the specification calls a recommendation to whoever controls the
     /// master, which Nocturne cannot write.
     for_the_master: bool,
+    /// Preparing the slave's list is all it takes to offer it.
+    unprepared: bool,
 }
 
 /// Everything one evaluation computes with.
@@ -167,8 +168,15 @@ impl<'a> Ctx<'a> {
         // downlink the other way round.
         let (up_term, up_assumed) = rules::power_term(&link.slave, End::Slave, current, c);
         let (down_term, down_assumed) = rules::power_term(&link.master, End::Master, current, c);
-        let master = self.master.figures(c, &[], up_term, &self.arith)?;
-        let slave = self.slave.figures(c, &[], down_term, &self.arith)?;
+        let case = |power_term| Case {
+            channel: c,
+            present: current,
+            power_term,
+            beside: &[],
+            beside_now: &[],
+        };
+        let master = self.master.figures(&case(up_term), &self.arith)?;
+        let slave = self.slave.figures(&case(down_term), &self.arith)?;
         let (down_bps, up_bps) = (slave.figures.rate_bps, master.figures.rate_bps);
         let q = share(down_bps, up_bps, self.need);
         let (harm, harm_assumed) = self.harm(c);
@@ -181,17 +189,23 @@ impl<'a> Ctx<'a> {
             .rates
             .lowest_snr_db()
             .expect("a table without a fault has a modulation");
-        let (not_a_target, for_the_master) = if is_current {
-            (Vec::new(), false)
+        let judged = if is_current {
+            rules::Judged::current()
         } else {
-            let judged = rules::not_a_target(self.input, c, &master, &slave, lowest);
-            (judged.reasons, judged.only_the_master_unseen)
+            rules::not_a_target(self.input, c, &master, &slave, lowest)
         };
-        let rankable = not_a_target.is_empty() || for_the_master;
+        let for_the_master = judged.only_the_master_unseen;
+        let rankable = judged.reasons.is_empty() || for_the_master;
+        // Doubled where an end is blind; and a radar channel is shown with
+        // what it would have had to clear, twice what a clear one must. A
+        // master that cannot be asked leaves every channel's status unknown:
+        // what a recommendation to its owner must gain goes by the list that
+        // was read, or such a link would need four times what a link needs
+        // whose slave is the one that cannot be asked.
         let policy = &self.input.policy;
-        let required = policy.min_gain
-            * if self.blind() { 2.0 } else { 1.0 }
-            * if radar == Radar::NotRadar { 1.0 } else { 2.0 };
+        let clear = rules::radar_status_read(self.input, c) == Radar::NotRadar;
+        let required =
+            policy.min_gain * if self.blind() { 2.0 } else { 1.0 } * if clear { 1.0 } else { 2.0 };
         let mut assumed = Vec::new();
         let named = master
             .assumed
@@ -204,6 +218,11 @@ impl<'a> Ctx<'a> {
             if !assumed.contains(what) {
                 assumed.push(what.clone());
             }
+        }
+        // Every figure an input carries was held to be finite, and so was
+        // every rate: this is the last look before one leaves the engine.
+        if ![q, harm, a, required].iter().all(|x| x.is_finite()) {
+            return Err(format!("the score of {c} is not a finite figure"));
         }
         Ok(Draft {
             scored: Scored {
@@ -226,7 +245,7 @@ impl<'a> Ctx<'a> {
                     master: master.figures,
                     slave: slave.figures,
                 },
-                not_a_target,
+                not_a_target: judged.reasons,
                 slave_unseen: link.slave.radio.is_none(),
                 master_unseen: link.master.radio.is_none(),
                 assumed,
@@ -237,31 +256,38 @@ impl<'a> Ctx<'a> {
             is_current,
             rankable,
             for_the_master,
+            unprepared: judged.only_unprepared,
         })
     }
 
-    /// What this link on `c` takes from the operator's other links. A link
-    /// whose own figures cannot be computed is left out, and that is named.
+    /// What this link on `c` takes from the operator's other links, against
+    /// where it is now: staying takes nothing. A link whose own figures cannot
+    /// be computed is left out, and that is named.
     fn harm(&self, c: &Channel) -> (f64, Vec<String>) {
         let mut terms = Vec::new();
         let mut assumed = Vec::new();
+        if *c == self.input.link.current {
+            return (0.0, assumed);
+        }
         for other in &self.others {
-            let now = match &other.now {
-                Ok(now) => *now,
-                Err(why) => {
-                    assumed.push(format!("the harm to link {}: {why}", other.link.id));
-                    continue;
+            // Out of its reach this link takes nothing from it, whatever that
+            // link's figures are and whether or not anybody knows them.
+            if !other.reached_from(c) {
+                continue;
+            }
+            match other.loss_with(c) {
+                Ok(loss) => {
+                    terms.push(loss);
+                    assumed.extend(other.rests_on(c));
                 }
-            };
-            match other.share_with(c) {
-                Ok(there) => terms.push((now - there).max(0.0)),
                 Err(why) => assumed.push(format!("the harm to link {}: {why}", other.link.id)),
             }
-            assumed.extend(other.assumed.iter().cloned());
         }
-        // Two links given under one name would otherwise still be added in
-        // the input's order.
+        // Two links given under one name would otherwise still be added, and
+        // named, in the input's order.
         terms.sort_by(f64::total_cmp);
+        assumed.sort();
+        assumed.dedup();
         (terms.iter().sum(), assumed)
     }
 
@@ -293,14 +319,18 @@ impl<'a> Ctx<'a> {
 /// this link's radios wherever this link might go.
 struct Other<'a> {
     link: &'a LinkInput,
-    arith: Option<Arith<'a>>,
+    /// The channel this link is on now.
+    from: &'a Channel,
+    arith: Arith<'a>,
     need: Result<(f64, f64), String>,
     master: EndEvidence<'a>,
     slave: EndEvidence<'a>,
-    /// This link's radios at that link's ends, their channel to be set.
+    /// This link's radios at that link's ends, on the channel this link is on
+    /// now.
     couplings: Vec<(End, Source)>,
-    /// What its figures rest on that no survey measured.
-    assumed: Vec<String>,
+    /// Why one of them has no level.
+    fault: Option<String>,
+    /// That link's `Q` as things are.
     now: Result<f64, String>,
 }
 
@@ -318,7 +348,6 @@ impl<'a> Other<'a> {
         };
         let master = EndEvidence::new(End::Master, &link.master, policy, &addresses(End::Master));
         let slave = EndEvidence::new(End::Slave, &link.slave, policy, &addresses(End::Slave));
-        let arith = (link.rates.fault().is_none() && link.nss > 0).then(|| arith(link, policy));
         let need = need::need(
             &link.need,
             policy.headroom,
@@ -331,7 +360,6 @@ impl<'a> Other<'a> {
             })
         });
         let mut couplings = Vec::new();
-        let mut assumed = Vec::new();
         let mut fault = None;
         // In an order of their own, as the site's radios are.
         let mut given: Vec<&Coupling> = other
@@ -351,36 +379,21 @@ impl<'a> Other<'a> {
                 End::Master => &master,
                 End::Slave => &slave,
             };
-            if !at.observed {
-                assumed.push(format!(
-                    "the harm to link {} at its {}, which has no survey",
-                    link.id,
-                    end::word(coupling.end)
-                ));
-            }
             match at.coupling(
                 &coupling.name,
                 &coupling.addresses,
                 coupling.coupled_dbm,
                 policy.own_coupled_dbm,
             ) {
-                Ok((coupled_dbm, default)) => {
-                    if default {
-                        assumed.push(format!(
-                            "coupling of {} into link {}",
-                            coupling.name, link.id
-                        ));
-                    }
-                    couplings.push((
-                        coupling.end,
-                        Source {
-                            name: coupling.name.clone(),
-                            channel: input.link.current,
-                            coupled_dbm,
-                            assumed: default,
-                        },
-                    ));
-                }
+                Ok((coupled_dbm, assumed)) => couplings.push((
+                    coupling.end,
+                    Source {
+                        name: coupling.name.clone(),
+                        channel: input.link.current,
+                        coupled_dbm,
+                        assumed,
+                    },
+                )),
                 Err(why) => {
                     fault.get_or_insert(why);
                 }
@@ -388,19 +401,66 @@ impl<'a> Other<'a> {
         }
         let mut model = Other {
             link,
-            arith,
+            from: &input.link.current,
+            arith: arith(link, policy),
             need,
             master,
             slave,
             couplings,
-            assumed,
+            fault,
             now: Err(String::new()),
         };
-        model.now = match fault {
-            Some(why) => Err(why),
-            None => model.share_with(&input.link.current),
-        };
+        model.now = model.share_with(model.from);
         model
+    }
+
+    /// This link's radios that reach that link's channel from `c`.
+    fn reaching<'s>(&'s self, c: &'s Channel) -> impl Iterator<Item = &'s (End, Source)> {
+        self.couplings.iter().filter(move |(_, source)| {
+            let there = Source {
+                channel: *c,
+                ..source.clone()
+            };
+            there.adds(&self.link.current, &self.arith).is_some()
+        })
+    }
+
+    /// Whether this link reaches that one from `c`. One whose coupling has no
+    /// level cannot be shown not to.
+    fn reached_from(&self, c: &Channel) -> bool {
+        self.fault.is_some() || self.reaching(c).next().is_some()
+    }
+
+    /// What that link loses with this one on `c`.
+    fn loss_with(&self, c: &Channel) -> Result<f64, String> {
+        let now = self.now.clone()?;
+        Ok((now - self.share_with(c)?).max(0.0))
+    }
+
+    /// What the loss it would have with this link on `c` rests on that
+    /// nobody measured.
+    fn rests_on(&self, c: &Channel) -> Vec<String> {
+        let mut assumed = Vec::new();
+        for (at, source) in self.reaching(c) {
+            if source.assumed {
+                assumed.push(format!(
+                    "coupling of {} into link {}",
+                    source.name, self.link.id
+                ));
+            }
+            let evidence = match at {
+                End::Master => &self.master,
+                End::Slave => &self.slave,
+            };
+            if !evidence.observed {
+                assumed.push(format!(
+                    "the harm to link {} at its {}, which has no survey",
+                    self.link.id,
+                    end::word(*at)
+                ));
+            }
+        }
+        assumed
     }
 
     /// That link's `Q` on its own channel with this link on `at`.
@@ -416,28 +476,39 @@ impl<'a> Other<'a> {
                 current.width_mhz
             ));
         }
-        let arith = self
-            .arith
-            .as_ref()
-            .ok_or_else(|| "its rate table is not one".to_string())?;
+        if self.link.rates.fault().is_some() || self.link.nss == 0 {
+            return Err("its rate table is not one".to_string());
+        }
+        if let Some(why) = &self.fault {
+            return Err(why.clone());
+        }
         let need = self.need.clone()?;
-        let extra = |end: End| -> Vec<Source> {
+        let radios = |end: End, on: &Channel| -> Vec<Source> {
             self.couplings
                 .iter()
                 .filter(|(at_end, _)| *at_end == end)
                 .map(|(_, source)| Source {
-                    channel: *at,
+                    channel: *on,
                     ..source.clone()
                 })
                 .collect()
         };
-        let master = self
-            .master
-            .figures(current, &extra(End::Master), 0.0, arith)?;
-        let slave = self
-            .slave
-            .figures(current, &extra(End::Slave), 0.0, arith)?;
-        Ok(share(slave.figures.rate_bps, master.figures.rate_bps, need))
+        let rate = |evidence: &EndEvidence| -> Result<f64, String> {
+            let figured = evidence.figures(
+                &Case {
+                    channel: current,
+                    present: current,
+                    power_term: 0.0,
+                    beside: &radios(evidence.end, at),
+                    beside_now: &radios(evidence.end, self.from),
+                },
+                &self.arith,
+            )?;
+            Ok(figured.figures.rate_bps)
+        };
+        let up_bps = rate(&self.master)?;
+        let down_bps = rate(&self.slave)?;
+        Ok(share(down_bps, up_bps, need))
     }
 }
 
@@ -452,7 +523,7 @@ fn arith<'a>(link: &'a LinkInput, policy: &'a Policy) -> Arith<'a> {
 
 /// `Q`: the share of its need the worse direction gets, each capped at 1.
 fn share(down_bps: f64, up_bps: f64, (need_down, need_up): (f64, f64)) -> f64 {
-    (down_bps.min(need_down) / need_down).min(up_bps.min(need_up) / need_up)
+    of_need(down_bps, need_down).min(of_need(up_bps, need_up))
 }
 
 /// A share of the need in whole millionths, halves away from zero: every

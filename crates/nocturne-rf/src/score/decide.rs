@@ -19,11 +19,10 @@ use crate::channel::Radar;
 use crate::need::Need;
 use crate::survey::End;
 
-use super::end::{EndEvidence, word};
+use super::end::{DAY_MS, EndEvidence, word};
 use super::output::{Class, Decision, Finding, FindingKind, NotScored, Outcome};
-use super::{Ctx, Draft, at_least, key, millionths, rank, rules};
+use super::{Ctx, Draft, at_least, key, millionths, of_need, rank, rules};
 
-const DAY_MS: i64 = 86_400_000;
 const HOUR_MS: i64 = 3_600_000;
 
 pub(super) fn decide(
@@ -44,6 +43,7 @@ pub(super) fn decide(
     if need.split_assumed() {
         name(&mut assumed, "the airtime split");
     }
+    let need_not_known = need.unknown_words();
     let mut outcome = Outcome {
         need: Some(need),
         achieved,
@@ -160,19 +160,21 @@ pub(super) fn decide(
                 ),
             )
         }
-        (None, None, Some(b)) => (
-            Decision::Proposal,
-            format!(
-                "{} would gain {:.3} over {base:.3}{}",
+        (None, None, Some(b)) => {
+            let mut why = format!(
+                "{} would gain {:.3} over {base:.3}",
                 drafts[b].scored.channel,
-                drafts[b].scored.a - base,
-                if drafts[b].for_the_master {
-                    "; set it on the master: Nocturne cannot write it"
-                } else {
-                    ""
-                }
-            ),
-        ),
+                drafts[b].scored.a - base
+            );
+            if drafts[b].for_the_master {
+                why.push_str("; set it on the master: Nocturne cannot write it");
+            }
+            if let Some(words) = need_not_known {
+                why.push_str("; ");
+                why.push_str(words);
+            }
+            (Decision::Proposal, why)
+        }
     };
     outcome.decision = decision;
     outcome.why = why;
@@ -235,8 +237,8 @@ fn over(x: f64, t: f64) -> bool {
 /// shown better than now there, so nothing beats the current channel.
 fn bottleneck(ctx: &Ctx, current: &Draft) -> Option<End> {
     let (need_down, need_up) = ctx.need;
-    let down = millionths(current.scored.down_bps.min(need_down) / need_down)?;
-    let up = millionths(current.scored.up_bps.min(need_up) / need_up)?;
+    let down = millionths(of_need(current.scored.down_bps, need_down))?;
+    let up = millionths(of_need(current.scored.up_bps, need_up))?;
     if !ctx.slave.observed && down < 1_000_000 && down <= up {
         Some(End::Slave)
     } else if !ctx.master.observed && up < 1_000_000 && up <= down {
@@ -271,14 +273,7 @@ fn top_not_offered(
     }
     let gain = scored.a - base;
     let width_now = drafts[current].scored.channel.width_mhz;
-    // A master that cannot be asked makes every channel's status unknown,
-    // which says nothing of this one: what the lists that were read say of
-    // it decides whether radar is why it is not offered.
-    let radar = if scored.master_unseen {
-        rules::radar_status_read(ctx.input, &scored.channel)
-    } else {
-        scored.radar
-    };
+    let radar = rules::radar_status_read(ctx.input, &scored.channel);
     if radar != Radar::NotRadar {
         // Unknown is treated as radar, and is never called radar.
         let what = if radar == Radar::Radar {
@@ -298,19 +293,20 @@ fn top_not_offered(
         Some(Finding {
             kind: FindingKind::NarrowerWouldServe,
             text: format!(
-                "{} scores {:.3} and would gain {gain:.3} at a ratio of {:.2}: it is {} MHz wide where \
-                 the link is {width_now}, and no width is changed, so it is shown and not offered",
+                "{} scores {:.3} and would gain {gain:.3}{}: it is {} MHz wide where the link is \
+                 {width_now}, and no width is changed, so it is shown and not offered",
                 scored.channel,
                 scored.a,
-                scored.a / base,
+                // Nothing is a multiple of a channel that carries nothing.
+                if base > 0.0 {
+                    format!(" at a ratio of {:.2}", scored.a / base)
+                } else {
+                    String::new()
+                },
                 scored.channel.width_mhz
             ),
         })
-    } else if scored
-        .not_a_target
-        .iter()
-        .any(|why| why.starts_with("the slave does not look on"))
-    {
+    } else if top.unprepared {
         Some(Finding {
             kind: FindingKind::SlaveCannotFollow,
             text: format!(
@@ -469,10 +465,7 @@ fn rows(ctx: &Ctx, current: &Draft, best: &Draft, achieved: Option<f64>) -> Vec<
                     .is_none_or(|verdict| verdict.qualified && verdict.best == Some(best_channel))
             })
             .collect();
-        let days: BTreeSet<i64> = counted
-            .iter()
-            .map(|survey| survey.started_at.div_euclid(DAY_MS))
-            .collect();
+        let days: BTreeSet<i64> = counted.iter().map(|survey| survey.day()).collect();
         (
             days.len(),
             counted.iter().any(|survey| survey.in_busy_hours),

@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::channel::{CONTROL_WIDTH_MHZ, Channel, MAX_WIDTH_MHZ};
-use crate::level::{db, lin};
+use crate::level::{db, hundredths, lin};
 
 /// Which end of a link a survey looked from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -404,15 +404,18 @@ fn over(strong: Bin, weak: Bin) -> Bin {
     }
 }
 
-/// The larger level with its flag; on a tie, assumed only if both are.
+/// The larger level with its flag; on a tie, assumed only if both are. Two
+/// levels are a tie where they are equal in whole hundredths, as levels are
+/// compared everywhere: a signal 10 dB over the floor is as strong as a level
+/// assumed 10 dB over it, and which of the two rounded up in its last digit
+/// must not say whether the evaluation names an assumption.
 fn larger(a: (f64, bool), b: (f64, bool)) -> (f64, bool) {
-    if a.0 > b.0 {
-        a
-    } else if b.0 > a.0 {
-        b
-    } else {
-        (a.0, a.1 && b.1)
-    }
+    let assumed = match hundredths(a.0).cmp(&hundredths(b.0)) {
+        Ordering::Greater => a.1,
+        Ordering::Less => b.1,
+        Ordering::Equal => a.1 && b.1,
+    };
+    (a.0.max(b.0), assumed)
 }
 
 impl Survey {

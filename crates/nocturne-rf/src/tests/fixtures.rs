@@ -224,6 +224,7 @@ pub(super) fn fresh(survey: Survey) -> EvidenceSurvey {
     EvidenceSurvey {
         survey,
         in_busy_hours: true,
+        utc_offset_s: 0,
         verdict: None,
     }
 }

@@ -278,6 +278,7 @@ fn t1_survey(
     EvidenceSurvey {
         survey,
         in_busy_hours,
+        utc_offset_s: 0,
         verdict,
     }
 }
@@ -769,13 +770,18 @@ fn a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls
     assert_eq!(best.rank, Some(1));
     assert_eq!(outcome.best, Some(ch(5795, 40)));
     share(outcome.gain.unwrap(), 0.515_375, 0.515);
-    figure(outcome.required.unwrap(), 0.4, 0.40, 2);
+    // One end is blind, so it must gain twice what it would have to
+    // otherwise. The master's silence makes every channel's radar status
+    // unknown, the present one's too: that says nothing of this one, whose
+    // rows the slave's list marks clear, and doubles nothing again.
+    figure(outcome.required.unwrap(), 0.2, 0.20, 2);
     assert_eq!(outcome.decision, Decision::Proposal);
     assert!(outcome.trial);
     assert!(held_by_row(&outcome.held_by, 3), "{:?}", outcome.held_by);
     assert_eq!(
         outcome.why,
-        "5795/40 would gain 0.515 over 0.435; set it on the master: Nocturne cannot write it"
+        "5795/40 would gain 0.515 over 0.435; set it on the master: Nocturne cannot write it; the \
+         link's need is not known, so the channels are compared by what they could carry"
     );
     let words = outcome
         .findings

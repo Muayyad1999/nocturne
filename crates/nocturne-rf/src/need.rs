@@ -8,8 +8,16 @@
 //! `airtime_share[d]` is the device's own split where it reports one;
 //! otherwise the direction's share of the traffic, held between 0.1 and 0.9;
 //! an even split only where there is no traffic history, and then it is an
-//! assumption. With nothing committed and no traffic the need is unknown, and
-//! the score uses `ref`, the top rate of the table at the present width.
+//! assumption. With nothing committed and no traffic history the need is
+//! unknown, and the score uses `ref`, the top rate of the table at the
+//! present width.
+//!
+//! A direction whose history shows no traffic, with nothing committed, is
+//! another thing: its need is known, and it is nothing. Read as unknown it
+//! would be held against the top rate, and a link that carries everything
+//! asked of it in one direction and nothing in the other would be judged by
+//! the direction nobody uses. A direction that needs nothing has all it needs
+//! ([`Need::used`], the score's `Q`).
 //!
 //! What a link achieves in its busy hours (`Qach`) is, per hour, the mean
 //! over that hour's samples of the worse direction's rate against its need,
@@ -46,8 +54,8 @@ pub enum NeedSource {
     Committed,
     /// The traffic history alone.
     Traffic,
-    /// Nothing committed and no traffic: the score prefers capacity, and every
-    /// proposal says that the link's need is not known.
+    /// Nothing committed and no traffic history: the score prefers capacity,
+    /// and every proposal says that the link's need is not known.
     Unknown,
 }
 
@@ -72,7 +80,7 @@ pub struct Airtime {
 /// The need in each direction, as a modulation rate in bit/s.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Need {
-    /// `None`: not known; the score uses `ref_bps`.
+    /// `None`: not known; the score uses `ref_bps`. 0: known, and nothing.
     pub down_bps: Option<f64>,
     pub up_bps: Option<f64>,
     pub source: NeedSource,
@@ -83,25 +91,55 @@ pub struct Need {
 }
 
 impl Need {
-    /// The need the score divides by in each direction: the need, or `ref`
-    /// where it is not known.
+    /// The need the score holds each direction against: the need, or `ref`
+    /// where it is not known. `None` where a direction has neither: a table
+    /// that gives no rate at the present width stands in for nothing.
     pub fn used(&self) -> Option<(f64, f64)> {
-        Some((
-            self.down_bps.or(self.ref_bps)?,
-            self.up_bps.or(self.ref_bps)?,
-        ))
+        let top = self.ref_bps.filter(|top| top.is_finite() && *top > 0.0);
+        Some((self.down_bps.or(top)?, self.up_bps.or(top)?))
     }
 
     /// The airtime split stood in for a measurement in a need that was
-    /// formed: an assumption the evaluation names.
+    /// formed: an assumption the evaluation names. Nothing, whatever share of
+    /// the airtime it gets, is nothing.
     pub fn split_assumed(&self) -> bool {
         self.airtime.from == AirtimeFrom::Assumed
-            && (self.down_bps.is_some() || self.up_bps.is_some())
+            && [self.down_bps, self.up_bps]
+                .iter()
+                .any(|need| need.is_some_and(|need| need > 0.0))
+    }
+
+    /// What a proposal says where the need of a direction is not known;
+    /// `None` where both are.
+    pub fn unknown_words(&self) -> Option<&'static str> {
+        match (self.down_bps, self.up_bps) {
+            (Some(_), Some(_)) => None,
+            (None, None) => Some(
+                "the link's need is not known, so the channels are compared by what they could carry",
+            ),
+            (None, Some(_)) => {
+                Some("what the downlink needs is not known, so its top rate stands in for it")
+            }
+            (Some(_), None) => {
+                Some("what the uplink needs is not known, so its top rate stands in for it")
+            }
+        }
+    }
+}
+
+/// The share of `need_bps` that `rate_bps` gives, at most 1. A direction that
+/// needs nothing has all it needs, where the division would be 0 by 0.
+pub(crate) fn of_need(rate_bps: f64, need_bps: f64) -> f64 {
+    if need_bps > 0.0 {
+        rate_bps.min(need_bps) / need_bps
+    } else {
+        1.0
     }
 }
 
 /// The need of a link, or why it cannot be formed: a figure that is not a
-/// finite number of zero or more never enters it.
+/// finite number of zero or more never enters it, and a need that came out
+/// beyond every number never leaves it.
 pub fn need(
     input: &NeedInput,
     headroom: f64,
@@ -145,12 +183,33 @@ pub fn need(
             from: AirtimeFrom::Assumed,
         },
     };
-    let direction = |committed: Option<f64>, p95: Option<f64>, share: f64| {
+    let direction = |name: &str, committed: Option<f64>, p95: Option<f64>, share: f64| {
+        // A commitment to nothing commits to nothing: only a history can say
+        // that a direction needs none.
+        let committed = committed.filter(|x| *x > 0.0);
+        if committed.is_none() && p95.is_none() {
+            return Ok(None);
+        }
         let base = committed.unwrap_or(0.0).max(p95.unwrap_or(0.0) * headroom);
-        (base > 0.0).then(|| base / (share * mac_efficiency))
+        let need = base / (share * mac_efficiency);
+        if need.is_finite() {
+            Ok(Some(need))
+        } else {
+            Err(format!("the {name} need is not a finite figure"))
+        }
     };
-    let down_bps = direction(input.committed_down_bps, input.p95_down_bps, airtime.down);
-    let up_bps = direction(input.committed_up_bps, input.p95_up_bps, airtime.up);
+    let down_bps = direction(
+        "downlink",
+        input.committed_down_bps,
+        input.p95_down_bps,
+        airtime.down,
+    )?;
+    let up_bps = direction(
+        "uplink",
+        input.committed_up_bps,
+        input.p95_up_bps,
+        airtime.up,
+    )?;
     let committed = [input.committed_down_bps, input.committed_up_bps]
         .into_iter()
         .flatten()
@@ -186,7 +245,8 @@ pub struct Sample {
 /// A sample that lacks a direction, or holds a figure that is not a finite
 /// rate, says nothing of which direction was worse, and is left out.
 pub fn achieved(hours: &[Vec<Sample>], need_down_bps: f64, need_up_bps: f64) -> Option<f64> {
-    if !(need_down_bps > 0.0 && need_up_bps > 0.0) {
+    let known = |need: f64| need.is_finite() && need >= 0.0;
+    if !(known(need_down_bps) && known(need_up_bps)) {
         return None;
     }
     let mut means: Vec<f64> = hours
@@ -197,7 +257,7 @@ pub fn achieved(hours: &[Vec<Sample>], need_down_bps: f64, need_up_bps: f64) -> 
                 .filter_map(|sample| {
                     let down = sample.down_bps.filter(|x| x.is_finite() && *x >= 0.0)?;
                     let up = sample.up_bps.filter(|x| x.is_finite() && *x >= 0.0)?;
-                    Some((down / need_down_bps).min(up / need_up_bps).min(1.0))
+                    Some(of_need(down, need_down_bps).min(of_need(up, need_up_bps)))
                 })
                 .collect();
             if shares.is_empty() {

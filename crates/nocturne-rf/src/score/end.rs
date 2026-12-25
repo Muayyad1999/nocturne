@@ -14,9 +14,21 @@
 //! A sum is never taken over no bins, and over no bin that is unknown:
 //! a candidate any part of which an observed end never surveyed cannot be
 //! scored there, because unknown is not clean and a sum that leaves a bin out
-//! reads it as quiet. A blind end uses its present figures for every
-//! candidate, less the thermal noise a wider one adds and less any power the
-//! transmitter must give up there: no better than now.
+//! reads it as quiet.
+//!
+//! A blind end uses its present figures for every candidate, less the
+//! thermal noise a wider one adds, less any power the transmitter must give up
+//! there, and less what the operator's own radios at its site add there beyond
+//! what they add on the present channel: no better than now. Those radios are
+//! known whether or not anybody ever surveyed the end:
+//!
+//! ```text
+//! more(e,c) = max(0, own(e,c) - own(e,present))
+//! N(e,c)    = dB( lin(signal[e] - SNR now) * max(1, W / W_now) + more(e,c) )      for the quiet and the busy SNR
+//! SNR(e,c)  = signal[e] - (power given up) - N(e,c)
+//! ```
+//!
+//! which is the present figure less the other two terms where `more` is 0.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -74,10 +86,10 @@ pub(super) struct Source {
 }
 
 impl Source {
-    /// What it adds to the noise of `c`, mW, and whether it reaches `c` at
-    /// all: in full where they overlap, by the share of it that overlaps;
-    /// less the leak across a gap; nothing beyond the leak's last step.
-    fn adds(&self, c: &Channel, arith: &Arith) -> (f64, bool) {
+    /// What it adds to the noise of `c`, mW: in full where they overlap, by
+    /// the share of it that overlaps; less the leak across a gap. `None`
+    /// where it does not reach `c` at all: beyond the leak's last step.
+    pub fn adds(&self, c: &Channel, arith: &Arith) -> Option<f64> {
         let (cs, js) = (c.span(), self.channel.span());
         let width_c = cs.hi_khz - cs.lo_khz;
         let width_j = js.hi_khz - js.lo_khz;
@@ -87,25 +99,53 @@ impl Source {
         if gap < 0 {
             let overlap = cs.hi_khz.min(js.hi_khz) - cs.lo_khz.max(js.lo_khz);
             let share = (overlap as f64 / width_j as f64).min(1.0);
-            (lin(self.coupled_dbm) * share, true)
-        } else if let Some(leak) = arith.leak_db(gap) {
-            (lin(self.coupled_dbm - leak), true)
+            Some(lin(self.coupled_dbm) * share)
         } else {
-            (0.0, false)
+            arith.leak_db(gap).map(|leak| lin(self.coupled_dbm - leak))
         }
     }
 }
+
+/// What an end's figures are wanted for.
+pub(super) struct Case<'a> {
+    /// The channel the direction it receives is scored on.
+    pub channel: &'a Channel,
+    /// The channel the link is on now, on which a blind end's figures were
+    /// read.
+    pub present: &'a Channel,
+    /// What the transmitter gives up on `channel`, dB.
+    pub power_term: f64,
+    /// Radios counted beside the site's own: this link's, when another link
+    /// is scored.
+    pub beside: &'a [Source],
+    /// The same radios where they are now: what they add there, the present
+    /// figures of a blind end hold already.
+    pub beside_now: &'a [Source],
+}
+
+pub(super) const DAY_MS: i64 = 86_400_000;
 
 /// What one survey of an end covered, for the rows that count surveys.
 #[derive(Clone, Debug)]
 pub(super) struct SurveyCover {
     pub started_at: i64,
+    pub utc_offset_s: i32,
     pub in_busy_hours: bool,
     pub verdict: Option<Verdict>,
     pub covered: Coverage,
     /// The bins it gave, after the peer and the site's own radios were left
     /// out.
     pub keys: BTreeSet<u32>,
+}
+
+impl SurveyCover {
+    /// The day it was taken on, as the machine's clock counts days: in UTC an
+    /// evening in the Americas is two days, and a morning in the east is too.
+    pub fn day(&self) -> i64 {
+        self.started_at
+            .saturating_add(i64::from(self.utc_offset_s) * 1000)
+            .div_euclid(DAY_MS)
+    }
 }
 
 /// The figures of one end on one channel, with what they rest on.
@@ -193,6 +233,7 @@ impl<'a> EndEvidence<'a> {
                 .bins(&left_out, &policy.bins, evidence.in_busy_hours);
             surveys.push(SurveyCover {
                 started_at: evidence.survey.started_at,
+                utc_offset_s: evidence.utc_offset_s,
                 in_busy_hours: evidence.in_busy_hours,
                 verdict: evidence.verdict.clone(),
                 covered: evidence.survey.covered.clone(),
@@ -298,33 +339,39 @@ impl<'a> EndEvidence<'a> {
         })
     }
 
-    /// The figures of the direction this end receives on `c`, with the
-    /// transmitter giving up `power_term` dB there. `extra`: radios counted
-    /// beside the site's own (this link's, when another link is scored).
-    pub fn figures(
-        &self,
-        c: &Channel,
-        extra: &[Source],
-        power_term: f64,
-        arith: &Arith,
-    ) -> Result<Figured, String> {
+    /// The figures of the direction this end receives.
+    pub fn figures(&self, case: &Case, arith: &Arith) -> Result<Figured, String> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
         if self.observed {
-            self.surveyed(c, extra, power_term, arith)
+            self.surveyed(case, arith)
         } else {
-            self.unsurveyed(c, power_term, arith)
+            self.unsurveyed(case, arith)
         }
     }
 
-    fn surveyed(
-        &self,
+    /// What the operator's own radios add to the noise of `c` at this end,
+    /// mW (`own(e, c)`), and those of them that reach it.
+    fn own_power<'s>(
+        &'s self,
         c: &Channel,
-        extra: &[Source],
-        power_term: f64,
+        beside: &'s [Source],
         arith: &Arith,
-    ) -> Result<Figured, String> {
+    ) -> (f64, Vec<&'s Source>) {
+        let mut own = 0.0;
+        let mut reaching = Vec::new();
+        for source in self.own.iter().chain(beside) {
+            if let Some(adds) = source.adds(c, arith) {
+                own += adds;
+                reaching.push(source);
+            }
+        }
+        (own, reaching)
+    }
+
+    fn surveyed(&self, case: &Case, arith: &Arith) -> Result<Figured, String> {
+        let c = case.channel;
         let name = word(self.end);
         let span = c.span();
         let inside = span.bins();
@@ -343,15 +390,8 @@ impl<'a> EndEvidence<'a> {
             ));
         }
 
-        let mut assumed = Vec::new();
-        let mut own = 0.0;
-        for source in self.own.iter().chain(extra) {
-            let (adds, reaches) = source.adds(c, arith);
-            own += adds;
-            if reaches && source.assumed {
-                assumed.push(format!("coupling of {}", source.name));
-            }
-        }
+        let (own, reaching) = self.own_power(c, case.beside, arith);
+        let mut assumed = levels_assumed(&reaching);
 
         let mut quiet = 0.0;
         let mut busy_sum = 0.0;
@@ -393,7 +433,7 @@ impl<'a> EndEvidence<'a> {
                 "the noise at the {name} on {c} is not a finite figure"
             ));
         }
-        let signal = self.input.signal_dbm.expect("an observed end has a signal") - power_term;
+        let signal = self.input.signal_dbm.expect("an observed end has a signal") - case.power_term;
         let (quiet_snr, busy_snr) = (signal - noise_quiet, signal - noise_busy);
         if !(quiet_snr.is_finite() && busy_snr.is_finite()) {
             return Err(format!(
@@ -418,7 +458,11 @@ impl<'a> EndEvidence<'a> {
                 }
                 BinState::NothingDecoded => all_measured = false,
             }
-            busy_level |= bin.p_assumed;
+            // A level measured at another hour does not say how strong the bin
+            // was when it was busy and nobody read a level: what it is
+            // counted at stays an assumption, also where it is not the
+            // assumed figure that counts.
+            busy_level |= bin.p_assumed || bin.state == BinState::LevelAssumed;
             occupancy |= bin.state == BinState::Heard;
         }
         let class = match (all_measured, any_heard) {
@@ -453,10 +497,11 @@ impl<'a> EndEvidence<'a> {
         })
     }
 
-    /// No better than now: the present figures, less the thermal noise a
-    /// wider channel adds (a narrower one earns nothing) and less the power
-    /// the transmitter gives up there.
-    fn unsurveyed(&self, c: &Channel, power_term: f64, arith: &Arith) -> Result<Figured, String> {
+    /// No better than now: the present figures, less what the channel is
+    /// known to take from them (the module's first lines).
+    fn unsurveyed(&self, case: &Case, arith: &Arith) -> Result<Figured, String> {
+        let c = case.channel;
+        let name = word(self.end);
         let present = self
             .input
             .present
@@ -466,8 +511,38 @@ impl<'a> EndEvidence<'a> {
         } else {
             0.0
         };
-        let quiet_snr = present.quiet_snr_db - wider - power_term;
-        let busy_snr = present.busy_snr_db - wider - power_term;
+        let mut assumed = vec![format!("the {name} end is no better than now")];
+        let mut quiet_snr = present.quiet_snr_db - wider - case.power_term;
+        let mut busy_snr = present.busy_snr_db - wider - case.power_term;
+
+        let (there, reaching) = self.own_power(c, case.beside, arith);
+        let (now, _) = self.own_power(case.present, case.beside_now, arith);
+        let more = there - now;
+        if more > 0.0 {
+            // A level can be held against a noise only through the signal.
+            let signal = self
+                .input
+                .signal_dbm
+                .filter(|signal| signal.is_finite())
+                .ok_or_else(|| {
+                    let radios: Vec<&str> = reaching.iter().map(|s| s.name.as_str()).collect();
+                    format!(
+                        "no signal figure at the {name} to hold the noise of {} on {c} against",
+                        radios.join(" and ")
+                    )
+                })?;
+            let with_more =
+                |now_db: f64| signal - case.power_term - db(lin(signal - now_db + wider) + more);
+            // Never better than without them, not by a last digit either.
+            quiet_snr = quiet_snr.min(with_more(present.quiet_snr_db));
+            busy_snr = busy_snr.min(with_more(present.busy_snr_db));
+            if !(quiet_snr.is_finite() && busy_snr.is_finite()) {
+                return Err(format!(
+                    "the signal-to-noise at the {name} on {c} is not a finite figure"
+                ));
+            }
+            assumed.extend(levels_assumed(&reaching));
+        }
         let rate_bps = self.rate(quiet_snr, busy_snr, present.busy, c, arith)?;
         Ok(Figured {
             figures: EndFigures {
@@ -478,7 +553,7 @@ impl<'a> EndEvidence<'a> {
                 rate_bps,
             },
             class: Class::NoBetterThanNow,
-            assumed: vec![format!("the {} end is no better than now", word(self.end))],
+            assumed,
             counting: Vec::new(),
         })
     }
@@ -494,8 +569,24 @@ impl<'a> EndEvidence<'a> {
         let no_table = || format!("the radio's band has no rate table for {} MHz", c.width_mhz);
         let quiet = arith.rate(quiet_snr, c.width_mhz).ok_or_else(no_table)?;
         let busy_rate = arith.rate(busy_snr, c.width_mhz).ok_or_else(no_table)?;
-        Ok((1.0 - busy) * quiet + busy * busy_rate)
+        let rate = (1.0 - busy) * quiet + busy * busy_rate;
+        if !rate.is_finite() {
+            return Err(format!(
+                "the rate at the {} on {c} is not a finite figure",
+                word(self.end)
+            ));
+        }
+        Ok(rate)
     }
+}
+
+/// The radios whose level nobody measured, as the evaluation names them.
+fn levels_assumed(sources: &[&Source]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|source| source.assumed)
+        .map(|source| format!("coupling of {}", source.name))
+        .collect()
 }
 
 /// A total order of two optional levels, none first.

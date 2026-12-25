@@ -850,9 +850,47 @@ fn a_higher_power_limit_elsewhere_earns_nothing() {
              present channel's (30 dBm)"
         ]
     );
-    // A power mode nobody read is taken as one that does not lower it.
+    // A power mode nobody read is taken as one that does not lower it, and
+    // is not called one. That the signal stays what it is there is then an
+    // assumption, and is named.
     fixed.link.master.radio.as_mut().unwrap().bounds_power = None;
-    assert_eq!(reasons(&fixed, ch(5795, 40)), lower.not_a_target);
+    let unread = evaluate(&fixed);
+    let lower = scored(&unread, ch(5795, 40));
+    assert_eq!(
+        lower.not_a_target,
+        vec![
+            "whether the master lowers its own power is not known, and its limit here (23 dBm) is \
+             under the present channel's (30 dBm)"
+        ]
+    );
+    assert_eq!(
+        lower.assumed,
+        vec!["the master's permitted power on 5795/40".to_string()]
+    );
+    // With no figure for the present channel either, nothing shows that the
+    // limit there is not lower.
+    for row in &mut fixed
+        .link
+        .master
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .rows
+    {
+        if row.control_mhz == 5745 {
+            row.max_power_dbm = None;
+        }
+    }
+    assert_eq!(
+        reasons(&fixed, ch(5795, 40)),
+        vec![
+            "whether the master lowers its own power is not known, and the present channel's limit \
+             is not known"
+        ]
+    );
 }
 
 #[test]
