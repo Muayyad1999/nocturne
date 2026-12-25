@@ -442,9 +442,10 @@ and make it a change.
 Write one space where the device takes any number of them: `dangerous` and
 `disruptive` are also tried with every run of blanks as one, so a second space
 does not take a command off its list. A control character in a command is a key
-press on the device — Ctrl+U takes back what was typed before it — so what
-stands on either side of one is judged as a command by itself, and a line that
-holds one is never read-only.
+press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
+back nothing. So what stands on either side of one is judged as a command by
+itself, and both sides together as one, and a line that holds one is never
+read-only.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
