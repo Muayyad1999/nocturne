@@ -14,7 +14,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEvent } from '@/api/events';
 import type { ChannelRow } from '@/api/types/monitor';
-import { fakeActivation, fakeAudio, fakeBroadcast, fakeSpeech, fullStorage } from '@/app/LocalAlerts/fakes.fixture';
+import { fakeActivation, fakeAudio, fakeBroadcast, fakeIndexedDb, fakeSpeech, fullStorage } from '@/app/LocalAlerts/fakes.fixture';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import type { ThisScreenPrefs } from '@/app/LocalAlerts';
 
@@ -263,32 +263,10 @@ function notifies(permission: NotificationPermission) {
   return { asked, shown, made };
 }
 
-/** As much of IndexedDB as one file under one key needs, and a decoder that reads a file's length from its text. */
-function keepsFiles() {
-  const files = new Map<IDBValidKey, unknown>();
-  const soon = (work: () => unknown) => {
-    const request = { result: undefined as unknown, onsuccess: null as (() => void) | null };
-    setTimeout(() => {
-      request.result = work();
-      request.onsuccess?.();
-    }, 0);
-    return request;
-  };
-  const store = {
-    put: (value: unknown, key: IDBValidKey) => soon(() => void files.set(key, value)),
-    get: (key: IDBValidKey) => soon(() => files.get(key)),
-    delete: (key: IDBValidKey) => soon(() => void files.delete(key)),
-  };
-  const database = {
-    transaction: () => ({
-      objectStore: () => store,
-      set oncomplete(done: () => void) {
-        setTimeout(done, 0);
-      },
-    }),
-    close() {},
-  };
-  vi.stubGlobal('indexedDB', { open: () => soon(() => database) });
+/** A browser that keeps files for the page, and a decoder that reads a file's length from its text. Answers how many it keeps. */
+function keepsFiles(): () => number {
+  const { indexedDB, stores } = fakeIndexedDb();
+  vi.stubGlobal('indexedDB', indexedDB);
   vi.stubGlobal(
     'OfflineAudioContext',
     class {
@@ -299,7 +277,7 @@ function keepsFiles() {
       }
     },
   );
-  return files;
+  return () => stores.get('sound')?.size ?? 0;
 }
 
 beforeEach(() => {
@@ -970,7 +948,7 @@ describe('Settings → This screen', () => {
     expect(box('Critical')).toBeUndefined();
     await choose(soundFile('gong.ogg', '2.4'));
     expect(kept()?.own_sound).toEqual({ name: 'gong.ogg', bytes: 3, duration_ms: 2_400, severities: ['critical', 'high'] });
-    expect(files.size).toBe(1);
+    expect(files()).toBe(1);
     expect(help('Sound file')).toBe('gong.ogg: 2.4s, 3 B. This browser keeps a copy, which never leaves it.');
 
     await click(button('Play it here'));
@@ -998,7 +976,7 @@ describe('Settings → This screen', () => {
     await answer('Remove');
     await pass(50);
     expect(kept()?.own_sound).toBeNull();
-    expect(files.size).toBe(0);
+    expect(files()).toBe(0);
     expect(button('Choose a sound…')).toBeDefined();
     expect(button('Play it here')).toBeUndefined();
   });
