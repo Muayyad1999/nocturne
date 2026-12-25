@@ -2061,7 +2061,11 @@ exchange the settings (a plan).
 
 A list takes `limit` (200, at most 1,000) and `cursor` and answers `{rows,
 total, next?, reading?, left_out?}`: `reading` names the sources that were not
-reached and since when, `left_out` what this person may not see. A `job_id`
+reached and since when, `left_out` what this person may not see. **Every row
+that names a camera carries `where: Short`**, the line of `place/line.rs`;
+whoever has no `see` gets building and floor in it and nothing of the network.
+A file comes in as `text`, as `path` on the desktop, or in pieces (`Piece`);
+until the last one is here the answer is `{want: offset}`. A `job_id`
 belongs to `jobs.*`; one row a device, at most eight at a time, one at a time a
 recorder. Times are ms. Unknown is `null` with a word beside it, never 0. **R**
 is the right of `spec-people.md` (`watch`, `back`, `copy`, `steer` stand for
@@ -2074,12 +2078,39 @@ computer, or with the server's token, may do all of it.
 Row { device_id, name, number?, kind, state, maker?, model?, address?, looks_at?, channels: int, tags, shows?, hands_off?: bool, through?,
     word /* "The sentence" */, since?, sentence: string, tone,
     lamps: { network: Lamp, login: Lamp, picture: Lamp, recorded: Lamp },
-    where: { line, word, exact: bool, building?: { ref?, name, sure }, floor?, switch?: { device_id, name, port? }, box?: { device_id, name, port? }, at?, offers?: [Offer] },
+    where: Short & { building?: { ref?, name, sure }, floor?, switch?: { device_id, name, port? }, box?: { device_id, name, port? }, at?, moved?: { from, at }, offers?: [Offer] },
     recorders?: [{ recorder_id, name, channel, state }], still?: { channel, at }, clock_off_ms?, differs?: int }
+Short { line, word, exact: bool }                                             // "Building B, first floor · SW-B2 port 7"
 Lamp { tone: 'ok'|'warn'|'bad'|'unknown'|'behind', word, at?, why? }          // 'behind': it lies behind an earlier broken lamp
-LoginState { device_id, credential_id, way, word, at, tries_left?, locked_until?, lock_from }
-View { id, name, shared, rev, layout: "1"|"4"|"6"|"8"|"9"|"16"|"25"|"36"|"64"|{cols, rows, areas}, tiles: [{ at, lens?, does?: 'alarm'|'fills_itself', quality?, cut?: [x, y, w, h], turn? }], tour?: { every_s, pages: [view_id | tiles] }, start?: bool }
+Offer { label, does: { method, params } | { go: path }, costs?, needs?: right, why_not? }   // a button: what it says and what it calls. It does nothing before the press
+Piece { name, offset, data /* base64, 1 MiB at most, in order */, last: bool }
+LoginState { device_id, credential_id, list: 'device'|'onvif', word: 'worked'|'refused'|'locked'|'refused_or_locked'|'not_tried', at, tries, tries_left?, locked_until?, lock_from: 'device'|'assumed' }
+// looking
+View { id, name, shared, rev, layout: "1"|"4"|"6"|"8"|"9"|"16"|"25"|"36"|"64"|{cols, rows, areas}, tiles: [Tile], tour?: { every_s, pages: [view_id | [Tile]], when?: Week }, start?: bool }
+Tile { at, lens? | lenses?: [Lens] /* in turn */, every_s?, does?: 'alarm'|'fills_itself', quality?, cut?: [x, y, w, h], turn?: 0|90|180|270, look?: { brightness, contrast, saturation } /* this window only */ }
+Week { days: [{ day: 0..7 /* 7: holidays */, from: "18:00", to: "07:00" }] }
 Span { from, to, kinds: ['always'|'motion'|'alarm'|'by_hand'|string] }
+Clip { id, device_id, channel, name, where: Short /* then */, from, to?, state: 'growing'|'kept'|'failed', why?, bytes, codec, sound: bool, by, reason?, note?, goes_at? /* none: kept without an end */, no_end_why? }
+Mark { id, device_id, channel, at, until?, text, by }
+Case { id, number, title, state: 'open'|'closed', items: [{ kind: 'clip'|'still'|'span'|'event'|'test', ref, note?, at }], by, at, goes_at?, no_end_why?, ticket? }
+Copy { id, state: 'waiting'|'running'|'done'|'failed'|'cancelled', done, of, files: [{ name, bytes, sha256 }], holes: [{ lens, from, to, why }], sound: bool, for_whom, why, by, at, goes_at }
+DiskUse { folder, bytes, files, oldest_at?, largest?: { name, bytes }, limit: { gb?, days? }, goes_next: [{ name, at }], no_end: [{ ref, by, why }] }
+Watched { at, until?, who, from, device_id, channel, where: Short, what, reason?, case? }
+// what happens
+Rule { id, rev, name, on: bool, lenses? | place?, kinds: [event], when?: Week, armed?: ['open'|'night'|'closed'|string], do: [{ do: 'alarm_tile'|'inbox'|'message'|'clip'|'still'|'sound'|'preset'|'lamp'|'siren', args }], pause_s, by, last_at?, times_today }
+Arming { place?, state, until?, by, at, week?: [Week & { state }], sunset?: bool }
+// setting up
+Draft { title, targets: [{ device_id, set?: [Set], do?: [{ operation, args }] }] } | { title, device_id, interface, do: 'bounce'|'power_cycle' }     // the first is for cameras.change, the second for changes.create
+SetupList { id, rev, title, kind: 'new'|'present'|'replace', until?, addresses: { prefix_id?, first?, how: 'run'|'typed'|'dhcp' }, credential_id?, changes_credential_id?, template?, recorder_id?, bench?: { switch_id, ports: [interface] },
+    look: [{ text, word: 'fine'|'missing'|'cannot_say', without?, fix?: Offer }], rows: [SetupRow], counts: { <lamp>: { green, amber, grey } }, closed?: { at, by } }
+SetupRow { id, rev, n, name?, number?, model?, place?, switch?: { device_id, port? }, address?, recorder?: { device_id, channel? }, template?, tied?: { ref, serial?, mac?, how: 'next'|'label'|'bench_port'|'any'|'paste'|'by_hand', at, by },
+    device_id?, lamps: [{ lamp, tone, word, at? }], next?: { sentence, offer?: Offer }, left_out?: why, change_ids: [id] }
+Template { id, rev, name, for, settings: [Set], costs: { kbps, gb_a_day }, used_by: int }
+// keeping it so
+Firmware { sha256, name, bytes, version?, fits: { models: [string], regions?: [string], hardware?: [string] }, said_by, from /* where the file is from */, at, worked: [{ model, count, last_at }] }     // an empty `models` is refused
+HouseRule { id, rev, property, field?, is? | not? | between?, in?: { place?, maker?, tag? }, on: bool, excused: [{ device_id, why, until?, by }] }
+Round { id, rev, name, lenses, when?: Week, last?: { at, by, fine: int, needs_a_visit: int } }
+Standing { id, change_id, switch: { device_id, interface }, camera: device_id, by, until, runs: [{ at, worked: bool, proof }], ended?: why }
 ```
 
 | Method | Parameters → result | R | Reach | D |
@@ -2089,86 +2120,101 @@ Span { from, to, kinds: ['always'|'motion'|'alarm'|'by_hand'|string] }
 | `cameras.save` | `{rows: [{device_id, rev, set}], title?}` → `{step, rows: [{device_id, rev}], conflicts: [{device_id, field, now, by}]}`; `set` takes the written fields only | arrange | thing | 8a |
 | `cameras.undo` | `{step}` → a new step | arrange | thing | 8a |
 | `cameras.add` | `{things?: [ref], channels?: [{recorder_id, channel}], rows?: [{name, address?, stream?, maker?, model?, number?, building?, hangs_on?, credential_id?}], credential_id?, site?, dry_run?}` → `{job_id}`, its result `{added, joined: [{device_id, by}], refused: [{row, field?, why}]}`; with `dry_run` that at once | arrange | whole | 8a |
-| `cameras.import.read` | `{file_id? \| text?, columns?}` → `{columns: [{heading, field?, sure}], rows, problems, passwords: int}`: passwords in a file are dropped unless the person ticks *put them into the vault* | arrange, logins | whole | 8a |
-| `cameras.sign_in` | `{device_ids, credential_id, for: 'everyday'\|'changes'\|'onvif', reason?}` → `{job_id}`; per device `{word: 'took_it'\|'refused'\|'locked'\|'not_tried', why?, tries_left?}`: one try each, and the entry is set where it took it | logins | thing | 8b |
-| `logins.state`, `logins.forget` | `{device_ids?}` → [LoginState and `who_else: [{from, device_id?, since}]`]; `{device_id}` | see*, logins | narrow, thing | 6a |
+| `cameras.import.read` | `{text \| path \| piece: Piece, columns?}` → `{columns: [{heading, field?, sure}], rows, problems, passwords: int}`: passwords in a list are dropped unless the person ticks *put them into the vault*; the list itself is deleted as soon as it is read, whatever came of it, and the page says so | arrange, logins | whole | 8a |
+| `cameras.sign_in` | `{device_ids, credential_id, for: 'everyday'\|'changes'\|'onvif', reason?}` → `{job_id}`; per device `{word: 'took_it'\|'refused'\|'locked'\|'refused_or_locked'\|'not_tried', why?, tries_left?}`: one try each, two devices first and the others only when one of them took it, and the entry is set where it took it | logins | thing | 8b |
+| `logins.state`, `logins.forget` | `{device_ids?}` → [LoginState and `who_else: [{from, device_id?, since}]`, that part for `logins` only]; `{device_id}`: tried again from now on, the count stays | see*, logins | narrow, thing | 6a |
+| `profiles.record` | `{device_id, topics?}` → `{job_id}`: "Record a device", a folder with questions and answers, secrets and names of accounts replaced, for a person to read before it leaves | logins | thing | 6b |
 | `certificates.list`, `.refused`, `.trust`, `.forget` | as `hostkeys.*` of `spec-way-back-in.md`, by device: `{device_ids?}` → `[{device_id, port, sha256, subject, until, first_seen}]`; → `[{device_id, port, known, presented: {sha256, subject, issuer, until}, since, at}]`; `{device_id, port, sha256}`: exactly this one; `{device_id, port?}` | see; the last two logins | narrow, thing | 6a |
-| `cameras.read` | `{device_ids, topics?}` → `{job_id}` | ask* | thing | 8b |
+| `cameras.read` | `{device_ids, topics?}` → `{job_id}`; `accounts` and `sessions` only with `logins` and never for the assistant, else named in `left_out` | ask* | thing | 8b |
 | `cameras.still` | `{device_id, channel?, from: 'last'\|'now', width?, reason?}` → `{type, data, at, by: 'camera'\|'recorder'\|'stream', width, height}` | watch | thing | 8b |
-| `cameras.holding` | `{device_id}` → `{word, at, users: [{name, from, device_id?, with?, since?}]}` | ask* | thing | 8b |
-| `cameras.words` | → `{properties: [{name, per_channel, per_set, fields: [{name, kind: 'text'\|'bool'\|'number'\|'choice'\|'time'\|'area'\|'week', unit?, min?, max?, choices?}], says}], operations, uses, events, states, makers: [{profile, has: [property\|operation]}]}`: forms, help and search are built from it | see* | any | 8b |
+| `cameras.holding` | `{device_id}` → `{word, at, users: int, who?: [{name, from, device_id?, with?, since?}] /* with logins */, left_out?}` | ask* | thing | 8b |
+| `cameras.words` | → `{properties: [{name, per_channel, per_set, fields: [{name, kind: 'text'\|'bool'\|'number'\|'choice'\|'time'\|'area'\|'week', unit?, min?, max?, choices?, says, also: [string]}], says, also: [string]}], operations, uses, events, states, makers: [{profile, has: [property\|operation]}]}`: forms, help and search are built from it; `also` is what Dahua and Uniview call the same thing | see* | any | 8b |
 | `cameras.summary` | `{in?}` → `{total, words: {<word>: n}, lamps, coverage: {text, groups: [{word, count, refs, near?, fix: [Offer]}]}, needs_a_look}` | see* | narrow | 9a |
 | `cameras.open_points` | `{in?}` → `[{what, count, refs, text, fix: [Offer]}]` | see* | narrow | 9a |
-| `cameras.names`, `.names.propose` | `{in?}` → `[{device_id, here, device?, channel?, picture?, recorder?, port?, differs}]`; `{device_ids, pattern, start?}` → `[{device_id, name, number?, problem?}]`, nothing saved | see*, arrange* | narrow, thing | 9a |
-| `cameras.recorders` | → `[{device_id, name, word, channels: {used, of}, disks: [{name, state, total_gb, used_gb}], reach?: {days, promised?}, load?: {kbps, limit?}, clock_off_ms?, at}]` | see* | narrow | 9b |
-| `cameras.channels`, `.match` | `{recorder_id}` → `[{channel, name?, state: 'here'\|'gone'\|'nothing'\|'not_told', why?, device_id?, address?, mac?, serial?, maker?, model?, own_socket, socket?, newest_at?, joined_by?}]`; `{recorder_id, channel, device_id\|null, socket?}` | see*, arrange | thing | 9b |
+| `cameras.names`, `.names.propose` | `{in?}` → `[{device_id, where: Short, here, device?, channel?, picture?, recorder?, port?, differs}]`; `{device_ids, pattern, start?}` → `[{device_id, name, number?, problem?}]`, nothing saved | see*, arrange* | narrow, thing | 9a |
+| `cameras.recorders` | → `[{device_id, name, where: Short, word, channels: {used, of}, at}]`, from S9c on also `disks: [{name, state, total_gb, used_gb}], reach?: {days, promised?}, load?: {kbps, limit?, films?}, clock_off_ms?` | see* | narrow | 9b |
+| `cameras.channels`, `.match` | `{recorder_id}` → `[{channel, name?, state: 'here'\|'gone'\|'nothing'\|'not_told', why?, device_id?, where?: Short, address?, mac?, serial?, maker?, model?, own_socket, socket?, newest_at?, joined_by?}]`; `{recorder_id, channel, device_id\|null, socket?}` | see*, arrange | thing | 9b |
 | `cameras.attachments` | `{recorder_ids?}` → `[{recorder_id, channel, own_socket, socket?, name?, mac?, id?}]` | see | narrow | 9b |
+| `cameras.guards` | `{device_ids, properties}` → `[{device_id, hit: 'recorded_by'\|'hands_off'\|'evidence', text, by?}]`: asked by the change engine while it plans | see | thing | 9b |
 | `cameras.history` | `{device_id, since?}` → `[{at, kind: 'moved'\|'box'\|'change'\|'state'\|'edit'\|'film'\|'note', text, by?, refs?}]` | see* | thing | 9a |
 | `cameras.watchable` | `{place?, q?, ids?}` → `[{device_id, channel, number?, name, also?, place? /* words */, word, since?, line}]`: for walls and guards, **no** address, MAC, serial, switch or port in it | watch | narrow | 10 |
-| `cameras.view.open`, `.set`, `.close` | "The media channel"; `.set` → `{tiles: [{track, state, why?, stream}], refused: [{track, why}]}` | watch | own, a lease a track | 10 |
+| `cameras.view.open`, `.set`, `.close` | "The media channel", with the address the viewer comes from written down; `.set` → `{tiles: [{track, state, why?, stream}], refused: [{track, why}]}` | watch | own, a lease a track | 10 |
 | `cameras.streams` | `{ids?}` → `[{device_id, channel, stream, state, since, why?, viewers, codec?, width?, height?, fps?, kbps?, way: 'direct'\|'recorder', lost, late_ms}]` | see* | narrow | 10 |
 | `cameras.why` | `{view_id, track}` → `{sentence, figures: [{what, value, unit, measured_at}]}` | watch | own | 10 |
-| `cameras.player` | `{device_id, channel, stream}` → `{file, text, expires_at}` | watch | thing | 10 |
+| `cameras.player` | `{device_id, channel, stream}` → `{url, until}`: one start within 60 s, for another player at the same browser's computer; with a server only | watch | thing | 18 |
 | `cameras.test` | `{device_id}` → Verdict within 10 s; `{device_ids}` → `{job_id}` | ask* | thing | 13 |
 | `cameras.tests`, `.test_note` | `{device_id}` → `{cases: [Verdict and {id, fixed_by?}], witnesses}`; `{case, fixed_by, text?}` | see*, field | thing | 13 |
 | `cameras.health` | `{in?}` → `[{cause, share?, line, refs, since, tries}]`, one row a cause | see* | narrow | 13 |
-| `cameras.clocks` | `{ids?}` → `[{device_id, off_ms, uncertain_ms, at, zone_min?, summer?, source?, agrees}]` | see* | narrow | 13 |
+| `cameras.clocks` | `{ids?}` → `[{device_id, where: Short, off_ms, uncertain_ms, at, zone_min?, summer?, source?, agrees}]` | see* | narrow | 13 |
 | `cameras.visit_sheet` | `{device_ids}` → `{rows, html}` in walking order | see | thing | 13 |
 | `cameras.settings.get` | `{device_id, now?}` → `{at, values: [{property, channel?, set?, word, value?, limits?, way?: 'maker'\|'standard'\|'by_hand', way_back?, house?: {value, agrees}}]}` | read*; `now` also ask | thing | 15 |
 | `cameras.settings.compare`, `.find` | `{a: {device_id, version?}, b: …}` → `[{property, channel?, a, b}]`; `{property, field?, is? \| not? \| between? \| unknown?}` → `{rows, not_read: [{device_id, why}]}` | read* | thing, narrow | 15 |
 | `cameras.change` | `{title, targets: [{device_id, set?: [Set], do?: [{operation, args}]}], ticket?, rehearse?}` → `{change_id?, rows: [{device_id, ok, problems: [{property?, why}]}], by_hand}`: a drafted, planned change; never approved here | propose? | thing | 15 |
 | `cameras.cost` | `{targets? \| need?: {cameras, stream, days, …}}` → `{uplinks: [{port, now, then, limit?, basis}], recorders: [{recorder_id, days_now, days_then, basis}], watts?, sentence}` | see* | thing | 15 |
-| `cameras.views.list`, `.get`, `.save`, `.remove`, `.made` | `.made {of: ref}` → the ready view of a place, switch, box, port or recorder | watch; a shared one arrange | narrow, own | 16 |
-| `cameras.recorded` | `{lenses ≤ 16, from, to, again?}` → `[{lens, source: {kind, recorder_id?, name}, word: 'recorded'\|'nothing'\|'could_not_ask'\|'not_asked', why?, asked_at, spans: [Span], clock: {off_ms, uncertain_ms, of_day}}]` | back* | thing | 17 |
-| `cameras.back.open`, `.move`, `.thumbs`, `.close` | `{view_id, lenses: [{track, device_id, channel}], at, source?}` → `{back_id, sources}`; `{back_id, at? \| speed? \| step? \| hold?}`; `{back_id, lens, times ≤ 60}`: pictures come through the view | back | own, a lease | 17 |
+| `cameras.views.list`, `.get`, `.save`, `.remove`, `.made` | [View]; `.made {of: ref}` → the ready view of a place, switch, box, port or recorder. Tours, several lenses in one tile and `when` with S16b | watch; a shared one arrange | narrow, own | 16a |
+| `cameras.recorded` | `{lenses ≤ 16, from, to, again?}` → `[{lens, where: Short, source: {kind, recorder_id?, name}, word: 'recorded'\|'nothing'\|'could_not_ask'\|'not_asked', why?, asked_at, spans: [Span], clock: {off_ms, uncertain_ms, of_day}}]` | back* | thing | 17 |
+| `cameras.back.open`, `.move`, `.thumbs`, `.close` | `{view_id, lenses: [{track, device_id, channel}], at, source?}` → `{back_id, sources, plays: int, of: int}`; `{back_id, at? \| speed? \| step? \| hold? \| backwards?}`; `{back_id, lens, times ≤ 60}`: pictures come through the view | back | own, a lease | 17 |
 | `cameras.motion` | `{lens, from, to, box}` → `{job_id}`: by the recorder where it can; else whole pictures for the window to compare, and it says how closely it looked | back | thing | 17 |
 | `cameras.stream.keep` | `{seconds 0–120}` for the caller's views | watch | own | 17 |
-| `cameras.clips.start`, `.stop`, `.list`, `.get`, `.save`, `.remove` | `.start {device_id, channel, before_s ≤ 30, reason?}` → `{clip_id}`; `.save {clip_id, note?, pinned?, until?}` | the first two watch, else back | thing | 18 |
-| `cameras.marks.*`, `cameras.cases.*` | `list, save, remove`; `list, get, save, add, close, remove` | back; copy, `.add` watch | thing | 18 |
-| `cameras.copy.plan`, `.start`, `.list`, `.cancel`, `.fetch` | `{lenses, from, to, with: ['mp4'\|'original'\|'stills'], for_whom, why, case_id?}` → `{copy_id, size, about: bool, minutes?, holes, clocks, problems}`; the files leave through `files.get` | copy | thing, own | 18 |
-| `cameras.disk` | → what is kept here, how old, how large, what goes next | see* | any | 18 |
-| `cameras.watched` | `{device_id?, who?, from, to}`; one's own lines are open to everybody | audit | narrow | 10 |
+| `cameras.clips.start`, `.stop`, `.list`, `.get`, `.save`, `.remove` | `.start {device_id, channel, before_s ≤ what the memory holds, reason?}` → `{clip_id, before_s}`; [Clip]; `.save {clip_id, note?, until? \| no_end_why?}` | the first two watch, else back | thing | 18 |
+| `cameras.marks.*`, `cameras.cases.*` | `list, save, remove`: [Mark]; `list, get, save, add, close, remove`: [Case] | back; copy, `.add` watch | thing | 18 |
+| `cameras.film.open`, `.close` | `{path \| piece: Piece}` → `{film_id, tracks, from?, to?, clock: 'known'\|'not_known'}`, then played through a view like any other source | back | own | 18 |
+| `cameras.copy.plan`, `.start`, `.list`, `.cancel`, `.fetch` | `{lenses, from, to, with: ['mp4'\|'original'\|'stills'], for_whom, why, case_id?}` → `{copy_id, size, about: bool, minutes?, holes, clocks, sound: bool, problems}`; [Copy]; `.fetch {copy_id, name}` → `{ticket, bytes, sha256}`, one ticket a file ("The media channel"); the desktop writes into a folder a person picks instead | copy; with sound also the right to listen there | thing, own | 18 |
+| `cameras.disk` | → `{free_gb, floor_gb, folders: [DiskUse]}` | see* | any | 18 |
+| `cameras.watched` | `{device_id?, who?, from, to}` → [Watched]; one's own lines are open to everybody | audit | narrow | 10 |
 | `cameras.setup.list`, `.get`, `.save`, `.close` | SetupList | arrange | thing | 20 |
 | `cameras.setup.paste`, `.row`, `.next`, `.check`, `.draft`, `.looks_right` | `{id, text, columns?, dry_run}`; `{id, row_id, rev, set \| tie: {ref, how} \| untie \| leave_out: {why}}`; `{id, row_id?}`; `{id}` → the look at the bench; `{id, row_ids?}` → `{change_id, left_out}`; `{device_id, still_at, ok, note?}` | arrange; ask; propose; field | thing | 20 |
-| `cameras.templates.list`, `.save`, `.remove`, `.from` | `.from {device_ids}` → what they have in common | see*, arrange | any, whole | 19 |
+| `cameras.templates.list`, `.save`, `.remove`, `.from` | [Template]; `.from {device_ids}` → what they have in common | see*, arrange | any, whole | 19 |
 | `cameras.replace` | `{old: device_id, ref, dry_run?}` → `{change_id?, carried, not_carried: [{what, why}]}` | propose? | thing | 20 |
-| `cameras.lend_address` | `{interface, address, prefix, on}`: a second address of this computer, desktop only, written down first, taken away with the list or at the next start | manage | any | 20 |
 | `cameras.night`, `.night.run`, `cameras.reach` | `{day?, in?}` → `{text, rows: [{lens, word: 'whole'\|'holes'\|'nothing'\|'could_not_ask', holes: [{from, to, story?}], played?}]}`; `{recorder_ids?}` → `[{recorder_id, channel, oldest_at, days, promised?, a_month_ago?, next_lost_at}]` | see*, ask, see* | narrow | 21 |
-| `cameras.bridge.start`, `.stop`, `.list` | `{lenses ≤ 64, stream: 'light'\|'full', until, max_gb, recorder_id?}` → `{bridge_id, mbps, gb_a_day, full_at?}`; `{bridge_id}`; → `[{bridge_id, lenses, stream, since, until, gb, missed: [{lens, from, to, why}], ended?: why}]` | copy; `.list` see* | thing | 21 |
-| `cameras.events.list` | `{lenses, kinds?, from, to}` → `{rows: [{id, lens, kind, from, to?, camera_at?, more?, still?}], gaps: [{from, to, why}]}` | back | narrow | 22 |
+| `cameras.bridge.start`, `.stop`, `.list` | `{lenses ≤ 64, stream: 'light'\|'full', until, max_gb, why, recorder_id?}` → `{bridge_id, mbps, gb_a_day, full_at?}`; `{bridge_id}`; → `[{bridge_id, by, why, sound: bool, lenses, stream, since, until, gb, missed: [{lens, from, to, why}], ended?: why}]` | copy; `.list` see* | thing | 21 |
+| `cameras.events.list` | `{lenses, kinds?, from, to}` → `{rows: [{id, lens, where: Short, kind, from, to?, camera_at?, more?, still?}], gaps: [{from, to, why}]}` | back | narrow | 22 |
 | `cameras.inbox.list`, `.act` | `{state?, in?}`; `{ids, do: 'take'\|'pass'\|'done'\|'false_alarm'\|'note'\|'quiet', to?, text?, until?}` | watch | narrow | 22 |
-| `cameras.rules.list`, `.save`, `.remove`, `.rehearse`, `.try` | `.rehearse {rule, days}` → `{times, by_hour, stills}` | see*, arrange | narrow, thing | 22 |
+| `cameras.rules.list`, `.save`, `.remove`, `.rehearse`, `.try` | [Rule]; `.rehearse {rule}` → `{kept_since?, days, times, by_hour, stills}` | see*, arrange | narrow, thing | 22 |
 | `cameras.ask_recorder` | `{recorder_id, by: {words? \| plate? \| colour? \| text?}, lenses?, from, to}` → `{job_id}`, rows as of `cameras.events.list` with `said_by`: the recorder's own search, its answer as it is | back | thing | 22 |
-| `cameras.arming.get`, `.set`, `.save` | `.set {place, state, until?}` | watch, shift, arrange | narrow | 22 |
+| `cameras.arming.get`, `.set`, `.save` | [Arming]; `.set {place, state, until?}` | watch, shift, arrange | narrow | 22 |
 | `cameras.wrong_here` | `{view_id, text?}` → `{case_id}` | watch | own | 22 |
-| `cameras.ptz.get`, `.move`, `.stop`, `.goto`, `.point`, `.focus`, `.take`, `.release` | `{lens}` → `{held_by?, presets, can, position?, home?}`; `{lens, pan, tilt, zoom}` −1 to 1, two seconds each; `{lens, x, y, w?, h?}`; `{lens, by? \| auto? \| back?}` | steer | thing, a lease | 23 |
-| `cameras.use` | `{lens, what: 'lamp'\|'siren'\|'wiper'\|'relay', on, for_s ≤ 60, reason?, confirmed: true}` | steer | thing | 23 |
+| `cameras.ptz.get`, `.move`, `.stop`, `.goto`, `.point`, `.focus`, `.iris`, `.take`, `.release` | `{lens}` → `{held_by?, presets: [{n, name, picture?: {at}}], patrols, can, position?, home?}`; `{lens, pan, tilt, zoom}` −1 to 1, two seconds each; `{lens, preset \| patrol, on?}`; `{lens, x, y, w?, h?}`; `{lens, by? \| auto? \| back?}` | steer | thing, a lease | 23 |
+| `cameras.ptz.home` | `{lens, preset, after_min?, at?}`: where it goes back to by itself, by us, while Nocturne runs | steer, arrange | thing | 23 |
+| `cameras.use` | `{lens, what: 'lamp'\|'siren'\|'wiper'\|'heater'\|'relay', on, for_s ≤ 60, reason, confirmed: true}`; the siren and the relay without a reason: refused; a relay nobody has described: refused | steer; the relay a right of its own | thing | 23 |
 | `cameras.talk.open`, `.close` | `{lens}` → `{talk_id, ticket}` | steer | own | 23 |
-| `cameras.firmware.list`, `.add`, `.remove` | files on this machine, by hash, with what they fit | see*, arrange | any, whole | 24 |
-| `cameras.house.list`, `.save`, `.remove`, `.differences`, `.excuse` | `.differences {in?}` → `[{rule, count, refs, fix}]` | read*, arrange | any, whole, narrow | 24 |
+| `cameras.firmware.list`, `.add`, `.remove` | [Firmware]; `.add {path \| piece: Piece, version?, fits, from}`: a file whose `fits` names no model is refused | see*, arrange | any, whole | 24 |
+| `cameras.house.list`, `.save`, `.remove`, `.differences`, `.excuse` | [HouseRule]; `.differences {in?}` → `[{rule, count, refs, fix}]` | read*, arrange | any, whole, narrow | 24 |
 | `cameras.accounts` | `{device_ids?}` → who may sign in where, as read, and logins used by many | logins | narrow | 24 |
 | `cameras.sheet`, `.sheet.mark` | `{in?}` → `[{lens, reference: {at}, today: {at}, measured?}]`; `{lens, ok, note?}` | watch | narrow, thing | 24 |
-| `cameras.standing.list`, `.save`, `.stop` | "What helps"; `.save` takes the id of a change approved for it | see*, approve | thing | 24 |
 | `cameras.job`, `cameras.fitted` | `{id}` of a camera or a selection ≤ 20 → `[{number, name, looks_at, place, port?, photo?, done}]`; `{device_id, still_at, note?}` | see, field | thing | 25 |
-| `cameras.rounds.list`, `.save`, `.start`, `.answer`, `.get` | a round of pictures to be looked at, each answered *fine* or *needs a visit* | watch | narrow, own | 25 |
+| `cameras.rounds.list`, `.save`, `.start`, `.answer`, `.get` | [Round]; a round of pictures to be looked at, each answered *fine* or *needs a visit* | watch | narrow, own | 25 |
 | `cameras.cones` | `{place}` → `[{lens, angle, width_deg?, far_m?, basis}]` for the plan | see | thing | 26 |
 | `cameras.report` | `{kind, in?, from?, to?, as: 'html'\|'csv'}` → `{job_id}` | see; read for settings; audit for *who watched* | narrow | 27 |
 
-In `nocturne-changes`, for a batch that stopped or was cut off (S19):
-`changes.go_on {id, without?: [device_id]}` · `changes.look_again {id,
-device_id, address?}` → what is there now, sending nothing · *Put back* is a
-change of its own, as today. And `Intent::Port` (S29), planned by
-`changes.create` like the others; `changes.port_offers {device_id, interface}` →
-`[{do, way: 'commands'|'snmp', ok, why_not?, verified, who_feels:
-[device_id]}]`, right see, for a button that says why it is grey.
+**In `nocturne-changes`**, each with the delivery that brings it:
+
+* S14: `changes.consent.list` → `[{profile, operations, by, at, worked: [{model,
+  firmware, count, last_at}]}]`, right see · `.give {profile, operations}`,
+  `.take {profile, operations?}`, right approve: consent to requests no real
+  device has confirmed yet, and how often each worked here.
+* S19, for a batch that stopped or was cut off: `changes.go_on {id, without?:
+  [device_id]}` · `changes.look_again {id, device_id, address?}` → what is there
+  now, sending nothing · *Put back* is a change of its own, as today.
+* S29: `Intent::Port`, planned by `changes.create` like the others ·
+  `changes.port_offers {device_id, interface}` → `[{do, way: 'commands'|'snmp',
+  ok, why_not?, verified, who_feels: [device_id]}]`, right see, for a button
+  that says why it is grey · `changes.port_login {device_id, credential_id?}`,
+  right logins: the login that may write this switch's port power, and nothing
+  else.
+* S31: `changes.standing.list` → [Standing], right see · `.allow {change_id,
+  until}`, right approve · `.end {id}` · `.use {id, seen}`, called by the camera
+  feature alone; the engine reads the port once more, counts, and refuses when
+  one condition of "What helps" does not hold.
 
 Called by name, each may be absent: `places.where, .coverage, .set, .apply,
 .search`, `locate.hosts, .history, .host`, `unmanaged.*`, `porttest.*`,
 `ports.card, .change`, `plans.get`, `topology.manual.save`,
 `monitor.parents.save`, `monitor.outages`, `monitor.watch.start`, `alerts.raise,
 .clear`, `maintenance.save`, `changes.create, .plan, .get, .apply`,
-`config.versions, .get, .diff`, `ipam.next_address, .search`, `tickets.save`,
-`files.*`, `reports.*`, `identity.*`, `discovery.*`.
+`config.versions, .get, .diff`, `ipam.next_address {prefix_id, count}`,
+`ipam.search`, `tickets.save`, `files.*` (photos only: it takes no film, no
+firmware and no list), `reports.*`, `identity.*`, `discovery.*`.
 
 **Errors** as everywhere, `details.why` beside the code: `refused`
 (`{tries_left?}`), `locked` (`{until?}`), `no_login`, `not_set_up`, `full`
@@ -2192,7 +2238,7 @@ answered; a screen reads what it shows.
 | `cameras.inbox.changed` · `cameras.arming.changed` | `{ids}` · `{place?, state, until?, by}` | watch |
 | `cameras.ptz.changed` | `{device_id, channel, by?, until?}` | watch |
 | `cameras.clip.changed` · `cameras.copy.changed` | `{id, state, done?, of?}` | who it belongs to |
-| `logins.changed` · `certificates.changed` · `connect.certificate_changed` | `{device_id, way, word}` · `{device_id, port}` · `{device_id, port, known, presented}` | see |
+| `logins.changed` · `certificates.changed` · `connect.certificate_changed` | `{device_id, list, word}` · `{device_id, port}` · `{device_id, port, known, presented}` | see |
 | `window.seen` (from the desktop) | `{seen}` | that window |
 
 **Settings**, section `cameras`; those marked m need `manage`, because kept
@@ -2200,18 +2246,22 @@ things go away with them or people are concerned:
 
 | Key | Default |
 |---|---|
-| `start_page` | `list` (or `wall`) |
+| `start_page` | `look` (or `list`, `wall`) |
+| `pictures_over_server` | off, until somebody at that computer allows it (m) |
 | `last_picture` | not answered: off (m) |
 | `knock_s` · `clock_every_min` · `recorder_every_min` · `read_every_h` · `picture_proof` | 60 · 60 · 1 · 12 · `nightly` |
 | `clock_note_from_s` · `clock_alarm_from_s` | 2 · 30 |
 | `wall_max_mbps` · `ring_seconds` · `letter_box` | 200 · 30 · `whole` (or `fill`, `stretch`) |
-| `clips_max_gb` · `clips_free_gb` · `clip_ends_after_min` · `rule_clips_days` | 20 (m) · 5 (m) · 10 · 30 (m) |
-| `pieces_hours` · `pieces_max_gb` | 48 · 20 |
+| `disk_floor_gb`, which every folder obeys | 5 (m) |
+| `clips_max_gb` · `clips_each_gb` · `keep_clips_days` · `rule_clips_days` · `clip_ends_after_min` | 20 (m) · 2 · 90 (m) · 30 (m) · 10 |
+| `pieces_max_gb` · `pieces_hours` · `copies_max_gb` · `copies_days` | 20 · 48 · 50 (m) · 30 (m) |
+| `standin_max_gb` · `standin_days` · `firmware_max_gb` · `firmware_days` | 200 (m) · 7 · 5 · 730 |
+| `last_max_gb` · `last_days` · `reference_max_gb` · `reference_days` | 1 · 30 (m) · 1 · 730 (m) |
 | `events_keep` · `events_days` | off · 90 (m) |
 | `watched_days` | 365 (m), shortening is audited |
-| `reason_for` | `copy` (also `back`, `live`) (m) |
+| `reason_for` · `reason_for_stills` | `copy` (also `back`, `live`) (m) · off (m) |
 | `listen_allowed_in` | nowhere (m) |
-| `viewer_name_on_picture` · `picture_in_messages` | off · off (m) |
+| `viewer_name_on_picture` | off |
 | `days_promised` | not set; then *kept too short* cannot be said |
 | `time_source` | asked once, used by templates and house rules |
 | `name_pattern` | `{building} {looks_at} {number:2}` |
@@ -2223,11 +2273,17 @@ sound device, keys, windows and monitors, *start with this wall*. Consent to
 unverified writes lives with the change engine, by profile and operation.
 
 **Audit**, by `cameras.<verb>` with a title a person reads and up to 200
-devices: records and undo, taken in, logins tried and set, stills taken out,
-clips, copies (files, sums, for whom, why), cases opened and looked at, steering
-(one line a hold), lamp, siren, wiper, relay, talk, rules, arming, views shared,
-templates, house rules and excuses, standing permissions, settings of this
-section. A title names the field, never a secret.
+devices: records and undo, taken in, logins tried, set and forgotten, a
+certificate trusted, a device recorded, an address of this computer lent and
+given back, a device type file taken into use, stills taken out, clips, copies
+(files, sums, for whom, why), a film file opened, another player started, a
+recorder's stand-in begun and ended with its reason, cases opened and looked at,
+steering (one line a hold), lamp, siren, wiper, heater, relay, talk, rules,
+arming, views shared, templates, house rules and excuses, firmware files and
+their notes, standing permissions and each use of one, pictures over the server
+allowed, settings of this section. A title names the field, never a secret. A
+test of the suite walks every method that is not on its short list of plain
+reads and fails on one that leaves no line.
 
 ## Screens
 
