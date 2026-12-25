@@ -14,10 +14,18 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
-import { channel, evaluation, link, manyLinks, NOW, RadioWorld } from './support/radio';
+import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld } from './support/radio';
+
+test.describe.configure({ timeout: 240_000 });
 
 const SHOTS = resolve(fileURLToPath(new URL('./shots', import.meta.url)));
 const FOLDER: Record<Theme, string> = { dark: 'night', light: 'day' };
+
+/** A link's page, once everything on it was read. */
+async function linkPage(page: Page): Promise<void> {
+  await page.getByRole('heading', { name: 'Recommendation' }).waitFor();
+  await page.getByTestId('week-readout').waitFor();
+}
 
 /** The page is as tall as what is on it, so that a picture holds all of it. */
 async function shoot(page: Page, theme: Theme, name: string, height = 900): Promise<void> {
@@ -44,7 +52,7 @@ for (const theme of ['dark', 'light'] as const) {
     const world = new RadioWorld();
     const backend = await world.serve(page);
     await openApp(page, '/monitoring/radio?link=rl-tower', { backend, theme });
-    await page.getByRole('heading', { name: 'TOWER-A to TOWER-B' }).waitFor();
+    await linkPage(page);
     await shoot(page, theme, 'link-1440', 3400);
     await page.setViewportSize({ width: 760, height: 900 });
     await shoot(page, theme, 'link-760', 4800);
@@ -56,7 +64,7 @@ test('a link seen on a phone', async ({ page }) => {
   const world = new RadioWorld();
   const backend = await world.serve(page);
   await openApp(page, '/monitoring/radio?link=rl-tower', { backend, theme: 'dark', navCollapsed: true });
-  await page.getByRole('heading', { name: 'TOWER-A to TOWER-B' }).waitFor();
+  await linkPage(page);
   await shoot(page, 'dark', 'link-420', 6400);
 });
 
@@ -76,7 +84,7 @@ test('the other links', async ({ page }) => {
     ['rl-lab', 'lab'],
   ] as const) {
     await openApp(page, `/monitoring/radio?link=${id}`, { backend, theme: 'dark' });
-    await page.getByRole('heading', { name: 'Recommendation' }).waitFor();
+    await linkPage(page);
     await shoot(page, 'dark', `link-${name}`, 3200);
   }
   await openApp(page, '/monitoring/radio', { backend, theme: 'dark' });
@@ -89,19 +97,35 @@ test('the questions behind the buttons', async ({ page }) => {
   world.ledger = [
     { device_id: 'd-tower-b', mac: '48:8f:5a:00:00:02', name: 'nocturne-guard-7f3a', change_id: 'ch-70', restores: [{ property: 'scan-list', value: 'default,5745' }], armed_at: NOW - 26 * 3_600_000, due_at: NOW - 26 * 3_600_000 + 180_000, open: true },
   ];
+  // One end more is ready for everything: the reasons of the tower link are on its own pictures.
+  world.links.push(
+    link({
+      id: 'rl-ready',
+      state: 'proposal',
+      master: { name: 'HILL-1', device_id: 'd-hill1', mac: '48:8f:5a:00:00:11' },
+      slave: { name: 'HILL-2', device_id: 'd-hill2', mac: '48:8f:5a:00:00:12' },
+      evaluation: evaluation('rl-ready'),
+      ladder: ladder(null, null, null, 'no move has been made through Nocturne'),
+      proofs: [
+        proof('pr-7', { device_id: 'd-hill1' }),
+        proof('pr-8', { device_id: 'd-hill2', role: 'slave' }),
+      ],
+    }),
+  );
   const backend = await world.serve(page);
-  const open = async () => {
-    await openApp(page, '/monitoring/radio?link=rl-tower', { backend, theme: 'light' });
-    await page.getByRole('heading', { name: 'Recommendation' }).waitFor();
+  const open = async (id = 'rl-tower') => {
+    await openApp(page, `/monitoring/radio?link=${id}`, { backend, theme: 'light' });
+    await linkPage(page);
   };
-  for (const [button, name] of [
-    ['Survey this end…', 'survey'],
-    ['Test the revert…', 'drill'],
-    ['Remove the leftover revert…', 'remove'],
-    ['Move to another channel…', 'move'],
-    ['Settings…', 'settings'],
+  for (const [id, button, name] of [
+    ['rl-tower', 'Survey this end…', 'survey'],
+    ['rl-tower', 'Test the revert…', 'drill'],
+    ['rl-tower', 'Remove the leftover revert…', 'remove'],
+    ['rl-ready', 'Add 5785 MHz to the slave’s list…', 'prepare'],
+    ['rl-ready', 'Move to another channel…', 'move'],
+    ['rl-tower', 'Settings…', 'settings'],
   ] as const) {
-    await open();
+    await open(id);
     await page.getByRole('button', { name: button }).first().click();
     await shoot(page, 'light', `ask-${name}`);
   }
@@ -146,10 +170,6 @@ test('empty, failing and very full', async ({ page }) => {
   );
   await list('thousand');
   await openApp(page, '/monitoring/radio?link=rl-long', { backend, theme: 'dark' });
-  await page.getByRole('heading', { name: 'Recommendation' }).waitFor();
+  await linkPage(page);
   await shoot(page, 'dark', 'link-long-names', 1600);
-
-  world.overrides['radio.links'] = () => {
-    throw new Error('unreachable');
-  };
 });

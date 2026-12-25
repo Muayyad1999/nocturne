@@ -186,20 +186,23 @@ export function endName(end: LinkEnd, names: ReadonlyMap<string, string>): strin
 
 // ------------------------------------------------------------------ the link
 
-export const CONTROL: Record<LinkControl, { label: string; detail: string }> = {
-  both: { label: 'Both ends', detail: 'Nocturne can read and write both ends.' },
+export const CONTROL: Record<LinkControl, { label: string; short: string; detail: string }> = {
+  both: { label: 'Both ends', short: 'Controls both ends', detail: 'Nocturne can read and write both ends.' },
   master_only: {
     label: 'The master only',
+    short: 'Controls the master',
     detail:
       'Nocturne cannot write the slave, nor read its list, its country or its power. A move needs your statement that the slave will find the new channel.',
   },
   slave_only: {
     label: 'The slave only',
+    short: 'Controls the slave',
     detail:
       'Nocturne cannot write the master, so it does not move this link: a slave pointed where its master is not is an outage. It can recommend a channel and add frequencies to the slave’s list.',
   },
   none: {
     label: 'Neither end',
+    short: 'Controls neither end',
     detail: 'Neither end can be written: the link is read, charted and alerted on, and nothing else.',
   },
 };
@@ -224,7 +227,7 @@ export const READ_STATE: Record<RadioReadState, string> = {
   unsupported: 'Not collected for this device type',
   no_radio: 'Read, and it has no radio',
   failed: 'The read failed',
-  held: 'Not read: a radio change holds the device',
+  held: 'Not read: held by a radio change',
   never: 'Not read yet',
 };
 

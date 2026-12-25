@@ -214,7 +214,7 @@ export function whyNoMove(detail: LinkDetail, names: Names): string | null {
 
   const rung = detail.ladder.find((entry) => entry.rung === 2);
   if (rung?.done) return null;
-  if (rung?.missing) return `First test the revert. ${sentence(rung.missing)}`;
+  if (rung?.missing) return `Test the revert first: ${sentence(rung.missing)}`;
   return revertUntested(detail, 0, names);
 }
 

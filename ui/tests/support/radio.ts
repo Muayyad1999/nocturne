@@ -143,12 +143,9 @@ export interface LinkSeed {
   gaps?: string[];
 }
 
-/** The contract's four rungs, none taken. */
-export function ladder(...missing: (string | null)[]): Rung[] {
-  return [0, 1, 2, 3].map((rung) => {
-    const lacks = missing[rung];
-    return { rung, done: lacks === null || (rung === 0 && lacks === undefined), missing: lacks ?? null };
-  });
+/** The contract's four rungs: `null` for one that is done, else what it lacks. */
+export function ladder(...missing: [string | null, string | null, string | null, string | null]): Rung[] {
+  return missing.map((lacks, rung) => ({ rung, done: lacks === null, missing: lacks }));
 }
 
 function endStatus(role: 'master' | 'slave', seed: EndSeed, other: EndSeed): EndStatus {
@@ -250,7 +247,13 @@ export interface StoredLink {
   surveys: Survey[];
 }
 
-export function link(seed: LinkSeed): StoredLink {
+export function link({ slave: slaveSeed, ...rest }: LinkSeed): StoredLink {
+  // A slave is on the frequency of its master: two radios on two are no link.
+  const frequency_mhz = rest.master.radio?.frequency_mhz ?? 5745;
+  const seed: LinkSeed = {
+    ...rest,
+    slave: slaveSeed.radio === null ? slaveSeed : { ...slaveSeed, radio: { frequency_mhz, ...slaveSeed.radio } },
+  };
   const ends: LinkDetail['ends'] = [
     endStatus('master', seed.master, seed.slave),
     endStatus('slave', seed.slave, seed.master),
@@ -309,7 +312,14 @@ export function link(seed: LinkSeed): StoredLink {
       reach: ways,
       evaluation,
       proofs: seed.proofs ?? [],
-      ladder: seed.ladder ?? ladder(undefined as never, 'neither end has been surveyed', `the revert has not been tested on ${seed.master.name}`, 'the revert has to be tested first'),
+      ladder:
+        seed.ladder ??
+        ladder(
+          null,
+          'neither end has been surveyed',
+          `the revert has not been tested on ${seed.master.name}`,
+          'the revert has to be tested first',
+        ),
       gaps: seed.gaps ?? [],
     },
     summary: {
@@ -339,6 +349,7 @@ export function link(seed: LinkSeed): StoredLink {
         unverified: evaluation.basis.unverified.length > 0,
       },
       problems: seed.problems ?? [],
+      last_move: (seed.moves ?? [])[0] ?? null,
       unverified: ends.some((end) => end.unverified),
       lab: seed.lab ?? false,
     },
@@ -515,7 +526,12 @@ export function towerLink(): StoredLink {
       }),
       proof('pr-3', { kind: 'survey', at: NOW - 22 * HOUR, measured: { outage_s: 14 } }),
     ],
-    ladder: ladder(null as never, null, 'the revert has not been tested on TOWER-B since its upgrade to 7.16', 'no move has been made through Nocturne'),
+    ladder: ladder(
+      null,
+      null,
+      'the revert has not been tested on TOWER-B since its upgrade to 7.16',
+      'no move has been made through Nocturne',
+    ),
     moves: [
       { at: NOW - 13 * HOUR, from: channel(5795), to: channel(5745), by: 'outside', change_id: null, note: 'the configuration of TOWER-A changed at the same read', from_mhz: 5795, to_mhz: 5745 },
       { at: NOW - 9 * DAY, from: channel(5745), to: channel(5795), by: 'person', change_id: 'ch-77', predicted_gain: 0.18, realised_gain: 0.11, outcome: 'held up over 48 hours', from_mhz: 5745, to_mhz: 5795 },
@@ -685,14 +701,18 @@ const OTHER_METHODS = [
   'changes.list',
 ];
 
-const PER_PEER: Partial<Record<MetricName, (hour: number) => number>> = {
-  'radio.signal_dbm': (hour) => -58 - Math.round(2 * Math.sin(hour / 5)),
-  'radio.remote_signal_dbm': (hour) => -60 - Math.round(2 * Math.sin(hour / 5)),
-  'radio.snr_db': (hour) => 44 - Math.round(5 * Math.max(0, Math.sin((hour - 14) / 3))),
-  'radio.quality_tx_pct': (hour) => 91 - Math.round(22 * Math.max(0, Math.sin((hour - 14) / 3))),
-  'radio.quality_rx_pct': (hour) => 88 - Math.round(18 * Math.max(0, Math.sin((hour - 14) / 3))),
-  'radio.tx_rate_bps': (hour) => (Math.sin((hour - 14) / 3) > 0.6 ? 180_000_000 : 270_000_000),
-  'radio.rx_rate_bps': (hour) => (Math.sin((hour - 14) / 3) > 0.6 ? 162_000_000 : 243_000_000),
+/** Busy in the evening: 0 at midday, 1 at about nine. */
+const evening = (hour: number) => Math.max(0, Math.sin((hour - 14) / 3));
+
+/** What each end records of its peer at an hour of the day; `side` 1 is the slave. */
+const PER_PEER: Partial<Record<MetricName, (hour: number, side: number) => number>> = {
+  'radio.signal_dbm': (hour, side) => -58 - 3 * side - Math.round(2 * Math.sin(hour / 5)),
+  'radio.remote_signal_dbm': (hour, side) => -61 + 3 * side - Math.round(2 * Math.sin(hour / 5)),
+  'radio.snr_db': (hour, side) => 44 - 5 * side - Math.round(5 * evening(hour)),
+  'radio.quality_tx_pct': (hour, side) => 91 - 7 * side - Math.round(22 * evening(hour)),
+  'radio.quality_rx_pct': (hour, side) => 84 + 7 * side - Math.round(22 * evening(hour)),
+  'radio.tx_rate_bps': (hour, side) => (evening(hour) > 0.6 ? 180_000_000 : 270_000_000) - side * 27_000_000,
+  'radio.rx_rate_bps': (hour, side) => (evening(hour) > 0.6 ? 153_000_000 : 243_000_000) + side * 27_000_000,
 };
 
 export class RadioWorld {
@@ -971,24 +991,25 @@ export class RadioWorld {
       for (let at = Math.ceil(since / step) * step; at <= (until ?? NOW); at += step) {
         if (this.notRead[device_id]?.((NOW - at) / HOUR)) continue;
         if (status?.read_error && at > (status.read_at ?? 0)) continue;
-        const hour = new Date(at).getHours();
         const value =
           metric === 'radio.freq_mhz'
             ? frequencyAt(stored, at)
             : metric === 'radio.peers'
               ? (status?.radio?.peers ?? 1)
-              : (PER_PEER[metric]?.(hour) ?? null);
-        if (value !== null) points.push([at, side === 1 && metric === 'radio.signal_dbm' ? value - 3 : value]);
+              : (PER_PEER[metric]?.(new Date(at).getHours(), side) ?? null);
+        if (value !== null) points.push([at, value]);
       }
       return { device_id, metric, instance, points, step_s, rollup: step_s >= 3600 ? '1h' : step_s >= 300 ? '5m' : 'raw', recorded: points.length > 0 } as MetricSeries;
     });
   }
 }
 
-/** The channel the history says the link was on at a time. */
+/** The frequency the history says the link was on at a time: where its last move before then led. */
 function frequencyAt(stored: StoredLink | undefined, at: number): number | null {
   const before = stored?.moves.find((move) => move.at <= at);
-  return before?.to?.control_mhz ?? before?.to_mhz ?? stored?.summary.frequency_mhz ?? null;
+  if (before) return before.to?.control_mhz ?? before.to_mhz ?? null;
+  const first = stored?.moves.at(-1);
+  return first?.from?.control_mhz ?? first?.from_mhz ?? stored?.summary.frequency_mhz ?? null;
 }
 
 /** A thousand links, some of them with names nobody would choose for a screen. */

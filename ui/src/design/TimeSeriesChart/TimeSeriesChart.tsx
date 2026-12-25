@@ -154,6 +154,8 @@ const MAX_SERIES = SLOT_TOKENS.length;
 /** Direct labels at the line ends are only legible for a few series. */
 const MAX_DIRECT_LABELS = 4;
 const AXIS_FONT = "11px 'Inter Variable', system-ui, sans-serif";
+/** The least room between two dates on the axis, in pixels. */
+const DATE_GAP = 8;
 const LABEL_HEIGHT = 14;
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
@@ -181,9 +183,12 @@ function textWidth(text: string): number {
   return context.measureText(text).width;
 }
 
+/** Room above the plot for the labels of the marks, in pixels: on it they would cover the data. */
+const MARK_ROOM = 24;
+
 /**
- * A dashed line at each mark that falls inside the plot, its label beside it
- * at the top. A label that would run into the one before it is left out: the
+ * A dashed line at each mark that falls inside the plot, with its label above
+ * the plot. A label that would run into the one before it is left out: the
  * line stays, and the tooltip has the words.
  */
 function drawMarks(plot: uPlot, marks: readonly ChartMark[], color: string): void {
@@ -198,7 +203,9 @@ function drawMarks(plot: uPlot, marks: readonly ChartMark[], color: string): voi
   ctx.lineWidth = 1.5 * ratio;
   ctx.setLineDash([6 * ratio, 4 * ratio]);
   ctx.font = AXIS_FONT.replace(/^\d+px/, `${11 * ratio}px`);
-  ctx.textBaseline = 'top';
+  // The axes were drawn just before, and leave their own alignment behind.
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
   for (const mark of [...marks].sort((a, b) => a.at - b.at)) {
     const x = plot.valToPos(mark.at, 'x', true);
     if (!(x >= left && x <= left + width)) continue;
@@ -206,12 +213,12 @@ function drawMarks(plot: uPlot, marks: readonly ChartMark[], color: string): voi
     ctx.moveTo(x, top);
     ctx.lineTo(x, top + height);
     ctx.stroke();
-    const room = ctx.measureText(mark.label).width + 6 * ratio;
-    // Beside the line on whichever side it fits, never over an earlier label.
-    const start = x + room <= left + width ? x + 4 * ratio : x - room;
+    const wide = ctx.measureText(mark.label).width;
+    // Over its line, moved in where it would leave the plot.
+    const start = Math.min(Math.max(x - wide / 2, left), left + width - wide);
     if (start < free) continue;
-    ctx.fillText(mark.label, start, top + 2 * ratio);
-    free = start + room;
+    ctx.fillText(mark.label, start, top - 5 * ratio);
+    free = start + wide + 8 * ratio;
   }
   ctx.restore();
 }
@@ -301,6 +308,7 @@ export function TimeSeriesChart({
 
   const empty = timestamps.length === 0;
   const directLabels = series.length >= 2 && series.length <= MAX_DIRECT_LABELS;
+  const marked = (marks?.length ?? 0) > 0;
   // What the plot is built from. When this changes the plot is rebuilt;
   // when only the data changes it is updated in place.
   const structure = JSON.stringify({
@@ -312,6 +320,7 @@ export function TimeSeriesChart({
     max,
     utc,
     directLabels,
+    marked,
   });
 
   useLayoutEffect(() => {
@@ -329,7 +338,7 @@ export function TimeSeriesChart({
         width: container.clientWidth,
         height,
         ms: 1,
-        padding: [10, gutter, 0, 0],
+        padding: [marked ? MARK_ROOM : 10, gutter, 0, 0],
         legend: { show: false },
         tzDate: utc ? (timestamp) => uPlot.tzDate(new Date(timestamp), 'Etc/UTC') : undefined,
         cursor: {
@@ -379,15 +388,20 @@ export function TimeSeriesChart({
             grid: { show: false },
             ticks: { show: false },
             border: { show: true, stroke: tokens['--chart-axis'], width: 1 },
-            values: (_self, splits, _axisIndex, _space, increment) => {
+            values: (_self, splits, _axisIndex, space, increment) => {
               let previousDay = '';
-              return splits.map((timestamp) => {
+              return splits.map((timestamp, index) => {
                 const day = formatDate(timestamp, { utc });
                 if (increment >= DAY_MS) return day.slice(5);
                 const time = formatTime(timestamp, { utc }).slice(0, increment < MINUTE_MS ? 8 : 5);
                 const dayChanged = day !== previousDay;
                 previousDay = day;
-                return dayChanged ? `${time}\n${day}` : time;
+                // Midnight right after the first tick: two dates in the room of
+                // one run together. The later one says which day this was.
+                const next = splits[index + 1];
+                const crowded =
+                  next !== undefined && formatDate(next, { utc }) !== day && space < textWidth(day) + DATE_GAP;
+                return dayChanged && !crowded ? `${time}\n${day}` : time;
               });
             },
           },

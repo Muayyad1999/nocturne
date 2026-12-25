@@ -97,7 +97,12 @@
   gap: var(--sp-4);
   margin: 0;
   padding-left: var(--sp-16);
+  list-style: disc;
   overflow-wrap: anywhere;
+}
+
+.list > li::marker {
+  color: var(--text-3);
 }
 
 .row {
@@ -109,6 +114,30 @@
 }
 
 /* ----------------------------------------------------------------- the list */
+
+.search {
+  flex: none;
+  width: 210px;
+}
+
+/* Narrower than the other tabs' filters: three of them, a switch and two
+   buttons share one line at 1440. */
+.filter {
+  flex: none;
+  width: 142px;
+}
+
+/* As tall as its rows, up to its own limit. It is not alone on the page, and
+   what is below it must not press it together. */
+.links {
+  flex: none;
+}
+
+/* A table that fills its panel: the panel has the frame. */
+.inset {
+  border: 0;
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
 
 /* Two short lines in one cell: the master's figure over the slave's, or a
    fact and what qualifies it. Together they fit the comfortable row. */
@@ -143,19 +172,8 @@
   white-space: nowrap;
 }
 
-.role {
-  flex: none;
-  width: 42px;
-  color: var(--text-3);
-  font-size: var(--fs-11);
-}
-
 .absent {
   color: var(--text-3);
-}
-
-.figureCell {
-  font-size: var(--fs-12);
 }
 
 /* Row heights are fixed, so what sits in a row may not be taller than it. */
@@ -280,6 +298,12 @@
   font-size: var(--fs-16);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* A figure with a line for each direction. */
+.figure dd[data-way] {
+  font-size: var(--fs-13);
+  line-height: 20px;
 }
 
 /* A sentence in place of a number is read, not compared: at the text's size. */
@@ -452,6 +476,10 @@
   white-space: nowrap;
 }
 
+.day[data-part] .dayName {
+  visibility: hidden;
+}
+
 .lane {
   display: flex;
   height: 22px;
@@ -518,13 +546,6 @@
   transform: translateX(-50%) rotate(45deg);
 }
 
-.laneName {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-4) var(--sp-8);
-  align-items: baseline;
-}
-
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -544,7 +565,7 @@
 
 .key {
   position: relative;
-  display: inline-block;
+  display: inline-flex;
   width: 8px;
   height: 14px;
   border-radius: 2px;
@@ -604,8 +625,10 @@
     gap: 2px var(--sp-8);
   }
 
-  .dayName {
+  .dayName,
+  .day[data-part] .dayName {
     grid-row: span 2;
+    visibility: visible;
   }
 
   .lane {

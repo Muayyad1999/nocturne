@@ -28,8 +28,8 @@ export const BY_ITSELF =
   'Nocturne does not change this link by itself: every change is a plan you approve in Changes.';
 
 const PILL: Record<Said['tone'], string> = {
-  ok: 'Stay',
-  info: 'Move',
+  ok: 'No move',
+  info: 'Proposal',
   warn: 'Held',
   crit: 'Failed',
   idle: 'None',

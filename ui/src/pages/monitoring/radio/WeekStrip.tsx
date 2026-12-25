@@ -141,7 +141,13 @@ export function WeekStrip({
             onBlur={() => setCursor(null)}
           >
             {groupByDay(hours).map((day) => (
-              <div key={day.at} className={styles.day} style={{ flex: `${day.hours.length} 1 0` }}>
+              <div
+                key={day.at}
+                className={styles.day}
+                // Too little of a day for its name to stand over it.
+                data-part={day.hours.length < 6 || undefined}
+                style={{ flex: `${day.hours.length} 1 0` }}
+              >
                 <span className={styles.dayName}>{dayName.format(day.at)}</span>
                 {lanes.map((lane) => (
                   <div key={lane.side} className={styles.lane} data-side={lane.side}>

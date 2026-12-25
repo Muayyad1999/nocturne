@@ -3,11 +3,9 @@
  * read, and the surveys that say what is on the channels it is not on.
  */
 
-import { RadioTower } from 'lucide-react';
 import { useState } from 'react';
 import type { LinkDetail, Survey } from '@/api/types/radio';
 import { Badge } from '@/design/Badge';
-import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Panel } from '@/design/Panel';
 import { Skeleton } from '@/design/Skeleton';
@@ -143,14 +141,6 @@ export function EvidencePanel({
                 />
               )}
               {surveys.data?.next_cursor && <p className={styles.quiet}>Only the latest {rows.length} are shown.</p>}
-              {rows.length === 0 && (
-                <EmptyState
-                  size="compact"
-                  icon={RadioTower}
-                  title="Never surveyed"
-                  description="What is on the channels this link is not on is unknown, which is not the same as quiet."
-                />
-              )}
               {([0, 1] as const).map((side) => (
                 <NeverSurveyed key={side} detail={detail} side={side} names={names} surveys={rows} />
               ))}
@@ -183,21 +173,19 @@ function NeverSurveyed({
   const good = mine.find((survey) => survey.ok);
   if (good) return null;
   const blind = detail.reach[side].reach !== 'direct' || detail.ends[side].end.manageable !== 'yes';
-  // With no survey at either end the empty state has said it; only why it
-  // stays that way is left to say.
-  if (surveys.length === 0 && !blind) return null;
   const failed = mine[0];
   return (
-    <p className={styles.quiet}>
-      {names[side]}{' '}
-      {failed ? (
-        <>
-          has no survey that worked; the last try was <TimeAgo at={failed.started_at} />
-        </>
-      ) : (
-        'was never surveyed'
-      )}
-      : what is on other channels there is unknown, not quiet.
+    <p className={styles.text}>
+      <strong>
+        {failed ? (
+          <>
+            {names[side]} has no survey that worked; the last try was <TimeAgo at={failed.started_at} />.
+          </>
+        ) : (
+          `${names[side]} was never surveyed.`
+        )}
+      </strong>{' '}
+      What is on other channels there is unknown, which is not the same as quiet.
       {blind && ` ${whyNoSurvey(detail, side, names) ?? ''}`}
     </p>
   );

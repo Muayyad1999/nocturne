@@ -82,10 +82,16 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
 
         {known ? (
           <p className={styles.quiet} data-testid={`read-${role.toLowerCase()}`}>
-            <ReadAt what="Radio" at={status.read_at} />
-            {status.read_at != null && (
+            {status.read_at != null && peersAt === status.read_at ? (
+              <ReadAt what="Radio and peer" at={status.read_at} />
+            ) : (
               <>
-                , <ReadAt what="its peer" at={peersAt} />
+                <ReadAt what="Radio" at={status.read_at} />
+                {status.read_at != null && (
+                  <>
+                    , <ReadAt what="its peer" at={peersAt} />
+                  </>
+                )}
               </>
             )}
           </p>
@@ -112,7 +118,17 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           {figuresOf(status, other, names[side === 0 ? 1 : 0]).map((figure) => (
             <div key={figure.label} className={styles.figure}>
               <dt>{figure.label}</dt>
-              {figure.value ? <dd>{figure.value}</dd> : <dd data-absent="">{figure.why}</dd>}
+              {figure.value === undefined ? (
+                <dd data-absent="">{figure.why}</dd>
+              ) : typeof figure.value === 'string' ? (
+                <dd>{figure.value}</dd>
+              ) : (
+                figure.value.map((line) => (
+                  <dd key={line} data-way="">
+                    {line}
+                  </dd>
+                ))
+              )}
               {figure.note && <span className={styles.figureNote}>{figure.note}</span>}
             </div>
           ))}

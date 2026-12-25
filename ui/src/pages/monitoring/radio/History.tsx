@@ -17,10 +17,14 @@ import { Two } from './parts';
 import styles from './Radio.module.css';
 import { airText, gainText, isFirstSeen, MOVED_BY, movedFrom, movedTo } from './words';
 
-/** What a move was worth, or why no such figure is there. */
+/**
+ * What a move was worth, or why no such figure is there: nobody predicted
+ * anything for a move that was not planned here.
+ */
 function Gain({ move, gain, absent }: { move: Move; gain: number | null | undefined; absent: string }) {
   if (gain != null) return <>{gainText(gain)}</>;
-  return <span className={styles.absent}>{isFirstSeen(move) || move.by !== 'person' ? '' : absent}</span>;
+  if (isFirstSeen(move)) return null;
+  return <span className={styles.absent}>{move.by === 'person' ? absent : 'Not planned here'}</span>;
 }
 
 const COLUMNS: readonly TableColumn<Move>[] = [
@@ -102,6 +106,7 @@ export function HistoryPanel({ linkId }: { linkId: string }) {
         <Skeleton shape="block" height={72} />
       ) : (
         <Table
+          className={styles.inset}
           aria-label="Moves of this link"
           density="comfortable"
           columns={COLUMNS}

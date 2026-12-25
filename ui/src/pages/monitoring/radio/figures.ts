@@ -10,12 +10,12 @@
 
 import type { EndStatus } from '@/api/types/radio';
 import { formatDuration, formatPercent, formatRate } from '@/lib/format';
-import { channelInFull, channelOf, dbm, decibels, doesNotExist, megahertz, stackText, type Figure } from './words';
+import { channelOf, channelText, dbm, decibels, doesNotExist, megahertz, stackText, type Figure } from './words';
 
 export interface EndFigure {
   label: string;
-  /** Absent: `why` says what is in its place. */
-  value?: string;
+  /** One reading, or one for each direction. Absent: `why` says what is in its place. */
+  value?: string | readonly string[];
   /** What else is known of the figure: its chains, who reported it. */
   note?: string;
   why?: string;
@@ -35,17 +35,17 @@ function kilometres(metres: number): string {
   return metres < 1000 ? `${metres}\u00a0m` : `${Math.round(metres / 100) / 10}\u00a0km`;
 }
 
-/** Both directions of a figure in one line, where either is known. */
+/** Both directions of a figure, a line each, where either is known. */
 function bothWays(
   sending: number | null | undefined,
   receiving: number | null | undefined,
   format: (value: number) => string,
-): string | undefined {
-  const parts = [
+): readonly string[] | undefined {
+  const lines = [
     sending == null ? null : `${format(sending)} sending`,
     receiving == null ? null : `${format(receiving)} receiving`,
-  ].filter((part) => part !== null);
-  return parts.length === 0 ? undefined : parts.join(', ');
+  ].filter((line) => line !== null);
+  return lines.length === 0 ? undefined : lines;
 }
 
 /** The figures of `status`, the end `other` is linked to. `otherName` is what this page calls it. */
@@ -81,7 +81,12 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
     quality.value ? quality : { label: quality.label, why: whyAbsent('quality', status) },
     rates ? { label: 'Rate in use', value: rates } : { label: 'Rate in use', why: whyAbsent('rates', status) },
     channel
-      ? { label: 'Channel', value: channelInFull(channel) }
+      ? {
+          label: 'Channel',
+          value: channelText(channel),
+          // The number the device's own configuration shows.
+          note: channel.offset_mhz === 0 ? undefined : `control frequency ${channel.control_mhz}`,
+        }
       : radio?.frequency_mhz != null
         ? {
             label: 'Channel',

@@ -64,7 +64,9 @@ export function Ladder({ detail, names }: { detail: LinkDetail; names: Names }) 
                   </Badge>
                 </div>
                 <p className={styles.quiet}>{what}</p>
-                {rung && !rung.done && rung.missing && <p className={styles.text}>{sentence(airText(rung.missing))}</p>}
+                {rung && !rung.done && rung.missing && (
+                  <p className={styles.text}>Missing: {sentence(airText(rung.missing))}</p>
+                )}
                 {proofs.length > 0 && (
                   <ul className={styles.list}>
                     {proofs.map((proof) => (

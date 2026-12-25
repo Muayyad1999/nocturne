@@ -35,7 +35,10 @@ export function coverageSentence(counts: Counts): string {
     counts.no_radio > 0 ? `${have(counts.no_radio)} no radio` : null,
     counts.unsupported > 0 ? `${be(counts.unsupported)} of a type whose radios are not collected` : null,
   ].filter((entry) => entry !== null);
-  return [`Radios were read on ${plural(counts.ok, 'device')}.`, ...(rest.length > 0 ? [`Of the others, ${rest.join('; ')}.`] : [])].join(' ');
+  if (rest.length === 0) return `Radios were read on ${plural(counts.ok, 'device')}.`;
+  return counts.ok === 0
+    ? `No radio was read. Of the devices, ${rest.join('; ')}.`
+    : `Radios were read on ${plural(counts.ok, 'device')}. Of the others, ${rest.join('; ')}.`;
 }
 
 /** The devices a person can do something about: the read failed, waits, or never ran. */

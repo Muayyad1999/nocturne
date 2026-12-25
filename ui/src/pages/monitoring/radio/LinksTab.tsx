@@ -26,8 +26,8 @@ import type {
   RadioLinksParams,
   UnpairedRadio,
 } from '@/api/types/radio';
-import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
+import { Card } from '@/design/Card';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Panel } from '@/design/Panel';
@@ -40,6 +40,7 @@ import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { cx } from '@/lib/cx';
 import { EMPTY, formatCount, formatPercent, plural } from '@/lib/format';
 import { formatDateTime, formatRelative } from '@/lib/time';
 import shared from '../Monitoring.module.css';
@@ -73,6 +74,7 @@ import {
   reachShort,
   READ_STATE,
   STATE,
+  UNVERIFIED,
 } from './words';
 
 const STATES = Object.keys(STATE) as LinkState[];
@@ -167,7 +169,7 @@ export function LinksTab() {
 
       <Toolbar className={shared.filters}>
         <SearchInput
-          className={shared.search}
+          className={styles.search}
           size="sm"
           aria-label="Search radio links"
           placeholder="Link, device, interface or MAC"
@@ -176,7 +178,7 @@ export function LinksTab() {
         />
         <Select
           size="sm"
-          className={shared.control}
+          className={styles.filter}
           aria-label="State"
           value={state ?? ''}
           onChange={(event) => setFilter('state', event.target.value)}
@@ -187,19 +189,19 @@ export function LinksTab() {
         />
         <Select
           size="sm"
-          className={shared.control}
+          className={styles.filter}
           aria-label="What Nocturne controls"
           value={control ?? ''}
           onChange={(event) => setFilter('control', event.target.value)}
           options={[
             { value: '', label: 'Controls anything' },
-            ...CONTROLS.map((value) => ({ value, label: `Controls ${lower(CONTROL[value].label)}` })),
+            ...CONTROLS.map((value) => ({ value, label: CONTROL[value].short })),
           ]}
         />
         {sites.length > 0 && (
           <Select
             size="sm"
-            className={shared.control}
+            className={styles.filter}
             aria-label="Site"
             value={site ?? ''}
             onChange={(event) => setFilter('site', event.target.value)}
@@ -243,41 +245,46 @@ export function LinksTab() {
       {unverified > 0 && (
         <Unverified
           what={counts?.unverified}
-          some={unverified === links.rows.length ? undefined : 'It concerns the links marked "unchecked".'}
+          some={unverified === links.rows.length ? undefined : 'It concerns the links marked unchecked.'}
         />
       )}
 
-      <LinksTable
-        rows={rows}
-        loading={links.isPending}
-        markUnverified={unverified > 0 && unverified < links.rows.length}
-        empty={
-          filtered || wanted ? (
-            <EmptyState
-              size="compact"
-              icon={SearchX}
-              title="No link matches"
-              description={
-                problems && !wanted && !state && !control && !site
-                  ? 'No link is held, has lost its peer or could not be read.'
-                  : 'No radio link passes these filters.'
-              }
-              action={
-                <Button size="sm" onClick={clear}>
-                  Show every link
-                </Button>
-              }
-            />
-          ) : (
-            <NoLinks
-              coverage={coverage}
-              readsRunning={settings.data?.pair_after_reads}
-              onRead={canRead ? () => void readAgain.run('every device') : undefined}
-              onPair={canPair ? () => setPairing(true) : undefined}
-            />
-          )
-        }
-      />
+      {links.rows.length === 0 && !links.isPending && !filtered ? (
+        // No table: ten empty columns are wider than the page, and what is
+        // said in the middle of them is not in the middle of anything.
+        <Card>
+          <NoLinks
+            coverage={coverage}
+            readsRunning={settings.data?.pair_after_reads}
+            onRead={canRead ? () => void readAgain.run('every device') : undefined}
+            onPair={canPair ? () => setPairing(true) : undefined}
+          />
+        </Card>
+      ) : rows.length === 0 && !links.isPending ? (
+        <Card>
+          <EmptyState
+            size="compact"
+            icon={SearchX}
+            title="No link matches"
+            description={
+              problems && !wanted && !state && !control && !site
+                ? 'No link is held, has lost its peer or could not be read.'
+                : 'No radio link passes these filters.'
+            }
+            action={
+              <Button size="sm" onClick={clear}>
+                Show every link
+              </Button>
+            }
+          />
+        </Card>
+      ) : (
+        <LinksTable
+          rows={rows}
+          loading={links.isPending}
+          markUnverified={unverified > 0 && unverified < links.rows.length}
+        />
+      )}
       <Missing missing={links.missing} shown={links.rows.length} onRetry={links.refetch} />
 
       {links.page && (
@@ -291,10 +298,6 @@ export function LinksTab() {
       {pairing && <PairDrawer onClose={() => setPairing(false)} />}
     </>
   );
-}
-
-function lower(text: string): string {
-  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 /** Everything a person may know a link by. */
@@ -316,12 +319,10 @@ function countText(shown: number, loaded: number, all: number | undefined, filte
 function LinksTable({
   rows,
   loading,
-  empty,
   markUnverified,
 }: {
   rows: readonly LinkSummary[];
   loading: boolean;
-  empty: React.ReactNode;
   markUnverified: boolean;
 }) {
   const [search] = useSearchParams();
@@ -337,7 +338,7 @@ function LinksTable({
     {
       id: 'link',
       header: 'Link',
-      width: 230,
+      width: 222,
       required: true,
       sortValue: (row) => row.name,
       cell: (row) => (
@@ -348,40 +349,30 @@ function LinksTable({
                 {airText(row.name)}
               </Link>
               {row.lab && <LabPill />}
-              {row.one_sided && (
-                <Badge variant="outline" title={ONE_SIDED}>
-                  one end only
-                </Badge>
-              )}
-              {markUnverified && row.unverified && <Badge variant="outline">unchecked</Badge>}
             </>
           }
-          second={
-            <span className={styles.cut} title={CONTROL[row.control].detail}>
-              Nocturne controls {lower(CONTROL[row.control].label)}
-            </span>
-          }
+          second={<Standing row={row} markUnverified={markUnverified} />}
         />
       ),
     },
     {
       id: 'ends',
-      header: 'Ends',
-      width: 230,
+      header: 'Master and slave',
+      width: 180,
       sortValue: (row) => endText(row.master),
       cell: (row) => <Two first={<End role="Master" end={row.master} />} second={<End role="Slave" end={row.slave} />} />,
     },
     {
       id: 'reach',
       header: 'Reached',
-      width: 138,
+      width: 130,
       sortValue: (row) => reachShort(row.master),
       cell: (row) => <Two first={<Reached end={row.master} />} second={<Reached end={row.slave} />} />,
     },
     {
       id: 'channel',
       header: 'Channel',
-      width: 92,
+      width: 88,
       sortValue: (row) =>
         row.channel ? row.channel.control_mhz + row.channel.offset_mhz : (row.frequency_mhz ?? null),
       cell: (row) =>
@@ -398,7 +389,7 @@ function LinksTable({
     {
       id: 'signal',
       header: 'Signal',
-      width: 84,
+      width: 82,
       align: 'right',
       // The end that hears worse is the one to look at first.
       sortValue: (row) => worse(row.master.signal_dbm, row.slave.signal_dbm),
@@ -407,7 +398,7 @@ function LinksTable({
     {
       id: 'snr',
       header: 'SNR',
-      width: 68,
+      width: 70,
       align: 'right',
       sortValue: (row) => worse(row.master.snr_db, row.slave.snr_db),
       cell: (row) => <Pair master={row.master.snr_db} slave={row.slave.snr_db} format={decibels} />,
@@ -415,7 +406,7 @@ function LinksTable({
     {
       id: 'quality',
       header: 'Quality',
-      width: 76,
+      width: 84,
       align: 'right',
       sortValue: (row) => worse(row.master.quality_pct, row.slave.quality_pct),
       cell: (row) => (
@@ -425,14 +416,14 @@ function LinksTable({
     {
       id: 'state',
       header: 'State',
-      width: 270,
+      width: 178,
       sortValue: (row) => STATE_ORDER.indexOf(row.state),
       cell: (row) => <State row={row} />,
     },
     {
       id: 'moved',
       header: 'Last move',
-      width: 170,
+      width: 118,
       ...(rows.every((row) => row.last_move !== undefined)
         ? { sortValue: (row: LinkSummary) => (row.last_move && !isFirstSeen(row.last_move) ? row.last_move.at : null) }
         : {}),
@@ -445,12 +436,13 @@ function LinksTable({
       id="monitoring.radio"
       aria-label="Radio links"
       density="comfortable"
+      className={styles.links}
       maxHeight="max(320px, 62vh)"
       columns={columns}
       rows={rows}
       rowKey={rowKey}
       loading={loading}
-      empty={empty}
+      empty={null}
       onRowActivate={open}
       rowActions={(row) => [
         { label: 'Open', onSelect: () => open(row) },
@@ -496,12 +488,24 @@ function End({ role, end }: { role: string; end: EndBrief }) {
   const name = endText(end);
   const text = end.interface ? `${name} · ${end.interface}` : name;
   return (
-    <>
-      <span className={styles.role}>{role}</span>
-      <span className={styles.cut} title={text}>
-        {text}
-      </span>
-    </>
+    <span className={styles.cut} title={`${role}: ${text}`}>
+      <span className="visually-hidden">{role}: </span>
+      {text}
+    </span>
+  );
+}
+
+/** What Nocturne can do with the link, and what it knows it from. */
+function Standing({ row, markUnverified }: { row: LinkSummary; markUnverified: boolean }) {
+  const { short, detail } = CONTROL[row.control];
+  const unchecked = markUnverified && row.unverified;
+  return (
+    <span
+      className={styles.cut}
+      title={[detail, row.one_sided ? ONE_SIDED : null, unchecked ? UNVERIFIED : null].filter(Boolean).join(' ')}
+    >
+      {[short, row.one_sided ? 'one end seen' : null, unchecked ? 'unchecked' : null].filter(Boolean).join(' · ')}
+    </span>
   );
 }
 
@@ -700,7 +704,11 @@ function Sectors({ rows, names }: { rows: readonly NotPointToPoint[]; names: Rea
   if (rows.length === 0) return null;
   return (
     <Panel title="Not point-to-point" padding="none" actions={<span className={shared.count}>{formatCount(rows.length)}</span>}>
+      <p className={cx(styles.quiet, styles.above)}>
+        A master with several peers is a sector and not a link. Nocturne reads it and does not manage it.
+      </p>
       <Table
+        className={styles.inset}
         aria-label="Masters with several peers"
         columns={[
           {
@@ -710,13 +718,7 @@ function Sectors({ rows, names }: { rows: readonly NotPointToPoint[]; names: Rea
             cell: (row) => <DeviceName id={row.device_id} name={row.device_name} names={names} />,
           },
           { id: 'interface', header: 'Radio', mono: true, sortValue: (row) => row.interface, cell: (row) => row.interface },
-          { id: 'peers', header: 'Peers', width: 100, align: 'right', sortValue: (row) => row.peers, cell: (row) => formatCount(row.peers) },
-          {
-            id: 'why',
-            header: 'Why it is here',
-            width: 380,
-            cell: () => 'A master with several peers is a sector: Nocturne does not manage it.',
-          },
+          { id: 'peers', header: 'Peers', width: 120, align: 'right', sortValue: (row) => row.peers, cell: (row) => formatCount(row.peers) },
         ]}
         rows={rows}
         rowKey={(row) => `${row.device_id}:${row.interface}`}
@@ -740,6 +742,7 @@ function Unpaired({ rows, names }: { rows: readonly UnpairedRadio[]; names: Read
       actions={<span className={shared.count}>{formatCount(rows.length)}</span>}
     >
       <Table
+        className={styles.inset}
         aria-label="Radios that are no end of a link"
         columns={[
           {
@@ -778,7 +781,7 @@ function Coverage({
       <div className={rows.length > 0 ? styles.above : undefined}>
         <p className={styles.quiet}>{coverageSentence(countStates(devices))}</p>
         {gaps.length > 0 && (
-          <ul className={`${styles.list} ${styles.quiet}`}>
+          <ul className={cx(styles.list, styles.quiet)}>
             {gaps.map((gap) => (
               <li key={gap}>{airText(gap)}</li>
             ))}
@@ -787,6 +790,7 @@ function Coverage({
       </div>
       {rows.length > 0 && (
         <Table
+          className={styles.inset}
           aria-label="Devices whose radios were not read"
           columns={[
             {
