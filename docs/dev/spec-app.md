@@ -214,7 +214,9 @@ typed, the button says that it saves first (*Save and test SNMP*).
 A device that answered is worth more than "ok". When its description is one a
 device type knows, that type is offered; when it is listed under its address, the
 name it gives itself is. After silence there is *Ping it*, which tells a switch
-that is off from a community that is wrong.
+that is off from a community that is wrong. Every answer stands below the end of
+a long form, so it is brought into sight whole once it has arrived, and in one
+step for somebody who asked the system for less motion.
 
 **A switch with no address** is the case the form cannot help with, and it says
 so where the address is asked for ("What if it has no address?"): a switch
