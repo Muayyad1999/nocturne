@@ -1,0 +1,20 @@
+[
+ {"name": "a line feed goes out bare again, the real daemon", "file": "crates/nocturne-transport/src/telnet/mod.rs",
+  "old": "Some(Input::Data(data)) => encode_typed(&data, &mut after_cr, &mut wire),",
+  "new": "Some(Input::Data(data)) => { let _ = &mut after_cr; protocol::encode_data(&data, &mut wire); wire.extend_from_slice(if data.ends_with(b\"\\n\") && !data.ends_with(b\"\\r\\n\") { b\"\\r\\0\" } else { b\"\" }) }",
+  "test": "cargo test -p nocturne-transport --test telnetd_interop"},
+ {"name": "a datagram nobody can read is not counted", "file": "crates/nocturne-netprobe/src/flow/mod.rs",
+  "old": "                tracing::debug!(%exporter, %error, \"flow datagram rejected\");\n                tell();",
+  "new": "                tracing::debug!(%exporter, %error, \"flow datagram rejected\");",
+  "test": "cargo test -p nocturne-netprobe --lib flow"},
+ {"name": "a trigger is not known to the backup", "edits": [
+   ["crates/nocturne-automation/src/triggers.rs", "                \"trigger\",\n                None,", "                \"trigge\",\n                None,"]],
+  "test": "cargo test -p nocturne-suite --test started_by"},
+ {"name": "a playbook's step is not known to the backup", "file": "crates/nocturne-automation/src/playbooks.rs",
+  "old": "\"origin\": \"automation\"", "new": "\"origin\": \"playbook\"",
+  "test": "cargo test -p nocturne-suite --test started_by"},
+ {"name": "a trigger's backup calls itself one of a playbook", "file": "crates/nocturne-config/src/backup.rs",
+  "old": "            Origin::Automation => \"playbook\",\n            Origin::Trigger => \"trigger\",",
+  "new": "            Origin::Automation => \"playbook\",\n            Origin::Trigger => \"playbook\",",
+  "test": "cargo test -p nocturne-suite --test started_by"}
+]
