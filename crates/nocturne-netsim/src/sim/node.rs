@@ -152,6 +152,14 @@ pub(crate) struct Node {
     pub(crate) cfg: DeviceConfig,
     /// The saved configuration (`None` = never saved).
     pub(crate) startup: Option<String>,
+    /// The same configuration in the device's own writing, where `startup` is
+    /// text from outside (a lab file, the backup of a real device) that the
+    /// device took whole when it booted. This is what the device shows, as it
+    /// would had it been saved on it; the text it was made from is kept for
+    /// the lab file and for copies of the lab, because it can hold a password
+    /// of which the device keeps only a hash. `None` where `startup` is the
+    /// device's own writing already, or holds a line it refused.
+    pub(crate) startup_shown: Option<String>,
     /// `flash:vlan.dat`.
     pub(crate) vlan_dat: Option<BTreeMap<u16, Vlan>>,
     /// End hosts: the persisted addressing the configuration is derived from.
@@ -228,6 +236,7 @@ impl Node {
             clock_offset_ms: None,
             cfg: DeviceConfig::factory(model, name),
             startup: None,
+            startup_shown: None,
             vlan_dat: None,
             host: None,
             ifs: BTreeMap::new(),
@@ -293,6 +302,18 @@ impl Node {
 
     pub(crate) fn hostname(&self) -> &str {
         &self.cfg.hostname
+    }
+
+    /// The saved configuration as the device shows it and restarts from it.
+    pub(crate) fn saved_config(&self) -> Option<&str> {
+        self.startup_shown.as_deref().or(self.startup.as_deref())
+    }
+
+    /// Replace the saved configuration by text the device wrote itself, or
+    /// take it away.
+    pub(crate) fn save_config(&mut self, text: Option<String>) {
+        self.startup = text;
+        self.startup_shown = None;
     }
 
     /// MAC address a logical or physical interface uses as its source address.

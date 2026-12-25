@@ -256,7 +256,7 @@ pub(crate) fn flash(node: &Node, now: SimTime) -> String {
             "vlan.dat".to_string(),
         ));
     }
-    if let Some(startup) = &node.startup {
+    if let Some(startup) = node.saved_config() {
         files.push((startup.len() as u64, stamp(now), "config.text".to_string()));
     }
     let used: u64 = files.iter().map(|(size, _, _)| size).sum();

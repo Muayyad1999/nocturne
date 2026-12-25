@@ -105,24 +105,33 @@ fn store(node: &mut Node) {
         .iter()
         .map(|(port, settings)| settings.export(*port))
         .collect();
-    let text = node.startup.take().unwrap_or_default();
-    let mut out: Vec<String> = Vec::new();
+    let given = node.startup.take().unwrap_or_default();
+    node.startup = Some(with_radio_lines(&given, &lines));
+    node.startup_shown = node
+        .startup_shown
+        .take()
+        .map(|shown| with_radio_lines(&shown, &lines));
+}
+
+/// `text` with `lines` in the place of its radio lines.
+fn with_radio_lines(text: &str, lines: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
     let mut placed = false;
     for line in text.lines() {
         let radio = line.starts_with("radio ");
         // Before `end`: a device stops reading its configuration there.
         if !placed && (radio || line.trim() == "end") {
-            out.extend(lines.iter().cloned());
+            out.extend(lines.iter().map(String::as_str));
             placed = true;
         }
         if !radio {
-            out.push(line.to_string());
+            out.push(line);
         }
     }
     if !placed {
-        out.extend(lines);
+        out.extend(lines.iter().map(String::as_str));
     }
     let mut text = out.join("\n");
     text.push('\n');
-    node.startup = Some(text);
+    text
 }
