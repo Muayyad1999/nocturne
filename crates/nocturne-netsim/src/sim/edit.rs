@@ -131,10 +131,20 @@ impl World {
             self.remove_link(link)?;
         }
         self.console_links.retain(|_, l| l.a.0 != id && l.b.0 != id);
-        self.nodes.remove(&id);
-        self.faults.retain(|_, f| {
-            !matches!(f, Fault::InterfaceErrors { node, .. } | Fault::HighCpu { node, .. } | Fault::PowerOff { node } if *node == id)
+        let name = self.nodes.remove(&id).map(|n| n.name);
+        self.faults.retain(|_, f| match f {
+            Fault::InterfaceErrors { node, .. }
+            | Fault::HighCpu { node, .. }
+            | Fault::PowerOff { node }
+            | Fault::Radar { node, .. }
+            | Fault::ScanNeverEnds { node } => *node != id,
+            Fault::Interferer { source } => Some(&source.node) != name.as_ref(),
+            Fault::LinkDown { .. }
+            | Fault::PacketLoss { .. }
+            | Fault::Flapping { .. }
+            | Fault::DuplexMismatch { .. } => true,
         });
+        self.forget_listener(id);
         self.flows.retain(|_, f| f.src != id);
         self.dirty.remove(&id);
         self.changed.remove(&id);
@@ -156,7 +166,15 @@ impl World {
         if !node.model.is_network_os() || node.cfg.hostname == node.name {
             node.cfg.hostname = name.to_string();
         }
-        node.name = name.to_string();
+        let old = std::mem::replace(&mut node.name, name.to_string());
+        // An interferer names the node it is heard at.
+        for fault in self.faults.values_mut() {
+            if let Fault::Interferer { source } = fault
+                && source.node == old
+            {
+                source.node = name.to_string();
+            }
+        }
         self.changed.insert(id);
         self.touch();
         self.reconcile();

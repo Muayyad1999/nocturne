@@ -66,6 +66,11 @@ pub struct LabSpec {
     pub notes: Vec<NoteSpec>,
     pub flows: Vec<FlowSpec>,
     pub seed: u64,
+    /// Addition to the contract: what transmits in the air besides the lab's
+    /// own radios, as each radio hears it. Left out of the saved lab while
+    /// there is nothing, so older files load and save unchanged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rf: Vec<RfSource>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -207,6 +212,93 @@ pub struct NoteSpec {
     pub h: f32,
     pub text: String,
     pub color: String,
+}
+
+/// A transmitter in the air that is not one of the lab's radios, as one of
+/// them hears it. A transmitter two radios hear is two entries with the same
+/// `address`: they transmit in the same seconds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RfSource {
+    /// Name of the radio node it is heard at.
+    pub node: String,
+    /// The middle of the channel it transmits on, MHz (1000 to 100000).
+    pub centre_mhz: u32,
+    /// 5, 10, 20, 40, 80 or 160; 20 where it is left out.
+    #[serde(default = "default_rf_width_mhz")]
+    pub width_mhz: u32,
+    /// What the node's radio receives of it, over its whole width (-120 to 0).
+    pub level_dbm: f64,
+    /// A scan reads its name and address; so where it is left out. `false` for
+    /// what is not a network of the radio's own kind: it raises the noise and
+    /// is never listed. A channel narrower than 20 MHz cannot be decoded.
+    #[serde(default = "default_true")]
+    pub decodable: bool,
+    /// How often it transmits: always, where it is left out.
+    #[serde(default)]
+    pub busy: RfBusy,
+    /// Decibels taken off the signal-to-noise a rate is chosen by, in every
+    /// second it transmits on or beside the radio's channel, whatever its own
+    /// level: the link then carries less than its printed figures promise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub penalty: Option<f64>,
+    /// The 20 MHz channel a scan finds it on. Left out: the lowest one of its
+    /// width.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_mhz: Option<u32>,
+    /// What a scan prints of it. Left out, they follow its place in the list:
+    /// the seventh is `02:00:5e:20:00:07`, `NEIGHBOR`, `nb-7`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Default for RfSource {
+    /// For code that fills in the rest: the node, the centre and the level are
+    /// nobody's to assume, and a lab file has to state them.
+    fn default() -> Self {
+        RfSource {
+            node: String::new(),
+            centre_mhz: 0,
+            width_mhz: default_rf_width_mhz(),
+            level_dbm: 0.0,
+            decodable: default_true(),
+            busy: RfBusy::default(),
+            penalty: None,
+            control_mhz: None,
+            address: None,
+            ssid: None,
+            name: None,
+        }
+    }
+}
+
+fn default_rf_width_mhz() -> u32 {
+    20
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// The share of the seconds a source transmits in, 0 to 1. Which seconds they
+/// are follows from the lab's seed, the source and the second.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum RfBusy {
+    Constant(f64),
+    /// One share for each hour of the simulated week, 168 of them. The first
+    /// is Monday 00:00 to 01:00, which is when a lab's clock starts.
+    Weekly(Vec<f64>),
+}
+
+impl Default for RfBusy {
+    /// Always transmitting.
+    fn default() -> Self {
+        RfBusy::Constant(1.0)
+    }
 }
 
 /// Background traffic that moves interface counters without emitting packets.
@@ -664,7 +756,8 @@ pub struct LayerInfo {
 
 // ------------------------------------------------------------------ faults
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+// Not `Eq`: an interferer carries its level as a float.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Fault {
     LinkDown {
@@ -692,5 +785,26 @@ pub enum Fault {
     },
     DuplexMismatch {
         link: LinkId,
+    },
+    /// Addition to the contract: radar is heard at a lab radio on the 20 MHz
+    /// channel of this control frequency, for as long as the fault stands. A
+    /// root whose channel lies on it leaves 10 s later for the next channel of
+    /// its own list, and keeps off the old one for 1800 s; clearing the fault
+    /// ends the radar and not that time.
+    Radar {
+        node: NodeId,
+        control_mhz: u32,
+    },
+    /// Addition to the contract: a scan of this lab radio goes on after its
+    /// last round, until the console that runs it stops it or closes.
+    ScanNeverEnds {
+        node: NodeId,
+    },
+    /// Addition to the contract: one more source in the air
+    /// ([`LabSpec::rf`]), gone when the fault is cleared. One with the node
+    /// and the address of a listed source takes its place meanwhile, so that
+    /// a source can be silenced as well as added.
+    Interferer {
+        source: RfSource,
     },
 }

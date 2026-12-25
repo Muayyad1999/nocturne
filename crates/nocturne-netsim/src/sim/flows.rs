@@ -4,8 +4,9 @@
 //! until the topology or configuration changes) the path its traffic would take
 //! and adds `rate × dt` to every interface counter along it. On the way the
 //! traffic meets what would hold real traffic back: the speed of each
-//! interface it leaves through, and the service policies attached to the
-//! interfaces (`sim::qos`). What one of them drops is not offered further on.
+//! interface it leaves through (for a radio, its link's rate in that second),
+//! and the service policies attached to the interfaces (`sim::qos`). What one
+//! of them drops is not offered further on.
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -13,6 +14,7 @@ use std::net::Ipv4Addr;
 use crate::api::{FlowId, FlowPattern, FlowSpec, FlowState, LinkId, NodeId, PduKind, SimTime};
 use crate::device::config::Trust;
 use crate::ifname::IfId;
+use crate::sim::air::Second;
 use crate::sim::probe::PathHop;
 use crate::sim::{Event, World, qos};
 
@@ -138,6 +140,22 @@ fn air_ports(world: &World) -> BTreeMap<(NodeId, IfId), LinkId> {
         .collect()
 }
 
+/// What each lab radio that is linked can send in the second this tick
+/// credits, in bits per second.
+fn air_rates(world: &World) -> BTreeMap<(NodeId, IfId), f64> {
+    let second = Second::until(world.seed, world.now);
+    world
+        .nodes
+        .iter()
+        .flat_map(|(id, node)| {
+            node.radio_run.iter().filter_map(move |(port, run)| {
+                let tenths = run.sends_tenths(second)?;
+                Some(((*id, *port), tenths as f64 * 1e5))
+            })
+        })
+        .collect()
+}
+
 /// Credit `amount` to a counter, carrying the fractional part over.
 fn credit(carry: &mut f64, amount: f64) -> u64 {
     let total = *carry + amount;
@@ -229,6 +247,7 @@ fn propagate(chains: &mut [Chain]) {
 /// What the policy (or, without one, the single output queue) at a point lets through.
 fn hold_back(
     world: &World,
+    air: &BTreeMap<(NodeId, IfId), f64>,
     plans: &BTreeMap<Point, Option<qos::Level>>,
     point: Point,
     visits: &[(usize, usize)],
@@ -251,7 +270,13 @@ fn hold_back(
     let speed = node
         .and_then(|n| n.ifs.get(&port))
         .map_or(0.0, |state| f64::from(state.speed) * 1e6);
-    let capacity = (output && speed > 0.0).then_some(speed);
+    // A radio sends what its link's rate is in this second, which may be
+    // nothing at all; any other port sends at its speed.
+    let carries = match air.get(&(node_id, port)) {
+        Some(rate) => Some(*rate),
+        None => (speed > 0.0).then_some(speed),
+    };
+    let capacity = carries.filter(|_| output);
     match plans.get(&point).and_then(Option::as_ref) {
         Some(level) => {
             // Percentages are of the interface's `bandwidth`, as on a real
@@ -331,6 +356,7 @@ pub(crate) fn tick(world: &mut World) {
     }
 
     let air = air_ports(world);
+    let rates = air_rates(world);
 
     // Lay each flow out as a chain of stages, and sort it into the classes of
     // the policies it meets. Marking by `set dscp` travels with the traffic.
@@ -458,7 +484,7 @@ pub(crate) fn tick(world: &mut World) {
         propagate(&mut chains);
         let mut moved = false;
         for (point, visits) in &points {
-            let outcome = hold_back(world, &plans, *point, visits, &chains);
+            let outcome = hold_back(world, &rates, &plans, *point, visits, &chains);
             for ((c, s), pass) in visits.iter().zip(outcome.pass) {
                 let stage = &mut chains[*c].stages[*s];
                 if stage.pass != pass {
@@ -479,7 +505,7 @@ pub(crate) fn tick(world: &mut World) {
     > = BTreeMap::new();
     let mut queue_drops: Vec<(NodeId, IfId, f64)> = Vec::new();
     for (point, visits) in &points {
-        let outcome = hold_back(world, &plans, *point, visits, &chains);
+        let outcome = hold_back(world, &rates, &plans, *point, visits, &chains);
         for ((c, s), pass) in visits.iter().zip(&outcome.pass) {
             chains[*c].stages[*s].pass = *pass;
         }

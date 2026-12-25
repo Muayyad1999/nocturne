@@ -1,13 +1,14 @@
 //! Setting the lab radio: `radio <if> set <property> <value>` at the
 //! privileged prompt, and the radio's export line in configuration mode (so
 //! that the running configuration can be typed back, and a device boots from
-//! it).
+//! it). And `radio <if> scan`, which sets nothing and takes the link down.
 //!
 //! A setting takes effect and is stored the moment it is accepted, as on the
 //! platform the lab radio stands for: there is no configuration mode to enter
 //! and nothing to save. The radio's line in the startup configuration is
 //! rewritten at once, and nothing else in it.
 
+use crate::device::cli::Next;
 use crate::device::cli::grammar::Args;
 use crate::device::ios::show::radio::radio_port;
 use crate::device::ios::{Cx, Table, c};
@@ -16,11 +17,18 @@ use crate::ifname::IfId;
 use crate::sim::node::Node;
 
 pub(crate) fn exec_table() -> Table {
-    vec![c(
-        "radio <word:radio;Radio interface> set (role | ssid | key | channel | width | offset | scan-list | country | regulatory | max-stations | tx-power) <word:value;Value>",
-        "Set a property of a radio; it takes effect and is stored at once",
-        set,
-    )]
+    vec![
+        c(
+            "radio <word:radio;Radio interface> set (role | ssid | key | channel | width | offset | scan-list | country | regulatory | max-stations | tx-power) <word:value;Value>",
+            "Set a property of a radio; it takes effect and is stored at once",
+            set,
+        ),
+        c(
+            "radio <word:radio;Radio interface> scan [rounds <1-100:rounds;Times to walk the scan list>]",
+            "List the transmitters a radio hears; its link is down until it ends",
+            scan,
+        ),
+    ]
 }
 
 pub(crate) fn config_table() -> Table {
@@ -45,6 +53,32 @@ fn set(cx: &mut Cx, a: &Args) {
         return cx.fail(refusal.text());
     }
     take(cx, port, next);
+}
+
+/// Take a radio off the air and listen on every channel of its list. Without
+/// `rounds` that goes on until the console is closed, or the abort key.
+fn scan(cx: &mut Cx, a: &Args) {
+    let Some(port) = radio_port(cx.n, a) else {
+        return cx.fail("% unknown radio");
+    };
+    if !cx.n.radio_enabled(port) {
+        return cx.fail("% radio is off");
+    }
+    if cx.n.procs.scan_on(port).is_some() {
+        return cx.fail("% a scan is running on this radio");
+    }
+    let list = cx
+        .n
+        .cfg
+        .radios
+        .get(&port)
+        .map(|settings| settings.effective_list())
+        .unwrap_or_default();
+    if list.is_empty() {
+        return cx.fail("% the scan list holds no channel this radio may use");
+    }
+    let rounds = a.num("rounds").map(|rounds| rounds as u32);
+    cx.next = Next::Job(cx.n.start_scan(cx.fx, port, list, rounds));
 }
 
 fn set_line(cx: &mut Cx, a: &Args) {

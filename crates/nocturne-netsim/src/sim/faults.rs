@@ -1,6 +1,8 @@
 //! Fault injection: what each `Fault` does to the world and how it is undone.
 
 use crate::api::{Fault, FaultId, LabError, LinkId, NodeId, SimTime};
+use crate::catalog::Role;
+use crate::device::radio::{CARD_HIGH_MHZ, CARD_LOW_MHZ};
 use crate::ifname::IfId;
 use crate::sim::{Event, World};
 
@@ -37,6 +39,16 @@ impl World {
                     return Err(LabError::UnknownNode(*node));
                 }
             }
+            Fault::Radar { node, control_mhz } => {
+                self.radio_node(*node)?;
+                if !(CARD_LOW_MHZ..=CARD_HIGH_MHZ).contains(control_mhz) {
+                    return Err(LabError::Unsupported(format!(
+                        "a lab radio tunes {CARD_LOW_MHZ} to {CARD_HIGH_MHZ} MHz, and hears no radar on {control_mhz}"
+                    )));
+                }
+            }
+            Fault::ScanNeverEnds { node } => self.radio_node(*node)?,
+            Fault::Interferer { source } => self.check_interferer(source)?,
         }
         let id = self.next_fault;
         self.next_fault += 1;
@@ -55,14 +67,26 @@ impl World {
                 self.refresh_link_faults(link);
             }
             Fault::PowerOff { node } => self.set_power(node, false),
-            Fault::InterfaceErrors { .. } => {
+            Fault::InterfaceErrors { .. } | Fault::Radar { .. } => {
                 self.fault_clock.insert(id, self.now);
             }
             Fault::HighCpu { node, .. } => self.refresh_cpu_fault(node),
+            // A scan looks for it when its last round is done.
+            Fault::ScanNeverEnds { .. } => {}
+            Fault::Interferer { .. } => self.refresh_air(),
         }
         self.touch();
         self.reconcile();
         Ok(id)
+    }
+
+    fn radio_node(&self, id: NodeId) -> Result<(), LabError> {
+        let node = self.nodes.get(&id).ok_or(LabError::UnknownNode(id))?;
+        if node.role() == Role::Radio {
+            Ok(())
+        } else {
+            Err(LabError::Unsupported(format!("{} has no radio", node.name)))
+        }
     }
 
     pub(crate) fn clear_fault(&mut self, id: FaultId) {
@@ -86,7 +110,8 @@ impl World {
                 }
             }
             Fault::HighCpu { node, .. } => self.refresh_cpu_fault(node),
-            Fault::InterfaceErrors { .. } => {}
+            Fault::InterfaceErrors { .. } | Fault::Radar { .. } | Fault::ScanNeverEnds { .. } => {}
+            Fault::Interferer { .. } => self.refresh_air(),
         }
         self.touch();
         self.reconcile();

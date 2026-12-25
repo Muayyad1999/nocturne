@@ -7,7 +7,7 @@ use crate::api::{
     CableKind, CliKind, ConfigLineResult, ConfigOutcome, ConsoleId, Endpoint, Fault, FaultId,
     FlowId, FlowSpec, FlowState, HostConfig, LabError, LabEvent, LabSnapshot, LabSpec, LinkId,
     LinkSpec, NodeId, NodeMetrics, NodeOptions, NodeSpec, NodeTables, NoteSpec, PduKind,
-    ProbeResult, SimTime, TraceId,
+    ProbeResult, RfSource, SimTime, TraceId,
 };
 use crate::device::cli::{Console, Next, Reply, Shell, Tag};
 use crate::device::config::Vlan;
@@ -140,6 +140,7 @@ impl Lab {
             lab.world
                 .add_link(a, &link.a.interface, b, &link.b.interface, link.cable)?;
         }
+        lab.world.set_rf_sources(spec.rf.clone())?;
         lab.notes = spec.notes.clone();
         for flow in &spec.flows {
             lab.add_flow(flow.clone())?;
@@ -238,6 +239,7 @@ impl Lab {
                 })
                 .collect(),
             seed: self.world.seed,
+            rf: self.world.rf_sources(),
         }
     }
 
@@ -381,6 +383,23 @@ impl Lab {
             .ok_or(LabError::UnknownNode(id))?;
         node.options = options;
         self.world.mark_dirty(id);
+        self.world.reconcile();
+        self.pump();
+        Ok(())
+    }
+
+    /// What transmits in the lab's air besides its own radios
+    /// ([`LabSpec::rf`]), as it was given. An interferer that a fault brought
+    /// is not among them: it is in [`Lab::faults`].
+    pub fn rf_sources(&self) -> Vec<RfSource> {
+        self.world.rf_sources()
+    }
+
+    /// Replace the sources in the lab's air, from this instant on. One that
+    /// cannot be is refused with the reason, and then nothing changes.
+    pub fn set_rf_sources(&mut self, sources: Vec<RfSource>) -> Result<(), LabError> {
+        self.world.set_rf_sources(sources)?;
+        self.world.touch();
         self.world.reconcile();
         self.pump();
         Ok(())
@@ -566,10 +585,10 @@ impl Lab {
                 _ => break,
             }
         }
+        self.world.stop_job(node, proc);
         let Some(n) = self.world.nodes.get_mut(&node) else {
             return String::new();
         };
-        n.proc_abort(proc);
         let text = n.procs.get(proc).map(|p| p.out.clone()).unwrap_or_default();
         n.procs.remove(proc);
         text

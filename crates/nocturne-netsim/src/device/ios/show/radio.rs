@@ -8,11 +8,12 @@ use std::fmt::Write as _;
 
 use crate::api::SimTime;
 use crate::device::cli::grammar::Args;
+use crate::air_tables::quiet_cdbm;
 use crate::device::ios::{Cx, Table, c};
-use crate::device::radio::{Channel, Mark};
+use crate::device::radio::Channel;
 use crate::ifname::IfId;
+use crate::sim::air::{Second, whole_db};
 use crate::sim::node::Node;
-use crate::sim::radio::{thermal_floor_cdb, whole_db};
 
 /// The `show radio` commands. On a node without a radio each says so, which
 /// a profile takes as the radio being absent rather than the read failing.
@@ -51,7 +52,7 @@ pub(crate) fn table(has_radio: bool) -> Table {
             },
         ),
         c("show radio peers", "Registered peers", |cx, _| {
-            let text = peers(cx.n, cx.fx.now);
+            let text = peers(cx.n, cx.fx.now, cx.fx.seed);
             cx.out.push_str(&text);
         }),
         c(
@@ -167,7 +168,7 @@ pub(crate) fn detail(node: &Node, port: IfId) -> String {
     field(&mut out, "tx-power", settings.tx_power.to_string());
     let noise = run
         .and_then(|r| r.width)
-        .map(|width| whole_db(thermal_floor_cdb(width)).to_string())
+        .map(|width| whole_db(quiet_cdbm(width)).to_string())
         .unwrap_or_default();
     field(&mut out, "noise-floor", noise);
     field(
@@ -188,7 +189,10 @@ fn tenths(value: u64) -> String {
     format!("{}.{}", value / 10, value % 10)
 }
 
-pub(crate) fn peers(node: &Node, now: SimTime) -> String {
+/// The registered peers. The noise is that of this second and so are the
+/// rates, which follow from it; the detail's `noise-floor` is the quiet level.
+pub(crate) fn peers(node: &Node, now: SimTime, seed: u64) -> String {
+    let second = Second::at(seed, now);
     let rows: Vec<(IfId, &crate::sim::radio::Peer)> = node
         .radio_run
         .iter()
@@ -208,18 +212,19 @@ pub(crate) fn peers(node: &Node, now: SimTime) -> String {
         "Interface", "Address", "Name", "Signal", "Remote", "Noise", "SNR", "TxRate", "RxRate"
     );
     for (port, peer) in rows {
+        let (signal, noise) = (peer.here.signal_cdb, peer.here.noise_cdb(second));
         let _ = writeln!(
             out,
             "{:<13}{:<19}{:<name_width$}{:<8}{:<8}{:<7}{:<5}{:<8}{:<8}{}",
             port.name(),
             peer.mac.colon(),
             peer.name,
-            whole_db(peer.signal_cdb),
-            whole_db(peer.remote_cdb),
-            whole_db(peer.noise_cdb),
-            whole_db(peer.signal_cdb - peer.noise_cdb),
-            tenths(peer.tx_tenths),
-            tenths(peer.rx_tenths),
+            whole_db(signal),
+            whole_db(peer.there.signal_cdb),
+            whole_db(noise),
+            whole_db(signal - noise),
+            tenths(peer.there.rate_tenths(second)),
+            tenths(peer.here.rate_tenths(second)),
             now.saturating_sub(peer.since) / 1_000_000
         );
     }
@@ -233,17 +238,13 @@ pub(crate) fn channels(node: &Node, port: IfId) -> String {
     let mut out = String::from("Channel  Widths    MaxPower  Flags\n");
     for row in settings.table() {
         let widths: Vec<String> = row.widths.iter().map(u32::to_string).collect();
-        let flag = match row.mark {
-            Mark::None => "-",
-            Mark::Indoor => "indoor",
-            Mark::Radar => "radar",
-        };
         let _ = writeln!(
             out,
-            "{:<9}{:<10}{:<10}{flag}",
+            "{:<9}{:<10}{:<10}{}",
             row.mhz,
             widths.join(","),
-            row.max_power
+            row.max_power,
+            row.mark.word()
         );
     }
     out

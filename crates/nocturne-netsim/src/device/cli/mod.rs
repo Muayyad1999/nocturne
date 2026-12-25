@@ -303,7 +303,16 @@ impl Session {
     }
 
     fn close(&self, world: &mut World) {
+        // A command does not outlive the line it was typed on: nobody would
+        // ever read what it prints, and a scan would keep its radio off the
+        // air for good.
+        if let Stage::Job { proc, .. } = self.stage {
+            world.stop_job(self.node, proc);
+        }
         if let Some(node) = world.nodes.get_mut(&self.node) {
+            if let Stage::Job { proc, .. } = self.stage {
+                node.procs.remove(proc);
+            }
             node.sessions.retain(|s| s.key != self.key);
         }
     }
@@ -334,6 +343,9 @@ impl Session {
                 self.show_prompt(world, out);
             }
             Next::Job(proc) => {
+                // A scan has its radio off the air from this very moment, not
+                // from when the clock next moves.
+                world.after_event();
                 self.stage = Stage::Job {
                     proc,
                     shown: 0,
@@ -574,10 +586,8 @@ impl Session {
                 shown,
                 connect,
             } => {
-                if matches!(key, Key::Interrupt | Key::Abort)
-                    && let Some(node) = world.nodes.get_mut(&self.node)
-                {
-                    node.proc_abort(proc);
+                if matches!(key, Key::Interrupt | Key::Abort) {
+                    world.stop_job(self.node, proc);
                 }
                 self.stage = Stage::Job {
                     proc,

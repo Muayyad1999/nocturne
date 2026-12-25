@@ -100,7 +100,7 @@ pub(crate) struct RadioSettings {
 
 /// A word an SSID or a key may be: letters, digits, `.`, `_` and `-`. The
 /// export line has no quoting, so nothing that could end or split a value.
-fn plain_word(value: &str, max: usize) -> bool {
+pub(crate) fn plain_word(value: &str, max: usize) -> bool {
     !value.is_empty()
         && value.len() <= max
         && value
@@ -318,6 +318,11 @@ impl RadioSettings {
         }
     }
 
+    /// The spectrum a channel of this radio's width and layout lies on.
+    pub(crate) fn span(&self, mhz: u32) -> Span {
+        Span::channel(mhz, self.width, self.offset)
+    }
+
     fn row(&self, mhz: u32) -> Option<ChannelRow> {
         self.table().into_iter().find(|row| row.mhz == mhz)
     }
@@ -369,6 +374,48 @@ impl RadioSettings {
         }
     }
 
+    /// The channel a root goes to when it keeps off the `barred` spectrum: the
+    /// one it is set to, or, where that lies on some of it or the root is
+    /// `leaving` the channel it is on, the next of its own list that it may use
+    /// at its width, from the top again after the last. `None` when nothing is
+    /// left, or when it could not serve anyway.
+    pub(crate) fn channel_to_serve(&self, leaving: Option<u32>, barred: &[Span]) -> Option<u32> {
+        let set = self.serving_channel()?;
+        let free = |mhz: u32| {
+            let span = self.span(mhz);
+            !barred.iter().any(|bar| span.overlaps(*bar))
+        };
+        if leaving.is_none() && free(set) {
+            return Some(set);
+        }
+        let from = leaving.unwrap_or(set);
+        let list = self.effective_list();
+        // A channel that is not in the list has no place in it to go on from.
+        let next = list
+            .iter()
+            .position(|mhz| *mhz == from)
+            .map_or(0, |at| at + 1);
+        let (before, after) = list.split_at(next);
+        after
+            .iter()
+            .chain(before)
+            .copied()
+            .find(|mhz| *mhz != from && self.allows(*mhz, self.width) && free(*mhz))
+    }
+
+    /// How long a root listens for radar on a channel before it transmits
+    /// there, in seconds: the longest wait of any row of its country's table
+    /// the channel lies on, its upper half included. No read prints it.
+    pub(crate) fn radar_wait_s(&self, mhz: u32) -> u64 {
+        let span = self.span(mhz);
+        self.table()
+            .iter()
+            .filter(|row| span.overlaps(Span::row(row.mhz)))
+            .map(|row| row.mark.wait_s())
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Transmit power on a channel: the setting, lowered where the table
     /// says the channel allows less. In hundredths of a dB.
     pub(crate) fn power_cdb(&self, mhz: u32) -> i64 {
@@ -389,13 +436,68 @@ pub(crate) fn layout_valid(width: u32, offset: i32) -> bool {
     }
 }
 
+/// A stretch of spectrum, `[lo, hi)`, in halves of a MHz: the edges of a
+/// 5 MHz channel lie on those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub(crate) lo: i64,
+    pub(crate) hi: i64,
+}
+
+impl Span {
+    pub(crate) fn around(centre_mhz: i64, width_mhz: u32) -> Span {
+        let (centre, half) = (centre_mhz * 2, i64::from(width_mhz));
+        Span {
+            lo: centre - half,
+            hi: centre + half,
+        }
+    }
+
+    pub(crate) fn channel(control_mhz: u32, width_mhz: u32, offset_mhz: i32) -> Span {
+        Span::around(i64::from(control_mhz) + i64::from(offset_mhz), width_mhz)
+    }
+
+    /// The row of a channel list a control frequency names: 20 MHz around it.
+    pub(crate) fn row(control_mhz: u32) -> Span {
+        Span::channel(control_mhz, 20, 0)
+    }
+
+    /// Whether the two share any spectrum. Two that meet at an edge do not.
+    pub(crate) fn overlaps(self, other: Span) -> bool {
+        self.lo < other.hi && other.lo < self.hi
+    }
+}
+
 // ------------------------------------------------------- the lab's countries
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
     None,
     Indoor,
+    /// The radio listens for radar before it transmits here.
     Radar,
+    /// The same, for ten times as long. The list prints both alike: how long
+    /// it waits is something a radio does not say.
+    RadarLong,
+}
+
+impl Mark {
+    /// As `show radio channels` prints it.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Mark::None => "-",
+            Mark::Indoor => "indoor",
+            Mark::Radar | Mark::RadarLong => "radar",
+        }
+    }
+
+    fn wait_s(self) -> u64 {
+        match self {
+            Mark::None | Mark::Indoor => 0,
+            Mark::Radar => 60,
+            Mark::RadarLong => 600,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -414,8 +516,8 @@ struct Country {
 const ALL_WIDTHS: &[u32] = &[20, 40, 80];
 const NARROW: &[u32] = &[20];
 /// What the lab radio's card can tune and transmit, whatever its country.
-const CARD_LOW_MHZ: u32 = 4900;
-const CARD_HIGH_MHZ: u32 = 6100;
+pub(crate) const CARD_LOW_MHZ: u32 = 4900;
+pub(crate) const CARD_HIGH_MHZ: u32 = 6100;
 const CARD_MAX_POWER_DBM: i64 = 30;
 
 const fn row(mhz: u32, widths: &'static [u32], max_power: i32, mark: Mark) -> ChannelRow {
@@ -428,8 +530,9 @@ const fn row(mhz: u32, widths: &'static [u32], max_power: i32, mark: Mark) -> Ch
 }
 
 /// `zz`, the lab's own country: indoor-only low channels, two radar bands,
-/// and an upper band with neither. Made up, as every value of the lab's
-/// country is; no country's law is written here.
+/// three channels of the second with the long wait, and an upper band with
+/// neither. Made up, as every value of the lab's country is; no country's law
+/// is written here.
 const ZZ: [ChannelRow; 24] = [
     row(5180, ALL_WIDTHS, 20, Mark::Indoor),
     row(5200, ALL_WIDTHS, 20, Mark::Indoor),
@@ -444,9 +547,9 @@ const ZZ: [ChannelRow; 24] = [
     row(5540, ALL_WIDTHS, 27, Mark::Radar),
     row(5560, ALL_WIDTHS, 27, Mark::Radar),
     row(5580, ALL_WIDTHS, 27, Mark::Radar),
-    row(5600, ALL_WIDTHS, 27, Mark::Radar),
-    row(5620, ALL_WIDTHS, 27, Mark::Radar),
-    row(5640, ALL_WIDTHS, 27, Mark::Radar),
+    row(5600, ALL_WIDTHS, 27, Mark::RadarLong),
+    row(5620, ALL_WIDTHS, 27, Mark::RadarLong),
+    row(5640, ALL_WIDTHS, 27, Mark::RadarLong),
     row(5660, ALL_WIDTHS, 27, Mark::Radar),
     row(5680, ALL_WIDTHS, 27, Mark::Radar),
     row(5700, ALL_WIDTHS, 27, Mark::Radar),
@@ -606,5 +709,108 @@ mod tests {
         let mut walked = vec![5805];
         walked.extend(table.iter().copied().filter(|mhz| *mhz != 5805));
         assert_eq!(settings.effective_list(), walked);
+    }
+
+    /// A root of country `zz` on this channel, width and offset.
+    fn root(channel: u32, width: u32, offset: i32, list: &str) -> RadioSettings {
+        let mut settings = RadioSettings::factory();
+        for (property, value) in [
+            ("role", "root".to_string()),
+            ("channel", channel.to_string()),
+            ("width", width.to_string()),
+            ("offset", offset.to_string()),
+            ("scan-list", list.to_string()),
+        ] {
+            settings.set(property, &value).unwrap();
+        }
+        settings
+    }
+
+    #[test]
+    fn a_root_listens_for_the_longest_wait_of_any_row_its_channel_lies_on() {
+        for (channel, width, offset, wait) in [
+            (5745, 20, 0, 0),
+            (5180, 80, 30, 0),
+            (5260, 20, 0, 60),
+            (5600, 20, 0, 600),
+            // The upper half of 5240 lies on 5260, which is a radar channel.
+            (5240, 40, 10, 60),
+            (5240, 40, -10, 0),
+            // And that of 5580 on 5600, whose wait is the long one.
+            (5580, 40, 10, 600),
+            (5580, 40, -10, 60),
+            (5660, 80, -10, 600),
+            (5700, 40, 10, 60),
+        ] {
+            let settings = root(channel, width, offset, "default");
+            assert_eq!(
+                settings.radar_wait_s(channel),
+                wait,
+                "{channel}/{width} {offset:+}"
+            );
+        }
+        let mut testing = root(5600, 20, 0, "default");
+        testing.set("regulatory", "test").unwrap();
+        assert_eq!(testing.radar_wait_s(5600), 0, "its list carries no marks");
+    }
+
+    #[test]
+    fn the_list_prints_both_radar_marks_alike() {
+        let table = RadioSettings::factory().table();
+        let word = |mhz: u32| table.iter().find(|row| row.mhz == mhz).unwrap().mark.word();
+        assert_eq!(word(5580), "radar");
+        assert_eq!(word(5600), "radar");
+        assert_eq!((word(5180), word(5745)), ("indoor", "-"));
+    }
+
+    #[test]
+    fn a_barred_root_goes_on_down_its_own_list_and_round_to_its_top() {
+        let rows = |list: &[u32]| -> Vec<Span> { list.iter().map(|mhz| Span::row(*mhz)).collect() };
+        let settings = root(5500, 20, 0, "5745,5500,5560,5580");
+        let next = |leaving, barred: &[u32]| settings.channel_to_serve(leaving, &rows(barred));
+        assert_eq!(next(None, &[]), Some(5500));
+        assert_eq!(next(Some(5500), &[5500]), Some(5560));
+        // Started again while it is barred: the same, from the channel it is set to.
+        assert_eq!(next(None, &[5500]), Some(5560));
+        assert_eq!(next(None, &[5500, 5560]), Some(5580));
+        assert_eq!(next(None, &[5500, 5560, 5580]), Some(5745));
+        assert_eq!(next(None, &[5500, 5560, 5580, 5745]), None);
+
+        // A channel that is in no list of the root's starts at the top of it.
+        let elsewhere = root(5500, 20, 0, "5745,5765");
+        assert_eq!(
+            elsewhere.channel_to_serve(Some(5500), &rows(&[5500])),
+            Some(5745)
+        );
+        // Nothing else to go to: leaving means leaving.
+        let alone = root(5500, 20, 0, "5500");
+        assert_eq!(alone.channel_to_serve(Some(5500), &[]), None);
+
+        // A wide channel is barred by any spectrum it shares with the one that
+        // was left, and a channel the list allows at 20 MHz only is no place
+        // for a 40 MHz one.
+        let wide = root(5500, 40, 10, "5500,5520,5540,5825,5745");
+        assert_eq!(
+            wide.channel_to_serve(Some(5500), &[wide.span(5500)]),
+            Some(5540)
+        );
+        assert_eq!(
+            wide.channel_to_serve(Some(5540), &[wide.span(5500), wide.span(5540)]),
+            Some(5745)
+        );
+        // One that cannot serve where it is set goes nowhere.
+        let mut wrong = wide.clone();
+        wrong.set("offset", "0").unwrap();
+        assert_eq!(wrong.channel_to_serve(None, &[]), None);
+    }
+
+    #[test]
+    fn channels_that_meet_at_an_edge_share_no_spectrum() {
+        let (low, high) = (Span::row(5500), Span::row(5520));
+        assert!(!low.overlaps(high) && !high.overlaps(low));
+        assert!(Span::channel(5500, 40, 10).overlaps(high));
+        // A 5 MHz channel has its edges on half a MHz.
+        assert!(Span::around(5512, 5).overlaps(high));
+        assert!(!Span::around(5507, 5).overlaps(high));
     }
 }

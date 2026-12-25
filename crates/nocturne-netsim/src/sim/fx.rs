@@ -65,6 +65,11 @@ pub(crate) enum Timer {
     Reload {
         at: SimTime,
     },
+    /// A scan has listened on a channel for a second; the world says what
+    /// was there.
+    Scan {
+        id: u32,
+    },
 }
 
 /// How much a dropped frame says about why a traced PDU failed.

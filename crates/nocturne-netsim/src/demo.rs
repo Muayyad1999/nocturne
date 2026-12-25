@@ -468,6 +468,7 @@ pub fn demo_campus() -> LabSpec {
             marked(46, flow("Voice calls", "Phone1", "8.8.8.8", 256_000, FlowPattern::Constant)),
         ],
         seed: 0x00C0_FFEE,
+        rf: Vec::new(),
     }
 }
 
@@ -492,6 +493,7 @@ fn basic_switching() -> LabSpec {
         notes: vec![note(140.0, 120.0, 520.0, 40.0, "Try: ping 192.168.1.12 from PC1, then show mac address-table on SW1", "#f6e3b4")],
         flows: Vec::new(),
         seed: 1,
+        rf: Vec::new(),
     }
 }
 
@@ -525,6 +527,7 @@ fn vlans_and_trunk() -> LabSpec {
         notes: vec![note(240.0, 120.0, 520.0, 40.0, "Try: show vlan brief, show interfaces trunk, ping 10.0.10.12 from Sales1", "#cfe3f7")],
         flows: Vec::new(),
         seed: 2,
+        rf: Vec::new(),
     }
 }
 
@@ -587,6 +590,7 @@ interface GigabitEthernet0/1
         notes: vec![note(300.0, 40.0, 420.0, 40.0, "Try: tracert 192.168.20.10 from PC1, show ip route on R1", "#d8f0d2")],
         flows: vec![flow("PC1 to the web server", "PC1", "192.168.20.10", 1_000_000, FlowPattern::Constant)],
         seed: 3,
+        rf: Vec::new(),
     }
 }
 
@@ -647,6 +651,7 @@ fn ospf_triangle() -> LabSpec {
         notes: vec![note(560.0, 180.0, 420.0, 40.0, "Try: show ip ospf neighbor, show ip route ospf, then cut R1-R3", "#f6e3b4")],
         flows: vec![flow("PC1 to PC3", "PC1", "10.3.0.10", 500_000, FlowPattern::Constant)],
         seed: 4,
+        rf: Vec::new(),
     }
 }
 
@@ -694,6 +699,7 @@ access-list 1 permit 192.168.1.0 0.0.0.255
         notes: vec![note(560.0, 240.0, 440.0, 40.0, "Try: ipconfig /all on PC1, ping 8.8.8.8, show ip nat translations on R1", "#cfe3f7")],
         flows: vec![flow("PC2 downloads", "PC2", "8.8.8.8", 3_000_000, FlowPattern::Burst { on_s: 20, off_s: 20 })],
         seed: 5,
+        rf: Vec::new(),
     }
 }
 
