@@ -56,9 +56,9 @@ function isChannel(value: Record<string, unknown>): value is Record<string, unkn
 
 function numberText(key: string, value: number): string {
   if (key.endsWith('_bps')) return formatRate(value);
-  if (key.endsWith('_dbm')) return `${formatNumber(value, { digits: 1 })} dBm`;
-  if (key.endsWith('_db')) return `${formatNumber(value, { digits: 1 })} dB`;
-  if (key.endsWith('_mhz')) return `${value} MHz`;
+  if (key.endsWith('_dbm')) return `${formatNumber(value, { digits: 1 })}\u00a0dBm`;
+  if (key.endsWith('_db')) return `${formatNumber(value, { digits: 1 })}\u00a0dB`;
+  if (key.endsWith('_mhz')) return `${value}\u00a0MHz`;
   if (key.endsWith('_pct')) return formatPercent(value);
   return formatNumber(value, { digits: Number.isInteger(value) ? 0 : 3 });
 }

@@ -60,7 +60,7 @@ export function holdsOf(facts: RadioFacts, ran: boolean): Hold[] {
   switch (step) {
     case 'retune': {
       const on = verify?.on ?? plan.to;
-      const frequency = on ? `${on.control_mhz} MHz` : 'the new frequency';
+      const frequency = on ? `${on.control_mhz}\u00a0MHz` : 'the new frequency';
       return [
         { id: 'master', text: `${device} reports ${frequency} as its control frequency.` },
         {

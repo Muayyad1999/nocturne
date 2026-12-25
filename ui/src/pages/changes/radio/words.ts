@@ -173,7 +173,7 @@ export function channelInFull(channel: Channel): string {
 
 /** `5745, 5795 MHz` */
 export function frequencies(mhz: readonly number[]): string {
-  return `${mhz.join(', ')} MHz`;
+  return `${mhz.join(', ')}\u00a0MHz`;
 }
 
 /** The figure in seconds, as the plan is bound to it, and from two minutes on in minutes too. */

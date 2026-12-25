@@ -36,7 +36,7 @@ export function coverageText(covered: Coverage, when: 'before' | 'after'): strin
   if (covered.control_mhz.length === 0) {
     return when === 'before' ? 'It will cover no frequency.' : 'It covered no frequency.';
   }
-  return `${when === 'before' ? 'It will cover' : 'It covered'} ${plural(covered.control_mhz.length, 'frequency', 'frequencies')}: ${stretches(covered.control_mhz)} MHz.`;
+  return `${when === 'before' ? 'It will cover' : 'It covered'} ${plural(covered.control_mhz.length, 'frequency', 'frequencies')}: ${stretches(covered.control_mhz)}\u00a0MHz.`;
 }
 
 /** What the survey found, never more than it can claim. */

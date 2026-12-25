@@ -207,7 +207,7 @@ describe('stopping and undoing', () => {
 
   it('offers a way back for a move and says why the other kinds have none', () => {
     expect(noUndo(facts(retune()))).toBeUndefined();
-    expect(noUndo(facts(prepare()))).toMatch(/does not take entries out of a slave’s list; this change adds 5795 MHz/);
+    expect(noUndo(facts(prepare()))).toMatch(/does not take entries out of a slave’s list; this change adds 5795\u00a0MHz/);
     expect(noUndo(facts(survey()))).toMatch(/nothing to undo/);
     expect(noUndo(facts(drill(2)))).toMatch(/nothing to undo/);
     expect(noUndo(facts(guardRemove()))).toMatch(/cannot be undone/i);
