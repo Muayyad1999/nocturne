@@ -1466,37 +1466,55 @@ async fn deleting_a_rule_ends_what_rings_because_of_it_for_whoever_the_rule_told
     let (hook, hears) = webhook(&harness, "hook").await;
     let (_, somebody_else_hears) = webhook(&harness, "somebody else").await;
     harness.silence_rules().await;
-    let rule = harness
-        .rpc(
-            "alerts.rules.save",
-            json!({"name": "Mine", "condition": {"type": "device_down"},
-                   "severity": "critical", "notify": [hook, BUILTIN_SCREENS]}),
-        )
-        .await;
-    let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
-    let rings = open_about(&harness, &device).await;
-    assert_eq!(rings["rule_id"], rule["id"]);
-    assert_eq!(screens(&rings), [BUILTIN_SCREENS]);
-    assert_eq!(hears.events(1).await, ["firing"]);
+    // One that names its channels, and one that names none and so tells all.
+    let mut rules = Vec::new();
+    for (name, notify) in [
+        ("Mine", json!([hook, BUILTIN_SCREENS])),
+        ("Everybody's", json!([])),
+    ] {
+        rules.push(
+            harness
+                .rpc(
+                    "alerts.rules.save",
+                    json!({"name": name, "condition": {"type": "device_down"},
+                           "severity": "critical", "notify": notify}),
+                )
+                .await,
+        );
+    }
+    a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
+    assert_eq!(hears.events(2).await, ["firing", "firing"]);
+    assert_eq!(somebody_else_hears.events(1).await, ["firing"]);
 
-    harness
-        .rpc("alerts.rules.delete", json!({"id": rule["id"]}))
-        .await;
-    assert_eq!(get(&harness, &rings).await["state"], "firing");
+    for rule in &rules {
+        harness
+            .rpc("alerts.rules.delete", json!({"id": rule["id"]}))
+            .await;
+    }
+    let ringing = harness.open_alerts();
+    assert_eq!(ringing.len(), 2, "nothing has looked yet: {ringing:?}");
+    for alert in &ringing {
+        assert_eq!(alert.screens, [BUILTIN_SCREENS], "{alert:?}");
+    }
     let mut events = harness.app.subscribe();
     crate::scheduler::spawn(&harness.app);
 
-    let ended = ends(&mut events, 1).await;
-    assert_eq!(ended[0]["alert"]["id"], rings["id"]);
+    for ended in ends(&mut events, 2).await {
+        assert_eq!(
+            ended["alert"]["detail"],
+            "The alert rule was deleted, so this is no longer being watched."
+        );
+        assert_eq!(ended["notification"], "resolved");
+    }
     assert_eq!(
-        ended[0]["alert"]["detail"],
-        "The alert rule was deleted, so this is no longer being watched."
+        hears.events(4).await,
+        ["firing", "firing", "resolved", "resolved"]
     );
-    assert_eq!(ended[0]["notification"], "resolved");
-    assert_eq!(hears.events(2).await, ["firing", "resolved"]);
-    assert!(
-        somebody_else_hears.events_after_a_pause().await.is_empty(),
-        "no rule to ask is not everybody"
+    somebody_else_hears.events(2).await;
+    assert_eq!(
+        somebody_else_hears.events_after_a_pause().await,
+        ["firing", "resolved"],
+        "of the rule that told everybody, and nothing of the other"
     );
     harness.app.shutdown();
 }

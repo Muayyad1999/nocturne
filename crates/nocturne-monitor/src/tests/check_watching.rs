@@ -115,6 +115,36 @@ async fn switching_monitoring_off_for_a_device_closes_what_was_open_on_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_screens_are_told_that_checks_stopped_counting_and_not_at_every_edit_of_a_device() {
+    // What the page shows of the checks is fetched again on this event, and
+    // a person importing a site edits a thousand devices.
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    let device = harness.device("SW9", "10.5.0.9", json!({})).await;
+    crate::scheduler::spawn(&harness.app);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut events = harness.app.subscribe();
+    for (change, told) in [
+        (json!({"id": device, "site": "North"}), 0),
+        (
+            json!({"id": device, "monitor": {"enabled": false, "icmp": true}}),
+            1,
+        ),
+    ] {
+        harness.rpc("devices.update", change.clone()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut heard = 0;
+        while let Ok(event) = events.try_recv() {
+            if event.topic == "monitor.status_changed" && event.payload["what"] == "checks" {
+                heard += 1;
+            }
+        }
+        assert_eq!(heard, told, "{change}");
+    }
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
 async fn switching_monitoring_off_closes_only_what_the_rules_were_keeping_true() {
     // Three alerts on SW9: one a rule keeps true from run to run, one that
     // another feature raised, and one that records a configuration change.
@@ -297,7 +327,7 @@ async fn a_configuration_change_stays_open_until_somebody_has_seen_it_or_its_rul
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_condition_waits_from_nothing_when_its_rule_is_switched_on_again() {
+async fn a_condition_waits_from_nothing_when_its_rule_or_its_devices_monitoring_comes_back() {
     let harness = Harness::new().await;
     harness.silence_rules().await;
     let rule = harness
@@ -318,16 +348,20 @@ async fn a_condition_waits_from_nothing_when_its_rule_is_switched_on_again() {
 
     // Off for an hour, in which nobody looked: that it was down before and
     // is down now does not make an hour.
-    for on in [false, true] {
-        harness
-            .rpc(
-                "alerts.rules.save",
-                json!({"id": rule["id"], "enabled": on}),
-            )
-            .await;
+    let of_the_rule = |on: bool| json!({"id": rule["id"], "enabled": on});
+    let of_the_device = |on: bool| json!({"id": device, "monitor": {"enabled": on, "icmp": true}});
+    for (method, off, on) in [
+        ("alerts.rules.save", of_the_rule(false), of_the_rule(true)),
+        ("devices.update", of_the_device(false), of_the_device(true)),
+    ] {
+        harness.rpc(method, off).await;
+        // Nothing listens to the bus here, so it is a poll somebody asks for
+        // that finds the device's monitoring off.
+        assert_eq!(look(30).await, 0, "{method}");
         tokio::time::sleep(Duration::from_secs(3_600)).await;
+        harness.rpc(method, on).await;
+        assert_eq!([look(0).await, look(540).await], [0, 0], "{method}");
     }
-    assert_eq!([look(0).await, look(540).await], [0, 0]);
     assert_eq!(look(60).await, 1);
 }
 
