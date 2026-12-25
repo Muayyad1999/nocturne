@@ -684,6 +684,8 @@ async fn net_snmps_agent_is_understood_in_every_version() {
             "monitor.snmp_credential_id"
         );
         assert!(message(&answer["error"]).contains(why), "{answer}");
-        assert!(!answer.to_string().contains("passphras"), "{answer}");
+        for secret in ["auth-passphras", "priv-passphrase"] {
+            assert!(!answer.to_string().contains(secret), "{answer}");
+        }
     }
 }

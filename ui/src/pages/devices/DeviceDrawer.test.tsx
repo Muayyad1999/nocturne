@@ -125,6 +125,13 @@ afterEach(() => {
 
 const SNMP = 'Interface counters and health over SNMP';
 
+/** The box a login for the command line is typed in: it has a name of its own. */
+function nameless(): ParentNode {
+  const box = field('User name').closest('[class*="inline"]')?.parentElement;
+  if (!box) throw new Error('no login is being typed');
+  return box;
+}
+
 describe('a device that is only monitored', () => {
   it('can be given a community where SNMP is switched on, and it is kept with the device', async () => {
     await show();
@@ -257,6 +264,31 @@ describe('a device that is logged in to', () => {
     const [change] = sent('devices.update') as DeviceInput[];
     expect(change?.credential_id).toBe('campus');
     expect(change?.monitor).toMatchObject({ snmp: true, snmp_credential_id: null });
+  });
+
+  it('is tested with the login that is being typed, which is kept first', async () => {
+    logins = [login('Old')];
+    const device = deviceRow({ credential_id: 'old' });
+    await show({ device, devices: [device] });
+    expect(button('Test connection')).toBeDefined();
+    await press('New credential');
+    await type('User name', 'admin');
+    await type('Password', 'right');
+
+    // The old login would answer for the new one, and nobody would know.
+    await press('Save and test connection');
+    expect(sent('devices.test')).toEqual([]);
+    const name = field('Name', nameless());
+    expect(said(name)).toBe('Give the login a name.');
+    expect(document.activeElement).toBe(name);
+
+    await type('Name', 'Campus', nameless());
+    await press('Save and test connection');
+    expect(sent('credentials.create')).toEqual([
+      { name: 'Campus', username: 'admin', password: 'right' },
+    ]);
+    expect((sent('devices.update') as DeviceInput[])[0]?.credential_id).toBe('campus');
+    expect(sent('devices.test')).toEqual([{ id: 'sw1' }]);
   });
 
   it('keeps the SNMP login it has when something else is edited', async () => {

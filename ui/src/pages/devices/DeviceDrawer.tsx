@@ -126,6 +126,8 @@ function OpenDrawer({
   const [refusal, setRefusal] = useState<RpcError | null>(null);
   const [test, setTest] = useState<{ result: ConnectionTest; login: boolean } | null>(null);
   const [newLogin, setNewLogin] = useState<LoginDraft | null>(null);
+  /** Whether somebody tried to keep that login, which has to have a name for it. */
+  const [askedToKeep, setAskedToKeep] = useState(false);
   /** Counts up to show the first thing that keeps the form from being saved. */
   const [reveal, setReveal] = useState(0);
   const formRef = useRef<HTMLDivElement>(null);
@@ -184,11 +186,17 @@ function OpenDrawer({
 
   const simulated = stored?.lab != null;
   const editing = stored !== null;
-  const changed = stored === null || !sameForm(form, fromDevice(stored));
   const saving =
     create.isPending || update.isPending || createCredential.isPending || snmp.saving;
   const monitorOnly = form.transport === 'none';
   const serial = form.transport === 'serial';
+  // Logins that were typed and are not in the vault yet. They are kept with the
+  // device, or they would be lost without a word, and a test waits for them.
+  const loginTyped = !monitorOnly && Boolean(newLogin?.username || newLogin?.password);
+  const snmpTyped =
+    snmp.draft !== null && form.monitor_snmp && !simulated && draftTouched(snmp.draft);
+  const unsaved =
+    stored === null || !sameForm(form, fromDevice(stored)) || loginTyped || snmpTyped;
   const problems = problemsOf(form, stored, logins);
   const broken = logins !== null && unreadable(stored, logins);
   const check = checkOf(form, simulated);
@@ -233,12 +241,21 @@ function OpenDrawer({
       description: candidate.address,
     }));
 
+  const typeLogin = (login: LoginDraft | null) => {
+    setNewLogin(login);
+    setAskedToKeep(false);
+  };
+
   const keepLogin = async (): Promise<Credential | null> => {
-    if (!newLogin?.name?.trim()) return null;
+    if (!newLogin?.name?.trim()) {
+      setAskedToKeep(true);
+      setReveal((count) => count + 1);
+      return null;
+    }
     try {
       const kept = await createCredential.mutateAsync(newLogin);
       edit({ credential_id: kept.id });
-      setNewLogin(null);
+      typeLogin(null);
       return kept;
     } catch {
       // Said under the name of the login.
@@ -248,8 +265,7 @@ function OpenDrawer({
 
   /**
    * Saves what the form says and returns the device, or null when something is
-   * missing or refused. A login that was typed and not kept yet is kept first:
-   * it would be lost without a word.
+   * missing or refused.
    */
   const save = async (): Promise<DeviceRow | null> => {
     const stop = () => {
@@ -264,15 +280,15 @@ function OpenDrawer({
       known = known && [...known.filter(({ id }) => id !== login.id), login];
     };
 
-    if (newLogin && !monitorOnly && (newLogin.username || newLogin.password)) {
+    if (loginTyped) {
       const login = await keepLogin();
       if (!login) return stop();
       kept(login);
       sent = { ...sent, credential_id: login.id };
     }
-    if (snmp.draft && !simulated && sent.monitor_enabled && sent.monitor_snmp) {
+    if (snmp.draft && sent.monitor_snmp && !simulated) {
       const needed = problemsOf(sent, stored, known)['monitor.snmp_credential_id'] !== undefined;
-      if (needed || draftTouched(snmp.draft)) {
+      if (needed || snmpTyped) {
         const changing = snmp.draft.of !== null;
         const login = await snmp.keep();
         if (!login) return stop();
@@ -326,7 +342,7 @@ function OpenDrawer({
   const onTest = async (login: boolean) => {
     setTest(null);
     ping.clear();
-    const subject = stored && !changed && !snmp.draft ? stored : await save();
+    const subject = stored && !unsaved ? stored : await save();
     if (!subject) return;
     showResult();
     try {
@@ -483,7 +499,7 @@ function OpenDrawer({
                   <Button
                     size="sm"
                     icon={Plus}
-                    onClick={() => setNewLogin({ name: '', username: '', password: '' })}
+                    onClick={() => typeLogin({ name: '', username: '', password: '' })}
                   >
                     New credential
                   </Button>
@@ -502,7 +518,7 @@ function OpenDrawer({
                   required
                   error={
                     createCredential.error?.message ??
-                    (tried && !newLogin.name?.trim() ? 'Give the login a name.' : undefined)
+                    (askedToKeep && !newLogin.name?.trim() ? 'Give the login a name.' : undefined)
                   }
                 >
                   <Input
@@ -534,7 +550,7 @@ function OpenDrawer({
                   </Field>
                 </div>
                 <div className={styles.inlineActions}>
-                  <Button size="sm" onClick={() => setNewLogin(null)}>
+                  <Button size="sm" onClick={() => typeLogin(null)}>
                     Cancel
                   </Button>
                   <Button
@@ -627,7 +643,7 @@ function OpenDrawer({
                 onClick={() => void onTest(check.login)}
                 disabled={!simulated && form.address.trim() === ''}
               >
-                {testLabel(check, changed)}
+                {testLabel(check, unsaved)}
               </Button>
             )}
             {check.by === 'ping' && canPing && (
@@ -640,7 +656,7 @@ function OpenDrawer({
                 Ping it
               </Button>
             )}
-            <p className={styles.testHint}>{checkHint(check, changed, editing, canPing)}</p>
+            <p className={styles.testHint}>{checkHint(check, unsaved, editing, canPing)}</p>
           </div>
           <div ref={resultRef} className={styles.section}>
             {runTest.isPending && <TestResultPending />}

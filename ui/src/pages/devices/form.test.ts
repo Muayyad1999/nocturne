@@ -52,6 +52,21 @@ describe('what is sent for a device', () => {
     expect(sent.port).toBe(0);
     expect(sent.monitor).toMatchObject({ snmp_port: null, interval_s: 60 });
   });
+
+  it('leaves out what is no number in a field that is switched off', () => {
+    // It keeps nobody from saving there, and the engine would not take it.
+    const typed = { address: '10.0.0.1', monitor_enabled: false, interval_s: '1m', snmp_port: '16l' };
+    expect(problemsOf({ ...BLANK, ...typed }, null, [])).toEqual({});
+    expect(toInput({ ...BLANK, ...typed }, null, []).monitor).toMatchObject({
+      snmp_port: null,
+      interval_s: 60,
+    });
+    const stored = deviceRow({ monitor: { ...SNMP_ON, snmp_port: 1161, interval_s: 300 } });
+    expect(toInput({ ...fromDevice(stored), ...typed }, stored, []).monitor).toMatchObject({
+      snmp_port: 1161,
+      interval_s: 300,
+    });
+  });
 });
 
 describe('a form that is open while the device changes', () => {

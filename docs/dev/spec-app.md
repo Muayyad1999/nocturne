@@ -174,7 +174,8 @@ One form for adding and editing, for every kind of device. Under the switch
   in ("SNMP"), because one community usually opens every switch of a building.
   Enter keeps it; Escape leaves the box and not the form.
 * **What was typed is not lost.** Saving the device keeps a login that was typed
-  and not saved yet, first.
+  and not saved yet, first; so does a test, or the old login would answer for the
+  new one.
 * **SNMP on with nothing to ask with is stopped**, at the field, and only when
   saving would make it so: a device that already was that way can still be given
   another site, and is told about.
@@ -182,8 +183,11 @@ One form for adding and editing, for every kind of device. Under the switch
   form takes what changed in the fields nobody has touched and leaves the others.
 * **A way SNMP does not take** is said beside the login: it is not sent to a host
   name, and not through the jump host the login goes through.
-* **A device that is only monitored** has no field for a port or a login of a
-  command line, and its test is the test of SNMP.
+* **A device that is only monitored** has no field for a port, a login of a
+  command line or a jump host, and its test is the test of SNMP. What it had of
+  them is taken off when it is saved: nobody could see it there, and a login in
+  use cannot be deleted. If SNMP was asked with that login, it is kept as the SNMP
+  login.
 * **A simulated device** can have SNMP switched off and not on.
 
 **Check it works** asks what is switched on, and its button says what that is:
@@ -195,8 +199,8 @@ One form for adding and editing, for every kind of device. Under the switch
 | only monitored, the ping | *Ping it* | `probe.ping` of the address as it is typed, three times, one line |
 | nothing | none | what to switch on |
 
-A test works on a stored device. When something was changed the button says that
-it saves first (*Save and test SNMP*).
+A test works on a stored device. When something was changed, or a login is being
+typed, the button says that it saves first (*Save and test SNMP*).
 
 A device that answered is worth more than "ok". When its description is one a
 device type knows, that type is offered; when it is listed under its address, the

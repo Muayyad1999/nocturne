@@ -13,6 +13,8 @@ import {
   INTERVAL_S,
   intervalProblem,
   loginProblem,
+  MAX_INTERVAL_S,
+  MIN_INTERVAL_S,
   monitoredOf,
   portProblem,
   snmpChoice,
@@ -72,6 +74,14 @@ function port(text: string): number {
 }
 
 /**
+ * The number in a field, or null when it is empty. Only a field that is
+ * switched off can hold something else by now; then what was stored stays.
+ */
+function setting(text: string, min: number, max: number, stored?: number | null): number | null {
+  return text.trim() === '' ? null : (wholeNumber(text, min, max) ?? stored ?? null);
+}
+
+/**
  * What is sent to the engine.
  *
  * `logins` is null while they are not known; then the login a device is
@@ -86,6 +96,7 @@ export function toInput(
   logins: readonly Credential[] | null,
 ): DeviceInput {
   const monitorOnly = form.transport === 'none';
+  const before = stored?.monitor;
   const settled = monitorOnly && logins !== null;
   const snmpLogin =
     settled && form.monitor_snmp
@@ -106,13 +117,14 @@ export function toInput(
     protected: form.protected,
     monitor: {
       // Whatever else is kept about how it is monitored stays as it is.
-      ...stored?.monitor,
+      ...before,
       enabled: form.monitor_enabled,
       icmp: form.monitor_icmp,
       snmp: form.monitor_snmp,
       snmp_credential_id: snmpLogin === '' ? null : snmpLogin,
-      snmp_port: port(form.snmp_port) || null,
-      interval_s: form.interval_s.trim() === '' ? INTERVAL_S : Number(form.interval_s),
+      snmp_port: setting(form.snmp_port, 1, 65_535, before?.snmp_port),
+      interval_s:
+        setting(form.interval_s, MIN_INTERVAL_S, MAX_INTERVAL_S, before?.interval_s) ?? INTERVAL_S,
     },
   };
 }
