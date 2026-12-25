@@ -45,6 +45,16 @@ describe('redactionSentence', () => {
     expect(none).not.toContain('taken out in');
   });
 
+  it('speaks only for the lines of a comparison, not for the configuration they are from', () => {
+    const none = redactionSentence(true, summarise('hostname SW1'), 'lines');
+    expect(none).toContain('none in the lines shown here');
+    expect(none).not.toContain('This configuration has none');
+    expect(none).not.toContain('nothing here is held back');
+    // Where a line does hold one, both say the same.
+    const some = summarise('key <secret:3>');
+    expect(redactionSentence(true, some, 'lines')).toBe(redactionSentence(true, some, 'whole'));
+  });
+
   it('says plainly when secrets are being shown, and that it was recorded', () => {
     const shown = redactionSentence(false, summarise('username x password hunter2'));
     expect(shown).toContain('audit');

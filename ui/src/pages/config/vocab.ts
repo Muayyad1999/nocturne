@@ -11,6 +11,7 @@ import type {
   Coverage,
   DiffLine,
   FindingStatus,
+  OwnLine,
   Severity,
 } from '@/api/types/config';
 import type { Job } from '@/api/types/core';
@@ -241,9 +242,15 @@ export interface DiffSide {
 }
 
 export interface SideRow {
-  kind: 'same' | 'add' | 'remove' | 'change' | 'gap';
+  /** `own`: the two lines differ only in the devices' own names and addresses. */
+  kind: 'same' | 'add' | 'remove' | 'change' | 'gap' | 'own';
   left?: DiffSide;
   right?: DiffSide;
+}
+
+/** The lines that were set aside as the devices' own, by their line in the first text. */
+export function ownByLine(own: readonly OwnLine[]): ReadonlyMap<number, OwnLine> {
+  return new Map(own.map((line) => [line.old_line, line]));
 }
 
 /**
@@ -256,7 +263,10 @@ export interface SideRow {
  * truth. A run of removals is paired with the run of additions that follows
  * it, which is what makes an edited line read as one row.
  */
-export function sideBySide(lines: readonly DiffLine[]): SideRow[] {
+export function sideBySide(
+  lines: readonly DiffLine[],
+  own: ReadonlyMap<number, OwnLine> = new Map(),
+): SideRow[] {
   const rows: SideRow[] = [];
   let index = 0;
   while (index < lines.length) {
@@ -268,10 +278,11 @@ export function sideBySide(lines: readonly DiffLine[]): SideRow[] {
       continue;
     }
     if (line.tag !== '+' && line.tag !== '-') {
+      const pair = own.get(line.old_line ?? 0);
       rows.push({
-        kind: 'same',
+        kind: pair ? 'own' : 'same',
         left: { no: line.old_line ?? null, text: line.text },
-        right: { no: line.new_line ?? null, text: line.text },
+        right: { no: line.new_line ?? null, text: pair?.new ?? line.text },
       });
       index += 1;
       continue;
@@ -297,6 +308,11 @@ export function sideBySide(lines: readonly DiffLine[]): SideRow[] {
     }
   }
   return rows;
+}
+
+/** The lines of a diff as one text, for counting the redactions in what is on screen. */
+export function textOf(lines: readonly DiffLine[]): string {
+  return lines.map((line) => line.text).join('\n');
 }
 
 /** What a diff line is, spoken: screen readers get this in front of the text. */

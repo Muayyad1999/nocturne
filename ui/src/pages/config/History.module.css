@@ -4,6 +4,7 @@
   gap: var(--sp-12);
   min-height: 0;
   flex: 1;
+  container: confighistory / inline-size;
 }
 
 .toolbar {
@@ -35,9 +36,38 @@
   flex: 1;
 }
 
+.unsavedLink {
+  color: var(--warn);
+}
+
 .emptyLine {
+  display: block;
   margin: 0 0 var(--sp-6);
   max-width: 62ch;
+}
+
+.quiet {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.linkish {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.linkish:hover {
+  text-decoration: underline;
+}
+
+.linkish:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-badge);
 }
 
 /* ----------------------------------------------------------- version list */
@@ -55,10 +85,9 @@
 
 .versionsHead {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-8);
-  padding: var(--sp-6) var(--sp-8);
+  padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-8);
   border-bottom: 1px solid var(--line);
   background: var(--bg-2);
   font-size: var(--fs-12);
@@ -68,6 +97,10 @@
 .hint {
   color: var(--text-3);
   font-size: var(--fs-11);
+}
+
+.listMenu {
+  margin-left: auto;
 }
 
 .versionList {
@@ -95,8 +128,14 @@
   background: var(--accent-soft);
 }
 
-.versionButton {
+.versionBody {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.versionButton {
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -124,6 +163,17 @@
   font-size: var(--fs-12);
 }
 
+.versionNumber {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.versionTime {
+  margin-left: auto;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
 .pin {
   display: inline-flex;
   color: var(--accent);
@@ -132,9 +182,51 @@
 .versionMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-4);
+  gap: var(--sp-2) var(--sp-8);
   color: var(--text-3);
   font-size: var(--fs-11);
+}
+
+/* A change may have a long name; the row stays two lines and a title shows the rest. */
+.versionChange {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  padding-bottom: var(--sp-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.delta {
+  display: inline-flex;
+  gap: var(--sp-6);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.delta [data-kind='add'] {
+  color: var(--ok);
+}
+
+.delta [data-kind='remove'] {
+  color: var(--crit);
+}
+
+.gone {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-8);
+  border-bottom: 1px dashed var(--line);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-style: italic;
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-6);
 }
 
 /* ------------------------------------------------------------ right pane */
@@ -158,28 +250,132 @@
 .paneTitle {
   display: flex;
   align-items: baseline;
-  gap: var(--sp-6);
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-6);
+  margin: 0;
   font-size: var(--fs-13);
   font-weight: 600;
   color: var(--text-1);
+  overflow-wrap: anywhere;
 }
 
 .paneVersion {
   font-weight: 400;
   font-size: var(--fs-11);
   color: var(--text-3);
+}
+
+.paneActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin-left: auto;
+}
+
+.picker {
+  flex: 0 1 300px;
+  min-width: 200px;
+}
+
+.views {
+  flex: none;
+}
+
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-height: 0;
+  flex: 1;
+}
+
+.explain {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+/* The answer to the question before this one, while the next is on its way. */
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-height: 0;
+  flex: 1;
+}
+
+.answer[data-stale] {
+  opacity: 0.6;
+}
+
+.own {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: var(--sp-6) var(--sp-8);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--maint);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.own p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.ownScroll {
+  overflow: auto;
+  max-height: 220px;
+}
+
+.ownScroll:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-offset) * -1);
+}
+
+.ownTable {
+  width: 100%;
+  border-collapse: collapse;
   font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  line-height: 18px;
+}
+
+.ownTable th {
+  padding: 0 var(--sp-8) var(--sp-2) 0;
+  text-align: left;
+  font-family: var(--font-ui);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.ownTable td {
+  padding: 0 var(--sp-8) 0 0;
+  white-space: pre;
+  color: var(--text-1);
+}
+
+.ownTable td:nth-child(odd) {
+  color: var(--text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .find {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-4);
-  margin-left: auto;
 }
 
 .find > :first-child {
-  width: 220px;
+  flex: 0 1 280px;
+  min-width: 160px;
 }
 
 .findCount {
@@ -215,6 +411,87 @@
 .meta code {
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+}
+
+.sha {
+  margin-left: var(--sp-6);
+  color: var(--text-3);
+}
+
+.needed {
+  display: block;
+}
+
+/* ------------------------------------------------------------- deletion */
+
+.deletion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-2);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.plan p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.plan strong {
+  color: var(--text-1);
+}
+
+/* --------------------------------------------------------------- narrow */
+
+/* Side by side no longer leaves room to read a line: the list goes on top. */
+@container confighistory (max-width: 760px) {
+  .split {
+    flex-direction: column;
+    height: auto;
+    gap: var(--sp-12);
+  }
+
+  .split > * {
+    overflow: visible;
+  }
+
+  /* The size a person gave the list is a width, which means nothing here. */
+  .split > :first-child {
+    width: 100% !important;
+  }
+
+  .split > [role='separator'] {
+    display: none;
+  }
+
+  .versions {
+    height: auto;
+    max-height: 38vh;
+  }
+
+  .pane {
+    padding-left: 0;
+    height: auto;
+  }
+
+  .paneActions {
+    margin-left: 0;
+  }
+
+  .view,
+  .answer {
+    min-height: 60vh;
+  }
 }
 
 .emptyCapture {

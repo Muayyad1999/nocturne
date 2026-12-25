@@ -7,7 +7,7 @@
  * no stored configuration says so in words; it does not show a zero.
  */
 
-import { AlertTriangle, Camera, FileClock, HardDriveDownload, X } from 'lucide-react';
+import { AlertTriangle, Camera, FileClock, GitCompare, HardDriveDownload, SaveOff, X } from 'lucide-react';
 import type { ConfigKind, Coverage, UnsavedReport } from '@/api/types/config';
 import type { Job } from '@/api/types/core';
 import { Badge } from '@/design/Badge';
@@ -43,6 +43,10 @@ export interface BackupsTabProps {
   onSelected: (ids: Set<string>) => void;
   /** Opens a device's history. */
   onOpen: (deviceId: string) => void;
+  /** Opens what a device runs and has not saved. */
+  onUnsaved: (deviceId: string) => void;
+  /** Opens a comparison with another device, still to be chosen when left out. */
+  onCompare: (deviceId: string, other?: string) => void;
   onBackUp: (deviceIds: readonly string[], kinds?: readonly ConfigKind[]) => void;
   job: Job | undefined;
   running: boolean;
@@ -59,6 +63,8 @@ export function BackupsTab({
   selected,
   onSelected,
   onOpen,
+  onUnsaved,
+  onCompare,
   onBackUp,
   job,
   running,
@@ -70,6 +76,8 @@ export function BackupsTab({
   }
 
   const rows = coverage ?? [];
+  const chosen = rows.filter((row) => selected.has(row.device_id));
+  const waiting = new Set(unsaved?.devices.map((device) => device.device_id));
 
   const columns: readonly TableColumn<Coverage>[] = [
     {
@@ -127,8 +135,11 @@ export function BackupsTab({
       align: 'right',
       width: 90,
       mono: true,
-      cell: (row) => (row.versions === 0 ? <span className={styles.never}>none</span> : formatCount(row.versions)),
-      sortValue: (row) => row.versions,
+      // Of the running configuration. The startup configuration is a history of
+      // its own: counted together, one saved change looks like two.
+      cell: (row) =>
+        row.running ? formatCount(row.running.versions) : <span className={styles.never}>none</span>,
+      sortValue: (row) => row.running?.versions ?? 0,
     },
     {
       id: 'changed',
@@ -185,7 +196,19 @@ export function BackupsTab({
     <div className={styles.backups}>
       {job && <JobReport job={job} running={running} onCancel={onCancel} onDismiss={onDismiss} coverage={rows} />}
 
-      {unsaved && <Unsaved report={unsaved} onOpen={onOpen} />}
+      {unsaved && <Unsaved report={unsaved} onOpen={onUnsaved} />}
+
+      {chosen.length === 2 && chosen[0] && chosen[1] && (
+        <div className={styles.pair} data-testid="compare-pair">
+          <Button
+            size="sm"
+            icon={GitCompare}
+            onClick={() => onCompare(chosen[0]!.device_id, chosen[1]!.device_id)}
+          >
+            Compare {chosen[0].name} with {chosen[1].name}
+          </Button>
+        </div>
+      )}
 
       <Table
         id="config.coverage"
@@ -200,6 +223,21 @@ export function BackupsTab({
         onRowActivate={(row) => onOpen(row.device_id)}
         rowActions={(row) => [
           { label: 'Open its history', icon: FileClock, onSelect: () => onOpen(row.device_id) },
+          {
+            label: 'Compare with another device…',
+            icon: GitCompare,
+            disabled: !row.running,
+            onSelect: () => onCompare(row.device_id),
+          },
+          ...(waiting.has(row.device_id)
+            ? [
+                {
+                  label: 'Show its unsaved lines',
+                  icon: SaveOff,
+                  onSelect: () => onUnsaved(row.device_id),
+                },
+              ]
+            : []),
           { label: 'Back up now', icon: Camera, onSelect: () => onBackUp([row.device_id]) },
           {
             label: 'Back up the running configuration only',
@@ -242,7 +280,12 @@ function Unsaved({ report, onOpen }: { report: UnsavedReport; onOpen: (deviceId:
         <ul className={styles.unsaved}>
           {report.devices.map((device) => (
             <li key={device.device_id}>
-              <button type="button" className={styles.linkish} onClick={() => onOpen(device.device_id)}>
+              <button
+                type="button"
+                className={styles.linkish}
+                aria-label={`Show the unsaved lines of ${device.name}`}
+                onClick={() => onOpen(device.device_id)}
+              >
                 {device.name}
               </button>
               {device.lab && <LabPill />}

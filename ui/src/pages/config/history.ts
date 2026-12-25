@@ -185,9 +185,8 @@ export function numberList(numbers: readonly number[]): string {
 export function noLongerKept(newer: number, older: number): string {
   const missing = newer - older - 1;
   if (missing <= 0) return '';
-  return missing === 1
-    ? `Version ${older + 1} is no longer kept`
-    : `Versions ${older + 1} to ${newer - 1} are no longer kept`;
+  if (missing === 1) return `Version ${older + 1} is no longer kept`;
+  return `Versions ${older + 1} ${missing === 2 ? 'and' : 'to'} ${newer - 1} are no longer kept`;
 }
 
 /** What a version is compared with, in a sentence that says when others came between. */

@@ -21,6 +21,11 @@
   color: var(--text-3);
 }
 
+.pair {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .problem {
   display: inline-flex;
   align-items: center;

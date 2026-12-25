@@ -25,16 +25,21 @@ export interface ConfigViewProps {
   label: string;
   /** Places the in-panel search found, in document order. */
   matches?: readonly Range[];
-  /** Index into `matches` of the one to scroll to. */
-  current?: number;
+  /** Index into `matches` of the one to scroll to; null while the reader is at `line`. */
+  current?: number | null;
+  /** The line somebody was sent to, by the offset where it starts: marked, and scrolled to. */
+  line?: number;
   className?: string;
 }
+
+const NONE: readonly Range[] = [];
 
 export default function ConfigView({
   text,
   label,
-  matches = [],
+  matches = NONE,
   current = 0,
+  line,
   className,
 }: ConfigViewProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -84,14 +89,16 @@ export default function ConfigView({
     if (!editor) return;
     const limit = editor.state.doc.length;
     const within = matches.filter((range) => range.to <= limit);
-    editor.dispatch({ effects: setMarks.of({ ranges: within, current }) });
-    const hit = within[current];
-    if (hit) {
+    const opened = line !== undefined && line <= limit ? line : undefined;
+    editor.dispatch({ effects: setMarks.of({ ranges: within, current: current ?? -1, line: opened }) });
+    const target = (current === null ? undefined : within[current]?.from) ?? opened;
+    if (target !== undefined) {
       editor.dispatch({
-        effects: EditorView.scrollIntoView(hit.from, { y: 'center' }),
+        effects: EditorView.scrollIntoView(target, { y: 'center' }),
       });
     }
-  }, [matches, current]);
+    // A new label makes a new editor above, which starts without any marks.
+  }, [matches, current, line, text, label]);
 
   return <div ref={host} className={cx(styles.view, className)} />;
 }

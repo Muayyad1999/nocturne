@@ -367,6 +367,8 @@ export interface SearchMatch {
   name: string;
   lab: boolean;
   version_id: number;
+  /** The version's number in the history of this device and kind. */
+  version_number: number;
   /** Line number (from 1) in the version's text. */
   line_no: number;
   /** The sections the line sits in, outermost first; empty at the top level. */
@@ -407,6 +409,7 @@ export interface DeviceRef {
   lab: boolean;
   /** The version that was looked at. */
   version_id?: number;
+  version_number?: number;
   /** When that version was last fetched. */
   fetched_at?: number;
 }
@@ -557,6 +560,8 @@ export interface Drift {
   diff: TextDiff;
   /** The running-config version the device was judged by. */
   version_id: number;
+  /** That version's number in the history of the device's running-config. */
+  version_number: number;
   fetched_at: number;
   redacted: boolean;
 }

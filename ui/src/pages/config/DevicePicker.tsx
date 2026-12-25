@@ -7,8 +7,9 @@
  * hide precisely the devices somebody needs to go and back up.
  */
 
-import type { Coverage } from '@/api/types/config';
+import type { ConfigKind, Coverage } from '@/api/types/config';
 import { Combobox } from '@/design/Combobox';
+import { plural } from '@/lib/format';
 import { captureState } from './vocab';
 
 export interface DevicePickerProps {
@@ -16,9 +17,17 @@ export interface DevicePickerProps {
   value: string | null;
   onChange: (deviceId: string | null) => void;
   label?: string;
+  /** Which of the two histories the versions are counted of. */
+  kind?: ConfigKind;
 }
 
-export function DevicePicker({ coverage, value, onChange, label = 'Device' }: DevicePickerProps) {
+export function DevicePicker({
+  coverage,
+  value,
+  onChange,
+  label = 'Device',
+  kind = 'running',
+}: DevicePickerProps) {
   const options = (coverage ?? [])
     .map((row) => {
       const state = captureState(row);
@@ -29,7 +38,9 @@ export function DevicePicker({ coverage, value, onChange, label = 'Device' }: De
             ? 'could not be read'
             : state === 'skipped'
               ? 'not backed up'
-              : `${row.versions} stored`;
+              : row[kind]
+                ? plural(row[kind].versions, 'version')
+                : `no ${kind} configuration`;
       return {
         value: row.device_id,
         label: `${row.name}${row.lab ? ' · LAB' : ''} — ${note}`,

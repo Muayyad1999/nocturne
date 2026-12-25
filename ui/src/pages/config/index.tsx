@@ -3,9 +3,11 @@
  * is still what we meant, and who else has a given line.
  *
  * The route is `config/:tab?`; everything that makes a view worth sharing is
- * in the query string (`?device=`, `?kind=`, `?q=`, `?regex=1`), so a search
- * result or one device's history can be pasted into a ticket. The backend
- * contract is `docs/dev/features/config.md` and `src/api/types/config.ts`.
+ * in the query string (`?device=`, `?kind=`, `?q=`, `?regex=1`, and for a
+ * history the version, the comparison and the line: `history.ts`), so a
+ * search result or one device's change can be pasted into a ticket. A device
+ * without a tab (`/config?device=…`) is its history. The backend contract is
+ * `docs/dev/features/config.md` and `src/api/types/config.ts`.
  *
  * Two rules from CLAUDE.md shape this screen more than anything in the spec:
  *
@@ -38,9 +40,11 @@ import { ComplianceTab } from './Compliance';
 import styles from './Config.module.css';
 import { useBackup, useCoverage, useUnsaved } from './data';
 import { HistoryTab } from './History';
+import { HISTORY_ONLY, historyPath, NOWHERE, placeQuery, readPlace } from './history';
 import { IntendedTab } from './Intended';
 import { useMethods } from './methods';
 import { NetworkSearchTab } from './NetworkSearch';
+import type { Go } from './VersionPane';
 
 const { label: areaLabel, path: areaPath, icon: areaIcon } = destination('config');
 
@@ -88,7 +92,12 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
   const { tab } = useParams();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
-  const current = TABS.some((entry) => entry.id === tab) ? (tab as string) : DEFAULT_TAB;
+  const place = useMemo(() => readPlace(search), [search]);
+  const current = TABS.some((entry) => entry.id === tab)
+    ? (tab as string)
+    : place.device
+      ? 'history'
+      : DEFAULT_TAB;
 
   const coverage = useCoverage();
   const unsaved = useUnsaved();
@@ -96,11 +105,7 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const searchFieldRef = useRef<HTMLInputElement>(null);
 
-  const deviceId = search.get('device');
-  const kind = (search.get('kind') === 'startup' ? 'startup' : 'running') as ConfigKind;
-  const query = search.get('q') ?? '';
-  const regex = search.get('regex') === '1';
-  const matchCase = search.get('case') === '1';
+  const { device: deviceId, kind, find: query, regex, matchCase } = place;
 
   /** One place that writes the query string, so a change never drops the rest. */
   const put = useCallback(
@@ -120,15 +125,33 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
     [setSearch],
   );
 
-  const goTab = (next: string) => navigate(`${areaPath}/${next}?${search.toString()}`);
+  const goTab = (next: string) => {
+    // The device and the search come along; which version was open does not.
+    const rest = new URLSearchParams(search);
+    if (next !== 'history') for (const key of HISTORY_ONLY) rest.delete(key);
+    void navigate(`${areaPath}/${next}?${rest.toString()}`);
+  };
+
+  /**
+   * Opening something is a step that Back undoes. Typing, sorting and hiding
+   * only refine what is on screen, and would fill the way back with it.
+   */
+  const go: Go = useCallback(
+    (changes, how = 'step') => {
+      void navigate(`${areaPath}/history?${placeQuery({ ...place, ...changes })}`, {
+        replace: how === 'refine',
+      });
+    },
+    [navigate, place],
+  );
 
   const openDevice = useCallback(
-    (id: string) => {
-      put({ device: id });
-      navigate(`${areaPath}/history?device=${encodeURIComponent(id)}&kind=${kind}`);
-    },
-    [put, navigate, kind],
+    (id: string) => void navigate(historyPath({ device: id, kind })),
+    [navigate, kind],
   );
+  const openUnsaved = (id: string) => void navigate(historyPath({ device: id, view: 'unsaved' }));
+  const openComparison = (id: string, other?: string) =>
+    void navigate(historyPath({ ...NOWHERE, device: id, view: 'device', other: other ?? null }));
 
   const rows = coverage.data ?? [];
   const backable = useMemo(() => rows.filter((row) => !row.skipped), [rows]);
@@ -249,6 +272,8 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
             selected={selected}
             onSelected={setSelected}
             onOpen={openDevice}
+            onUnsaved={openUnsaved}
+            onCompare={openComparison}
             onBackUp={(ids, kinds) => void backUp(ids, kinds)}
             job={backup.job}
             running={backup.running}
@@ -260,10 +285,9 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
           <HistoryTab
             coverage={coverage.data}
             loading={coverage.isPending}
-            deviceId={deviceId}
-            onDevice={(id) => put({ device: id })}
-            kind={kind}
-            onKind={(next) => put({ kind: next })}
+            place={place}
+            go={go}
+            unsaved={unsaved.data}
             onBackUp={(id) => void backUp([id])}
             backingUp={backup.starting || backup.running}
           />

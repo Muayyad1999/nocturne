@@ -8,6 +8,7 @@ import {
   checkSentence,
   isEmptyCapture,
   originSentence,
+  ownByLine,
   scoreTone,
   sectionLabel,
   severityTone,
@@ -28,6 +29,7 @@ function coverage(partial: Partial<Coverage> = {}): Coverage {
 function version(partial: Partial<ConfigVersion> = {}): ConfigVersion {
   return {
     id: 7,
+    number: 3,
     device_id: 'd1',
     kind: 'running',
     sha256: 'abc',
@@ -51,7 +53,7 @@ describe('captureState', () => {
   it('is captured as soon as anything is stored, even with a later failure', () => {
     const row = coverage({
       versions: 2,
-      running: { version_id: 3, fetched_at: 10, lines: 90, sha256: 'x' },
+      running: { version_id: 3, number: 1, versions: 2, fetched_at: 10, lines: 90, sha256: 'x' },
       last_error: 'timed out',
     });
     expect(captureState(row)).toBe('captured');
@@ -110,6 +112,21 @@ describe('sideBySide', () => {
     const rows = sideBySide([{ tag: '?', text: 'odd', old_line: 1, new_line: 1 }]);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.kind).toBe('same');
+  });
+
+  it('shows both texts of a line that differs only in the devices’ own names', () => {
+    const own = ownByLine([
+      { old_line: 1, new_line: 1, old: 'hostname SW1', new: 'hostname SW2' },
+    ]);
+    const rows = sideBySide(lines, own);
+    expect(rows[0]).toEqual({
+      kind: 'own',
+      left: { no: 1, text: 'hostname SW1' },
+      right: { no: 1, text: 'hostname SW2' },
+    });
+    // A line of the second text only has no line in the first one to be found by.
+    expect(rows[2]?.kind).toBe('add');
+    expect(rows[4]?.kind).toBe('same');
   });
 
   it('projects and never re-diffs: every row comes from a given line', () => {

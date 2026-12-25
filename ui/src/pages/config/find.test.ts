@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findInText, matchAt, splitMatches } from './find';
+import { findInText, lineRange, matchAt, matchOnLine, splitMatches } from './find';
 
 const TEXT = 'interface Vlan30\n description Guest\n no ip address\ninterface Vlan40\n';
 
@@ -38,6 +38,43 @@ describe('findInText', () => {
   it('advances past a zero-width alternative', () => {
     const result = findInText('aaa', 'a*', { regex: true });
     expect(result.ranges).toEqual([{ from: 0, to: 3 }]);
+  });
+});
+
+describe('a pattern that the engine matched line by line', () => {
+  it('has its anchors at every line, as it has there', () => {
+    const { ranges } = findInText(TEXT, '^interface', { regex: true });
+    expect(ranges.map((range) => range.from)).toEqual([0, TEXT.indexOf('interface Vlan40')]);
+    expect(findInText(TEXT, 'Vlan\\d+$', { regex: true }).ranges).toHaveLength(2);
+  });
+
+  it('does not run on into the next line', () => {
+    expect(findInText('ntp\nserver 10.0.0.1', 'ntp\\s+server', { regex: true }).ranges).toHaveLength(0);
+    expect(findInText('ntp server 10.0.0.1', 'ntp\\s+server', { regex: true }).ranges).toHaveLength(1);
+  });
+});
+
+describe('lineRange', () => {
+  it('finds a line by the number a configuration is discussed by', () => {
+    const second = lineRange(TEXT, 2);
+    expect(TEXT.slice(second!.from, second!.to)).toBe(' description Guest');
+    expect(lineRange('one', 1)).toEqual({ from: 0, to: 3 });
+    expect(lineRange('a\n\nb', 2)).toEqual({ from: 2, to: 2 });
+  });
+
+  it('knows when there is no such line', () => {
+    expect(lineRange(TEXT, 5)).toBeUndefined();
+    expect(lineRange(TEXT, 0)).toBeUndefined();
+    expect(lineRange('', 1)).toEqual({ from: 0, to: 0 });
+  });
+});
+
+describe('matchOnLine', () => {
+  it('starts at the match on the line somebody was sent to, not at the first one', () => {
+    const { ranges } = findInText(TEXT, 'interface');
+    expect(matchOnLine(ranges, lineRange(TEXT, 4))).toBe(1);
+    expect(matchOnLine(ranges, lineRange(TEXT, 2))).toBe(-1);
+    expect(matchOnLine(ranges, undefined)).toBe(-1);
   });
 });
 

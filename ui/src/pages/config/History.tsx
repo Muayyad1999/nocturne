@@ -2,9 +2,15 @@
  * One device's configuration: what it says now, what it said before, and
  * what changed in between.
  *
- * Left: every stored version, newest first — when it was taken, how it came
- * to be taken, how big it was, whether it is pinned. Right: the text, or the
- * engine's diff between the two versions that are ticked for comparison.
+ * Left: every stored version, newest first — its number, when it came, the
+ * lines it added and removed, whose doing it was. Right: one of them, opened
+ * on what it changed, with its whole text beside that; or a comparison — with
+ * any other version, with another device, or with what the device has saved.
+ * Everything on screen is in the address (`history.ts`), so it can be handed
+ * to somebody else and gone back from.
+ *
+ * Running and startup are two histories, each with its own numbers. Counting
+ * them together made one change look like two.
  *
  * The one thing this view must never do is make a device that has never been
  * captured look like a device with an empty configuration. The first has no
@@ -14,45 +20,33 @@
  * screens, and the words come from the engine.
  */
 
-import { Camera, FileClock, GitCompare, Pin, PinOff, RotateCcw, Search } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
-import type { ConfigKind, ConfigVersion, Coverage } from '@/api/types/config';
-import { Badge } from '@/design/Badge';
+import { Camera, FileClock, FileX, GitCompare, SaveOff, Trash } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { ConfigKind, ConfigVersion, Coverage, UnsavedReport } from '@/api/types/config';
 import { Button } from '@/design/Button';
-import { Checkbox } from '@/design/Checkbox';
-import { confirm } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
-import { Icon } from '@/design/Icon';
-import { SearchInput } from '@/design/SearchInput';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { Splitter } from '@/design/Splitter';
-import { TimeAgo } from '@/design/TimeAgo';
-import { toast } from '@/design/Toast';
-import { Tooltip } from '@/design/Tooltip';
-import { cx } from '@/lib/cx';
-import { EMPTY, formatBytes, formatCount, plural } from '@/lib/format';
-import { useConfigText, useDiff, usePin, useRestore, useUnpin, useVersions } from './data';
+import { plural } from '@/lib/format';
+import { DevicePane, UnsavedPane } from './Compare';
+import { useHistory, useVersion } from './data';
+import { DeleteVersions } from './DeleteVersions';
 import { DevicePicker } from './DevicePicker';
-import { findInText } from './find';
+import { NOWHERE, type HistoryPlace } from './history';
 import styles from './History.module.css';
-import { RedactedNote } from './Redacted';
-import { askToReveal } from './reveal';
-import { VersionDiff } from './VersionDiff';
-import { isEmptyCapture, KIND_LABEL, originLabel, originSentence } from './vocab';
-
-const ConfigView = lazy(() => import('./ConfigView'));
+import { VersionList } from './VersionList';
+import { VersionPane, type Go } from './VersionPane';
+import { KIND_LABEL } from './vocab';
 
 export interface HistoryTabProps {
   coverage: Coverage[] | undefined;
   loading: boolean;
-  /** The device on screen, and how to change it (both live in the URL). */
-  deviceId: string | null;
-  onDevice: (deviceId: string | null) => void;
-  kind: ConfigKind;
-  onKind: (kind: ConfigKind) => void;
+  /** What is on screen, and how to go somewhere else (both live in the URL). */
+  place: HistoryPlace;
+  go: Go;
+  unsaved: UnsavedReport | undefined;
   /** Starts a backup of one device: the way out of "never captured". */
   onBackUp: (deviceId: string) => void;
   backingUp: boolean;
@@ -61,44 +55,92 @@ export interface HistoryTabProps {
 export function HistoryTab({
   coverage,
   loading,
-  deviceId,
-  onDevice,
-  kind,
-  onKind,
+  place,
+  go,
+  unsaved,
   onBackUp,
   backingUp,
 }: HistoryTabProps) {
+  const { device: deviceId, kind } = place;
   const row = coverage?.find((entry) => entry.device_id === deviceId);
-  const versions = useVersions(deviceId, kind);
+  const history = useHistory(deviceId, kind);
+  const versions = useMemo(() => history.data?.pages.flat() ?? [], [history.data]);
+  const name = row?.name ?? 'this device';
 
-  if (!deviceId) {
-    return (
-      <div className={styles.history}>
-        <Toolbar coverage={coverage} deviceId={deviceId} onDevice={onDevice} kind={kind} onKind={onKind} />
+  // Another device, or the other configuration: nothing of the old place is about it.
+  const another = (changes: Partial<HistoryPlace>) =>
+    go({
+      ...NOWHERE,
+      device: place.device,
+      kind: place.kind,
+      find: place.find,
+      regex: place.regex,
+      matchCase: place.matchCase,
+      ...changes,
+    });
+
+  const waiting = unsaved?.devices.find((entry) => entry.device_id === deviceId);
+
+  return (
+    <div className={styles.history}>
+      <div className={styles.toolbar}>
+        <DevicePicker
+          coverage={coverage}
+          value={deviceId}
+          onChange={(device) => another({ device })}
+          kind={kind}
+        />
+        <Select
+          aria-label="Which configuration"
+          className={styles.kind}
+          value={kind}
+          onChange={(event) => another({ kind: event.target.value as ConfigKind })}
+          size="sm"
+          options={[
+            { value: 'running', label: KIND_LABEL.running },
+            { value: 'startup', label: KIND_LABEL.startup },
+          ]}
+        />
+        {deviceId && versions.length > 0 && (
+          <Button
+            size="sm"
+            variant={place.view === 'device' ? 'secondary' : 'ghost'}
+            icon={GitCompare}
+            onClick={() => go({ view: 'device', against: null, line: null })}
+          >
+            Compare with another device…
+          </Button>
+        )}
+        {waiting && place.view !== 'unsaved' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={SaveOff}
+            className={styles.unsavedLink}
+            onClick={() => go({ view: 'unsaved', against: null, line: null })}
+          >
+            {plural(waiting.added + waiting.removed, 'unsaved line')}
+          </Button>
+        )}
+      </div>
+      {!deviceId ? (
         <EmptyState
           icon={FileClock}
           title="Pick a device"
           description="Every capture Nocturne has taken of a device is kept, so you can read what it says now and see what changed since last week."
         />
-      </div>
-    );
-  }
-
-  return (
-    <div className={styles.history}>
-      <Toolbar coverage={coverage} deviceId={deviceId} onDevice={onDevice} kind={kind} onKind={onKind} />
-      {loading || versions.isPending ? (
+      ) : loading || history.isPending ? (
         <div className={styles.loading}>
           <Skeleton shape="block" height={28} />
           <Skeleton shape="block" height={320} />
         </div>
-      ) : versions.isError ? (
+      ) : history.isError && versions.length === 0 ? (
         <ErrorState
           title="The versions could not be listed"
-          error={versions.error}
-          onRetry={() => void versions.refetch()}
+          error={history.error}
+          onRetry={() => void history.refetch()}
         />
-      ) : (versions.data ?? []).length === 0 ? (
+      ) : versions.length === 0 ? (
         <NeverCaptured
           row={row}
           kind={kind}
@@ -107,33 +149,21 @@ export function HistoryTab({
           backingUp={backingUp}
         />
       ) : (
-        <Loaded key={`${deviceId}:${kind}`} versions={versions.data ?? []} kind={kind} />
+        <Loaded
+          key={`${deviceId}:${kind}`}
+          coverage={coverage}
+          deviceId={deviceId}
+          deviceName={name}
+          versions={versions}
+          total={Math.max(row?.[kind]?.versions ?? 0, versions.length)}
+          onMore={history.hasNextPage ? () => void history.fetchNextPage() : undefined}
+          loadingMore={history.isFetchingNextPage}
+          place={place}
+          go={go}
+          onBackUp={onBackUp}
+          backingUp={backingUp}
+        />
       )}
-    </div>
-  );
-}
-
-function Toolbar({
-  coverage,
-  deviceId,
-  onDevice,
-  kind,
-  onKind,
-}: Pick<HistoryTabProps, 'coverage' | 'deviceId' | 'onDevice' | 'kind' | 'onKind'>) {
-  return (
-    <div className={styles.toolbar}>
-      <DevicePicker coverage={coverage} value={deviceId} onChange={onDevice} />
-      <Select
-        aria-label="Which configuration"
-        className={styles.kind}
-        value={kind}
-        onChange={(event) => onKind(event.target.value as ConfigKind)}
-        size="sm"
-        options={[
-          { value: 'running', label: KIND_LABEL.running },
-          { value: 'startup', label: KIND_LABEL.startup },
-        ]}
-      />
     </div>
   );
 }
@@ -166,19 +196,19 @@ function NeverCaptured({
       }`}
       description={
         <>
-          <p className={styles.emptyLine}>
+          <span className={styles.emptyLine}>
             This device has no stored {kind} configuration at all — which is different from having an
             empty one. Nobody has looked yet, so Nocturne has nothing to show, diff or check.
-          </p>
+          </span>
           {skipped && (
-            <p className={styles.emptyLine} data-testid="skip-reason">
+            <span className={styles.emptyLine} data-testid="skip-reason">
               Nocturne does not back this device up: {skipped}
-            </p>
+            </span>
           )}
           {error && (
-            <p className={styles.emptyLine} data-testid="last-error">
+            <span className={styles.emptyLine} data-testid="last-error">
               The last attempt failed: {error}
-            </p>
+            </span>
           )}
         </>
       }
@@ -191,360 +221,192 @@ function NeverCaptured({
   );
 }
 
-function Loaded({ versions, kind }: { versions: ConfigVersion[]; kind: ConfigKind }) {
-  const latest = versions[0];
-  const [viewing, setViewing] = useState<number | null>(latest?.id ?? null);
-  /** Versions ticked for comparison, oldest tick first. */
-  const [compare, setCompare] = useState<number[]>([]);
-
-  const pair = compare.length === 2 ? [...compare].sort((a, b) => a - b) : null;
-  const diff = useDiff(pair?.[0] ?? null, pair?.[1] ?? null, 3);
-
-  const toggleCompare = (id: number) => {
-    setCompare((current) =>
-      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id].slice(-2),
-    );
-  };
-
-  return (
-    <Splitter
-      sized="first"
-      defaultSize={320}
-      minSize={240}
-      maxSize={520}
-      storageId="config.history"
-      handleLabel="Resize the version list"
-      className={styles.split}
-    >
-      <VersionList
-        versions={versions}
-        viewing={viewing}
-        onView={setViewing}
-        compare={compare}
-        onCompare={toggleCompare}
-      />
-      {pair ? (
-        <div className={styles.pane}>
-          <div className={styles.paneHead}>
-            <Icon icon={GitCompare} size={14} />
-            <span className={styles.paneTitle}>
-              Version {pair[0]} compared with version {pair[1]}
-            </span>
-            <Button size="sm" variant="ghost" onClick={() => setCompare([])}>
-              Stop comparing
-            </Button>
-          </div>
-          {diff.isPending ? (
-            <Skeleton shape="block" height={320} />
-          ) : diff.isError ? (
-            <ErrorState
-              title="The two versions could not be compared"
-              error={diff.error}
-              onRetry={() => void diff.refetch()}
-              size="compact"
-            />
-          ) : diff.data ? (
-            <>
-              <RedactedNote redacted={diff.data.redacted} text={rawOf(diff.data.diff.lines)} />
-              <VersionDiff diff={diff.data} label={`Version ${pair[0]} compared with version ${pair[1]}`} />
-            </>
-          ) : null}
-        </div>
-      ) : (
-        <Viewer versionId={viewing ?? latest?.id ?? null} versions={versions} kind={kind} />
-      )}
-    </Splitter>
-  );
-}
-
-/** The text of a diff, for counting the redactions in what is on screen. */
-function rawOf(lines: readonly { text: string }[]): string {
-  return lines.map((line) => line.text).join('\n');
-}
-
-function VersionList({
-  versions,
-  viewing,
-  onView,
-  compare,
-  onCompare,
-}: {
+interface LoadedProps {
+  coverage: readonly Coverage[] | undefined;
+  deviceId: string;
+  deviceName: string;
   versions: ConfigVersion[];
-  viewing: number | null;
-  onView: (id: number) => void;
-  compare: number[];
-  onCompare: (id: number) => void;
-}) {
-  return (
-    <div className={styles.versions}>
-      <div className={styles.versionsHead}>
-        <span>{plural(versions.length, 'version')}</span>
-        <span className={styles.hint}>
-          {compare.length === 1 ? 'Tick one more to compare' : 'Tick two to compare'}
-        </span>
-      </div>
-      <ul className={styles.versionList} aria-label="Stored versions">
-        {versions.map((version, index) => {
-          const previous = versions[index + 1];
-          const selected = viewing === version.id;
-          return (
-            <li key={version.id}>
-              <div className={cx(styles.version, selected && styles.versionOn)} data-testid="version-row">
-                <Checkbox
-                  checked={compare.includes(version.id)}
-                  onChange={() => onCompare(version.id)}
-                  aria-label={`Compare version ${version.id}`}
-                />
-                <button
-                  type="button"
-                  className={styles.versionButton}
-                  aria-current={selected || undefined}
-                  onClick={() => onView(version.id)}
-                >
-                  <span className={styles.versionWhen}>
-                    <TimeAgo at={version.last_seen} />
-                    {index === 0 && <Badge tone="accent">Latest</Badge>}
-                    {version.pinned && (
-                      <Tooltip content={version.pin_reasons?.join('; ') ?? 'Pinned: never pruned'}>
-                        <span className={styles.pin}>
-                          <Icon icon={Pin} size={11} label="Pinned" />
-                        </span>
-                      </Tooltip>
-                    )}
-                  </span>
-                  <span className={styles.versionMeta}>
-                    <span>{originLabel(version.origin)}</span>
-                    <span>·</span>
-                    <span>{formatCount(version.lines)} lines</span>
-                    {previous && (
-                      <>
-                        <span>·</span>
-                        <span>{version.lines - previous.lines >= 0 ? '+' : '−'}
-                          {Math.abs(version.lines - previous.lines)} vs the one before
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
+  total: number;
+  onMore?: () => void;
+  loadingMore: boolean;
+  place: HistoryPlace;
+  go: Go;
+  onBackUp: (deviceId: string) => void;
+  backingUp: boolean;
 }
 
-function Viewer({
-  versionId,
+function Loaded({
+  coverage,
+  deviceId,
+  deviceName,
   versions,
-  kind,
-}: {
-  versionId: number | null;
-  versions: ConfigVersion[];
-  kind: ConfigKind;
-}) {
-  const [revealed, setRevealed] = useState(false);
-  const [query, setQuery] = useState('');
-  const [hit, setHit] = useState(0);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const navigate = useNavigate();
+  total,
+  onMore,
+  loadingMore,
+  place,
+  go,
+  onBackUp,
+  backingUp,
+}: LoadedProps) {
+  const { kind } = place;
+  const newest = versions[0];
+  const version = useListed(versions, place.version ?? newest?.id ?? null);
+  const against = useListed(versions, place.against);
+  /** One version ticked, and nothing to compare it with yet. */
+  const [ticked, setTicked] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState<'old' | ConfigVersion | null>(null);
 
-  const text = useConfigText(versionId, !revealed);
-  const pin = usePin();
-  const unpin = useUnpin();
-  const restore = useRestore();
-  const version = versions.find((entry) => entry.id === versionId);
+  const comparing = place.against !== null && version.version !== undefined;
+  const ticks = comparing
+    ? [place.against as number, (version.version as ConfigVersion).id]
+    : ticked === null
+      ? []
+      : [ticked];
 
-  // A different version, or hidden secrets again: start the search over.
-  useEffect(() => setHit(0), [versionId, revealed, query]);
-
-  const found = useMemo(
-    () => findInText(text.data?.text ?? '', query),
-    [text.data?.text, query],
-  );
-
-  const reveal = async () => {
-    if (revealed) {
-      setRevealed(false);
+  const onTick = (id: number) => {
+    const rest = ticks.filter((entry) => entry !== id);
+    if (rest.length === ticks.length && ticks.length > 0) {
+      // A second one, or a third in place of the older of the two.
+      const pair = [ticks[ticks.length - 1] as number, id].sort((a, b) => a - b);
+      setTicked(null);
+      go({ version: pair[1], against: pair[0], view: null, line: null });
       return;
     }
-    if (await askToReveal()) setRevealed(true);
+    setTicked(rest.length === ticks.length ? id : (rest[0] ?? null));
+    if (comparing) go({ against: null, view: null });
   };
 
-  const onRestore = async () => {
-    if (!version) return;
-    const ok = await confirm({
-      title: `Restore version ${version.id}?`,
-      description:
-        'Nocturne drafts a change that would make the running configuration equal this stored version. Nothing is sent to the device: the change is planned, read and approved like any other.',
-      confirmLabel: 'Draft the change',
-    });
-    if (!ok) return;
-    restore.mutate(
-      { version_id: version.id },
-      {
-        onSuccess: (handover) => {
-          toast.success('A change was drafted', {
-            description: 'Read the commands it would send, then approve it.',
-            action: { label: 'Open the change', onSelect: () => navigate(`/changes/${handover.change_id}`) },
-          });
-        },
-      },
-    );
-  };
-
-  if (versionId === null) {
-    return (
-      <div className={styles.pane}>
-        <EmptyState icon={FileClock} title="Pick a version" size="compact" />
-      </div>
-    );
-  }
+  const beside = versions.findIndex((entry) => entry.id === version.version?.id);
 
   return (
-    <div className={styles.pane}>
-      <div className={styles.paneHead}>
-        <span className={styles.paneTitle}>
-          {KIND_LABEL[kind]}
-          {version && <span className={styles.paneVersion}>version {version.id}</span>}
-        </span>
-        <div className={styles.find}>
-          <SearchInput
-            ref={searchRef}
-            size="sm"
-            aria-label="Find in this configuration"
-            placeholder="Find in this configuration"
-            value={query}
-            onChange={setQuery}
-          />
-          {query !== '' && (
-            <span className={styles.findCount} data-testid="find-count">
-              {found.ranges.length === 0
-                ? 'no match'
-                : `${(hit % found.ranges.length) + 1} of ${found.ranges.length}`}
-            </span>
-          )}
-          {found.ranges.length > 1 && (
-            <>
-              <Button size="sm" variant="ghost" onClick={() => setHit((at) => at - 1)}>
-                Previous
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setHit((at) => at + 1)}>
-                Next
-              </Button>
-            </>
-          )}
-        </div>
-        {version && (
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={version.pinned ? PinOff : Pin}
-              loading={pin.isPending || unpin.isPending}
-              onClick={() => {
-                if (version.pinned) unpin.mutate({ version_id: version.id });
-                else pin.mutate({ version_id: version.id, reason: 'Kept by hand from the Configuration screen' });
-              }}
-            >
-              {version.pinned ? 'Unpin' : 'Pin'}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={RotateCcw}
-              loading={restore.isPending}
-              onClick={() => void onRestore()}
-            >
-              Restore this version…
-            </Button>
-          </>
-        )}
-      </div>
-
-      {version && <VersionMeta version={version} />}
-
-      {text.isPending ? (
-        <Skeleton shape="block" height={360} />
-      ) : text.isError ? (
-        <ErrorState
-          title="The configuration could not be read"
-          error={text.error}
-          onRetry={() => void text.refetch()}
-          size="compact"
+    <>
+      <Splitter
+        sized="first"
+        defaultSize={320}
+        minSize={240}
+        maxSize={520}
+        storageId="config.history"
+        handleLabel="Resize the version list"
+        className={styles.split}
+      >
+        <VersionList
+          versions={versions}
+          total={total}
+          shown={
+            place.view === 'unsaved' || (place.view === 'device' && place.version === null)
+              ? []
+              : comparing
+                ? ticks
+                : version.version
+                  ? [version.version.id]
+                  : []
+          }
+          onOpen={(id) =>
+            go({
+              version: id === newest?.id ? null : id,
+              against: null,
+              // Reading whole texts one after another is a way to work; so is reading changes.
+              view: place.view === 'text' ? 'text' : null,
+              other: null,
+              line: null,
+            })
+          }
+          ticked={ticks}
+          onTick={onTick}
+          onMore={onMore}
+          loadingMore={loadingMore}
+          actions={[
+            {
+              label: 'Compare with another device…',
+              icon: GitCompare,
+              onSelect: () => go({ view: 'device', against: null, line: null }),
+            },
+            { label: 'Back this device up now', icon: Camera, onSelect: () => onBackUp(deviceId) },
+            { type: 'separator' },
+            {
+              label: 'Delete old versions…',
+              icon: Trash,
+              tone: 'danger',
+              onSelect: () => setDeleting('old'),
+            },
+          ]}
         />
-      ) : text.data ? (
-        <>
-          <RedactedNote
-            redacted={text.data.redacted}
-            text={text.data.text}
-            busy={text.isFetching}
-            onToggle={() => void reveal()}
+        {place.view === 'unsaved' ? (
+          <UnsavedPane
+            deviceId={deviceId}
+            deviceName={deviceName}
+            go={go}
+            onBackUp={onBackUp}
+            backingUp={backingUp}
           />
-          {isEmptyCapture(text.data.version) ? (
-            <div className={styles.emptyCapture} data-testid="empty-capture">
-              <Icon icon={Search} size={16} />
-              <p>
-                This capture is empty. The device answered and the answer had no configuration lines in
-                it — that is what was stored, checksum{' '}
-                <code>{text.data.version.sha256.slice(0, 12)}</code>, taken{' '}
-                <TimeAgo at={text.data.version.first_seen} />. It is not a device that has never been
-                captured.
-              </p>
-            </div>
-          ) : (
-            <Suspense fallback={<Skeleton shape="block" height={360} />}>
-              <ConfigView
-                text={text.data.text}
-                label={`${KIND_LABEL[kind]}, version ${text.data.version.id}`}
-                matches={found.ranges}
-                current={found.ranges.length === 0 ? 0 : ((hit % found.ranges.length) + found.ranges.length) % found.ranges.length}
-              />
-            </Suspense>
-          )}
-        </>
-      ) : null}
-    </div>
+        ) : place.view === 'device' ? (
+          <DevicePane
+            coverage={coverage}
+            deviceId={deviceId}
+            deviceName={deviceName}
+            kind={kind}
+            version={place.version === null ? undefined : version.version}
+            place={place}
+            go={go}
+            onBackUp={onBackUp}
+            backingUp={backingUp}
+          />
+        ) : version.version ? (
+          <VersionPane
+            key={version.version.id}
+            deviceName={deviceName}
+            kind={kind}
+            version={version.version}
+            newest={version.version.id === newest?.id}
+            before={beside < 0 ? undefined : versions[beside + 1]}
+            against={against.version}
+            place={place}
+            go={go}
+            onDelete={() => setDeleting(version.version ?? null)}
+          />
+        ) : version.loading ? (
+          <div className={styles.pane}>
+            <Skeleton shape="block" height={28} />
+            <Skeleton shape="block" height={320} />
+          </div>
+        ) : (
+          <div className={styles.pane}>
+            <EmptyState
+              icon={FileX}
+              title="That version is no longer stored"
+              description="It was deleted, by hand or because newer versions took its place."
+              action={
+                <Button onClick={() => go({ version: null, against: null, line: null })}>
+                  Open the newest one
+                </Button>
+              }
+              size="compact"
+            />
+          </div>
+        )}
+      </Splitter>
+      {deleting !== null && (
+        <DeleteVersions
+          deviceId={deviceId}
+          deviceName={deviceName}
+          kind={kind}
+          only={deleting === 'old' ? undefined : deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={(ids) => {
+            setDeleting(null);
+            setTicked(null);
+            const lost = [place.version, place.against].some((id) => id !== null && ids.includes(id));
+            if (lost) go({ version: null, against: null, line: null }, 'refine');
+          }}
+        />
+      )}
+    </>
   );
 }
 
-/** When it was taken, how, how big, and what it hashes to. */
-function VersionMeta({ version }: { version: ConfigVersion }) {
-  return (
-    <dl className={styles.meta} data-testid="version-meta">
-      <div>
-        <dt>Captured</dt>
-        <dd>
-          <TimeAgo at={version.first_seen} />
-        </dd>
-      </div>
-      <div>
-        <dt>Last seen unchanged</dt>
-        <dd>
-          <TimeAgo at={version.last_seen} />
-        </dd>
-      </div>
-      <div>
-        <dt>How</dt>
-        <dd>{originSentence(version.origin)}</dd>
-      </div>
-      <div>
-        <dt>Size</dt>
-        <dd>
-          {formatCount(version.lines)} lines, {formatBytes(version.bytes)}
-        </dd>
-      </div>
-      <div>
-        <dt>Checksum</dt>
-        <dd>
-          <code>{version.sha256.slice(0, 12)}</code>
-        </dd>
-      </div>
-      <div>
-        <dt>Pinned</dt>
-        <dd>{version.pinned ? (version.pin_reasons?.join('; ') ?? 'Yes') : EMPTY}</dd>
-      </div>
-    </dl>
-  );
+/** A version of this history by its id: from the loaded pages, or asked for by itself. */
+function useListed(versions: readonly ConfigVersion[], id: number | null) {
+  const listed = id === null ? undefined : versions.find((entry) => entry.id === id);
+  const asked = useVersion(id !== null && listed === undefined ? id : null);
+  return { version: listed ?? asked.data?.[0], loading: listed === undefined && asked.isPending };
 }

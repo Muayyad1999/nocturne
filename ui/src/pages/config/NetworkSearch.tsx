@@ -16,6 +16,7 @@
 
 import { CornerDownRight, Regex as RegexIcon, Search, SearchX, Type } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 import type { ConfigKind, SearchMatch } from '@/api/types/config';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
@@ -31,6 +32,7 @@ import { Tooltip } from '@/design/Tooltip';
 import { formatCount, plural } from '@/lib/format';
 import { useMissing, useSearch } from './data';
 import { splitMatches } from './find';
+import { hitPath } from './history';
 import styles from './NetworkSearch.module.css';
 import { RedactedLine } from './Redacted';
 import { sectionLabel } from './vocab';
@@ -83,6 +85,16 @@ export function NetworkSearchTab({
   useEffect(() => {
     focusRef.current?.focus();
   }, [focusRef]);
+
+  const navigate = useNavigate();
+  /** The address of a hit, with the search that found it. */
+  const pathOf = (match: SearchMatch) =>
+    hitPath(match, { query: sent, regex, caseSensitive, kind });
+  /** Pressing anywhere on a hit opens it, unless the press was to mark text in order to copy it. */
+  const openHit = (match: SearchMatch) => {
+    if (window.getSelection()?.isCollapsed === false) return;
+    void navigate(pathOf(match));
+  };
 
   const enabled = sent.length > 0;
   const params = { query: sent, regex, case: caseSensitive, context: 1, kind };
@@ -195,15 +207,27 @@ export function NetworkSearchTab({
                     </button>
                     {group.lab && <LabPill />}
                     <Badge tone="accent">{plural(group.matches.length, 'line')}</Badge>
-                    <span className={styles.quiet}>version {group.version_id}</span>
+                    <span className={styles.quiet}>version {group.version_number}</span>
                   </div>
                   <ul className={styles.hits}>
                     {group.matches.map((match) => (
-                      <li key={`${match.line_no}`} className={styles.hit} data-testid="search-hit">
-                        <div className={styles.section}>
+                      <li
+                        key={`${match.line_no}`}
+                        className={styles.hit}
+                        data-testid="search-hit"
+                        onClick={(event) => {
+                          // The link inside does this by itself, and in a new tab when asked to.
+                          if (!(event.target as Element).closest('a')) openHit(match);
+                        }}
+                      >
+                        <Link
+                          to={pathOf(match)}
+                          className={styles.section}
+                          aria-label={`Open ${match.name} at line ${match.line_no}, in ${sectionLabel(match.section)}`}
+                        >
                           <Icon icon={CornerDownRight} size={11} />
-                          {sectionLabel(match.section)}
-                        </div>
+                          line {match.line_no} · {sectionLabel(match.section)}
+                        </Link>
                         <pre className={styles.lines}>
                           {match.before.map((line, index) => (
                             <span key={`b${index}`} className={styles.context}>
@@ -251,7 +275,7 @@ interface Group {
   device_id: string;
   name: string;
   lab: boolean;
-  version_id: number;
+  version_number: number;
   matches: SearchMatch[];
 }
 
@@ -266,7 +290,7 @@ function groupByDevice(matches: readonly SearchMatch[]): Group[] {
         device_id: match.device_id,
         name: match.name,
         lab: match.lab,
-        version_id: match.version_id,
+        version_number: match.version_number,
         matches: [match],
       });
     }
@@ -364,7 +388,7 @@ function MissingResults({
               </button>
               {device.lab && <LabPill />}
               <span className={styles.quiet}>
-                judged from version {device.version_id} · <TimeAgo at={device.fetched_at} />
+                judged from version {device.version_number} · <TimeAgo at={device.fetched_at} />
               </span>
             </li>
           ))}

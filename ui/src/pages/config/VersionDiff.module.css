@@ -17,6 +17,7 @@
   border-bottom: 1px solid var(--line);
   background: var(--bg-2);
   min-height: 34px;
+  flex-wrap: wrap;
 }
 
 .counts {
@@ -28,22 +29,60 @@
 }
 
 .stat[data-kind='add'],
+.key [data-kind='add'],
 .sectionCounts [data-kind='add'] {
   color: var(--ok);
 }
 
 .stat[data-kind='remove'],
+.key [data-kind='remove'],
 .sectionCounts [data-kind='remove'] {
   color: var(--crit);
 }
 
+/* What plus and minus stand for, where it is not "added" and "removed". */
+.key {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-8);
+  padding-left: var(--sp-8);
+  border-left: 1px solid var(--line);
+  font-family: var(--font-ui);
+}
+
 .sections {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-4);
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
+  min-width: 120px;
+  max-height: 72px;
+  overflow: auto;
   align-items: center;
+}
+
+.sections[data-all] {
+  max-height: 180px;
+}
+
+.moreSections {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--fs-11);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.moreSections:hover {
+  text-decoration: underline;
+}
+
+.moreSections:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-badge);
 }
 
 .sections > * {
@@ -107,6 +146,27 @@
 
 .row[data-kind='change'] {
   background: color-mix(in oklab, var(--warn) 10%, transparent);
+}
+
+/* Not a difference that says anything: the two devices are two devices. */
+.row[data-kind='own'] {
+  background: color-mix(in oklab, var(--maint) 10%, transparent);
+}
+
+.other {
+  color: var(--text-2);
+}
+
+.cut {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+  margin: 0;
+  padding: var(--sp-8);
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-12);
 }
 
 .row[data-kind='gap'] {

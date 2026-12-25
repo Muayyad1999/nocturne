@@ -224,7 +224,7 @@ function Drift({
           {drift.in_sync ? 'In step' : `${plural(drift.commands.length, 'line')} out of step`}
         </StatusPill>
         <span className={styles.quiet}>
-          judged from version {drift.version_id}, captured <TimeAgo at={drift.fetched_at} />
+          judged from version {drift.version_number}, captured <TimeAgo at={drift.fetched_at} />
         </span>
         {!drift.supported && (
           <Badge tone="warn">
@@ -253,7 +253,15 @@ function Drift({
       ) : (
         <>
           <div className={styles.driftDiff}>
-            <VersionDiff diff={driftAsDiff(drift)} label="Drift from the intended configuration" />
+            <VersionDiff
+              diff={{ diff: drift.diff, sections: [] }}
+              label="Drift from the intended configuration"
+              sides={
+                drift.exact
+                  ? { added: 'intended, not on the device', removed: 'on the device, not intended' }
+                  : { added: 'missing on the device', removed: 'different on the device' }
+              }
+            />
           </div>
           {drift.commands.length > 0 && (
             <div className={styles.commands}>
@@ -314,30 +322,4 @@ function Drift({
       )}
     </div>
   );
-}
-
-/** `config.drift` returns the same `TextDiff` shape, without the version records. */
-function driftAsDiff(drift: NonNullable<ReturnType<typeof useDrift>['data']>) {
-  return {
-    a: emptyVersion(drift.device_id, drift.version_id),
-    b: emptyVersion(drift.device_id, drift.version_id),
-    diff: drift.diff,
-    sections: [],
-    redacted: drift.redacted,
-  };
-}
-
-function emptyVersion(deviceId: string, id: number) {
-  return {
-    id,
-    device_id: deviceId,
-    kind: 'running' as const,
-    sha256: '',
-    lines: 0,
-    bytes: 0,
-    first_seen: 0,
-    last_seen: 0,
-    origin: '',
-    pinned: false,
-  };
 }
