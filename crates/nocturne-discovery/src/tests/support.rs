@@ -99,6 +99,10 @@ pub struct FakeProbes {
     delay: Mutex<Duration>,
     /// Echo requests waiting for their answer, now and at the most.
     waiting: Mutex<(usize, usize)>,
+    /// How long the resolver takes over an address it has no name for, and
+    /// the reverse lookups waiting for it, now and at the most.
+    resolver: Mutex<Duration>,
+    looking_up: Mutex<(usize, usize)>,
 }
 
 impl FakeProbes {
@@ -156,6 +160,18 @@ impl FakeProbes {
     pub fn delay(self: &Arc<Self>, delay: Duration) -> Arc<Self> {
         *self.delay.lock() = delay;
         self.clone()
+    }
+
+    /// Make the resolver take this long over an address it has no name for.
+    pub fn slow_resolver(self: &Arc<Self>, by: Duration) -> Arc<Self> {
+        *self.resolver.lock() = by;
+        self.clone()
+    }
+
+    /// The most reverse lookups that were waiting for the resolver at one
+    /// moment.
+    pub fn most_lookups_at_once(&self) -> usize {
+        self.looking_up.lock().1
     }
 
     /// Every packet sent so far, in order.
@@ -270,10 +286,22 @@ impl Probes for FakeProbes {
 
     async fn reverse_dns(&self, address: IpAddr, _timeout: Duration) -> Option<String> {
         self.record("dns", address, 0, "");
-        self.hosts
+        {
+            let mut waiting = self.looking_up.lock();
+            waiting.0 += 1;
+            waiting.1 = waiting.1.max(waiting.0);
+        }
+        let name = self
+            .hosts
             .lock()
             .get(&address.to_string())
-            .and_then(|host| host.ptr.clone())
+            .and_then(|host| host.ptr.clone());
+        let slow = *self.resolver.lock();
+        if name.is_none() && !slow.is_zero() {
+            tokio::time::sleep(slow).await;
+        }
+        self.looking_up.lock().0 -= 1;
+        name
     }
 
     async fn addresses_of(&self, name: &str) -> Vec<IpAddr> {

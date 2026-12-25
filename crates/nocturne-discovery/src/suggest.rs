@@ -26,7 +26,7 @@ pub struct Suggestions {
 }
 
 pub async fn suggest(app: &App) -> AppResult<Suggestions> {
-    let settings = DiscoverySettings::load(app);
+    let settings = DiscoverySettings::load(app)?;
     let probes = db::state(app).probes.get();
     let mut networks = Vec::new();
     for interface in probes.interfaces().await {

@@ -14,6 +14,8 @@ use parking_lot::Mutex;
 
 use crate::model::{Found, Ignored, Scan};
 use crate::probe::ProbeLayer;
+use crate::settings::DiscoverySettings;
+use crate::targets;
 
 pub const SCANS: &str = "discovery_scans";
 pub const HOSTS: &str = "discovery_hosts";
@@ -48,6 +50,13 @@ impl DiscoveryState {
     pub fn push_live(&self, scan_id: &str, found: Found) {
         if let Some(hosts) = self.live.lock().get_mut(scan_id) {
             hosts.push(found);
+        }
+    }
+
+    /// Change the finds a running scan has so far, where they are.
+    pub fn amend_live(&self, scan_id: &str, change: impl FnMut(&mut Found)) {
+        if let Some(hosts) = self.live.lock().get_mut(scan_id) {
+            hosts.iter_mut().for_each(change);
         }
     }
 
@@ -194,8 +203,14 @@ pub fn delete_scan(app: &App, scan_id: &str) -> AppResult<bool> {
     Ok(existed)
 }
 
-/// Keep the newest `keep` finished scans; a running one is never pruned.
-pub fn prune(app: &App, keep: usize) -> AppResult<usize> {
+/// Keep the newest finished scans, as many as the settings say; a running one
+/// is never pruned. While the settings cannot be read nothing is: how many a
+/// person wanted kept is not known, and a scan let go is gone.
+pub fn prune(app: &App) -> AppResult<usize> {
+    let Ok(settings) = DiscoverySettings::load(app) else {
+        return Ok(0);
+    };
+    let keep = settings.keep_scans as usize;
     let mut finished: Vec<Scan> = app
         .store()
         .list::<Scan>(SCANS)?
@@ -219,8 +234,8 @@ pub fn prune(app: &App, keep: usize) -> AppResult<usize> {
 fn ignore_key(address: &str) -> AppResult<String> {
     address
         .trim()
-        .parse::<std::net::IpAddr>()
-        .map(|address| address.to_string())
+        .parse()
+        .map(|address| targets::canonical(address).to_string())
         .map_err(|_| {
             AppError::invalid(format!(
                 "`{address}` is not an IP address; discovery ignores addresses, not names"

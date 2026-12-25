@@ -6,6 +6,7 @@
 mod adding;
 mod crawling;
 mod live;
+mod naming;
 mod records;
 mod support;
 mod sweeping;

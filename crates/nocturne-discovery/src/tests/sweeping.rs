@@ -196,6 +196,103 @@ async fn a_host_that_answers_only_arp_is_found_and_labelled_as_such() {
 }
 
 #[tokio::test]
+async fn hosts_only_the_neighbour_table_knows_share_the_limit_on_announcements() {
+    let (lab, probes) = support::lab(&[]).await;
+    // A segment full of machines that drop every probe and answer ARP.
+    for last in 1..=230u8 {
+        probes.neighbour(&format!("10.0.0.{last}"), "00:1b:21:aa:bb:cc", "reachable");
+    }
+    let mut events = support::Events::new(&lab.app);
+    let (scan_id, job) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.0/24", "ports": "", "rate": 20_000}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 230);
+    assert_eq!(
+        events.of("discovery.found").len() as u64,
+        crate::scan::FOUND_EVENTS,
+        "the bus every window shares carries no more than a scan's share"
+    );
+    assert!(
+        job.log
+            .iter()
+            .any(|line| line.message.contains("rather than in events")),
+        "{:?}",
+        job.log
+    );
+}
+
+#[tokio::test]
+async fn a_sweep_can_be_stopped_while_it_asks_what_silent_hosts_are_called() {
+    let (lab, probes) = support::lab(&[]).await;
+    // Every host here is known from the neighbour table alone. The resolver
+    // knows the first of them; for the others it lets the time run out, which
+    // is how many a resolver says that it does not know.
+    probes.host(
+        "10.0.0.1",
+        FakeHost::default().ptr("printer.campus.example"),
+    );
+    for last in 1..=40u8 {
+        probes.neighbour(&format!("10.0.0.{last}"), "00:1b:21:aa:bb:cc", "reachable");
+    }
+    probes.slow_resolver(Duration::from_secs(3_600));
+    let started = lab
+        .app
+        .rpc(
+            "discovery.scan",
+            json!({"targets": "10.0.0.1-10.0.0.40", "ports": "", "rate": 20_000, "concurrency": 8}),
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    // The first is named and in the list, and eight more are being asked for.
+    while probes.sent_of("dns").len() < 9 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "eight at a time were never asked for: {:?}",
+            probes.sent_of("dns")
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        probes.most_lookups_at_once(),
+        8,
+        "as many at a time as the scan may probe, and no more"
+    );
+    let scan_id = started["scan_id"].as_str().unwrap();
+    let hosts = support::hosts(&lab.app, scan_id).await;
+    assert_eq!(hosts.len(), 1, "what is known already can be read already");
+
+    lab.app
+        .rpc("jobs.cancel", json!({"id": started["job_id"]}))
+        .await
+        .unwrap();
+    let job = tokio::time::timeout(
+        Duration::from_secs(60),
+        nocturne_app::jobs::wait(&lab.app, started["job_id"].as_str().unwrap()),
+    )
+    .await
+    .expect("a scan that is stopped does not wait for the resolver")
+    .unwrap();
+    assert_eq!(job.state, JobState::Cancelled);
+    let scan = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .unwrap();
+    assert_eq!(
+        scan["scan"]["state"], "cancelled",
+        "it was stopped before it was done, and says so"
+    );
+    assert_eq!(scan["scan"]["found"], 1);
+    assert_eq!(scan["hosts"][0]["hostname"], "printer.campus.example");
+    assert_eq!(scan["hosts"][0]["mac"], "00:1b:21:aa:bb:cc");
+}
+
+#[tokio::test]
 async fn a_find_that_is_already_in_the_inventory_is_matched_by_address_and_by_interface() {
     let (lab, probes) = support::lab(&[]).await;
     // A device on the real network: a lab device's addresses are only ever
@@ -614,12 +711,132 @@ async fn settings_are_declared_with_the_documented_defaults_and_clamped() {
         )
         .await
         .unwrap();
-    let settings = crate::settings::DiscoverySettings::load(&lab.app);
+    let settings = crate::settings::DiscoverySettings::load(&lab.app).unwrap();
     assert_eq!(settings.rate, 1);
     assert_eq!(settings.concurrency, 1);
     assert_eq!(settings.max_hosts, 65_536);
     assert_eq!(settings.timeout_ms, 50);
     assert_eq!(settings.keep_scans, 1);
+}
+
+#[tokio::test]
+async fn a_write_that_would_leave_the_limits_unreadable_is_refused() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let write = |value: serde_json::Value| {
+        lab.app.rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": value}),
+        )
+    };
+    write(json!({"never_scan": ["10.9.0.0/16"], "rate": 100}))
+        .await
+        .unwrap();
+    for (value, why) in [
+        // Text where a list belongs, as a hand would type it.
+        (json!({"never_scan": "10.9.0.0/16"}), "sequence"),
+        (json!({"never_scan": ["10.9.0.0/99"]}), "10.9.0.0/99"),
+        (json!({"rate": "fast"}), "fast"),
+        (json!({"rate": -1}), "-1"),
+        (json!({"ports": "22,http"}), "http"),
+    ] {
+        let refused = write(value.clone()).await.unwrap_err();
+        assert_eq!(refused.code, "invalid", "{value}");
+        assert!(
+            refused.message.contains(why),
+            "{value}: {}",
+            refused.message
+        );
+    }
+    let stored = lab
+        .app
+        .rpc("settings.get", json!({"section": "discovery"}))
+        .await
+        .unwrap();
+    assert_eq!(stored["never_scan"], json!(["10.9.0.0/16"]));
+    assert_eq!(stored["rate"], 100);
+}
+
+#[tokio::test]
+async fn limits_that_cannot_be_read_stop_a_scan_instead_of_letting_it_loose() {
+    let (lab, probes) = support::lab(&["SW1"]).await;
+    // As stored before writes were checked: one value of the wrong kind next
+    // to a list of what must never be probed.
+    lab.app
+        .store()
+        .kv_set(
+            "settings.discovery",
+            &json!({"never_scan": ["10.9.0.0/16"], "rate": "fast", "keep_scans": 200}),
+        )
+        .unwrap();
+    for id in 0..30 {
+        let scan = crate::model::Scan {
+            id: format!("kept-{id}"),
+            state: "finished".into(),
+            ..Default::default()
+        };
+        crate::db::put_scan(&lab.app, &scan).unwrap();
+    }
+
+    for (method, params) in [
+        (
+            "discovery.scan",
+            json!({"targets": "10.9.0.5", "ports": ""}),
+        ),
+        (
+            "discovery.crawl",
+            json!({"seed_device_ids": [lab.id("SW1")]}),
+        ),
+    ] {
+        let refused = lab.app.rpc(method, params).await.unwrap_err();
+        assert_eq!(refused.code, "invalid", "{method}");
+        assert!(
+            refused.message.contains("none can start") && refused.message.contains("fast"),
+            "{method}: {}",
+            refused.message
+        );
+    }
+    assert_eq!(probes.sent(), []);
+    assert_eq!(
+        crate::db::prune(&lab.app).unwrap(),
+        0,
+        "nor is a scan let go of while nobody knows how many to keep"
+    );
+}
+
+#[tokio::test]
+async fn a_long_list_of_targets_is_named_in_short_and_recorded_in_full() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let targets = (1..=120)
+        .map(|last| format!("10.0.0.{last}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (scan_id, job) = support::scan(
+        &lab.app,
+        json!({"targets": targets, "ports": "", "rate": 20_000}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        job.title.starts_with("Scanning 10.0.0.1 10.0.0.2 ")
+            && job.title.ends_with("… (120 addresses)")
+            && job.title.chars().count() < 200,
+        "{}",
+        job.title
+    );
+    let audits = support::audit_entries(&lab.app, "discovery.scan");
+    assert_eq!(audits.len(), 1);
+    let (message, body) = &audits[0];
+    assert!(
+        message.chars().count() < 200 && !message.contains('\n'),
+        "{message}"
+    );
+    assert_eq!(body["targets"], targets, "nothing of it is lost");
+    let scan = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .unwrap();
+    assert_eq!(scan["scan"]["targets"], targets);
 }
 
 #[tokio::test]

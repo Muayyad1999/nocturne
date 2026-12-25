@@ -6,14 +6,16 @@
 //! Cancelling is checked between addresses and inside every probe, so a
 //! stopped scan stops sending immediately rather than draining its queue.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use futures::StreamExt;
 use nocturne_app::jobs::{self, JobCtx, JobSpec};
 use nocturne_app::{App, AppError, AppResult, Router, util};
+use nocturne_netprobe::local::Neighbour;
 use nocturne_netprobe::tcp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -76,7 +78,7 @@ pub struct ScanGet {
 /// Start a sweep. Everything that can be refused is refused here, before a
 /// single packet is sent, so the user gets a reason and not a failed job.
 pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
-    let settings = DiscoverySettings::load(app);
+    let settings = DiscoverySettings::load(app)?;
     let limits = settings.limits(&request);
 
     if request.allow_public && !settings.allow_public {
@@ -116,7 +118,7 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
 
     let title = format!(
         "Scanning {} ({} addresses)",
-        scan.targets,
+        identify::clip(&scan.targets),
         plan.addresses.len()
     );
     let context = Context {
@@ -173,8 +175,16 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
     app.audit(
         "discovery.scan",
         None,
-        format!("Started a discovery scan of `{}`", started.targets),
-        json!({"scan_id": scan_id, "addresses": started.planned, "allow_public": started.allow_public}),
+        format!(
+            "Started a discovery scan of `{}`",
+            identify::clip(&started.targets)
+        ),
+        json!({
+            "scan_id": scan_id,
+            "targets": started.targets,
+            "addresses": started.planned,
+            "allow_public": started.allow_public,
+        }),
     );
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
 }
@@ -265,10 +275,9 @@ async fn run(
 
     let results = ctx
         .for_each(addresses.clone(), concurrency.max(1), |ctx, address| {
-            let (app, context, state, known, ignored, streamed, probed, scan_id) = (
+            let (app, context, known, ignored, streamed, probed, scan_id) = (
                 app.clone(),
                 context.clone(),
-                state.clone(),
                 &known,
                 &ignored,
                 streamed.clone(),
@@ -284,19 +293,8 @@ async fn run(
                 }
                 identify::resolve_name(&context, address, &mut found).await;
                 finish_find(&app, &mut found, known, ignored, "", "", &context.ports);
-                state.push_live(&scan_id, found.clone());
-                let already = streamed.fetch_add(1, Ordering::Relaxed);
-                if already < FOUND_EVENTS {
-                    app.publish(
-                        "discovery.found",
-                        &json!({"scan_id": scan_id, "host": found}),
-                    );
-                } else if already == FOUND_EVENTS {
-                    ctx.info(format!(
-                        "more than {FOUND_EVENTS} hosts have answered; the rest are in the scan's results rather than in events"
-                    ));
-                }
                 ctx.status(format!("{} answered", found.address));
+                report(&ctx, &scan_id, &streamed, found);
                 Ok(true)
             }
         })
@@ -306,7 +304,7 @@ async fn run(
     flusher.abort();
     let _ = flusher.await;
 
-    let cancelled = results
+    let mut cancelled = results
         .iter()
         .any(|result| matches!(result, Err(error) if error.code == "cancelled"));
     for error in results.iter().filter_map(|result| result.as_ref().err()) {
@@ -315,56 +313,24 @@ async fn run(
         }
     }
 
-    // The finds stay live — readable as they were — until the final set is
-    // stored: what follows can take a while (it asks the resolver).
-    let mut hosts = state.live(&scan.id).unwrap_or_default();
-    // The neighbour table knows the hardware address of every host on a
-    // segment this machine is attached to — including hosts that ignored
-    // every probe but could not ignore an ARP request.
+    // The finds stay live — readable as they come — until the final set is
+    // stored: reading the neighbour table can take a while (it asks the
+    // resolver), and can be stopped like the sweep itself.
     if !cancelled {
-        ctx.status("reading this machine's neighbour table");
-        let neighbours = neighbour_map(&context).await;
-        let swept: std::collections::HashSet<String> =
-            addresses.iter().map(ToString::to_string).collect();
-        let answered: std::collections::HashSet<String> =
-            hosts.iter().map(|host| host.address.clone()).collect();
-        for host in &mut hosts {
-            identify::attach_mac(host, &neighbours);
-        }
-        for (address, neighbour) in &neighbours {
-            if answered.contains(address) || !swept.contains(address) {
-                continue;
-            }
-            let Ok(parsed) = address.parse::<IpAddr>() else {
-                continue;
-            };
-            let mut found = Found {
-                address: address.clone(),
-                alive: true,
-                via: "arp".into(),
-                found_at: util::now_ms(),
-                ..Found::default()
-            };
-            found.say(
-                "alive",
-                "arp",
-                format!(
-                    "answered neighbour discovery on {} although it ignored every probe",
-                    neighbour.interface
-                ),
-            );
-            identify::attach_mac(&mut found, &neighbours);
-            // Every probe, SNMP included, was already sent to it in the sweep
-            // and went unanswered; only its name is left to ask, of the resolver.
-            identify::resolve_name(&context, parsed, &mut found).await;
-            finish_find(&app, &mut found, &known, &ignored, "", "", &context.ports);
-            app.publish(
-                "discovery.found",
-                &json!({"scan_id": scan.id, "host": found}),
-            );
-            hosts.push(found);
-        }
+        let sweep = Sweep {
+            scan_id: &scan.id,
+            context: &context,
+            known: &known,
+            ignored: &ignored,
+            streamed: &streamed,
+        };
+        cancelled = match read_neighbours(&ctx, &sweep, &addresses, concurrency).await {
+            Ok(()) => false,
+            Err(error) if error.code == "cancelled" => true,
+            Err(error) => return Err(error),
+        };
     }
+    let mut hosts = state.live(&scan.id).unwrap_or_default();
     hosts.sort_by_key(|host| host.address.parse::<IpAddr>().ok());
     db::put_hosts(&app, &scan.id, &hosts)?;
     state.end_live(&scan.id);
@@ -395,7 +361,7 @@ async fn run(
             Ok(Value::Null)
         };
     }
-    db::prune(&app, DiscoverySettings::load(&app).keep_scans as usize)?;
+    db::prune(&app)?;
 
     let summary = json!({
         "scan_id": scan.id,
@@ -421,6 +387,105 @@ async fn run(
     Ok(summary)
 }
 
+/// What the steps of a sweep share.
+struct Sweep<'a> {
+    scan_id: &'a str,
+    context: &'a Context,
+    known: &'a Known,
+    ignored: &'a HashSet<String>,
+    /// Finds announced so far.
+    streamed: &'a AtomicU64,
+}
+
+/// Keep a find where it can be read, and announce it: one by one up to the
+/// cap, and after that not at all, because by then a screen reads them.
+fn report(ctx: &JobCtx, scan_id: &str, streamed: &AtomicU64, found: Found) {
+    let app = ctx.app();
+    db::state(app).push_live(scan_id, found.clone());
+    let already = streamed.fetch_add(1, Ordering::Relaxed);
+    if already < FOUND_EVENTS {
+        app.publish(
+            "discovery.found",
+            &json!({"scan_id": scan_id, "host": found}),
+        );
+    } else if already == FOUND_EVENTS {
+        ctx.info(format!(
+            "more than {FOUND_EVENTS} hosts have answered; the rest are in the scan's results rather than in events"
+        ));
+    }
+}
+
+/// What this machine's neighbour table adds once every address was probed: the
+/// hardware address of each host on a segment this machine is attached to, and
+/// the hosts that ignored every probe but could not ignore an ARP request.
+async fn read_neighbours(
+    ctx: &JobCtx,
+    sweep: &Sweep<'_>,
+    addresses: &[IpAddr],
+    concurrency: usize,
+) -> AppResult<()> {
+    ctx.status("reading this machine's neighbour table");
+    let context = sweep.context;
+    let neighbours = ctx.race(async { Ok(neighbour_map(context).await) }).await?;
+    let mut answered = HashSet::new();
+    db::state(ctx.app()).amend_live(sweep.scan_id, |host| {
+        identify::attach_mac(host, &neighbours);
+        answered.insert(host.address.clone());
+    });
+
+    // Every probe, SNMP included, was already sent to them in the sweep and
+    // went unanswered; only their names are left to ask, of the resolver. As
+    // many at a time as the sweep probed: a resolver that does not know an
+    // address may say so only by letting the time run out.
+    let silent: Vec<(IpAddr, &Neighbour)> = addresses
+        .iter()
+        .filter_map(|address| {
+            let text = address.to_string();
+            let neighbour = neighbours.get(&text)?;
+            (!answered.contains(&text)).then_some((*address, neighbour))
+        })
+        .collect();
+    let mut named = futures::stream::iter(silent)
+        .map(|(address, neighbour)| {
+            let neighbours = &neighbours;
+            async move {
+                let mut found = Found {
+                    address: address.to_string(),
+                    alive: true,
+                    via: "arp".into(),
+                    found_at: util::now_ms(),
+                    ..Found::default()
+                };
+                found.say(
+                    "alive",
+                    "arp",
+                    format!(
+                        "answered neighbour discovery on {} although it ignored every probe",
+                        neighbour.interface
+                    ),
+                );
+                identify::attach_mac(&mut found, neighbours);
+                identify::resolve_name(context, address, &mut found).await;
+                found
+            }
+        })
+        .buffered(concurrency.max(1));
+    while let Some(mut found) = ctx.race(async { Ok(named.next().await) }).await? {
+        let (known, ignored) = (sweep.known, sweep.ignored);
+        finish_find(
+            ctx.app(),
+            &mut found,
+            known,
+            ignored,
+            "",
+            "",
+            &context.ports,
+        );
+        report(ctx, sweep.scan_id, sweep.streamed, found);
+    }
+    Ok(())
+}
+
 /// The last steps every find goes through, whether it came from a sweep, the
 /// neighbour table or a crawl. `tried` is the TCP ports that were actually
 /// tried on it: none for a find nothing was sent to.
@@ -428,7 +493,7 @@ pub fn finish_find(
     app: &App,
     found: &mut Found,
     known: &Known,
-    ignored: &std::collections::HashSet<String>,
+    ignored: &HashSet<String>,
     site: &str,
     role: &str,
     tried: &[u16],
@@ -439,7 +504,7 @@ pub fn finish_find(
     identify::suggest(found, site, role, tried);
 }
 
-async fn neighbour_map(context: &Context) -> HashMap<String, nocturne_netprobe::local::Neighbour> {
+async fn neighbour_map(context: &Context) -> HashMap<String, Neighbour> {
     context
         .probes
         .neighbours()
@@ -475,7 +540,9 @@ async fn consoles_or_none(app: &App) -> Consoles {
 
 /// Re-read what may have changed since the scan ran: what is in the inventory
 /// now, and what the user has since chosen to ignore. A find is a record of
-/// what answered, not of what Nocturne managed at the time.
+/// what answered, not of what Nocturne managed at the time. The names they
+/// would get are given again too: `hosts` is every find of the scan, and which
+/// names are shared shows only among all of them.
 pub async fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
     let known = Known::load(app, &consoles_or_none(app).await)?;
     let ignored = db::ignored_set(app)?;
@@ -489,6 +556,7 @@ pub async fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
         known.mark(host);
         host.ignored = ignored.contains(&host.address);
     }
+    identify::name_together(hosts);
     Ok(())
 }
 

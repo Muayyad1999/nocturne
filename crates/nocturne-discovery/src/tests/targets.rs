@@ -1,5 +1,7 @@
 //! What a sweep may and may not be pointed at.
 
+use std::net::IpAddr;
+
 use serde_json::json;
 
 use super::support;
@@ -204,6 +206,26 @@ async fn the_never_scan_list_wins_over_the_request() {
         "{}",
         error.message
     );
+}
+
+#[tokio::test]
+async fn an_ipv4_address_in_ipv6_spelling_is_the_ipv4_host_it_reaches() {
+    let never = ["10.9.0.0/16".to_string()];
+    // It gets past no rule that is about that host…
+    let error = plan("::ffff:10.9.0.5", 16, true, &never).await.unwrap_err();
+    assert!(error.message.contains("never-scan"), "{}", error.message);
+    let error = plan("::ffff:224.0.0.5", 16, true, &[]).await.unwrap_err();
+    assert!(error.message.contains("multicast"), "{}", error.message);
+    // …a private one is no public address, and it is not two hosts.
+    let kept = plan("::ffff:10.0.0.5, 10.0.0.5", 16, false, &[])
+        .await
+        .unwrap();
+    assert_eq!(kept.addresses, ["10.0.0.5".parse::<IpAddr>().unwrap()]);
+    assert!(!kept.public);
+    // The list itself may spell its blocks that way.
+    let never = ["::ffff:10.9.0.0/112".to_string()];
+    let error = plan("10.9.0.5", 16, true, &never).await.unwrap_err();
+    assert!(error.message.contains("never-scan"), "{}", error.message);
 }
 
 #[tokio::test]

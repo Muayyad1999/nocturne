@@ -8,7 +8,7 @@
 //! open ports suggest and the SNMP credential that already answered, and the
 //! first login is the user's own doing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use nocturne_app::inventory::{self, DeviceInput};
 use nocturne_app::model::{Device, MonitorSpec, Transport, collections::DEVICES};
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::db;
+use crate::identify;
 use crate::model::{Evidence, Found};
 use crate::scan::SNMP_PORT;
 
@@ -100,18 +101,12 @@ pub struct Added {
 pub async fn preview(app: &App, params: &AddParams) -> AppResult<Preview> {
     transport_override(&params.defaults)?;
     let hosts = chosen(app, params).await?;
-    let existing: Vec<Device> = app.store().list(DEVICES)?;
-    let mut names = Names {
-        inventory: existing
-            .iter()
-            .map(|device| device.name.to_lowercase())
-            .collect(),
-        import: HashSet::new(),
-    };
-    let mut rows = Vec::new();
-    for found in hosts {
-        rows.push(row(&found, &params.defaults, &mut names));
-    }
+    let joining = hosts.iter().filter(|found| left_out(found).is_none());
+    let mut names = Names::of(app, joining)?;
+    let rows: Vec<PreviewRow> = hosts
+        .iter()
+        .map(|found| row(found, &params.defaults, &mut names))
+        .collect();
     Ok(Preview {
         scan_id: params.scan_id.clone(),
         new: rows.iter().filter(|row| row.status == "new").count(),
@@ -246,26 +241,87 @@ fn transport_override(defaults: &Defaults) -> AppResult<Option<&str>> {
     }
 }
 
-/// Names that a new device cannot have, in lower case: the inventory requires
-/// them to be unique.
-struct Names {
-    /// Of the devices that are there.
-    inventory: HashSet<String>,
-    /// Of the devices this import adds.
-    import: HashSet<String>,
+/// The names that the finds joining the inventory together get.
+///
+/// The inventory takes a name once, and a name that two devices would both
+/// have says nothing about which of them is which. Wherever that would happen
+/// the address goes in the name, for each of those that join: the first of
+/// forty devices with the factory's name is no more *the* one than the last.
+pub(crate) struct Names {
+    /// Names nobody can have any more, in lower case: the inventory's, and the
+    /// ones given out here.
+    taken: HashSet<String>,
+    /// How many of the finds that join would get each name, in lower case.
+    wanted: HashMap<String, usize>,
 }
 
 impl Names {
-    /// Give `name` to a device of this import, or say who has it already.
-    fn take(&mut self, name: &str) -> Result<(), String> {
-        let key = name.to_lowercase();
-        if self.inventory.contains(&key) {
-            return Err(format!("a device named `{name}` already exists"));
+    pub(crate) fn of<'a>(
+        app: &App,
+        joining: impl IntoIterator<Item = &'a Found>,
+    ) -> AppResult<Names> {
+        let devices: Vec<Device> = app.store().list(DEVICES)?;
+        let mut wanted = HashMap::new();
+        for found in joining {
+            *wanted
+                .entry(found.suggested.name.to_ascii_lowercase())
+                .or_default() += 1;
         }
-        if !self.import.insert(key) {
-            return Err(format!("this import adds another device named `{name}`"));
+        Ok(Names {
+            taken: devices
+                .iter()
+                .map(|device| device.name.to_ascii_lowercase())
+                .collect(),
+            wanted,
+        })
+    }
+
+    /// The name `found` joins with, and why it is not the suggested one when
+    /// it is not. An error says why there is no name left for it.
+    pub(crate) fn give(&mut self, found: &Found) -> Result<(String, Option<String>), String> {
+        let wanted = &found.suggested.name;
+        let key = wanted.to_ascii_lowercase();
+        let sharing = self.wanted.get(&key).copied().unwrap_or_default();
+        let (name, why) = if self.taken.contains(&key) {
+            (
+                identify::with_address(wanted, &found.address),
+                Some(format!(
+                    "a device named `{wanted}` already exists, so the address was appended"
+                )),
+            )
+        } else if sharing > 1 {
+            (
+                identify::with_address(wanted, &found.address),
+                Some(format!(
+                    "{sharing} of the devices being added would be named `{wanted}`, so each has its address appended"
+                )),
+            )
+        } else {
+            (wanted.clone(), None)
+        };
+        if !self.taken.insert(name.to_ascii_lowercase()) {
+            return Err(format!(
+                "another device is already named `{name}`: rename that one first"
+            ));
         }
-        Ok(())
+        Ok((name, why))
+    }
+}
+
+/// Why a find is not added, or `None` when it can be. In this order: being in
+/// the inventory says more than being ignored.
+fn left_out(found: &Found) -> Option<String> {
+    if let Some(device) = &found.device_name {
+        Some(format!("already in the inventory as `{device}`"))
+    } else if found.lab_id.is_some() {
+        Some(
+            "it exists only inside a lab, where none of the lab's devices holds it: there is no device on the real network to add"
+                .to_string(),
+        )
+    } else if found.ignored {
+        Some("on the ignore list".to_string())
+    } else {
+        None
     }
 }
 
@@ -306,40 +362,20 @@ fn row(found: &Found, defaults: &Defaults, names: &mut Names) -> PreviewRow {
         ));
     }
 
-    let (status, reason) = if let Some(device) = &found.device_name {
-        (
-            "skip",
-            Some(format!("already in the inventory as `{device}`")),
-        )
-    } else if found.lab_id.is_some() {
-        (
-            "skip",
-            Some(
-                "it exists only inside a lab, where none of the lab's devices holds it: there is no device on the real network to add"
-                    .to_string(),
-            ),
-        )
-    } else if found.ignored {
-        ("skip", Some("on the ignore list".to_string()))
-    } else {
-        ("new", None)
-    };
-
-    // Only a device that is added takes a name: one that is skipped would
-    // otherwise push its address into the name of one that is not.
+    // Only a find that joins needs a name of its own; one that is left out is
+    // shown by the name it has.
     let mut name = found.suggested.name.clone();
-    if status == "new"
-        && let Err(taken) = names.take(&name)
-    {
-        // The address is what tells two devices of the same name apart, so it
-        // goes in the name.
-        name = format!("{name} ({})", found.address);
-        evidence.push(Evidence::new(
-            "suggested.name",
-            "inventory",
-            format!("{taken}, so the address was appended"),
-        ));
-        let _ = names.take(&name);
+    let mut reason = left_out(found);
+    if reason.is_none() {
+        match names.give(found) {
+            Ok((given, why)) => {
+                name = given;
+                if let Some(why) = why {
+                    evidence.push(Evidence::new("suggested.name", "inventory", why));
+                }
+            }
+            Err(taken) => reason = Some(taken),
+        }
     }
 
     let snmp_credential_id = found
@@ -368,7 +404,7 @@ fn row(found: &Found, defaults: &Defaults, names: &mut Names) -> PreviewRow {
         snmp_credential_id,
         snmp_port,
         credential_id: defaults.credential_id.clone(),
-        status: status.to_string(),
+        status: if reason.is_none() { "new" } else { "skip" }.to_string(),
         reason,
         evidence,
     }

@@ -70,7 +70,6 @@ async fn the_preview_says_what_would_be_created_and_why_before_anything_is() {
             .find(|row| row["address"] == address)
             .unwrap_or_else(|| panic!("a row for {address}"))
     };
-    assert_eq!(row("10.0.0.1")["name"], "CORE1");
     assert_eq!(row("10.0.0.1")["transport"], "ssh");
     assert_eq!(row("10.0.0.1")["profile"], "test_ios");
     assert_eq!(row("10.0.0.1")["site"], "HQ");
@@ -90,11 +89,13 @@ async fn the_preview_says_what_would_be_created_and_why_before_anything_is() {
     assert_eq!(row("10.0.0.3")["name"], "10.0.0.3");
     assert_eq!(row("10.0.0.3")["transport"], "none");
 
-    assert_eq!(
-        row("10.0.0.4")["name"],
-        "CORE1 (10.0.0.4)",
-        "two devices calling themselves the same thing are told apart by address"
-    );
+    for address in ["10.0.0.1", "10.0.0.4"] {
+        assert_eq!(
+            row(address)["name"],
+            format!("CORE1 ({address})"),
+            "two devices calling themselves the same thing are told apart by address"
+        );
+    }
 
     // Nothing was created by previewing.
     assert!(lab.app.store().list::<Device>(DEVICES).unwrap().is_empty());
@@ -257,7 +258,16 @@ async fn the_ignore_list_is_listed_reversible_and_only_takes_addresses() {
         )
         .await
         .unwrap();
+    // The same host in IPv6 spelling is the same entry.
+    lab.app
+        .rpc(
+            "discovery.ignore",
+            json!({"addresses": ["::ffff:10.0.0.7"], "note": "the lift controller"}),
+        )
+        .await
+        .unwrap();
     let listed = lab.app.rpc("discovery.ignored", json!({})).await.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
     assert_eq!(listed[0]["address"], "10.0.0.7");
     assert_eq!(listed[0]["note"], "the lift controller");
     assert!(listed[0]["at"].as_i64().unwrap() > 0);
@@ -645,17 +655,27 @@ async fn an_address_in_a_name_says_who_has_the_name_already() {
     let (lab, scan_id, _community) = scanned().await;
     let ask = json!({"scan_id": scan_id, "addresses": ["10.0.0.1", "10.0.0.4"]});
 
-    // Two finds that both call themselves CORE1, and no such device yet.
+    // Two finds that both call themselves CORE1, and no such device yet: the
+    // first of them is no more CORE1 than the second.
     let preview = lab.app.rpc("discovery.preview", ask.clone()).await.unwrap();
-    let (name, why) = naming(&preview, "10.0.0.1");
+    for address in ["10.0.0.1", "10.0.0.4"] {
+        let (name, why) = naming(&preview, address);
+        assert_eq!(name, format!("CORE1 ({address})"));
+        assert_eq!(
+            why,
+            [
+                "snmp: the device calls itself `CORE1` (sysName)",
+                "inventory: 2 of the devices being added would be named `CORE1`, so each has its address appended"
+            ]
+        );
+    }
+
+    // One of them alone has the name to itself.
+    let alone = json!({"scan_id": scan_id, "addresses": ["10.0.0.4"]});
+    let preview = lab.app.rpc("discovery.preview", alone).await.unwrap();
+    let (name, why) = naming(&preview, "10.0.0.4");
     assert_eq!(name, "CORE1");
     assert_eq!(why.len(), 1, "{why:?}");
-    let (name, why) = naming(&preview, "10.0.0.4");
-    assert_eq!(name, "CORE1 (10.0.0.4)");
-    assert_eq!(
-        why.last().unwrap(),
-        "inventory: this import adds another device named `CORE1`, so the address was appended"
-    );
 
     // And once there is one.
     lab.app

@@ -41,9 +41,10 @@ use nocturne_netprobe::local::Neighbour;
 use serde_json::json;
 
 use crate::db;
-use crate::model::{Found, OpenPort, ProfileFind, SnmpFind, Suggested};
+use crate::model::{Evidence, Found, OpenPort, ProfileFind, SnmpFind, Suggested};
 use crate::probe::{Probes, Rate};
 use crate::snmp::Credential;
+use crate::targets;
 
 /// Everything one scan's identification step needs, shared between its tasks.
 pub struct Context {
@@ -314,43 +315,10 @@ pub fn match_profile(app: &App, found: &mut Found) {
 
 /// What `discovery.add` would create, and why.
 ///
-/// The name is the device's own (`sysName`), else the short form of its
-/// reverse-DNS name, else the address — in that order, because that is the
-/// order of how much the device itself had to do with the answer. `tried`
-/// is the TCP ports that were actually tried on it, which is all a transport
-/// suggestion can rest on: a port nobody tried is not a closed port.
+/// `tried` is the TCP ports that were actually tried on it, which is all a
+/// transport suggestion can rest on: a port nobody tried is not a closed port.
 pub fn suggest(found: &mut Found, site: &str, role: &str, tried: &[u16]) {
-    let (name, source, detail) = match found
-        .snmp
-        .as_ref()
-        .and_then(|snmp| snmp.sys_name.clone())
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-    {
-        Some(name) => (
-            name.clone(),
-            "snmp",
-            format!("the device calls itself `{name}` (sysName)"),
-        ),
-        None => match found
-            .hostname
-            .as_deref()
-            .map(short_name)
-            .filter(|name| !name.is_empty())
-        {
-            Some(name) => (
-                name.clone(),
-                "dns",
-                format!("named after its reverse-DNS name `{name}`"),
-            ),
-            None => (
-                found.address.clone(),
-                "address",
-                "nothing named it, so the address is the name".to_string(),
-            ),
-        },
-    };
-    found.say("suggested.name", source, detail);
+    name(found, 1);
 
     let (transport, source, reason) = suggested_transport(found, tried);
     found.say("suggested.transport", source, reason);
@@ -369,7 +337,7 @@ pub fn suggest(found: &mut Found, site: &str, role: &str, tried: &[u16]) {
     }
 
     found.suggested = Suggested {
-        name,
+        name: std::mem::take(&mut found.suggested.name),
         transport: transport.to_string(),
         role: role.to_string(),
         profile: found
@@ -380,6 +348,98 @@ pub fn suggest(found: &mut Found, site: &str, role: &str, tried: &[u16]) {
         site: site.to_string(),
         snmp_credential_id: found.snmp.as_ref().map(|snmp| snmp.credential_id.clone()),
     };
+}
+
+/// Give a find the name it would join the inventory with, and say what that
+/// rests on.
+///
+/// The device's own (`sysName`), else the short form of its reverse-DNS name,
+/// else the address — in that order, because that is the order of how much
+/// the device itself had to do with the answer. `sharing` is how many
+/// addresses of its scan reverse DNS gives that short name: a wildcard record
+/// or a provider's generic name says nothing about which of them is which, so
+/// the address stays part of it.
+fn name(found: &mut Found, sharing: usize) {
+    let own = found
+        .snmp
+        .as_ref()
+        .and_then(|snmp| snmp.sys_name.as_deref())
+        .map(one_line)
+        .filter(|name| !name.is_empty());
+    let (name, source, detail) = match (own, given_name(found)) {
+        (Some(name), _) => {
+            let detail = format!("the device calls itself `{name}` (sysName)");
+            (name, "snmp", detail)
+        }
+        (None, Some(name)) if sharing > 1 => (
+            with_address(&name, &found.address),
+            "dns",
+            format!(
+                "reverse DNS gives {sharing} addresses of this scan the name `{name}`, so the address is part of it"
+            ),
+        ),
+        (None, Some(name)) => {
+            let detail = format!("named after its reverse-DNS name `{name}`");
+            (name, "dns", detail)
+        }
+        (None, None) => (
+            found.address.clone(),
+            "address",
+            match &found.hostname {
+                Some(name) => format!(
+                    "reverse DNS says only `{name}`, which every machine calls itself, so the address is the name"
+                ),
+                None => "nothing named it, so the address is the name".to_string(),
+            },
+        ),
+    };
+    // In the place of the line it had: a scan is named again whenever it is
+    // read, and the evidence keeps the order in which things were learned.
+    let line = Evidence::new("suggested.name", source, detail);
+    match found
+        .evidence
+        .iter_mut()
+        .find(|said| said.field == "suggested.name")
+    {
+        Some(said) => *said = line,
+        None => found.evidence.push(line),
+    }
+    found.suggested.name = name;
+}
+
+/// Name the finds of a scan again, now that they are seen together: only then
+/// does it show which names reverse DNS gives to more than one of them.
+pub fn name_together(hosts: &mut [Found]) {
+    let mut given: HashMap<String, usize> = HashMap::new();
+    for name in hosts.iter().filter_map(given_name) {
+        *given.entry(name.to_ascii_lowercase()).or_default() += 1;
+    }
+    for host in hosts {
+        let sharing = given_name(host)
+            .and_then(|name| given.get(&name.to_ascii_lowercase()).copied())
+            .unwrap_or_default();
+        name(host, sharing);
+    }
+}
+
+/// What reverse DNS calls the device at an address, in short. `localhost` is
+/// nobody's: it is what a machine calls itself, and what many resolvers
+/// answer for any address in 127.0.0.0/8 (RFC 6761, RFC 6303).
+fn given_name(found: &Found) -> Option<String> {
+    found
+        .hostname
+        .as_deref()
+        .map(short_name)
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("localhost"))
+}
+
+/// A name that keeps the address it was found at, which is what tells two
+/// devices of one name apart. One that has it already stays as it is.
+pub fn with_address(name: &str, address: &str) -> String {
+    if name == address || name.ends_with(&format!("({address})")) {
+        return name.to_string();
+    }
+    format!("{name} ({address})")
 }
 
 /// The transport a find suggests, the source it rests on, and why.
@@ -680,12 +740,27 @@ impl Known {
 fn normalise(address: &str) -> Option<String> {
     address
         .trim()
-        .parse::<IpAddr>()
+        .parse()
         .ok()
-        .map(|ip| ip.to_string())
+        .map(|address| targets::canonical(address).to_string())
 }
 
-fn clip(text: &str) -> String {
+/// The longest name an agent may give itself (`sysName`, RFC 3418).
+const LONGEST_NAME: usize = 255;
+
+/// A name as one line of a sane length. An agent may say anything: a line
+/// break in a name would pass for a line of its own in the notes of the device
+/// that is made from it.
+fn one_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(LONGEST_NAME) {
+        Some((end, _)) => line[..end].to_string(),
+        None => line,
+    }
+}
+
+/// A text as one line that fits in a sentence.
+pub(crate) fn clip(text: &str) -> String {
     let text = text.trim().replace(['\n', '\r'], " ");
     if text.chars().count() <= 120 {
         return text;

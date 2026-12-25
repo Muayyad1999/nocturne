@@ -18,7 +18,9 @@
 //!   never logged into.
 //! * **It never crawls into something it could not identify.** A candidate
 //!   becomes a seed for the next level only when it is in the inventory, or
-//!   when `add` was asked for *and* the profile registry recognised it.
+//!   when `add` was asked for *and* the profile registry recognised it. What
+//!   a level identified is added once all of it has answered, because only
+//!   then does it show which of them would get one name.
 //! * **The SNMP credentials are the ones the request named**, and nothing
 //!   else is ever tried.
 //! * **A lab device's tables name addresses inside its lab.** A simulated
@@ -32,9 +34,11 @@
 //! * **A candidate on the real network gets the sweep's leash**: nothing is
 //!   sent to an address in the never-scan list, nor to public address space
 //!   unless the crawl asks for it and the settings allow it. Such a
-//!   candidate is still reported, with the reason it was not probed.
+//!   candidate is still reported, with the reason it was not probed. And a
+//!   crawl probes no more addresses than a sweep may cover (`max_hosts`):
+//!   what is over that is left out and counted.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +53,7 @@ use nocturne_drivers::model::Kind;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::add::Names;
 use crate::db;
 use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
@@ -63,8 +68,9 @@ use crate::targets;
 const ARP_PER_DEVICE: usize = 256;
 /// Next hops taken from one device's routing table, for the same reason.
 const ROUTES_PER_DEVICE: usize = 128;
-/// Candidates one crawl will probe, whatever its seeds hold.
-const MAX_CANDIDATES: u64 = 4_096;
+/// Seeds a crawl's record names. One can start from every device there is, and
+/// the list of scans is no place for five thousand names.
+const SEEDS_NAMED: usize = 20;
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -167,6 +173,8 @@ impl Leash {
 /// How far a crawl goes and what it may do on the way.
 struct Plan {
     depth: u32,
+    /// The most candidates it may probe.
+    max_probed: u64,
     /// Candidates probed at the same time.
     concurrency: usize,
     add: bool,
@@ -178,7 +186,7 @@ struct Plan {
 }
 
 pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
-    let settings = DiscoverySettings::load(app);
+    let settings = DiscoverySettings::load(app)?;
     if request.allow_public && !settings.allow_public {
         return Err(AppError::forbidden(
             "this installation does not allow probing public address space. Turn on `allow_public` under Settings → Discovery first",
@@ -205,11 +213,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     let ports = nocturne_netprobe::tcp::parse_ports(&ports)
         .map_err(|error| AppError::invalid(error.to_string()))?;
 
-    let targets = seeds
-        .iter()
-        .map(|device| device.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let targets = name_seeds(&seeds);
     let scan = Scan {
         id: util::new_id(),
         kind: "crawl".into(),
@@ -239,6 +243,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     let add = request.add;
     let plan = Plan {
         depth,
+        max_probed: u64::from(settings.max_hosts),
         concurrency: settings.concurrency as usize,
         add,
         use_arp: request.use_arp,
@@ -269,10 +274,35 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     app.audit(
         "discovery.crawl",
         None,
-        format!("Started a neighbour crawl from `{targets}`"),
-        json!({"scan_id": scan_id, "depth": depth, "add": add, "allow_public": request.allow_public}),
+        format!(
+            "Started a neighbour crawl from `{}`",
+            identify::clip(&targets)
+        ),
+        json!({
+            "scan_id": scan_id,
+            "seed_device_ids": request.seed_device_ids,
+            "seeds": seeds.len(),
+            "depth": depth,
+            "add": add,
+            "allow_public": request.allow_public,
+        }),
     );
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
+}
+
+/// The seeds as the crawl's record names them: all of them, or the first few
+/// and how many more there are.
+fn name_seeds(seeds: &[Device]) -> String {
+    let named = seeds
+        .iter()
+        .take(SEEDS_NAMED)
+        .map(|device| device.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match seeds.len().saturating_sub(SEEDS_NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
 }
 
 /// The devices a crawl starts from: the ones named, or the whole inventory
@@ -308,9 +338,9 @@ struct Crawl {
     /// How many of them were read, and how many could not be.
     read: u32,
     failed: u32,
-    /// Every address reported so far, with the lab it is in: one find per
-    /// address and world, the first time it is met (by the shortest path).
-    reported: HashSet<(Option<String>, String)>,
+    /// Every address met so far, with the lab it is in: one find per address
+    /// and world, the first time it is met (by the shortest path).
+    met: HashSet<(Option<String>, String)>,
     /// Lab devices whose addresses this crawl has already tried to read.
     lab_read: HashSet<String>,
     /// Finds kept.
@@ -318,6 +348,8 @@ struct Crawl {
     /// Candidates something was sent to, and whether one was a public address.
     probed: u64,
     public: bool,
+    /// Candidates left out because the crawl had probed as many as it may.
+    left_out: u64,
     /// When what it has so far was last written down.
     flushed: tokio::time::Instant,
 }
@@ -329,11 +361,12 @@ impl Crawl {
             visited: HashSet::new(),
             read: 0,
             failed: 0,
-            reported: HashSet::new(),
+            met: HashSet::new(),
             lab_read: HashSet::new(),
             found: 0,
             probed: 0,
             public: false,
+            left_out: 0,
             flushed: tokio::time::Instant::now(),
         }
     }
@@ -384,7 +417,7 @@ impl Crawl {
 
     /// The crawl's counters, on its record.
     fn count(&self, record: &mut Scan, context: &Context, hosts: &[Found]) {
-        record.planned = hosts.len() as u32;
+        record.planned = self.met.len() as u32;
         record.probed = self.probed as u32;
         record.probes_sent = context.rate.sent();
         record.allow_public = self.public;
@@ -432,7 +465,7 @@ async fn run(
             Ok(Value::Null)
         };
     };
-    db::prune(&app, DiscoverySettings::load(&app).keep_scans as usize)?;
+    db::prune(&app)?;
 
     let summary = json!({
         "scan_id": scan.id,
@@ -571,10 +604,7 @@ async fn walk(
         for candidate in candidates {
             ctx.check()?;
             let address = candidate.address.to_string();
-            if !crawl
-                .reported
-                .insert((candidate.lab.clone(), address.clone()))
-            {
+            if !crawl.met.insert((candidate.lab.clone(), address.clone())) {
                 continue;
             }
             if let Some(hit) = known.get(candidate.lab.as_deref(), &address).cloned() {
@@ -618,11 +648,11 @@ async fn walk(
                 crawl.report(ctx, context, found);
                 continue;
             }
-            if crawl.probed + to_probe.len() as u64 >= MAX_CANDIDATES {
-                ctx.warn(format!(
-                    "stopping at {MAX_CANDIDATES} candidates; narrow the seeds or the depth to go further"
-                ));
-                break;
+            if crawl.probed + to_probe.len() as u64 >= plan.max_probed {
+                // Only this one: a device that is managed further down the
+                // tables costs no probe, and is still read.
+                crawl.left_out += 1;
+                continue;
             }
             to_probe.push(candidate);
         }
@@ -642,6 +672,7 @@ async fn walk(
             })
             .buffered(plan.concurrency.max(1));
         let mut done = 0usize;
+        let mut identified: Vec<Candidate> = Vec::new();
         while let Some((candidate, mut found)) =
             ctx.race(async { Ok(answers.next().await) }).await?
         {
@@ -660,26 +691,7 @@ async fn walk(
                 &context.ports,
             );
             if plan.add && found.identified() && !found.ignored {
-                match add_device(&app, &found, &candidate) {
-                    Ok(device) => {
-                        ctx.info(format!(
-                            "added `{}` ({}) found through `{}`",
-                            device.name, found.address, candidate.told_by.device_name
-                        ));
-                        found.say(
-                            "device_id",
-                            "inventory",
-                            format!("this crawl added it as `{}`", device.name),
-                        );
-                        found.device_id = Some(device.id.clone());
-                        found.device_name = Some(device.name);
-                        next.push((device.id, candidate.path.clone()));
-                    }
-                    Err(error) => ctx.warn(format!(
-                        "`{}` could not be added: {}",
-                        found.address, error.message
-                    )),
-                }
+                identified.push(candidate);
             } else if plan.add && !found.alive {
                 ctx.info(format!(
                     "`{}` did not answer, so no device type could be matched and it was neither added nor crawled",
@@ -694,10 +706,82 @@ async fn walk(
             crawl.report(ctx, context, found);
         }
         drop(answers);
+        next.extend(add_identified(ctx, &crawl.scan_id, &identified)?);
         frontier = next;
         crawl.flush(&app, context);
     }
+    if crawl.left_out > 0 {
+        ctx.warn(format!(
+            "{} more address(es) were named than this crawl may probe, so nothing was sent to them and they are not in the list: a crawl probes at most {} (`max_hosts` under Settings → Discovery). Start from fewer devices, or go fewer levels out",
+            crawl.left_out, plan.max_probed
+        ));
+    }
     Ok(())
+}
+
+/// Add what one level identified, now that all of it has answered: only then
+/// does it show which of them would get one name. The devices added are the
+/// next to be read, each with the chain that led to it.
+fn add_identified(
+    ctx: &JobCtx,
+    scan_id: &str,
+    identified: &[Candidate],
+) -> AppResult<Vec<(String, Vec<String>)>> {
+    let mut added = Vec::new();
+    if identified.is_empty() {
+        return Ok(added);
+    }
+    let app = ctx.app();
+    let state = db::state(app);
+    let mut finds = state.live(scan_id).unwrap_or_default();
+    identify::name_together(&mut finds);
+    let finds: HashMap<&str, &Found> = finds
+        .iter()
+        .filter(|found| found.lab_id.is_none())
+        .map(|found| (found.address.as_str(), found))
+        .collect();
+    let joining: Vec<(&Candidate, &Found)> = identified
+        .iter()
+        .filter_map(|candidate| {
+            let found = finds.get(candidate.address.to_string().as_str())?;
+            Some((candidate, *found))
+        })
+        .collect();
+    let mut names = Names::of(app, joining.iter().map(|(_, found)| *found))?;
+    for (candidate, found) in joining {
+        ctx.check()?;
+        let made = names
+            .give(found)
+            .map_err(AppError::conflict)
+            .and_then(|given| add_device(app, found, candidate, given));
+        let device = match made {
+            Ok(device) => device,
+            Err(error) => {
+                ctx.warn(format!(
+                    "`{}` could not be added: {}",
+                    found.address, error.message
+                ));
+                continue;
+            }
+        };
+        ctx.info(format!(
+            "added `{}` ({}) found through `{}`",
+            device.name, found.address, candidate.told_by.device_name
+        ));
+        state.amend_live(scan_id, |find| {
+            if find.lab_id.is_none() && find.address == found.address {
+                find.device_id = Some(device.id.clone());
+                find.device_name = Some(device.name.clone());
+                find.say(
+                    "device_id",
+                    "inventory",
+                    format!("this crawl added it as `{}`", device.name),
+                );
+            }
+        });
+        added.push((device.id, candidate.path.clone()));
+    }
+    Ok(added)
 }
 
 /// Read the interfaces of a lab's devices that nothing has read yet, through
@@ -858,6 +942,17 @@ async fn read_tables(
                 lab: lab.clone(),
             });
         }
+        if hops.len() > ROUTES_PER_DEVICE {
+            ctx.device(
+                &device.id,
+                "info",
+                format!(
+                    "`{}` routes through {} next hops; only the first {ROUTES_PER_DEVICE} are candidates",
+                    device.name,
+                    hops.len()
+                ),
+            );
+        }
     }
     Ok(candidates)
 }
@@ -1000,16 +1095,21 @@ fn seed_site(app: &App, candidate: &Candidate) -> String {
         .unwrap_or_default()
 }
 
-/// Add a crawled device with the seed's credential and site.
-fn add_device(app: &App, found: &Found, candidate: &Candidate) -> AppResult<Device> {
+/// Add a crawled device with the seed's credential and site, under the name
+/// it was given and with the reason when that is not the one it was found by.
+fn add_device(
+    app: &App,
+    found: &Found,
+    candidate: &Candidate,
+    (name, why): (String, Option<String>),
+) -> AppResult<Device> {
     let seed = inventory::get(app, &candidate.told_by.device_id)?;
-    let existing: Vec<Device> = app.store().list(DEVICES)?;
-    let mut name = found.suggested.name.clone();
-    if existing
-        .iter()
-        .any(|device| device.name.eq_ignore_ascii_case(&name))
-    {
-        name = format!("{name} ({})", found.address);
+    let mut notes = format!(
+        "Found by a neighbour crawl: {}",
+        describe(&candidate.told_by)
+    );
+    if let Some(why) = why {
+        notes.push_str(&format!("\nIts name: {why}"));
     }
     let transport = match found.suggested.transport.as_str() {
         "ssh" => Transport::Ssh,
@@ -1026,10 +1126,7 @@ fn add_device(app: &App, found: &Found, candidate: &Candidate) -> AppResult<Devi
             credential_id: seed.credential_id.clone(),
             site: Some(seed.site.clone()),
             role: Some(found.suggested.role.clone()),
-            notes: Some(format!(
-                "Found by a neighbour crawl: {}",
-                describe(&candidate.told_by)
-            )),
+            notes: Some(notes),
             monitor: Some(MonitorSpec {
                 enabled: true,
                 icmp: true,
@@ -1048,10 +1145,10 @@ fn parse_address(text: &str) -> Option<IpAddr> {
     if text.is_empty() {
         return None;
     }
-    let address: IpAddr = text.split('/').next()?.parse().ok()?;
+    let address = targets::canonical(text.split('/').next()?.parse().ok()?);
     // The same refusals a sweep makes: never probe multicast, broadcast or
     // the unspecified address, whatever a device's table says.
-    if crate::targets::unprobeable(address).is_some() || address.is_loopback() {
+    if targets::unprobeable(address).is_some() || address.is_loopback() {
         return None;
     }
     Some(address)

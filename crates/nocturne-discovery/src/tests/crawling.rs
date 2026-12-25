@@ -743,6 +743,86 @@ async fn an_empty_list_of_seeds_is_refused_and_does_not_become_every_device() {
     assert_eq!(seeds, ["SW1", "SW2"]);
 }
 
+#[tokio::test]
+async fn devices_a_crawl_adds_under_one_name_are_told_apart_by_their_address() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    let fake = FakeDevice::new("SW1");
+    let ports: Vec<String> = (2..=6)
+        .map(|last| format!("GigabitEthernet0/{last}"))
+        .collect();
+    let addresses: Vec<String> = (2..=6).map(|last| format!("10.0.0.{last}")).collect();
+    let entries: Vec<(&str, &str, &str, &str)> = ports
+        .iter()
+        .zip(&addresses)
+        .map(|(port, address)| (port.as_str(), "Switch", address.as_str(), "Switch IGMP"))
+        .collect();
+    neighbours(&fake, &entries);
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    // Two switches with the factory's name, two that reverse DNS calls by the
+    // name of a wildcard record, and one with a name of its own.
+    for address in ["10.0.0.2", "10.0.0.3"] {
+        probes.host(
+            address,
+            FakeHost::alive().snmp("public", support::ios_sysinfo("Switch")),
+        );
+    }
+    for address in ["10.0.0.4", "10.0.0.5"] {
+        probes.host(
+            address,
+            FakeHost::alive()
+                .port(22, Some("SSH-2.0-TestIOS"))
+                .ptr("host.pool.example"),
+        );
+    }
+    probes.host(
+        "10.0.0.6",
+        FakeHost::alive().snmp("public", support::ios_sysinfo("EDGE6")),
+    );
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({
+            "seed_device_ids": [sw1], "depth": 1, "credential_ids": [community],
+            "add": true, "use_arp": false,
+        }),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+
+    let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
+    let added = |address: &str| {
+        devices
+            .iter()
+            .find(|device| device.address == address)
+            .unwrap_or_else(|| panic!("{address} was added: {:?}", job.log))
+    };
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    for (address, name) in [
+        ("10.0.0.2", "Switch (10.0.0.2)"),
+        ("10.0.0.3", "Switch (10.0.0.3)"),
+        ("10.0.0.4", "host (10.0.0.4)"),
+        ("10.0.0.5", "host (10.0.0.5)"),
+        ("10.0.0.6", "EDGE6"),
+    ] {
+        assert_eq!(added(address).name, name);
+        assert_eq!(support::host_at(&hosts, address)["device_name"], name);
+    }
+    assert!(
+        added("10.0.0.2")
+            .notes
+            .contains("2 of the devices being added would be named `Switch`"),
+        "the device says where its name comes from:\n{}",
+        added("10.0.0.2").notes
+    );
+    assert_eq!(
+        support::evidence_for(support::host_at(&hosts, "10.0.0.4"), "suggested.name"),
+        [
+            "dns: reverse DNS gives 2 addresses of this scan the name `host`, so the address is part of it"
+        ]
+    );
+}
+
 // ------------------------------------------------- how a crawl runs and ends
 
 #[tokio::test]
@@ -1725,6 +1805,158 @@ async fn a_crawl_never_probes_what_a_sweep_may_not_touch() {
         !probes.sent().iter().any(|sent| sent.address == "10.9.0.5"),
         "{:?}",
         probes.sent()
+    );
+}
+
+#[tokio::test]
+async fn a_table_cannot_hide_a_kept_out_address_behind_another_spelling() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("EDGE1");
+    // 10.9.0.5 and 203.0.113.1, as IPv6 spells them: a packet to either goes
+    // to that IPv4 host.
+    neighbours(
+        &fake,
+        &[
+            ("GigabitEthernet0/1", "PLC-1", "::ffff:10.9.0.5", "Host"),
+            (
+                "GigabitEthernet0/2",
+                "isp-gw",
+                "::ffff:203.0.113.1",
+                "Router",
+            ),
+        ],
+    );
+    let (edge, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"never_scan": ["10.9.0.0/16"], "allow_public": true}}),
+        )
+        .await
+        .unwrap();
+
+    let ask = json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false});
+    let (scan_id, _) = crawl(&lab, ask).await;
+    assert_eq!(probes.sent(), []);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    for (address, why) in [("10.9.0.5", "never-scan"), ("203.0.113.1", "public")] {
+        let reason = support::evidence_for(support::host_at(&hosts, address), "address");
+        assert!(reason.len() == 1 && reason[0].contains(why), "{reason:?}");
+    }
+
+    // Asked for, public space is probed; the never-scan list holds all the same.
+    let ask =
+        json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false, "allow_public": true});
+    crawl(&lab, ask).await;
+    let probed: std::collections::BTreeSet<String> =
+        probes.sent().into_iter().map(|sent| sent.address).collect();
+    assert_eq!(probed, ["203.0.113.1".to_string()].into());
+}
+
+#[tokio::test]
+async fn a_crawl_probes_no_more_than_a_scan_may_cover_and_still_reads_what_is_managed() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fakes = [FakeDevice::new("SW1"), FakeDevice::new("SW2")];
+    // SW1 knows six addresses, and the last of them is SW2's.
+    arp_table(&fakes[0], 6);
+    arp_table(&fakes[1], 0);
+    let (sw1, _first) = support::on_the_network(&lab, &fakes[0], "HQ").await;
+    let (sw2, _second) = support::on_the_network(&lab, &fakes[1], "HQ").await;
+    collect::store(
+        &lab.app,
+        &sw2,
+        Kind::Interfaces,
+        vec![json!({"name": "Vlan1", "ipv4": ["10.0.4.6/24"]})],
+        "cli",
+    )
+    .unwrap();
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"max_hosts": 2, "ports": "22"}}),
+        )
+        .await
+        .unwrap();
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1], "depth": 2, "use_arp": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let probed: Vec<String> = probes
+        .sent_of("echo")
+        .into_iter()
+        .map(|sent| sent.address)
+        .collect();
+    assert_eq!(probed, ["10.0.4.1", "10.0.4.2"]);
+
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let listed: Vec<&str> = hosts
+        .iter()
+        .map(|host| host["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["10.0.4.1", "10.0.4.2", "10.0.4.6"]);
+    assert_eq!(
+        support::host_at(&hosts, "10.0.4.6")["device_id"],
+        sw2,
+        "a managed device costs no probe, so the limit does not hide it"
+    );
+    let record = scan_record(&lab, &scan_id).await;
+    assert_eq!(record["devices_read"], 2, "and it is read in its turn");
+    assert_eq!(record["probed"], 2);
+    assert_eq!(record["found"], 3);
+    assert_eq!(
+        record["planned"], 6,
+        "the record says how many addresses were named: {record:#}"
+    );
+    let left_out: Vec<&str> = job
+        .log
+        .iter()
+        .filter(|line| line.level == "warn")
+        .map(|line| line.message.as_str())
+        .collect();
+    assert!(
+        left_out.len() == 1
+            && left_out[0].starts_with("3 more address(es) were named")
+            && left_out[0].contains("at most 2 (`max_hosts`"),
+        "once, with how many and what to do: {left_out:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_crawl_from_a_great_many_devices_names_the_first_and_counts_the_rest() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let mut ids = Vec::new();
+    for index in 1..=25 {
+        let created = lab
+            .app
+            .rpc(
+                "devices.create",
+                json!({"name": format!("seed-{index:02}"), "address": format!("10.0.9.{index}"), "transport": "none"}),
+            )
+            .await
+            .unwrap();
+        ids.push(created["id"].as_str().unwrap().to_string());
+    }
+    let (scan_id, _) = crawl(&lab, json!({"seed_device_ids": ids, "depth": 1})).await;
+    let targets = scan_record(&lab, &scan_id).await["targets"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        targets.starts_with("seed-01, seed-02, ") && targets.ends_with("seed-20 and 5 more"),
+        "{targets}"
+    );
+    let audits = support::audit_entries(&lab.app, "discovery.crawl");
+    assert_eq!(audits.len(), 1);
+    let (message, body) = &audits[0];
+    assert!(message.chars().count() < 200, "{message}");
+    assert_eq!(body["seeds"], 25);
+    assert_eq!(
+        body["seed_device_ids"],
+        json!(ids),
+        "what was asked for is on record in full"
     );
 }
 

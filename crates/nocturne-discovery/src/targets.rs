@@ -100,7 +100,7 @@ pub async fn plan(
             sweep::expand_targets(token, limit).map_err(invalid)?
         };
         let mut kept = 0usize;
-        for address in expanded {
+        for address in expanded.into_iter().map(canonical) {
             if let Some(reason) = unprobeable(address) {
                 return Err(AppError::invalid(format!(
                     "`{token}` includes {address}, which is {reason}"
@@ -170,10 +170,29 @@ pub fn never_scan_blocks(entries: &[String]) -> AppResult<Vec<IpNet>> {
                         "`{token}` in the never-scan list is not an address or a CIDR block"
                     ))
                 })?;
-            blocks.push(block);
+            blocks.push(canonical_block(block));
         }
     }
     Ok(blocks)
+}
+
+/// An address as it is on the wire. `::ffff:10.9.0.5` is 10.9.0.5 in another
+/// spelling (RFC 4291, 2.5.5.2): a packet to it goes to that IPv4 host, so
+/// every rule about that host has to see it as one.
+pub fn canonical(address: IpAddr) -> IpAddr {
+    address.to_canonical()
+}
+
+/// A block in the same terms as the addresses it is compared with.
+fn canonical_block(block: IpNet) -> IpNet {
+    match (block, canonical(block.network())) {
+        (IpNet::V6(v6), IpAddr::V4(network)) if v6.prefix_len() >= 96 => {
+            ipnet::Ipv4Net::new(network, v6.prefix_len() - 96)
+                .map(IpNet::V4)
+                .unwrap_or(block)
+        }
+        _ => block,
+    }
 }
 
 /// Host addresses in a block, as a sweep counts them: the network and

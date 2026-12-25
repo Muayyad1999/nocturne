@@ -26,6 +26,7 @@
 //!    A request may ask for *less* than the settings allow and never for more
 //!    (it may wait longer for an answer: that sends nothing more), and a block
 //!    in `never_scan` is dropped from the plan whatever the request says.
+//!    Settings that cannot be read are no leash, so then no scan starts.
 //! 3. **Targets are vetted before a packet is sent** ([`targets`]):
 //!    multicast, broadcast and unspecified addresses are refused outright;
 //!    anything that is not private, link-local, unique-local or loopback is
@@ -88,6 +89,7 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
         settings::SECTION,
         &settings::DiscoverySettings::default(),
     );
+    nocturne_app::settings::check_writes(builder, settings::SECTION, settings::check_write);
     builder.state(db::DiscoveryState::default());
     // A scan that was running when the process ended did not finish; without
     // this it would sit in the list as `running` for ever.
