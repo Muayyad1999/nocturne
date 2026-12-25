@@ -168,7 +168,7 @@ left out for a reason stand under *Out* there.
 | CH-03 | Nothing is overwritten by itself | D8 | `A` take what is seen, `K` keep what is written, `J` have somebody look. Each is a step with a name and a time. |
 | CH-04 | Many settled at once | D8 | Select, then one key. The message counts "9 cords, 5 cameras", opens the list, and has one Undo. |
 | CH-05 | Every fact shows source and age | D1 | A sign beside each value: eye, pen, chain, tilde; "Sara, 3 March", "SW-B2, 2 minutes ago" on pointing, focus or tap. |
-| CH-06 | Unknown is never free | D8 | *Free ports* has groups that never mix; "silent, watched for 4 days: not known" is its own. |
+| CH-06 | Unknown is never free | D8 | *Free ports* has groups that never mix; "quiet, watched for 4 days: not known" is its own. |
 | CH-07 | Unused since when | D8 | "No link since 21 May, says the switch", or "watched 90 of the last 96 days". No address, no power and no link are counted, not the switch's own "last input". |
 | CH-08 | Sleepers are protected | D8 | *Sleeper…* on a port, or a use that may sleep: "quiet; wakes once a month". It is in no group of free ports. |
 | CH-09 | The ends agree, the middle is as written | D8 | The word *Agrees* always says so for panel ports; a panel or a jack shows a pen, never an eye. |
@@ -217,7 +217,7 @@ left out for a reason stand under *Out* there.
 | UN-10 | Honest about several in a row | D3 | "On ATTIC-B or ATTIC-EAST: both hang on SW-B2 port 12", until a test or a person tells them apart. |
 | UN-11 | The slide switch is written down | D3 | A field on the box: default, extend, isolated, each with one line of what it does; it explains 10 Mb/s and cameras that cannot see each other. |
 | UN-12 | A power budget by adding up | D16 | On the box: "58 of 65 W at the highest need of its eight cameras, infrared included"; what is not known stands beside it. |
-| UN-13 | Dropouts after dark | D16 | A hint on the box: "Camera 21 and 22 fell out on 9 nights, never by day: the budget, or their infrared", with the times. |
+| UN-13 | Dropouts after dark | D16 | A hint on the box: "Camera 21 and 22 fell out on 9 nights, never by day": perhaps the power budget, because infrared comes on, or a timer, or a restart at night; with the times. |
 | UN-14 | A moved camera's port is doubted | D4 | The old port reads "Camera 14 is elsewhere now", struck through and not freed, with *Take it out*. |
 | UN-15 | Honest about restarts | D4 | On such a camera: *Restart it through its own page*, *Power of the port above (8 go dark: names)*, *Switched outlet*, or "somebody has to go". |
 | UN-16 | The largest unnamed one first | D3 | *Probably there* is sorted by how many are behind it; naming the first repairs the most cameras at once. |
