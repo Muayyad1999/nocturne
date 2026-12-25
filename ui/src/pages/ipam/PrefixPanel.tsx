@@ -52,6 +52,8 @@ export interface PrefixPanelProps {
   labNames: LabNames;
   selectedAddress: string | null;
   onSelectAddress: (ip: string) => void;
+  rereading: boolean;
+  onReread: (deviceIds: readonly string[]) => void;
   onEdit: () => void;
   onSplit: () => void;
   onFreeSpace: () => void;
@@ -67,6 +69,8 @@ export function PrefixPanel({
   labNames,
   selectedAddress,
   onSelectAddress,
+  rereading,
+  onReread,
   onEdit,
   onSplit,
   onFreeSpace,
@@ -210,7 +214,13 @@ export function PrefixPanel({
       <KeyValue items={facts} layout="rows" className={styles.facts} />
 
       <Panel title="Addresses" padding="md" actions={<AddRecord onAddRecord={onAddRecord} />}>
-        <AddressGrid detail={detail} selected={selectedAddress} onSelect={onSelectAddress} />
+        <AddressGrid
+          detail={detail}
+          selected={selectedAddress}
+          onSelect={onSelectAddress}
+          rereading={rereading}
+          onReread={onReread}
+        />
       </Panel>
 
       {(detail.taken.length > 0 || detail.not_read.length > 0) && (

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LabName, PrefixRow } from '@/api/types/ipam';
 import {
+  ancestorsOf,
   contentsText,
   descendantsOf,
   groupPrefixes,
@@ -157,6 +158,18 @@ describe('the containment tree', () => {
     expect(visibleRows(group, new Set())[0]?.children).toBe(1);
     expect(descendantsOf(group, 'root')).toEqual(['mid', 'leaf']);
     expect(descendantsOf(group, 'leaf')).toEqual([]);
+  });
+
+  it('knows which branches to open so that a block can be seen', () => {
+    const rows = [
+      prefix({ id: 'a', cidr: '10.0.0.0/8' }),
+      prefix({ id: 'b', cidr: '10.1.0.0/16', parent_id: 'a' }),
+      prefix({ id: 'c', cidr: '10.1.2.0/24', parent_id: 'b' }),
+      prefix({ id: 'd', cidr: '10.9.0.0/16', parent_id: 'not in this answer' }),
+    ];
+    expect(ancestorsOf(rows, 'c')).toEqual(['b', 'a']);
+    expect(ancestorsOf(rows, 'a')).toEqual([]);
+    expect(ancestorsOf(rows, 'gone')).toEqual([]);
   });
 
   it('puts what is left of a deleted lab after the labs that are there', () => {

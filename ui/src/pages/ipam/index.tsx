@@ -9,9 +9,11 @@
  *
  * * a block with `source: "discovered"` is labelled as nobody's plan, and
  *   shows the interface it was inferred from rather than a bare badge;
- * * the address grid has four states, not two, and the empty one reads "no
- *   record, nothing seen" beside the engine's own note about what that does
- *   and does not mean, and beside what was actually collected;
+ * * the address grid does not know "free" and "used": the empty state reads
+ *   "no record, nothing seen", beside the engine's own note about what that
+ *   does and does not mean, and beside what was actually collected;
+ * * an address has holders, from when until when, and the drawer says who had
+ *   it on a given afternoon, or that nobody was looking then;
  * * disagreements are shown as disagreements, with both sides and the
  *   evidence, and nothing offers to resolve one;
  * * reconciliation leads with coverage — "nobody looked" and "it is not there"
@@ -38,7 +40,7 @@ import {
   ShieldAlert,
   Wand2,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type {
   Address,
@@ -65,25 +67,34 @@ import { Splitter } from '@/design/Splitter';
 import { TabPanel, Tabs, type TabItem } from '@/design/Tabs';
 import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { Tooltip } from '@/design/Tooltip';
+import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 import { AddressDetail } from './AddressDetail';
 import { AddressDialog, type AddressDialogMode } from './AddressDialog';
-import { Conflicts } from './Conflicts';
+import { rangeText } from './addresses';
+import { Conflicts, PutAsideList } from './Conflicts';
 import {
+  useAddress,
+  useCanPing,
   useConflicts,
   useDeleteAddress,
   useDeletePrefix,
   useDeleteVlan,
+  useDevices,
+  useDismissConflict,
   useExport,
+  useHere,
   useImport,
   useIpamInstalled,
   useLabNames,
   useLearn,
-  useNextAddress,
-  useNextPrefix,
   usePrefix,
   usePrefixes,
   useReconcile,
+  useReopenConflict,
+  useReread,
   useReserveAddress,
   useSaveAddress,
   useSavePrefix,
@@ -93,19 +104,33 @@ import {
   useSummary,
   useSync,
   useVlans,
-  useDeviceNames,
+  type AddressKey,
 } from './data';
 import { FreeSpaceDialog } from './FreeSpaceDialog';
 import styles from './ipam.module.css';
 import { LearnDialog } from './LearnDialog';
+import { pingSources } from './ping';
 import { PrefixDialog } from './PrefixDialog';
 import { PrefixPanel } from './PrefixPanel';
 import { PrefixTree, treeEmptyText } from './PrefixTree';
+import { PutAsideDialog } from './PutAsideDialog';
+import { asideText } from './put-aside';
 import { Reconcile } from './Reconcile';
+import { RereadStrip } from './RereadStrip';
+import { tablesText } from './reread';
 import { SearchPanel } from './SearchPanel';
 import { SplitDialog } from './SplitDialog';
 import { TransferDialog, type TransferKind } from './TransferDialog';
-import { groupPrefixes, siteLabel, sitesOf, visibleRows, type Group } from './tree';
+import {
+  ancestorsOf,
+  groupPrefixes,
+  labIdOf,
+  siteLabel,
+  sitesOf,
+  visibleRows,
+  type Group,
+  type LabNames,
+} from './tree';
 import { VlanDialog } from './VlanDialog';
 import { Vlans } from './Vlans';
 
@@ -155,33 +180,80 @@ function NotInstalled() {
   );
 }
 
+/** What the form of an address was opened for. */
+interface AddressForm {
+  mode: AddressDialogMode;
+  ip: string;
+  count: number;
+  address: Address | null;
+  prefixId: string | null;
+  cidr: string | null;
+  scope: string;
+}
+
+const NO_ROWS: readonly PrefixRow[] = [];
+
+function keyOf(address: AddressKey | null): string | null {
+  return address === null ? null : `${address.scope} ${address.ip}`;
+}
+
 function Ipam() {
   const [params, setParams] = useSearchParams();
   const tab: Tab = isTab(params.get('tab')) ? (params.get('tab') as Tab) : 'prefixes';
-  const setTab = (next: Tab) => {
-    const copy = new URLSearchParams(params);
-    if (next === 'prefixes') copy.delete('tab');
-    else copy.set('tab', next);
-    setParams(copy, { replace: true });
-  };
+  const ip = params.get('address');
+  const ipScope = params.get('scope') ?? '';
+  /** The address whose drawer is open. In the link, so that others can lead here. */
+  const opened = useMemo<AddressKey | null>(
+    () => (ip === null || ip === '' ? null : { ip, scope: ipScope }),
+    [ip, ipScope],
+  );
 
   const [site, setSite] = useState('');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedIp, setSelectedIp] = useState<string | null>(null);
+  /** Which of the two panes is on screen where there is room for one. */
+  const [narrow, setNarrow] = useState<'list' | 'block'>('list');
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  /** A block that was opened from elsewhere and has to be seen in the list. */
+  const [reveal, setReveal] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const openedHere = useRef<string | null>(null);
+
+  /**
+   * Everything the link of this screen holds, changed at once: of two changes
+   * in one press the second would put back what the first has taken out.
+   */
+  const go = (next: { tab?: Tab; address?: AddressKey | null }) => {
+    const copy = new URLSearchParams(params);
+    if (next.tab !== undefined) {
+      if (next.tab === 'prefixes') copy.delete('tab');
+      else copy.set('tab', next.tab);
+    }
+    if (next.address !== undefined) {
+      openedHere.current = keyOf(next.address);
+      copy.delete('address');
+      copy.delete('scope');
+      if (next.address !== null) {
+        copy.set('address', next.address.ip);
+        if (next.address.scope !== '') copy.set('scope', next.address.scope);
+      }
+    }
+    setParams(copy, { replace: true });
+  };
 
   // --------------------------------------------------------------- the reads
 
-  const labNames = useLabNames();
-  const deviceName = useDeviceNames();
   const summary = useSummary();
   const prefixes = usePrefixes(useMemo(() => ({ ...(site ? { site } : {}) }), [site]));
+  const rows = prefixes.data ?? NO_ROWS;
+  const labNames = useLabNames(rows);
+  const devices = useDevices();
   const detail = usePrefix(selectedId);
   const search = useSearch(query);
-  const conflicts = useConflicts(tab === 'conflicts');
-  const reconcile = useReconcile(site, tab === 'reconcile');
+  const openedDetail = useAddress(opened);
+  const reread = useReread();
+  const here = useHere();
+  const can = useCanPing();
 
   // -------------------------------------------------------------- the writes
 
@@ -196,6 +268,8 @@ function Ipam() {
   const sync = useSync();
   const learn = useLearn();
   const importCsv = useImport();
+  const dismiss = useDismissConflict();
+  const reopen = useReopenConflict();
 
   // ---------------------------------------------------------- dialog state
 
@@ -203,20 +277,12 @@ function Ipam() {
     open: boolean;
     prefix: PrefixRow | null;
     cidr: string;
-  }>({ open: false, prefix: null, cidr: '' });
-  const [addressDialog, setAddressDialog] = useState<{
-    open: boolean;
-    mode: AddressDialogMode;
-    ip: string;
-    address: Address | null;
-    prefixId: string | null;
-  }>({ open: false, mode: 'record', ip: '', address: null, prefixId: null });
+    site: string;
+  }>({ open: false, prefix: null, cidr: '', site: '' });
+  const [addressForm, setAddressForm] = useState<AddressForm | null>(null);
   const [splitting, setSplitting] = useState(false);
-  const [freeSpace, setFreeSpace] = useState<{ open: boolean; length: number; count: number }>({
-    open: false,
-    length: 24,
-    count: 3,
-  });
+  const [freeSpace, setFreeSpace] = useState(false);
+  const [aside, setAside] = useState<Conflict | null>(null);
   const [transfer, setTransfer] = useState<{
     open: boolean;
     tab: 'import' | 'export';
@@ -233,14 +299,6 @@ function Ipam() {
     row: null,
   });
 
-  const selectedPrefix = detail.data?.prefix ?? null;
-
-  const nextPrefix = useNextPrefix(
-    freeSpace.open && selectedId ? { parent_id: selectedId, len: freeSpace.length } : null,
-  );
-  const nextAddresses = useNextAddress(
-    freeSpace.open && selectedId ? { prefix_id: selectedId, count: freeSpace.count } : null,
-  );
   const exported = useExport(
     transfer.open && transfer.tab === 'export'
       ? { kind: transfer.kind, include_observed: transfer.includeObserved }
@@ -249,161 +307,132 @@ function Ipam() {
 
   // ------------------------------------------------------------ derived data
 
-  const rows = prefixes.data ?? [];
+  const selectedPrefix = detail.data?.prefix ?? null;
   const groups = useMemo(() => groupPrefixes(rows, labNames), [rows, labNames]);
   const sites = useMemo(() => sitesOf(rows, labNames), [rows, labNames]);
   const rowsOf = (group: Group) => visibleRows(group, collapsed);
 
   // The first block in address order, so the panel is never empty for no
-  // reason; a selection the user made always wins.
+  // reason; a selection the user made always wins. While the list is being
+  // read there is no first one, and a selection is not thrown away for that.
+  const listed = prefixes.data !== undefined;
   useEffect(() => {
+    if (!listed) return;
     if (selectedId !== null && rows.some((row) => row.id === selectedId)) return;
-    const first = groups[0]?.roots[0]?.row.id ?? null;
-    setSelectedId(first);
-  }, [groups, rows, selectedId]);
+    setSelectedId(groups[0]?.roots[0]?.row.id ?? null);
+  }, [listed, groups, rows, selectedId]);
 
-  const selectedAddress: Address | null = useMemo(() => {
-    if (selectedIp === null) return null;
-    return detail.data?.addresses.find((address) => address.ip === selectedIp) ?? null;
-  }, [detail.data, selectedIp]);
+  /** The row the drawer was opened from, shown until the whole answer is here. */
+  const openedRow =
+    opened !== null && opened.scope === (labIdOf(selectedPrefix?.site) === null ? '' : selectedPrefix?.site)
+      ? (detail.data?.addresses.find((address) => address.ip === opened.ip) ?? null)
+      : null;
 
-  const scope = selectedPrefix?.site?.startsWith('lab:') ? selectedPrefix.site : '';
+  const pingFrom = useMemo(
+    () =>
+      pingSources({
+        here,
+        can,
+        lab: labIdOf(selectedPrefix?.site),
+        block: selectedPrefix?.devices ?? [],
+        devices,
+        own: [],
+      }),
+    [here, can.here, can.devices, selectedPrefix, devices],
+  );
+
+  // -------------------------------------------------------------- navigation
+
+  /** Chooses a block, wherever in the list it is. */
+  const showPrefix = (id: string) => {
+    setSelectedId(id);
+    setReveal(id);
+    setNarrow('block');
+    setQuery('');
+    if (!rows.some((row) => row.id === id)) setSite('');
+  };
+
+  const openPrefix = (id: string) => {
+    showPrefix(id);
+    go({ tab: 'prefixes', address: null });
+  };
 
   /**
-   * The site of a block, so an address hit knows which namespace it is in.
-   * The search answer carries the blocks it matched; the tree has the rest.
+   * An address with its block behind it. One that is in no block has nothing
+   * behind it, so whatever is on screen stays there.
    */
-  const siteOf = useMemo(() => {
-    const sites = new Map<string, string | undefined>();
-    for (const row of [...rows, ...(search.data?.prefixes ?? [])]) sites.set(row.id, row.site);
-    return (prefixId: string) => sites.get(prefixId);
-  }, [rows, search.data]);
+  const openAddress = (address: AddressKey, prefixId: string | null) => {
+    if (prefixId === null) {
+      go({ address });
+      return;
+    }
+    showPrefix(prefixId);
+    go({ tab: 'prefixes', address });
+  };
 
-  usePageHeader({
-    title: areaLabel,
-    actions: (
-      <Button
-        icon={Plus}
-        variant="primary"
-        onClick={() => setPrefixDialog({ open: true, prefix: null, cidr: '' })}
-      >
-        Add a block
-      </Button>
-    ),
-  });
+  const openConflict = (conflict: Conflict) => {
+    const isAddress = conflict.kind === 'duplicate_ip' || conflict.kind === 'outside_any_prefix';
+    if (isAddress) {
+      openAddress({ ip: conflict.subject, scope: conflict.scope }, conflict.prefix_id);
+      return;
+    }
+    const prefixId =
+      conflict.prefix_id ?? conflict.involved.find((side) => side.prefix_id)?.prefix_id;
+    if (prefixId) openPrefix(prefixId);
+  };
 
-  // The one honest summary of this screen's own completeness.
-  useStatusItem(
-    summary.data
-      ? {
-          id: 'ipam.summary',
-          order: 40,
-          label: `${formatCount(summary.data.prefixes)} blocks · ${formatCount(
-            summary.data.addresses,
-          )} records · ${formatCount(summary.data.observations)} sightings`,
-          tone:
-            summary.data.conflicts > 0
-              ? 'crit'
-              : summary.data.devices_never_collected > 0
-                ? 'warn'
-                : 'ok',
-          detail:
-            summary.data.devices_never_collected > 0
-              ? `${plural(summary.data.devices_never_collected, 'device')} of ${formatCount(
-                  summary.data.devices_total,
-                )} have never been collected from, so everything here is only that complete.`
-              : 'Records are what people wrote down; sightings are what devices reported. They are counted separately.',
-          onSelect: () => setTab('reconcile'),
-        }
-      : null,
-  );
+  const findMac = (mac: string) => {
+    setQuery(mac);
+    setNarrow('block');
+    go({ tab: 'prefixes', address: null });
+  };
 
-  useEffect(
-    () =>
-      registerCommand({
-        id: 'ipam.search',
-        title: 'Search blocks, addresses and VLANs',
-        group: 'IPAM',
-        keywords: ['ip', 'subnet', 'prefix', 'mac', 'host'],
-        shortcut: '/',
-        icon: Search,
-        run: () => searchRef.current?.focus(),
-      }),
-    [],
-  );
+  // A block that was opened from elsewhere is shown in the list as well, with
+  // every branch around it open.
+  useEffect(() => {
+    if (reveal === null || !rows.some((row) => row.id === reveal)) return;
+    const above = new Set(ancestorsOf(rows, reveal));
+    setCollapsed((current) =>
+      [...current].some((id) => above.has(id))
+        ? new Set([...current].filter((id) => !above.has(id)))
+        : current,
+    );
+    setReveal(null);
+  }, [reveal, rows]);
 
-  useEffect(
-    () =>
-      registerCommand({
-        id: 'ipam.add',
-        title: 'Add an address block',
-        group: 'IPAM',
-        keywords: ['prefix', 'subnet', 'document'],
-        icon: Plus,
-        run: () => setPrefixDialog({ open: true, prefix: null, cidr: '' }),
-      }),
-    [],
-  );
-
-  useEffect(
-    () =>
-      registerCommand({
-        id: 'ipam.sync',
-        title: 'Re-read the collected addresses',
-        group: 'IPAM',
-        keywords: ['sync', 'arp', 'interfaces', 'refresh'],
-        icon: RotateCw,
-        run: () => runSync(),
-      }),
-    [],
-  );
-
-  useEffect(
-    () =>
-      registerCommand({
-        id: 'ipam.reconcile',
-        title: 'Compare the plan with the network',
-        group: 'IPAM',
-        keywords: ['reconcile', 'coverage', 'drift'],
-        icon: ScanSearch,
-        run: () => setTab('reconcile'),
-      }),
-    [],
-  );
+  // A link led here from another screen: its block is chosen when the answer
+  // says which one it is.
+  const openedKey = keyOf(opened);
+  const openedPrefix = openedDetail.data ? (openedDetail.data.prefix?.id ?? '') : null;
+  const follow = useEffectEvent((prefixId: string) => showPrefix(prefixId));
+  useEffect(() => {
+    if (openedKey === null || openedKey === openedHere.current || openedPrefix === null) return;
+    openedHere.current = openedKey;
+    if (openedPrefix !== '') follow(openedPrefix);
+  }, [openedKey, openedPrefix]);
 
   // ---------------------------------------------------------------- actions
+
+  const addBlock = (cidr = '', into = site) =>
+    setPrefixDialog({ open: true, prefix: null, cidr, site: into });
 
   const runSync = () => {
     sync.mutate(
       {},
       {
         onSuccess: (result) => {
-          toast.success('The collected addresses were read again', {
-            description: `${plural(result.addresses_updated, 'sighting')} recorded · ${plural(
-              result.prefixes_added,
-              'block',
-            )} discovered · ${plural(result.addresses_aged_out, 'ARP sighting')} forgotten${
-              result.conflicts.length > 0
-                ? ` · ${plural(result.conflicts.length, 'conflict')} found`
-                : ''
-            }`,
+          toast.success('The stored tables were worked through again', {
+            description: `No device was asked. ${tablesText(result.oldest_table, result.newest_table)}. ${plural(
+              result.addresses_updated,
+              'sighting',
+            )} · ${plural(result.prefixes_added, 'block')} discovered · ${plural(
+              result.addresses_aged_out,
+              'old sighting',
+            )} forgotten.`,
           });
         },
       },
     );
-  };
-
-  /**
-   * Free space is asked about one block, so the child length it starts from is
-   * that block's own length plus one — from the toolbar as well as from the
-   * panel, which otherwise asked for a /24 inside a /24.
-   */
-  const openFreeSpace = () => {
-    const cidr = selectedPrefix?.cidr;
-    const length = cidr
-      ? Math.min((Number(cidr.split('/')[1] ?? 24) || 24) + 1, cidr.includes(':') ? 128 : 32)
-      : freeSpace.length;
-    setFreeSpace({ ...freeSpace, open: true, length });
   };
 
   const toggle = (id: string, open: boolean) => {
@@ -415,19 +444,13 @@ function Ipam() {
     });
   };
 
-  const openPrefix = (id: string) => {
-    setSelectedId(id);
-    setQuery('');
-    setTab('prefixes');
-  };
-
   const removePrefix = async (row: PrefixRow) => {
     const sure = await confirm({
       title: `Delete the record for ${row.cidr}?`,
       description:
         `Only the record goes. Child blocks are kept and hang off its parent, address records inside it point at the parent instead, and every sighting stays exactly as it was — no device is touched.` +
         (row.source === 'discovered'
-          ? ' This block was discovered from a sighting, so the next sync will find it again.'
+          ? ' This block was discovered from a sighting, so it will be found again.'
           : ''),
       confirmLabel: 'Delete the record',
       tone: 'danger',
@@ -438,6 +461,7 @@ function Ipam() {
       {
         onSuccess: (result) => {
           setSelectedId(null);
+          setNarrow('list');
           toast.success(`Deleted the record for ${result.cidr}`, {
             description: `${plural(result.children_reparented, 'child block')} reparented · ${plural(
               result.addresses_repointed,
@@ -459,10 +483,10 @@ function Ipam() {
     });
     if (!sure) return;
     deleteAddress.mutate(
-      { ip: address.ip, scope },
+      { ip: address.ip, scope: address.scope },
       {
         onSuccess: (result) => {
-          setSelectedIp(null);
+          go({ address: null });
           toast.success(`Deleted the record for ${result.ip}`, {
             description:
               result.observations_left > 0
@@ -535,22 +559,136 @@ function Ipam() {
     );
   };
 
-  const openConflictSubject = (conflict: Conflict) => {
-    const prefixId = conflict.involved.find((side) => side.prefix_id)?.prefix_id;
-    if (prefixId) {
-      openPrefix(prefixId);
-      return;
-    }
-    // An address conflict: the search takes it to its record and its block.
-    setQuery(conflict.subject);
-    setTab('prefixes');
+  const takeUp = (conflict: Conflict) =>
+    reopen.mutate(
+      { id: conflict.id },
+      { onSuccess: () => toast.success(`${conflict.subject} counts again`) },
+    );
+
+  /** What was written, and what the engine had to say about it. */
+  const written = (title: string, warnings: readonly string[]) => {
+    if (warnings.length === 0) toast.success(title);
+    else toast.warning(title, { description: `${warnings.join('. ')}.` });
   };
+
+  const openForm = (form: Partial<AddressForm> & Pick<AddressForm, 'mode' | 'scope'>) =>
+    setAddressForm({ ip: '', count: 1, address: null, prefixId: null, cidr: null, ...form });
+
+  /** The form for the block on screen. */
+  const formInBlock = (mode: AddressDialogMode, prefix: PrefixRow, at = '', count = 1) =>
+    openForm({
+      mode,
+      ip: at,
+      count,
+      prefixId: prefix.id,
+      cidr: prefix.cidr,
+      scope: labIdOf(prefix.site) === null ? '' : (prefix.site ?? ''),
+    });
+
+  // ------------------------------------------------------------- the shell
+
+  usePageHeader({
+    title: areaLabel,
+    actions: (
+      <Button icon={Plus} variant="primary" onClick={() => addBlock()}>
+        Add a block
+      </Button>
+    ),
+  });
+
+  // The one honest summary of this screen's own completeness.
+  const now = useNow(60_000);
+  const tables = summary.data
+    ? tablesText(summary.data.oldest_table, summary.data.newest_table, now)
+    : null;
+  useStatusItem(
+    summary.data
+      ? {
+          id: 'ipam.summary',
+          order: 40,
+          label: `${formatCount(summary.data.prefixes)} blocks · ${formatCount(
+            summary.data.addresses,
+          )} records · ${formatCount(summary.data.observations)} sightings`,
+          tone:
+            summary.data.conflicts > 0
+              ? 'crit'
+              : summary.data.devices_never_collected > 0
+                ? 'warn'
+                : 'ok',
+          detail:
+            summary.data.devices_never_collected > 0
+              ? `${plural(summary.data.devices_never_collected, 'device')} of ${formatCount(
+                  summary.data.devices_total,
+                )} have never been collected from, so everything here is only that complete.`
+              : 'Records are what people wrote down; sightings are what devices reported. They are counted separately.',
+          onSelect: () => go({ tab: 'reconcile' }),
+        }
+      : null,
+  );
+
+  const runCommand = useEffectEvent(
+    (id: 'search' | 'add' | 'reread' | 'sync' | 'reconcile'): void => {
+      if (id === 'search') searchRef.current?.focus();
+      else if (id === 'add') addBlock();
+      else if (id === 'reread') reread.start();
+      else if (id === 'sync') runSync();
+      else go({ tab: 'reconcile' });
+    },
+  );
+  useEffect(() => {
+    const removers = [
+      registerCommand({
+        id: 'ipam.search',
+        title: 'Search blocks, addresses and VLANs',
+        group: 'IPAM',
+        keywords: ['ip', 'subnet', 'prefix', 'mac', 'host'],
+        shortcut: '/',
+        icon: Search,
+        run: () => runCommand('search'),
+      }),
+      registerCommand({
+        id: 'ipam.add',
+        title: 'Add an address block',
+        group: 'IPAM',
+        keywords: ['prefix', 'subnet', 'document'],
+        icon: Plus,
+        run: () => runCommand('add'),
+      }),
+      registerCommand({
+        id: 'ipam.reread',
+        title: 'Read the addresses from the devices again',
+        group: 'IPAM',
+        keywords: ['arp', 'interfaces', 'refresh', 'collect'],
+        icon: RotateCw,
+        run: () => runCommand('reread'),
+      }),
+      registerCommand({
+        id: 'ipam.sync',
+        title: 'Work through the stored address tables, without asking a device',
+        group: 'IPAM',
+        keywords: ['sync'],
+        icon: RotateCw,
+        run: () => runCommand('sync'),
+      }),
+      registerCommand({
+        id: 'ipam.reconcile',
+        title: 'Compare the plan with the network',
+        group: 'IPAM',
+        keywords: ['reconcile', 'coverage', 'drift'],
+        icon: ScanSearch,
+        run: () => runCommand('reconcile'),
+      }),
+    ];
+    return () => {
+      for (const remove of removers) remove();
+    };
+  }, []);
 
   // ----------------------------------------------------------------- render
 
   const toolbar = (
     <Toolbar className={styles.toolbar}>
-      {sites.length > 1 && (
+      {(sites.length > 1 || site !== '') && (
         <Select
           size="sm"
           className={styles.filter}
@@ -570,12 +708,13 @@ function Ipam() {
         onChange={setQuery}
       />
       <ToolbarSpacer />
+      {tables !== null && <span className={styles.tables}>{tables}</span>}
       <Button
         size="sm"
         variant="ghost"
         icon={Wand2}
-        disabled={selectedId === null}
-        onClick={openFreeSpace}
+        disabled={selectedPrefix === null}
+        onClick={() => setFreeSpace(true)}
       >
         Free space
       </Button>
@@ -587,15 +726,17 @@ function Ipam() {
       >
         Import / export
       </Button>
-      <Button
-        size="sm"
-        variant="secondary"
-        icon={RotateCw}
-        loading={sync.isPending}
-        onClick={runSync}
-      >
-        Re-read the devices
-      </Button>
+      <Tooltip content={`Asks every device that can answer for its addresses.${tables ? ` ${tables}.` : ''}`}>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={RotateCw}
+          loading={reread.running}
+          onClick={() => reread.start()}
+        >
+          Re-read the devices
+        </Button>
+      </Tooltip>
     </Toolbar>
   );
 
@@ -616,7 +757,7 @@ function Ipam() {
           : entry,
       )}
       value={tab}
-      onChange={(next) => setTab(next as Tab)}
+      onChange={(next) => go({ tab: next as Tab })}
       aria-label="IPAM views"
     />
   );
@@ -624,6 +765,7 @@ function Ipam() {
   return (
     <Page flush>
       {toolbar}
+      <RereadStrip reading={reread} />
       {tabs}
 
       <TabPanel tabs="ipam" value={tab} className={styles.body}>
@@ -635,7 +777,7 @@ function Ipam() {
             maxSize={900}
             storageId="ipam.tree"
             handleLabel="Resize the block list"
-            className={styles.split}
+            className={cx(styles.split, narrow === 'list' && query.trim() === '' && styles.atList)}
           >
             <div className={styles.treePane}>
               {prefixes.isError ? (
@@ -658,11 +800,7 @@ function Ipam() {
                   title={site === '' ? 'No block yet' : 'No block in this site'}
                   description={treeEmptyText(rows, site !== '')}
                   action={
-                    <Button
-                      variant="primary"
-                      icon={Plus}
-                      onClick={() => setPrefixDialog({ open: true, prefix: null, cidr: '' })}
-                    >
+                    <Button variant="primary" icon={Plus} onClick={() => addBlock()}>
                       Add a block
                     </Button>
                   }
@@ -675,7 +813,7 @@ function Ipam() {
                   selected={selectedId}
                   onSelect={(id) => {
                     setSelectedId(id);
-                    setSelectedIp(null);
+                    setNarrow('block');
                   }}
                   rowsOf={rowsOf}
                 />
@@ -700,14 +838,13 @@ function Ipam() {
                     query={query}
                     result={search.data}
                     labNames={labNames}
-                    siteOf={siteOf}
+                    cidrOf={(id) =>
+                      (rows.find((row) => row.id === id) ??
+                        search.data.prefixes.find((row) => row.id === id))?.cidr
+                    }
                     onOpenPrefix={openPrefix}
-                    onOpenAddress={(ip) => {
-                      const containing = search.data?.prefixes[0]?.id ?? null;
-                      if (containing) setSelectedId(containing);
-                      setQuery('');
-                      setSelectedIp(ip);
-                    }}
+                    onOpenAddress={(address) => openAddress(address, address.prefix_id)}
+                    onFindMac={findMac}
                     onClear={() => setQuery('')}
                   />
                 ) : null
@@ -736,34 +873,36 @@ function Ipam() {
                 <PrefixPanel
                   detail={detail.data}
                   labNames={labNames}
-                  selectedAddress={selectedIp}
-                  onSelectAddress={setSelectedIp}
+                  selectedAddress={openedRow?.ip ?? null}
+                  onSelectAddress={(address) =>
+                    go({
+                      address: {
+                        ip: address,
+                        scope:
+                          labIdOf(detail.data.prefix.site) === null
+                            ? ''
+                            : (detail.data.prefix.site ?? ''),
+                      },
+                    })
+                  }
+                  rereading={reread.running}
+                  onReread={reread.start}
+                  onBack={() => setNarrow('list')}
                   onEdit={() =>
-                    setPrefixDialog({ open: true, prefix: detail.data.prefix, cidr: '' })
+                    setPrefixDialog({
+                      open: true,
+                      prefix: detail.data.prefix,
+                      cidr: '',
+                      site: '',
+                    })
                   }
                   onSplit={() => {
                     setSplitResult(null);
                     setSplitting(true);
                   }}
-                  onFreeSpace={openFreeSpace}
-                  onReserve={() =>
-                    setAddressDialog({
-                      open: true,
-                      mode: 'reserve',
-                      ip: '',
-                      address: null,
-                      prefixId: detail.data.prefix.id,
-                    })
-                  }
-                  onAddRecord={() =>
-                    setAddressDialog({
-                      open: true,
-                      mode: 'record',
-                      ip: '',
-                      address: null,
-                      prefixId: detail.data.prefix.id,
-                    })
-                  }
+                  onFreeSpace={() => setFreeSpace(true)}
+                  onReserve={() => formInBlock('reserve', detail.data.prefix)}
+                  onAddRecord={() => formInBlock('record', detail.data.prefix)}
                   onDelete={() => void removePrefix(detail.data.prefix)}
                 />
               )}
@@ -781,108 +920,114 @@ function Ipam() {
         )}
 
         {tab === 'conflicts' && (
-          <div className={styles.pane}>
-            {conflicts.isError ? (
-              <ErrorState
-                title="The conflicts could not be read"
-                error={conflicts.error}
-                onRetry={() => void conflicts.refetch()}
-                size="compact"
-              />
-            ) : conflicts.isPending ? (
-              <div className={styles.loading} aria-busy="true">
-                <Skeleton shape="block" height={96} />
-                <Skeleton shape="block" height={96} />
-              </div>
-            ) : (
-              <Conflicts
-                conflicts={conflicts.data ?? []}
-                onOpenSubject={openConflictSubject}
-              />
-            )}
-          </div>
+          <ConflictsTab
+            aside={summary.data?.conflicts_dismissed ?? 0}
+            onOpen={openConflict}
+            onFindMac={findMac}
+            onPutAside={setAside}
+            onTakeUp={takeUp}
+          />
         )}
 
         {tab === 'reconcile' && (
-          <div className={styles.pane}>
-            {reconcile.isError ? (
-              <ErrorState
-                title="The plan and the network could not be compared"
-                error={reconcile.error}
-                onRetry={() => void reconcile.refetch()}
-                size="compact"
-              />
-            ) : reconcile.isPending || !reconcile.data ? (
-              <div className={styles.loading} aria-busy="true">
-                <Skeleton shape="block" height={120} />
-                <Skeleton shape="block" height={200} />
-              </div>
-            ) : (
-              <Reconcile
-                report={reconcile.data}
-                labNames={labNames}
-                deviceName={deviceName}
-                refreshing={reconcile.isFetching}
-                learning={learn.isPending}
-                onRefresh={() => void reconcile.refetch()}
-                onLearn={() => {
-                  setLearning({ ...learning, open: true });
-                  runLearn(false);
-                }}
-                onOpenPrefix={openPrefix}
-                onWriteRecord={(ip, prefixId) =>
-                  setAddressDialog({
-                    open: true,
-                    mode: 'record',
-                    ip,
-                    address: null,
-                    prefixId,
-                  })
-                }
-              />
-            )}
-          </div>
+          <ReconcileTab
+            site={site}
+            labNames={labNames}
+            learning={learn.isPending}
+            onLearn={() => {
+              setLearning({ ...learning, open: true });
+              runLearn(false);
+            }}
+            onOpenPrefix={openPrefix}
+            onOpenAddress={(address) => go({ address })}
+            onWriteRecord={(address, prefixId) =>
+              openForm({
+                mode: 'record',
+                ip: address.ip,
+                scope: address.scope,
+                prefixId,
+                cidr: rows.find((row) => row.id === prefixId)?.cidr ?? null,
+              })
+            }
+            onOpenConflict={openConflict}
+            onFindMac={findMac}
+            onPutAside={setAside}
+          />
         )}
       </TabPanel>
 
       <AddressDetail
-        open={selectedIp !== null && selectedAddress !== null}
-        address={selectedAddress}
-        cidr={selectedPrefix?.cidr ?? null}
-        lab={scope !== ''}
-        deviceName={deviceName}
+        target={opened}
+        row={openedRow}
+        labNames={labNames}
+        devices={devices}
         deleting={deleteAddress.isPending}
-        onClose={() => setSelectedIp(null)}
-        onEdit={(address) =>
-          setAddressDialog({
-            open: true,
+        onClose={() => go({ address: null })}
+        onEdit={({ address, prefix }) =>
+          openForm({
             mode: 'record',
             ip: address.ip,
             address,
-            prefixId: selectedPrefix?.id ?? null,
+            scope: address.scope,
+            prefixId: prefix?.id ?? null,
+            cidr: prefix?.cidr ?? null,
           })
         }
         onDelete={(address) => void removeAddress(address)}
+        onOpenPrefix={openPrefix}
+        onFindMac={findMac}
+        onPutAside={setAside}
+        onTakeUp={takeUp}
+      />
+
+      <PutAsideDialog
+        conflict={aside}
+        saving={dismiss.isPending}
+        error={dismiss.error}
+        onClose={() => {
+          setAside(null);
+          dismiss.reset();
+        }}
+        onPutAside={(request) =>
+          dismiss.mutate(request, {
+            onSuccess: (conflict) => {
+              setAside(null);
+              dismiss.reset();
+              toast.success(
+                conflict.dismissed
+                  ? `${conflict.subject}: ${asideText(conflict.dismissed).toLowerCase()}`
+                  : `${conflict.subject} is put aside`,
+                {
+                  action: {
+                    label: 'Undo',
+                    onSelect: () => takeUp(conflict),
+                  },
+                },
+              );
+            },
+          })
+        }
       />
 
       <PrefixDialog
         open={prefixDialog.open}
         prefix={prefixDialog.prefix}
         suggestedCidr={prefixDialog.cidr}
-        defaultSite={site.startsWith('lab:') ? '' : site}
+        defaultSite={prefixDialog.site}
+        labNames={labNames}
         saving={savePrefix.isPending}
         error={savePrefix.error}
         saved={savePrefix.data ?? null}
         onClose={() => {
-          setPrefixDialog({ open: false, prefix: null, cidr: '' });
+          setPrefixDialog({ open: false, prefix: null, cidr: '', site: '' });
           savePrefix.reset();
         }}
         onSave={(input) =>
           savePrefix.mutate(input, {
             onSuccess: (saved) => {
-              setSelectedId(saved.prefix.id);
+              showPrefix(saved.prefix.id);
               if (saved.warnings.length === 0) {
-                setPrefixDialog({ open: false, prefix: null, cidr: '' });
+                setPrefixDialog({ open: false, prefix: null, cidr: '', site: '' });
                 savePrefix.reset();
               }
               toast.success(
@@ -898,30 +1043,32 @@ function Ipam() {
       />
 
       <AddressDialog
-        open={addressDialog.open}
-        mode={addressDialog.mode}
-        prefixId={addressDialog.prefixId}
-        prefixCidr={selectedPrefix?.cidr ?? null}
-        address={addressDialog.address}
-        suggestedIp={addressDialog.ip}
-        scope={scope}
+        open={addressForm !== null}
+        mode={addressForm?.mode ?? 'record'}
+        prefixId={addressForm?.prefixId ?? null}
+        prefixCidr={addressForm?.cidr ?? null}
+        address={addressForm?.address ?? null}
+        suggestedIp={addressForm?.ip ?? ''}
+        suggestedCount={addressForm?.count ?? 1}
+        scope={addressForm?.scope ?? ''}
+        devices={devices}
         saving={saveAddress.isPending || reserveAddress.isPending}
         error={saveAddress.error ?? reserveAddress.error}
-        saved={saveAddress.data ?? reserveAddress.data ?? null}
         onClose={() => {
-          setAddressDialog({ ...addressDialog, open: false });
+          setAddressForm(null);
           saveAddress.reset();
           reserveAddress.reset();
         }}
         onSave={(input) =>
           saveAddress.mutate(input, {
             onSuccess: (saved) => {
-              setAddressDialog({ ...addressDialog, open: false });
+              setAddressForm(null);
               saveAddress.reset();
-              toast.success(
+              written(
                 saved.created
                   ? `${saved.address.ip} is documented`
                   : `The record for ${saved.address.ip} was updated`,
+                saved.warnings,
               );
             },
           })
@@ -929,9 +1076,15 @@ function Ipam() {
         onReserve={(request) =>
           reserveAddress.mutate(request, {
             onSuccess: (saved) => {
-              setAddressDialog({ ...addressDialog, open: false });
+              setAddressForm(null);
               reserveAddress.reset();
-              toast.success(`${saved.address.ip} is reserved`);
+              const last = saved.addresses.at(-1) ?? saved.address;
+              written(
+                `${rangeText(saved.address.ip, last.ip)} ${
+                  saved.addresses.length > 1 ? 'are' : 'is'
+                } reserved`,
+                saved.warnings,
+              );
             },
           })
         }
@@ -952,31 +1105,17 @@ function Ipam() {
       />
 
       <FreeSpaceDialog
-        open={freeSpace.open}
-        prefix={selectedPrefix}
-        length={freeSpace.length}
-        count={freeSpace.count}
-        onLength={(length) => setFreeSpace({ ...freeSpace, length })}
-        onCount={(count) => setFreeSpace({ ...freeSpace, count })}
-        nextPrefix={nextPrefix.data}
-        nextPrefixError={nextPrefix.error}
-        nextAddresses={nextAddresses.data}
-        nextAddressError={nextAddresses.error}
-        loading={nextPrefix.isFetching || nextAddresses.isFetching}
-        onClose={() => setFreeSpace({ ...freeSpace, open: false })}
+        prefix={freeSpace ? selectedPrefix : null}
+        pingFrom={pingFrom}
+        onClose={() => setFreeSpace(false)}
         onUsePrefix={(cidr) => {
-          setFreeSpace({ ...freeSpace, open: false });
-          setPrefixDialog({ open: true, prefix: null, cidr });
+          setFreeSpace(false);
+          // Free space of a lab's block belongs to that lab.
+          addBlock(cidr, selectedPrefix?.site ?? '');
         }}
-        onReserve={(ip) => {
-          setFreeSpace({ ...freeSpace, open: false });
-          setAddressDialog({
-            open: true,
-            mode: 'reserve',
-            ip,
-            address: null,
-            prefixId: selectedId,
-          });
+        onReserve={(first, count) => {
+          setFreeSpace(false);
+          if (selectedPrefix) formInBlock('reserve', selectedPrefix, first, count);
         }}
       />
 
@@ -1029,6 +1168,7 @@ function Ipam() {
         open={vlanDialog.open}
         row={vlanDialog.row}
         defaultSite={site}
+        labNames={labNames}
         prefixes={rows}
         saving={saveVlan.isPending}
         error={saveVlan.error}
@@ -1050,7 +1190,10 @@ function Ipam() {
   );
 }
 
-/** The VLANs tab is its own component so its read starts when it is opened. */
+// ---------------------------------------------------------------------- tabs
+
+// Each tab is its own component, so that its read starts when it is opened.
+
 function VlansTab({
   site,
   labNames,
@@ -1088,3 +1231,90 @@ function VlansTab({
   );
 }
 
+function ConflictsTab({
+  aside,
+  onOpen,
+  onFindMac,
+  onPutAside,
+  onTakeUp,
+}: {
+  /** How many are put aside. */
+  aside: number;
+  onOpen: (conflict: Conflict) => void;
+  onFindMac: (mac: string) => void;
+  onPutAside: (conflict: Conflict) => void;
+  onTakeUp: (conflict: Conflict) => void;
+}) {
+  const conflicts = useConflicts();
+  return (
+    <div className={styles.scroll}>
+      {conflicts.isError ? (
+        <ErrorState
+          title="The conflicts could not be read"
+          error={conflicts.error}
+          onRetry={() => void conflicts.refetch()}
+          size="compact"
+        />
+      ) : conflicts.isPending ? (
+        <div className={styles.loading} aria-busy="true">
+          <Skeleton shape="block" height={96} />
+          <Skeleton shape="block" height={96} />
+        </div>
+      ) : (
+        <>
+          <Conflicts
+            conflicts={conflicts.data}
+            onOpenSubject={onOpen}
+            onFindMac={onFindMac}
+            onPutAside={onPutAside}
+          />
+          <PutAsideList count={aside} onOpenSubject={onOpen} onTakeUp={onTakeUp} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReconcileTab({
+  site,
+  labNames,
+  ...rest
+}: {
+  site: string;
+  labNames: LabNames;
+  learning: boolean;
+  onLearn: () => void;
+  onOpenPrefix: (id: string) => void;
+  onOpenAddress: (address: AddressKey) => void;
+  onWriteRecord: (address: AddressKey, prefixId: string | null) => void;
+  onOpenConflict: (conflict: Conflict) => void;
+  onFindMac: (mac: string) => void;
+  onPutAside: (conflict: Conflict) => void;
+}) {
+  const reconcile = useReconcile(site);
+  return (
+    <div className={styles.pane}>
+      {reconcile.isError ? (
+        <ErrorState
+          title="The plan and the network could not be compared"
+          error={reconcile.error}
+          onRetry={() => void reconcile.refetch()}
+          size="compact"
+        />
+      ) : reconcile.isPending ? (
+        <div className={styles.loading} aria-busy="true">
+          <Skeleton shape="block" height={120} />
+          <Skeleton shape="block" height={200} />
+        </div>
+      ) : (
+        <Reconcile
+          report={reconcile.data}
+          labNames={labNames}
+          refreshing={reconcile.isFetching}
+          onRefresh={() => void reconcile.refetch()}
+          {...rest}
+        />
+      )}
+    </div>
+  );
+}

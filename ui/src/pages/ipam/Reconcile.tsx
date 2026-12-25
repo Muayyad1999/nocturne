@@ -14,7 +14,8 @@
  */
 
 import { Ban, CircleCheck, Eye, FileQuestion, RotateCw, ScanSearch } from 'lucide-react';
-import type { Reconciliation } from '@/api/types/ipam';
+import { Link } from 'react-router';
+import type { Conflict, Reconciliation } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
@@ -23,7 +24,10 @@ import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount, plural } from '@/lib/format';
+import { STATUS_LABEL } from './addresses';
 import { Conflicts } from './Conflicts';
+import type { AddressKey } from './data';
+import { devicePath } from './HolderCard';
 import styles from './Reconcile.module.css';
 import {
   coverageReading,
@@ -38,26 +42,31 @@ import { siteLabel, type LabNames } from './tree';
 export interface ReconcileProps {
   report: Reconciliation;
   labNames: LabNames;
-  /** Names the device ids the backend puts on both sides of a `device` row. */
-  deviceName: (id: string) => string | undefined;
   refreshing: boolean;
   learning: boolean;
   onRefresh: () => void;
   onLearn: () => void;
   onOpenPrefix: (id: string) => void;
-  onWriteRecord: (ip: string, prefixId: string | null) => void;
+  onOpenAddress: (address: AddressKey) => void;
+  onWriteRecord: (address: AddressKey, prefixId: string | null) => void;
+  onOpenConflict: (conflict: Conflict) => void;
+  onFindMac: (mac: string) => void;
+  onPutAside: (conflict: Conflict) => void;
 }
 
 export function Reconcile({
   report,
   labNames,
-  deviceName,
   refreshing,
   learning,
   onRefresh,
   onLearn,
   onOpenPrefix,
+  onOpenAddress,
   onWriteRecord,
+  onOpenConflict,
+  onFindMac,
+  onPutAside,
 }: ReconcileProps) {
   const coverage = coverageReading(report.coverage);
   const list = sections(report);
@@ -137,7 +146,7 @@ export function Reconcile({
               <tr key={device.device_id} data-silent={device.interfaces_at === null || undefined}>
                 <td>
                   <span className={styles.device}>
-                    {device.device}
+                    <Link to={devicePath(device.device_id)}>{device.device}</Link>
                     {device.lab && <LabPill />}
                   </span>
                 </td>
@@ -201,7 +210,7 @@ export function Reconcile({
           {report.undocumented.map((row) => (
             <li key={`${row.scope}-${row.ip}`} className={styles.row}>
               <div className={styles.rowMain}>
-                <span className={styles.mono}>{row.ip}</span>
+                <AddressButton address={row} onOpen={onOpenAddress} />
                 {row.prefix !== null && (
                   <Tooltip
                     content={
@@ -219,7 +228,7 @@ export function Reconcile({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => onWriteRecord(row.ip, row.prefix_id)}
+                  onClick={() => onWriteRecord(row, row.prefix_id)}
                 >
                   Write a record
                 </Button>
@@ -250,7 +259,7 @@ export function Reconcile({
             return (
               <li key={`${row.scope}-${row.ip}`} className={styles.row}>
                 <div className={styles.rowMain}>
-                  <span className={styles.mono}>{row.ip}</span>
+                  <AddressButton address={row} onOpen={onOpenAddress} />
                   {row.hostname !== '' && <span className={styles.host}>{row.hostname}</span>}
                   <Badge tone={reading.tone} variant="soft">
                     {reading.headline}
@@ -261,7 +270,7 @@ export function Reconcile({
                 </div>
                 <p className={styles.rowDetail}>{reading.detail}</p>
                 <p className={styles.rowDetail}>
-                  Written <TimeAgo at={row.documented_at} /> as “{row.status}”.
+                  Written <TimeAgo at={row.documented_at} /> as “{STATUS_LABEL[row.status]}”.
                 </p>
               </li>
             );
@@ -273,13 +282,13 @@ export function Reconcile({
         <ul className={styles.rows}>
           {/* One contradiction per address and field; the devices that show
               it are its evidence, not three separate faults. */}
-          {groupMismatches(report.mismatches, deviceName).map((row) => (
+          {groupMismatches(report.mismatches).map((row) => (
             <li
-              key={`${row.ip}-${row.field}-${row.documented}-${row.observed}`}
+              key={`${row.scope}-${row.ip}-${row.field}-${row.documented}-${row.observed}`}
               className={styles.row}
             >
               <div className={styles.rowMain}>
-                <span className={styles.mono}>{row.ip}</span>
+                <AddressButton address={row} onOpen={onOpenAddress} />
                 <Badge tone="crit" variant="soft">
                   {row.field}
                 </Badge>
@@ -364,9 +373,33 @@ export function Reconcile({
       </SectionPanel>
 
       <SectionPanel section={byId('conflicts')} storageId="ipam.reconcile-conflicts">
-        <Conflicts conflicts={report.conflicts} onOpenSubject={() => undefined} />
+        <Conflicts
+          conflicts={report.conflicts}
+          onOpenSubject={onOpenConflict}
+          onFindMac={onFindMac}
+          onPutAside={onPutAside}
+        />
       </SectionPanel>
     </div>
+  );
+}
+
+/** An address in a list, which opens it. */
+function AddressButton({
+  address,
+  onOpen,
+}: {
+  address: AddressKey;
+  onOpen: (address: AddressKey) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={styles.address}
+      onClick={() => onOpen({ ip: address.ip, scope: address.scope })}
+    >
+      {address.ip}
+    </button>
   );
 }
 

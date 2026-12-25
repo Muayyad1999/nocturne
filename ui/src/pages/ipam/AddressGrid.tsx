@@ -14,10 +14,11 @@
  * something is known about, and says that is what it is.
  */
 
-import { CircleAlert, Search } from 'lucide-react';
+import { CircleAlert, RotateCw, Search } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { Address, DeviceCoverage, PrefixDetail } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
+import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { Icon } from '@/design/Icon';
 import { Table, type TableColumn } from '@/design/Table';
@@ -54,6 +55,9 @@ export interface AddressGridProps {
   detail: PrefixDetail;
   selected: string | null;
   onSelect: (ip: string) => void;
+  /** The devices are being read right now, these or others. */
+  rereading: boolean;
+  onReread: (deviceIds: readonly string[]) => void;
 }
 
 /** The last label of an address: `.37` for IPv4, the final group for IPv6. */
@@ -82,7 +86,13 @@ function cellTitle(address: Address, mark: PlanMark | null): string {
   return parts.join(' · ');
 }
 
-export function AddressGrid({ detail, selected, onSelect }: AddressGridProps) {
+export function AddressGrid({
+  detail,
+  selected,
+  onSelect,
+  rereading,
+  onReread,
+}: AddressGridProps) {
   const addresses = detail.addresses;
   const counts = gridCounts(addresses);
   // What the *plan* says about an address, which the grid marks differently
@@ -125,6 +135,8 @@ export function AddressGrid({ detail, selected, onSelect }: AddressGridProps) {
         coverage={detail.coverage}
         gateway={detail.prefix.gateway ?? null}
         dhcp={detail.prefix.dhcp ?? null}
+        rereading={rereading}
+        onReread={onReread}
       />
 
       {addresses.length === 0 ? (
@@ -185,9 +197,20 @@ interface LegendProps {
   /** What the block documents, which the grid marks on top of the states. */
   gateway: string | null;
   dhcp: { start: string; end: string } | null;
+  rereading: boolean;
+  onReread: (deviceIds: readonly string[]) => void;
 }
 
-function Legend({ counts, grid, note, coverage, gateway, dhcp }: LegendProps) {
+function Legend({
+  counts,
+  grid,
+  note,
+  coverage,
+  gateway,
+  dhcp,
+  rereading,
+  onReread,
+}: LegendProps) {
   const read = coverage.filter((device) => device.interfaces_at !== null);
   const newest = read.reduce<number | null>(
     (latest, device) =>
@@ -279,6 +302,17 @@ function Legend({ counts, grid, note, coverage, gateway, dhcp }: LegendProps) {
               <span className={styles.nowrap}>{'\u00a0· includes lab devices'}</span>
             )}
           </>
+        )}
+        {coverage.length > 0 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={RotateCw}
+            disabled={rereading}
+            onClick={() => onReread(coverage.map((device) => device.device_id))}
+          >
+            {coverage.length === 1 ? 'Read it again' : 'Read them again'}
+          </Button>
         )}
       </p>
 

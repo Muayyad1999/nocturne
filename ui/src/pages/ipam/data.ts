@@ -35,7 +35,6 @@ import type {
   ExportResult,
   ImportParams,
   ImportResult,
-  IpamSettings,
   LearnParams,
   LearnPlan,
   NextAddressParams,
@@ -101,8 +100,8 @@ export function useVlans(site: string) {
   return useRpc<VlanRow[]>('ipam.vlans', site ? { site } : {}, { invalidateOn: CHANGED });
 }
 
-export function useConflicts(enabled: boolean) {
-  return useRpc<Conflict[]>('ipam.conflicts', undefined, { enabled, invalidateOn: CHANGED });
+export function useConflicts() {
+  return useRpc<Conflict[]>('ipam.conflicts', undefined, { invalidateOn: CHANGED });
 }
 
 /**
@@ -138,11 +137,11 @@ export function useAddress(key: AddressKey | null) {
 const MOST_HOLDERS = 500;
 
 /** Who has it and who had it, newest first. */
-export function useAddressHistory(key: AddressKey) {
+export function useAddressHistory(key: AddressKey | null) {
   return useRpc<AddressHistory>(
     'ipam.address.history',
-    { address: key.ip, scope: key.scope, limit: MOST_HOLDERS },
-    { invalidateOn: CHANGED },
+    key ? { address: key.ip, scope: key.scope, limit: MOST_HOLDERS } : undefined,
+    { enabled: key !== null, invalidateOn: CHANGED },
   );
 }
 
@@ -160,9 +159,8 @@ export function useAddressAt(key: AddressKey, at: number | null) {
  * collection, so it is read when the tab is opened and when the data under it
  * changes — never on a timer, which would suggest it is live.
  */
-export function useReconcile(site: string, enabled: boolean) {
+export function useReconcile(site: string) {
   return useRpc<Reconciliation>('ipam.reconcile', site ? { site } : {}, {
-    enabled,
     invalidateOn: CHANGED,
   });
 }
@@ -173,10 +171,6 @@ export function useSearch(query: string) {
     enabled: trimmed.length > 0,
     invalidateOn: CHANGED,
   });
-}
-
-export function useIpamSettings() {
-  return useRpc<IpamSettings>('settings.get', { section: 'ipam' });
 }
 
 /** The free block of a given size inside a parent; nothing is created. */

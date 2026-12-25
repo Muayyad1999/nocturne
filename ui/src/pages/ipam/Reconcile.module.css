@@ -267,3 +267,26 @@
   align-items: center;
   gap: var(--sp-4);
 }
+
+/* An address in one of the lists: a way to everything about it. */
+.address {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.address:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.address:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

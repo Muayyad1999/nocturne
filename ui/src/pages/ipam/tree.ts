@@ -189,6 +189,18 @@ export function visibleRows(group: Group, collapsed: ReadonlySet<string>): Visib
   return out;
 }
 
+/** The blocks around a block, for opening every branch that hides it. */
+export function ancestorsOf(rows: readonly PrefixRow[], id: string): string[] {
+  const parents = new Map(rows.map((row) => [row.id, row.parent_id]));
+  const above: string[] = [];
+  let parent = parents.get(id) ?? null;
+  while (parent !== null && !above.includes(parent)) {
+    above.push(parent);
+    parent = parents.get(parent) ?? null;
+  }
+  return above;
+}
+
 /** Every prefix id under `id` (not including it), for collapsing a whole branch. */
 export function descendantsOf(group: Group, id: string): string[] {
   const found: string[] = [];

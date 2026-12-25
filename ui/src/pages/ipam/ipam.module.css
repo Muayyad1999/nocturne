@@ -21,6 +21,15 @@
   width: 240px;
 }
 
+/* How old everything below is. */
+.tables {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tabs {
   flex: none;
   padding: 0 var(--sp-12);
@@ -74,6 +83,23 @@
   }
 }
 
+/*
+ * On a telephone there is room for one of the two: the list, or what was
+ * chosen in it. The panel has a way back to the list.
+ */
+@container ipambody (max-width: 640px) {
+  .split > * {
+    display: none;
+  }
+
+  .split:not(.atList) > :last-child,
+  .split.atList > :first-child {
+    display: flex;
+    flex: 1;
+    max-width: none;
+  }
+}
+
 /* The tabs that are one list rather than two panes. */
 .pane {
   display: flex;
@@ -81,6 +107,17 @@
   flex: 1;
   min-height: 0;
   flex-direction: column;
+  padding: var(--sp-12);
+}
+
+/* A tab of cards, which scrolls as a page does. */
+.scroll {
+  display: flex;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--sp-12);
   padding: var(--sp-12);
 }
 
