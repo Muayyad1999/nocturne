@@ -4089,6 +4089,17 @@ dependencies = [
 [[package]]
 name = "nocturne-radio"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "nocturne-app",
+ "nocturne-drivers",
+ "nocturne-rf",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "nocturne-rf"
