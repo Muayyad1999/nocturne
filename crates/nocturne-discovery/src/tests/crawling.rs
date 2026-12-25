@@ -1613,7 +1613,7 @@ async fn the_finds_of_a_crawl_are_searched_by_every_name_their_rows_show() {
     neighbours(
         lab.fake("SW1"),
         &[
-            ("GigabitEthernet0/1", "SW2.lan", "10.0.0.2", "Switch IGMP"),
+            ("GigabitEthernet0/1", "stairs.lan", "10.0.0.2", "Switch IGMP"),
             ("GigabitEthernet0/2", "PRN1", "10.0.0.50", "Host"),
         ],
     );
@@ -1644,15 +1644,16 @@ async fn the_finds_of_a_crawl_are_searched_by_every_name_their_rows_show() {
             .map(|host| host["address"].as_str().unwrap().to_string())
             .collect()
     };
+    assert_eq!(search("prn1").await, ["10.0.0.50"]);
     assert_eq!(
-        search("prn1").await,
-        ["10.0.0.50"],
-        "the name a neighbour gives it"
+        search("stairs").await,
+        ["10.0.0.2"],
+        "what SW2 calls itself to its neighbour"
     );
     assert_eq!(
         search("sw2").await,
         ["10.0.0.2", "10.0.0.70"],
-        "the device by its name in the inventory, and what it told us about"
+        "SW2 by its name in the inventory, and what it told us about"
     );
     assert_eq!(search("sw2 phone7").await, ["10.0.0.70"]);
     assert!(search("sw9").await.is_empty());
