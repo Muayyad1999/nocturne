@@ -93,14 +93,14 @@ function emptyFor(scan: Scan, filtered: boolean, onClear: () => void, onNewScan:
         size="compact"
         icon={Waypoints}
         title="No device could be read"
-        description="So nothing is known about who their neighbours are. What it did says why each could not be read."
+        description="So nothing is known about who their neighbours are. The reasons are under “What it did”."
       />
     ) : (
       <EmptyState
         size="compact"
         icon={Waypoints}
         title="The devices read named nobody"
-        description="No neighbour, ARP or route entry with an address came back. A device whose profile collects no neighbour table reports none; What it did says what each device returned."
+        description="No neighbour, ARP or route entry with an address came back. A device whose profile collects no neighbour table reports none; what each device returned is under “What it did”."
       />
     );
   }
@@ -270,7 +270,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
               : `Stopped by request after probing ${plural(scan.probed, 'address', 'addresses')} of ${formatCount(scan.planned)}. What answered until then is kept.`}
           </p>
         )}
-        {unread && <p className={styles.notice}>{unread}</p>}
+        {unread && <p className={styles.caution}>{unread}</p>}
         {scan.allow_public && (
           <p className={styles.notice}>This scan covered public address space, as it was asked to.</p>
         )}
@@ -309,6 +309,11 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
         </Checkbox>
         <ToolbarSpacer />
         <span className={styles.count}>{coverage ?? plural(rows.length, 'find')}</span>
+        {anyNew && chosen === 0 && (
+          <Button size="sm" icon={CirclePlus} onClick={() => setAdding('all')}>
+            Add every new find…
+          </Button>
+        )}
       </Toolbar>
 
       {chosen > 0 ? (
@@ -338,18 +343,11 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
         </div>
       ) : (
         rows.length > 0 && (
-          <div className={styles.hint}>
-            <span>
-              {anyNew
-                ? 'Tick the finds to add to the inventory or to ignore. Nothing joins the inventory until you add it.'
-                : 'None of these can be added: each is in the inventory, on the ignore list, or only in a lab.'}
-            </span>
-            {anyNew && (
-              <Button size="sm" variant="ghost" icon={CirclePlus} onClick={() => setAdding('all')}>
-                Add every new find…
-              </Button>
-            )}
-          </div>
+          <p className={styles.hint}>
+            {anyNew
+              ? 'Tick the finds to add to the inventory or to ignore. Nothing joins the inventory until you add it.'
+              : 'None of these can be added: each is in the inventory, on the ignore list, or only in a lab.'}
+          </p>
         )
       )}
 

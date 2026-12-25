@@ -184,7 +184,7 @@ export function countersOf(scan: Scan): Counter[] | null {
  */
 export function unreadLine(scan: Scan): string | null {
   if (scan.kind !== 'crawl' || !scan.devices_failed) return null;
-  return `${plural(scan.devices_failed, 'device')} could not be read, so what ${scan.devices_failed === 1 ? 'it knows' : 'they know'} is missing here. What it did says why.`;
+  return `${plural(scan.devices_failed, 'device')} could not be read, so what ${scan.devices_failed === 1 ? 'it knows' : 'they know'} is missing here. The reason is under “What it did”.`;
 }
 
 /** One line for the list of scans: what it found, as it ran. */

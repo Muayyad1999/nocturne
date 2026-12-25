@@ -141,6 +141,7 @@
 }
 
 .notice,
+.caution,
 .failure {
   margin: 0;
   padding: var(--sp-6) var(--sp-8);
@@ -148,6 +149,11 @@
   background: var(--info-soft);
   color: var(--text-1);
   font-size: var(--fs-12);
+}
+
+.caution {
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
 }
 
 .failure {
@@ -234,12 +240,7 @@
 }
 
 .hint {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-4) var(--sp-12);
+  margin: 0;
   color: var(--text-3);
   font-size: var(--fs-12);
 }

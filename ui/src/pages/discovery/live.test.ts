@@ -117,7 +117,9 @@ describe('the counters of a scan', () => {
 
   it('come with what is missing when a device could not be read', () => {
     expect(CRAWL_PARTIAL_SCAN).toMatchObject({ devices_read: 1, devices_failed: 1 });
-    expect(unreadLine(CRAWL_PARTIAL_SCAN)).toMatch(/^1 device could not be read, so what it knows is missing here/);
+    expect(unreadLine(CRAWL_PARTIAL_SCAN)).toBe(
+      '1 device could not be read, so what it knows is missing here. The reason is under “What it did”.',
+    );
     expect(unreadLine(CRAWL_SCAN)).toBeNull();
     expect(unreadLine(SWEEP_SCAN)).toBeNull();
   });

@@ -9,7 +9,7 @@
  * all, no section reads as if something had been asked and gone unanswered.
  */
 
-import { Ban, CirclePlus } from 'lucide-react';
+import { Ban, CircleCheck, CirclePlus, FlaskConical } from 'lucide-react';
 import { Link } from 'react-router';
 import type { Found } from '@/api/types/discovery';
 import { Button } from '@/design/Button';
@@ -42,7 +42,13 @@ export interface FindDrawerProps {
 const NOT_MEASURED = 'not measured';
 const NOT_SENT = 'nothing was sent to it';
 
-const STANDING_TONE = { new: 'info', managed: 'ok', lab: 'maint', ignored: 'idle' } as const;
+/** As the table shows it. */
+const STANDING_PILL = {
+  new: { tone: 'info', icon: CirclePlus },
+  managed: { tone: 'ok', icon: CircleCheck },
+  lab: { tone: 'maint', icon: FlaskConical },
+  ignored: { tone: 'idle', icon: Ban },
+} as const;
 
 /** Where it stands, in the sentence under the drawer's title. */
 function standingLine(where: Standing, found: Found): string {
@@ -124,7 +130,7 @@ export function FindDrawer({ found, onClose, onAdd, onIgnore }: FindDrawerProps)
             Standing
           </h3>
           <div className={styles.standing}>
-            <StatusPill tone={STANDING_TONE[where]}>{STANDING_LABEL[where]}</StatusPill>
+            <StatusPill {...STANDING_PILL[where]}>{STANDING_LABEL[where]}</StatusPill>
             {found.lab_id && (
               <LabPill title="This address exists only inside a lab: simulated, not on the real network" />
             )}

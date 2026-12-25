@@ -116,6 +116,30 @@ function notProbed(found: Found): boolean {
   return liveness(found).kind === 'not_probed';
 }
 
+/**
+ * Which device it is: the inventory's name for one that is managed, else the
+ * name another device's table gives it — that device's word, and shown so.
+ */
+function DeviceCell({ found }: { found: Found }) {
+  if (found.device_id) {
+    const name = found.device_name ?? found.device_id;
+    return (
+      <Link className={styles.name} to={`/devices/${found.device_id}`} title={`In the inventory as ${name}`}>
+        {name}
+      </Link>
+    );
+  }
+  const reported = found.told_by?.reported_name;
+  if (reported && found.told_by?.protocol !== 'route') {
+    return (
+      <span className={styles.quiet} title={`${found.told_by?.device_name} reports it as ${reported}`}>
+        {reported}
+      </span>
+    );
+  }
+  return <Missing why={found.told_by ? `${found.told_by.device_name} has no name for it` : 'not in the inventory'} />;
+}
+
 function OwnNameCell({ found }: { found: Found }) {
   const { own } = names(found);
   if (own) return <span title={`The device calls itself ${own} (sysName)`}>{own}</span>;
@@ -178,9 +202,10 @@ function ToldByCell({ found }: { found: Found }) {
 
 /**
  * The columns a kind of scan needs at a glance. A sweep is read by what each
- * host said about itself; a crawl by who reported it, so there the device's
- * own name and its ports (empty for every candidate that was not probed)
- * start hidden and the column chooser brings them back.
+ * host said about itself; a crawl by which device each address is and who
+ * reported it, so there the device's own name and its ports (empty for every
+ * candidate that was not probed) start hidden and the column chooser brings
+ * them back.
  */
 function columnsFor(kind: string): TableColumn<Found>[] {
   const crawl = kind === 'crawl';
@@ -205,7 +230,14 @@ function columnsFor(kind: string): TableColumn<Found>[] {
     header: 'Answered',
     cell: (row) => <AnsweredCell found={row} />,
     sortValue: (row) => liveness(row).label,
-    width: 150,
+    width: crawl ? 128 : 164,
+  };
+  const device: TableColumn<Found> = {
+    id: 'device',
+    header: 'Device',
+    cell: (row) => <DeviceCell found={row} />,
+    sortValue: (row) => row.device_name ?? row.told_by?.reported_name ?? null,
+    defaultHidden: !crawl,
   };
   const ownName: TableColumn<Found> = {
     id: 'own_name',
@@ -242,7 +274,7 @@ function columnsFor(kind: string): TableColumn<Found>[] {
       cell: (row) => <ToldByCell found={row} />,
       sortValue: (row) => row.told_by?.device_name ?? null,
     };
-    return [address, standingColumn, answered, toldBy, type, ownName, ports, dns];
+    return [address, standingColumn, device, answered, toldBy, type, ownName, ports, dns];
   }
   const hardware: TableColumn<Found> = {
     id: 'hardware',
@@ -252,7 +284,7 @@ function columnsFor(kind: string): TableColumn<Found>[] {
     mono: true,
     defaultHidden: true,
   };
-  return [address, standingColumn, answered, ownName, type, ports, dns, hardware];
+  return [address, standingColumn, answered, ownName, type, ports, device, dns, hardware];
 }
 
 const SWEEP_COLUMNS = columnsFor('sweep');

@@ -511,7 +511,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
           <>
             <Group
               label="Start from"
-              hint="Their neighbour tables (CDP, LLDP), and on request their ARP and routing tables, are read through the read-only command gate with each device's own credential."
+              hint="Their neighbour tables (CDP, LLDP), and the tables ticked below, are read through the read-only command gate with each device's own credential."
               error={errors.seeds}
             >
               <div className={styles.seeds}>

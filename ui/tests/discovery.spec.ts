@@ -453,6 +453,8 @@ test('a crawl from a lab device names the lab’s devices and sends nothing on t
     const line = finds(page).locator('tbody tr[data-row]').filter({ hasText: host.address });
     await expect(line).toContainText('LAB');
     await expect(line).toContainText(host.device_id ? 'In the inventory' : 'Only in a lab');
+    // Which device it is, not only that it is one.
+    await expect(line).toContainText(host.device_name ?? host.told_by?.reported_name ?? '');
     // Not "No answer", and not "Unknown device": nothing was sent to it.
     await expect(line).toContainText('Not probed');
     await expect(line).toContainText('Not identified');
