@@ -810,8 +810,10 @@ describe('what goes wrong around it', () => {
     expect(untouched.lines()).toMatchObject([{ status: 'Ringing', heldBack: false }]);
     await pass(1_900);
     expect([clicked.sirens() - before, untouched.sirens()]).toEqual([1, 0]);
-    // The other tab is closed: now it does wait for a click here.
+    // The other tab is closed: what it played has been heard, and the next one does wait for a click here.
     clicked.runtime.dispose();
+    await pass(1_000);
+    expect(untouched.lines()).toMatchObject([{ status: 'Rang here 1 of 10 times · just now', heldBack: false }]);
     await pass(MINUTE);
     expect(untouched.lines()).toMatchObject([{ status: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true }]);
     untouched.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });

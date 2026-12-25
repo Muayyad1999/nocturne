@@ -265,6 +265,39 @@ describe('local alerts in the shell', () => {
     expect(strip()?.textContent).toContain('Announced meanwhile');
   });
 
+  it('a click on the notification of an alert brings the window forward and opens the alert', async () => {
+    const shown: { title: string; tag?: string; onclick: (() => void) | null }[] = [];
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal(
+      'Notification',
+      class {
+        static permission = 'granted';
+        onclick = null;
+        tag?: string;
+        constructor(readonly title: string, { tag }: NotificationOptions) {
+          this.tag = tag;
+          shown.push(this);
+        }
+        close() {}
+      },
+    );
+    const { setThisScreen } = await openPage();
+    act(() => setThisScreen({ browser_notifications: true }));
+    await click(document.body);
+    // In front, looked at: the strip is enough.
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    await announce(firing());
+    expect(shown).toEqual([]);
+    act(() => visibility('hidden'));
+    const alert = firing();
+    await announce(alert);
+    expect(shown).toMatchObject([{ title: 'Critical alert', tag: alert.id }]);
+    const forward = vi.spyOn(window, 'focus').mockImplementation(() => {});
+    await act(async () => shown[0]?.onclick?.());
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(address).toBe(`/monitoring/alerts?alert=${alert.id}`);
+  });
+
   it('the desktop asks for no click, listens to every channel and leaves the title and Notification alone', async () => {
     const touched = vi.fn();
     vi.stubGlobal('isSecureContext', true);
