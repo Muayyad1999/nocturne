@@ -3109,23 +3109,36 @@ What the others rely on:
 * **A job that did half says so.** A backup in which nothing was backed up
   reads "succeeded" with a green tick (seen). `Job` gains `failed:
   [device_id]`, filled in one place: a line of the level `error` about a
-  device (`jobs.rs`, `device`) is how every feature says it already. The state
-  on the wire stays; toast, drawer and list say "34 of 40, 6 failed" in amber
-  with the six by name, and "all 6 failed" in red. What was skipped is said
-  with its reason ("7 have no configuration to read"), as
-  `BackupResult.skipped` has it.
+  device (`jobs.rs`, `device`) is how every feature says it already. Where
+  some were done the state on the wire stays; toast, drawer and list say "34
+  of 40, 6 failed" in amber with the six by name. A job in which every device
+  failed ends as `failed`, "all 6 failed", because schedules and triggers go
+  by that word (seen: six of six, `succeeded`). What was skipped is said with
+  its reason ("7 have no configuration to read"), as `BackupResult.skipped`
+  has it.
 * **The bell** holds this session's toasts, and nothing in it can be clicked
   (read). It gets two parts: *Open now* — the ten worst firing alerts, failed
   jobs of the last day, refused host keys, a locked vault — and *This
   session*. Each row leads somewhere (`toast({… , to})`). The dot counts what
   is new since it was last opened, alerts included.
+* **A message does not lie in the way.** "Nothing in this drawing is called
+  214", from the map, lay over *Approve & apply* on another page minutes later;
+  so did "The change did not finish", which named no change (seen by all five
+  testers). The stack stands above the bar at the foot of a page and never
+  covers a button of it. An error leaves with the page it came from, or after
+  15 seconds, and stays in the bell; the same one twice is one with "2 times".
+  Its title names the device, the change or the channel, and leads there.
 * **Badges and status items** exist only while their own page is open: the rail
   shows "12" at Monitoring and forgets it on the next page (seen). Open alerts
   (`alerts.summary`) and changes waiting for approval (`changes.list {state:
   "planned"}`), with "6 monitored" and "12 open" in the status bar, move to
   `app/builtins.ts`, each only when the build has the method.
 
-Tests: `the_badge_is_the_same_on_every_page`,
+Tests: `no_message_covers_a_button` (`elementFromPoint` on the buttons at the
+foot of every page that has some, at 1440 × 900, 1280 × 720 and 390 × 844),
+`an_error_of_one_page_is_not_on_the_next`,
+`a_job_in_which_all_failed_has_failed`,
+`the_badge_is_the_same_on_every_page`,
 `a_job_in_which_six_failed_does_not_read_succeeded`,
 `a_job_can_be_followed_after_leaving_its_page`,
 `a_line_of_the_bell_opens_what_it_is_about`.
@@ -3171,8 +3184,10 @@ each of them everywhere, in a table as in a sentence:
 * a click opens the one page or drawer of that thing; the right button, or the
   `…` beside it, opens its menu; the text can be marked and copied;
 * an **address** offers *Where is it plugged in* — the answer in place,
-  "Gi1/0/14 on AS2, VLAN 20", or why nobody knows —, *Ping it* and *What is
-  known about it*; a **MAC** the first of these, and says its maker;
+  "Gi1/0/14 on AS2, VLAN 20", or why nobody knows —, *What is wrong here?*
+  (11.19), *Ping it*, *What is known about it* and, for what is no network
+  device, *Remote desktop* and *VNC* (the file and the link being built for
+  devices with `dev-page`); a **MAC** the first of these, and says its maker;
 * a **neighbour that is no device here** is a name too, with a dashed line
   under it, and opens the device form with what it announced filled in (name,
   address, device type): *Add it*.
@@ -3238,8 +3253,16 @@ it.
   address: `/devices/<id>/<tab>`.
 * A table of collected data has a search box (`/`): "3 of 412". It moves into
   `design/Table` (`search`, with `finding`) and is on for every kind of data:
-  the 300th MAC
-  address of a switch is found by typing four of its digits.
+  the 300th MAC address of a switch is found by typing four of its digits.
+* **Read without being asked.** An hour after they were added, devices had no
+  model, no neighbours and no tables until somebody pressed *Collect*, so the
+  map was empty and *Find host* found nothing (seen). A device that is added
+  with a login, or whose login was changed, is read once, all that its type
+  can read, by a job of its own that shows itself like any other. The first
+  such device brings the schedule *Read the devices every night* (`collect.run`
+  at 03:10, made once and never again after somebody took it away), to be
+  changed in Automation. MAC and ARP tables come round every hour with the
+  monitor besides (being built, `snmp-l2`).
 * **Uptime** is the newest there is, on the page and in the list: the
   monitor's, once a minute, where the device is monitored (`monitor.device`,
   `metrics.latest`), else that of the last look with its age. Today it is that
@@ -3280,7 +3303,9 @@ Owner"), and a column `community` or `password` in particular: "a community
 does not belong in a table; make a login for it under Settings → Credentials
 and put its name into `snmp_credential`".
 
-Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
+Tests: `a_device_is_read_after_its_first_login`,
+`a_nightly_reading_can_be_taken_away`,
+`a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
 `a_devices_menu_has_seven_entries_and_the_rest_one_step_away`,
 `an_action_that_is_not_possible_says_why`,
 `a_device_that_is_only_monitored_can_be_given_a_community`,
@@ -3307,7 +3332,8 @@ monitored with (`dev-login`, `dev-try`), the import of devices (`dev-import`),
 and on today's page the uptime, the notes and the search box of its tables
 (`dev-page`).
 
-Built in: the names, the menu and the doors for tabs and the port's drawer
+Built in: the first reading of a device `monitor-says`, the nightly one
+`routines`; the names, the menu and the doors for tabs and the port's drawer
 `pieces`; the one page with its tabs, the list, where a device belongs, the
 terminal's address and `F6` `devices`; that Monitoring's old address leads to
 the page `services`;
@@ -3326,6 +3352,23 @@ screen calls it.
   answer on top: "10.10.20.14 is on AS2 Fa0/2, VLAN 20, seen 4 min ago". What
   did not answer in time is said ("Logs did not answer in time" [Search
   there]). `>` looks among commands only.
+* **Ports by what is written on them.** The number of a wall socket, a room or
+  a person's name stands in the description of a port, and only one filter of
+  Monitoring finds it (seen). A group *Ports*: "AS1 Fa0/2 · Staff-PC2 · shut ·
+  VLAN 10", from `monitor.interfaces {filter, limit: 5}` in Monitoring's
+  `offers.ts`, and for what is not monitored from the stored `interfaces`
+  (`ops/src/search.rs`). Enter opens the port. The map's "nothing found" lists
+  the same five.
+* **A name nobody knows** can be asked of the name service, on a click and
+  never by itself: *Ask the name service for `lib-pc-14`* (`probe.dns`), and
+  the address it gives is looked up like one that was typed. The domain of the
+  site is a setting, `search.domain`.
+* **Quiet windows, saved handovers and alerts** are found by their words, name
+  and note, as notes are (`maintenance.list`, `handover.list`, being built
+  with `desk-figures`; `alerts.list` gains `query`, over title and notes, with
+  `who-has-it`).
+* *Note for the shift* is a command on every page: one line, and it is in the
+  shift log (`ops.log.add`).
 * Enter opens; `→` with the cursor at the end of what was typed lists the
   actions of the device in place (`DS1 › Terminal`), so an arrow inside the
   text goes on moving in the text.
@@ -3349,7 +3392,10 @@ screen calls it.
 * `?` opens **Shortcuts**: every command with a key, and the keys of tables,
   trees, maps and the terminal (`keys` in `offers.ts`), with a filter.
 
-Tests: `a_device_is_found_by_part_of_its_name`,
+Tests: `a_port_is_found_by_the_name_on_its_socket`,
+`the_name_service_is_asked_only_when_told_to`,
+`a_line_for_the_shift_is_written_from_any_page`,
+`a_device_is_found_by_part_of_its_name`,
 `a_mac_address_says_which_port_it_is_on`,
 `a_slow_source_does_not_hold_the_rest`,
 `an_answer_to_an_older_question_is_dropped`,
@@ -3455,8 +3501,11 @@ Built in: `settings`.
   table is empty (seen). A column may be `grow`; the name column is. The edge
   of a header can be dragged, takes the focus and then `←` and `→` (not with
   `Alt`, which is the browser's Back), a double click fits, and widths are
-  remembered for each table in this browser. A port that does not fit loses
-  its middle, never its number: "Gigab…1/0/14", or the short form.
+  remembered for each table in this browser. A port that does not fit
+  loses its middle, never its number: "Gigab…1/0/14", or the short form. Two
+  tables are mended at once, because rows cannot be told apart in them (seen):
+  Interfaces, whose uplinks all read "GigabitEthern…" beside empty columns,
+  and Alerts, whose second badge is cut to "M" (it wraps).
 * **What is on the screen can be taken along**: `Ctrl+C` copies the selected
   rows with tabs; the table's menu has *Copy as a table* and *Download as CSV*
   (guarded against formulas, as the engine's exports are), of all rows that
@@ -3497,8 +3546,9 @@ Tests: `a_click_opens_and_a_selection_does_not`,
 `twelve_hour_clocks_are_twelve_hour_everywhere`,
 `a_browser_an_hour_ahead_shows_the_same_ages`.
 
-Built in: `finding`; the copy button and the download of the audit trail
-`words`; the download of the logs and the rule from a line `follow-ups-1`.
+Built in: `finding`; the names of ports `monitor-says`, the badges of alerts
+`who-has-it`; the copy button and the download of the audit trail `words`; the
+download of the logs and the rule from a line `follow-ups-1`.
 
 ### 11.7 Addresses, links and unsaved work
 
@@ -3590,7 +3640,7 @@ typed there (`desk-handover`); two people in one incident (`desk-incidents`).
 Built in: `links.ts`, `design/CutLine` and `useUnsaved` `pieces`, so that
 whatever is new uses them from its first day; everything else `addresses`,
 which goes over every page that is there by then. The drawer of an alert
-follows its record with `parents`.
+follows its record with `who-has-it`.
 
 ### 11.8 The lab: everything the simulator can already do
 
@@ -3734,6 +3784,11 @@ Being built: `lab-design`.
   run a point, a run that covered fewer devices marked. The findings are
   filtered by rule and by device and sort by their columns, so that "telnet is
   off on these 20, 17 could not be judged" is one filter and one *Download*.
+* **A finding without a ready-made repair says so.** Ticking one shows nothing
+  today, neither a button nor a word, and three findings in four have none
+  (seen). The bar is there as soon as something is ticked: "Fix 1 of 2. One has
+  no ready-made repair: write its lines yourself" [New change for this
+  device].
 * **Two devices side by side** (`config.compare`): *Compare with another
   device…* in History and in a device's menu: "Why does SW2 behave differently
   from SW1?" Names and addresses that must differ can be folded away: *Hide
@@ -3923,18 +3978,40 @@ engine and are not in the panel (read).
   *Quick connect* sends none, so a device that speaks 115,200 shows signs
   nobody can read. Data bits, parity, stop bits and flow control are under
   *More*.
-* The *Paste* button gives the keyboard back to the terminal: today it keeps
-  it, and the next command and `Enter` paste the whole configuration a second
-  time (seen).
+* **One line into many**: the drawer for snippets has a list of the open
+  sessions with ticks; it takes a typed line as well, *Send this line to these
+  6* (`terminal.input_many`, any number), and beside each name the last line
+  it printed. What *Broadcast* does stays with four panes.
 
-Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
+**Repaired first** (all seen):
+
+* The *Paste* button gives the keyboard back to the terminal once its sheet
+  has closed. Today it keeps it, and the first blank or `Enter` of the next
+  command pastes the whole configuration a second time
+  (`terminal/index.tsx`, `design/overlay/focus.ts`).
+* In the list of devices `↓` and `↑` move a mark and `Enter` opens it, or goes
+  to its open session; typed letters filter, and `Enter` then takes the first.
+  Today it takes Tab, Tab, Enter.
+* A double click opens one session. Today it opens two, with two logins on the
+  router: the second click counts, and so does a click while the device is
+  still being reached.
+* **Telnet** ends a line with CR LF, or CR NUL where a program wants no line
+  feed, as RFC 854 has it. Nocturne sends a bare LF, which many small switches
+  do not take for *Enter*: the login hangs at the name (`drivers/profile.rs`,
+  `session.rs`, `terminal/autologin.rs`; one place writes it: `encode_data` in
+  `telnet/protocol.rs`).
+
+Tests: `a_blank_after_a_paste_goes_to_the_device`,
+`a_name_and_enter_open_a_session`, `a_double_click_opens_one_session`,
+`a_telnet_line_ends_in_cr_lf` (against a server that takes nothing else),
+`a_line_goes_to_six_sessions_at_once`,
+`a_file_goes_through_the_browser_and_arrives_whole`,
 `an_upload_that_stops_leaves_nothing_behind`,
 `a_text_file_changed_meanwhile_is_not_overwritten`,
 `twenty_sessions_are_closed_with_one_question`,
-`a_console_at_115200_can_be_read`,
-`enter_after_a_paste_goes_to_the_device`.
+`a_console_at_115200_can_be_read`.
 
-Built in: `transfers`.
+Built in: `terminal` *Repaired first*; `transfers` the rest.
 
 ### 11.13 Small things, each with its place
 
@@ -4603,6 +4680,16 @@ Built in: `transfers`.
 
 #### Small ones
 
+* **Wake it up** takes a name or an address as well as a MAC (from
+  `locate.host` and IPAM). Before it sends it says whether that can arrive:
+  "10.10.20.14 is in another network than this machine. A router there can send
+  it" [From R1] where the device type has such a command (`wake`, as data
+  beside `ping`: RouterOS's `/tool wol`, which changes no configuration), else
+  "and none of its routers can". Then it pings: "awake after 40 s", or "no
+  answer after 2 minutes".
+* ***Check this regularly…*** under the answers of TLS, HTTP, TCP port, DNS
+  and ping opens the form of a new check (part 1) with all of it filled in,
+  the device too where the address belongs to one.
 * **Devices**: *Save and add another* (`Ctrl+Shift+Enter`) keeps site, role,
   type and login; *Duplicate…* in the menu; *Ping*, *Trace the way*, *Scan its
   ports* and *Wake it up* open the tool filled in.
@@ -4616,10 +4703,13 @@ Built in: `transfers`.
   That is true only while Nocturne is not running; it points to *Your data*
   (11.11).
 
-Tests: `the_next_device_keeps_the_site_and_not_the_name`,
+Tests: `a_computer_is_woken_by_name_from_the_router_of_its_network`,
+`a_certificate_that_was_looked_at_is_watched_in_two_clicks`,
+`the_next_device_keeps_the_site_and_not_the_name`,
 `the_log_of_a_failed_poll_is_readable_without_a_shell`.
 
-Built in: `devices`; the log and About `backup`. *Ping*, *Trace the way*,
+Built in: `devices`; the log and About `backup`; *Wake it up* and *Check this
+regularly…* `tools`, the router's command `leases`. *Ping*, *Trace the way*,
 *Scan its ports* and *Wake it up* are offers of the Tools page, `snmp-tool`.
 
 ### 11.15 From a notice to its page, on a phone
@@ -4659,6 +4749,13 @@ people sign in by name, `app/TokenGate` stands there instead:
   server", and the field stays;
 * then the page that was asked for opens, not the overview. *Sign out* is in
   Settings → Security.
+
+And one thing at once, because it shows a secret (seen): the link the server
+prints, pasted into a tab that is already open, answers "Nothing lives at
+/token=…" with the whole token in large letters, and leaves it in the address
+bar. The token is taken from the address whenever the address changes
+(`hashchange`), not only at the start, the address is cleaned, and the page
+for an unknown address never prints one that begins with `/token=`.
 
 **A narrow screen.** Seen: the menu takes 216 of 390 pixels and leaves the page
 174; collapsed by hand it leaves 334. The title of a page is cut to its first
@@ -4703,6 +4800,7 @@ a page looks at it at 390 × 844 as well; `last` goes over all of them.
 Tests: `a_notice_leads_to_its_alert`, `a_link_never_holds_a_token`,
 `without_an_address_a_notice_has_no_link_and_the_form_says_why`,
 `a_second_tab_is_let_in_by_the_first`,
+`the_start_link_in_an_open_tab_signs_in_and_shows_no_token`,
 `after_the_token_the_page_that_was_asked_for_opens`. In the browser, on a
 project with touch at 390 × 844, which the plan for racks needs as well:
 `from_a_link_in_a_chat_to_an_acknowledged_alert`,
@@ -4710,7 +4808,8 @@ project with touch at 390 × 844, which the plan for racks needs as well:
 `a_name_in_a_table_is_readable_on_a_phone`,
 `no_target_is_smaller_than_a_fingertip`.
 
-Built in: the link `notices`, the gate `shell`, the rest `phone`.
+Built in: the link `notices`, the gate and the start link `shell`, the rest
+`phone`.
 
 ### 11.16 Where a VLAN goes, and the tree
 
@@ -4807,6 +4906,7 @@ feature it belongs to. Lab devices count in none of them.
 | `devices` | one is there | `devices.list` | [Find devices…] [Add one…] |
 | `logins` | each has let Nocturne in once (`state.facts_at`), or is only to be watched | `devices.list` | "5 of 36 have not let Nocturne in" [Show them] |
 | `told` | a channel is there that sends, or nobody wants one (part 5) | `monitor.status`, no problem `nobody_told` | [Add a channel] |
+| `read` | each device with a login was read in the last two days (11.3) | `devices.list`, `state.facts_at` | [Read them every night] |
 | `saved` | each device whose type has a configuration was read in the last two days | `config.devices`, `running.fetched_at` | [Save them every night] |
 | `parents` | what each hangs on is known (part 2) | `monitor.parents.list`, `without: 0` | "Not known for 9 of 36" [Look] |
 | `copy` | a copy of everything is younger than eight days (11.11) | `app.backup.list` | [Make one every night] |
