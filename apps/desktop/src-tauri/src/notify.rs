@@ -1312,7 +1312,7 @@ mod tests {
         ];
         for (name, source) in sources {
             let code = source
-                .split("#[cfg(test)]\nmod tests {")
+                .split("\nmod tests {")
                 .next()
                 .expect("a source file has a beginning");
             for listener in ["listen(", "listen_any(", "once(", "once_any(", "Listener"] {
