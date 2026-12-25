@@ -353,11 +353,15 @@ test.describe('Terminal', () => {
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
 
-    // The survey alone is one line, and is still asked about, in the policy's words.
-    await paste('radio scan wlan1\n');
-    await expect(sheet).toContainText(`One line, and it is disruptive. ${survey}.`);
-    await page.keyboard.press('Escape');
-    await expect(sheet).toBeHidden();
+    // The survey alone is one line, and is still asked about, in the policy's
+    // words; and so it is where a clipboard hides it behind a read and Ctrl+U,
+    // the key that takes back what was typed.
+    for (const line of ['radio scan wlan1\n', 'radio print\u0015radio scan wlan1\n']) {
+      await paste(line);
+      await expect(sheet).toContainText(`One line, and it is disruptive. ${survey}.`);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+    }
     // The words and the button stay in sight when the line is a script, with
     // spaces to break at or without, on a wide window and on a narrow one.
     const window = page.viewportSize() ?? { width: 1280, height: 800 };
