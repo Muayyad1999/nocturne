@@ -212,20 +212,24 @@ impl Draft {
             .collect()
     }
 
-    /// Everything a list has done, as the next picture.
-    pub fn finish(mut self, step: i64, written: &[Change]) -> Records {
-        for change in &self.touched {
-            // A row that was touched and says the same is the old row.
-            if let Some(before) = self.before.get(change)
-                && !written.iter().any(|written| &written.of == change)
-            {
-                let _ = self.records.put(change, before.clone());
+    /// Everything a list has done, as the next picture: the rows as they were
+    /// written, and those that say what they said before as they were.
+    pub fn finished(&self, step: i64, written: &[Change]) -> Records {
+        let mut records = self.records.clone();
+        for change in written {
+            records.put(&change.of, change.after.clone());
+        }
+        for of in &self.touched {
+            let differs = match (self.before.get(of), self.records.row(of)) {
+                (Some(Some(before)), Some(now)) => !before.body.says_the_same(&now.body),
+                (Some(None), None) => false,
+                _ => true,
+            };
+            if !differs && let Some(before) = self.before.get(of) {
+                records.put(of, before.clone());
             }
         }
-        for change in written {
-            self.records.put(&change.of, change.after.clone());
-        }
-        self.records.step = step;
-        self.records
+        records.step = step;
+        records
     }
 }

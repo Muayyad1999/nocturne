@@ -83,6 +83,12 @@ pub fn now(app: &App) -> AppResult<Picture> {
     })
 }
 
+/// Read the records again: somebody else wrote into the tables.
+pub(crate) fn reload(app: &App) -> AppResult<()> {
+    app.state::<Pictures>().replace(load::records(app.store())?);
+    Ok(())
+}
+
 pub fn init(builder: &mut AppBuilder) {
     builder.state(Pictures::default());
     builder.on_start(|app| {

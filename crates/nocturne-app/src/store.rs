@@ -153,7 +153,8 @@ const SCHEMA: &[&str] = &[
         ops_hash  TEXT NOT NULL,
         undoes    INTEGER,
         undone_by INTEGER,
-        body      BLOB
+        head      TEXT NOT NULL,     -- what it touched, by the names of then
+        body      BLOB               -- every row before and after, compressed
     );
     CREATE INDEX places_step_stored ON places_step (stored_at);
 
@@ -198,6 +199,7 @@ const SCHEMA: &[&str] = &[
         name      TEXT NOT NULL,
         model     TEXT,
         serial    TEXT,
+        lab_id    TEXT,
         at        INTEGER NOT NULL,
         gone_at   INTEGER,
         body      TEXT NOT NULL    -- earlier names

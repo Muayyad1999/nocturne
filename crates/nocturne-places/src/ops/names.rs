@@ -1,10 +1,11 @@
 //! From what somebody typed to the record it means, and a sentence where that
 //! cannot be said.
 
+use nocturne_app::AppError;
 use nocturne_cabling::ident::{
-    self, Found, Known, Miss, Names, PortsOf, Ref, RefKind, Side, Wanted,
+    self, Found, Known, Miss, Names, PortsOf, Ref, RefKind, Side, Wanted, guess_kind,
 };
-use nocturne_cabling::op::Said;
+use nocturne_cabling::op::{Op, PlaceOp, Said, SavePlace, Set};
 use nocturne_cabling::rules::{Candidate, Code, Problem, listing};
 
 use super::{Doing, Stop, stop};
@@ -167,6 +168,115 @@ fn kinds_in_words(kinds: &[RefKind]) -> String {
     }
 }
 
+/// Anything at all by a name, a code, an address or its [`Ref`]: a place, a
+/// thing, a cable, a contact, and one port of a thing.
+pub(crate) fn any_of(view: &View<'_>, text: &str) -> Result<Ref, Box<Problem>> {
+    const KINDS: &[RefKind] = &[
+        RefKind::Place,
+        RefKind::Gear,
+        RefKind::Cable,
+        RefKind::Contact,
+    ];
+    if let Some(of) = Ref::parse(text.trim()) {
+        return view.canonical(&of).ok_or_else(|| {
+            let mut problem = Problem::new(
+                Code::NotFound,
+                format!("There is no such {} any more.", of.kind().spoken()),
+            );
+            problem.said = Some(of.to_string());
+            Box::new(problem)
+        });
+    }
+    let wanted = Wanted::of(KINDS);
+    let miss = match ident::find(view, text, wanted) {
+        Ok(found) => return Ok(found.of),
+        Err(miss) => miss,
+    };
+    if matches!(miss, Miss::Nothing { .. }) {
+        let things = Wanted::of(&[RefKind::Gear]);
+        match ident::find_ports(view, text, things) {
+            Ok(all) => {
+                let mut ports = all.iter().flat_map(PortsOf::refs);
+                if let (Some(port), None) = (ports.next(), ports.next()) {
+                    return Ok(port);
+                }
+            }
+            // The thing is there, and what is wrong is its port.
+            Err(miss @ (Miss::NoPort { .. } | Miss::SeveralPorts { .. })) => {
+                return Err(missed(view, miss, things.kinds, things));
+            }
+            Err(_) => {}
+        }
+    }
+    Err(missed(view, miss, KINDS, wanted))
+}
+
+/// One record of these kinds, for whoever is no operation.
+pub(crate) fn one_named(
+    view: &View<'_>,
+    text: &str,
+    kinds: &[RefKind],
+) -> Result<Ref, Box<Problem>> {
+    let wanted = Wanted::of(kinds);
+    ident::find(view, text, wanted)
+        .map(|found| found.of)
+        .map_err(|miss| missed(view, miss, kinds, wanted))
+}
+
+/// A name that leads nowhere as an error, with what could have been meant in
+/// its details.
+pub(crate) fn refused(problem: &Problem) -> AppError {
+    let text = problem.text.trim_end_matches('.').to_owned();
+    let err = if problem.code == Code::NotFound {
+        AppError::not_found(text)
+    } else {
+        AppError::invalid(text)
+    };
+    match serde_json::to_value(problem) {
+        Ok(details) => err.with_details(details),
+        Err(_) => err,
+    }
+}
+
+/// A place that is not there, although the way to it is: which part of it is
+/// missing, and what would make it.
+fn not_made_yet(view: &View<'_>, text: &str, wanted: Wanted<'_>) -> Option<Problem> {
+    let path = ident::find_path(view, text, wanted).ok()?;
+    let first = path.missing.first()?;
+    let above = path.found.map(|found| found.of);
+    let kind = guess_kind(
+        first,
+        above
+            .as_ref()
+            .and_then(|above| view.place(above))
+            .map(|place| place.kind),
+    );
+    let (text, label) = match &above {
+        Some(above) => (
+            format!("There is no “{first}” in {}.", view.name(above)),
+            format!("Make {first} in {}", view.name(above)),
+        ),
+        // A closet that is in nothing is a slip, and no new place.
+        None if kind.stands_alone() || kind == nocturne_cabling::model::PlaceKind::Site => (
+            format!("No place is called “{first}”."),
+            format!("Make {first}"),
+        ),
+        None => return None,
+    };
+    let mut problem = Problem::new(Code::NotFound, text);
+    problem.near = candidates(view, &path.near);
+    let set = Set::new()
+        .with("name", first.as_str())
+        .with_some("parent", above.map(|above| above.to_string()));
+    Some(problem.offer(
+        label,
+        Op::Place(PlaceOp::Save(SavePlace {
+            set,
+            ..SavePlace::default()
+        })),
+    ))
+}
+
 /// Why nothing was found, as a sentence with what could have been meant.
 pub(crate) fn missed(
     view: &View<'_>,
@@ -199,6 +309,10 @@ pub(crate) fn missed(
                         kinds_in_words(kinds)
                     ),
                 );
+            } else if let (&[RefKind::Place], Some(missing)) =
+                (kinds, not_made_yet(view, &what, wanted))
+            {
+                problem = missing;
             } else {
                 let names: Vec<String> = near
                     .iter()

@@ -76,6 +76,7 @@ impl Doing<'_> {
         }
         self.unname(&gone, Some(&keep));
         self.draft.remove(&gone);
+        self.merged = Some((gone, keep.clone()));
         Ok(keep)
     }
 

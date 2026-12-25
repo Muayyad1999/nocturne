@@ -439,6 +439,13 @@ impl Names for View<'_> {
                     return device.lab.clone();
                 }
             }
+            RefKind::Remark => {
+                if let Some(nocturne_cabling::model::Body::Remark(remark)) =
+                    self.records.row(of).map(|row| &row.body)
+                {
+                    return self.lab(&remark.of);
+                }
+            }
             _ => {}
         }
         self.above(of)

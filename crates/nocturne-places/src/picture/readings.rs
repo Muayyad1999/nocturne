@@ -264,6 +264,7 @@ impl Readings {
         let new = before.as_ref().is_none_or(|before| {
             before.gone.is_some()
                 || before.name != seen.name
+                || before.lab != seen.lab
                 || before.model != seen.model
                 || before.serial != seen.serial
         });
@@ -344,7 +345,7 @@ pub fn written_ports(text: &str) -> Option<Ports> {
 fn last_seen(app: &App) -> AppResult<Vec<Seen>> {
     app.store().with(|conn| {
         let mut statement = conn.prepare(
-            "SELECT device_id, name, model, serial, gone_at, body FROM places_seen_device",
+            "SELECT device_id, name, model, serial, gone_at, body, lab_id FROM places_seen_device",
         )?;
         let rows = statement.query_map([], |row| {
             let id: String = row.get(0)?;
@@ -364,7 +365,7 @@ fn last_seen(app: &App) -> AppResult<Vec<Seen>> {
                 id,
                 address: String::new(),
                 site: String::new(),
-                lab: None,
+                lab: row.get(6)?,
                 transport: Transport::None,
                 asked: false,
                 every: 0,
@@ -386,11 +387,12 @@ fn keep(app: &App, changed: &[Arc<Seen>]) -> AppResult<()> {
     let at = nocturne_app::util::now_ms();
     app.store().transaction(|tx| {
         let mut statement = tx.prepare(
-            "INSERT INTO places_seen_device (device_id, name, model, serial, at, gone_at, body)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO places_seen_device
+                 (device_id, name, model, serial, lab_id, at, gone_at, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (device_id) DO UPDATE SET name = excluded.name, model = excluded.model,
-                 serial = excluded.serial, at = excluded.at, gone_at = excluded.gone_at,
-                 body = excluded.body",
+                 serial = excluded.serial, lab_id = excluded.lab_id, at = excluded.at,
+                 gone_at = excluded.gone_at, body = excluded.body",
         )?;
         for seen in changed {
             statement.execute(params![
@@ -398,6 +400,7 @@ fn keep(app: &App, changed: &[Arc<Seen>]) -> AppResult<()> {
                 seen.name,
                 seen.model,
                 seen.serial,
+                seen.lab,
                 at,
                 seen.gone,
                 serde_json::to_string(&seen.earlier).unwrap_or_else(|_| "[]".into()),

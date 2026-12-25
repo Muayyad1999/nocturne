@@ -36,6 +36,7 @@ use crate::settings::PlacesSettings;
 
 pub use end::{Contradiction, at_the_end, retire_and_give};
 pub use merge::SecretMove;
+pub(crate) use names::{any_of, one_named, refused};
 pub use title::{field_words, fields_that_differ, is_a_person, title_of};
 
 pub fn init(_builder: &mut AppBuilder) {}
@@ -66,6 +67,8 @@ pub struct Outcome {
     pub moved: Vec<Ref>,
     /// Texts of the vault that go from one record to another.
     pub secrets: Vec<SecretMove>,
+    /// The place that went, and the one it is part of now.
+    pub merged: Option<(Ref, Ref)>,
 }
 
 /// A list that was worked through.
@@ -87,6 +90,7 @@ struct Doing<'a> {
     /// Rows that moved since the operation was made from them.
     moved: Vec<Ref>,
     moves: Vec<SecretMove>,
+    merged: Option<(Ref, Ref)>,
 }
 
 /// So many times a list is worked through without what was stopped. Each time
@@ -181,6 +185,7 @@ fn once_through(
             said: Vec::new(),
             moved: Vec::new(),
             moves: Vec::new(),
+            merged: None,
         };
         let result = match out.get(&i) {
             None => doing.one(&item.op),
@@ -194,6 +199,7 @@ fn once_through(
             mut said,
             moved,
             moves,
+            merged,
             ..
         } = doing;
         let of = result.unwrap_or_else(|problem| {
@@ -233,6 +239,7 @@ fn once_through(
             problems: said,
             moved,
             secrets: moves,
+            merged,
         });
     }
     pass
