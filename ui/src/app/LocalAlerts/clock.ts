@@ -11,9 +11,18 @@
  * difference seen over the last ten minutes is the best estimate of the
  * offset. Until an event has arrived it is taken as zero; in the desktop the
  * engine is in the same process and it is a few milliseconds.
+ *
+ * Either clock can be set meanwhile — by a time server, by a person — and
+ * what was measured before that is measured with a clock that is gone. Kept
+ * for its ten minutes, it would make a notice that has just arrived look
+ * minutes old, and an alert that does not repeat would never be heard. So
+ * both are watched for it, and the samples start again.
  */
 
 export const CLOCK_WINDOW_MS = 10 * 60_000;
+
+/** A clock that moves this much otherwise than it should was set. */
+const SET_MS = 1_000;
 
 interface Sample {
   /** When the event arrived, on this screen's clock. */
@@ -32,15 +41,27 @@ export class EngineClock {
    * minutes of them nor look at them all each time.
    */
   private samples: Sample[] = [];
+  private last: { at: number; arrived: number; steady: number } | null = null;
 
-  constructor(private readonly localNow: () => number = Date.now) {}
+  constructor(
+    private readonly localNow: () => number = Date.now,
+    /** A clock nobody sets: it only says how much time has passed. */
+    private readonly steadyNow: () => number = () => performance.now(),
+  ) {}
 
   /** An event stamped `at` by the engine has just arrived. */
   observe(at: number): void {
     if (!Number.isFinite(at)) return;
     const arrived = this.localNow();
+    const steady = this.steadyNow();
     const difference = arrived - at;
-    const { samples } = this;
+    const { samples, last } = this;
+    // Events come in the order the engine stamped them, but for milliseconds:
+    // one that is earlier than the last says that its clock was set back.
+    const engineSet = last !== null && at < last.at - SET_MS;
+    const screenSet = last !== null && Math.abs(arrived - last.arrived - (steady - last.steady)) > SET_MS;
+    if (engineSet || screenSet) samples.length = 0;
+    this.last = { at, arrived, steady };
     while (samples.length > 0 && (samples[samples.length - 1] as Sample).difference >= difference) samples.pop();
     samples.push({ arrived, difference });
     // Old samples go once a newer one is there, so a quiet spell keeps the

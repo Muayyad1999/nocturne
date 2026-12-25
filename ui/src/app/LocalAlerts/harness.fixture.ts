@@ -138,7 +138,7 @@ export function screenHarness(options: HarnessOptions = {}) {
   let listFails = false;
   let refreshes = 0;
   let reconnect: () => void = () => {};
-  const skew = options.skewMs ?? 0;
+  let skew = options.skewMs ?? 0;
   const prefs: ThisScreenPrefs = { ...DEFAULT_PREFS, ...options.prefs };
   let channels = options.channels ?? [screenChannel('builtin.screens')];
   const election =
@@ -224,6 +224,10 @@ export function screenHarness(options: HarnessOptions = {}) {
       runtime.setPrefs({ ...prefs });
     },
     reconnect: () => reconnect(),
+    /** Somebody, or a time server, sets this screen's clock: it is now this far ahead of the engine's. */
+    setSkew(ms: number) {
+      skew = ms;
+    },
     emit,
     /** The engine announces `alert` (its firing notice). */
     announce(alert: Alert) {

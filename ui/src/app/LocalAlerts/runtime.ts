@@ -68,6 +68,8 @@ const PENDING_MS = 10_000;
 /** How long the strip must have named an alert before a sound for it may start at once, without a burst's two seconds. */
 const NAMED_MS = 500;
 const TICK_MS = 1_000;
+/** Ticks further apart than this: the browser holds this page's timers back, as it does a hidden tab's. */
+const LATE_TICK_MS = 3_000;
 /** When `alerts.list` fails: how soon it is asked again, doubling up to the longest wait. */
 export const RETRY_MIN_MS = 2_000;
 export const RETRY_MAX_MS = 60_000;
@@ -298,6 +300,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   let retryMs = RETRY_MIN_MS;
 
   let ticker: ReturnType<typeof setInterval> | undefined;
+  let tickedAt = 0;
+  /** This look is a tick that came late, and so would any timer it sets. */
+  let timersLate = false;
   let flushing = false;
   let disposed = false;
   let started = false;
@@ -467,11 +472,14 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // The two seconds of a burst are there to gather what falls due
       // together, and to let the strip name the alert before its first tone.
       // A slot that began longer ago than that, of an alert the strip already
-      // names, has had both. It is how a tab hidden for minutes finds one: its
-      // timers run once a minute, and a burst's timer would run in the next
-      // minute, when the slot is over.
+      // names, has had both. And a tab hidden for minutes has no two seconds
+      // to give: its timers run once a minute, so a burst set off by one of
+      // them would come a minute later, when the slot is over. That one look
+      // finds all there is to gather, and the strip is written before the
+      // first tone all the same.
       const moment = slotMoment(alert, channel.screen, slot);
-      if (!flushing && named(alert.id, local) && moment !== null && now - moment >= BURST_MS) late.push(item);
+      const waited = named(alert.id, local) && moment !== null && now - moment >= BURST_MS;
+      if (!flushing && (timersLate || waited)) late.push(item);
       else burst.add(item);
     };
 
@@ -558,7 +566,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     apis.attention?.update(ringing.length, prefs.title_mark);
     lookElsewhere();
 
-    if (watch && ticker === undefined) ticker = setInterval(evaluate, TICK_MS);
+    if (watch && ticker === undefined) {
+      tickedAt = local;
+      ticker = setInterval(tick, TICK_MS);
+    }
     if (!watch && ticker !== undefined) {
       clearInterval(ticker);
       ticker = undefined;
@@ -567,6 +578,14 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     if (late.length === 0) return;
     if (burst.collecting) for (const item of late) burst.add(item);
     else flush(late);
+  }
+
+  function tick(): void {
+    const local = apis.localNow();
+    timersLate = local - tickedAt > LATE_TICK_MS;
+    tickedAt = local;
+    evaluate();
+    timersLate = false;
   }
 
   // --------------------------------------------------------------- playing
@@ -815,8 +834,20 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   const onStorage = (event: Event) => {
     const key = (event as StorageEvent).key;
+    // Silenced in another tab, while this one is in the middle of its sound.
+    if (key === SILENCED_KEY) for (const id of Object.keys(readSilenced(memory))) hush(id);
+    // `key` is null when the whole storage was cleared.
     if (key === HEARD_KEY || key === SILENCED_KEY || key === null) evaluate();
   };
+
+  /** Listens to a topic whose events are judged by engine time. */
+  const judged = <T,>(topic: string, handler: (payload: T) => void) =>
+    apis.subscribe(topic, (event) => {
+      // This event's own time counts for judging it. Which listener hears an
+      // event first depends on which page was open before this started.
+      clock.observe(event.at);
+      handler(event.payload as T);
+    });
 
   const onPress = () => apis.election.clicked();
 
@@ -826,8 +857,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       started = true;
       prefs = initial;
       stops.push(apis.subscribe('*', (event) => clock.observe(event.at)));
-      stops.push(apis.subscribe('alerts.changed', (event) => onAlertsChanged(event.payload as AlertsChangedEvent)));
-      stops.push(apis.subscribe('notify.screen_tested', (event) => onTested(event.payload as NotifyScreenTestedEvent)));
+      stops.push(judged<AlertsChangedEvent>('alerts.changed', onAlertsChanged));
+      stops.push(judged<NotifyScreenTestedEvent>('notify.screen_tested', onTested));
       stops.push(apis.subscribe('events.lagged', () => void rebuild()));
       stops.push(apis.onReconnect(() => void rebuild()));
       stops.push(apis.gate.subscribe(onGate));
