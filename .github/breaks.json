@@ -1,0 +1,249 @@
+[
+ {
+  "name": "scheduler: a rule's change goes unheard",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "if event.payload[\"what\"] == \"rules\" => catch_up(&app),",
+  "new": "if event.payload[\"what\"] == \"rules\" => {}",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::switching_a_rule_off"
+ },
+ {
+  "name": "alerts: only what still fires is looked for at a start",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "WHERE state IN ('firing', 'acknowledged') AND device_id IS NOT NULL",
+  "new": "WHERE state = 'firing' AND device_id IS NOT NULL",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::what_the_application_closed tests::screens::deleting_a_rule_ends tests::check_watching"
+ },
+ {
+  "name": "alerts: an acknowledged alert forgets whom its deleted rule told",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "WHERE state IN ('firing', 'acknowledged')\n               AND json_extract(body, '$.rule_id') = ?2",
+  "new": "WHERE state = 'firing'\n               AND json_extract(body, '$.rule_id') = ?2",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_rule_ends"
+ },
+ {
+  "name": "alerts: an acknowledged alert goes on ringing in the tray",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "WHERE state = 'firing' AND EXISTS (",
+  "new": "WHERE state IN ('firing', 'acknowledged') AND EXISTS (",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_summary_counts tests::screens::acknowledging_silences"
+ },
+ {
+  "name": "alerts: the oldest open alert is called the newest",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "ORDER BY started_at DESC, id DESC LIMIT 1\",\n            [],\n            row_to_alert,\n        ))?;\n        // As the channels",
+  "new": "ORDER BY started_at ASC, id ASC LIMIT 1\",\n            [],\n            row_to_alert,\n        ))?;\n        // As the channels",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_summary_counts tests::rpc::"
+ },
+ {
+  "name": "alerts: an acknowledged alert is not counted as open",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "WHERE state IN ('firing', 'acknowledged') GROUP BY severity",
+  "new": "WHERE state = 'firing' GROUP BY severity",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_summary_counts tests::rpc::"
+ },
+ {
+  "name": "alerts: the pass over what is owed tells no screen",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "            screens: screens.clone(),\n",
+  "new": "            screens: Vec::new().into(),\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_alert_held_back"
+ },
+ {
+  "name": "alerts: a deleted device's alerts stay on record",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "\"DELETE FROM monitor_alerts WHERE device_id = ?1\"",
+  "new": "\"DELETE FROM monitor_alerts WHERE device_id = ?1 AND 0\"",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_device_ends"
+ },
+ {
+  "name": "notify: a mark is written among the other channels",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        kept_in(channel.kind),\n        &channel.id,\n        sent_at,",
+  "new": "        CHANNELS,\n        &channel.id,\n        sent_at,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::a_screen_channel_is_marked"
+ },
+ {
+  "name": "notify: a sound every second",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "!(30..=3_600).contains(",
+  "new": "!(1..=3_600).contains(",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::repeats_and_quiet"
+ },
+ {
+  "name": "notify: a sound that rings no time at all",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "!(1..=100).contains(",
+  "new": "!(0..=100).contains(",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::repeats_and_quiet"
+ },
+ {
+  "name": "notify: a day with an hour 24",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "(hours < 24 && minutes < 60)",
+  "new": "(hours <= 24 && minutes < 60)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::repeats_and_quiet"
+ },
+ {
+  "name": "notify: quiet hours on no day",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": " || from == to || quiet.days.is_empty() {",
+  "new": " || from == to {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::repeats_and_quiet"
+ },
+ {
+  "name": "notify: a webhook given sounds loses them without a word",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "    if params.screen.is_some() {\n",
+  "new": "    if false && params.screen.is_some() {\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::a_screen_channel_needs"
+ },
+ {
+  "name": "notify: a mail channel becomes a screen",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "if (existing.kind == screen) != (params.kind == screen) {",
+  "new": "if existing.kind.is_webhook() && (existing.kind == screen) != (params.kind == screen) {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::a_screen_channel_needs"
+ },
+ {
+  "name": "notify: an edit without sounds puts them back to the defaults",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": ".or_else(|| existing.as_ref().and_then(|channel| channel.screen.clone()))",
+  "new": ".or_else(|| None::<ScreenSettings>)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::repeats_and_quiet"
+ },
+ {
+  "name": "notify: an edit makes the built-in channel an ordinary one",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "builtin: existing.as_ref().is_some_and(|channel| channel.builtin),",
+  "new": "builtin: false,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::a_fresh_installation"
+ },
+ {
+  "name": "notify: the first start joins a rule that has the channel already",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "!rule.notify.is_empty() && !rule.notify.iter().any(|id| id == BUILTIN_SCREENS)",
+  "new": "!rule.notify.is_empty()",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_first_start tests::screens::a_start_cut_short"
+ },
+ {
+  "name": "notify: the first start joins the rules that tell everybody",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "!rule.notify.is_empty() && !rule.notify.iter().any(|id| id == BUILTIN_SCREENS)",
+  "new": "!rule.notify.iter().any(|id| id == BUILTIN_SCREENS)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_first_start tests::screens::a_fresh_installation"
+ },
+ {
+  "name": "notify: the first start says nothing of the rules it changed",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        app.publish(\"monitor.status_changed\", &json!({\"what\": \"rules\"}));\n    }\n    app.store()\n        .put(SCREENS,",
+  "new": "    }\n    app.store()\n        .put(SCREENS,",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_first_start"
+ },
+ {
+  "name": "notify: the first start says nothing of the new channel",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "&json!({\"what\": \"channel\", \"channel_id\": BUILTIN_SCREENS}),",
+  "new": "&json!({\"what\": \"nothing\", \"channel_id\": BUILTIN_SCREENS}),",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::the_first_start"
+ },
+ {
+  "name": "notify: a test is not recorded as sent",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "    record(app, channel, &test_alert(now), Stage::Firing, Ok(1));\n",
+  "new": "    let _ = now;\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::testing_a_screen"
+ },
+ {
+  "name": "notify: a test of the screens is audited as something else",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        \"notify.channel.test\",\n        None,\n        format!(\n            \"Sent a test to every screen",
+  "new": "        \"notify.channel.save\",\n        None,\n        format!(\n            \"Sent a test to every screen",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::testing_a_screen"
+ },
+ {
+  "name": "notify: the list in the order it was stored in",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            channels.sort_by_key(|channel| channel.name.to_lowercase());\n",
+  "new": "            channels.sort_by_key(|channel| std::cmp::Reverse(channel.created_at));\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens:: tests::notifications::"
+ },
+ {
+  "name": "notify: a deleted webhook leaves its URL in the vault",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "| ChannelKind::Discord => app.vault().delete(&channel_secret_id(&params.id))?,",
+  "new": "| ChannelKind::Discord => {}",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::notifications::channels_are_validated"
+ },
+ {
+  "name": "notify: a deleted screen channel stays",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "app.store().delete(kept_in(channel.kind), &params.id)?;",
+  "new": "app.store().delete(CHANNELS, &params.id)?;",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_screen_channel"
+ },
+ {
+  "name": "notify: capitals go before small letters",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "a.name.to_lowercase().cmp(&b.name.to_lowercase())",
+  "new": "a.name.cmp(&b.name)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_announced_alert_names"
+ },
+ {
+  "name": "notify: channels of one name in whatever order",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .then_with(|| a.id.cmp(&b.id))\n",
+  "new": "            .then_with(|| b.id.cmp(&a.id))\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_announced_alert_names"
+ },
+ {
+  "name": "notify: the screens a rule does not name hear it too",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "Audience::Only(wanted) => wanted.contains(&channel.id),\n        })\n        .filter(|channel| alert.severity >= channel.min_severity)\n        .collect();\n    reached",
+  "new": "Audience::Only(wanted) => wanted.contains(&channel.id) || !wanted.is_empty(),\n        })\n        .filter(|channel| alert.severity >= channel.min_severity)\n        .collect();\n    reached",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::a_rule_that_names_only"
+ },
+ {
+  "name": "notify: a renamed channel is logged by the name it had",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        Ok(Some(name)) => name,\n",
+  "new": "        Ok(Some(_)) => channel.name.clone(),\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::delivery:: tests::screens::marking_a_screen"
+ },
+ {
+  "name": "rules: switching one rule off drops the waits of all",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".retain(|key, _| !key.starts_with(&ours));",
+  "new": ".retain(|key, _| ours.is_empty() && key.is_empty());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::a_condition_waits rules::tests"
+ },
+ {
+  "name": "rules: one device off drops the waits of all",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".retain(|key, _| !key.contains(&ours));",
+  "new": ".retain(|key, _| ours.is_empty() && key.is_empty());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::a_condition_waits rules::tests"
+ },
+ {
+  "name": "rules: an alert somebody else raised ends with the rules'",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "            let Some(rule_id) = alert.rule_id.as_deref() else {\n                continue;\n            };\n            let rule = rules.iter()",
+  "new": "            let rule_id = alert.rule_id.as_deref().unwrap_or_default();\n            let rule = rules.iter()",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::switching_monitoring_off tests::screens::switching_a_rule_off"
+ },
+ {
+  "name": "model: the week starts on Sunday",
+  "edits": [
+   [
+    "crates/nocturne-monitor/src/model.rs",
+    "pub enum Weekday {\n    Mon,\n",
+    "pub enum Weekday {\n    Sun,\n    Mon,\n"
+   ],
+   [
+    "crates/nocturne-monitor/src/model.rs",
+    "    Sat,\n    Sun,\n}",
+    "    Sat,\n}"
+   ]
+  ],
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::repeats_and_quiet"
+ }
+]
