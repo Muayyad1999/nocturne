@@ -1506,3 +1506,154 @@ async fn a_crawl_never_probes_what_a_sweep_may_not_touch() {
         probes.sent()
     );
 }
+
+#[tokio::test]
+async fn a_next_hop_is_met_only_when_routes_are_asked_for_and_not_named_after_where_they_lead() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    neighbours(&fake, &[]);
+    fake.with(|state| {
+        state.outputs.insert(
+            "show ip route".to_string(),
+            "Codes: C - connected, S - static, O - OSPF, * - candidate default\n\n\
+             Gateway of last resort is 10.0.0.254 to network 0.0.0.0\n\n\
+             S*    0.0.0.0/0 [1/0] via 10.0.0.254, Vlan1\n\
+             C     10.0.0.0/24 is directly connected, Vlan1\n\
+             O     10.20.0.0/16 [110/20] via 10.0.0.9, 01:02:03, Vlan1\n\
+             O     10.30.0.0/16 [110/20] via 10.0.0.9, 01:02:03, Vlan1\n"
+                .to_string(),
+        );
+    });
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    let from_sw1 = |routes: bool| json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": false, "use_routes": routes});
+
+    let (without, job) = crawl(&lab, from_sw1(false)).await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert!(support::hosts(&lab.app, &without).await.is_empty());
+    assert_eq!(probes.sent(), []);
+
+    let (with, job) = crawl(&lab, from_sw1(true)).await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &with).await;
+    let hops: Vec<(&str, &str)> = hosts
+        .iter()
+        .map(|host| {
+            (
+                host["address"].as_str().unwrap(),
+                host["told_by"]["prefix"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        hops,
+        [("10.0.0.9", "10.20.0.0/16"), ("10.0.0.254", "0.0.0.0/0")],
+        "each once, with the first network that leads through it"
+    );
+
+    let hop = support::host_at(&hosts, "10.0.0.9");
+    assert_eq!(hop["told_by"]["protocol"], "route");
+    assert_eq!(hop["told_by"]["local_interface"], "Vlan1");
+    assert_eq!(
+        hop["told_by"]["reported_name"], "",
+        "a routing table names networks, not the devices behind them"
+    );
+    assert_eq!(
+        support::evidence_for(hop, "told_by"),
+        ["neighbor: `SW1` has it as the next hop to `10.20.0.0/16` in its route table on Vlan1"]
+    );
+    assert_eq!(hop["suggested"]["name"], "10.0.0.9");
+}
+
+#[tokio::test]
+async fn a_next_hop_recorded_with_a_network_for_a_name_is_read_as_what_it_is() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let scan = Scan {
+        id: "legacy".into(),
+        kind: "crawl".into(),
+        state: "finished".into(),
+        ..Scan::default()
+    };
+    lab.app.store().put(db::SCANS, &scan.id, &scan).unwrap();
+    let told_by = |protocol: &str, reported_name: &str| {
+        Some(ToldBy {
+            device_name: "SW1".into(),
+            protocol: protocol.into(),
+            reported_name: reported_name.into(),
+            ..ToldBy::default()
+        })
+    };
+    let recorded = [
+        Found {
+            address: "10.0.0.2".into(),
+            told_by: told_by("cdp", "SW2"),
+            ..Found::default()
+        },
+        Found {
+            address: "10.0.0.9".into(),
+            told_by: told_by("route", "10.20.0.0/16"),
+            ..Found::default()
+        },
+    ];
+    db::put_hosts(&lab.app, &scan.id, &recorded).unwrap();
+
+    let hosts = support::hosts(&lab.app, "legacy").await;
+    let hop = &support::host_at(&hosts, "10.0.0.9")["told_by"];
+    assert_eq!(hop["reported_name"], "");
+    assert_eq!(hop["prefix"], "10.20.0.0/16");
+    let neighbour = &support::host_at(&hosts, "10.0.0.2")["told_by"];
+    assert_eq!(neighbour["reported_name"], "SW2", "a name stays a name");
+    assert_eq!(neighbour["prefix"], "");
+}
+
+#[tokio::test]
+async fn the_finds_of_a_crawl_are_searched_by_every_name_their_rows_show() {
+    let (lab, _probes) = support::lab(&["SW1", "SW2"]).await;
+    support::readdress(lab.fake("SW1"), "10.0.0.1");
+    support::readdress(lab.fake("SW2"), "10.0.0.2");
+    neighbours(
+        lab.fake("SW1"),
+        &[
+            ("GigabitEthernet0/1", "SW2.lan", "10.0.0.2", "Switch IGMP"),
+            ("GigabitEthernet0/2", "PRN1", "10.0.0.50", "Host"),
+        ],
+    );
+    neighbours(
+        lab.fake("SW2"),
+        &[("GigabitEthernet0/3", "PHONE7", "10.0.0.70", "Host Phone")],
+    );
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [lab.id("SW1")], "depth": 2, "use_arp": false}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+
+    let search = async |query: &str| -> Vec<String> {
+        let found = lab
+            .app
+            .rpc(
+                "discovery.scan_get",
+                json!({"scan_id": scan_id, "query": query}),
+            )
+            .await
+            .unwrap();
+        found["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|host| host["address"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        search("prn1").await,
+        ["10.0.0.50"],
+        "the name a neighbour gives it"
+    );
+    assert_eq!(
+        search("sw2").await,
+        ["10.0.0.2", "10.0.0.70"],
+        "the device by its name in the inventory, and what it told us about"
+    );
+    assert_eq!(search("sw2 phone7").await, ["10.0.0.70"]);
+    assert!(search("sw9").await.is_empty());
+}

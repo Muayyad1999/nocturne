@@ -159,11 +159,15 @@ pub struct ToldBy {
     pub local_interface: String,
     /// The neighbour's interface, when the neighbour table named one.
     pub remote_interface: String,
-    /// The name the neighbour gave itself in that table.
+    /// The name the neighbour gave itself in that table. Empty when the table
+    /// names nobody, as an ARP cache and a routing table do not.
     pub reported_name: String,
     /// The capabilities the seed reported for it (`Router`, `Switch`, …), as
     /// the seed spelled them. The only honest source of a role suggestion.
     pub capabilities: String,
+    /// The network it is the next hop to, when the table was the routing
+    /// table: a route names where it leads, never the device it leads through.
+    pub prefix: String,
 }
 
 /// One address that answered something.

@@ -842,6 +842,7 @@ async fn read_tables(
                     remote_interface: neighbor.remote_interface.clone(),
                     reported_name: neighbor.device.clone(),
                     capabilities: neighbor.capabilities.clone(),
+                    ..ToldBy::default()
                 },
                 path: Vec::new(),
                 mac: None,
@@ -899,7 +900,7 @@ async fn read_tables(
                     device_name: device.name.clone(),
                     protocol: "route".into(),
                     local_interface: route.interface.clone(),
-                    reported_name: route.prefix.clone(),
+                    prefix: route.prefix.clone(),
                     ..ToldBy::default()
                 },
                 path: Vec::new(),
@@ -997,10 +998,17 @@ fn seed_mac(found: &mut Found, candidate: &Candidate) {
 }
 
 fn describe(told: &ToldBy) -> String {
-    let mut sentence = format!(
-        "`{}` listed it in its {} table",
-        told.device_name, told.protocol
-    );
+    let mut sentence = if told.prefix.is_empty() {
+        format!(
+            "`{}` listed it in its {} table",
+            told.device_name, told.protocol
+        )
+    } else {
+        format!(
+            "`{}` has it as the next hop to `{}` in its {} table",
+            told.device_name, told.prefix, told.protocol
+        )
+    };
     if !told.reported_name.is_empty() {
         sentence.push_str(&format!(" as `{}`", told.reported_name));
     }

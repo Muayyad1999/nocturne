@@ -284,7 +284,7 @@ pub fn auth_key(auth: &Auth) -> String {
 
 /// A device type with `detect:` rules, so identification has something real
 /// to match against. Same id as the core's test profile, which it replaces,
-/// plus an ARP collector the crawl tests need.
+/// plus the ARP and route collectors the crawl tests need.
 pub const TEST_PROFILE: &str = r#"
 id: test_ios
 name: Test IOS
@@ -307,6 +307,10 @@ collect:
     - command: show ip arp
       parser: {regex: '(?m)^Internet\s+(?P<ip>\S+)\s+\S+\s+(?P<mac>\S+)\s+ARPA\s+(?P<interface>\S+)\s*$'}
       map: {ip: ip, mac: mac, interface: interface}
+  routes:
+    - command: show ip route
+      parser: {regex: '(?m)^[A-Z]\S*\s+(?P<prefix>\d+\.\d+\.\d+\.\d+/\d+)\s+\[\d+/\d+\] via (?P<next_hop>\d+\.\d+\.\d+\.\d+),(?: \S+,)? (?P<interface>\S+)\s*$'}
+      map: {prefix: prefix, next_hop: next_hop, interface: interface}
   neighbors:
     - command: show cdp neighbors detail
       parser: {regex: 'Device ID: (?P<device>\S+)[\s\S]*?IP address: (?P<address>\S+)[\s\S]*?Platform: (?P<platform>[^,]+),\s+Capabilities: (?P<capabilities>[^\n]*)[\s\S]*?Interface: (?P<local>[^,]+),\s+Port ID \(outgoing port\): (?P<remote>\S+)'}
@@ -336,7 +340,7 @@ pub async fn lab_with(
     more(&mut builder);
     let lab = nocturne_app::testing::lab(builder, names).await;
     // The base keeps everything the core's fake device needs; the override
-    // adds detection rules and an ARP collector on top of it.
+    // adds detection rules and more collectors on top of it.
     let base = nocturne_app::testing::LAB_IOS.replace("id: test_ios", "id: test_ios_base");
     nocturne_app::profiles::save(&lab.app, &base).expect("the base test profile loads");
     nocturne_app::profiles::save(&lab.app, TEST_PROFILE).expect("the test profile loads");

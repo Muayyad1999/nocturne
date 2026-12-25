@@ -101,13 +101,16 @@ pub fn preview(app: &App, params: &AddParams) -> AppResult<Preview> {
     transport_override(&params.defaults)?;
     let hosts = chosen(app, params)?;
     let existing: Vec<Device> = app.store().list(DEVICES)?;
-    let mut taken: HashSet<String> = existing
-        .iter()
-        .map(|device| device.name.to_lowercase())
-        .collect();
+    let mut names = Names {
+        inventory: existing
+            .iter()
+            .map(|device| device.name.to_lowercase())
+            .collect(),
+        import: HashSet::new(),
+    };
     let mut rows = Vec::new();
     for found in hosts {
-        rows.push(row(&found, &params.defaults, &mut taken));
+        rows.push(row(&found, &params.defaults, &mut names));
     }
     Ok(Preview {
         scan_id: params.scan_id.clone(),
@@ -205,8 +208,13 @@ fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
         return Ok(hosts);
     }
     let mut chosen = Vec::new();
+    let mut named = HashSet::new();
     for address in &params.addresses {
         let wanted = address.trim();
+        // Named twice is still one device.
+        if !named.insert(wanted) {
+            continue;
+        }
         // A crawl across a lab and the real network can report one address in
         // both; only the one on the real network could ever be added.
         let host = hosts
@@ -238,7 +246,30 @@ fn transport_override(defaults: &Defaults) -> AppResult<Option<&str>> {
     }
 }
 
-fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> PreviewRow {
+/// Names that a new device cannot have, in lower case: the inventory requires
+/// them to be unique.
+struct Names {
+    /// Of the devices that are there.
+    inventory: HashSet<String>,
+    /// Of the devices this import adds.
+    import: HashSet<String>,
+}
+
+impl Names {
+    /// Give `name` to a device of this import, or say who has it already.
+    fn take(&mut self, name: &str) -> Result<(), String> {
+        let key = name.to_lowercase();
+        if self.inventory.contains(&key) {
+            return Err(format!("a device named `{name}` already exists"));
+        }
+        if !self.import.insert(key) {
+            return Err(format!("this import adds another device named `{name}`"));
+        }
+        Ok(())
+    }
+}
+
+fn row(found: &Found, defaults: &Defaults, names: &mut Names) -> PreviewRow {
     let mut evidence = found.evidence.clone();
     let site = defaults
         .site
@@ -275,22 +306,6 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
         ));
     }
 
-    let mut name = found.suggested.name.clone();
-    if !taken.insert(name.to_lowercase()) {
-        // The inventory requires unique names; the address is what tells two
-        // devices of the same name apart, so it goes in the name.
-        name = format!("{name} ({})", found.address);
-        evidence.push(Evidence::new(
-            "suggested.name",
-            "inventory",
-            format!(
-                "a device named `{}` already exists, so the address was appended",
-                found.suggested.name
-            ),
-        ));
-        taken.insert(name.to_lowercase());
-    }
-
     let (status, reason) = if let Some(device) = &found.device_name {
         (
             "skip",
@@ -309,6 +324,23 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
     } else {
         ("new", None)
     };
+
+    // Only a device that is added takes a name: one that is skipped would
+    // otherwise push its address into the name of one that is not.
+    let mut name = found.suggested.name.clone();
+    if status == "new"
+        && let Err(taken) = names.take(&name)
+    {
+        // The address is what tells two devices of the same name apart, so it
+        // goes in the name.
+        name = format!("{name} ({})", found.address);
+        evidence.push(Evidence::new(
+            "suggested.name",
+            "inventory",
+            format!("{taken}, so the address was appended"),
+        ));
+        let _ = names.take(&name);
+    }
 
     let snmp_credential_id = found
         .snmp

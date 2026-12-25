@@ -1,7 +1,7 @@
 //! Turning finds into devices: the preview, the import, and the ignore list.
 
 use nocturne_app::model::{Device, Transport, collections::DEVICES};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::support::{self, FakeHost};
 use crate::probe::SysInfo;
@@ -624,4 +624,96 @@ async fn a_transport_nothing_can_be_made_of_is_refused_rather_than_turned_into_n
             .any(|line| line["source"] == "user"),
         "{row}"
     );
+}
+
+/// The name and the lines about it in a preview's row for `address`.
+fn naming(preview: &Value, address: &str) -> (String, Vec<String>) {
+    let row = preview["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["address"] == address)
+        .unwrap_or_else(|| panic!("a row for {address}"));
+    (
+        row["name"].as_str().unwrap().to_string(),
+        support::evidence_for(row, "suggested.name"),
+    )
+}
+
+#[tokio::test]
+async fn an_address_in_a_name_says_who_has_the_name_already() {
+    let (lab, scan_id, _community) = scanned().await;
+    let ask = json!({"scan_id": scan_id, "addresses": ["10.0.0.1", "10.0.0.4"]});
+
+    // Two finds that both call themselves CORE1, and no such device yet.
+    let preview = lab.app.rpc("discovery.preview", ask.clone()).await.unwrap();
+    let (name, why) = naming(&preview, "10.0.0.1");
+    assert_eq!(name, "CORE1");
+    assert_eq!(why.len(), 1, "{why:?}");
+    let (name, why) = naming(&preview, "10.0.0.4");
+    assert_eq!(name, "CORE1 (10.0.0.4)");
+    assert_eq!(
+        why.last().unwrap(),
+        "inventory: this import adds another device named `CORE1`, so the address was appended"
+    );
+
+    // And once there is one.
+    lab.app
+        .rpc(
+            "devices.create",
+            json!({"name": "core1", "address": "10.9.9.9", "transport": "none"}),
+        )
+        .await
+        .unwrap();
+    let preview = lab.app.rpc("discovery.preview", ask).await.unwrap();
+    for address in ["10.0.0.1", "10.0.0.4"] {
+        let (name, why) = naming(&preview, address);
+        assert_eq!(name, format!("CORE1 ({address})"));
+        assert_eq!(
+            why.last().unwrap(),
+            "inventory: a device named `CORE1` already exists, so the address was appended"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_find_that_is_skipped_leaves_its_name_to_one_that_is_added() {
+    let (lab, scan_id, _community) = scanned().await;
+    lab.app
+        .rpc("discovery.ignore", json!({"addresses": ["10.0.0.1"]}))
+        .await
+        .unwrap();
+    let ask = json!({"scan_id": scan_id, "addresses": ["10.0.0.1", "10.0.0.4"]});
+
+    let preview = lab.app.rpc("discovery.preview", ask.clone()).await.unwrap();
+    assert_eq!(preview["new"], 1);
+    let (name, why) = naming(&preview, "10.0.0.4");
+    assert_eq!(name, "CORE1");
+    assert!(
+        !why.iter().any(|line| line.contains("appended")),
+        "no device has the name, and none is about to: {why:?}"
+    );
+
+    let added = lab.app.rpc("discovery.add", ask).await.unwrap();
+    assert_eq!(added["created"].as_array().unwrap().len(), 1);
+    let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "CORE1");
+    assert_eq!(devices[0].address, "10.0.0.4");
+}
+
+#[tokio::test]
+async fn an_address_named_twice_is_added_once() {
+    let (lab, scan_id, _community) = scanned().await;
+    let added = lab
+        .app
+        .rpc(
+            "discovery.add",
+            json!({"scan_id": scan_id, "addresses": ["10.0.0.3", " 10.0.0.3", "10.0.0.3"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(added["created"].as_array().unwrap().len(), 1);
+    assert_eq!(added["skipped"], json!([]));
+    assert_eq!(lab.app.store().list::<Device>(DEVICES).unwrap().len(), 1);
 }

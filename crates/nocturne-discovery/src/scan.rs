@@ -48,7 +48,8 @@ pub struct ScanGetParams {
     pub scan_id: String,
     /// Leave out finds that are already in the inventory.
     pub only_new: bool,
-    /// Free text matched against address, names, vendor, profile and banners.
+    /// Words that must all appear in a find: in its address, any of its names,
+    /// who told us about it, its hardware, device type, ports or banners.
     pub query: Option<String>,
     /// Finds per page. A sweep of a /16 can answer tens of thousands of
     /// times, which is not a payload to hand a browser in one piece.
@@ -468,6 +469,7 @@ pub fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
     let known = Known::load(app)?;
     let ignored = db::ignored_set(app)?;
     for host in hosts {
+        next_hop(host);
         inside_a_lab(&known, host);
         host.device_id = None;
         host.device_name = None;
@@ -477,6 +479,17 @@ pub fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
         host.ignored = ignored.contains(&host.address);
     }
     Ok(())
+}
+
+/// A find recorded when a crawl still wrote the network a next hop leads to
+/// where the name of a neighbour goes. It is not what anything is called.
+fn next_hop(host: &mut Found) {
+    if let Some(told) = &mut host.told_by
+        && told.protocol == "route"
+        && told.prefix.is_empty()
+    {
+        told.prefix = std::mem::take(&mut told.reported_name);
+    }
 }
 
 /// A find recorded before crawls kept lab addresses off the real network: a
@@ -532,41 +545,45 @@ pub fn get(app: &App, params: &ScanGetParams) -> AppResult<ScanGet> {
     Ok(ScanGet { scan, hosts, total })
 }
 
+/// What a search looks through: everything the list of finds shows, so that
+/// a word a person can read there is a word that finds the row.
 fn haystack(host: &Found) -> String {
-    let ports: Vec<String> = host
-        .open_ports
-        .iter()
-        .map(|port| {
-            format!(
-                "{} {} {}",
-                port.port,
-                port.service,
-                port.banner.clone().unwrap_or_default()
-            )
-        })
-        .collect();
-    format!(
-        "{} {} {} {} {} {} {} {} {}",
-        host.address,
-        host.hostname.clone().unwrap_or_default(),
-        host.mac.clone().unwrap_or_default(),
-        host.vendor.clone().unwrap_or_default(),
-        host.ssh_banner.clone().unwrap_or_default(),
-        host.snmp
-            .as_ref()
-            .map(|snmp| format!(
-                "{} {}",
-                snmp.sys_name.clone().unwrap_or_default(),
-                snmp.sys_descr.clone().unwrap_or_default()
-            ))
-            .unwrap_or_default(),
-        host.profile
-            .as_ref()
-            .map(|profile| format!("{} {}", profile.id, profile.name))
-            .unwrap_or_default(),
-        host.suggested.name,
-        ports.join(" "),
-    )
+    let mut text = vec![host.address.clone(), host.suggested.name.clone()];
+    text.extend(
+        [
+            &host.hostname,
+            &host.device_name,
+            &host.mac,
+            &host.vendor,
+            &host.ssh_banner,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned(),
+    );
+    if let Some(snmp) = &host.snmp {
+        text.extend(
+            [&snmp.sys_name, &snmp.sys_descr]
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+    }
+    if let Some(profile) = &host.profile {
+        text.extend([profile.id.clone(), profile.name.clone()]);
+    }
+    if let Some(told) = &host.told_by {
+        text.extend([
+            told.device_name.clone(),
+            told.reported_name.clone(),
+            told.prefix.clone(),
+        ]);
+    }
+    for port in &host.open_ports {
+        text.extend([port.port.to_string(), port.service.clone()]);
+        text.extend(port.banner.clone());
+    }
+    text.join(" ")
 }
 
 /// Forget scans and their finds, stopping any that still run.
