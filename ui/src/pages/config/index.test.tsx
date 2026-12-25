@@ -125,15 +125,18 @@ describe('the address of the page', () => {
     expect(at()).toEqual({ path: '/config/history', device: 'd1', version: '300', against: '100', q: 'vlan' });
   });
 
-  it('takes a search along to the tab that is pressed right after it, and stays there', async () => {
-    await open('/config/search');
+  it.each([
+    ['of all devices', '/config/search?device=d1', 'History', '/config/history'],
+    ['in one text', '/config/history?device=d1&view=text', 'Search', '/config/search'],
+  ])('takes a search %s along to the tab that is pressed right after it, and stays there', async (_, from, tab, path) => {
+    await open(from);
     await act(async () => type('ntp server'));
     await act(async () => {
       leave();
-      button('History').click();
+      button(tab).click();
       vi.advanceTimersByTime(1000);
     });
-    expect(at()).toEqual({ path: '/config/history', q: 'ntp server' });
+    expect(at()).toEqual({ path, device: 'd1', q: 'ntp server' });
   });
 
   it('leads to the history of a device when it names one and no tab', async () => {
