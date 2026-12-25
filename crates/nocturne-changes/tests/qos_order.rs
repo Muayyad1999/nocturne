@@ -20,7 +20,7 @@
 
 use std::collections::BTreeSet;
 
-use nocturne_drivers::hier::{self, ConfigTree, Syntax};
+use nocturne_drivers::hier::{self, ConfigTree, Node, Syntax};
 use nocturne_netsim::{Lab, NodeId};
 
 // ------------------------------------------------------------- the generator
@@ -661,19 +661,18 @@ fn lines_typed_in_any_order_are_planned_in_one_the_router_takes_when_their_end_f
 
 /// The part of a configuration these tests are about, for a failure message.
 fn qos_of(config: &str) -> String {
-    let tree = ConfigTree::parse(config, Syntax::Ios);
-    let mut out = ConfigTree::default();
-    out.roots = tree
+    let shares_out = |port: &Node| {
+        port.children.iter().any(|line| {
+            line.text.starts_with("service-policy") || line.text.starts_with("bandwidth")
+        })
+    };
+    let roots = ConfigTree::parse(config, Syntax::Ios)
         .roots
         .into_iter()
         .filter(|node| {
             node.text.starts_with("policy-map ")
-                || (node.text.starts_with("interface ")
-                    && node.children.iter().any(|line| {
-                        line.text.starts_with("service-policy")
-                            || line.text.starts_with("bandwidth")
-                    }))
+                || (node.text.starts_with("interface ") && shares_out(node))
         })
         .collect();
-    out.render()
+    ConfigTree { roots }.render()
 }
