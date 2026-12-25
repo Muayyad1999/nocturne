@@ -3,67 +3,284 @@
 The spreadsheet every network team keeps, kept by the network itself:
 prefixes, addresses and VLANs, filled in from what devices report, with the
 arithmetic done for you — what is free, what overlaps, what is nearly full,
-who has this address.
+who has this address, and who had it on Christmas Eve at 14:20.
 
 Engines: `nocturne-tools` (subnet maths: read `docs/dev/spec-tools.md` —
-parsing, containment, VLSM, next-free), core `collect` (interfaces, arp,
-vlans), `inventory`. No device access.
+parsing, containment, VLSM, next-free), `nocturne-drivers` (`hier::ConfigTree`
+for the stored configurations), core `collect` (interfaces, arp, vlans),
+`store` (configuration versions), `inventory`, `jobs`. Devices are read in one
+place, `ipam.reread`, and there through the core's `collect::run`; nothing here
+changes a device.
+
+Other features are asked by name and may be absent: `locate.host` (the switch
+port of a MAC), `labs.list` (what a lab is called), `insights.list`,
+`alerts.raise` and `alerts.clear`.
+
+## Four things that are kept apart
+
+* A **record** is what a person wrote down. An **observation** is what a device
+  said, with the device, the interface and the time its table was read. A
+  **stay** is one MAC on one address, from when until when. A **claim** is what
+  a stored configuration says about an address that never answers. No one of
+  them is ever turned into another by itself.
 
 ## Model (contract)
 
 ```rust
 struct Prefix { id, cidr /* canonical: network address/len, v4 or v6 */, name, description,
     site?, vlan_id?: u16, role?: lan|wan|loopback|management|p2p|dmz|guest|voice|other,
-    gateway?, dhcp?: {start, end}, tags, source: manual|discovered, created_at, updated_at }
+    gateway?, dhcp?: {start, end}, tags, source: manual|discovered,
+    discovered_from: [Sighting], created_at, updated_at }
 struct PrefixRow { ..Prefix, parent_id?, depth, children: u32,
-    usable: u64, used: u32, reserved: u32, free: u64, util_pct: f32,      // from addresses inside it (v6: used only)
-    devices: [{device_id, device, interface, ip}] }                      // interfaces configured in it
-struct Address { ip, prefix_id?, status: active|reserved|dhcp|free|conflict,
+    usable: u64, usable_text, used: u32, reserved: u32,
+    taken: u32,                                    // spoken for without a record and without answering
+    free: u64,                                     // usable - used - reserved - taken
+    util_pct: f32, util_known, documented, observed, child_coverage_pct,
+    devices: [{device_id, device, interface, ip, prefix_len?, collected_at, lab}],
+    lab: LabName? }
+struct LabName { id, name?, gone }                 // `gone`: deleted, and what a person documented for it is still here
+struct Address { ip, scope, prefix_id?, status: active|reserved|dhcp|taken|free|conflict,
     hostname?, description?, device_id?, interface?, mac?, vendor?,
-    source: manual|interface|arp|dns, first_seen, last_seen, tags }
-struct Vlan { id /* doc id */, vid: u16, name, site?, description, prefix_ids: [..],
-    devices: [{device_id, device, name /* as named on that device */, ports: u32}], source }
+    source: manual|interface|arp|dns,
+    first_seen?, last_seen?,                       // of the holder this row shows, not of the address
+    documented_at?, tags, documented, observed,
+    observations: [Observation], disagreements: [Disagreement],
+    holders: [Holder],                             // everybody who has it, when that is more than one
+    taken: [Taken] }
+struct Observation { ip, kind: interface|arp, device_id, device, interface, prefix_len?, cidr?, mac?, vendor?,
+    scope, first_seen, last_seen, answered_at?, fixed?, admin_up?, oper_up?,
+    collected_at, collector, current }
+struct Disagreement { field: device|interface|mac, documented, observed,
+    documented_name?, observed_name?,              // for `device` the two sides are ids: these are their names
+    device_id, device, interface, collected_at }
+struct Holder { mac?, vendor?, private_mac, shared_by?, name?, name_from?: inventory|record, device_id?,
+    kind: interface|arp, first_seen, last_seen,
+    until?,                                        // the first reading that no longer showed it
+    current, seen_by: [{device_id, device, interface, kind, first_seen, last_seen, until?, current}],
+    port?: {device_id, device, interface, vlan?, kind, seen_at}, port_unknown? }
+struct Taken { why: hsrp|vrrp|glbp|anycast|dhcp_gateway|shut_interface|nat_pool|static_nat|planned_gateway,
+    first, last, device_id?, device?, interface?, group?, pool?, read_at?, says }
+struct NotRead { device_id, device, reason }       // whose configuration could not be asked
+struct Conflict { id, kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch, subject, detail,
+    involved: [{kind: record|observation, device_id?, device?, interface?, ip?, cidr?, prefix_id?, mac?,
+        collected_at?, holder?: Holder}],
+    scope, lab?: LabName, prefix_id?, changes?, last_change_at?,
+    dismissed?: {at, until?, by?, note} }
+struct Vlan { id /* doc id, "" when only observed */, vid: u16, name, site?, description, prefix_ids: [..],
+    devices: [{device_id, device, name /* as named on that device */, status, ports, collected_at, lab}],
+    prefixes: [{id, cidr}], source, documented, observed, lab?: LabName, created_at, updated_at }
 ```
+
+`scope` is `""` for the real network and `lab:<lab id>` for a lab.
 
 ## RPC (contract)
 
 | Method | Params → Result |
 |---|---|
 | `ipam.prefixes` | `{site?, query?, parent_id?, flat?: false}` → `[PrefixRow]` as a containment tree in address order |
-| `ipam.prefix.get` | `{id, addresses?: true}` → `{prefix: PrefixRow, addresses: [Address], free_ranges: [{start, end, count}]}` — for a /24 or smaller the addresses list is the whole block with unused ones as `free` (the classic grid); larger prefixes list only known addresses |
-| `ipam.prefix.save` / `.delete` | validates CIDR (host bits set → error that shows the corrected network), refuses exact duplicates within a site, warns (not refuses) on overlap that is not containment |
-| `ipam.prefix.split` | `{id, new_len}` or `{id, sizes: [hosts..]}` (VLSM) → child prefixes created |
+| `ipam.prefix.get` | `{id, addresses?: true}` → `{prefix: PrefixRow, addresses: [Address], free_ranges: [{start, end, count, count_text}], free_child_prefixes: [cidr], grid, note, taken: [Taken], not_read: [NotRead], coverage: [DeviceCoverage]}` — for a /24 or smaller (`grid_max_addresses`) the list is the whole block with unused ones as `free` (the classic grid, `grid: true`); larger prefixes list only known addresses |
+| `ipam.prefix.save` | `{id?, cidr?, name?, description?, site?, vlan_id?, role?, gateway?, dhcp?, tags?}` → `{prefix, warnings, created, adopted}`. Validates the CIDR (host bits set → `invalid` with the network in `details.corrected`), refuses exact duplicates within a site, warns (not refuses) on overlap that is not containment. Saving a discovered block adopts it |
+| `ipam.prefix.delete` | `{id}` → `{deleted, cidr, children_reparented, addresses_repointed}` |
+| `ipam.prefix.split` | `{id, new_len}` or `{id, sizes: [hosts..], p2p31?}` (VLSM), `dry_run?: false` → child prefixes created |
 | `ipam.next_prefix` | `{parent_id, len}` → the first free child subnet of that size (does not create it) |
-| `ipam.next_address` | `{prefix_id, count?: 1, skip_first?: n}` → free addresses, skipping network/broadcast/gateway/DHCP range and anything seen in ARP within the last 30 days |
-| `ipam.address.save` / `.delete` / `.reserve {prefix_id, ip?, hostname, description}` | manual records; reserving an address that is in use is a `conflict` naming who has it |
-| `ipam.search` | `{query}` → `{prefixes, addresses, vlans}` — an IP finds its address record **and** the prefix containing it; a MAC or hostname fragment finds addresses |
-| `ipam.sync` | `{device_ids?}` → `{prefixes_added, addresses_updated, vlans_updated, conflicts}` — pull from collected data now (also runs, debounced, on `collect.updated`) |
-| `ipam.conflicts` | → `[{kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch, subject, detail, involved: [..]}]` |
-| `ipam.vlans` / `ipam.vlan.save` / `.delete` | |
+| `ipam.next_address` | `{prefix_id, count?: 1, skip_first?: n, together?: false}` → `{addresses, exhausted, skipped: {network, broadcast, anycast, gateway, dhcp_range, documented, seen_on_an_interface, seen_in_arp, taken, too_few_together, asked_to_skip}, taken: [Taken], widest?: FreeRange, not_read: [NotRead], basis, seen_until?}`. Skips the network, the broadcast, the gateway, the DHCP range, anything documented, anything seen in ARP within the last 30 days (setting) and **everything taken**. `together`: all of them side by side or none, and `widest` is then the widest gap there is. `basis` says in words what the answer rests on; the time is `seen_until`, not a number in a sentence |
+| `ipam.address.get` | `{ip, scope?: ""}` → `{address: Address, prefix?: PrefixRow, conflicts: [Conflict]}`; `not_found` for an address nothing is known about and no block holds |
+| `ipam.address.history` | `{address, scope?: "", at?: ms, limit?: 50 (≤ 500)}` → `{ip, scope, lab?, prefix_id?, cidr?, holders: [Holder] (newest first), total, before?: {from, to, device_id, device}, kept_since?, keep_days, read_by: [{device_id, device, first, last, readings}], at?: Moment}`; see "Who had it" |
+| `ipam.address.save` / `.delete` | `{ip, prefix_id?, status?, hostname?, description?, device_id?, interface?, mac?, tags?, scope?}` → `{address, created, warnings}` / `{ip, scope?}`. A status that is a finding (`taken`, `free`, `conflict`), a device the inventory does not have and a MAC that is none are refused with `details.field` |
+| `ipam.address.reserve` | `{prefix_id, ip?, count?: 1, hostname?, description?}` → `{address, addresses, created, warnings}`. Several are side by side, all of them or none, from `ip` on or in the first gap wide enough, and are called `<hostname>-1`, `<hostname>-2`, …. An address that is recorded or in use is a `conflict` naming who has it (`details.kind: duplicate_ip`), one that is taken a `conflict` saying by what (`details.kind: taken`), too narrow a block a `conflict` with `details: {field: "count", widest}` |
+| `ipam.search` | `{query, limit?: 200}` → `{prefixes, addresses, vlans}` — an IP finds its address record **and** the prefix containing it; a MAC or hostname fragment finds addresses. Each address carries its `scope` and its `prefix_id` |
+| `ipam.sync` | `{device_ids?}` → `{at, tables_new, oldest_table?, newest_table?, prefixes_added, prefixes_refreshed, addresses_updated, addresses_changed_hands, addresses_aged_out, addresses_withdrawn, vlans_updated, skipped_addresses, devices: [DeviceCoverage], conflicts}` — works through what was collected before (also runs, debounced, on `collect.updated`). It reads no device: `tables_new: 0` says that nothing in it is news, and the two times how old the tables are |
+| `ipam.reread` | `{device_ids?}` → `{job_id}`; see "Reading the devices again" |
+| `ipam.reconcile` | `{site?}` → the plan and the network compared, with its coverage and with what it will not decide (`refused`). Writes nothing |
+| `ipam.learn` | `{device_ids?, dry_run?: true, include_arp?: false}` → what the network shows, as records: the one call that turns evidence into records, and a preview unless told otherwise. An address of an interface that is shut down is learned as `reserved` |
+| `ipam.conflicts` | `{include_dismissed?: false}` → `[Conflict]` |
+| `ipam.conflict.dismiss` | `{id, days?: 1–3650 (for good when left out), note?, by?}` → `Conflict` |
+| `ipam.conflict.reopen` | `{id}` → `{reopened}` |
+| `ipam.vlans` / `ipam.vlan.save` / `.delete` | `{site?, query?}` → `[Vlan]` / `{id?, vid, name, site?, description?, prefix_ids?}` / `{id}` |
 | `ipam.import` | `{format: csv, text, kind: prefixes|addresses|vlans, dry_run?: true}` → preview/commit (same pattern as the device import in the core) |
-| `ipam.export` | `{kind, format: csv}` → `{text}` |
-| `ipam.summary` | → `{prefixes, addresses, vlans, utilisation: [{prefix, util_pct}] top 10, conflicts}` |
+| `ipam.export` | `{kind, format: csv, include_observed?: false}` → `{text}` |
+| `ipam.summary` | → `{prefixes, prefixes_discovered, addresses, observations, vlans, utilisation: [{prefix, util_pct, …}] top 10, conflicts, conflicts_dismissed, oldest_table?, newest_table?, devices_never_collected, devices_total}` |
+
+Events (contract): `ipam.changed {kinds: [prefixes|addresses|vlans|conflicts]}`.
+
+Audit: `ipam.prefix.save`, `.delete`, `.split`, `ipam.address.save`,
+`.delete`, `.reserve`, `ipam.vlan.save`, `.delete`, `ipam.import`,
+`ipam.learn`, `ipam.sync` (only when it found a block), `ipam.lab.gone`,
+`ipam.conflict.dismiss`, `ipam.conflict.reopen`.
+
+Settings (section `ipam`):
+
+| Key | Default | |
+|---|---|---|
+| `arp_stale_days` | 30 | an ARP sighting nobody refreshed for so long is forgotten |
+| `sync_on_collect` | true | work through every new table by itself, `sync_delay_ms` (1500) after the last one arrived |
+| `grid_max_addresses` | 4096 | the largest block listed address by address |
+| `recognise_virtual_macs` | true | an HSRP, VRRP or GLBP MAC is one address shared on purpose |
+| `mac_change_window_minutes` | 60 | an address that goes to another MAC **and back** within it has two holders |
+| `keep_holders_days` | 400 | how long it is kept who had an address |
+| `keep_private_days` | 2 | the same for a made-up MAC that was there for less than a day |
+| `alert_on_duplicates` | true | raise an alert for an address with two holders |
+| `alert_delay_ms` | 20000 | how long that waits for Insights to say it first |
+
+## Reading the devices again
+
+`ipam.reread` is the button a person means by "read the devices": it asks every
+device that can answer for its interfaces, ARP table and VLANs, and then works
+the tables in. It answers with a job (kind `ipam.reread`) that has its progress
+and a line in its log for each device; pressing it again while it reads the
+same devices gives the same job. The job's result:
+
+```rust
+{ asked, answered,
+  partly:       [{device_id, device, reason}],     // it answered, and one of its tables is missing
+  not_answered: [{device_id, device, reason}],
+  not_asked:    [{device_id, device, reason}],
+  sync: {prefixes_added, addresses_updated, addresses_changed_hands,
+         addresses_withdrawn, addresses_aged_out, conflicts} }
+```
+
+A device whose type has no command for addresses, one with no way to log in
+and one of a lab that is stopped are not asked, and are listed with that
+reason: a list of errors that could not be otherwise hides the one device that
+did not answer. A router that has no VLAN table is not missing one. When
+nothing at all can be read the call itself is refused (`invalid`, with
+`details.not_asked`) instead of starting a job that does nothing.
+
+## Who had it
+
+An ARP table says who has an address now, and the next one overwrites it. So
+every reading of a table is worked into the **stays**: one row a stay — scope,
+address, MAC, router, interface, first and last reading that had it, and the
+first that no longer did. A new holder is a new row, and *his* "first seen" is
+when he was first seen. A MAC that comes back within four hours to an address
+nobody else had in between was there all the time (a sleeping phone); after
+that, or after somebody else, it is a second stay.
+
+* What does not change is not written: an entry that is still there costs
+  nothing at the next reading. The readings of each router are kept as runs,
+  so that a time without readings can be told from a time without hosts.
+* Kept for 400 days (setting). A made-up ("private") MAC that was there for
+  less than a day is kept for two: a phone that changes its MAC every visit
+  would otherwise fill the table with holders nobody can ever name. An answer
+  that could be wrong because of it says so. What a person documented, and
+  what is in a lab, is kept in full.
+* **Size**, measured: 131 bytes a stay with its indexes. Two thousand clients
+  that come and go twice a day for 400 days are 1.6 million stays, 209 MB; an
+  office of two hundred is 21 MB. The answer about one address reads its own
+  rows by an index. A test holds the size of a row.
+
+`at` asks about one moment, and there are five answers:
+
+| `state` | |
+|---|---|
+| `held` | somebody had it (`holders`), and a table that shows it was being read |
+| `changing` | the reading before and the one after say different things: `holders` before, `after` after |
+| `nobody` | tables that would show it were read around then, and showed nobody |
+| `nobody_looking` | no such table was read around then: `read_before` and `read_after` are the ends of the gap, `before` and `after` the neighbours. Also a time after the last reading |
+| `not_kept` | before the first reading that is kept |
+
+`detail` is one sentence without a time in it; the times are the fields. A
+moment in the future is `invalid` with `details.field: "at"`.
+
+**What was stored before this.** An older version kept one "first seen" for an
+address, whoever held it. The migration keeps that time as what it is — "in use
+since then, and it was not kept by whom" (`before`) — and starts the newest
+holder at the last reading that showed him. Nothing is lost, and nobody is
+given a past.
+
+## One address, two holders
+
+`duplicate_ip` is any of these, and nothing else:
+
+* two devices have it configured on interfaces that are up;
+* two MACs answer for it at the same time in the tables of two routers, or one
+  answers while a device has it configured;
+* it goes from one MAC to another **and back** within
+  `mac_change_window_minutes` — behind a single router too. In a table that is
+  read less often than that, back and forth twice within a day says the same.
+
+A single hand-over is no conflict: an address that a laptop gave back at 04:32
+and a reader got at 04:40 is a lease doing what leases do. Virtual MACs (HSRP,
+VRRP, GLBP) and addresses a configuration shares on purpose are no conflict
+either. An entry that no longer answers counts for as long as the router keeps
+it, by its age where the table prints one.
+
+It is over when the table has shown one holder for the window without a change
+(`detail` says so), or four hours in a table that is rarely read.
+
+A conflict names every holder: MAC, maker, name (the inventory's, or the one
+somebody wrote beside that MAC), since when, and the switch and port from
+`locate.host`, or the reason why there is none.
+
+**Who says it.** One alert for each conflict (rule `ipam: duplicate_ip`,
+`critical` when both have it configured, else `high`), raised once when it
+opens and cleared when it is over. Insights finds some of the same: ours waits
+20 seconds and keeps quiet when Insights has a finding about that address by
+then. The dedup key is the conflict's id, `ipam:duplicate_ip:<ip>`, and in a
+lab `ipam:duplicate_ip:lab:<id>:<ip>`; whatever else hears of the same trouble
+— a router's own `%IP-4-DUPADDR` — uses the same key, so that nobody hears it
+twice. The ids of the other kinds: `ipam:overlap:<id>:<id>`,
+`ipam:outside:<scope>:<ip>`, `ipam:gateway:<prefix id>`.
+
+**Put aside.** A conflict can be dismissed until a day or for good, with a name
+and a reason. It stays in the list that asks for everything and in the
+address's own answer, closes its alert, and counts again when the time is up —
+or at once when somebody else turns up in it: a dismissal is about those who
+were in it.
+
+## Taken without answering
+
+The most dangerous addresses of a network never answer in the table that was
+read. They stand in the stored configurations, and `ipam.next_address` and
+`ipam.address.reserve` never give one away:
+
+* the shared address of HSRP, VRRP and GLBP groups (`standby 30 ip`, `hsrp` and
+  `vrrp` blocks, RouterOS `/interface vrrp` with its address), and anycast
+  gateways;
+* the gateway a DHCP pool hands out, right or wrong;
+* the address of an interface that is shut down;
+* NAT pools and the outside address of a fixed translation;
+* the gateway the plan names.
+
+`says` is one sentence — "the HSRP address of group 30 on DS1 (Vlan30)" — and
+`read_at` the age of the configuration it comes from. The grammar is what is
+read, never the maker: the platform's profile says which one its configurations
+have. A device of the block whose configuration is not stored, or cannot be
+read, is in `not_read`: a free address may be one of its. The claims follow
+`config.first_backup` and `config.changed` by themselves, and leave with their
+device.
+
+## Labs
+
+Lab devices' addresses live in a namespace of their own: prefixes carry
+`site = "lab:<lab id>"` and never mix with production utilisation. A lab is
+called by its name (`lab` of a row, a VLAN and a conflict), never by its id.
+
+A lab that is deleted takes its discovered blocks, its sightings, its stays,
+its claims and its conflicts along, at the event and — for what was left behind
+while the application was closed, or by an older version — at the next start.
+What a person documented for it stays and says whose it was (`lab.gone`). When
+`labs.list` cannot be asked nothing is cleared: not finding a lab is not the
+same as a lab that is gone.
 
 ## Sync rules
 
-* Every collected interface address creates/refreshes an `Address`
+* Every collected interface address creates/refreshes an observation
   (`source: interface`, `status: active`, device and interface set) and —
   when no prefix contains it — a `discovered` prefix for its network
   (site from the device). Discovered prefixes never overwrite manual
-  fields; a user edit turns a prefix `manual`.
-* ARP entries create/refresh `source: arp` addresses with MAC + vendor and
-  `last_seen`; they never override an `interface` or `manual` record's
-  identity, only its `mac`/`last_seen`. ARP-only addresses not seen for 30
-  days (setting) become `free` again.
-* The same IP on two devices' interfaces, or one IP with two different MACs
-  seen within an hour, is a `conflict` (unless a VRRP/HSRP virtual address:
-  the well-known virtual MAC ranges are recognised).
-* Lab devices' addresses live in a separate namespace: prefixes carry
-  `site = "lab:<lab id>"` and never mix with production utilisation.
+  fields; a user edit turns a prefix `manual`. The address of an interface
+  that is shut down is `taken`, and holds nothing against somebody who
+  answers.
+* ARP entries create/refresh `source: arp` observations with MAC + vendor;
+  they never override an `interface` or `manual` record's identity.
+  ARP-only addresses not seen for 30 days (setting) become `free` again; who
+  had them stays in the history.
+* An interface address that is no longer configured is withdrawn at the next
+  reading. A device that could not be read withdraws nothing.
+* One sync at a time: two at once would each make the block that is missing.
 * Collected VLANs merge by (site, vid); differing names across devices are
   kept per device in `devices[].name`.
-
-Events (contract): `ipam.changed {kinds: [..]}`.
 
 ## Tests
 
@@ -75,3 +292,15 @@ addresses, ARP ageing, conflicts, virtual MACs, lab separation, manual
 fields surviving a sync), search by IP / partial IP / MAC / name, import
 preview/commit and export round trip, 50,000 addresses stay fast (list and
 search under 100 ms).
+
+Through the methods, with tables written at a chosen time (`tests/holders.rs`):
+the next MAC gets his own first-seen and the one before keeps his; back and
+forth is a conflict and one hand-over is not, behind one router; two routers
+that disagree; the five answers about a moment; what an older version stored;
+one alert, cleared when it is over, and none when Insights has said it; a
+dismissal and who else turns up. With devices that really are configured and
+read (`tests/taken.rs`, `tests/reread.rs`): the shared address, the pool's
+gateway, the NAT pool and the interface that is shut down are never offered;
+several addresses side by side or none; a lab that is deleted, one left behind
+and one nobody can ask about; who answered the re-reading and who was silent,
+not asked, or already being read.
