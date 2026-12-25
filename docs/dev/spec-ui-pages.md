@@ -158,14 +158,16 @@ address can be a find in a lab and another on the real network, and both are
 listed. A crawl's table shows which device each address is (the inventory's
 name for one that is managed, else the name the reporting device's table
 gives it, on that device's word) and who told us (device, table, interface);
-the find itself adds the far interface and the path from the seed. One that
-answered no probe
-says so; one nothing was sent to says that, and why in the engine's words:
-it is already managed, exists only inside a lab, or the settings keep
-discovery away from it. A field nothing measured is empty, not "none". A row
-opens the find with every field's evidence and, in words, what each line
-rests on. *Only new* and a search; a scan with more finds than one page
-states its coverage ("1 000 of 4 096") with *Load more*.
+the find itself adds the path from the seed and, from a neighbour table, the
+far interface, or from a routing table the network that lies behind that next
+hop. One that answered no probe says so; one nothing was sent to says that,
+and why in the engine's words: it is already managed, exists only inside a
+lab, or the settings keep discovery away from it. A field nothing measured is
+empty, not "none". An address, its standing and what answered there are never
+cut off, whatever the window. A row opens the find with every field's evidence
+and, in words, what each line rests on. *Only new* and a search; a scan with
+more finds than one page states its coverage ("1 000 of 4 096") with *Load
+more*.
 
 Nothing joins the inventory without a person choosing it. Selecting finds
 offers **Add N…** — the preview (`discovery.preview`): site, role, tags,

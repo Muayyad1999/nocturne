@@ -162,7 +162,11 @@ a device that could not be read knows is missing from the finds.
   crawl from a device that is not a lab's) is never matched to a lab device.
   A find stored before this rule — told by a lab device, without `lab_id` —
   is given `lab_id` (and an evidence line saying its answers came from the
-  real network) whenever it is read, so it is never added either.
+  real network) whenever it is read, so it is never added either. A build
+  without the lab feature serves no consoles; when the feature is there and
+  answers `labs.exposed` with an error, the crawl does not start: which of
+  its seeds are simulated is not known, so neither is what may be sent
+  packets.
 * **The leash holds for a crawl too.** A candidate on the real network inside
   the settings' `never_scan` list, or in public address space unless the
   crawl asks for `allow_public` and the settings allow it (otherwise
