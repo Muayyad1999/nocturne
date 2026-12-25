@@ -246,11 +246,12 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   and KDE, XFCE, dunst and mako just dismiss it; GNOME and macOS bring the
   application forward by themselves, a hidden window included only through
   the handler). On Windows that is a click while the notification is on the
-  screen, which is six seconds. One that has gone by waits in the
-  notification centre, and a click on it there does nothing: Windows then
-  calls a COM class named in the program's Start menu entry, or opens an
-  address whose scheme an installer registered, and the plugin and the
-  installers make neither (`docs/dev/spec-local-alerts.md`, "Open"). The
+  screen: six seconds, unless the person has given notifications longer in
+  Windows' own settings (Accessibility → Visual effects). One that has gone
+  by waits in the notification centre, and a click on it there does nothing:
+  Windows then calls a COM class named in the program's Start menu entry, or
+  opens an address whose scheme an installer registered, and the plugin and
+  the installers make neither (`docs/dev/spec-local-alerts.md`, "Open"). The
   taskbar button, the tray icon and starting Nocturne again are the ways back
   from there. The shell does not decide what is new: the monitor says on which
   one event an alert's firing notice went to the channels
