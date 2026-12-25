@@ -23,7 +23,7 @@ use nocturne_app::store::{LogEntry, LogQuery};
 use serde_json::json;
 
 use crate::configs::{self, ConfigChange};
-use crate::coverage::{self, MadeBy, Verdict};
+use crate::coverage::{self, MadeBy};
 use crate::model::{Entry, EntryKind, Incident, Provenance};
 use crate::refs::{Devices, Period, Ref};
 use crate::shiftlog;
@@ -623,6 +623,9 @@ pub struct SuggestedConfig {
     /// Why it could not be settled whose doing it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Whom the device's own log names for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
 }
 
 /// How many of the newest changes are looked through for a cause.
@@ -695,8 +698,6 @@ pub async fn suggest(
 
     match configs::changes_in(app.store(), &incident.device_ids, window) {
         Ok((moved, _truncated)) => {
-            let moved: Vec<ConfigChange> =
-                moved.into_iter().filter(|change| !change.first).collect();
             let known = coverage::Changes {
                 cut: listed
                     .as_ref()
@@ -706,21 +707,19 @@ pub async fn suggest(
                     Err(gap) => Err(gap),
                 },
             };
-            let verdicts = coverage::judge(app, &moved, &known).await;
-            out.config_changes = moved
+            out.config_changes = coverage::judge(app, moved, window, &known)
+                .await
                 .into_iter()
-                .zip(verdicts)
-                .map(|(change, verdict)| SuggestedConfig {
-                    device: devices.name(&change.device_id),
-                    before_start_ms: (change.at < incident_window.since)
-                        .then(|| incident_window.since - change.at),
-                    explained_by_change: verdict.made_by().is_some(),
-                    made_by: verdict.made_by().cloned(),
-                    why: match verdict {
-                        Verdict::Unknown(why) => Some(why),
-                        _ => None,
-                    },
-                    change,
+                .filter(|judged| !judged.change.first)
+                .map(|judged| SuggestedConfig {
+                    device: devices.name(&judged.change.device_id),
+                    before_start_ms: (judged.change.at < incident_window.since)
+                        .then(|| incident_window.since - judged.change.at),
+                    explained_by_change: judged.made_by().is_some(),
+                    made_by: judged.made_by().cloned(),
+                    why: judged.why().map(str::to_string),
+                    who: judged.who,
+                    change: judged.change,
                 })
                 .collect();
         }

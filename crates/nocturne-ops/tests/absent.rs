@@ -13,7 +13,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 /// Everything ops would gather from if it were there.
-const GATHERED_FROM: [&str; 13] = [
+const GATHERED_FROM: [&str; 14] = [
     "alerts.list",
     "alerts.get",
     "alerts.summary",
@@ -22,6 +22,7 @@ const GATHERED_FROM: [&str; 13] = [
     "compliance.results",
     "insights.list",
     "config.devices",
+    "config.changes",
     "config.search",
     "ipam.search",
     "logs.query",
@@ -329,7 +330,16 @@ async fn the_whole_surface_answers_without_a_single_other_feature() {
     assert_eq!(found["notes"].as_array().unwrap().len(), 1);
     assert!(found["devices"].is_array());
     assert!(found["incidents"].is_array());
-    for absent in ["changes", "config", "addresses", "logs", "location"] {
+    assert!(found["handovers"].is_array());
+    for absent in [
+        "alerts",
+        "windows",
+        "changes",
+        "config",
+        "addresses",
+        "logs",
+        "location",
+    ] {
         assert_eq!(found[absent], Value::Null, "{absent}");
     }
     let partial: Vec<&str> = found["partial"]
@@ -340,7 +350,14 @@ async fn the_whole_surface_answers_without_a_single_other_feature() {
         .collect();
     assert_eq!(
         partial,
-        ["changes", "config", "addresses", "logs"],
+        [
+            "alerts",
+            "windows",
+            "changes",
+            "config",
+            "addresses",
+            "logs"
+        ],
         "every source that was not there is named"
     );
     assert!(

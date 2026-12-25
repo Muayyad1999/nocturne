@@ -6,8 +6,8 @@
 mod common;
 
 use common::{
-    With, alert, audited, backdate, backup, change, fixture, lab, planned_change, reachability,
-    resolved, rpc, take_alert, wrote,
+    With, alert, audited, backdate, backup, backup_at, change, fixture, lab, planned_change,
+    reachability, resolved, rpc, take_alert, wrote,
 };
 use nocturne_app::App;
 use nocturne_app::util::now_ms;
@@ -231,32 +231,44 @@ async fn a_configuration_change_belongs_to_the_change_that_wrote_it_and_to_no_ot
     let app = &lab.app;
     let (one, two, three) = (lab.id("SW1"), lab.id("SW2"), lab.id("SW3"));
     let now = now_ms();
+    let ago = |minutes: i64| now - minutes * MINUTE;
 
     // SW1: a change of ours, and somebody on the console right behind it.
-    let before = backup(app, &one, "hostname SW1\n", "scheduled");
-    let after = backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
-    backup(app, &one, "hostname SW1\nvlan 20\nvlan 666\n", "event");
+    let before = backup_at(app, &one, "hostname SW1\n", "scheduled", ago(50));
+    let after = backup_at(app, &one, "hostname SW1\nvlan 20\n", "post-change", ago(20));
+    backup_at(
+        app,
+        &one,
+        "hostname SW1\nvlan 20\nvlan 666\n",
+        "event",
+        ago(10),
+    );
     // SW2: only somebody on the console, in the very minutes of the change.
-    backup(app, &two, "hostname SW2\n", "scheduled");
-    backup(app, &two, "hostname SW2\nno ip routing\n", "manual");
+    backup_at(app, &two, "hostname SW2\n", "scheduled", ago(50));
+    backup_at(
+        app,
+        &two,
+        "hostname SW2\nno ip routing\n",
+        "manual",
+        ago(21),
+    );
     // SW3: a change of ours that was taken back since.
-    let clean = backup(app, &three, "hostname SW3\n", "scheduled");
-    let left = backup(app, &three, "hostname SW3\nvlan 30\n", "post-change");
+    let clean = backup_at(app, &three, "hostname SW3\n", "scheduled", ago(50));
+    let left = backup_at(
+        app,
+        &three,
+        "hostname SW3\nvlan 30\n",
+        "post-change",
+        ago(20),
+    );
     fixture(app).changes.lock().extend([
         wrote(
-            change("c1", "Add VLAN 20", "applied", &one, now - 60_000, now),
+            change("c1", "Add VLAN 20", "applied", &one, ago(22), ago(20)),
             before,
             Some(after),
         ),
         wrote(
-            change(
-                "c3",
-                "Add VLAN 30",
-                "rolled_back",
-                &three,
-                now - 60_000,
-                now,
-            ),
+            change("c3", "Add VLAN 30", "rolled_back", &three, ago(22), ago(20)),
             clean,
             Some(left),
         ),
@@ -321,12 +333,20 @@ async fn a_configuration_change_belongs_to_the_change_that_wrote_it_and_to_no_ot
     // What a person reads names the change, and leads to that very device.
     let lines = section(&handover, "changes");
     let read: Vec<String> = lines.iter().map(|line| words(line, &utc())).collect();
+    let by_hand_after = |device: &str, minutes: i64| {
+        format!(
+            "{device} was changed by hand after {} (+1 −0 lines): no change made here did it",
+            utc().time(ago(minutes))
+        )
+    };
     for expected in [
-        "SW1 was changed outside Nocturne (+1 −0 lines): no change made here did it",
-        "SW2 was changed outside Nocturne (+1 −0 lines): no change made here did it",
-        "SW3 was changed (+1 −0 lines) by Add VLAN 30, which was taken back since",
+        // When a line is seen is not when it was typed: some time after the
+        // capture before it is all that is known.
+        by_hand_after("SW1", 20),
+        by_hand_after("SW2", 50),
+        "SW3 was changed (+1 −0 lines) by Add VLAN 30, which was taken back since".to_string(),
     ] {
-        assert!(read.contains(&expected.to_string()), "{read:#?}");
+        assert!(read.contains(&expected), "{read:#?}");
     }
     let by_hand = lines
         .iter()
@@ -341,15 +361,120 @@ async fn a_configuration_change_belongs_to_the_change_that_wrote_it_and_to_no_ot
 }
 
 #[tokio::test]
+async fn the_configuration_page_and_the_handover_tell_one_story() {
+    let lab = lab(&["SW1", "SW2", "SW3", "SW4"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let ids: Vec<String> = ["SW1", "SW2", "SW3", "SW4"].map(|name| lab.id(name)).into();
+    let versions: Vec<i64> = ids
+        .iter()
+        .map(|id| {
+            backup_at(app, id, "hostname SW\n", "scheduled", now - 50 * MINUTE);
+            backup_at(
+                app,
+                id,
+                "hostname SW\nvlan 20\n",
+                "event",
+                now - 10 * MINUTE,
+            )
+        })
+        .collect();
+    // From the log of the device and from its own numbering, the feature that
+    // keeps the configurations knows more than the versions themselves tell.
+    // What it says nothing about (SW4) is worked out here.
+    let row = |index: usize, said: Value| {
+        let mut row = said;
+        row["device_id"] = json!(ids[index]);
+        row["version_id"] = json!(versions[index]);
+        row["at"] = json!(now - 10 * MINUTE);
+        row
+    };
+    *fixture(app).config_changes.lock() = vec![
+        row(
+            0,
+            json!({"by_hand": true, "who": "sara", "added": 3, "removed": 1}),
+        ),
+        row(
+            1,
+            json!({"change": {"id": "c1", "title": "Add VLAN 20", "state": "applied"}}),
+        ),
+        row(2, json!({"why": "its log was full"})),
+    ];
+    let period = json!({"since": now - HOUR, "until": now + HOUR});
+    let after = utc().time(now - 50 * MINUTE);
+    let by_hand = |device: &str, size: &str, who: &str| {
+        format!(
+            "{device} was changed by hand after {after} ({size} lines): no change made here did it{who}"
+        )
+    };
+    let handover = rpc(app, "handover.generate", period.clone()).await;
+    let read = told(&handover, "changes");
+    for expected in [
+        by_hand("SW1", "+3 −1", "; its log names sara"),
+        "SW2 was changed (+1 −0 lines) by Add VLAN 20".to_string(),
+        format!(
+            "SW3 was changed after {after} (+1 −0 lines); whether a change made here did it is not known (its log was full)"
+        ),
+        by_hand("SW4", "+1 −0", ""),
+    ] {
+        assert!(read.contains(&expected), "{expected}\n{read:#?}");
+    }
+    let mut asked = fixture(app).params("config.changes").unwrap();
+    assert_eq!(asked["since"], period["since"]);
+    assert_eq!(asked["until"], period["until"]);
+    let mut wanted = ids.clone();
+    wanted.sort();
+    assert_eq!(asked["device_ids"].take(), json!(wanted));
+
+    // An incident on that device is told the same.
+    let incident = rpc(
+        app,
+        "incidents.create",
+        json!({"title": "SW1 lost VLAN 10", "device_ids": [ids[0]], "started_at": now - MINUTE}),
+    )
+    .await;
+    let suggested = rpc(
+        app,
+        "incidents.suggest_links",
+        json!({"id": incident["id"]}),
+    )
+    .await;
+    assert_eq!(suggested["config_changes"][0]["who"], "sara");
+    assert_eq!(suggested["config_changes"][0]["lines_added"], 3);
+
+    // Whatever keeps the page from answering, the handover has the movements
+    // and says of them what the versions tell.
+    let alone = [
+        by_hand("SW1", "+1 −0", ""),
+        by_hand("SW2", "+1 −0", ""),
+        by_hand("SW3", "+1 −0", ""),
+        by_hand("SW4", "+1 −0", ""),
+    ];
+    // A row that says nobody's name and no reason is an answer this version
+    // cannot read, and not one that means "not known".
+    *fixture(app).config_changes.lock() = vec![row(0, json!({"made_by": "c1"}))];
+    let unread = rpc(app, "handover.generate", period.clone()).await;
+    fixture(app).garble("config.changes");
+    let garbled = rpc(app, "handover.generate", period.clone()).await;
+    fixture(app).fail("config.changes");
+    let failed = rpc(app, "handover.generate", period).await;
+    for handover in [unread, garbled, failed] {
+        assert_eq!(told(&handover, "changes"), alone);
+        assert_eq!(handover["unavailable"], json!([]));
+    }
+}
+
+#[tokio::test]
 async fn whose_doing_it_was_is_not_known_rather_than_assumed() {
     // The change was applied by a version that wrote down no version ids.
     let lab = lab(&["SW1"], With::all()).await;
     let app = &lab.app;
     let one = lab.id("SW1");
     let now = now_ms();
-    backup(app, &one, "hostname SW1\n", "scheduled");
-    backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
-    let mut old = change("c1", "Add VLAN 20", "applied", &one, now - 60_000, now);
+    let ago = |minutes: i64| now - minutes * MINUTE;
+    backup_at(app, &one, "hostname SW1\n", "scheduled", ago(50));
+    backup_at(app, &one, "hostname SW1\nvlan 20\n", "scheduled", ago(10));
+    let mut old = change("c1", "Add VLAN 20", "applied", &one, ago(22), ago(20));
     old["targets"][0]["result"]["before_version_id"] = Value::Null;
     old["targets"][0]["result"]["after_version_id"] = Value::Null;
     fixture(app).changes.lock().push(old);
@@ -488,7 +613,10 @@ async fn devices_that_went_down_come_from_the_reachability_samples() {
         "the line says which samples it came from: {}",
         went_down[0]
     );
-    assert_eq!(told(&handover, "happened"), ["SW1 was down for 5 min"]);
+    assert_eq!(
+        told(&handover, "happened"),
+        ["SW1 at Lab was down for 5 min"]
+    );
     // SW2 is unreachable now, but nothing ever measured it, so it cannot be
     // said to have gone down during the shift.
     assert_eq!(
@@ -821,7 +949,7 @@ async fn a_handover_says_who_wrote_it() {
         )]
     );
     let entry = &audit["entries"][0];
-    let reference = entry["references"]
+    let reference = entry["refs"]
         .as_array()
         .unwrap()
         .iter()
@@ -1193,7 +1321,7 @@ async fn a_handover_from_before_there_was_a_button_asks_nobody() {
     assert_eq!(read["notes"], "As it was.");
     assert_eq!(
         told(&read["data"], "happened"),
-        ["5 devices (B-SW0, B-SW1, B-SW2, B-SW3 and 1 more) at Building B were down for 5 min"]
+        ["5 devices (B-SW0 to B-SW4) at Building B were down for 5 min"]
     );
     assert_eq!(told(&read["data"], "open").len(), 1);
     let sections: Vec<&str> = read["data"]["sheet"]["sections"]
@@ -1228,8 +1356,10 @@ async fn what_the_last_handover_told_is_one_line_until_it_moves() {
     let first_end = until - 4 * HOUR;
     let mut old = alert("old", &one, "medium", first_end - 2 * HOUR);
     old["title"] = json!("Telnet is on");
+    old["rule_name"] = json!("Telnet");
     let mut moves = alert("moves", &one, "medium", first_end - 2 * HOUR);
     moves["title"] = json!("Fan is loud");
+    moves["rule_name"] = json!("Fan");
     fixture(app).alerts.lock().extend([old, moves]);
     take_alert(app, "old", first_end - HOUR, "Known, not tonight");
     take_alert(app, "moves", first_end - HOUR, "Known, not tonight");
@@ -1369,7 +1499,12 @@ async fn the_paper_has_every_line_the_page_has() {
         .unwrap()
         .iter()
         .flat_map(|section| section["lines"].as_array().unwrap())
-        .map(|line| words(line, &zone))
+        // The page puts a mark behind a line that is only about simulated
+        // devices; the paper writes it out.
+        .map(|line| match line["lab"] == json!(true) {
+            true => format!("{} (lab)", words(line, &zone)),
+            false => words(line, &zone),
+        })
         .collect();
     assert!(on_the_page.len() >= 5, "{on_the_page:#?}");
     assert_eq!(lines as usize, on_the_page.len());

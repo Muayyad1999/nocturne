@@ -30,6 +30,8 @@ pub struct With {
     pub insights: bool,
     pub config_devices: bool,
     pub config_search: bool,
+    /// `config.changes`: whose doing a stored version was.
+    pub config_changes: bool,
     pub ipam: bool,
     pub logs: bool,
     pub locate: bool,
@@ -55,6 +57,7 @@ impl With {
             insights: true,
             config_devices: true,
             config_search: true,
+            config_changes: true,
             ipam: true,
             logs: true,
             locate: true,
@@ -87,6 +90,9 @@ pub struct Fixture {
     pub insights: Mutex<Vec<Value>>,
     pub config_devices: Mutex<Vec<Value>>,
     pub config_matches: Mutex<Value>,
+    /// The rows `config.changes` answers with. None by default, and then ops
+    /// works out for itself whose doing a version was.
+    pub config_changes: Mutex<Vec<Value>>,
     pub ipam: Mutex<Value>,
     pub logs: Mutex<Value>,
     pub locate: Mutex<Value>,
@@ -346,6 +352,11 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
     if with.config_search {
         stub!(builder, "config.search", |app, _params| {
             Ok(app.state::<Fixture>().config_matches.lock().clone())
+        });
+    }
+    if with.config_changes {
+        stub!(builder, "config.changes", |app, _params| {
+            Ok(json!({"changes": app.state::<Fixture>().config_changes.lock().clone()}))
         });
     }
     if with.ipam {

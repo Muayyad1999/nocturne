@@ -12,15 +12,21 @@
 //!
 //! What cannot be decided is said to be undecided, with the reason. Neither
 //! "covered" nor "by hand" is a safe thing to assume.
+//!
+//! The configuration feature answers the same question on its own page
+//! (`config.changes`), from the same versions and more: it knows which one is
+//! really a device's first, and whom the device's log names. Where it is there
+//! it is asked, so that a handover and that page never tell two stories; what
+//! it does not say is worked out here.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
 use nocturne_app::App;
 use serde::{Deserialize, Serialize};
 
 use crate::configs::ConfigChange;
-use crate::refs::is_false;
+use crate::refs::{Period, is_false};
 use crate::sources::{self, ChangeDetail, ChangeSummary, Gap, Target};
 
 /// How many changes one answer reads whole. A shift in which more of them
@@ -53,10 +59,29 @@ pub enum Verdict {
     Unknown(String),
 }
 
-impl Verdict {
+/// A version that moved, and whose doing it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Judged {
+    pub change: ConfigChange,
+    /// Absent for the first capture of a device: that is nobody's change, and
+    /// nobody is asked who made it.
+    pub verdict: Option<Verdict>,
+    /// Whom the device's own log names for it.
+    pub who: Option<String>,
+}
+
+impl Judged {
     pub fn made_by(&self) -> Option<&MadeBy> {
-        match self {
-            Verdict::Change(made_by) => Some(made_by),
+        match &self.verdict {
+            Some(Verdict::Change(made_by)) => Some(made_by),
+            _ => None,
+        }
+    }
+
+    /// Why it is not known whose doing it was.
+    pub fn why(&self) -> Option<&str> {
+        match &self.verdict {
+            Some(Verdict::Unknown(why)) => Some(why),
             _ => None,
         }
     }
@@ -70,9 +95,98 @@ pub struct Changes<'a> {
     pub cut: bool,
 }
 
-/// Who made each of `moved`, in the same order. The first capture of a
-/// device is nobody's change and must not be asked about.
-pub async fn judge(app: &App, moved: &[ConfigChange], changes: &Changes<'_>) -> Vec<Verdict> {
+/// Whose doing each of `moved` was, in the same order. `period` is the one
+/// they were read for.
+pub async fn judge(
+    app: &App,
+    moved: Vec<ConfigChange>,
+    period: Period,
+    changes: &Changes<'_>,
+) -> Vec<Judged> {
+    let mut told = told(app, &moved, period).await;
+    let mut judged: Vec<Judged> = moved
+        .into_iter()
+        .map(|change| match told.remove(&change.version_id) {
+            Some(row) => Judged::told(change, row),
+            None => Judged {
+                change,
+                verdict: None,
+                who: None,
+            },
+        })
+        .collect();
+    let open: Vec<usize> = judged
+        .iter()
+        .enumerate()
+        .filter(|(_, judged)| judged.verdict.is_none() && !judged.change.first)
+        .map(|(index, _)| index)
+        .collect();
+    let left: Vec<&ConfigChange> = open.iter().map(|index| &judged[*index].change).collect();
+    let verdicts = work_out(app, &left, changes).await;
+    for (index, verdict) in open.into_iter().zip(verdicts) {
+        judged[index].verdict = Some(verdict);
+    }
+    judged
+}
+
+/// What the configuration feature says about these versions, by their ids.
+/// Nothing when it is not there or cannot be read: whose doing they were is
+/// then worked out here, so nothing is missing from the answer.
+async fn told(
+    app: &App,
+    moved: &[ConfigChange],
+    period: Period,
+) -> HashMap<i64, sources::ConfigMove> {
+    let devices: BTreeSet<&str> = moved
+        .iter()
+        .map(|change| change.device_id.as_str())
+        .collect();
+    if devices.is_empty() {
+        return HashMap::new();
+    }
+    let devices: Vec<&str> = devices.into_iter().collect();
+    match sources::config_moves(app, period, &devices).await {
+        Ok(rows) => rows.into_iter().map(|row| (row.version_id, row)).collect(),
+        Err(gap) => {
+            if gap.reason != sources::Reason::NotInstalled {
+                tracing::warn!(why = %gap.message, "configuration changes are judged without the configuration feature");
+            }
+            HashMap::new()
+        }
+    }
+}
+
+impl Judged {
+    fn told(mut change: ConfigChange, row: sources::ConfigMove) -> Judged {
+        // Counted as its own page counts them.
+        if let (Some(added), Some(removed)) = (row.added, row.removed) {
+            change.lines_added = Some(added);
+            change.lines_removed = Some(removed);
+        }
+        change.first = row.first;
+        let verdict = if row.first {
+            None
+        } else if let Some(by) = row.change {
+            Some(Verdict::Change(MadeBy {
+                title: by.title.unwrap_or_else(|| "a change of ours".into()),
+                undone: by.state.is_some_and(|state| state != "applied"),
+                id: by.id,
+            }))
+        } else if row.by_hand {
+            Some(Verdict::Outside)
+        } else {
+            row.why.map(Verdict::Unknown)
+        };
+        Judged {
+            change,
+            verdict,
+            who: row.who,
+        }
+    }
+}
+
+/// Who made each of `moved`, from the changes and what they wrote down.
+async fn work_out(app: &App, moved: &[&ConfigChange], changes: &Changes<'_>) -> Vec<Verdict> {
     let listed = match changes.listed {
         Ok(listed) => listed,
         Err(_) => {
@@ -184,6 +298,7 @@ fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<S
             (before, None) => {
                 // Only the first version after the change's own "before" can
                 // hold what it left; a later one replaced that already.
+                // Without a "before", the first one after it was done.
                 let first_after = match before {
                     Some(before) => {
                         before < version.version_id
@@ -192,9 +307,9 @@ fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<S
                                 .is_none_or(|previous| previous <= before)
                     }
                     None => result
-                        .started()
+                        .finished()
                         .zip(version.previous_at)
-                        .is_none_or(|(started, previous)| previous <= started),
+                        .is_none_or(|(finished, previous)| previous <= finished),
                 };
                 let while_at_work = result
                     .started()
@@ -340,6 +455,28 @@ mod tests {
             verdict(&version(12, 11, 6_000_000), &silent),
             Verdict::Outside
         );
+    }
+
+    #[test]
+    fn a_change_that_wrote_down_nothing_leaves_open_what_was_captured_first_after_it() {
+        let old = change(
+            "Shut Gi0/3",
+            json!({"state": "applied", "before_version_id": null, "after_version_id": null,
+                   "started_at": 1_500_000, "finished_at": 1_600_000}),
+        );
+        let captured = |at: i64, previous_at: i64| {
+            let mut version = version(12, 11, at);
+            version.previous_at = Some(previous_at);
+            verdict(&version, &old)
+        };
+        let open =
+            Verdict::Unknown("the change “Shut Gi0/3” did not write down what it left".into());
+        assert_eq!(captured(1_700_000, 1_400_000), open);
+        // The capture before it fell into the change, so what the change did
+        // after that is in this one too.
+        assert_eq!(captured(1_700_000, 1_550_000), open);
+        // The one before it was taken when the change was done.
+        assert_eq!(captured(1_900_000, 1_650_000), Verdict::Outside);
     }
 
     #[test]

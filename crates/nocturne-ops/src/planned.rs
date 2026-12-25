@@ -150,6 +150,24 @@ fn slots(window: &Window, period: Period) -> Vec<(i64, i64)> {
         .collect()
 }
 
+/// The slot somebody means who asks about the window at `now`: the only one,
+/// or of a weekly window the one that is on or nearest.
+pub fn nearest_slot(window: &Window, now: i64) -> (i64, i64) {
+    let length = (window.ends_at - window.starts_at).max(0);
+    if !window.weekly() {
+        return (window.starts_at, window.ends_at);
+    }
+    let week = ((now - window.starts_at) / WEEK_MS).max(0);
+    let last = window.starts_at + week * WEEK_MS;
+    let next = last + WEEK_MS;
+    let from = if now - (last + length) > next - now {
+        next
+    } else {
+        last
+    };
+    (from, from + length)
+}
+
 /// One slot with the end that was agreed. `history` is every save of the
 /// window that the trail still has, oldest first.
 fn slot(window: &Window, from: i64, until: i64, history: &[Saved]) -> PlannedWork {
@@ -418,6 +436,27 @@ mod tests {
         assert_eq!(running(WEEK_MS + 35 * MINUTE), 1);
         assert_eq!(running(WEEK_MS + 36 * MINUTE), 0);
         assert_eq!(running(-WEEK_MS + 31 * MINUTE), 0);
+    }
+
+    #[test]
+    fn a_question_about_a_weekly_window_is_about_the_nearest_week() {
+        let hour = 60 * MINUTE;
+        let weekly = window(json!({
+            "starts_at": 10 * WEEK_MS, "ends_at": 10 * WEEK_MS + hour, "recurring": "weekly",
+        }));
+        let slot = |week: i64| (week * WEEK_MS, week * WEEK_MS + hour);
+        for (now, week) in [
+            // Before the first one ever, during one, just after it, and when
+            // the next is nearer than the last.
+            (9 * WEEK_MS, 10),
+            (12 * WEEK_MS + 5 * MINUTE, 12),
+            (12 * WEEK_MS + 2 * hour, 12),
+            (13 * WEEK_MS - hour, 13),
+        ] {
+            assert_eq!(nearest_slot(&weekly, now), slot(week), "{now}");
+        }
+        let once = window(json!({"starts_at": 1_000, "ends_at": 2_000}));
+        assert_eq!(nearest_slot(&once, 50 * WEEK_MS), (1_000, 2_000));
     }
 
     #[test]

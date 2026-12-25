@@ -830,7 +830,10 @@ impl Composer {
         let mut open: Vec<&Told<HandedIncident>> = incidents.open.iter().collect();
         open.sort_by_key(|told| (told.item.head.severity, told.item.head.started_at));
         let mut lines: Vec<Line> = open.iter().map(|told| self.incident(&told.item)).collect();
-        let (known, new): (Vec<_>, Vec<_>) = incidents.resolved.iter().partition(|told| told.known);
+        // What is over follows in the order of the night.
+        let mut resolved: Vec<&Told<HandedIncident>> = incidents.resolved.iter().collect();
+        resolved.sort_by_key(|told| told.item.head.started_at);
+        let (known, new): (Vec<_>, Vec<_>) = resolved.into_iter().partition(|told| told.known);
         lines.extend(new.iter().map(|told| self.incident(&told.item)));
         // One that was opened in the shift and is in neither list: reopened
         // and resolved again after the period, by whoever saved it late.
@@ -1372,6 +1375,16 @@ impl Composer {
             Unknown(String),
             Change(String, String, bool),
         }
+        impl Hand {
+            /// What somebody has to look into comes first.
+            fn rank(&self) -> u8 {
+                match self {
+                    Hand::Outside => 0,
+                    Hand::Unknown(_) => 1,
+                    Hand::Change(..) => 2,
+                }
+            }
+        }
         let mut hands: BTreeMap<(Hand, String), Vec<&ConfigMoved>> = BTreeMap::new();
         for told in moved.iter().filter(|told| told.known == known) {
             let moved = &told.item;
@@ -1389,10 +1402,16 @@ impl Composer {
                 .or_default()
                 .push(moved);
         }
+        let mut hands: Vec<((Hand, String), Vec<&ConfigMoved>)> = hands.into_iter().collect();
+        for (_, moved) in &mut hands {
+            moved.sort_by_key(|moved| moved.change.at);
+        }
+        hands.sort_by_cached_key(|((hand, _), moved)| {
+            (hand.rank(), moved[0].change.at, moved[0].device.clone())
+        });
         hands
             .into_iter()
-            .map(|((hand, device_id), mut moved)| {
-                moved.sort_by_key(|moved| moved.change.at);
+            .map(|((hand, device_id), moved)| {
                 let newest = moved[moved.len() - 1];
                 let first = moved[0].change.at;
                 let last = newest.change.at;
@@ -1419,18 +1438,38 @@ impl Composer {
                     1 => String::new(),
                     count => format!(" {count} times"),
                 };
+                // The time of the line is when it was seen. When it was made is
+                // only known to be after the capture before that.
+                let after = |say: Say| match moved[0].change.previous_at {
+                    Some(at) => say.words(" after ").moment(self.moment(at)),
+                    None => say,
+                };
+                let who = moved
+                    .iter()
+                    .filter_map(|moved| moved.who.as_deref())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .map(text::one_line)
+                    .collect::<Vec<_>>();
+                let who = if who.is_empty() {
+                    String::new()
+                } else {
+                    let names: Vec<&str> = who.iter().map(String::as_str).collect();
+                    format!("; its log names {}", text::names(&names, NAMES))
+                };
                 let mut tone = Tone::Warn;
                 say = match &hand {
-                    Hand::Outside => say.words(format!(
-                        " was changed{times} outside Nocturne{size}: no change made here did it"
-                    )),
-                    Hand::Unknown(why) => say.words(format!(
-                        " was changed{times}{size}; whether a change made here did it is not known{}",
-                        match why.as_str() {
-                            "" => String::new(),
-                            why => format!(" ({why})"),
-                        }
-                    )),
+                    Hand::Outside => after(say.words(format!(" was changed{times} by hand")))
+                        .words(format!("{size}: no change made here did it{who}")),
+                    Hand::Unknown(why) => {
+                        after(say.words(format!(" was changed{times}"))).words(format!(
+                            "{size}; whether a change made here did it is not known{}{who}",
+                            match why.as_str() {
+                                "" => String::new(),
+                                why => format!(" ({why})"),
+                            }
+                        ))
+                    }
                     Hand::Change(id, title, undone) => {
                         tone = Tone::Good;
                         say.words(format!(" was changed{times}{size} by "))

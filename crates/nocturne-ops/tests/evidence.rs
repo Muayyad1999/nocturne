@@ -2881,7 +2881,7 @@ async fn an_enable_secret_a_community_a_type_7_password_and_a_key_get_out_throug
     let database = whole_database(app);
     // That each of these is the thing it is meant to be, and has the items
     // in it: a search of an empty string finds no secret either.
-    assert!(results.contains("Appendix: evidence") && results.contains("Evidence captured"));
+    assert!(results.contains("Appendix: evidence") && results.contains("Kept as evidence"));
     assert!(events.contains("evidence.changed") && events.contains("incidents.changed"));
     for action in [
         "evidence.capture_terminal",

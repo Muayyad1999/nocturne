@@ -163,6 +163,9 @@ pub struct ConfigMoved {
     /// Why it was not settled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Whom the device's own log names for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -414,7 +417,7 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
         Ok((moved, cut)) => {
             sections.set(
                 "config_changes",
-                config_section(app, &devices, moved, &changes, before).await,
+                config_section(app, &devices, moved, period, &changes, before).await,
             )?;
             if !cut.is_empty() {
                 let cut: Vec<String> = cut.iter().map(|id| devices.name(id)).collect();
@@ -645,16 +648,10 @@ async fn config_section(
     app: &App,
     devices: &Devices,
     moved: Vec<ConfigChange>,
+    period: Period,
     changes: &Result<Vec<sources::ChangeSummary>, Gap>,
     before: &Before,
 ) -> Vec<Told<ConfigMoved>> {
-    // The first capture of a device is a baseline. Nobody changed anything,
-    // so nobody is asked who did.
-    let asked: Vec<ConfigChange> = moved
-        .iter()
-        .filter(|change| !change.first)
-        .cloned()
-        .collect();
     let listed = match changes {
         Ok(listed) => coverage::Changes {
             listed: Ok(listed),
@@ -665,26 +662,23 @@ async fn config_section(
             cut: false,
         },
     };
-    let mut verdicts = coverage::judge(app, &asked, &listed).await.into_iter();
-    moved
+    coverage::judge(app, moved, period, &listed)
+        .await
         .into_iter()
-        .map(|change| {
-            let verdict = (!change.first).then(|| verdicts.next()).flatten();
-            let known = before.knows_version(change.version_id);
+        .map(|judged| {
+            let known = before.knows_version(judged.change.version_id);
             Told::new(
                 ConfigMoved {
-                    device: devices.name(&change.device_id),
+                    device: devices.name(&judged.change.device_id),
                     lab: devices
-                        .get(&change.device_id)
+                        .get(&judged.change.device_id)
                         .is_some_and(|row| row.device.lab.is_some()),
-                    unplanned: verdict == Some(Verdict::Outside),
-                    checked: matches!(verdict, Some(Verdict::Outside | Verdict::Change(_))),
-                    made_by: verdict.as_ref().and_then(Verdict::made_by).cloned(),
-                    why: match &verdict {
-                        Some(Verdict::Unknown(why)) => Some(why.clone()),
-                        _ => None,
-                    },
-                    change,
+                    unplanned: judged.verdict == Some(Verdict::Outside),
+                    checked: matches!(judged.verdict, Some(Verdict::Outside | Verdict::Change(_))),
+                    made_by: judged.made_by().cloned(),
+                    why: judged.why().map(str::to_string),
+                    who: judged.who,
+                    change: judged.change,
                 },
                 known,
             )
@@ -1159,6 +1153,38 @@ pub fn list(app: &App, params: &ListParams) -> AppResult<Value> {
         .map(|head| serde_json::from_str(head).map_err(AppError::from))
         .collect::<AppResult<_>>()?;
     Ok(json!({"handovers": handovers, "next_cursor": page.next_cursor}))
+}
+
+/// The newest handovers that hold every word, for the global search: the row
+/// `handover.list` returns, and where in the notes the words were found.
+pub fn search(store: &Store, words: &[String], limit: usize) -> AppResult<Vec<Value>> {
+    /// All that is read of a body, which can carry a whole night.
+    #[derive(Deserialize)]
+    struct Notes {
+        #[serde(default)]
+        notes: String,
+    }
+    let page = records::page(
+        store,
+        Kind::Handover,
+        &Query {
+            words: words.to_vec(),
+            limit,
+            ..Query::default()
+        },
+    )?;
+    let mut found = Vec::new();
+    for head in &page.heads {
+        let head: HandoverHead = serde_json::from_str(head)?;
+        let notes = match records::body(store, Kind::Handover, &head.id)? {
+            Some(body) => serde_json::from_str::<Notes>(&body)?.notes,
+            None => continue,
+        };
+        let mut row = serde_json::to_value(&head)?;
+        row["excerpt"] = json!(text::excerpt(&notes, words, 240));
+        found.push(row);
+    }
+    Ok(found)
 }
 
 /// The latest saved handover, when nobody has said yet that they took it

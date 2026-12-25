@@ -61,7 +61,9 @@ const HOSTS: [&str; 11] = [
 
 struct Night {
     lab: Lab,
-    /// 04:38, when Sara went home.
+    /// 04:38, when Sara went home. Half past the minute: samples are answered
+    /// in slices of some seconds, and nothing in a night happens on the full
+    /// minute anyway.
     end: i64,
 }
 
@@ -119,7 +121,7 @@ async fn night() -> Night {
     names.extend(HOSTS);
     let night = Night {
         lab: lab(&names, With::all()).await,
-        end: (now_ms() / MINUTE - 1) * MINUTE,
+        end: (now_ms() / MINUTE - 1) * MINUTE + MINUTE / 2,
     };
     let app = &night.lab.app;
     for name in &names {
@@ -570,8 +572,10 @@ async fn the_shift_testers_night_fits_on_one_sheet() {
             t(18),
             t(16)
         ),
+        // The incident has that switch, and was open.
         format!(
-            "{}–{}: Campus/AS2 at Building A was down for 1 min",
+            "{}–{}: Campus/AS2 at Building A was down for 1 min. Incident: Guest Wi-Fi slow in \
+             Building A",
             t(6),
             t(5)
         ),
@@ -600,38 +604,38 @@ async fn the_shift_testers_night_fits_on_one_sheet() {
             t(22)
         ),
         format!(
-            "{}: Building B dark: fibre to B-AGG cut (Sev 1, resolved). A digger cut the fibre \
-             between B-CORE and B-AGG at the gate. CampusFibre spliced it.",
-            // Resolved a moment before the end of the shift.
-            format!(
-                "{}–{}",
-                t(18),
-                Zone::resolve(Some(0)).unwrap().time(night.end - 1)
-            )
+            "{}–{}: Building B dark: fibre to B-AGG cut (Sev 1, resolved). A digger cut the \
+             fibre between B-CORE and B-AGG at the gate. CampusFibre spliced it.",
+            t(18),
+            t(0)
         ),
-        "# Open, and nobody has it (30)".into(),
+        "# Open, and nobody has it (27)".into(),
         format!(
             "since {}: 8 × Interface flapping (high): BldB/B-AGG, BldB/B-CORE and BldB/B-SW07",
             t(15)
         ),
         format!(
-            "since {}: 7 × Down uplink (high): BldB/B-AGG, BldB/B-CORE, BldB/B-SW07, Campus/DS1 \
-             and Campus/DS2",
-            t(31)
+            "since {}: 5 × Down uplink (high): BldB/B-AGG, BldB/B-CORE, BldB/B-SW07, Campus/DS1 \
+             and 1 more",
+            t(18)
         ),
         format!(
-            "since {}: 13 × Unplanned restart (medium): BldB/B-AGG, BldB/B-SW01, BldB/B-SW02, \
-             BldB/B-SW03 and 9 more",
-            t(29)
+            "since {}: 12 × Unplanned restart (medium): BldB/B-AGG, BldB/B-SW01 to B-SW10 and \
+             Campus/AS2",
+            t(22)
         ),
         format!(
             "since {}: 2 × Configuration changed (info): BldB/B-SW05",
             t(12)
         ),
+        "# Taken".into(),
+        "# Changes and configuration".into(),
+        "# Devices".into(),
+        "# Known from the last handover".into(),
+        "# Nothing else".into(),
     ];
     let lines = read(&handover);
-    assert_eq!(&lines[..expected.len().min(lines.len())], expected);
-    println!("{}", lines.join("\n"));
+    assert_eq!(lines, expected);
 
     // On paper it is as long as on the page.
     let exported = rpc(

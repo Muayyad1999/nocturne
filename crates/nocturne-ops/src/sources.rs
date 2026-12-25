@@ -22,6 +22,7 @@
 //! | `compliance.runs` | `{limit: 1}` | `[{at}]` (or `{runs: [..]}`), newest first |
 //! | `compliance.policies.list` | `{}` | `[{id, name, rules: [{id, title}]}]` |
 //! | `insights.list` | `{state: "open", limit}` | `{insights: [Insight], counts?: {by_severity?}}` (or `[Insight]`) |
+//! | `config.changes` | `{since, until, device_ids}` | `{changes: [ConfigMove]}` (or `[ConfigMove]`) |
 //! | `config.search` | `{query, limit, context: 0}` | `{matches: [..]}` passed through |
 //! | `ipam.search` | `{query}` | `{prefixes?, addresses?, vlans?}` passed through |
 //! | `logs.query` | `{text, limit}` | `{entries: [..]}` passed through |
@@ -383,7 +384,11 @@ pub async fn alert_summary(app: &App) -> Result<AlertSummary, Gap> {
 }
 
 pub async fn alerts(app: &App, params: Value) -> Result<Vec<Alert>, Gap> {
-    let value = call(app, "alerts.list", params, BUDGET).await?;
+    alert_rows(call(app, "alerts.list", params, BUDGET).await?)
+}
+
+/// `alerts.list`'s answer, for callers that made the call themselves.
+pub fn alert_rows(value: Value) -> Result<Vec<Alert>, Gap> {
     rows("alerts.list", value, "alerts")
 }
 
@@ -452,7 +457,11 @@ impl Window {
 }
 
 pub async fn windows(app: &App) -> Result<Vec<Window>, Gap> {
-    let value = call(app, "maintenance.list", json!({}), BUDGET).await?;
+    window_rows(call(app, "maintenance.list", json!({}), BUDGET).await?)
+}
+
+/// `maintenance.list`'s answer, for callers that made the call themselves.
+pub fn window_rows(value: Value) -> Result<Vec<Window>, Gap> {
     rows("maintenance.list", value, "windows")
 }
 
@@ -693,6 +702,69 @@ pub async fn config_devices(app: &App, filter: Option<Value>) -> Result<Vec<Conf
     };
     let value = call(app, "config.devices", params, BUDGET).await?;
     rows("config.devices", value, "devices")
+}
+
+/// The change of ours that made a version, as the configuration feature names it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MovedBy {
+    pub id: String,
+    #[serde(default, deserialize_with = "name")]
+    pub title: Option<String>,
+    /// The change's state today.
+    #[serde(default, deserialize_with = "name")]
+    pub state: Option<String>,
+}
+
+/// What ops reads of a row of `config.changes`: whose doing a stored version
+/// was. One of `first`, `change`, `by_hand` and `why` says it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ConfigMove {
+    pub version_id: i64,
+    #[serde(default)]
+    pub added: Option<usize>,
+    #[serde(default)]
+    pub removed: Option<usize>,
+    /// The first capture of its device, which is nobody's change.
+    #[serde(default)]
+    pub first: bool,
+    #[serde(default)]
+    pub change: Option<MovedBy>,
+    /// Every change that could have made it is known, and none did.
+    #[serde(default)]
+    pub by_hand: bool,
+    /// Why it cannot be told whose doing it was.
+    #[serde(default, deserialize_with = "name")]
+    pub why: Option<String>,
+    /// Whom the device's own log names.
+    #[serde(default, deserialize_with = "name")]
+    pub who: Option<String>,
+}
+
+/// Whose doing the configurations were that moved on these devices, as the
+/// configuration feature tells it.
+pub async fn config_moves(
+    app: &App,
+    period: crate::refs::Period,
+    device_ids: &[&str],
+) -> Result<Vec<ConfigMove>, Gap> {
+    const METHOD: &str = "config.changes";
+    let params = json!({
+        "since": period.since, "until": period.until, "device_ids": device_ids,
+    });
+    let value = call(app, METHOD, params, BUDGET).await?;
+    let moves: Vec<ConfigMove> = rows(METHOD, value, "changes")?;
+    // A row that says none of the four is not one that is "not known": it is
+    // a shape this version does not read.
+    match moves
+        .iter()
+        .find(|row| !row.first && row.change.is_none() && !row.by_hand && row.why.is_none())
+    {
+        Some(row) => Err(Gap::malformed(
+            METHOD,
+            format!("version {} is nobody's", row.version_id),
+        )),
+        None => Ok(moves),
+    }
 }
 
 // -------------------------------------------------------------- compliance

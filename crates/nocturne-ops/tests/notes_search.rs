@@ -3,6 +3,7 @@
 mod common;
 
 use common::{With, fixture, lab, rpc};
+use nocturne_app::util::now_ms;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -208,6 +209,134 @@ async fn the_search_fans_out_and_reports_a_source_it_could_not_use() {
             .code,
         "invalid"
     );
+}
+
+#[tokio::test]
+async fn whoever_is_at_the_gate_is_found_in_the_note_the_window_and_the_handover() {
+    const MINUTE: i64 = 60_000;
+    const WEEK: i64 = 7 * 86_400_000;
+    let lab = lab(&["B-AGG", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    rpc(
+        app,
+        "notes.save",
+        json!({"title": "Fibre in Building B", "body": "Call CampusFibre, they have the keys."}),
+    )
+    .await;
+    rpc(
+        app,
+        "handover.save",
+        json!({"since": now - 9 * 60 * MINUTE, "until": now - 60 * MINUTE, "author": "Omar",
+               "notes": "Two APs are still out. CampusFibre comes tonight to clean the fibre."}),
+    )
+    .await;
+    let window = |id: &str, name: &str, from: i64, recurring: Value, note: &str| {
+        json!({
+            "id": id, "name": name, "note": note, "recurring": recurring,
+            "scope": {"sites": ["Building B"], "roles": [], "tags": [], "device_ids": [],
+                      "include_lab": true},
+            "starts_at": from, "ends_at": from + 6 * MINUTE,
+        })
+    };
+    *fixture(app).maintenance.lock() = vec![
+        window(
+            "last-year",
+            "CampusFibre lays the duct",
+            now - 50 * WEEK,
+            Value::Null,
+            "",
+        ),
+        window(
+            "tonight",
+            "Building B: the fibre is cleaned",
+            now + 20 * MINUTE,
+            Value::Null,
+            "CampusFibre, Omar has the key of the rack. 555 0199",
+        ),
+        window(
+            "cleaners",
+            "Power off for the cleaners",
+            now - 3 * WEEK - 2 * MINUTE,
+            json!("weekly"),
+            "",
+        ),
+    ];
+    let mut taken = common::alert("a1", &lab.id("B-AGG"), "critical", now - 30 * MINUTE);
+    taken["title"] = json!("Input errors on port 3");
+    taken["acked_at"] = json!(now - 20 * MINUTE);
+    taken["ack_note"] = json!("CampusFibre cleans it at half past");
+    let mut over = common::resolved(
+        common::alert("a2", &lab.id("SW2"), "high", now - 10 * MINUTE),
+        now - 9 * MINUTE,
+        now - 8 * MINUTE,
+    );
+    over["title"] = json!("CampusFibre's own router does not answer");
+    fixture(app).alerts.lock().extend([over, taken]);
+
+    let found = rpc(app, "search.query", json!({"q": "campusfibre"})).await;
+    assert_eq!(found["partial"], json!([]));
+    assert_eq!(found["notes"][0]["title"], "Fibre in Building B");
+    assert_eq!(found["handovers"][0]["author"], "Omar");
+    assert!(
+        found["handovers"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("CampusFibre comes tonight"),
+        "{}",
+        found["handovers"][0]
+    );
+    // Tonight's window before last year's, with what it was written for.
+    let windows: Vec<&str> = found["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|window| window["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(windows, ["tonight", "last-year"]);
+    assert_eq!(found["windows"][0]["sites"], json!(["Building B"]));
+    assert_eq!(found["windows"][0]["starts_at"], json!(now + 20 * MINUTE));
+    // What is still open before what is over, whatever is newer.
+    let alerts: Vec<&str> = found["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|alert| alert["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(alerts, ["a1", "a2"]);
+    assert_eq!(found["alerts"][0]["device"], "B-AGG");
+
+    // By the number in a window's note, by who wrote a handover, by a device.
+    let number = rpc(app, "search.query", json!({"q": "555 0199"})).await;
+    assert_eq!(number["windows"][0]["id"], "tonight");
+    let person = rpc(app, "search.query", json!({"q": "omar"})).await;
+    assert_eq!(person["handovers"].as_array().unwrap().len(), 1);
+    let device = rpc(app, "search.query", json!({"q": "b-agg"})).await;
+    assert_eq!(device["alerts"][0]["id"], "a1");
+
+    // A window of every week is this week's.
+    let weekly = rpc(app, "search.query", json!({"q": "cleaners"})).await;
+    assert_eq!(weekly["windows"][0]["starts_at"], json!(now - 2 * MINUTE));
+
+    // What could not be asked is named, and the rest answers.
+    fixture(app).fail("maintenance.list");
+    fixture(app).garble("alerts.list");
+    let partial = rpc(app, "search.query", json!({"q": "campusfibre"})).await;
+    assert_eq!(partial["windows"], Value::Null);
+    assert_eq!(partial["alerts"], Value::Null);
+    let missing: Vec<(&str, &str)> = partial["partial"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gap| {
+            (
+                gap["section"].as_str().unwrap(),
+                gap["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(missing, [("alerts", "malformed"), ("windows", "failed")]);
+    assert_eq!(partial["handovers"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]

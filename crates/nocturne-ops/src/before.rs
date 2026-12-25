@@ -25,6 +25,15 @@ use crate::planned::{Down, PlannedWork};
 use crate::records::{self, Kind, Query};
 use crate::refs::{AlertRef, ChangeRef, Period};
 
+/// Two readings of one outage may put its beginning and its end this far
+/// apart: the store answers in slices whose width depends on the period that
+/// is asked for, and two handovers never ask for the same one.
+const SAME_MS: i64 = 60_000;
+
+fn same(a: i64, b: i64) -> bool {
+    (a - b).abs() <= SAME_MS
+}
+
 /// The handover before this one, as a handover names it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,8 +54,8 @@ pub struct Before {
     resolved: HashSet<String>,
     changes: HashSet<(String, String)>,
     versions: HashSet<i64>,
-    /// Outages that were over: device and beginning.
-    outages: HashSet<(String, i64)>,
+    /// When the outages of a device began that were over.
+    outages: HashMap<String, Vec<i64>>,
     planned: HashMap<(String, i64), Value>,
     added: HashSet<String>,
     removed: HashSet<(String, i64)>,
@@ -104,6 +113,14 @@ impl Before {
         };
         let number = |row: &Value, field: &str| row.get(field).and_then(Value::as_i64);
         let ids = |pointer: &str| rows(pointer).iter().map(|row| text(row, "id")).collect();
+        let mut outages: HashMap<String, Vec<i64>> = HashMap::new();
+        for row in rows("/devices/went_down") {
+            if row.get("ongoing").and_then(Value::as_bool) == Some(false)
+                && let Some(at) = number(row, "at")
+            {
+                outages.entry(text(row, "id")).or_default().push(at);
+            }
+        }
         Before {
             last: Some(Last {
                 id: saved.id.clone(),
@@ -129,11 +146,7 @@ impl Before {
                 .iter()
                 .filter_map(|row| number(row, "version_id"))
                 .collect(),
-            outages: rows("/devices/went_down")
-                .iter()
-                .filter(|row| row.get("ongoing").and_then(Value::as_bool) == Some(false))
-                .filter_map(|row| Some((text(row, "id"), number(row, "at")?)))
-                .collect(),
+            outages,
             planned: rows("/planned")
                 .iter()
                 .filter_map(|row| {
@@ -193,10 +206,11 @@ impl Before {
             return false;
         };
         event.to.is_some_and(|to| to <= last.period.until)
-            && event
-                .devices
-                .iter()
-                .all(|part| self.outages.contains(&(part.device.id.clone(), part.at)))
+            && event.devices.iter().all(|part| {
+                self.outages
+                    .get(&part.device.id)
+                    .is_some_and(|told| told.iter().any(|at| same(*at, part.at)))
+            })
     }
 
     /// Planned work that was over and whose end nobody has moved since.
@@ -215,9 +229,19 @@ impl Before {
         let down: Option<Down> = told
             .get("down")
             .and_then(|down| serde_json::from_value(down.clone()).ok());
+        let same_down = match (&down, &work.down) {
+            (Some(told), Some(now)) => {
+                same(told.from, now.from)
+                    && match (told.to, now.to) {
+                        (Some(told), Some(now)) => same(told, now),
+                        (told, now) => told == now,
+                    }
+            }
+            (told, now) => told == now,
+        };
         over && told.get("until").and_then(Value::as_i64) == Some(work.until)
             && told.get("deleted_at").and_then(Value::as_i64) == work.deleted_at
-            && down == work.down
+            && same_down
     }
 
     pub fn knows_added(&self, device_id: &str) -> bool {
@@ -347,6 +371,10 @@ mod tests {
             ]}}))
         };
         assert!(told(false).knows_event(&event(1_000, Some(61_000))));
+        // Read again for another period it begins some seconds later, and is
+        // the same one. Two minutes later is another.
+        assert!(told(false).knows_event(&event(9_600, Some(61_000))));
+        assert!(!told(false).knows_event(&event(121_000, Some(181_000))));
         // It was still going on when that handover was written, so its end is
         // news; and while it goes on it is never old.
         assert!(!told(true).knows_event(&event(1_000, Some(61_000))));

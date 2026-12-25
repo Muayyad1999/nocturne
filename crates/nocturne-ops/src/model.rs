@@ -553,7 +553,16 @@ impl SavedHandover {
     }
 
     pub fn search_text(&self) -> String {
-        format!("{} {}", self.notes, self.author).to_lowercase()
+        format!(
+            "{} {} {} {}",
+            self.notes,
+            self.author,
+            self.changed_by.as_deref().unwrap_or_default(),
+            self.taken_over
+                .as_ref()
+                .map_or("", |taken| taken.by.as_str())
+        )
+        .to_lowercase()
     }
 }
 

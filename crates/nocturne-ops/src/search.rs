@@ -1,28 +1,42 @@
 //! One box that searches everything.
 //!
-//! Devices, notes, incidents and the shift log are this process's own records
-//! and are always searched. Configuration text, addresses, logs and "which switch port is
-//! this plugged into" belong to other features: each is asked in parallel
-//! with a short budget, and a source that is slow, broken or absent is named
-//! in `partial` rather than waited for or quietly dropped.
+//! Devices, notes, incidents, saved handovers and the shift log are this
+//! process's own records and are always searched. Alerts, maintenance
+//! windows, changes, configuration text, addresses, logs and "which switch
+//! port is this plugged into" belong to other features: each is asked in
+//! parallel with a short budget, and a source that is slow, broken or absent
+//! is named in `partial` rather than waited for or quietly dropped.
 
 use std::time::Duration;
 
 use nocturne_app::inventory::{self, DeviceFilter};
-use nocturne_app::util::now_ms;
+use nocturne_app::util::{matches_query, now_ms};
 use nocturne_app::{App, AppBuilder, AppError, AppResult};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::handover;
 use crate::incidents;
 use crate::model::IncidentHead;
 use crate::notes;
+use crate::planned;
 use crate::records;
-use crate::refs::{ChangeRef, DeviceRef};
+use crate::refs::{AlertRef, ChangeRef, DeviceRef, Devices};
 use crate::settings;
 use crate::shiftlog;
-use crate::sources::{self, Unavailable};
+use crate::sources::{self, Alert, Unavailable, Window};
+use crate::text;
+
+/// How many changes and how many alerts are looked through. Neither list
+/// takes a text, so the newest page of each is read and filtered here; what
+/// is older is not searched, and `changes_truncated` and `alerts_truncated`
+/// say so.
+const CHANGES: usize = 200;
+const ALERTS: usize = 1_000;
+
+/// How much of a note is shown around the word that was found.
+const EXCERPT: usize = 240;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -78,6 +92,7 @@ pub async fn query(app: &App, params: &QueryParams) -> AppResult<Value> {
 
     let found_notes = notes::search(app, &words, limit)?;
     let log = shiftlog::search(app.store(), &words, limit)?;
+    let handovers = handover::search(app.store(), &words, limit)?;
     let incidents: Vec<IncidentHead> = incidents::list(
         app,
         &incidents::ListParams {
@@ -96,8 +111,10 @@ pub async fn query(app: &App, params: &QueryParams) -> AppResult<Value> {
             None
         }
     };
-    let (changes, config_matches, addresses, logs, location) = tokio::join!(
-        sources::call(app, "changes.list", json!({"limit": 200}), budget),
+    let (alerts, windows, changes, config_matches, addresses, logs, location) = tokio::join!(
+        sources::call(app, "alerts.list", json!({"limit": ALERTS}), budget),
+        sources::call(app, "maintenance.list", json!({}), budget),
+        sources::call(app, "changes.list", json!({"limit": CHANGES}), budget),
         sources::call(
             app,
             "config.search",
@@ -114,45 +131,59 @@ pub async fn query(app: &App, params: &QueryParams) -> AppResult<Value> {
         locate,
     );
 
+    let now = now_ms();
     let mut result = json!({
         "query": text,
         "devices": devices,
         "notes": found_notes,
         "incidents": incidents,
+        "handovers": handovers,
         "log": log,
-        "generated_at": now_ms(),
+        "generated_at": now,
     });
 
-    // `changes.list` has no text filter in its contract, so the newest page
-    // is filtered here. Anything older than that page is not searched, and
-    // `changes_truncated` says so.
-    match changes {
-        Ok(value) => match sources::change_rows(value) {
-            Ok(changes) => {
-                let matched: Vec<ChangeRef> = changes
-                    .iter()
-                    .filter(|change| {
-                        nocturne_app::util::matches_query(
-                            &format!(
-                                "{} {} {}",
-                                change.title,
-                                change.ticket.clone().unwrap_or_default(),
-                                change.id
-                            ),
-                            text,
-                        )
-                    })
-                    .take(limit)
-                    .map(ChangeRef::from)
-                    .collect();
-                result["changes"] = serde_json::to_value(matched)?;
-                result["changes_truncated"] = json!(changes.len() >= 200);
-            }
-            Err(gap) => {
-                result["changes"] = Value::Null;
-                partial.push(gap.for_section("changes"));
-            }
-        },
+    match alerts.and_then(sources::alert_rows) {
+        Ok(alerts) => {
+            result["alerts"] = serde_json::to_value(matching_alerts(app, &alerts, text, limit)?)?;
+            result["alerts_truncated"] = json!(alerts.len() >= ALERTS);
+        }
+        Err(gap) => {
+            result["alerts"] = Value::Null;
+            partial.push(gap.for_section("alerts"));
+        }
+    }
+
+    match windows.and_then(sources::window_rows) {
+        Ok(windows) => {
+            result["windows"] = Value::Array(matching_windows(windows, text, now, limit));
+        }
+        Err(gap) => {
+            result["windows"] = Value::Null;
+            partial.push(gap.for_section("windows"));
+        }
+    }
+
+    match changes.and_then(sources::change_rows) {
+        Ok(changes) => {
+            let matched: Vec<ChangeRef> = changes
+                .iter()
+                .filter(|change| {
+                    matches_query(
+                        &format!(
+                            "{} {} {}",
+                            change.title,
+                            change.ticket.as_deref().unwrap_or_default(),
+                            change.id
+                        ),
+                        text,
+                    )
+                })
+                .take(limit)
+                .map(ChangeRef::from)
+                .collect();
+            result["changes"] = serde_json::to_value(matched)?;
+            result["changes_truncated"] = json!(changes.len() >= CHANGES);
+        }
         Err(gap) => {
             result["changes"] = Value::Null;
             partial.push(gap.for_section("changes"));
@@ -194,6 +225,84 @@ pub async fn query(app: &App, params: &QueryParams) -> AppResult<Value> {
 
     result["partial"] = serde_json::to_value(&partial)?;
     Ok(result)
+}
+
+/// Alerts by their title, their device, their rule and what somebody wrote
+/// when they took one: the open ones first, and each part newest first.
+fn matching_alerts(
+    app: &App,
+    alerts: &[Alert],
+    query: &str,
+    limit: usize,
+) -> AppResult<Vec<AlertRef>> {
+    let devices = Devices::load(app)?;
+    let mut found: Vec<AlertRef> = alerts
+        .iter()
+        .map(|alert| AlertRef::new(alert, &devices))
+        .filter(|alert| {
+            let field = |text: &Option<String>| text.clone().unwrap_or_default();
+            matches_query(
+                &format!(
+                    "{} {} {} {}",
+                    alert.title,
+                    field(&alert.device),
+                    field(&alert.rule),
+                    field(&alert.ack_note)
+                ),
+                query,
+            )
+        })
+        .collect();
+    found.sort_by_key(|alert| {
+        (
+            alert.resolved_at.is_some(),
+            std::cmp::Reverse(alert.started_at),
+        )
+    });
+    found.truncate(limit);
+    Ok(found)
+}
+
+/// Maintenance windows by their name, their note and the sites they are for,
+/// the one that is on or nearest first: whoever asks what CampusFibre wants
+/// at the gate means tonight.
+fn matching_windows(windows: Vec<Window>, query: &str, now: i64, limit: usize) -> Vec<Value> {
+    let mut found: Vec<(i64, Value)> = windows
+        .into_iter()
+        .filter(|window| {
+            matches_query(
+                &format!(
+                    "{} {} {}",
+                    window.name,
+                    window.note,
+                    window.scope.sites.join(" ")
+                ),
+                query,
+            )
+        })
+        .map(|window| {
+            let (from, until) = planned::nearest_slot(&window, now);
+            let away = (from - now).max(now - until).max(0);
+            (
+                away,
+                json!({
+                    "id": window.id,
+                    "name": window.name,
+                    "sites": window.scope.sites,
+                    "starts_at": from,
+                    "ends_at": until,
+                    "recurring": window.recurring,
+                    "excerpt": text::excerpt(&window.note, &records::words(query), EXCERPT),
+                }),
+            )
+        })
+        .collect();
+    found.sort_by_key(|(away, _)| *away);
+    found
+        .into_iter()
+        .take(limit)
+        .map(|(_, window)| window)
+        .collect()
 }
 
 pub fn register(builder: &mut AppBuilder) {
