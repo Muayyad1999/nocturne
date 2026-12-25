@@ -194,9 +194,11 @@ Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
 fails; a monitor-only device skipped; cancellation mid-job; concurrency
 bound); the history (numbers, dates, lines added and removed, the copy a change
-saved, unsaved lines, deletion and what stays); retention incl. pinned versions; search (plain, regex, section path,
-context lines, redaction of secrets in results, invalid regex); diff sections;
-compare; export/refusal; every `Check` variant with pass/fail/not-applicable
+saved, unsaved lines, deletion, what stays and what is said of what is gone);
+retention incl. pinned versions; search (plain, regex, section path, context
+lines, redaction of secrets in results, invalid regex); diff sections; compare,
+with and without the devices' own names; export/refusal; every `Check` variant
+with pass/fail/not-applicable
 cases incl. `each` semantics and whitespace normalisation; every built-in
 rule; `compliance.remediate`/`config.restore`/`config.drift.fix` produce the
 right `changes.create` call (register a stub `changes.create` in the test
