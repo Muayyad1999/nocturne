@@ -83,10 +83,10 @@ function Notice({
   );
 }
 
-/** Why nothing is done with a link. */
-export function HeldBy({ reasons }: { reasons: readonly string[] }) {
+/** Why nothing is done with a link, and what a person can do about it. */
+export function HeldBy({ reasons, action }: { reasons: readonly string[]; action?: ReactNode }) {
   return (
-    <Notice kind="held" title="Held: nothing is done with this link">
+    <Notice kind="held" title="Held: nothing is done with this link" action={action}>
       {reasons.length === 0 ? (
         <p className={styles.quiet}>The backend gave no reason.</p>
       ) : (

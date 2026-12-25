@@ -15,6 +15,7 @@ import {
   proof,
   Refusal,
   scored,
+  SEEN_WITH_MORE,
   unprepared,
   type RadioWorld,
 } from '../../../../tests/support/radio';
@@ -273,6 +274,33 @@ describe('a link that is held', () => {
   it('says why, where a person looks first', async () => {
     await open('rl-school');
     expect(text()).toContain('Held: nothing is done with this linkMAST-2 chooses its own channel, so Nocturne watches this link and does not move it.');
+    // A person's word changes nothing about that.
+    expect(controls('Accept the link')).toEqual([]);
+  });
+
+  /** Its master was once seen with a second station. */
+  const seenWithMore = () => {
+    const { detail } = world.find('rl-school');
+    detail.link.held_by = [SEEN_WITH_MORE];
+    detail.link.pairing.seen_many_at = NOW - 86_400_000;
+    return detail;
+  };
+
+  it('since its master was seen with more than one station is accepted by a person, and then it is not held', async () => {
+    seenWithMore();
+    await open('rl-school');
+    expect(text()).toContain('Held: nothing is done with this link');
+    await press('Accept the link');
+    // Nothing but that somebody has looked at it.
+    expect(world.asked('radio.link.save')).toEqual([{ id: 'rl-school' }]);
+    expect(text()).not.toContain('Held: nothing is done with this link');
+  });
+
+  it('cannot be accepted while its master serves several: that is no link, whoever says so', async () => {
+    const detail = seenWithMore();
+    detail.ends[0].radio!.peers = 3;
+    await open('rl-school');
+    expect(controls('Accept the link')).toEqual([]);
   });
 });
 
@@ -495,11 +523,25 @@ describe('what a person says about the link', () => {
     expect(world.asked('radio.link.save')).toEqual([
       {
         id: 'rl-tower',
-        name: 'TOWER-A to TOWER-B',
         sync_group: null,
         policy: { committed_down_bps: null, committed_up_bps: 10_000_000, exclude_mhz: [[5600, 5650]], evaluate: true },
       },
     ]);
     expect(where()).toBe('/monitoring/radio?link=rl-tower');
+  });
+
+  it('is not given its own name to keep: that is made of its two ends, and comes back when a name is taken away', async () => {
+    const save = async (name: string) => {
+      await press('Settings…');
+      await fill('Name', name);
+      await press('Save');
+      return world.asked('radio.link.save').at(-1);
+    };
+    await open();
+    expect(await save('TOWER-A to TOWER-B')).not.toHaveProperty('name');
+    expect(await save(' over the lake ')).toMatchObject({ name: 'over the lake' });
+    expect(text(document.querySelector('h1, h2') as HTMLElement)).toBe('over the lake');
+    expect(await save('')).toMatchObject({ name: '' });
+    expect(text(document.querySelector('h1, h2') as HTMLElement)).toBe('TOWER-A to TOWER-B');
   });
 });

@@ -609,6 +609,10 @@ export function towerLink(): StoredLink {
   });
 }
 
+/** As `nocturne-radio` says it. */
+export const SEEN_WITH_MORE =
+  'MAST-2 has been seen with more than one station since this link was last accepted: a small sector with one station awake looks like a link, so save the link if it is one';
+
 export function smallWorld(): StoredLink[] {
   return [
     towerLink(),
@@ -990,14 +994,19 @@ export class RadioWorld {
   private save({ id, name, ends, sync_group, policy }: LinkSaveParams): RadioLink {
     if (id) {
       const { detail, summary } = this.find(id);
+      const [master, slave] = [summary.master, summary.slave].map((end) => end.device_name ?? end.seen_as ?? end.mac);
       const saved: RadioLink = {
         ...detail.link,
-        ...(name === undefined ? {} : { name }),
+        // An empty name takes a given one away.
+        ...(name === undefined ? {} : { name: name || `${master} to ${slave}` }),
         ...(sync_group === undefined ? {} : { sync_group }),
         ...(policy === undefined ? {} : { policy }),
+        // Whoever saves a link has looked at it: what was seen of its master until now is answered.
+        held_by: detail.link.held_by.filter((reason) => reason !== SEEN_WITH_MORE),
       };
+      if (saved.state === 'held' && saved.held_by.length === 0) saved.state = 'observing';
       detail.link = saved;
-      summary.name = saved.name;
+      Object.assign(summary, { name: saved.name, state: saved.state, held_by: saved.held_by });
       return saved;
     }
     if (!ends) throw new Refusal('invalid', 'a new link needs its two ends');

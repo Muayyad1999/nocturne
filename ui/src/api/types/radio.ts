@@ -328,6 +328,7 @@ export interface LinkEndInput {
  */
 export interface LinkSaveParams {
   id?: string;
+  /** Not given: it stays as it is. Empty: the link is called by the names of its two ends *(not in the contract)*. */
   name?: string;
   ends?: [LinkEndInput, LinkEndInput];
   sync_group?: string | null;

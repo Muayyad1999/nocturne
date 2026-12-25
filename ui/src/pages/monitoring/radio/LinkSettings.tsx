@@ -45,11 +45,17 @@ export function LinkSettings({ link, names, onClose }: { link: RadioLink; names:
           <Button
             variant="primary"
             loading={save.isPending}
-            disabled={policy === null || !name.trim()}
+            disabled={policy === null}
             onClick={() =>
               policy &&
               save.mutate(
-                { id: link.id, name: name.trim(), sync_group: group.trim() || null, policy },
+                {
+                  id: link.id,
+                  // A name nobody gave is made of its two ends and follows them; sent back, it would stop doing so.
+                  ...(name.trim() === link.name ? {} : { name: name.trim() }),
+                  sync_group: group.trim() || null,
+                  policy,
+                },
                 { onSuccess: onClose },
               )
             }
@@ -60,7 +66,7 @@ export function LinkSettings({ link, names, onClose }: { link: RadioLink; names:
       }
     >
       <div className={shared.form}>
-        <Field label="Name" error={name.trim() ? undefined : 'A link needs a name.'} required>
+        <Field label="Name" hint="Left empty, the link is called by the names of its two ends.">
           <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={120} />
         </Field>
         <div className={shared.row}>

@@ -12,7 +12,7 @@ import { ArrowLeft, Ellipsis, RefreshCw, SlidersHorizontal, Trash } from 'lucide
 import { useState } from 'react';
 import { invalidateMethods, useEvent, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type { MonitorRadioUpdatedEvent } from '@/api/types/monitor';
-import type { LinkDetail } from '@/api/types/radio';
+import type { LinkDetail, LinkSaveParams, RadioLink } from '@/api/types/radio';
 import { Page } from '@/app/Page';
 import { Badge } from '@/design/Badge';
 import { Button, IconButton } from '@/design/Button';
@@ -228,7 +228,9 @@ function LinkView({
           </p>
         )}
         <Notices status={status.data} linkId={link.id} />
-        {link.state === 'held' && <HeldBy reasons={link.held_by} />}
+        {link.state === 'held' && (
+          <HeldBy reasons={link.held_by} action={canSave && mayAccept(detail) ? <AcceptLink id={link.id} /> : undefined} />
+        )}
         {unverified && <Unverified what={status.data?.unverified} />}
         {(detail.gaps?.length ?? 0) > 0 && (
           <div className={styles.stackTight}>
@@ -275,6 +277,31 @@ function LinkView({
       )}
       {editing && <LinkSettings link={link} names={names} onClose={() => setEditing(false)} />}
     </Page>
+  );
+}
+
+/**
+ * A sector with one station awake looks exactly like a link, so a link whose
+ * master was seen with more than one is held until a person says that it is
+ * one. While the master still serves several it is none, whoever says so.
+ */
+const mayAccept = ({ link, ends }: LinkDetail) => link.pairing.seen_many_at != null && (ends[0].radio?.peers ?? 0) <= 1;
+
+/** Whoever saves a link has looked at it, also when nothing of it is changed. */
+function AcceptLink({ id }: { id: string }) {
+  const save = useRpcMutation<RadioLink, LinkSaveParams>('radio.link.save', {
+    invalidates: ['radio.'],
+    errorToast: 'The link was not accepted',
+  });
+  return (
+    <Button
+      size="sm"
+      title="Says that these two radios serve only each other. Nothing is sent to them."
+      loading={save.isPending}
+      onClick={() => save.mutate({ id })}
+    >
+      Accept the link
+    </Button>
   );
 }
 
