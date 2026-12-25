@@ -10,6 +10,7 @@
 
 import type { Page } from '@playwright/test';
 import type {
+  ChangesProgressEvent,
   ChangesReach,
   ChangesSettings,
   ChangeSummary,
@@ -18,7 +19,18 @@ import type {
   Proof,
 } from '../../src/api/types/changes';
 import type { DeviceRow, Job, ProfileRow } from '../../src/api/types/core';
-import { DEVICES, guardProof, MAC_A, MAC_B, REACH_NOT_KNOWN, ROUTEROS, TOWER_A, TOWER_B } from './radioChanges';
+import {
+  DEVICES,
+  guardProof,
+  MAC_A,
+  MAC_B,
+  PENDING,
+  REACH_NOT_KNOWN,
+  ROUTEROS,
+  TOWER_A,
+  TOWER_B,
+  type Underway,
+} from './radioChanges';
 import { changeAsWritten, jobAsWritten, proofAsWritten, reachAsWritten } from './radioWire';
 
 export interface World {
@@ -52,6 +64,7 @@ interface Served {
   setGuards(guards: GuardEntry[]): void;
   setSettings(settings: ChangesSettings): void;
   setJob(job: Job): void;
+  report(job: Job, said: ChangesProgressEvent | undefined): void;
 }
 
 declare global {
@@ -95,6 +108,7 @@ export async function serve(page: Page, world: World): Promise<void> {
     failing: {},
     check: 'gone',
     macs: { [TOWER_A]: MAC_A, [TOWER_B]: MAC_B },
+    pending: PENDING,
     ...world,
   };
   const served = whole.leavesOut
@@ -230,6 +244,7 @@ export async function serve(page: Page, world: World): Promise<void> {
         const change = changeOf(id);
         change.state = 'applying';
         change.job_id = startJob('changes.apply');
+        for (const target of change.targets) target.result = structuredClone(state.pending);
         changed(change);
         return { job_id: change.job_id };
       },
@@ -332,6 +347,10 @@ export async function serve(page: Page, world: World): Promise<void> {
         else state.jobs.push(job);
         controls?.emit('jobs.changed', job);
       },
+      report(job, said) {
+        state.jobs[state.jobs.findIndex((entry) => entry.id === job.id)] = job;
+        controls?.emit('changes.progress', said);
+      },
     };
     let mock: Controls | undefined;
     Object.defineProperty(window, '__NOCTURNE_MOCK__', {
@@ -368,4 +387,9 @@ export async function setSettings(page: Page, settings: ChangesSettings): Promis
 
 export async function setJob(page: Page, job: Job): Promise<void> {
   await page.evaluate((next) => window.__RADIO_WORLD__?.setJob(next), jobAsWritten(job));
+}
+
+/** The engine has done one more step of a change it applies: a line more in the job's log, and the event that says so. */
+export async function report(page: Page, { jobs: [job], said }: Underway): Promise<void> {
+  await page.evaluate(([next, event]) => window.__RADIO_WORLD__?.report(next, event), [jobAsWritten(job), said] as const);
 }

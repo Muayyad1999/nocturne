@@ -422,9 +422,13 @@ export interface StepperRow {
  * The live stepper for one device: every step the engine has reported, in the
  * order it reported them, followed by the ones still to come while the device
  * is working. Nothing is invented — a step that has not happened is
- * "waiting", never "done".
+ * "waiting", never "done". `guard`, `save`: whether this change arms a
+ * dead-man switch, and whether it saves.
  */
-export function stepper(result: TargetResult | undefined, options: { guard?: boolean } = {}): StepperRow[] {
+export function stepper(
+  result: TargetResult | undefined,
+  { guard = false, save = true }: { guard?: boolean; save?: boolean } = {},
+): StepperRow[] {
   const steps: Step[] = result?.steps ?? [];
   const running = result?.state === 'applying' || result === undefined;
   const rows: StepperRow[] = steps.map((step) => ({
@@ -439,17 +443,22 @@ export function stepper(result: TargetResult | undefined, options: { guard?: boo
   // stopped, the steps that happened are the whole truth.
   if (!running) return rows;
 
-  const reported = new Set(steps.map((step) => step.name));
-  const failed = steps.some((step) => !step.ok);
-  const upcoming = APPLY_STEPS.filter((name) => {
-    if (reported.has(name)) return false;
-    if (name === 'arm guard' || name === 'disarm guard') return options.guard === true;
-    return true;
-  });
-  // After a failure the pipeline rolls back instead of carrying on.
-  if (failed) return [...rows, { name: 'rollback', label: stepLabel('rollback'), status: 'running' }];
+  const names = steps.map((step) => step.name);
+  const failed = (...at: string[]) => steps.some((step) => !step.ok && at.includes(step.name));
+  // One of these fails before anything is sent: the device is left as it is,
+  // and nothing is still to come. Nor is it once the rollback has reported.
+  if (names.includes('rollback') || failed('connect', 'drift check', 'backup', 'arm guard')) return rows;
+  // After a failure from there on the pipeline rolls back instead of carrying
+  // on. No other step stops it: a snapshot with a gap costs the checks it was for.
+  if (failed('apply', 'verify')) {
+    return [...rows, { name: 'rollback', label: stepLabel('rollback'), status: 'running' }];
+  }
 
-  const [next, ...rest] = upcoming;
+  // What was passed without a word is not still to come: a long log loses lines from its middle.
+  const reached = Math.max(-1, ...names.map((name) => (APPLY_STEPS as readonly string[]).indexOf(name)));
+  const [next, ...rest] = APPLY_STEPS.slice(reached + 1).filter(
+    (name) => (guard || !name.endsWith(' guard')) && (save || name !== 'save'),
+  );
   return [
     ...rows,
     ...(next === undefined ? [] : [{ name: next, label: stepLabel(next), status: 'running' as StepStatus }]),

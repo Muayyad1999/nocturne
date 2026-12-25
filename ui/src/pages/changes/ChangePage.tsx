@@ -91,6 +91,7 @@ import {
   undoNotices,
 } from './change';
 import { DeviceCard } from './DeviceCard';
+import { underway, withSteps } from './live';
 import { radioStepper, stoppedAt } from './radio/order';
 import { RadioCard } from './radio/RadioCard';
 import { applyLead, approveLead, statementOf, type ArmedThere } from './radio/statement';
@@ -156,10 +157,21 @@ export default function ChangePage({ id }: ChangePageProps) {
     { invalidateOn: ['audit.appended'] },
   );
 
-  const data = change.data;
+  const jobId = change.data?.job_id;
+  const applyJob = useRpc<Job>(
+    'jobs.get',
+    { id: jobId },
+    { enabled: Boolean(jobId), invalidateOn: ['jobs.changed', 'changes.progress'] },
+  );
   const names = useMemo(
     () => new Map((devices.data ?? []).map((device) => [device.id, device.name])),
     [devices.data],
+  );
+  // Everything below reads the change with the steps of a device that is
+  // being worked on in it: the engine writes them there only afterwards.
+  const data = useMemo(
+    () => change.data && withSteps(change.data, applyJob.data, names),
+    [change.data, applyJob.data, names],
   );
   const deviceById = useMemo(
     () => new Map((devices.data ?? []).map((device) => [device.id, device])),
@@ -255,11 +267,6 @@ export default function ChangePage({ id }: ChangePageProps) {
     invalidates: ['changes.'],
   });
 
-  const applyJob = useRpc<Job>(
-    'jobs.get',
-    { id: data?.job_id },
-    { enabled: Boolean(data?.job_id), invalidateOn: ['jobs.changed', 'changes.progress'] },
-  );
   const stopPlanning = useRpcMutation<JobCancelled, { id: string }>('jobs.cancel');
 
   usePageHeader({
@@ -339,7 +346,12 @@ export default function ChangePage({ id }: ChangePageProps) {
       target.result?.steps.some((step) => step.name === 'drift check' && !step.ok),
     );
   const running = data.state === 'applying';
-  const radioRows = running && radio ? radioStepper(only?.result ?? undefined, radio) : undefined;
+  const how = underway(data, applyJob);
+  // Nobody drives a radio change that Nocturne was closed in the middle of:
+  // the engine finds it when it starts, and marks it by what it then reads.
+  const interrupted = running && radio !== undefined && how.status === 'interrupted';
+  const radioRows = radio && radioStepper(only?.result ?? undefined, radio, how.status === 'known');
+  const stepsDone = radioRows?.filter((row) => row.at !== undefined).length;
   const applyError = (applying.error ?? null) as RpcError | null;
   const approveError = (approve.error ?? null) as RpcError | null;
 
@@ -423,7 +435,7 @@ export default function ChangePage({ id }: ChangePageProps) {
             Roll back…
           </Button>
         )}
-        {canCancel(data.state) && (
+        {canCancel(data.state) && !interrupted && (
           <Button
             icon={CircleX}
             loading={cancel.isPending}
@@ -494,7 +506,10 @@ export default function ChangePage({ id }: ChangePageProps) {
           </div>
           <p className={styles.sentence} data-testid="state-sentence">
             {radio
-              ? stateSentence(data.state, radio, only?.result ?? undefined, lapse?.lapsed)
+              ? stateSentence(data.state, radio, only?.result ?? undefined, {
+                  lapsed: lapse?.lapsed,
+                  how: how.status,
+                })
               : STATE_SENTENCE[data.state]}
           </p>
           {data.description !== '' && <p className={styles.description}>{data.description}</p>}
@@ -569,13 +584,22 @@ export default function ChangePage({ id }: ChangePageProps) {
           </section>
         )}
 
-        {running && (
+        {interrupted && radio && radioRows && (
+          <section className={styles.banner} data-tone="warn" aria-label="Interrupted">
+            <div className={styles.bannerText}>
+              <strong>Interrupted</strong>
+              <span>{nowSentence(radioRows, radio, how)}</span>
+            </div>
+          </section>
+        )}
+
+        {running && !interrupted && (
           <section className={styles.banner} data-tone="info" aria-label="Applying">
             <div className={styles.bannerText}>
               <strong>Applying</strong>
               <span>
                 {radio && radioRows
-                  ? nowSentence(radioRows, radio.device)
+                  ? nowSentence(radioRows, radio, how)
                   : applyJob.data?.message ||
                     `Backup, drift check, send, settle, verify — on ${plural(data.targets.length, 'device')}.`}
               </span>
@@ -584,11 +608,10 @@ export default function ChangePage({ id }: ChangePageProps) {
                 waiting on it, so its bar counts the steps instead. */}
             <ProgressBar
               className={styles.bannerBar}
-              value={radioRows ? radioRows.filter((row) => row.at !== undefined).length : applyJob.data?.done}
+              value={radioRows ? (how.status === 'known' ? stepsDone : undefined) : applyJob.data?.done}
               max={radioRows ? radioRows.length : applyJob.data?.total || data.targets.length}
               valueText={
-                radioRows &&
-                `${radioRows.filter((row) => row.at !== undefined).length} of ${plural(radioRows.length, 'step')}`
+                radioRows && how.status === 'known' ? `${stepsDone} of ${plural(radioRows.length, 'step')}` : undefined
               }
             />
             <Button
@@ -717,7 +740,7 @@ export default function ChangePage({ id }: ChangePageProps) {
               setReview((was) =>
                 was.seen.has(hash) ? was : { ...was, seen: new Set([...was.seen, hash]) },
               );
-            if (radio) {
+            if (radio && radioRows) {
               return (
                 <RadioCard
                   key={target.device_id}
@@ -725,6 +748,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                   target={target}
                   facts={radio}
                   protectedDevice={Boolean(device?.protected)}
+                  rows={radioRows}
                   ledger={ledger}
                   lapse={lapse}
                   onSeen={seen}

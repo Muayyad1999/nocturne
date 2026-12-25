@@ -144,6 +144,7 @@ export function DeviceCard({
                   <ApplyStepper
                     result={result}
                     guard={plan.guard != null}
+                    save={change.options.save}
                     label={`Pipeline on ${name}`}
                   />
                   {result?.error && (

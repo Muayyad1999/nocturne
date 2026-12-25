@@ -11,6 +11,7 @@
 
 import type {
   Change,
+  ChangesProgressEvent,
   ChangesReach,
   ChangeState,
   ChangeView,
@@ -643,6 +644,45 @@ export function resultOf(over: Partial<TargetResult> = {}): TargetResult {
     before_version_id: 42,
     ...over,
   } as TargetResult;
+}
+
+/** What the engine writes for every device the moment it begins to apply a change, and leaves there until it is done with it. */
+export const PENDING = { state: 'pending', started_at: 0, steps: [], sent: [], verification: [], transcript: '' } as TargetResult;
+
+/** A change that is being applied, the job that does it, and the event of its latest step. */
+export interface Underway {
+  changes: [ChangeView];
+  jobs: [Job];
+  said?: ChangesProgressEvent;
+}
+
+/**
+ * A change in the middle of being applied, as today's engine tells of it
+ * (`crates/nocturne-changes/src/apply.rs`): its record says `pending`, and
+ * what has happened so far is in the log of the job, one line for each step.
+ */
+export function underway(change: ChangeView, ...entries: StepEntry[]): Underway {
+  const target = change.targets[0]!;
+  const device_id = target.device_id;
+  const done = steps(...entries);
+  const last = done.at(-1);
+  const job = planningJob({
+    id: 'apply2apply2appl',
+    kind: 'changes.apply',
+    title: 'Applying',
+    started_at: APPLIED_AT,
+    log: done.map((step) => ({
+      ts: step.at,
+      level: step.ok ? 'info' : 'error',
+      message: `${NAMES.get(device_id)}: ${step.name} — ${step.detail}`,
+      device_id,
+    })),
+  });
+  return {
+    changes: [{ ...change, state: 'applying', job_id: job.id, targets: [{ ...target, result: PENDING }] }],
+    jobs: [job],
+    said: last && { change_id: change.id, device_id, step: last.name, ok: last.ok, detail: last.detail },
+  };
 }
 
 const sent = (...lines: string[]) => lines.map((command) => ({ command, output: '', elapsed_ms: 120 }));

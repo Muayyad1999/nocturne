@@ -489,9 +489,14 @@ function wayBack(facts: RadioFacts): string[] {
  * The live stepper of a radio change: every step the engine has reported, in
  * the order it reported them, then the ones still to come while the device is
  * being worked on. A step the engine passed without a word is left out, never
- * shown as running, and none is ticked that nobody reported.
+ * shown as running, and none is ticked that nobody reported. Without `known`
+ * the steps reported may not be all there were, and nothing is said of the rest.
  */
-export function radioStepper(result: TargetResult | undefined, facts: RadioFacts): StepperRow[] {
+export function radioStepper(
+  result: TargetResult | undefined,
+  facts: RadioFacts,
+  known = true,
+): StepperRow[] {
   const steps = result?.steps ?? [];
   const rows: StepperRow[] = steps.map((step) => ({
     name: step.name,
@@ -501,7 +506,7 @@ export function radioStepper(result: TargetResult | undefined, facts: RadioFacts
     at: step.at,
   }));
   const running = result === undefined || result.state === 'applying' || result.state === 'pending';
-  if (!running) return rows;
+  if (!running || !known) return rows;
 
   const names = steps.map((step) => step.name);
   const failed = steps.some((step) => !step.ok);

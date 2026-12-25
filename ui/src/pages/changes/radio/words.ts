@@ -30,6 +30,7 @@ import type {
 import type { StatusTone } from '@/design/tone';
 import { formatCount, formatDuration } from '@/lib/format';
 import { RISK_LABEL, TARGET_STATE_LABEL, type Linked, type StepperRow, type UndoNotice } from '../change';
+import type { Underway } from '../live';
 
 export type RadioStep = RadioPlan['step'];
 
@@ -344,12 +345,16 @@ export function anythingSent(result: Pick<TargetResult, 'sent' | 'steps'> | unde
   return result.sent.length > 0 || result.steps.some((step) => SENDING.has(step.name));
 }
 
-/** What the state of a radio change means for the person reading it. `lapsed`: its plan is too old to be used. */
+/**
+ * What the state of a radio change means for the person reading it.
+ * `lapsed`: its plan is too old to be used. `how`: what is known of a change
+ * that is being applied.
+ */
 export function stateSentence(
   state: ChangeState,
   facts: RadioFacts,
   result: TargetResult | undefined,
-  lapsed = false,
+  { lapsed = false, how = 'known' }: { lapsed?: boolean; how?: Underway['status'] } = {},
 ): string {
   const { step, device, plan } = facts;
   switch (state) {
@@ -365,7 +370,8 @@ export function stateSentence(
         ? 'It was approved, but the plan has lapsed since. Nothing has been sent: plan it again, and approve the new plan.'
         : 'Approved and bound to this exact plan. Nothing has been sent yet.';
     case 'applying':
-      return 'Being applied now. The steps below fill in as they happen.';
+      if (how === 'interrupted') return 'It was stopped in the middle, and what became of it is not known yet.';
+      return `Being applied now.${how === 'known' ? ' The steps below fill in as they happen.' : ''}`;
     case 'applied':
       return doneSentence(facts);
     case 'failed': {
@@ -412,7 +418,16 @@ export function targetStateLabel(state: TargetState): string {
 }
 
 /** Where a change stands while it runs, for the banner above it. */
-export function nowSentence(rows: readonly StepperRow[], device: string): string {
+export function nowSentence(rows: readonly StepperRow[], { device, peer, plan }: RadioFacts, how: Underway): string {
+  if (how.status === 'reading') return 'Reading how far it is.';
+  if (how.status === 'unreadable') return `How far it is could not be read: ${how.why}`;
+  if (how.status === 'interrupted') {
+    // The rule the engine starts with. Whether it is at it now, or will be when
+    // Nocturne is started again, is not told.
+    const ends = peer.read ? `${device} and ${peer.name}` : device;
+    const wait = plan?.guard ? ', waits until a dead-man that is still armed has run,' : '';
+    return `${how.why.charAt(0).toUpperCase()}${how.why.slice(1)}. When Nocturne starts, it reads ${ends} again${wait} and records here how the change ended.`;
+  }
   const at = rows.find((row) => row.status === 'running');
   return at
     ? `Now at “${at.label}”${at.detail ? `: ${at.detail}` : ''}.`

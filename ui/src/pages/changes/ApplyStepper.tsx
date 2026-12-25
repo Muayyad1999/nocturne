@@ -1,10 +1,10 @@
 /**
  * What the engine is doing to one device, step by step, while it does it.
  *
- * The rows come from the target's own `steps` (the engine appends one per
- * stage and publishes `changes.progress` at the same moment), followed by the
- * stages still to come while the device is working. A step nobody has
- * reported is "waiting" — never a tick.
+ * The rows come from the target's own `steps`, followed by the stages still
+ * to come while the device is working. A step nobody has reported is
+ * "waiting" — never a tick. The engine writes the steps down when it is done
+ * with the device; until then the page puts them there (`live.ts`).
  */
 
 import { Check, CircleDashed, CircleSlash, X } from 'lucide-react';
@@ -18,12 +18,20 @@ export interface ApplyStepperProps {
   result: TargetResult | undefined;
   /** The plan arms a dead-man switch, so its two steps are expected. */
   guard: boolean;
+  /** The change writes itself to the startup configuration once it is verified. */
+  save?: boolean;
   label: string;
   /** Instead of the pipeline's own rows: a radio change has steps of its own. */
   rows?: readonly StepperRow[];
 }
 
-export function ApplyStepper({ result, guard, label, rows = stepper(result, { guard }) }: ApplyStepperProps) {
+export function ApplyStepper({
+  result,
+  guard,
+  save,
+  label,
+  rows = stepper(result, { guard, save }),
+}: ApplyStepperProps) {
   if (rows.length === 0) return null;
   return (
     <ol className={styles.steps} aria-label={label}>

@@ -16,6 +16,7 @@ import * as radio from './support/radioChanges';
 import {
   callsTo,
   replaceChange,
+  report,
   serve,
   setGuards,
   setJob,
@@ -704,43 +705,86 @@ test.describe('planning a radio change', () => {
 // ------------------------------------------------------------- while it runs
 
 test.describe('while a radio change is being applied', () => {
-  const applying = (...entries: radio.StepEntry[]) =>
-    radio.retune({
-      state: 'applying',
-      result: radio.resultOf({ state: 'applying', steps: radio.steps(...entries), sent: radio.SENT_RETUNE.slice(0, 1) }),
-    });
+  const applying = (...entries: radio.StepEntry[]) => radio.underway(radio.retune(), ...entries);
+  const banner = (page: Page) => page.getByRole('region', { name: 'Applying' });
+  const before: radio.StepEntry[] = ['lock', 'hold', 'connect', 'ledger', 'reach', 'drift check', 'backup', 'arm', 'armed', 'set', 'reach_test'];
 
   test('the page shows the step it is at with its limit, and ticks none that nobody reported', async ({ page }) => {
-    const before: radio.StepEntry[] = ['lock', 'hold', 'connect', 'ledger', 'reach', 'drift check', 'backup', 'arm', 'armed', 'set', 'reach_test'];
-    const console = await open(page, { changes: [applying(...before)], guards: [own()] });
+    const console = await open(page, { ...applying(...before), guards: [own()] });
     const rows = page.getByTestId('apply-step');
     const status = () => attributes(rows, 'data-status');
 
-    await expect(page.getByRole('region', { name: 'Applying' })).toContainText(
-      'Now at “Peer registers”: in progress, up to 180 s (3m).',
-    );
+    // The page is opened in the middle, so what came before is read and not remembered.
+    await expect(banner(page)).toContainText('Now at “Peer registers”: in progress, up to 180 s (3m).');
     expect((await status()).filter((state) => state === 'done')).toHaveLength(before.length);
     expect((await status())[before.length]).toBe('running');
     await expect(rows.nth(before.length)).toContainText('Peer registers');
     await expect(rows.last()).toContainText('waiting');
 
-    await replaceChange(page, applying(...before, ['follow', 'TOWER-B registered after 41 s']));
+    await report(page, applying(...before, ['follow', 'TOWER-B registered after 41 s']));
     await expect(rows.nth(before.length)).toHaveAttribute('data-status', 'done');
     await expect(rows.nth(before.length)).toContainText('TOWER-B registered after 41 s');
     await expect(rows.nth(before.length + 1)).toHaveAttribute('data-status', 'running');
     await expect(rows.nth(before.length + 1)).toContainText('Far end answers');
+    // What was sent is on record when the device has ended, and not before: a page that said "nothing" would be wrong.
+    await expect(page.getByTestId('device-card')).toContainText(
+      'Each line, and what the device answered, is on record here once the change has ended.',
+    );
     expect(console.messages).toEqual([]);
   });
 
+  test('is followed the same where the engine writes each step into the change', async ({ page }) => {
+    const stored = (...entries: radio.StepEntry[]) => {
+      const { changes: [change] } = applying(...entries);
+      const result = radio.resultOf({ steps: radio.steps(...entries), sent: radio.SENT_RETUNE.slice(0, 2) });
+      return { ...change, targets: change.targets.map((target) => ({ ...target, result })) };
+    };
+    await open(page, { changes: [stored(...before)], guards: [own()] });
+    await expect(banner(page)).toContainText('Now at “Peer registers”: in progress, up to 180 s (3m).');
+    await expect(page.getByRole('list', { name: 'Lines sent to TOWER-A' }).getByTestId('command-line')).toHaveCount(2);
+
+    await replaceChange(page, stored(...before, 'follow'));
+    await expect(banner(page)).toContainText('Now at “Far end answers”');
+  });
+
+  test('says that it cannot tell how far it is, instead of naming the first step', async ({ page }) => {
+    const { changes } = applying(...before);
+    await open(page, { changes, guards: [own()] });
+    await expect(banner(page)).toContainText(
+      'How far it is could not be read: there is no job `apply2apply2appl`',
+    );
+    await expect(page.getByTestId('state-sentence')).toHaveText('Being applied now.');
+    await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'at work');
+  });
+
+  test('that Nocturne was closed in the middle of is not said to be running, nor to have ended', async ({ page }) => {
+    const { changes, jobs: [job] } = applying(...before);
+    // What a restart leaves of the job (`crates/nocturne-app/src/jobs.rs`): its beginning, and why it ended.
+    const left = { ...job, state: 'failed' as const, error: 'Nocturne was closed while this was running', log: [] };
+    await open(page, { changes, jobs: [left], guards: [own()] });
+    await expect(page.getByTestId('state-sentence')).toHaveText(
+      'It was stopped in the middle, and what became of it is not known yet.',
+    );
+    await expect(page.getByRole('region', { name: 'Interrupted' })).toContainText(
+      'Nocturne was closed while this was running. When Nocturne starts, it reads TOWER-A and TOWER-B again, waits until a dead-man that is still armed has run, and records here how the change ended.',
+    );
+    await expect(banner(page)).toHaveCount(0);
+    await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    // Nobody is driving it, so there is nobody to stop.
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('armed-revert')).toContainText('It would put frequency back to 5745.');
+  });
+
   test('its own dead-man is at work, and nobody is asked to remove it', async ({ page }) => {
-    await open(page, { changes: [applying('backup', 'arm', 'armed', 'set')], guards: [own()] });
+    await open(page, { ...applying('backup', 'arm', 'armed', 'set'), guards: [own()] });
     await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'at work');
     await expect(page.getByTestId('armed-revert')).toContainText('It would put frequency back to 5745.');
     await expect(page.getByRole('button', { name: 'Remove the leftover revert…' })).toHaveCount(0);
   });
 
   test('stopping it says what Nocturne does instead of stopping where it is', async ({ page }) => {
-    await open(page, { changes: [applying('backup', 'arm', 'armed', 'set')] });
+    await open(page, applying('backup', 'arm', 'armed', 'set'));
     // It is offered twice: at the top of the page, and beside the progress.
     const stop = page.getByRole('button', { name: 'Stop', exact: true });
     await expect(stop).toHaveCount(2);

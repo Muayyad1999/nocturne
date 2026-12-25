@@ -226,9 +226,9 @@ describe('the state of a radio change', () => {
 
   it('does not ask for the approval of a plan that has lapsed, nor call one approved for good', () => {
     expect(stateSentence('planned', facts(retune()), undefined)).toMatch(/Read the plan below, then approve it/);
-    const planned = stateSentence('planned', facts(retune()), undefined, true);
+    const planned = stateSentence('planned', facts(retune()), undefined, { lapsed: true });
     expect(planned).toBe('Nothing has been sent, and the plan has lapsed: plan it again before it is approved.');
-    const approved = stateSentence('approved', facts(retune()), undefined, true);
+    const approved = stateSentence('approved', facts(retune()), undefined, { lapsed: true });
     expect(approved).toMatch(/the plan has lapsed since.*approve the new plan/);
   });
 
@@ -354,11 +354,37 @@ describe('while it runs', () => {
       { name: 'follow', label: 'Peer registers', status: 'running' as const, detail: 'in progress, up to 180\u00a0s (3m)' },
       { name: 'verify', label: 'Verify', status: 'waiting' as const },
     ];
-    expect(nowSentence(rows, 'TOWER-A')).toBe('Now at “Peer registers”: in progress, up to 180\u00a0s (3m).');
+    expect(nowSentence(rows, facts(retune()), { status: 'known' })).toBe(
+      'Now at “Peer registers”: in progress, up to 180\u00a0s (3m).',
+    );
   });
 
   it('claims no step while none is known to run', () => {
-    expect(nowSentence([], 'TOWER-A')).toBe('The steps on TOWER-A fill in below as they happen.');
+    expect(nowSentence([], facts(retune()), { status: 'known' })).toBe(
+      'The steps on TOWER-A fill in below as they happen.',
+    );
+  });
+
+  it('says that it is being read, or why it could not be, instead of naming a step', () => {
+    expect(nowSentence([], facts(retune()), { status: 'reading' })).toBe('Reading how far it is.');
+    expect(nowSentence([], facts(retune()), { status: 'unreadable', why: 'the server is gone' })).toBe(
+      'How far it is could not be read: the server is gone',
+    );
+    expect(stateSentence('applying', facts(retune()), undefined, { how: 'reading' })).toBe('Being applied now.');
+    expect(stateSentence('applying', facts(retune()), undefined)).toMatch(/fill in as they happen/);
+  });
+
+  it('says of one that was broken off what the engine does when it starts, and calls it neither running nor over', () => {
+    const interrupted = { status: 'interrupted' as const, why: 'the operation stopped unexpectedly (internal error)' };
+    expect(nowSentence([], facts(prepare()), interrupted)).toBe(
+      'The operation stopped unexpectedly (internal error). When Nocturne starts, it reads TOWER-B and TOWER-A again, waits until a dead-man that is still armed has run, and records here how the change ended.',
+    );
+    // A move home reads one end, and a survey arms nothing.
+    expect(nowSentence([], facts(moveHome()), interrupted)).toMatch(/it reads TOWER-A again, waits until/);
+    expect(nowSentence([], facts(survey()), interrupted)).not.toMatch(/dead-man/);
+    expect(stateSentence('applying', facts(retune()), undefined, { how: 'interrupted' })).toBe(
+      'It was stopped in the middle, and what became of it is not known yet.',
+    );
   });
 });
 

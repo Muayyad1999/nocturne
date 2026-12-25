@@ -299,6 +299,13 @@ describe('the live steps', () => {
     expect(running?.detail).toBeUndefined();
   });
 
+  it('says nothing of what is still to come where the steps reported could not all be read', () => {
+    const { facts } = read(retune());
+    expect(radioStepper(undefined, facts, false)).toEqual([]);
+    const rows = radioStepper(resultOf({ steps: steps('lock', 'hold') }), facts, false);
+    expect(rows.map((row) => row.status)).toEqual(['done', 'done']);
+  });
+
   it('adds nothing once the change has ended', () => {
     const { facts } = read(retune());
     const rows = radioStepper(resultOf({ state: 'applied', steps: steps('set', 'final backup') }), facts);

@@ -54,6 +54,36 @@ describe('stepper', () => {
     expect(rows).toHaveLength(3);
   });
 
+  it('announces no rollback where nothing was sent, where one has reported, or where none follows', () => {
+    const added = (...entries: [string, boolean][]) =>
+      stepper(result('applying', ...entries), { guard: true })
+        .slice(entries.length)
+        .map((row) => row.name);
+    expect(added(['connect', false])).toEqual([]);
+    expect(added(['connect', true], ['drift check', false])).toEqual([]);
+    expect(added(['apply', true], ['verify', false], ['rollback', true])).toEqual([]);
+    // These stop nothing: the change goes on without them.
+    expect(added(['drift check', true], ['snapshot', false])[0]).toBe('backup');
+    expect(added(['verify', true], ['disarm guard', false])).toEqual(['save', 'final backup']);
+  });
+
+  it('does not promise to save a change that does not save itself', () => {
+    const rows = stepper(result('applying', ['apply', true]), { save: false });
+    expect(rows.map((row) => row.name)).toEqual(['apply', 'verify', 'final backup']);
+  });
+
+  it('never shows as still to come what lies before the last step reported', () => {
+    // The log of a job keeps its beginning and its end, so a slow device among many can lose its first lines.
+    const rows = stepper(result('applying', ['backup', true]), {});
+    expect(rows.map((row) => `${row.name}:${row.status}`)).toEqual([
+      'backup:done',
+      'apply:running',
+      'verify:waiting',
+      'save:waiting',
+      'final backup:waiting',
+    ]);
+  });
+
   it('shows only what happened once the device has stopped', () => {
     const rows = stepper(result('applied', ['connect', true], ['apply', true], ['verify', true]), {});
     expect(rows.map((row) => row.name)).toEqual(['connect', 'apply', 'verify']);

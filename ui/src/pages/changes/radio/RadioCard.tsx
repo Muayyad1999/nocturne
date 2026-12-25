@@ -31,14 +31,14 @@ import { plural } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { ApplyStepper, Checks } from '../ApplyStepper';
 import { CommandList } from '../CommandList';
-import { canApprove, hitKindLabel, RISK_LABEL, riskTone, targetStateTone } from '../change';
+import { canApprove, hitKindLabel, RISK_LABEL, riskTone, targetStateTone, type StepperRow } from '../change';
 import card from '../DeviceCard.module.css';
 import { figureRows } from './figures';
 import { FiguresView } from './FiguresView';
 import { holdsOf } from './holds';
 import { LedgerPanel } from './LedgerPanel';
 import { Notice } from './Notice';
-import { fallbackOf, orderOf, radioStepper } from './order';
+import { fallbackOf, orderOf } from './order';
 import { FallbackView, OrderView } from './OrderView';
 import { DrillResult, ProofLine } from './ProofLine';
 import { ReachView } from './ReachView';
@@ -71,6 +71,8 @@ export interface RadioCardProps {
   protectedDevice: boolean;
   /** What is armed on either end, read once for the card and the approval. */
   ledger: LedgerRead;
+  /** The steps that happened, and those still to come while it runs. */
+  rows: readonly StepperRow[];
   /** When the plan stops counting. */
   lapse?: Lapse;
   /** Called once with the hash of each plan that counts as read. */
@@ -83,6 +85,7 @@ export function RadioCard({
   facts,
   protectedDevice,
   ledger,
+  rows,
   lapse,
   onSeen,
 }: RadioCardProps) {
@@ -144,6 +147,7 @@ export function RadioCard({
               plan={plan}
               radio={facts.plan}
               result={result}
+              rows={rows}
               ledger={ledger}
               lapse={lapse}
             />
@@ -239,11 +243,12 @@ interface PlannedProps {
   plan: Plan;
   radio: RadioPlan;
   result: TargetResult | undefined;
+  rows: readonly StepperRow[];
   ledger: LedgerRead;
   lapse?: Lapse;
 }
 
-function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: PlannedProps) {
+function Planned({ change, target, facts, plan, radio, result, rows, ledger, lapse }: PlannedProps) {
   const { device, step } = facts;
   const profiles = useRpc<ProfileList>('profiles.list');
   const os = profiles.data?.profiles.find((profile) => profile.id === plan.profile)?.os;
@@ -269,7 +274,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
       {/* Once it runs, what a person comes here for is how far it is or how it
           ended. The plan follows as the record of what was approved. */}
       {started && (
-        <Outcome change={change} facts={facts} result={result} realDevice={realDevice}>
+        <Outcome change={change} facts={facts} result={result} rows={rows} realDevice={realDevice}>
           <h5 className={card.subTitle}>Armed reverts</h5>
           <LedgerPanel read={ledger} facts={facts} change={change} />
         </Outcome>
@@ -542,12 +547,14 @@ function Outcome({
   change,
   facts,
   result,
+  rows,
   realDevice,
   children,
 }: {
   change: Change;
   facts: RadioFacts;
   result: TargetResult | undefined;
+  rows: readonly StepperRow[];
   realDevice: string;
   children: ReactNode;
 }) {
@@ -559,7 +566,7 @@ function Outcome({
     <Block title={running ? 'How far it is' : 'How it went'}>
       <ApplyStepper
         result={result}
-        rows={radioStepper(result, facts)}
+        rows={rows}
         guard={facts.plan?.guard != null}
         label={`Pipeline on ${device}`}
       />
@@ -599,9 +606,11 @@ function Outcome({
             />
           ) : (
             <p className={styles.text}>
-              {running || anythingSent(result) === false
-                ? `Nothing ${running ? 'yet' : 'was sent'}.`
-                : 'No line is on record, although a step that sends one was tried. The steps above say how far it came.'}
+              {running
+                ? 'Each line, and what the device answered, is on record here once the change has ended.'
+                : anythingSent(result) === false
+                  ? 'Nothing was sent.'
+                  : 'No line is on record, although a step that sends one was tried. The steps above say how far it came.'}
             </p>
           )}
         </>
