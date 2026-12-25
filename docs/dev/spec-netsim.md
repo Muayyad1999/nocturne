@@ -55,6 +55,7 @@ pub struct LabSpec {
     pub notes: Vec<NoteSpec>,
     pub flows: Vec<FlowSpec>,
     pub seed: u64,
+    pub rf: Vec<RfSource>,          // what else is in the lab's air; left out of the file when empty
 }
 #[serde(default)]
 pub struct NodeSpec {
@@ -97,6 +98,23 @@ pub struct FlowSpec {             // background traffic that moves interface cou
                                   // the lab file when None, so older files load and save
                                   // unchanged (see *Quality of service*)
 }
+pub struct RfSource {             // a transmitter one lab radio hears (see *The air*)
+    pub node: String,             // the radio node it is heard at; required, as are centre and level
+    pub centre_mhz: u32,          // 1000 to 100000
+    pub width_mhz: u32,           // 5 | 10 | 20 | 40 | 80 | 160; default 20
+    pub level_dbm: f64,           // -120 to 0, over its whole width
+    pub decodable: bool,          // a scan can read its name; default true
+    pub busy: RfBusy,             // default always
+    pub penalty: Option<f64>,     // 0 to 60 dB off the signal-to-noise, in no printed figure
+    pub control_mhz: Option<u32>, // the 20 MHz a scan finds it on; default the lowest of its width
+    pub address: Option<String>, pub ssid: Option<String>, pub name: Option<String>,
+                                  // what a scan prints; the seventh of the list is by default
+                                  // "02:00:5e:20:00:07", "NEIGHBOR", "nb-7"
+}
+pub enum RfBusy {                 // the share of the seconds it transmits in, 0 to 1
+    Constant(f64),                // {"constant": 0.6}
+    Weekly(Vec<f64>),             // {"weekly": [168 shares]}, from Monday 00:00 to 01:00 on
+}
 
 // ---------------------------------------------------------------- catalog
 pub struct ModelInfo {
@@ -136,6 +154,10 @@ impl Lab {
     pub fn node_by_name(&self, name: &str) -> Option<NodeId>;
     pub fn node_by_ip(&self, ip: std::net::Ipv4Addr) -> Option<NodeId>;
     pub fn set_notes(&mut self, notes: Vec<NoteSpec>);
+    /// What transmits in the lab's air besides its own radios, as given.
+    pub fn rf_sources(&self) -> Vec<RfSource>;
+    /// Replace it from this instant on: all of it, or nothing when one cannot be.
+    pub fn set_rf_sources(&mut self, sources: Vec<RfSource>) -> Result<(), LabError>;
 
     // -- time -------------------------------------------------------------
     pub fn now(&self) -> SimTime;
@@ -264,7 +286,12 @@ pub enum Fault {
     HighCpu { node: NodeId, percent: u8 },
     PowerOff { node: NodeId },
     DuplexMismatch { link: LinkId },
+    Radar { node: NodeId, control_mhz: u32 },   // the lab radio's, as are the two below
+    ScanNeverEnds { node: NodeId },
+    Interferer { source: RfSource },
 }
+
+pub mod air_tables;               // the tables the lab's air is worked out from (see *The air*)
 ```
 
 All public structs derive `Serialize, Deserialize, Clone, Debug` (enums as
@@ -628,10 +655,9 @@ refuses it. Rehearse those on a lab router.
 A point-to-point radio bridge, built to be the same kind of thing as the radio
 platform the radio-link feature serves first, so that passing in a lab says
 something about it (`docs/dev/spec-radio.md`, *The lab*, is the contract this
-section builds). Its scan, its radar wait, the RF environment and the air's
-sources, its revert schedule, marks, the clock step and the other node
-options come in later deliveries of that plan; what is below is all there is
-now.
+section builds). Its revert schedule, marks, the clock step and the other
+node options come in later deliveries of that plan; what is below is all
+there is now.
 
 **The model.** `radio-bridge`: an `AccessPoint` with an IOS-style command
 line (`cli: ios`) and a role of the simulator's own, so that code matching
@@ -772,20 +798,25 @@ NAME#show clock
 ```
 
 * `state` is `up` (a root serving, a non-root associated), `searching` (a
-  non-root not associated) or `down` (off, shut down, powered off, or a root
-  that cannot serve). `channel` is the control frequency the radio is on now
-  (`-` in the brief, empty in the detail, when it is on none); `width` and
-  `offset` are its settings, on a non-root too; `configured-channel` and
-  `scan-list` are as set; `root-address` is the root of an associated
-  non-root; `stations` counts its registered peers; `noise-floor` is the
-  floor of the channel it is on, empty when it is on none.
+  non-root not associated), `radar-wait` (a root on its channel that listens
+  for radar and does not serve yet), `scanning` (off the air for a `scan`) or
+  `down` (off, shut down, powered off, or a root that cannot serve).
+  `channel` is the control frequency the radio is on now (`-` in the brief,
+  empty in the detail, when it is on none); `width` and `offset` are its
+  settings, on a non-root too; `configured-channel` and `scan-list` are as
+  set, and stay so when radar has sent the root elsewhere; `root-address` is
+  the root of an associated non-root; `stations` counts its registered peers;
+  `noise-floor` is the quiet level of the channel it is on, whatever is
+  transmitting there, empty when it is on none.
 * `show radio peers` lists every registered peer, with no peer the header
   only. `Name` is the peer's hostname; `Signal` what this end receives,
-  `Remote` what the peer receives from it; `TxRate` and `RxRate` in Mbit/s;
-  `Uptime` in seconds since the association.
+  `Remote` what the peer receives from it; `Noise`, `SNR`, and the rates
+  `TxRate` and `RxRate` in Mbit/s, are those of the second it is read in
+  (*The air*); `Uptime` in seconds since the association.
 * `show radio channels` lists what the radio's country allows, with the
   widths each control channel may be used at, its power limit and its mark
-  (`indoor`, `radar`, or `-`). The countries are the lab's own and invented:
+  (`indoor`, `radar`, or `-`; nothing says that some radar channels take
+  longer than others). The countries are the lab's own and invented:
   `zz` (5180-5240 indoor at 20 dBm; 5260-5320 radar at 23; 5500-5700 radar
   at 27; 5745-5805 at 30; 5825 at 30, 20 MHz only) and `zx` (5180-5240
   indoor at 17; 5745-5825 at 24, 5825 20 MHz only). In `regulatory=test` the
@@ -816,43 +847,149 @@ other (`LinkView.up`, `LinkState` events); `LinkDown`, `Flapping` and
 **Association**, every instant an exact function of the event that caused it:
 
 * A root **serves** on its channel (`auto`: the first channel of its list its
-  table allows at its width) from the instant it last started: power-on,
-  `no shutdown`, or a change of role, name, key, channel, width, offset,
-  country or regulatory mode. A non-root **searches** from the instant it
-  last started, or lost its root, or (while it searches) had its walked list
+  table allows at its width) from the instant it last started, or from the
+  end of its radar wait where it has one: power-on, `no shutdown`, the end of
+  a `scan`, or a change of role, name, key, channel, width, offset, country
+  or regulatory mode. A non-root **searches** from the instant it last
+  started, or lost its root, or (while it searches) had its walked list
   changed.
 * A non-root finds a root that it hears, that has its name and key, that
   serves on a channel of its walked list and that has room for one more
   station, `2 s × (the channel's position in the list, from 1) + 3 s` after
   the latest of: the root began serving (or had room again after being
   full), the non-root began searching, and the two began to hear each other
-  (the cable was laid, or a fault on it cleared). A non-root whose list does
-  not hold the channel never finds it. Of several roots it takes the one it
-  finds first; found at one instant, the one whose channel is earlier in its
-  list.
-* An association holds while both radios stay as they were and the cable is
-  not faulted. When the root starts again (a retune is a start), every
+  (the cable was laid, or a fault on it cleared). Where the noise lets
+  neither or only one of the two understand the other in that second, it
+  looks again in every round of its list (`2 s` for each channel of it), and
+  finds at the first look at which both do. A non-root whose list does not
+  hold the channel never finds it. Of several roots it takes the one it finds
+  first; found at one instant, the one whose channel is earlier in its list.
+* An association holds while both radios stay as they were, the cable is not
+  faulted and something gets through (the ten-second rule below). When the
+  root starts again (a retune is a start), every
   station searches again from that instant, and **follows** the root when its
   walk reaches the new channel: `2 s × position + 3 s` later. A scan-list
   change does not drop an association that holds.
 * A root takes at most `max-stations` stations; when the setting is lowered
   the stations that joined last leave first.
-* Each find is an event in the world's queue at its own instant, never a
-  check that runs on a tick, so one `advance` and a thousand that add up to
-  it give the same instants. `settle` waits while a find is due.
+* Each find, each drop, each end of a wait and each root's leaving for radar
+  is an event in the world's queue at its own instant, never a check that
+  runs on a tick, so one `advance` and a thousand that add up to it give the
+  same instants. `settle` waits while a find is due or a root listens for
+  radar.
 
-**What each end hears.** In integer hundredths of a dB: the signal at one end
-is the other end's power on the channel (its `tx-power`, lowered to the
-channel's limit in its own table) less the path loss; the noise is the
-thermal floor of the channel's width, from the engine's default bins of
--101 dBm per 5 MHz (-94.98, -91.97 and -88.96 dBm at 20, 40 and 80 MHz,
-written as a table); the rate of each direction is that of the highest
-modulation whose signal-to-noise threshold the receiving end meets, from the
-engine's default table (`snr_req`, `bits`, `nsd`, two streams, 4 µs symbols;
-0 below the lowest). The air has no sources yet, so nothing else raises the
-noise, and nothing yet drops a link whose signal-to-noise is too low. The
-radio port's speed stays nominal, so flows across a radio cable are not held
-to its rate.
+**The scan.** `radio <if> scan [rounds <1-100>]`, at the privileged prompt:
+
+```
+NAME#radio Dot11Radio0 scan rounds 1
+Address            SSID      Channel  Width  Signal  Noise  Name
+02:00:5e:20:00:07  NEIGHBOR  5745     20     -70     -95    nb-7
+```
+
+It takes the radio off the air from the moment it is typed (`scanning`, on no
+channel, its link down) until it ends, and prints its table then, the header
+only when it heard nothing. It listens for one second on each channel of the
+list the radio walks (`show radio scan-list`, as it was when the scan began),
+`rounds` times over; without `rounds` until the console closes or the command
+is interrupted, which prints what it has heard so far. Afterwards the radio
+starts again as after any other start: a station searches, a root goes to the
+channel it is set to and listens for radar once more where it has to.
+
+* It lists what announces itself on the channel it listens on, above -90 dBm:
+  the sources of the lab's air that are `decodable` and have their control
+  channel there, busy or idle, and the roots of the lab it has a radio cable
+  to that serve there. A station announces nothing, so a root's scan does not
+  show its own stations. What it cannot decode it still hears as `Noise`.
+* One row for each address, in the order first heard (by address within one
+  channel), with the figures of the last time. `Signal` is the level over the
+  transmitter's whole width; `Noise` is that of the 20 MHz listened on in
+  that second (*The air*), the row's own transmitter left out of it.
+* Refused, with nothing changed: `% unknown radio`, `% radio is off`, `% a
+  scan is running on this radio`, `% the scan list holds no channel this
+  radio may use`. A radio that is turned off in the middle ends its scan with
+  what it heard and `% the radio was turned off during the scan`.
+* `Fault::ScanNeverEnds {node}`: the scans of the node go on after their last
+  round until the fault is cleared (or the console closes).
+* `Lab::exec` returns when the scan ends; one without `rounds` it stops, as it
+  does every command, after ten simulated minutes.
+
+**Radar.** A root whose channel lies on a 20 MHz channel its country marks
+`radar` listens before it serves: it is on its channel, in `radar-wait`, its
+link down, for 60 s, or for 600 s where one of the 20 MHz channels under it is
+a long one (5600, 5620 and 5640 in `zz`). The device prints neither figure
+and does not tell the two kinds of channel apart. In `regulatory=test`
+nothing is marked and nothing is waited for.
+
+* `Fault::Radar {node, control_mhz}` puts radar on those 20 MHz at that radio
+  for as long as the fault stands, whatever the table marks. A root whose
+  channel lies on them leaves exactly 10 s after the later of the radar and
+  the root got there, during its wait as well, for the next channel down
+  **its own** effective list, from its end round to its top, that its table
+  allows at its width. A station finds it there only if its own list holds
+  the channel.
+* The channel it left, over its whole width, is barred to that radio for
+  1800 s: it goes to nothing that shares spectrum with it, whether the fault
+  still stands or not, and a restart does not make it forget. It stays where
+  it went until it next starts, and then goes to the channel it is set to if
+  that one is free again.
+* With nowhere left to go it is `down`, until the first bar ends or its list
+  is given a channel it may use.
+* The root's log says `%RADIO-4-RADAR: Interface Dot11Radio0, radar on 5500,
+  moving to 5765` (or `no other channel to go to`).
+
+**The air.** What a radio receives, in integer hundredths of a dB. It is the
+simulator's own reckoning and simpler than the engine's (`nocturne-rf`), which
+it neither links nor copies: a rate a lab achieves must come from something
+other than what predicted it.
+
+* **The signal** at one end is the other end's power on the channel (its
+  `tx-power`, lowered to the channel's limit in its own table) less the path
+  loss.
+* **The sources** are `LabSpec.rf`: transmitters that are not radios of the
+  lab, each as one radio hears it. One that two radios hear is two entries
+  with the same `address`. Whether a source transmits in a given second is a
+  pure function of the lab's seed, its address and that second, against its
+  busy share, so a lab replays the same air, and a source keeps its seconds
+  when another is added or taken away. The lab's own radios are not sources
+  for one another: where one should disturb another, the lab lists it.
+* **The noise** at a radio in a second is the largest of the quiet level of
+  the channel's width (-101 dBm in every 5 MHz: -94.98, -91.97 and -88.96 dBm
+  at 20, 40 and 80 MHz); every source transmitting inside the channel, less
+  `10 log10(16 / n)` where `n` sixteenths of the source's width, rounded up,
+  lie inside; and every source transmitting beside it, less 20 dB when the
+  gap between the two is under 10 MHz, 28 dB under 20, 40 dB under 40 (from
+  40 MHz on it is not heard). Never their sum.
+* **The rate** of a direction in a second is that of the highest modulation
+  whose threshold its signal-to-noise meets at the receiving end (two
+  streams, 4 µs symbols), 0 below the lowest, 4 dB. A source's `penalty` is
+  taken off the signal-to-noise for this and nothing else, in every second it
+  transmits on the channel or within 40 MHz of it (of several, the largest):
+  the link then does less than any figure it prints promises.
+* **Flows** over a radio link get what their direction carries in each second.
+  The two directions do not share the air, and of a root with several
+  stations each second's best direction counts. A single frame (a ping, ARP)
+  is lost in a second in which its direction carries nothing. The radio
+  port's speed (`show interfaces`, `speed_bps`) is the best rate any link of
+  the same root reaches in quiet air, in whole Mbit/s rounded up, the same on
+  all its radios; 54 while there is no link.
+* **A link drops** when for ten seconds on end one of its directions has
+  carried nothing, exactly ten seconds after that began. The station logs
+  `%RADIO-4-LOST: Interface Dot11Radio0, link to TOWER-A lost: nothing got
+  through for 10 seconds` and searches from there.
+* `Fault::Interferer {source}` adds a source while it stands. One with the
+  node and the `address` of a source that is there takes its place, so a
+  fault with `busy` 0 takes a source away.
+* A source is refused, with the reason, when its node has no radio or one of
+  its figures is out of the ranges above; `Lab::from_spec` and
+  `Lab::set_rf_sources` then take none of them. A source goes with its node
+  when that is renamed or removed.
+
+The tables (`QUIET_CDBM`, `SNR_REQ_DB`, `BITS_SIXTHS`, `DATA_SUBCARRIERS`,
+`STREAMS`, `SYMBOL_US`, `SHARE_CDB`, `LEAK_CDB`, with `modulation` and
+`rate_tenths` over them) are public in `air_tables`, so that a crate that has
+both can pin them against the engine's defaults. **None of it is measured
+from real air**: a lab shows that the control loop works, not that the model
+fits a mast.
 
 A root with several stations sends a frame to the station its destination was
 last heard from (or to all of them), and relays nothing between two of its
@@ -865,6 +1002,7 @@ The console is a raw byte stream, exactly like a serial console or an SSH shell:
   erases; `Ctrl-A`/`Ctrl-E`/`Ctrl-U`/`Ctrl-W`; left/right arrows; up/down
   history (per mode, 20 entries); `Ctrl-C` aborts the line and long-running
   commands; `Ctrl-Z` = `end`; `Ctrl-Shift-6` (0x1e) aborts ping/traceroute.
+  A console that closes ends the command that runs on it.
 * `?` (immediate, no Enter) prints context help: at a word boundary the list of
   valid next words with descriptions; mid-word the matching completions; then
   the prompt and the partial line are redrawn. `Tab` completes a unique prefix.

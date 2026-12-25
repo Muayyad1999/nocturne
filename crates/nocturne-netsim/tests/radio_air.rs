@@ -13,7 +13,7 @@ use common::radio::{
 use common::{SECOND, exec, host, output, typed};
 use nocturne_netsim::air_tables::{QUIET_CDBM, modulation, rate_tenths};
 use nocturne_netsim::{
-    CableKind, Fault, FaultId, FlowPattern, FlowSpec, Lab, LabEvent, LabSpec, LinkId, NodeId,
+    CableKind, Fault, FaultId, FlowPattern, FlowSpec, Lab, LabEvent, LabSpec, NodeId, NodeOptions,
     PduKind, RfBusy, RfSource,
 };
 
@@ -95,7 +95,10 @@ fn a_scan_lists_its_own_peer() {
     set(&mut lab, root, &["width 40", "offset 10"]);
     advance_to(&mut lab, 30 * SECOND);
     let known = peer(&mut lab, station).unwrap();
-    assert_eq!((known.signal, &known.address), (-58, &address(&mut lab, root)));
+    assert_eq!(
+        (known.signal, &known.address),
+        (-58, &address(&mut lab, root))
+    );
 
     let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
     assert_eq!(
@@ -148,16 +151,17 @@ fn a_scan_does_not_see_what_it_cannot_decode() {
         [
             // The one that is a hundredth too weak is noise under the other.
             ("5180".into(), -90, -90, "just-above-it".into()),
-            ("5745".into(), -58, -95, "TOWER-A".into()),
-            // What a scan cannot name, it still hears.
+            // What it cannot name on 5765 it hears next door, 20 dB down ...
+            ("5745".into(), -58, -70, "TOWER-A".into()),
+            // ... and on 5765 itself in full.
             ("5765".into(), -80, -50, "nb-1".into()),
             // An idle network still says that it is there.
-            ("5785".into(), -71, -95, "nb-6".into()),
+            ("5785".into(), -71, -70, "nb-6".into()),
         ],
         "{printed}"
     );
     assert!(
-        printed.contains("\n02:00:5e:20:00:06  NEIGHBOR  5785     40     -71     -95    nb-6\n"),
+        printed.contains("\n02:00:5e:20:00:06  NEIGHBOR  5785     40     -71     -70    nb-6\n"),
         "{printed}"
     );
 }
@@ -201,7 +205,7 @@ fn a_scan_takes_the_radio_off_the_air_until_it_prints() {
 
     let began = lab.now();
     let echo = typed(&mut lab, console, "radio Dot11Radio0 scan rounds 2");
-    assert!(echo.ends_with("scan rounds 2\r\n"), "nothing yet: {echo:?}");
+    assert!(!echo.contains("Address"), "nothing yet: {echo}");
     // Off the air from that very moment, and on no channel.
     assert_eq!(state(&mut lab, station), "scanning");
     assert_eq!(channel(&mut lab, station), "-");
@@ -212,13 +216,12 @@ fn a_scan_takes_the_radio_off_the_air_until_it_prints() {
     // Two rounds of three channels, a second each.
     let ends = began + 6 * SECOND;
     advance_to(&mut lab, ends - 1);
-    let quiet = output(&mut lab, console);
-    assert!(!quiet.contains("Address"), "{quiet}");
+    assert_eq!(output(&mut lab, console), "");
     assert_eq!(state(&mut lab, station), "scanning");
     lab.advance(1);
     let printed = output(&mut lab, console).replace("\r\n", "\n");
-    assert_eq!(rows(printed.split("\nTOWER").next().unwrap()).len(), 1);
-    assert!(printed.ends_with("TOWER-B#"), "{printed}");
+    let table = printed.strip_suffix("TOWER-B#").unwrap();
+    assert_eq!(rows(table).len(), 1, "{printed}");
     assert_eq!(state(&mut lab, station), "searching");
 
     // It searches from there, as after any other start: 2 s and 3 s.
@@ -281,7 +284,10 @@ fn a_scan_without_rounds_runs_until_its_console_closes() {
     lab.console_input(console, b"\x03");
     assert_eq!(state(&mut lab, station), "searching");
     let printed = output(&mut lab, console).replace("\r\n", "\n");
-    assert!(printed.contains(HEADER) && printed.contains("TOWER-A"), "{printed}");
+    assert!(
+        printed.contains(HEADER) && printed.contains("TOWER-A"),
+        "{printed}"
+    );
     assert!(printed.ends_with("TOWER-B#"), "{printed}");
     lab.advance(5 * SECOND);
     assert!(link_up(&lab, link));
@@ -337,14 +343,17 @@ fn a_scan_that_never_ends_keeps_the_radio_until_the_fault_is_cleared() {
     lab.advance(SECOND);
     assert_eq!(state(&mut lab, station), "searching");
     let printed = output(&mut lab, console).replace("\r\n", "\n");
-    assert!(printed.contains(HEADER) && printed.contains("TOWER-A"), "{printed}");
+    assert!(
+        printed.contains(HEADER) && printed.contains("TOWER-A"),
+        "{printed}"
+    );
 }
 
 #[test]
 fn a_scan_is_refused_where_it_could_not_listen() {
     let mut lab = Lab::new("refusals");
     let mast = radio(&mut lab, "TOWER-A");
-    let mut scan = |lab: &mut Lab, words: &str| exec(lab, mast, &format!("radio {words}"));
+    let scan = |lab: &mut Lab, words: &str| exec(lab, mast, &format!("radio {words}"));
     // A new radio has no role, and is off.
     let off = "% radio is off\n";
     assert_eq!(scan(&mut lab, "Dot11Radio0 scan rounds 1"), off);
@@ -369,8 +378,11 @@ fn a_scan_is_refused_where_it_could_not_listen() {
     lab.configure(mast, &["interface Dot11Radio0".into(), "shutdown".into()])
         .unwrap();
     assert_eq!(scan(&mut lab, "Dot11Radio0 scan rounds 1"), off);
-    lab.configure(mast, &["interface Dot11Radio0".into(), "no shutdown".into()])
-        .unwrap();
+    lab.configure(
+        mast,
+        &["interface Dot11Radio0".into(), "no shutdown".into()],
+    )
+    .unwrap();
     // Its country lets it listen on none of these.
     set(&mut lab, mast, &["country zx", "scan-list 5500,5520"]);
     assert_eq!(
@@ -378,9 +390,8 @@ fn a_scan_is_refused_where_it_could_not_listen() {
         "% the scan list holds no channel this radio may use\n"
     );
     // A root that may not serve on its channel can still listen on others.
-    let options = nocturne_netsim::NodeOptions {
+    let options = NodeOptions {
         accepts_disallowed: true,
-        ..Default::default()
     };
     lab.set_node_options(mast, options).unwrap();
     set(&mut lab, mast, &["scan-list 5180,5745", "channel 5500"]);
@@ -436,12 +447,12 @@ fn a_root_listens_for_radar_before_it_serves_and_does_not_say_how_long() {
     ] {
         let mhz = settings.rsplit(' ').next().unwrap().to_string();
         let (mut lab, root, station, _) = pair(&mhz);
-        set(&mut lab, station, &["regulatory test", "scan-list default"]);
-        set(&mut lab, station, &[&format!("scan-list {mhz}")]);
+        set(&mut lab, root, &["role off"]);
+        set(&mut lab, root, &settings.split(',').collect::<Vec<_>>());
         lab.advance(1_234_567);
         lab.take_events();
         let start = lab.now();
-        set(&mut lab, root, &settings.split(',').collect::<Vec<_>>());
+        set(&mut lab, root, &["role root"]);
         if wait > 0 {
             assert_eq!(state(&mut lab, root), "radar-wait", "{settings}");
             assert_eq!(channel(&mut lab, root), mhz, "{settings}");
@@ -464,11 +475,13 @@ fn a_root_listens_for_radar_before_it_serves_and_does_not_say_how_long() {
         lab.advance(wait * SECOND + 10 * SECOND);
         let events = lab.take_events();
         let serves = start + wait * SECOND;
-        if wait > 0 {
-            assert_eq!(came_up(&events, root), [serves], "{settings}");
-        }
+        assert_eq!(came_up(&events, root), [serves], "{settings}");
         // The station finds it from there, first on its list of one.
-        assert_eq!(came_up(&events, station), [serves + 5 * SECOND], "{settings}");
+        assert_eq!(
+            came_up(&events, station),
+            [serves + 5 * SECOND],
+            "{settings}"
+        );
     }
     // The two kinds of channel print alike.
     let mut lab = Lab::new("marks");
@@ -511,9 +524,8 @@ fn radar_sends_the_root_to_its_own_list() {
     let detail = exec(&mut lab, root, "show radio Dot11Radio0");
     assert!(detail.contains("\nconfigured-channel: 5500\n"), "{detail}");
     assert!(
-        exec(&mut lab, root, "show logging").contains(
-            "%RADIO-4-RADAR: Interface Dot11Radio0, radar on 5500, moving to 5765\n"
-        ),
+        exec(&mut lab, root, "show logging")
+            .contains("%RADIO-4-RADAR: Interface Dot11Radio0, radar on 5500, moving to 5765\n"),
         "{}",
         exec(&mut lab, root, "show logging")
     );
@@ -691,7 +703,11 @@ fn the_public_tables_are_the_ones_the_air_uses() {
             lab.advance(10 * SECOND);
             let snr = i64::from(20 - loss) * 100 - quiet;
             let best = modulation(snr);
-            assert_eq!(link_up(&lab, link), best.is_some(), "{width} MHz, {loss} dB");
+            assert_eq!(
+                link_up(&lab, link),
+                best.is_some(),
+                "{width} MHz, {loss} dB"
+            );
             let Some(here) = peer(&mut lab, station) else {
                 assert!(best.is_none());
                 continue;
@@ -812,13 +828,13 @@ fn both_ends_of_a_radio_link_show_the_same_speed() {
     };
     // Not linked, a radio has its nominal speed.
     assert_eq!(speeds(&lab), [54_000_000; 2]);
-    // 30 dBm one way and 0 the other, across 95 dB: 30 and 0 dB, which is
-    // the top rate and none; the root's power makes the difference below.
+    // 30 dBm one way and 10 the other across 78 dB, over -94.98: the top
+    // modulation, and the one that asks for 22 dB.
     set(&mut lab, root, &["tx-power 30"]);
     set(&mut lab, station, &["tx-power 10"]);
     lab.advance(10 * SECOND);
     let at_station = peer(&mut lab, station).unwrap();
-    assert_eq!((at_station.rx, at_station.tx), (173.3, 156.0));
+    assert_eq!((at_station.rx, at_station.tx), (173.3, 130.0));
     assert_eq!(speeds(&lab), [174_000_000; 2], "the better direction's");
     let shown = exec(&mut lab, station, "show interfaces Dot11Radio0");
     assert!(shown.contains("BW 174000 Kbit"), "{shown}");
@@ -939,43 +955,46 @@ fn a_link_in_a_restless_air_drops_after_ten_loud_seconds_in_a_row_and_not_before
 fn a_frame_sent_in_a_second_that_carries_nothing_is_lost() {
     let (lab, root, station, _) = pair("5745");
     let (mut lab, _) = with_hosts(lab, root, station, 1);
+    let pc = lab.node_by_name("PC-B").unwrap();
+    let gateway = "10.0.0.10".parse().unwrap();
+    // While it is quiet the two learn each other's address.
+    exec(&mut lab, pc, "ping 10.0.0.10");
     // Half the seconds are too loud at the root for anything.
     lab.set_rf_sources(vec![source("TOWER-A", 5745, 20, -40.0, 0.5)])
         .unwrap();
-    let pc = lab.node_by_name("PC-B").unwrap();
-    let gateway = "10.0.0.10".parse().unwrap();
     lab.set_capture(true);
     let (mut through, mut lost) = (0, 0);
     let second = lab.now() / SECOND + 1;
     for number in second..second + 60 {
         advance_to(&mut lab, number * SECOND + 200_000);
-        // Whatever ARP has forgotten by now, it learns in a lossless probe's
-        // copy of the lab, never here: keep the entry fresh by asking first.
         let Some(at_root) = peer(&mut lab, root) else {
             continue;
         };
         lab.take_events();
-        let trace = lab
-            .start_trace(pc, gateway, PduKind::Icmp)
-            .unwrap();
+        let trace = lab.start_trace(pc, gateway, PduKind::Icmp).unwrap();
         lab.advance(300_000);
         let events = lab.take_events();
-        let answered = events.iter().any(|event| {
-            matches!(event, LabEvent::TraceDone { trace: t, ok: true, .. } if *t == trace)
-        });
+        let answered = events.iter().any(
+            |event| matches!(event, LabEvent::TraceDone { trace: t, ok: true, .. } if *t == trace),
+        );
         let drowned = events.iter().any(|event| {
             matches!(event, LabEvent::Packet(p) if p.trace == Some(trace)
                 && p.decision.contains("cannot make out even the slowest rate"))
         });
         assert_eq!(answered, at_root.rx > 0.0, "second {number}");
         assert_eq!(drowned, !answered, "second {number}");
+        // The instant probe answers for this very moment, and gives the reason.
+        let probe = lab.probe_ping(pc, gateway);
+        assert_eq!(probe.ok, answered, "second {number}: {}", probe.reason);
+        let why = probe.reason.contains("lost in the air");
+        assert_eq!(why, !answered, "second {number}: {}", probe.reason);
+        // Where a flow goes is another question than what gets through.
+        let flow = &lab.flows()[0].2;
+        assert!(flow.active, "second {number}: {}", flow.reason);
         if answered {
             through += 1;
         } else {
             lost += 1;
-            // What asks whether the lab is wired up right is not told no
-            // because of the noise.
-            assert!(lab.probe_ping(pc, gateway).ok);
         }
     }
     assert!(through > 10 && lost > 10, "{through} through, {lost} lost");
@@ -1000,7 +1019,10 @@ fn a_neighbour_that_is_loud_in_office_hours_leaves_the_night_alone() {
         for (hour, working) in [(7, false), (8, true), (16, true), (17, false)] {
             advance_to(&mut lab, (day as u64 * 24 + hour) * HOUR + 30 * MINUTE);
             let clock = exec(&mut lab, station, "show clock");
-            assert!(clock.contains(&format!("{hour:02}:30:00 UTC {name}")), "{clock}");
+            assert!(
+                clock.contains(&format!("{hour:02}:30:00 UTC {name}")),
+                "{clock}"
+            );
             let loud = working && !matches!(name, "Sat" | "Sun");
             let noise = peer(&mut lab, station).unwrap().noise;
             assert_eq!(noise, if loud { -75 } else { -95 }, "{clock}");
@@ -1016,7 +1038,7 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
         ..source("TOWER-B", 5745, 20, -80.0, 1.0)
     };
     lab.set_rf_sources(vec![known.clone()]).unwrap();
-    let mut noise = |lab: &mut Lab| peer(lab, station).unwrap().noise;
+    let noise = |lab: &mut Lab| peer(lab, station).unwrap().noise;
     assert_eq!(noise(&mut lab), -80);
     // A louder one beside it.
     let louder = interferer(&mut lab, source("TOWER-B", 5745, 20, -65.0, 1.0));
@@ -1080,7 +1102,10 @@ fn a_labs_air_is_saved_with_it_and_a_lab_without_one_as_before() {
     for missing in ["node", "centre_mhz", "level_dbm"] {
         let mut short = short.clone();
         short.as_object_mut().unwrap().remove(missing);
-        assert!(serde_json::from_value::<RfSource>(short).is_err(), "{missing}");
+        assert!(
+            serde_json::from_value::<RfSource>(short).is_err(),
+            "{missing}"
+        );
     }
 }
 
@@ -1120,8 +1145,14 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
         (with(|s| s.penalty = Some(f64::INFINITY)), "0 to 60 dB"),
         (with(|s| s.control_mhz = Some(5765)), "5765 is not"),
         (with(|s| s.address = Some("nonsense".into())), "nonsense"),
-        (with(|s| s.address = Some("01:00:5e:00:00:01".into())), "01:00"),
-        (with(|s| s.address = Some("00:00:00:00:00:00".into())), "00:00"),
+        (
+            with(|s| s.address = Some("01:00:5e:00:00:01".into())),
+            "01:00",
+        ),
+        (
+            with(|s| s.address = Some("00:00:00:00:00:00".into())),
+            "00:00",
+        ),
         (with(|s| s.ssid = Some("two words".into())), "two words"),
         (with(|s| s.name = Some(String::new())), "a scan can print"),
     ] {
@@ -1142,7 +1173,10 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
         .set_rf_sources(vec![twin("TOWER-A"), good.clone(), twin("TOWER-A")])
         .unwrap_err()
         .to_string();
-    assert!(error.contains("source 3") && error.contains("source 1"), "{error}");
+    assert!(
+        error.contains("source 3") && error.contains("source 1"),
+        "{error}"
+    );
     let too_many = vec![good.clone(); 4097];
     let error = lab.set_rf_sources(too_many).unwrap_err().to_string();
     assert!(error.contains("4096"), "{error}");
@@ -1309,7 +1343,7 @@ fn restless_hour(steps: u64) -> (Vec<String>, Vec<String>) {
     );
     lab.set_rf_sources(vec![
         source("TOWER-A", 5500, 20, -45.0, 0.85),
-        source("TOWER-B", 5765, 40, -50.0, 0.9),
+        source("TOWER-B", 5775, 40, -50.0, 0.9),
         source("TOWER-B", 5745, 20, -70.0, 0.5),
     ])
     .unwrap();
@@ -1320,7 +1354,9 @@ fn restless_hour(steps: u64) -> (Vec<String>, Vec<String>) {
             lab.advance(span / steps);
             // Seen as they come: when nobody asks, they are the same.
             said.extend(lab.take_events().into_iter().filter_map(|e| match e {
-                LabEvent::Syslog { node, time, line, .. } => Some(format!("{node} {time} {line}")),
+                LabEvent::Syslog {
+                    node, time, line, ..
+                } => Some(format!("{node} {time} {line}")),
                 LabEvent::LinkState { link, up } => Some(format!("link {link} {up}")),
                 _ => None,
             }));
@@ -1335,7 +1371,11 @@ fn restless_hour(steps: u64) -> (Vec<String>, Vec<String>) {
     typed(&mut lab, console, "");
     typed(&mut lab, console, "radio Dot11Radio0 scan rounds 20");
     walk(&mut lab, 20 * MINUTE);
-    let mut reads = vec![output(&mut lab, console), delivered(&lab).to_string()];
+    // The table only: how the log lines after it are grouped on a console
+    // does depend on how often somebody looks.
+    let printed = output(&mut lab, console);
+    let table = printed.split("TOWER-B#").next().unwrap().to_string();
+    let mut reads = vec![table, delivered(&lab).to_string()];
     for node in [root, station] {
         for read in [
             "show radio peers",
@@ -1376,9 +1416,4 @@ fn a_lab_reopened_from_its_file_has_the_same_air() {
         let (a, b) = (peer(&mut lab, station), peer(&mut twin, station));
         assert_eq!(a.map(|p| (p.noise, p.rx)), b.map(|p| (p.noise, p.rx)));
     }
-}
-
-#[allow(dead_code)]
-fn link_id(link: LinkId) -> LinkId {
-    link
 }

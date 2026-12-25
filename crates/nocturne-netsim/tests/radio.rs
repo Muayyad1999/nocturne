@@ -8,7 +8,7 @@ use common::radio::{advance_to, air, came_up, link_up, pair, radio, set, state};
 use common::{SECOND, exec};
 use nocturne_netsim::{
     CableKind, Fault, HostConfig, Lab, LabEvent, LabSpec, LinkId, NodeId, NodeOptions, NodeSpec,
-    catalog, radio_catalog,
+    RfBusy, RfSource, catalog, radio_catalog,
 };
 
 #[test]
@@ -1067,6 +1067,38 @@ impl Dice {
     fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
         from[self.roll(from.len())]
     }
+
+    fn one_of<T: Clone>(&mut self, from: &[T]) -> T {
+        from[self.roll(from.len())].clone()
+    }
+
+    /// A transmitter as a lab file could state it, possible or not.
+    fn source(&mut self) -> RfSource {
+        let text = |word: &str| Some(word.to_string());
+        RfSource {
+            node: self
+                .pick(&["R0", "R1", "R2", "R0", "R1", "R2", "PC", "X"])
+                .into(),
+            centre_mhz: self.one_of(&[5745, 5755, 5765, 5775, 5500, 5180, 5190, 5250, 5747, 0]),
+            width_mhz: self.one_of(&[20, 20, 20, 40, 40, 80, 160, 10, 5, 60]),
+            level_dbm: self.one_of(&[-95.0, -80.0, -70.0, -55.0, -30.0, -120.0, 1.0, f64::NAN]),
+            decodable: self.roll(3) > 0,
+            busy: self.one_of(&[
+                RfBusy::Constant(1.0),
+                RfBusy::Constant(0.0),
+                RfBusy::Constant(0.5),
+                RfBusy::Constant(0.93),
+                RfBusy::Weekly([0.0, 1.0, 0.7, 0.95].repeat(42)),
+                RfBusy::Weekly(vec![0.5; 3]),
+                RfBusy::Constant(-1.0),
+            ]),
+            penalty: self.one_of(&[None, None, None, Some(3.0), Some(25.0), Some(-1.0)]),
+            control_mhz: self.one_of(&[None, None, None, Some(5745), Some(5765)]),
+            address: self.one_of(&[None, None, text("02:00:00:00:00:01"), text("x")]),
+            ssid: self.one_of(&[None, text("SHOP"), text("SHOP"), text("two words")]),
+            name: None,
+        }
+    }
 }
 
 /// The radio's export line, taken apart as the lab profile's `line_parser`
@@ -1231,10 +1263,15 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
     let mut dice = Dice(0x00D1_0C0D);
     let mut accepted = 0;
     let mut linked_checks = 0;
-    for round in 0..3000 {
+    let mut consoles = Vec::new();
+    let (mut airs, mut tables) = (0, 0);
+    for round in 0..4000 {
         // Now and then a working arrangement again, so that what follows
         // meets associated radios and not only broken ones.
         if round % 100 == 0 {
+            for console in consoles.drain(..) {
+                lab.console_close(console);
+            }
             repair(&mut lab, &radios);
             assert!(
                 check_invariants(&mut lab, &radios, round),
@@ -1242,7 +1279,7 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
             );
         }
         let node = radios[dice.roll(radios.len())];
-        match dice.roll(20) {
+        match dice.roll(26) {
             0..=6 => {
                 let property = dice.pick(&properties);
                 // Half the time a value the property takes, so that the
@@ -1346,6 +1383,43 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
                 };
                 lab.set_node_options(node, options).unwrap();
             }
+            // A scan somebody starts and leaves, or comes back to.
+            14 => {
+                if let Ok(console) = lab.console_open(node) {
+                    let rounds = dice.pick(&["", " rounds 1", " rounds 2", " rounds 0"]);
+                    let line = format!("enable\r\rradio do0 scan{rounds}\r");
+                    lab.console_input(console, line.as_bytes());
+                    consoles.push(console);
+                }
+            }
+            15 if !consoles.is_empty() => {
+                let index = dice.roll(consoles.len());
+                if dice.roll(2) == 0 {
+                    lab.console_input(consoles[index], b"\x03");
+                } else {
+                    lab.console_close(consoles.swap_remove(index));
+                }
+            }
+            16 => {
+                let scan = lab.exec(node, "radio Dot11Radio0 scan rounds 1");
+                tables += usize::from(scan.is_ok_and(|out| out.lines().count() > 1));
+            }
+            17 => {
+                let sources = (0..dice.roll(4)).map(|_| dice.source()).collect();
+                airs += usize::from(lab.set_rf_sources(sources).is_ok());
+            }
+            18 => {
+                let _ = lab.inject(match dice.roll(5) {
+                    0 => Fault::ScanNeverEnds { node },
+                    1 | 2 => Fault::Radar {
+                        node,
+                        control_mhz: dice.one_of(&[5745, 5765, 5500, 5180, 4000]),
+                    },
+                    _ => Fault::Interferer {
+                        source: dice.source(),
+                    },
+                });
+            }
             _ => lab.advance(dice.roll(90) as u64 * SECOND / 3),
         }
 
@@ -1359,7 +1433,11 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
     );
     assert!(
         linked_checks >= 10,
-        "random commands have to meet linked radios too: {linked_checks} of 120 checks"
+        "random commands have to meet linked radios too: {linked_checks} of 160 checks"
+    );
+    assert!(
+        airs > 50 && tables > 20,
+        "and an air with something in it: {airs} airs, {tables} scans"
     );
 
     // Raw bytes typed at the privileged prompt, between radio commands.
@@ -1377,13 +1455,15 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
     check_invariants(&mut lab, &radios, 3000);
 }
 
-/// Every fault cleared, every radio on, enabled and in hearing of the
-/// others, one root and two non-roots of one name, and a minute for them to
-/// find each other.
+/// Every fault cleared, the air empty, every radio on, enabled and in hearing
+/// of the others, one root and two non-roots of one name, and the time they
+/// need to find each other: a minute, or more where radar keeps the root off
+/// its channel and sends it to one with a wait.
 fn repair(lab: &mut Lab, radios: &[NodeId]) {
     for (id, _) in lab.faults() {
         lab.clear_fault(id);
     }
+    lab.set_rf_sources(Vec::new()).unwrap();
     for (i, j) in [(0, 1), (0, 2), (1, 2)] {
         // Refused where the two already hear each other.
         let _ = lab.add_link(
@@ -1409,14 +1489,24 @@ fn repair(lab: &mut Lab, radios: &[NodeId]) {
         let outcome = lab.configure(*node, &[line]).unwrap();
         assert!(outcome.ok, "{outcome:?}");
     }
-    lab.advance(60 * SECOND);
+    for _ in 0..3 {
+        lab.advance(60 * SECOND);
+        if state(lab, radios[1]) == "up" {
+            break;
+        }
+    }
 }
 
 /// What must hold whatever the commands did: every radio's line names every
 /// property once, in order; the running configuration boots back into
-/// itself; a link is up exactly where a radio says it is associated. Says
-/// whether any radio link was up.
+/// itself, and the lab's file into the same lab; a link is up exactly where a
+/// radio says it is associated, and nowhere while a radio scans or listens
+/// for radar. Says whether any radio link was up.
 fn check_invariants(lab: &mut Lab, radios: &[NodeId], round: usize) -> bool {
+    let spec = lab.to_spec();
+    let read: LabSpec = serde_json::from_str(&serde_json::to_string(&spec).unwrap()).unwrap();
+    assert_eq!(read.rf, spec.rf, "round {round}");
+    assert_eq!(Lab::from_spec(&read).unwrap().rf_sources(), spec.rf);
     let snapshot = lab.snapshot();
     for node in radios {
         let view = snapshot.nodes.iter().find(|n| n.id == *node).unwrap();
@@ -1454,7 +1544,15 @@ fn check_invariants(lab: &mut Lab, radios: &[NodeId], round: usize) -> bool {
             l.up && matches!(l.cable, CableKind::Radio { .. }) && (l.a == *node || l.b == *node)
         });
         let brief = lab.exec(*node, "show radio brief").unwrap();
-        let up = brief.lines().nth(1).is_some_and(|row| row.contains(" up "));
+        let row: Vec<&str> = brief.lines().nth(1).unwrap().split_whitespace().collect();
+        let (up, on_a_channel) = (row[2] == "up", row[3] != "-");
+        match row[2] {
+            "up" | "radar-wait" => assert!(on_a_channel, "round {round}: {brief}"),
+            "scanning" | "searching" | "down" => {
+                assert!(!on_a_channel, "round {round}: {brief}");
+            }
+            other => panic!("round {round}: no such state as {other}"),
+        }
         if associated {
             assert!(
                 carried && up,
