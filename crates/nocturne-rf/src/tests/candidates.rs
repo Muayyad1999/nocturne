@@ -96,11 +96,26 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
     let mut input = clean();
     input.policy.bins.quiet_bin_dbm = f64::NAN;
     unscored(&input, "the setting quiet_bin_dbm is not a finite figure");
-    let mut input = clean();
-    for assumed_busy in [1.5, -0.5] {
-        input.policy.bins.assumed_busy = assumed_busy;
-        unscored(&input, "the setting assumed_busy is not a fraction");
+    // A share of anything is from 0 to 1. Written as a percentage it would
+    // read as a link that always has what it needs, or as surveys that always
+    // explain it.
+    let shares: [(&str, fn(&mut EngineInput, f64)); 5] = [
+        ("mac_efficiency", |i, x| i.policy.mac_efficiency = x),
+        ("min_gain", |i, x| i.policy.min_gain = x),
+        ("sufficient", |i, x| i.policy.sufficient = x),
+        ("explained_within", |i, x| i.policy.explained_within = x),
+        ("assumed_busy", |i, x| i.policy.bins.assumed_busy = x),
+    ];
+    for (name, set) in shares {
+        let mut input = clean();
+        set(&mut input, 1.0);
+        assert!(evaluate(&input).current.is_some(), "all of it: {name}");
+        set(&mut input, 15.0);
+        unscored(&input, &format!("the setting {name} is not a fraction"));
     }
+    let mut input = clean();
+    input.policy.min_gain = -0.1;
+    unscored(&input, "the setting min_gain is not a fraction");
     let mut input = clean();
     input.policy.min_ratio = 0.0;
     unscored(

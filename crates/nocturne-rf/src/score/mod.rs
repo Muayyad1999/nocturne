@@ -607,8 +607,17 @@ fn fault(input: &EngineInput) -> Option<String> {
     if !(policy.headroom > 0.0 && policy.mac_efficiency > 0.0 && policy.min_ratio > 0.0) {
         return Some("headroom, mac_efficiency and min_ratio must be over 0".into());
     }
-    if !(0.0..=1.0).contains(&policy.bins.assumed_busy) {
-        return Some("the setting assumed_busy is not a fraction".into());
+    // 70 written for 0.7 would leave every link with more than it needs, and
+    // 15 for 0.15 would have the surveys explain whatever a link does.
+    let shares = [
+        ("mac_efficiency", policy.mac_efficiency),
+        ("min_gain", policy.min_gain),
+        ("sufficient", policy.sufficient),
+        ("explained_within", policy.explained_within),
+        ("assumed_busy", policy.bins.assumed_busy),
+    ];
+    if let Some((name, _)) = shares.iter().find(|(_, x)| !(0.0..=1.0).contains(x)) {
+        return Some(format!("the setting {name} is not a fraction"));
     }
     if policy.leak.iter().any(|step| !step.db.is_finite()) {
         return Some("a step of the leak is not a finite figure".into());
