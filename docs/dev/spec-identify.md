@@ -83,7 +83,10 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
     recorded and can be undone (`identity.same {same: false}`).
 * **An address that changes hands**: a new MAC and serial behind it is a new
   thing, the old one loses the address, and both say so: "another device
-  answers here since 12:04".
+  answers here since 12:04". No login that was chosen for the old one is ever
+  offered to the new one: before anything is signed, the doors of
+  `spec-cameras.md` ask who is there ("Who is asked before anything is
+  signed").
 * **One MAC with many addresses** is a router, a server, or a gateway that
   answers for a whole network. Addresses are taken only from the ARP table of
   the router that stands *in* that network; this machine's own table counts
@@ -92,31 +95,36 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   profile stay the inventory's. Things of a lab carry `lab_id` and are never
   joined with real ones.
 
-**Kept** in tables of the discovery feature, made in its `init`:
-`identity_thing` (one row a thing), `identity_key` (key, value, thing; how many
-MACs showed it), `identity_seen` (thing, field, way: the last value and the one
-before), `identity_said` (a person's word, never overwritten by a device),
-`identity_rule` (rules people taught), `identity_change` (what changed, two
-years). At most 20,000 things and 64 observations a thing. A thing nobody
-named and nothing saw for 90 days is forgotten, one with a private MAC after
-seven. Serial numbers and addresses of people's telephones are not exported
-with rules.
+**Kept** in tables of the discovery feature, made in its `init` with `CREATE
+TABLE IF NOT EXISTS`: `identity_thing` (one row a thing), `identity_key` (key,
+value, thing; how many MACs showed it), `identity_seen` (thing, field, way: the
+last value and the one before), `identity_said` (a person's word, never
+overwritten by a device), `identity_rule` (rules people taught),
+`identity_change` (what changed, two years). At most 20,000 things and 64
+observations a thing. A thing nobody named and nothing saw for 90 days is
+forgotten, one with a private MAC after seven. **A thing that only an answer
+claims**, whose MAC no switch, router or lease shows, stands last: at most 500
+from one address and 2,000 in all, and they go first when the list is full,
+never one a switch has seen or a person named. So one box that answers a search
+ten thousand times fills no list, and two hundred new cameras at one factory
+address still fit. Serial numbers and addresses of people's telephones are not
+exported with rules.
 
 ## How sure (contract)
 
 The engine `nocturne-identify` computes this: observations and packs in,
-identity out. No clock, no socket, no application; the order in which
-observations arrive changes nothing.
+identity out. No clock (the time is told), no socket, no application; the order
+in which observations arrive changes nothing.
 
 **Strength** of one observation:
 
 | | Means | For instance |
 |---|---|---|
 | **A** | a person said so, or the device did after a login | a name typed here; ONVIF device information; a chassis number over SNMP |
-| **B** | it says so openly, or a device that manages it does | a search answer, LLDP-MED model, a printer's make and model, a recorder's camera list |
+| **B** | it says so openly, or a device that manages it does | a search answer, LLDP-MED model, a printer's make and model, a recorder's list of the cameras it calls connected |
 | **C** | a trace that one firmware leaves | a line in the description of its video, the words of a sign-in question, its page's icon |
 | **D** | a public register | the maker of a MAC block, an enterprise number |
-| **E** | habit | an open port, the shape of a name, power taken from a port |
+| **E** | habit | an open port, the shape of a name, power taken from a port, what a maker mostly makes, that it serves video or passes packets on at all, a list that does not call the thing connected |
 
 **Families count once**, with their strongest sign, because ten answers of one
 web server are one voice: `person, maker` (its own search and interface)`,
@@ -136,36 +144,50 @@ What no sum may pass:
 
 * **Model, serial number and firmware come from A or B only.** They are never
   worked out.
-* **The kind never comes from the registered maker**: who makes cameras also
-  makes recorders, switches and door stations. Habit gives *possible*, however
-  much of it there is.
+* **The kind never comes from the registered maker alone**: who makes cameras
+  also makes recorders, switches and door stations. What a maker mostly makes is
+  one habit; a second one from another family (it takes power from its port)
+  gives *possible*, and more of them give no more.
 * A value that says nothing (`General`, `IPC`, `Network Camera`, `Linux`,
   `localhost`; the packs hold the list) supports nothing.
 * **What does not fit lowers the word by one and is shown beside it**, when it
-  is C or better; D and E that do not fit are only listed. Two of the same
-  strength: "either a camera or a telephone", *possible*, and the thing wants a
-  look. "ONVIF says Amcrest, its video says Dahua" is no contradiction: that is
-  the brand and the builder.
+  is C or better; D and E that do not fit are only listed. Two that speak
+  against each other with the same strength: "either a printer or a recorder",
+  *possible*, and the thing wants a look. "ONVIF says Amcrest, its video says
+  Dahua" is no contradiction: that is the brand and the builder.
 * A person's word stays on top with name and date. When the device says
   something else later, both stand there: that is how a swapped box shows
-  itself. What was seen this week outweighs the same strength of months ago.
+  itself.
+* **What was seen in the last seven days outweighs** what is older and no
+  stronger when the two exclude each other; the older one is still shown, with
+  its date.
 * **No percentages**: nobody has measured one. For sorting and for exports the
   words are 4, 3, 2, 1, 0.
 
-**How it is worked out.** (1) Each observation with a value gives claims: its
-field (packs, `from`), the maker lists (registered name, number, model
-pattern), the rules that match it. A claim is a question, one or more possible
-answers, a strength, a family and a reason. (2) Makers' names are put into one
-spelling (`says`); one nobody knows is kept as it was said. A brand that sells
-only its own (`own: true`), said at A or B, names the builder too. (3) A model
-name gives the kind through its maker's patterns, at the strength of the model;
-where only one maker uses such names it is also a trace (C) of the builder.
-(4) For every question and every possible answer the best claim of each family
-counts, and the table gives the word. The best word wins; equal words: the
-stronger single claim, then more families; still equal: the answer is the set.
-(5) What excludes the answer lowers it. The packs in the appendix were run
-against exactly these steps: 67 examples and 73 counter-examples of 54 rules,
-and 34 whole devices, all with the word that is written there.
+**How it is worked out**: `identify(packs, observations, now) -> Identity`.
+
+1. Each observation with a value gives claims: by its field (packs, `from`), by
+   the maker lists (registered name, number; the same name also claims what that
+   maker mostly makes: E, family `mac`), and by the rules that match it. A claim
+   is a question, one or more possible answers, a strength, a family and a
+   reason.
+2. Makers' names are put into one spelling (`says`); one nobody knows is kept as
+   it was said. A brand that sells only its own (`own: true`), said at A or B,
+   names the builder too. A model that begins with a maker's name ("HP LaserJet
+   M507") gives the brand and, without it, the model.
+3. A model name gives the kind, at the strength of the model, through the
+   patterns of the makers any other sign names, or of all makers when none does.
+   Where only one maker names its models so, it is a trace (C) of the builder.
+4. For every question and every possible answer the best claim of each family
+   counts and the table gives the word. What speaks against this answer lowers
+   it by one, **before** the answers are compared. The best word wins; equal
+   words: the stronger single claim, then more families; still equal: the answer
+   is the set. A set that one claim gave keeps its word ("camera or recorder",
+   *likely*); one made of claims that exclude each other is *possible*.
+
+The packs in the appendix were run against exactly these steps: 73 examples and
+81 counter-examples of 58 rules, and 41 whole devices, all with the word that is
+written there.
 
 ## Where the evidence comes from
 
@@ -174,25 +196,25 @@ itself.** Field names are exact: rules, tests and exports use them.
 
 | Source | What happens | Fields | Strength |
 |---|---|---|---|
-| **Tables Nocturne already has** | nothing is sent: MAC, ARP, neighbour, power and lease tables, counters | `mac.registry` (the whole registered name), `mac.local`; `lldp.{chassis, system_name, system_descr, capabilities, med.class, med.manufacturer, med.model, med.serial, med.firmware, med.location}`; `cdp.{platform, version, system_name, capabilities}`; `dhcp.{host_name, class, client_id, options}`; `port.{poe_state, poe_class, traffic_shape, behind}` | D · B · B/E · E |
-| **Lists of others** | one question to a recorder, a wireless controller, a telephone exchange | `told.{by, name, address, mac, brand, model, serial, firmware}` | B |
-| **What announces itself** | listened to: mDNS, SSDP, WS-Discovery `Hello`, the routers' own neighbour broadcast on UDP 5678 | `mdns.*`, `ssdp.*`, `wsd.*`, `mndp.{identity, platform, board, version}` | B |
+| **Tables Nocturne already has** | nothing is sent: the core's readings of switches and routers, by command line or SNMP alike (MAC, ARP, neighbours, power, leases, counters), taken again at `collect.updated` | `mac.registry` (the whole registered name), `mac.local`; `lldp.{chassis, system_name, system_descr, capabilities, med.class, med.manufacturer, med.model, med.serial, med.firmware, med.location}`; `cdp.{platform, version, system_name, capabilities}`; `dhcp.{host_name, class, client_id, options}`; `port.{poe_state, poe_class, traffic_shape, behind}` | D · B · B/E · E |
+| **Lists of others** | what the readings of a recorder, a wireless controller, a telephone exchange say of another device | `told.{by, connected, name, address, mac, brand, model, serial, firmware}` | B while the same answer calls it connected, else E |
+| **What announces itself** | heard while a search or *New now* runs: mDNS, SSDP, WS-Discovery `Hello`, the routers' own neighbour broadcast on UDP 5678 | `mdns.*`, `ssdp.*`, `wsd.*`, `mndp.{identity, platform, board, version}` | B |
 | **Finders of the makes** | one packet to everybody or to one address, from the packs (`finders` in `asks.yaml`): Dahua, Hikvision; access points and radios of one maker | `maker.{search, class, brand, model, serial, firmware, label, oem, state, mac, mask, gateway, dhcp, channels, http_port}` | B |
 | **ONVIF search** | three separate questions (video devices, devices, everything), again after 250 ms and 1 s, listening for 5 s on every card; the same to single addresses | `onvif.{answers, types, endpoint, scope.hardware, scope.name, scope.location, scope.serial, scope.mac}` | B · C |
 | **mDNS, SSDP** | which services are there, then their details; an SSDP description is fetched only from the address that answered | `mdns.{type, host, txt.ty, txt.note, txt.usb_mfg, txt.usb_mdl}`, `ssdp.{device_type, manufacturer, model, serial, friendly_name}` | B |
-| **SNMP** | with a login a person chose: what it is, chassis, printer and battery objects, whether it forwards | `snmp.{sys_descr, sys_object_id, sys_name, sys_location, forwards}`, `entity.*`, `ups.*`, `printer.*` | B · A |
+| **SNMP** | with a login a person chose: what it is, chassis, printer and battery objects, whether it passes packets on, and between how many ports | `snmp.{sys_descr, sys_object_id, sys_name, sys_location, forwards, bridge_ports}`, `entity.*`, `ups.*`, `printer.*` | B · A; that it passes packets on, E |
 | | without one: the first step of version 3 tells the engine number, once | `snmp.engine_number`, `snmp.engine_mac` | D |
 | **Open ports** | a connection and nothing more | `ports.tcp`, `ports.any` | E |
 | **A page** | one `GET /` (three redirects on the same host, 64 KiB), then its icon | `http.{status, server, title, realm, cookie, icon.mmh3, icon.md5}` | C · E |
 | **A certificate** | one handshake; one older than TLS 1.2 is an observation too | `tls.{subject, issuer, names, sha256, version, not_after}` | B · C |
 | **A greeting** | what a server says first; a login question is never answered | `ssh.{banner, key}`, `telnet.banner`, `ftp.banner` | C |
-| **Video** | `OPTIONS` and one `DESCRIBE` without a login; the time of an ONVIF device, which needs none | `rtsp.{status, server, realm, sdp}`, `onvif.clock` | C |
+| **Video** | `OPTIONS` and one `DESCRIBE` without a login; the time of an ONVIF device, which needs none | `rtsp.{status, server, realm, sdp}`, `onvif.clock` | C; that anything answers there at all, E |
 | **The makers' questions** | an address only one firmware serves, asked without a login: the refusal is the answer | `ask.dahua_cgi.realm`, `ask.uniview_lapi.{realm, body}`, `ask.hikvision_isapi.status`; Axis answers with `maker.*` | C |
 | **A printer** | printing protocol, port 631, reading only | `ipp.{make_and_model, name, location}` | B |
 | **A telephone** | one SIP `OPTIONS` | `sip.{user_agent, server}` | B |
 | **A computer** | NetBIOS names; what file sharing says before a login | `netbios.{name, mac}`, `smb.{guid, dialect}` | B |
 | **Names** | reverse lookup; every name it has | `dns.reverse`, `name.any` | E |
-| **After a login a person chose** | its profile's `facts` | the same fields as `maker.*`, `onvif.{manufacturer, model, serial, firmware, hardware_type}`, `entity.*` | A |
+| **After a login a person chose** | nothing more is sent: the core's readings `cam.facts` of cameras and recorders, `facts` of everything else | the same fields as `maker.*`, `onvif.{manufacturer, model, serial, firmware, hardware_type}`, `entity.*` | A |
 | **A person** | a word typed here | `person.{kind, brand, builder, model, serial, name}` | A |
 
 **The makers' questions** (`asks.yaml`): an address that only one firmware has,
@@ -208,13 +230,23 @@ asked without a login.
 The one other evidence points to is asked. All four are asked once, only of
 something that serves video and whose builder is still unknown.
 
+**A list of others is what somebody once typed.** A recorder's list says which
+camera it *means* at each channel, and that may be from before the last swap.
+Only while the same answer calls the channel connected does it count (B). Else
+the row says "NVR-1's list says so, not checked", nothing is joined by it, the
+two serial numbers stand beside each other when they differ, and the channel is
+an open point of the recorder (`spec-cameras.md`).
+
 **Traps the packs know**, because each has already caught somebody: whole
 registered names are compared, never a piece ("Shanghai Dahua Scale Factory"
 makes scales) · a camera on Wi-Fi carries the MAC of its module's maker
 (`module: true` names nobody) · companies are bought and renamed · Dahua
 recorders answer SNMP with a number nobody registered, some Hikvision ones with
 somebody else's, so `arcs` go before the public list · net-snmp's number names
-nobody · `General` is what Dahua's firmware says when no label was set.
+nobody · `General` is what Dahua's firmware says when no label was set · a
+computer with containers or virtual machines passes packets on and answers a
+bridge table with one port, its uplink: it is no switch · a storage box or a
+television's helper serves video and is no camera.
 
 **What is found beyond one's own network.** A MAC and a question to everybody
 stop at a router. Elsewhere the MAC comes from the router's ARP table, the port
@@ -235,10 +267,15 @@ their search may be switched off") · really nothing.
 
 ### Manners
 
-* **By itself** Nocturne listens, and asks everybody at most once an hour, only
-  in networks a person listed and only if that is switched on. The daily
-  "still the same?" is one MAC and one greeting; a full first look comes back
-  when something changed, else once a month.
+* **By itself** Nocturne asks two things and no more: the daily "still the
+  same?" of a thing it knows (one MAC, one greeting; a full first look when
+  something changed, else once a month), and, only where a person switched it on
+  for networks they listed, everybody once an hour.
+* **No port is open while nothing searches.** What announces itself is heard
+  while a search or *New now* runs, on UDP, and on no TCP port ever; then the
+  ports close. `listen` switches that off as well. A finder's `hear` may say
+  `always: true`: these devices say it by themselves, so it is worth hearing
+  even where its question is switched off.
 * **A first look** at one thing: at most 2 connections at once, 15 in all, 30 s,
   2 s to connect, 5 s an answer, 256 KiB. After two refusals or silences of one
   family that family is left; after a reset or a growing answer time everything
@@ -270,20 +307,24 @@ file. The rows come while one reads:
 | to 15 s | listening, one question to everybody | cameras, printers, televisions of this network by model and name |
 | to 60 s | the same to single addresses elsewhere | the other cameras |
 | to 5 min | first looks, 64 at a time | most rows *likely* or better |
-| then | **Wants a look** | "23 unknown, in 5 groups" |
+| then | **What are these?** | "23 unknown, in 5 groups" |
 
-* **A state, in words**: *new, no password yet* · *set up* · *signed in* ·
-  *login refused 10:40* · *locked until 10:46* · *there, but answers nothing* ·
-  *left alone* · *gone since …*. Counts above the list filter it.
-* **Rows never jump while somebody reads.** New ones wait under a line "14 new"
-  unless the list is in *New now*.
+* **A state, in words** (`state.word`): *new, no password yet* (`new`) · *set
+  up* (`set_up`) · *has a password, or does not tell* (`old`: made before there
+  was such a state) · *signed in* · *login refused 10:40* · *locked until 10:46*
+  · *there, but answers nothing* (`quiet`) · *left alone* · *gone since …* ·
+  *not known* (`unknown`: nobody could ask). Counts above the list filter it.
+* **Rows never jump while somebody reads.** While the list is empty, or nobody
+  has touched it since the search began, they come by themselves. After the
+  first click, key or turn of the wheel new ones wait under a line "14 new
+  [Show]". In *New now* they always come.
 * **New now** (`discovery.live`): the same list turned round, newest on top, one
   short sound, its first line at 28 px: "New: Dahua camera IPC-HFW2431S,
   …12345, SW-B1 Gi1/0/5, 4 s ago". It asks every 2 s with one finder after
   another, listens, reads the MAC tables of the switches one ticks every 10 s,
   and stops after 15 minutes. For the person who plugs in cameras one by one.
-* **Wants a look** groups what is alike: same maker, same open ports, same page
-  or port. "14 devices answer alike: nothing but port 9999, on SW-B2 and
+* **What are these?** groups what is alike: same maker, same open ports, same
+  page or port. "14 devices answer alike: nothing but port 9999, on SW-B2 and
   ATTIC-B. What are these?" *Card readers.* Groups come first whose answer
   settles most. One group is there although nobody ever heard it: **ports that
   give power to something that has not spoken for 30 days**, with their watts,
@@ -295,6 +336,10 @@ file. The rows come while one reads:
   belongs here* and *What is it?*
 * **Two with one address**: both rows, both ports, because each switch saw
   another MAC.
+* **In a lab** (`lab_id`) nothing leaves this computer: the same questions go
+  into the lab's own network through the core's `SimConnector::ask`, from its
+  node `nms`, and the simulated cameras answer them as real ones would. Things
+  found there are never joined with real ones.
 * Everything a thing ever said is found by the search: serial, model, an old
   name or address, a MAC in any spelling, the last four characters of either.
 
@@ -335,25 +380,29 @@ plain name, a sign, a group, and whether it is `careful`.
 | `fields.yaml` | `from`: each source's family, how strong its plain statements are, which question a field answers; `nothing`: values that say nothing |
 | `asks.yaml` | `finders` and `questions`: every packet and address that belongs to a make |
 | `makers.yaml` | one line a maker: all its names, registered names, numbers, what it mostly makes, its model names |
-| `rules/*.yaml` | `sources` and `rules`: a trace, what it gives, how strong, where it was learnt, examples |
+| `sources.yaml`, `rules/*.yaml` | where things were learnt; and the rules: a trace, what it gives, how strong, from which source, examples |
 | `rules/recog.yaml` | the open collection Recog, converted by `examples/import_recog.rs` and committed, with its notice |
 | `cases.yaml` | whole devices, and what must come out |
 
 **A rule** reads one field (`see`), has one test, and gives answers: `kind,
 brand, builder, model, serial, firmware, label, place_told, careful`. Tests:
-`is`; `in`; `has` (contains); `re`; `line` (`re` on every line); `table` value
-→ answer; `re_table` pattern → answer; `contains`, `any` for lists; `min`,
-`max`; `under` for object numbers, arc by arc. A list as answer means "one of
-these". `${name}` is a named group of the pattern, `${group}` the name of the
-one that matched, `${table}` the table's answer. `case: any` ignores case.
-`strength`, `from` (a name in `sources`), at least one `match` and one `reject`
-are required; an example `{v: …, model: …}` names what must come out.
+`is`; `in`; `has` (contains); `re`; `line` (`re` on every line); `table` value →
+answer; `re_table` pattern → answer; `contains`, `any` for lists; `min`, `max`;
+`under` for object numbers, arc by arc. `unless: {field: [values]}` makes it
+silent while another field has one of these values, for two signs that are one.
+A list as answer means "one of these". `${name}` is a named group of the
+pattern, `${group}` the name of the one that matched, `${table}` the table's
+answer. `case: any` ignores case. `strength`, `from` (a name in `sources`), at
+least one `match` and one `reject` are required; an example `{v: …, model: …}`
+names what must come out.
 
 **Loading refuses a whole pack**, with file and line, and the one before stays,
 when: a key is unknown · a pattern does not compile (Rust's `regex`, so no
 look-around, linear time) · an example fails or a counter-example matches · two
-rules of strength A to C name two builders for one example · a maker or a kind
-is not in the lists · a whole device in `cases` comes out otherwise. Input is
+rules of strength A to C name two builders for one example · a maker, a kind or
+a field is not in the lists · a source is not named · a finder has no
+`bytes_are`, or builds other bytes · a whole device in `cases` comes out
+otherwise. Input is
 cut at 4 KiB a field, 64 KiB a page or a video description. Each pack has a
 version, kept with every conclusion; a new one works all of them out again from
 what was seen, in the background, asking nobody.
@@ -361,11 +410,30 @@ what was seen, in the background, asking nobody.
 **A finder** says how its question is built and its answer read: `head` (bytes,
 with `{len:u64le}` for the length of `text`), `text` (`{uuid}` is new each
 time), `to`, `again_ms`, `hear`, `answer` (`json`, `xml` with local names,
-`tlv`), `fields`, `state` with `words`, `empty_when`. `bytes_are` and `example`
-are its test. The engine builds and reads; `nocturne-netprobe::finders` sends
-and listens and knows no make; discovery joins the two. Common searches are
-code there and in `nocturne-onvif`: ONVIF, mDNS, SSDP, NetBIOS, the first step
-of SNMP version 3.
+`tlv`), `fields`, `state` with `words`, `empty_when`. `bytes_are` (required of
+every finder: the whole packet, with `{uuid}` as
+`7b0a0000-0000-4000-8000-000000000001`) and `example` are its test. The engine
+builds and reads; `nocturne-netprobe::finders` sends and listens and knows no
+make; discovery joins the two:
+
+```rust
+// nocturne-identify (S1): no socket, no clock
+mod packs { fn load(folder: &Path) -> Result<Packs, Refused> /* every mistake with its file and line */; }
+impl Packs { fn built_in() -> Arc<Packs>; fn identify(&self, seen: &[Observation], now: i64) -> Identity;
+             fn finder(&self, id: &str) -> Option<&Finder>; fn finders(&self) -> impl Iterator<Item = &Finder> }
+impl Finder { fn question(&self, uuid: &str) -> Packet;
+              fn read(&self, uuid: &str, datagram: &[u8], at: i64, via: &str) -> Result<Vec<Observation>, Unread> }
+struct Packet { to: Vec<To>, port: u16, group: Option<IpAddr>, bytes: Vec<u8>, again_ms: Vec<u64>, hear_ms: u64, hear: Option<Hear> }
+enum To { Group, Broadcast, OneAddress }      struct Hear { udp: u16, join: Option<IpAddr>, always: bool }
+// nocturne-netprobe::finders (S2): sockets, and no maker
+fn ask(packet: Packet, targets: Targets /* cards for everybody; addresses one after the other */) -> impl Stream<Item = Heard>;
+struct Heard { bytes: Vec<u8>, from: SocketAddr, card: Card { name, address }, at: i64 }
+```
+
+Times are milliseconds since 1970 (`i64`). An answer that is no answer to this
+question is `Unread` and is counted, not kept. Common searches are code in
+`netprobe` and in `nocturne-onvif`, and end in the same `Heard`: ONVIF, mDNS,
+SSDP, NetBIOS, the first step of SNMP version 3.
 
 **A rule can send nothing.** A pack from elsewhere may hold finders and
 questions; they arrive switched off, are shown word for word, and a person
@@ -382,11 +450,13 @@ the rules above, which stand before it.
 
 ## From a thing to a device
 
-* **The profile** follows from builder and kind once both are *likely*: a
-  device type says `detect: {identity: {builder: dahua, kind: [camera]}}`. It
-  is offered with its reason; the first signed-in reading confirms it or takes
-  it back. SNMP and SSH detection (`detect.sysdescr`, `.banner`) work as today
-  and win where they match.
+* **The profile** follows from builder and kind once both are *likely* and the
+  kind is **one**: a device type says `detect: {identity: {builder: dahua, kind:
+  [camera]}}`. "Camera or recorder" chooses none; both are offered, and *Sign
+  in* or one more question decides. What is chosen is offered with its reason;
+  the first signed-in reading confirms it or takes it back. SNMP and SSH
+  detection (`detect.sysdescr`, `.banner`) work as today and win where they
+  match.
 * **Adding** is never done by itself. Selected rows → *Add…*: a name (from the
   recorder's channel, else the thing's own unless that is its serial number,
   else "Camera …1234"), the login (a saved one, or later), watched or not, and
@@ -396,7 +466,21 @@ the rules above, which stand before it.
   a file, against what is there: "57 of 60 seen; missing are these three; one is
   on the note twice". The same reading takes lists exported by makers' tools:
   columns are recognised, shown, corrected; a column of passwords is named and
-  goes to the vault or is dropped, as the person says.
+  goes to the vault or is dropped, as the person says. The file itself is
+  deleted as soon as it is read, is in no backup, and the page says so.
+* **An address to reach them by** (`discovery.lend_address`). A camera from the
+  works sits at an address this computer has no way to. Then *Find devices* says
+  which address this computer would need and offers to lend it: "Give **this
+  computer** a second address, 192.168.1.250, on *Ethernet 2*, until you are
+  done?" It is refused when the range is routed or in use on any card, when
+  something answers at the address, and when the card has its own address from a
+  lease and it is not known that both can stand side by side on this system
+  (some systems drop the lease); then only the line to type is shown, with what
+  it does. The system itself asks for permission, also when the address is given
+  back. It is given back when the page is left, at the end of the search or
+  after 30 minutes; when that is refused, the page says so at the top until it
+  is done: "This computer still has 192.168.1.250 on Ethernet 2 [Give it back]".
+  What is run is made by one pure function for each system, with a test.
 * **A post and a box.** When the box behind a device changes, nothing is
   rewritten. It is said, with both serials: "*It replaces Camera 14* · *It is a
   new one*". For cameras `spec-cameras.md` takes it from there.
@@ -434,7 +518,8 @@ delivery, in the build plan of `spec-cameras.md`.
 | `discovery.scan` | gains `{networks?, in?, kinds?, finders?, first_look?: bool, lab_id?}`; its ports, rate and logins as today | ask | whole | S7 |
 | `discovery.live.start`, `.stop` | `{networks?, switches?: [device_id], kinds?, minutes?: 15}` → `{live_id, ends_at}` | ask | own | S7 |
 | `discovery.add` | takes `refs` beside a scan's addresses, `defaults` gain `name_from?`, `place?` | as today | thing | S7 |
-| `discovery.match` | `{text \| file_id, columns?}` → `{rows: [{line, key, ref?, state: 'seen'\|'missing'\|'twice'\|'not_read'}], seen, of, columns}` | see | narrow | S12 |
+| `discovery.match` | `{text \| upload: {name, offset, data, last} \| path /* the desktop only */, columns?}` → `{rows: [{line, key, ref?, state: 'seen'\|'missing'\|'twice'\|'not_read'}], seen, of, columns}`, or `{want: offset}` until the last piece is here; a file is read once and deleted | see | narrow | S12 |
+| `discovery.lend_address` | `{network, address?, card?, minutes?: 30, dry_run?}` or `{give_back: id}` → `{id?, word: 'offer'\|'lent'\|'refused'\|'given_back'\|'still_there', computer, card, address, until?, line, why?}`; `line` is what a person can type instead | manage | any | S7 |
 | `discovery.why_nothing` | `{networks}` → `[{word, text, fix?}]`, the first true one first | see | any | S7 |
 
 ```ts
@@ -449,7 +534,8 @@ Row { ref, device_id?, name, name_from: 'written'|'inventory'|'recorder'|'device
 that fails its own example the example (`details.example`). `unavailable`: "port
 37810 is held by another program", with what to do. **Audit**: `identity.say`,
 `.same`, `.teach`, `.rules.*`, `.asks`, one line for a job of `.ask`, for
-`discovery.scan` and `.live.start`, each with networks and finders.
+`discovery.scan` and `.live.start`, each with networks and finders, and for
+every `discovery.lend_address` that changed something, with card and address.
 
 **Events** say what changed and never the content: `identity.changed {refs ≤
 200, device_ids, more}`, `identity.new {ref}` (a stranger, sent once),
@@ -458,7 +544,8 @@ that fails its own example the example (`details.example`). `unavailable`: "port
 whoever started it. Used from others: `devices.changed`, `collect.updated`,
 `locate.changed`, `places.where_changed`, `places.changed`.
 
-**Settings**, section `discovery`, beside today's: `listen` (true);
+**Settings**, section `discovery`, beside today's: `listen` (true; what
+announces itself is heard while a search runs, and at no other time);
 `ask_everybody` ({on: false, every_min: 60, networks: []}); `still_the_same_h`
 (24); `look_again_days` (30); `asks_off` ([]); `strangers` (`list`; or `alert`,
 which raises one alert a stranger by `alerts.raise`); `keep_unnamed_days` (90),
@@ -472,12 +559,16 @@ from everywhere; *Scans* and *Ignored* stay as they are.
 
 | Screen | Layout | States, keys, extras |
 |---|---|---|
-| **Everything** `/discovery` | on top one sentence and its counts, each a filter: "412 things: 214 cameras, 61 telephones, 23 unknown; 3 new since Monday". Table: sign and kind · name · maker and model · state · switch and port · building · address · last seen. The word stands as text beside the kind | first time: *Find devices* with its networks ticked, and what is already known without asking. `/` search, `Enter` open, `N` this is…, `A` add…, `R` ask again, `K` it belongs here, `I` ignore |
+| **Everything** `/discovery` | on top one sentence and its counts, each a filter: "412 things: 214 cameras, 61 telephones, 23 unknown; 3 new since Monday". Table: sign and kind · name · maker and model · state · switch and port · building · address · last seen. The word stands as text beside the kind | first time: *Find devices* with its networks ticked, and what is already known without asking. `/` search, `Enter` open, `E` this is…, `A` add…, `P` place…, `R` ask again, `K` it belongs here, `I` ignore, `S` export |
 | **What is this** (drawer, also from any list that shows a MAC) | the sentence; the nine lines (kind, brand, builder, model, serial, firmware, name, place told, address), each with word and reasons to unfold; *What does not fit*; *Not asked, and why*; **Next**: one button; then where it is, its story, what it said, line by line | *This is…* is a field with kind and maker; a photo of the label can be laid beside it |
-| **New now** | the last find large, those before below, switches to watch on the left, "stops at 14:20", *Longer* | one sound, `M` mute, Space holds the list still. Useful with nothing found: what `why_nothing` says |
-| **Since Monday** | the day on top (`←` `→`, or a date), counts by kind of change, then a row a change: when, what, was, is, port, building | `E` exports it; `K` it belongs here. "SW-A4 was not asked from Tuesday to Thursday" stands above the rows, not among them |
-| **Wants a look** | groups as cards, largest first: what they have in common, where, four examples, one field "What are these?" | Enter names the group; what it would name is shown before. The card *Power for something that never speaks*: port, watts, since when, *Which one is it?* |
+| **New now** | the last find large, those before below, switches to watch on the left, "stops at 14:20", *Longer* | one sound, with a button that silences it; Space holds the list still. Useful with nothing found: what `why_nothing` says, and *Lend an address…* |
+| **Since Monday** | the day on top (`←` `→`, or a date), counts by kind of change, then a row a change: when, what, was, is, port, building | `S` export; `K` it belongs here. "SW-A4 was not asked from Tuesday to Thursday" stands above the rows, not among them |
+| **What are these?** | groups as cards, largest first: what they have in common, where, four examples, one field "They are …" | Enter names the group; what it would name is shown before. The card *Power for something that never speaks*: port, watts, since when, *Which one is it?* |
 | **What Nocturne asks** | a table: question, finds, to whom, how often, last, answered, switch; *Print* | also under Settings → Discovery |
+
+**One letter, one verb**: the letters are those of Places (`spec-physical.md`),
+so `E`, `A`, `P`, `R`, `K`, `I`, `S` do on Discovery what they do on a rack. `?`
+shows the letters of this page and no others.
 
 *Printed pages, exports and reports* carry "as of" and the word of certainty.
 On a phone rows have two lines (name and word; model, port and building), the
@@ -507,8 +598,10 @@ it as quoted text.
   the click. 400 devices in 5 minutes; 64 first looks at once; no more than 500
   packets a second in all.
 * **Limits**: a pack 2 MiB, 20,000 rules, an observation 4 KiB (64 KiB for
-  pages and video descriptions), 300 finds a second shown one by one, then
-  counted; one live search a person, four in all.
+  pages and video descriptions), a list to compare 8 MiB, 300 finds a second
+  shown one by one, then counted; 500 things from one address and 2,000 in all
+  that only an answer claims; one live search a person, four in all; an address
+  lent for 30 minutes, 4 hours at most.
 * **Security**: what a device says is data. It is shown as text, letter by
   letter, never as mark-up; no address from an answer is ever called unless it
   is the one that answered; XML without entities and with depth 32; a finder's
@@ -518,9 +611,12 @@ it as quoted text.
   private MACs go after a week.
 * **From outside**: Recog (BSD-2-Clause, notice kept), icon hashes from
   nuclei-templates (MIT), names from Home Assistant's lists (Apache-2.0),
-  numbers from IANA (CC0), recorded answers from retina, go2rtc and
-  unifi-discovery (MIT). Facts only, never files: LibreNMS (GPL). Not used:
-  Nmap's lists, p0f, JA4+, Fingerbank, because of their licences.
+  numbers from IANA (CC0), recorded answers from retina and go2rtc (MIT) and
+  unifi-discovery (Apache-2.0). The text of each licence ships beside the packs
+  (`data/licences/<source>.txt`), Nocturne's page of licences shows it, and a
+  source that has a licence without its text refuses the pack. Facts only, never
+  files: LibreNMS (GPL). Not used: Nmap's lists, p0f, JA4+, Fingerbank, because
+  of their licences.
 
 ## Tests
 
@@ -530,15 +626,21 @@ Each breaks when its rule is taken away.
 `every_pack_passes_its_own_examples_and_whole_devices`,
 `ten_answers_of_one_web_server_are_one_voice`,
 `a_registered_maker_alone_never_says_camera`,
+`a_second_habit_makes_it_possible_and_no_more`,
 `five_open_ports_stay_possible`, `a_brand_is_not_a_builder`,
 `what_does_not_fit_lowers_the_word_and_is_named`,
+`what_was_seen_this_week_stands_before_what_is_older`,
 `a_persons_word_stays_and_the_devices_new_one_is_shown`,
 `unknown_not_told_and_not_asked_are_three_answers`,
 `the_order_of_evidence_changes_nothing`, `a_key_on_two_macs_joins_nothing`,
 `a_private_address_names_no_maker`,
 `a_scale_factory_is_no_camera_maker`,
+`a_server_with_virtual_machines_is_no_switch`,
+`a_storage_box_that_streams_is_no_camera`,
+`a_list_from_before_the_last_swap_says_nothing_about_the_new_camera`,
 `one_wrong_example_refuses_the_pack_and_the_old_one_stays`,
-`a_finder_builds_exactly_the_bytes_it_names` (the 90 of `dahua_search`),
+`every_copied_list_has_the_text_of_its_licence`,
+`a_finder_builds_exactly_the_bytes_it_names` (all four),
 `an_answer_to_somebody_elses_question_is_dropped`,
 `the_imported_collection_still_passes_its_own_examples`.
 
@@ -551,7 +653,8 @@ Each breaks when its rule is taken away.
 `nothing_is_ever_sent_to_a_printers_raw_port`,
 `a_telephone_is_asked_and_never_called`,
 `a_sign_in_question_is_read_and_never_answered`,
-`encryption_too_old_for_us_is_an_answer`.
+`encryption_too_old_for_us_is_an_answer`,
+`no_port_is_open_when_no_search_runs`.
 
 **S7, found and named** (`crates/nocturne-discovery`, in a lab where a wire is
 needed): `tables_alone_give_maker_port_and_building_without_a_packet`,
@@ -564,6 +667,12 @@ needed): `tables_alone_give_maker_port_and_building_without_a_packet`,
 `a_careful_kind_gets_no_second_question`,
 `why_nothing_answered_names_this_machine_first`,
 `a_question_switched_off_is_not_sent`, `nothing_is_added_by_itself`,
+`one_sender_cannot_fill_the_list` (12,000 answers of one address, beside 300
+things a switch has seen), `a_set_of_kinds_chooses_no_device_type`,
+`a_channel_its_recorder_calls_disconnected_joins_nothing`,
+`an_address_is_not_lent_where_its_range_is_in_use`,
+`a_lent_address_is_given_back_or_the_page_says_so` (what runs the command is
+handed in, and refuses the second time),
 `lab_things_and_real_ones_never_join`. In the browser: *Find devices*, the
 lab's cameras with model and port, three of them added.
 
@@ -594,12 +703,17 @@ Every rule and finder is `unverified` until it has met a real device; the page
 | do Dahua cameras announce themselves by LLDP, and is it on | the neighbour table of one managed switch with a camera on it |
 | is the evening step of a port's power (infrared light) a sign of a camera; is one-way traffic | the recorded power and counters of ports with known cameras. Until then both count as habit, E |
 | do several new cameras at one address each get an answer, or does one hide the others | the live search beside three new cameras |
+| does a second address beside one from a lease leave the lease alone, on each system | once on a test computer of each. Until then no address is lent on a card with a lease: the line to type is shown |
 
 ## Appendix: the packs
 
-Whoever builds S1 copies these five blocks into
-`crates/nocturne-identify/data/`. They were read back from this page and run:
-all examples, counter-examples, whole devices and finders give what is written.
+S1 copies these blocks into `crates/nocturne-identify/data/` (`sources` into a
+file of its own). They were read back from this page and run: all examples,
+counter-examples, whole devices and finders give what is written. From the day
+the crate stands on `main` its files count, not this page. What they hold beyond
+it: `words` in `fields.yaml`, one sentence for every field ("by LLDP its chassis
+is {v}"), which is what a person reads under *why*; a field without its sentence
+does not exist, and a rule that reads one refuses the pack.
 
 `fields.yaml`
 
@@ -609,21 +723,23 @@ from:        # one line per source: the family it counts in, how strong its plai
   person:  {family: person, strength: A, answers: {kind: kind, brand: brand, builder: builder, model: model, serial: serial, name: label}}
   maker:   {family: maker, strength: B, login: A, answers: {brand: brand, model: model, serial: serial, firmware: firmware, label: label}}
   ask:     {family: maker}         # the four maker questions: the refusal is the answer
-  onvif:   {family: onvif, strength: B, login: A, answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware,
-            scope.hardware: model, scope.name: label, scope.serial: serial, scope.location: place_told}}   # a maker's name in scope.name is the brand
-  told:    {family: told, strength: B, answers: {brand: brand, model: model, serial: serial, firmware: firmware, name: label}}   # a recorder, controller or exchange says it of another
+  onvif:   {family: onvif, strength: B, login: A, brand_in: [scope.name], answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware,
+            scope.hardware: model, scope.name: label, scope.serial: serial, scope.location: place_told}}   # brand_in: a maker's name in this field is the brand and no label
+  told:    {family: told, strength: B, holds_while: connected, else: E,   # B only while told.connected of the same answer is true
+            answers: {brand: brand, model: model, serial: serial, firmware: firmware, name: label}}
   lldp:    {family: neighbour, strength: B, answers: {med.manufacturer: brand, med.model: model, med.serial: serial, med.firmware: firmware,
             system_name: label, med.location: place_told}}
   cdp:     {family: neighbour, strength: B, answers: {system_name: label}}
   mndp:    {family: neighbour, strength: B, answers: {identity: label, board: model, version: firmware}}
-  entity:  {family: snmp, strength: A, answers: {manufacturer: brand, model: model, serial: serial}}
+  entity:  {family: snmp, strength: A, answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware}}
   ups:     {family: snmp, strength: A, answers: {manufacturer: brand, model: model, firmware: firmware}}
   printer: {family: snmp, strength: A, answers: {name: label, serial: serial}}
   snmp:    {family: snmp, strength: B, answers: {sys_name: label, sys_location: place_told}}
   ssdp:    {family: ssdp, strength: B, answers: {manufacturer: brand, model: model, serial: serial, friendly_name: label}}
   wsd:     {family: wsd, strength: B, answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware, friendly_name: label}}
-  mdns:    {family: mdns, strength: B, answers: {txt.usb_mfg: brand, txt.usb_mdl: model, txt.ty: model, txt.note: place_told, host: label}}
-  ipp:     {family: print, strength: B, answers: {name: label, location: place_told}}
+  mdns:    {family: mdns, strength: B, answers: {txt.usb_mfg: brand, txt.usb_mdl: model, txt.ty: model, txt.note: place_told,
+            host: label, name: label, txt.manufacturer: brand, txt.model: model, txt.serial: serial, txt.firmware: firmware, txt.name: label}}
+  ipp:     {family: print, strength: B, answers: {make_and_model: model, name: label, location: place_told}}
   netbios: {family: windows, strength: B, answers: {name: label}}
   smb:     {family: windows}
   dhcp:    {family: dhcp, strength: E, answers: {host_name: label}}
@@ -675,10 +791,11 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
   - id: hikvision_search
     name: "Hikvision's own search"
     finds: cameras, recorders and door stations with Hikvision firmware, and which label they were made for
-    from: maker_seen                                # the message is in the maker's guide, port and group come from open projects
+    from: maker_seen                                # the message is in the maker's guide; port and group are known from open projects only
     ask: {udp: 37020, to: [group, broadcast], group: 239.255.255.250, again_ms: [1000, 2000], for_s: 5}
     hear: {udp: 37020, join: 239.255.255.250}
     text: '<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>{uuid}</Uuid><Types>inquiry</Types></Probe>'
+    bytes_are: '3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d227574662d38223f3e3c50726f62653e3c557569643e37623061303030302d303030302d343030302d383030302d3030303030303030303030313c2f557569643e3c54797065733e696e71756972793c2f54797065733e3c2f50726f62653e'
     answer: {form: xml, same: {Uuid: '{uuid}'}}
     one_is: maker.mac
     fields: {maker.mac: MAC, maker.model: DeviceDescription, maker.serial: DeviceSN, maker.firmware: SoftwareVersion,
@@ -693,6 +810,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     from: unifi
     ask: {udp: 10001, to: [group, broadcast, one_address], group: 233.89.188.1, again_ms: [1000], for_s: 5}
     head: '01000000'
+    bytes_are: '01000000'
     answer: {form: tlv, skip: 4, type: u8, length: u16be}
     one_is: maker.mac
     fields: {maker.mac: {type: 1, as: mac}, maker.firmware: {type: 3}, maker.label: {type: 11}, maker.model: {type: 21, else: 20}}
@@ -704,6 +822,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     ask: {udp: 5678, to: [broadcast], for_s: 5}
     hear: {udp: 5678, always: true}
     head: '00000000'
+    bytes_are: '00000000'
     answer: {form: tlv, skip: 4, type: u16be, length: u16be}
     one_is: mndp.mac
     fields: {mndp.mac: {type: 1, as: mac}, mndp.identity: {type: 5}, mndp.version: {type: 7}, mndp.platform: {type: 8}, mndp.board: {type: 12}}
@@ -718,7 +837,8 @@ questions:               # one question to one device over its web port, without
        maker.firmware: data.propertyList.Version}}
 ```
 
-`makers.yaml`. Numbers are IANA enterprise numbers; `own`: sells only what it builds; `mostly`: a sign of the kind (E)
+`makers.yaml`. Numbers are IANA enterprise numbers; `own`: sells only what it
+builds; `mostly`: a sign of the kind (E)
 
 ```yaml
 makers:
@@ -856,27 +976,34 @@ sources:                 # named once; `from` takes one of these names. A page o
   go2rtc: {mark: seen, licence: MIT, what: answers in the tests of the open project go2rtc}
   recog: {mark: seen, licence: BSD-2-Clause, what: 'the open collection Recog, commit f1191e2'}
   nuclei: {mark: seen, licence: MIT, what: 'icon hashes of nuclei-templates; nothing else of it'}
-  ha: {mark: seen, licence: Apache-2.0, what: the generated lists of Home Assistant}
-  unifi: {mark: seen, licence: MIT, what: the open project unifi-discovery}
+  ha: {mark: seen, licence: Apache-2.0, what: the generated lists of Home Assistant and the answers recorded for its tests}
+  unifi: {mark: seen, licence: Apache-2.0, what: the open project unifi-discovery}
   librenms: {mark: seen, what: 'a recording in LibreNMS: the fact only, never its file (GPL)'}
-  maker: {mark: doc, what: "the maker's published interface document"}
-  maker_seen: {mark: seen, what: "the maker's document and answers recorded by independent projects"}
+  maker: {mark: doc, what: 'published by the maker: its interface document or its guide'}
+  maker_seen: {mark: seen, what: 'seen by independent projects, not published by the maker'}
 rules:
+  # ---- the video server
+
   - {id: rtsp_answers, see: rtsp.status, in: [200, 401, 404, 454], gives: {kind: [camera, recorder, encoder, intercom]},
-     strength: C, from: known, note: anything that serves video, match: [401, 200], reject: [500, closed]}
-  - {id: dahua_sdp_attribute, see: rtsp.sdp, line: '^a=(?:packetization|rtppayload)-supported:DH$', gives: {builder: dahua},
-     strength: C, from: retina, match: ["v=0\ns=Media Server\na=packetization-supported:DH\na=rtppayload-supported:DH"],
+     strength: E, from: known, note: 'a habit: every media server answers here as well, on a NAS or beside a television',
+     match: [401, 200], reject: [500, closed]}
+  - {id: dahua_sdp_attribute, see: rtsp.sdp, line: '^a=(?:packetization|rtppayload)-supported:DH$',
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom]}, strength: C, from: retina,
+     match: ["v=0\ns=Media Server\na=packetization-supported:DH\na=rtppayload-supported:DH"],
      reject: ["v=0\ns=Media Server\nm=video 0 RTP/AVP 96", 'a=packetization-supported:DHX']}
-  - {id: dahua_rtsp_realm, see: rtsp.realm, re: '^Login to [0-9A-Za-z]{8,40}$', gives: {builder: dahua}, strength: C,
-     from: go2rtc, note: 'may hold the serial number: keep the value out of exports',
+  - {id: dahua_rtsp_realm, see: rtsp.realm, re: '^Login to [0-9A-Za-z]{8,40}$',
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom]}, strength: C, from: go2rtc,
+     note: 'may hold the serial number: keep the value out of exports',
      match: [Login to 4K0ABCDPAJ12345, Login to 7ad8b2c5f0a14d0e9c3b1a2f4e5d6c7b],
      reject: [Login to device, IP Camera(23435), Streaming Server]}
   - {id: dahua_rtsp_realm_weak, see: rtsp.realm, re: '^Login to \S', gives: {builder: dahua}, strength: E, from: maker_seen,
      note: some units put a name or a model there, match: [Login to Gate 3], reject: [Please login]}
-  - {id: dahua_rtsp_server, see: rtsp.server, is: Dahua Rtsp Server, gives: {builder: dahua}, strength: C, from: recog,
+  - {id: dahua_rtsp_server, see: rtsp.server, is: Dahua Rtsp Server,
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom]}, strength: C, from: recog,
      match: [Dahua Rtsp Server], reject: [Rtsp Server/3.0, Rtsp Server/2.0]}
-  - {id: uniview_sdp, see: rtsp.sdp, line: '^s=VCP IPC Realtime stream$|DecoderTag=h3c-v3', gives: {builder: uniview},
-     strength: C, from: retina, note: recorded from a GeoVision that Uniview built,
+  - {id: uniview_sdp, see: rtsp.sdp, line: '^s=VCP IPC Realtime stream$|DecoderTag=h3c-v3',
+     gives: {builder: uniview, kind: [camera, recorder, encoder, intercom]}, strength: C, from: retina,
+     note: recorded from a GeoVision that Uniview built,
      match: ["v=0\ns=VCP IPC Realtime stream\nm=video 0 RTP/AVP 105", 'a=fmtp:107 DecoderTag=h3c-v3 RTCP=0'],
      reject: ['s=Media Presentation', 's=Session streamed by "preview"']}
   - {id: tplink_sdp, see: rtsp.sdp, line: '^s=Session streamed by "TP-LINK RTSP Server"$',
@@ -895,13 +1022,23 @@ rules:
      note: 'seen on another make as well, so not more than E', match: ['s=Media Presentation'], reject: ['s=Media Server']}
   - {id: xiongmai_rtsp_server, see: rtsp.server, re: '^H264DVR \d', gives: {builder: xiongmai, kind: [recorder, camera]},
      strength: C, from: go2rtc, match: [H264DVR 1.0], reject: [Rtsp Server/2.0]}
+
+  # ---- the makers' own questions, asked without a login: the refusal is the answer
+
   - {id: dahua_cgi_challenge, see: ask.dahua_cgi.realm, re: '^(?:Login to \S.*|(?:Device|DH)_[0-9A-Fa-f]{12}|Device_CGI)$',
-     gives: {builder: dahua}, strength: C, from: maker_seen,
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom, access_control]}, strength: C, from: maker_seen,
      match: [Login to 4K0ABCDPAJ12345, Device_00408CA5EA04, Device_CGI], reject: [IP Camera(23435), '48ea63f130b4']}
-  - {id: uniview_lapi_challenge, see: ask.uniview_lapi.body, has: '"ResponseURL":"/LAPI/V1.0/', gives: {builder: uniview},
-     strength: C, from: maker_seen,
+  - {id: uniview_lapi_challenge, see: ask.uniview_lapi.body, has: '"ResponseURL":"/LAPI/V1.0/',
+     gives: {builder: uniview, kind: [camera, recorder, encoder, intercom, access_control]}, strength: C, from: maker_seen,
      match: ['{"Response":{"ResponseURL":"/LAPI/V1.0/System/DeviceBasicInfo","ResponseCode":3}}'],
      reject: ['<html>404 Not Found</html>']}
+  - {id: hikvision_isapi_challenge, see: ask.hikvision_isapi.status, in: [401], unless: {http.status: [401]},
+     gives: {builder: hikvision}, strength: E, from: known,
+     note: 'counts only where / itself asks for no login: small web servers say 401 to every address',
+     match: [401], reject: [404, 200, 403]}
+
+  # ---- the makers' own searches
+
   - {id: dahua_search_answers, see: maker.search, is: dahua_search, gives: {builder: dahua}, strength: B, from: maker_seen,
      note: "whoever answers this question runs Dahua's firmware; the label on the box is another matter",
      match: [dahua_search], reject: [hikvision_search]}
@@ -913,9 +1050,11 @@ rules:
      table: {IPC: camera, SD: camera, NVR: recorder, DVR: recorder, HDVR: recorder, XVR: recorder, VTO: intercom, VTH: intercom},
      gives: {kind: '${table}'}, strength: B, from: maker_seen, match: [{v: IPC, kind: camera}, {v: VTO, kind: intercom}],
      reject: [General]}
-  - {id: hikvision_isapi_challenge, see: ask.hikvision_isapi.status, in: [401], gives: {builder: hikvision}, strength: E,
-     from: known, note: 'counts only where / itself asks for no login: small web servers say 401 to every address',
-     match: [401], reject: [404, 200, 403]}
+  - {id: maker_oem, see: maker.oem, re: '^(?P<label>\S.*)$', gives: {brand: '${label}', builder: hikvision}, strength: B,
+     from: maker, match: [{v: LTS, builder: hikvision}], reject: ['']}
+
+  # ---- the page
+
   - {id: hikvision_web_server, see: http.server, re: '^(?:Hikvision|DNVRS|DVRDVS)-Webs$', gives: {builder: hikvision},
      strength: C, from: recog, match: [Hikvision-Webs, DNVRS-Webs, DVRDVS-Webs], reject: [App-webs/, webserver]}
   - {id: icon_hash, see: http.icon.mmh3,
@@ -930,15 +1069,13 @@ rules:
      note: 'ordinary words, so E', match: [WEB SERVICE], reject: [WEB SERVICES, NETSurveillance WEB]}
   - {id: vigi_web_realm, see: http.realm, is: TP-LINK NVR, gives: {brand: tp_link, builder: tp_link, kind: recorder},
      strength: C, from: maker, match: [TP-LINK NVR], reject: [TP-LINK]}
+
+  # ---- what it says to the network's own services
+
   - {id: axis_dhcp_class, see: dhcp.class, re: '^AXIS,(?:PTZ Dome )?Network Camera,(?P<model>.*),(?P<firmware>[\d.]+)$',
      gives: {brand: axis, builder: axis, kind: camera, model: '${model}', firmware: '${firmware}'}, strength: B, from: recog,
      match: [{v: 'AXIS,Network Camera,P3225-LV Mk II,9.70.1.5', model: P3225-LV Mk II, firmware: '9.70.1.5'}],
      reject: ['AXIS,Network IO Audio Module,P8221,5.10.2', udhcp 1.19.4]}
-  - {id: dhcp_class, see: dhcp.class,
-     re_table: {'^MSFT 5\.0': [computer, server], '^android-dhcp': mobile, 'IP Phone|^yealink|^Polycom': phone,
-        '^ArubaAP|^ubnt$': access_point},
-     gives: {kind: '${table}'}, strength: E, from: known, match: [{v: android-dhcp-14, kind: mobile}],
-     reject: [udhcp 1.19.4, dhcpcd-9.4.1]}
   - {id: axis_sysdescr, see: snmp.sys_descr, re: '^ ?; AXIS (?P<model>[^;]+); Network Camera; (?P<firmware>[\d.]+);',
      gives: {brand: axis, builder: axis, kind: camera, model: '${model}', firmware: '${firmware}'}, strength: B,
      from: librenms,
@@ -952,41 +1089,9 @@ rules:
   - {id: hanwha_sysdescr, see: snmp.sys_descr, re: '^SAMSUNG iPolis (?P<model>\S+)',
      gives: {brand: hanwha, builder: hanwha, kind: camera, model: '${model}'}, strength: B, from: librenms,
      match: [{v: SAMSUNG iPolis SND-6084R, model: SND-6084R}], reject: [SAMSUNG SL-M4080FX]}
-  - {id: ipp_make_model, see: ipp.make_and_model, re: '^(?P<maker>\S+) (?P<model>.+)$',
-     gives: {brand: '${maker}', kind: printer, model: '${model}'}, strength: B, from: std, note: RFC 8011,
-     match: [{v: HP LaserJet M404dn, brand: hp, model: LaserJet M404dn}, {v: Brother HL-L5200DW series, brand: brother}],
-     reject: ['']}
-  - {id: phone_user_agent, see: sip.user_agent,
-     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil|Polycom)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
-     gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
-     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}], reject: [Asterisk PBX 18.9]}
-  - {id: ups_answers, see: ups.answers, is: true, gives: {kind: ups}, strength: A, from: std, note: RFC 1628, match: [true],
-     reject: [false]}
-  - {id: printer_answers, see: printer.answers, is: true, gives: {kind: printer}, strength: A, from: std,
-     note: 'RFC 3805, asked with a login a person chose', match: [true], reject: [false]}
-  - {id: bridge_answers, see: snmp.forwards,
-     table: {bridge: [switch, access_point, wireless_controller], router: [router, firewall, switch]},
-     gives: {kind: '${table}'}, strength: B, from: std, note: 'it answered its bridge table, or says that it forwards',
-     match: [bridge], reject: [neither]}
-  - {id: lldp_telephone, see: lldp.capabilities, contains: telephone, gives: {kind: phone}, strength: B, from: std,
-     match: [[bridge, telephone]], reject: [[bridge, router]]}
-  - {id: lldp_access_point, see: lldp.capabilities, contains: access-point, gives: {kind: [access_point, radio_bridge]},
-     strength: B, from: std, match: [[bridge, access-point]], reject: [[bridge]]}
-  - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: phone}, strength: B, from: std, note: ANSI/TIA-1057,
-     match: [3], reject: [1, 4]}
-  - {id: cdp_platform, see: cdp.platform,
-     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^cisco (?:AIR|C9[1-3])': access_point, '^VMware ESX': hypervisor},
-     gives: {kind: '${table}'}, strength: B, from: known, match: [{v: Cisco IP Phone 8845, kind: phone}],
-     reject: [cisco WS-C2960X-48FPD-L]}
-  - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
-     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
-     reject: [Linux]}
-  - {id: mdns_types, see: mdns.type,
-     table: {_axis-video._tcp: camera, _axis-nvr._tcp: recorder, _ipp._tcp: printer, _ipps._tcp: printer,
-        _pdl-datastream._tcp: printer, _printer._tcp: printer, _uscan._tcp: scanner, _googlecast._tcp: media_player,
-        _sonos._tcp: speaker, _shelly._tcp: small_thing, _esphomelib._tcp: small_thing, _nut._tcp: server},
-     gives: {kind: '${table}'}, strength: B, from: ha,
-     match: [{v: _axis-video._tcp, kind: camera}, {v: _ipp._tcp, kind: printer}], reject: [_http._tcp, _ssh._tcp]}
+
+  # ---- the open camera standard
+
   - {id: onvif_is_video, see: onvif.answers, is: true,
      gives: {kind: [camera, recorder, encoder, intercom, access_control, speaker]}, strength: C, from: std, match: [true],
      reject: [false]}
@@ -994,21 +1099,98 @@ rules:
      table: {Camera: camera, MultiSensorCamera: camera, Encoder: encoder, Intercom: intercom, AccessControl: access_control,
         Speaker: speaker, Recorder: recorder},
      gives: {kind: '${table}'}, strength: B, from: std, match: [{v: Recorder, kind: recorder}], reject: [Display]}
-  - {id: maker_oem, see: maker.oem, re: '^(?P<label>\S.*)$', gives: {brand: '${label}', builder: hikvision}, strength: B,
-     from: maker, match: [{v: LTS, builder: hikvision}], reject: ['']}
+
+  # ---- habits
+
+  - {id: port_554, see: ports.tcp, contains: 554, unless: {rtsp.status: [200, 401, 404, 454]},
+     gives: {kind: [camera, recorder, encoder, intercom]}, strength: E, from: known,
+     note: 'once it has answered there, `rtsp_answers` says the same: the open port and the answer behind it are one sign and not two',
+     match: [[80, 554]], reject: [[80, 443]]}
+  - {id: port_37777, see: ports.tcp, contains: 37777, gives: {kind: [camera, recorder], builder: dahua}, strength: E,
+     from: known, match: [[80, 554, 37777]], reject: [[80, 554]]}
+  - {id: port_34567, see: ports.tcp, contains: 34567, gives: {kind: [recorder, camera], builder: xiongmai}, strength: E,
+     from: known, match: [[80, 34567]], reject: [[80]]}
+  - {id: port_only_sends_video, see: port.traffic_shape, is: steady-in, gives: {kind: [camera, encoder]}, strength: E,
+     from: idea, match: [steady-in], reject: [mixed]}
+
+  # ==== rules/things.yaml ====
+
+  # ---- what it says over SNMP
+
+  - {id: ups_answers, see: ups.answers, is: true, gives: {kind: ups}, strength: A, from: std, note: RFC 1628, match: [true],
+     reject: [false]}
+  - {id: printer_answers, see: printer.answers, is: true, gives: {kind: printer}, strength: A, from: std,
+     note: 'RFC 3805, asked with a login a person chose', match: [true], reject: [false]}
+  - {id: bridge_ports, see: snmp.bridge_ports, min: 2,
+     gives: {kind: [switch, router, access_point, radio_bridge, wireless_controller]}, strength: B, from: std,
+     note: 'RFC 4188: it switches between ports of its own. A server that carries virtual machines has one such port, its uplink',
+     match: [2, 28], reject: [0, 1]}
+  - {id: bridge_many_ports, see: snmp.bridge_ports, min: 16, gives: {kind: switch}, strength: C, from: known,
+     note: 'nothing else has so many ports to switch between', match: [24, 52], reject: [2, 10]}
+  - {id: bridge_answers, see: snmp.forwards, is: bridge, gives: {kind: [switch, access_point, wireless_controller]}, strength: E,
+     from: std, note: 'it answers its bridge table; how many ports stand in it says more (`bridge_ports`)', match: [bridge],
+     reject: [router, neither]}
+  - {id: router_answers, see: snmp.forwards, is: router,
+     gives: {kind: [router, firewall, switch, server, hypervisor]}, strength: E, from: std,
+     note: 'a habit: every computer that runs containers or virtual machines forwards too', match: [router],
+     reject: [bridge, neither]}
+
+  # ---- what it says to its neighbours
+
+  - {id: lldp_telephone, see: lldp.capabilities, contains: telephone, gives: {kind: [phone, conference, intercom]}, strength: B,
+     from: std, note: 'IEEE 802.1AB; door stations that are called like a telephone say it as well', match: [[bridge, telephone]],
+     reject: [[bridge, router]]}
+  - {id: lldp_access_point, see: lldp.capabilities, contains: access-point, gives: {kind: [access_point, radio_bridge]},
+     strength: B, from: std, match: [[bridge, access-point]], reject: [[bridge]]}
+  - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: [phone, conference, intercom]}, strength: B, from: std,
+     note: "ANSI/TIA-1057: class 3 is an end user's communication device, a telephone above all", match: [3], reject: [1, 4]}
+  - {id: cdp_platform, see: cdp.platform,
+     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^cisco (?:AIR|C9[1-3])': access_point, '^VMware ESX': hypervisor},
+     gives: {kind: '${table}'}, strength: B, from: known, match: [{v: Cisco IP Phone 8845, kind: phone}],
+     reject: [cisco WS-C2960X-48FPD-L]}
+  - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
+     reject: [Linux]}
+
+  # ---- what it announces
+
+  - {id: mdns_types, see: mdns.type,
+     table: {_axis-video._tcp: [camera, intercom], _axis-nvr._tcp: recorder, _ipp._tcp: printer, _ipps._tcp: printer,
+        _pdl-datastream._tcp: printer, _printer._tcp: printer, _uscan._tcp: [printer, scanner], _googlecast._tcp: media_player,
+        _sonos._tcp: speaker, _shelly._tcp: small_thing, _esphomelib._tcp: small_thing, _nut._tcp: server},
+     gives: {kind: '${table}'}, strength: B, from: ha,
+     note: 'the door station of another maker announces the service of Axis; a printer that scans announces the one of scanners',
+     match: [{v: _axis-video._tcp, kind: [camera, intercom]}, {v: _ipp._tcp, kind: printer}], reject: [_http._tcp, _ssh._tcp]}
+
+  # ---- printing and telephones
+
+  - {id: ipp_answers, see: ipp.make_and_model, re: '\S', gives: {kind: printer}, strength: B, from: std,
+     note: 'RFC 8011: only printers and print servers have this', match: [HP LaserJet M404dn, Brother HL-L5200DW series],
+     reject: ['']}
+  - {id: phone_user_agent, see: sip.user_agent,
+     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil|Polycom)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
+     gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
+     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}], reject: [Asterisk PBX 18.9]}
+
+  # ---- greetings
+
   - {id: ssh_maker, see: ssh.banner,
      re: '^SSH-2\.0-(?:(?P<cisco>Cisco-)|(?P<mikrotik>ROSSSH)|(?P<h3c>Comware-)|(?P<huawei>HUAWEI-))',
      gives: {brand: '${group}', builder: '${group}'}, strength: C, from: recog,
      match: [{v: SSH-2.0-ROSSSH, brand: mikrotik}, {v: SSH-2.0-Cisco-1.25, brand: cisco}],
      reject: [SSH-2.0-OpenSSH_9.6, SSH-2.0-dropbear_2012.55]}
-  - {id: port_554, see: ports.tcp, contains: 554, gives: {kind: [camera, recorder, encoder, intercom]}, strength: E,
-     from: known, match: [[80, 554]], reject: [[80, 443]]}
-  - {id: port_37777, see: ports.tcp, contains: 37777, gives: {kind: [camera, recorder], builder: dahua}, strength: E,
-     from: known, match: [[80, 554, 37777]], reject: [[80, 554]]}
-  - {id: port_34567, see: ports.tcp, contains: 34567, gives: {kind: [recorder, camera], builder: xiongmai}, strength: E,
-     from: known, match: [[80, 34567]], reject: [[80]]}
+
+  # ---- habits
+
+  - {id: dhcp_class, see: dhcp.class,
+     re_table: {'^MSFT 5\.0': [computer, server], '^android-dhcp': mobile, 'IP Phone|^yealink|^Polycom': phone,
+        '^ArubaAP|^ubnt$': access_point},
+     gives: {kind: '${table}'}, strength: E, from: known, match: [{v: android-dhcp-14, kind: mobile}],
+     reject: [udhcp 1.19.4, dhcpcd-9.4.1]}
   - {id: port_printing, see: ports.tcp, any: [9100, 515, 631], gives: {kind: [printer, label_printer]}, strength: E,
      from: known, match: [[80, 9100]], reject: [[80]]}
+  - {id: port_file_sharing, see: ports.tcp, contains: 445, gives: {kind: [computer, server, storage]}, strength: E, from: known,
+     match: [[135, 139, 445]], reject: [[80, 443]]}
   - {id: port_careful, see: ports.any, any: [102, 502, 20000, 44818, 47808, 104, 11112, 2575], gives: {careful: true},
      strength: E, from: known, note: nothing more is asked of this device until a person allows it, match: [[502]],
      reject: [[80, 443]]}
@@ -1019,8 +1201,6 @@ rules:
      gives: {kind: '${table}'}, strength: E, from: idea,
      note: 'many addresses of virtual machines, or private ones that come and go, on one port',
      match: [{v: roaming, kind: access_point}], reject: [one]}
-  - {id: port_only_sends_video, see: port.traffic_shape, is: steady-in, gives: {kind: [camera, encoder]}, strength: E,
-     from: idea, match: [steady-in], reject: [mixed]}
   - {id: name_patterns, see: name.any,
      re_table: {'^SEP[0-9A-F]{12}$': phone,
         '^(?:NPI[0-9A-F]{6}|BR[NW][0-9A-F]{12}|RNP[0-9A-F]{12}|XRX[0-9A-F]{12}|EPSON[0-9A-F]{6})$': printer,
@@ -1030,7 +1210,8 @@ rules:
      match: [{v: SEP001122334455, kind: phone}, {v: NPI12AB34, kind: printer}], reject: [cam-gate-3, SEPTEMBER]}
 ```
 
-`cases.yaml`: `sees` field → value, `login` the fields read with one, `expect` question → word and value
+`cases.yaml`: `sees` field → value, `login` the fields read with one, `expect`
+question → word and value
 
 ```yaml
 cases:
@@ -1107,8 +1288,8 @@ cases:
   - {name: a number is compared arc by arc, sees: {snmp.sys_object_id: '1.3.6.1.4.1.99.1'}, expect: {brand: unknown}}
   - {name: an engine number without any credential, sees: {snmp.engine_number: 318, mac.registry: AMERICAN POWER CONVERSION},
      expect: {brand: [possible, apc], kind: unknown}}
-  - {name: two statements that exclude each other, sees: {lldp.med.class: 3, mdns.type: _axis-video._tcp},
-     expect: {kind: [possible, [camera, phone]]}}
+  - {name: two statements that exclude each other, sees: {ipp.make_and_model: HP LaserJet M404dn, mdns.type: _axis-nvr._tcp},
+     expect: {kind: [possible, [printer, recorder]]}}
   - {name: weak signs stay weak,
      sees: {ports.tcp: [554], port.poe_state: delivering, port.traffic_shape: steady-in,
         mac.registry: Zhejiang Uniview Technologies},
@@ -1123,7 +1304,8 @@ cases:
      sees: {mac.registry: Hangzhou Hikvision Digital Technology, snmp.sys_descr: Hikvision company products,
         snmp.sys_object_id: '1.3.6.1.4.1.50001'},
      expect: {builder: [sure, hikvision]}}
-  - {name: a camera known only through its recorder, sees: {told.brand: Hikvision, told.model: DS-2CD2143G0-I},
+  - {name: a camera known only through its recorder,
+     sees: {told.brand: Hikvision, told.model: DS-2CD2143G0-I, told.connected: true},
      expect: {brand: [sure, hikvision], builder: [sure, hikvision], model: [sure, DS-2CD2143G0-I], kind: [sure, camera]}}
   - {name: a new Dahua camera that nobody signed in to,
      sees: {mac.registry: Zhejiang Dahua Technology, maker.search: dahua_search, maker.class: IPC,
@@ -1135,6 +1317,29 @@ cases:
   - {name: a phone by its neighbour entry, sees: {mac.registry: Cisco Systems, cdp.platform: Cisco IP Phone 8845},
      expect: {kind: [sure, phone], brand: [possible, cisco]}}
   - {name: a switch that answers its own tables,
-     sees: {snmp.forwards: bridge, snmp.sys_object_id: '1.3.6.1.4.1.14988.1', ports.tcp: [22, 80]},
-     expect: {kind: [sure, [access_point, switch, wireless_controller]], brand: [possible, mikrotik]}}
+     sees: {snmp.forwards: bridge, snmp.bridge_ports: 24, snmp.sys_object_id: '1.3.6.1.4.1.14988.1', ports.tcp: [22, 80]},
+     expect: {kind: [sure, switch], brand: [possible, mikrotik]}}
+  - {name: a few ports switched together may be those of a small router,
+     sees: {snmp.forwards: bridge, snmp.bridge_ports: 5, snmp.sys_object_id: '1.3.6.1.4.1.14988.1'},
+     expect: {kind: [sure, [access_point, radio_bridge, router, switch, wireless_controller]], brand: [possible, mikrotik]}}
+
+  # What only looks like the thing it is taken for.
+  - {name: a server with virtual machines is no switch and no router,
+     sees: {mac.registry: Dell, snmp.forwards: router, snmp.bridge_ports: 1, ports.tcp: [22, 111, 443, 3306], port.behind: virtual},
+     expect: {kind: [possible, [hypervisor, server]]}}
+  - {name: a server that forwards for its containers, sees: {snmp.forwards: router, ports.tcp: [22, 2375, 9000]},
+     expect: {kind: unknown}}
+  - {name: a storage box that streams is no camera,
+     sees: {mac.registry: Synology, ports.tcp: [22, 80, 445, 554, 5000], rtsp.status: 401},
+     expect: {kind: [possible, storage], builder: [possible, synology]}}
+  - {name: "a recorder's list from before the last swap",
+     sees: {told.connected: false, told.brand: Hikvision, told.model: DS-2CD2143G0-I,
+        told.serial: DS-2CD2143G0-I20190101AAWRD12345678, mac.registry: Zhejiang Dahua Technology, maker.search: dahua_search,
+        maker.class: IPC, maker.model: IPC-HFW2431S, maker.serial: '5A0ABCDPAG12345'},
+     expect: {builder: [sure, dahua], brand: [possible, dahua], model: [sure, IPC-HFW2431S], serial: [sure, '5A0ABCDPAG12345'],
+        kind: [sure, camera]}}
+  - {name: a recorder's list that does not say whether it was checked, sees: {told.brand: Hikvision, told.model: DS-2CD2143G0-I},
+     expect: {brand: unknown, model: unknown, kind: unknown}}
+  - {name: a bridge table with one port is an uplink and no switch, sees: {snmp.forwards: bridge, snmp.bridge_ports: 1},
+     expect: {kind: unknown}}
 ```
