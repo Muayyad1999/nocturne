@@ -344,6 +344,9 @@ test.describe('the bulk bar', () => {
     await tags.press('Enter');
     await expect(dialog).toContainText('This will set the site to “Moved”');
     await dialog.getByRole('button', { name: 'Apply to 2 devices' }).click();
+    // It closes once the engine has answered; asked before that, the engine
+    // may still have the old values.
+    await expect(dialog).toBeHidden();
 
     const after = await rpc<{ site: string; role: string; tags: string[] }>('devices.get', {
       id: 'imported-sw1',
