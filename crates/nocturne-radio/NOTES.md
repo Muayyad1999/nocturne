@@ -1,0 +1,78 @@
+# nocturne-radio: running notes
+
+Design and rules: `docs/dev/spec-radio.md`. What the crate does today and
+what it answers exactly: `docs/dev/features/radio.md`.
+
+## Where it stands
+
+Delivery I1 of the build plan: links and pairing within one world; the
+methods `radio.links`, `radio.link.get`, `radio.link.save`,
+`radio.link.delete`, `radio.links.refresh` and `radio.history`; the closed
+list of calls.
+
+Next: I2a (evidence, the evaluation and its labels, findings, the site
+view), then I2b (the states of a link, probation, the propose methods, the
+alerts, `radio.status`).
+
+## Shape of the crate
+
+| File | What it does |
+|---|---|
+| `calls.rs` | every method of another part of Nocturne this crate may call, and what is read of the answers |
+| `model.rs` | the types the interface is written against |
+| `air.rs` | the inventory and what every radio last said, side by side; how often in a row; who has which address |
+| `pairing.rs` | pure: which radios belong together (`standings`), and whether a link still does (`judge`) |
+| `links.rs` | a link as it is stored, and as it is answered |
+| `history.rs` | where a link was seen, whether that is a move, and who made it |
+| `state.rs` | the one lock, what is due, the pass that makes and checks links, the announcements |
+| `list.rs`, `detail.rs`, `edit.rs`, `refresh.rs` | the methods; `api.rs` registers them |
+| `reach.rs`, `coverage.rs`, `ladder.rs`, `ends.rs` | what a row or a page says that is not the link's own |
+| `mac.rs`, `order.rs`, `settings.rs` | addresses, the order of the list and its cursors, the settings |
+
+## Decisions
+
+* **One lock, one door.** `RadioState::current` takes in the announcements,
+  looks at what is due, runs a pass if anything changed, and only then hands
+  out the state. Methods and the background task share it, so a method
+  called after a read was stored has seen the read, and a test needs no
+  sleeping. `Due` is crossed off when a look has succeeded, never before.
+* **A link stores what cannot be read again.** Its control, state and
+  reasons are worked out for every answer (`LinkRecord::view`). `state` and
+  `held_by` are stored as well, only to know what was last announced.
+* **Both ends are judged by when they were read.** `pairing::Word` carries
+  the time of its read; the later one is believed. Without that a link that
+  comes up would be held for one round of reads.
+* **`seen_many` does not pass by itself.** The specification says that such
+  a link is held and not until when. A sector with one station awake is what
+  the rule is there for, so only a person ends it, by saving the link
+  (`accepted_at`).
+* **A deleted pair stays deleted** (`radio.links.removed`), or the next
+  three reads would make it again. A person who names the pair brings it
+  back; another station on the same master is another pair.
+* **Three reads running are counted here**, from the two generations the
+  core keeps. A gap starts the count again at two.
+* **An automatic link follows its radios by their address**, a link a person
+  made is only completed: "never silently rewritten".
+* **The interface tables are asked for only when an address needs them.** On
+  a large network they are by far the largest thing this feature could hold.
+* **A failure is dated from when the read began**, and one device's failures
+  are kept for each of the two kinds, so that a good read of the one does
+  not hide the failure of the other.
+* **A move is written before it is explained.** The explanation asks the
+  change engine; a stop in between leaves a row that says so.
+
+## For whoever goes on
+
+* `radio.links` must be cheap: the interface asks for it every 30 seconds.
+  What is asked of others is asked after the lock is let go (`list.rs`).
+* `Hub::explain` holds the lock while it asks the change engine who moved a
+  link. That is one question for each move, and none when the configured
+  channel did not change. Probation (I2b) will ask more often: it should ask
+  outside the lock, as `list.rs` and `detail.rs` do.
+* `judge` answers `connected` and `many` beside the reasons; the evaluation
+  will want both.
+* The stored rows do not say that rows were left out of them (the core's
+  `Stored` has no such mark). A count of stations can therefore be too low
+  when a row of `radio_peers` did not parse and the radio prints no figure
+  of its own. The refresh reports such reads (`incomplete`); a mark on the
+  stored rows belongs to D2.

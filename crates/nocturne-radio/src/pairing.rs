@@ -226,6 +226,12 @@ impl Judge<'_> {
                 Verdict::No(why) => self.out.against.push(why.clone()),
             }
         }
+        if agree[MASTER]
+            && let Some(why) = self.moved_on()
+        {
+            agree[MASTER] = false;
+            self.out.against.push(why);
+        }
         self.out.mutual = agree == [true, true];
         self.out.connected = agree[SLAVE];
         self.words_for(agree);
@@ -313,7 +319,10 @@ impl Judge<'_> {
             1 => {
                 let (peer, mac) = on.stations.sole()?;
                 if mac == self.mac(SLAVE)? {
-                    return Some(self.still_there(mac, &spot, at));
+                    return Some(Word {
+                        at,
+                        says: Verdict::Yes,
+                    });
                 }
                 let reported = peer.peer_name.as_deref();
                 let other = who(air, self.index, &self.world, mac, reported);
@@ -336,22 +345,24 @@ impl Judge<'_> {
         }
     }
 
-    /// A yes, unless the slave has turned up on another master since.
-    fn still_there(&self, slave: Mac, master: &Spot, at: i64) -> Word {
-        let elsewhere = self
+    /// The slave has turned up on another master since this one had it.
+    /// Asked when the slave has not said so itself, as when it cannot be
+    /// read.
+    fn moved_on(&self) -> Option<String> {
+        let master = self.link.ends[MASTER].spot()?;
+        let on = self.air.master(&master)?;
+        let (peer, slave) = on.stations.sole()?;
+        let here = Spot::new(&master.device_id, &peer.interface);
+        let other = self
             .index
-            .registered_elsewhere(&self.world, slave, master, at);
-        let says = match elsewhere {
-            None => Verdict::Yes,
-            Some(other) => Verdict::No(format!(
-                "{} is registered on {} {}, by a read no older than that of {}",
-                self.title(SLAVE),
-                device_name(self.air, &other.device_id),
-                other.interface,
-                self.title(MASTER)
-            )),
-        };
-        Word { at, says }
+            .registered_elsewhere(&self.world, slave, &here, on.stations.at?)?;
+        Some(format!(
+            "{} is registered on {} {}, by a read no older than that of {}",
+            self.title(SLAVE),
+            device_name(self.air, &other.device_id),
+            other.interface,
+            self.title(MASTER)
+        ))
     }
 
     /// Which master the slave names.

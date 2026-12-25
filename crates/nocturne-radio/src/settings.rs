@@ -13,8 +13,9 @@ pub const SECTION: &str = "radio";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Off: no link is made, checked or followed by itself. What is stored
-    /// is still answered, and links can still be made by hand.
+    /// Off: no link is made, completed or followed by itself, and no move is
+    /// written down. What the reads say of the links there are is still
+    /// answered, and links can still be made by hand.
     pub enabled: bool,
     /// How many reads running a master must have had the same one peer
     /// before the two are paired.

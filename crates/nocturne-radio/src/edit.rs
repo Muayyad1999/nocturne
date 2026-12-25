@@ -495,7 +495,12 @@ async fn being_changed(app: &App, link: &LinkRecord) -> AppResult<Option<String>
             Err(gap) => return Err(gap.into()),
         };
         for change in applying {
-            let change = calls::change(app, &change.id).await?;
+            let change = match calls::change(app, &change.id).await {
+                Ok(change) => change,
+                // It is not there any more, so it is not being applied.
+                Err(gap) if gap.is_not_found() => continue,
+                Err(gap) => return Err(gap.into()),
+            };
             let on_this_radio = change.targets.iter().any(|target| {
                 let kind = target.intent["type"].as_str().unwrap_or_default();
                 // The removal of a leftover names no radio, only the device.

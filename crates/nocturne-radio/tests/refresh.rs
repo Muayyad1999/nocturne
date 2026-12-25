@@ -146,7 +146,7 @@ async fn a_read_that_failed_is_kept_as_one_until_a_read_answers_it() {
     let covered = page["coverage"]["devices"].as_array().expect("devices");
     let house = covered
         .iter()
-        .find(|entry| entry["device_id"] == json!(lab.id("HOUSE")))
+        .find(|entry| entry["device_id"] == lab.id("HOUSE"))
         .expect("the house");
     assert_eq!(
         (&house["state"], &house["error"]),
@@ -289,7 +289,7 @@ async fn whoever_asked_is_on_the_job_and_on_the_reading_it_starts() {
     seen.sort_unstable();
     assert_eq!(
         seen,
-        [("collect", "schedule"), ("radio.refresh", "schedule")]
+        [("collect.run", "schedule"), ("radio.refresh", "schedule")]
     );
 }
 

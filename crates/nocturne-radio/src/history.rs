@@ -16,7 +16,6 @@ use nocturne_app::util::new_id;
 use nocturne_drivers::model::{Radio, RadioRole};
 use nocturne_rf::Channel;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::air::Air;
 use crate::calls::{self, Change, Gap};
@@ -277,11 +276,10 @@ fn own_doing(
     };
     let retunes = |change: &Change, channel: Option<u32>| {
         change.targets.iter().any(|target| {
-            let meant =
-                channel.is_none_or(|mhz| target.intent["to"]["control_mhz"] == Value::from(mhz));
+            let meant = channel.is_none_or(|mhz| target.intent["to"]["control_mhz"] == mhz);
             target.device_id == device_id
                 && target.intent["type"] == "radio_retune"
-                && target.intent["interface"] == Value::from(interface)
+                && target.intent["interface"] == *interface
                 && meant
         })
     };

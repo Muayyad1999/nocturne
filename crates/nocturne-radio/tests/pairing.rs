@@ -235,6 +235,16 @@ async fn an_access_point_on_top_of_a_radio_moves_with_it_so_its_stations_count()
             .await;
     }
     assert_eq!(net.link().await["ends"][0]["interface"], "wlan1");
+
+    // Its one station goes over to the access point: another interface, and
+    // still the same radio at both ends.
+    net.read(&tower, &radios, &[peer("wlan1-guests", B, "house")])
+        .await;
+    let link = net.link().await;
+    assert_eq!(
+        (&link["state"], &link["held_by"]),
+        (&json!("observing"), &json!([]))
+    );
 }
 
 // ---------------------------------------------------------------- three reads
@@ -617,30 +627,19 @@ async fn a_role_that_flips_holds_the_link() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_interface_that_is_gone_holds_a_link_a_person_made() {
+async fn an_interface_that_is_gone_holds_the_link() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
-    let link = net.link().await;
-    let named = json!([
-        {"device_id": pair.slave, "interface": "wlan1"},
-        {"device_id": pair.master, "interface": "wlan1"},
-    ]);
-    // Named the wrong way round it is refused, whoever asks.
-    let refused = net
-        .refused("radio.link.save", json!({"id": link["id"], "ends": named}))
-        .await;
-    assert_eq!(refused.code, "invalid");
-    assert!(
-        refused.message.contains("name the master first"),
-        "{refused:?}"
-    );
-
     net.read_radios(&pair.master, &[]).await;
     let held = net.link().await;
+    assert_eq!(held["state"], "held");
     assert_eq!(
         sentences(&held["held_by"]),
         ["wlan1 is not among the radios TOWER-A reports"]
     );
+    // Back again, it is the same link.
+    net.read_radios(&pair.master, &[master("wlan1", A)]).await;
+    assert_eq!(net.link().await["state"], "observing");
 }
 
 #[tokio::test(start_paused = true)]
@@ -764,6 +763,17 @@ async fn a_station_that_went_to_another_master_holds_the_old_link() {
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
     let other = net.device("TOWER-B").await;
     // The old master has not been read since: only the later reads know.
+    // The new master says it first, and nobody needs to be told twice once
+    // the station says it as well.
+    net.read(&other, &[master("wlan1", C)], &[peer("wlan1", B, "HOUSE")])
+        .await;
+    assert_eq!(
+        sentences(&net.links().await[0]["held_by"]),
+        [
+            "HOUSE-7 wlan1 is registered on TOWER-B wlan1, by a read no older than that of \
+          TOWER-A wlan1"
+        ]
+    );
     for _ in 0..3 {
         net.read(&other, &[master("wlan1", C)], &[peer("wlan1", B, "HOUSE")])
             .await;

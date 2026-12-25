@@ -1,0 +1,335 @@
+# Feature: radio (`nocturne-radio`)
+
+Point-to-point radio links: the two radios that serve each other and nobody
+else, how each end is reached, what Nocturne can do with it, and every
+channel the link has been on.
+
+The design, its rules and the reasons for them are in
+[`docs/dev/spec-radio.md`](../spec-radio.md). This document says what the
+crate does today, what it answers exactly, and where that adds to the
+contract there. Where the two disagree about something this crate already
+does, this one describes the code.
+
+**What there is now:** links found in the reads and links made by hand, the
+list and the page of one link, a refresh, and the history of a link's
+channels. **What there is not:** a recommendation, a survey, a change of
+channel, probation, alerts and `radio.status`. They come with later pieces
+of the build plan, so `evaluation`, `last_evaluation`, `predicted_gain`,
+`realised_gain` and `outcome` are `null`, `in_probation` is `false`, and a
+link is `observing` or `held` and nothing else.
+
+**What it rests on.** No recording of a real radio exists. This crate reads
+two kinds of rows, `radio` and `radio_peers`, and every row in its tests is
+written by hand. Which device types can produce such rows, and which of them
+have met a real device, is the profiles' business (`docs/profiles.md`); what
+they mark `unverified` is marked in every answer here.
+
+## What it may ask of the rest
+
+The crate links to the core, `nocturne-drivers` (the row types) and
+`nocturne-rf` (the channel type). It opens no session and sends no line to a
+device. Everything it asks of anybody goes through `src/calls.rs`, whose list
+of fifteen methods is the one in the specification ("Links"). A method that
+is not on the list cannot be called from anywhere in the crate, and
+`tests/boundaries.rs` holds that: it reads the sources of the crate.
+
+Of the fifteen this build uses eight: `devices.list`, `collect.get`,
+`collect.run`, `monitor.radio`, `changes.list`, `changes.get`,
+`changes.reach` and `changes.proofs`. Of the core it uses the store, the
+settings, the profiles' registry (which device types read radios), the jobs
+and the audit trail, directly, as every feature does.
+
+A call gets ten seconds. One that is not in the build, that fails or that
+does not come back never fails the answer it was for: what it would have
+added is missing, and `gaps` says so in a sentence. Nothing is concluded from
+a silence. In particular a reach is `unknown` without `changes.reach`, never
+`direct`. A neighbour that is absent or stuck is asked once for an answer,
+not once for each of its rows.
+
+## A link
+
+Two ends, `ends[0]` the master and `ends[1]` the slave. An end is a device
+of the inventory with its radio interface, or only an address (MAC) and a
+name: the far end of a link whose other radio is somebody else's.
+
+What is stored is what cannot be read again: which two radios, who said so,
+what a person set, what was seen and when. Everything else in the answer
+(`control`, `state`, `held_by`, `manageable`, `site`, `stack`, `software`,
+the name of a link nobody named) is worked out from the latest reads each
+time.
+
+**One world.** Two radios are only ever compared when both are in the real
+network or both in the same lab: a digital twin carries the addresses of the
+devices it was made from. An end that is only an address is in the world of
+the other end. When the last device of a lab link leaves the inventory the
+link goes with it, because the world it was in is gone; a link of the real
+network is held and says which device is missing.
+
+**`manageable`** of an end:
+
+| Value | When |
+|---|---|
+| `yes` | in the inventory, with a command line, of a device type that reads radios, and not known to be down |
+| `read_only` | in the inventory, and Nocturne has no way to its radio: no command line, or a device type that reads none, or one that is not known yet |
+| `unreachable` | the same as `yes`, and the device does not answer |
+| `not_in_inventory` | only an address, or its device has left the inventory |
+
+`control` follows from it: an end counts when it is `yes`. Whether a radio
+may be changed is not decided here but by the change engine, when it plans.
+
+## Pairing
+
+After every read of either kind, and after every change of the inventory. A
+pair is made when all of this holds:
+
+* a radio in the role of master, not switched off, has exactly one station,
+  and it is the same one on `pair_after_reads` reads running (setting, 3);
+* the station's address is no radio of a link already, and is on at most one
+  device of that world, and not on the master's own;
+* if that device's radio has been read: it is a slave, and it does not say,
+  by a read that is not older, that it is connected to another master;
+* no other master has the same station by a read that is not older;
+* a person has not deleted this very pair before.
+
+**Stations are counted by the physical radio.** An access point drawn on top
+of a radio (`virtual_of`) moves with it, so its stations count as the
+radio's. Of the two figures for how many there are (the rows of
+`radio_peers`, and the radio's own `peers`) the later read is believed, and
+the larger of two that were read together: a station whose row was not
+understood is still a station. When rows of the peers do not fit the model
+the count is not known, and nothing is paired from it.
+
+**Reads running.** The core keeps two generations of a kind. A read this
+feature did not see (it was closed, or far behind) cannot be counted any
+more, so the count starts again from the two that are kept. A restart can
+therefore make a pair later, and never sooner.
+
+**Confidence.** `one_sided` until a read of the slave names the master, by
+the `bssid` of its radio or by a row of its peers; `confirmed` from then on.
+A link made by hand is `manual`, whatever is read.
+
+**Addresses** are compared as twelve hex digits, whatever separates them and
+in whatever case. Twelve zeros and the broadcast address are nobody: the
+first is what a radio prints when it is connected to nobody.
+
+**Where an address is.** On a radio before any other interface, because a
+bridge commonly carries the address of one of its ports. The interface
+tables (`collect.get` of `interfaces`) are only asked for once a radio
+prints no address or a station's address is no radio's. A device found that
+way whose type reads no radios is an end that is `read_only`.
+
+A link that was made by itself follows its radios by itself: an interface
+that was renamed, a device that was deleted and added again. A link a person
+made is completed (an address that was not known when it was named) and never
+otherwise rewritten.
+
+## What holds a link
+
+`state: held` with the reasons in `held_by`, each a sentence. The link does
+not vanish and nobody rewrites it. It is held as long as one of these is so:
+
+* its master has more than one station now, or has had since the link was
+  last accepted (`seen_many_at`). At night a small sector with one station
+  awake looks exactly like a link, so this does not pass by itself: a person
+  who knows better saves the link, which accepts it until it happens again;
+* another station is registered in place of its slave, or the slave is
+  connected to another master, or another master has it registered;
+* one of its radios has another address than the link was made with, reads in
+  the other role, or is not among the radios its device reports;
+* one of its devices has left the inventory, or its world.
+
+The two ends are read at different moments. Where they disagree the later
+read is believed, and of two of the same moment the one that contradicts. An
+end that was not read contradicts nothing.
+
+`problems` are the sentences about what is wrong without making it another
+link: no station registered, a slave connected to nobody, a radio that is
+switched off, a device that does not answer, a read that failed. They do not
+change `state`. `problem_only` asks for the links that are held or have one.
+
+## History
+
+A row is written when a read shows another frequency or another width than
+the one before it; `at` is the time of that read, so the move happened no
+later than that. A width that was not read is not a width that changed. The
+first row says where the link was first seen and has no `from`. A thousand
+rows are kept for each link, and they go with it.
+
+The channel is the master's. When only the slave can be read it is the
+slave's, as long as it is connected: a slave that is looking for its master
+walks over other people's channels.
+
+`by` says who moved it, `note` from what that was concluded:
+
+| `by` | When |
+|---|---|
+| `device` | the radio's configured channel is what it was before: it went by itself, as it does for radar or on `auto` |
+| `person` | one of Nocturne's own channel changes explains it (`change_id`): it names the new channel and ran since the link came to the old one, or it did not stay and was at work between the two reads |
+| `outside` | the configured channel changed, and no change of Nocturne's was at work on the device |
+| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, the change engine did not answer, or the link is only seen from its slave |
+
+A move is written down before it is explained, so none is lost when Nocturne
+stops in between; it then stays `unknown` and says why.
+
+## RPC (contract)
+
+Fields marked + are additions to the specification's contract. A field that
+is not known is `null`.
+
+| Method | Params → Result |
+|---|---|
+| `radio.links` | `{site?, device_id?, control?, state?, problem_only?, limit?: 100, cursor?}` → `{rows: [LinkSummary], next_cursor, not_point_to_point: [Sector], unpaired+: [Unpaired], coverage: {devices: [DeviceCoverage]}, gaps+: [String]}`. Rows by name, numbers in names as numbers. A link is of a site or a device with either end. `device_id` takes an id, a name or an address; one that nothing has is `not_found`. `limit` is brought into 1 to 500. What stands beside the rows is narrowed by `site` and `device_id` and by nothing else, and is the same on every page, except for the sentence of `gaps` about how this page's radios are reached |
+| `radio.link.get` | `{id}` → `{link: RadioLink, ends: [EndStatus; 2], reach: [Reach; 2], evaluation, proofs: [Proof], ladder: [{rung, done, missing}], gaps+: [String]}`. `proofs` and `reach` are the change engine's own answers; the ladder is worked out from the proofs |
+| `radio.link.save` | `{id?, name?, ends?: [End; 2], sync_group?, policy?}` → `RadioLink`. See below. Audited |
+| `radio.link.delete` | `{id}` → `{deleted: true}`. `conflict` while a radio change of the link is being applied, and `unavailable` when the change engine cannot say whether one is. Audited |
+| `radio.links.refresh` | `{device_ids?, origin?+: "user"}` → `{job_id}`. See below |
+| `radio.history` | `{link_id, limit?: 50, cursor?}` → `{rows: [Move], next_cursor}`, newest first. `limit` is brought into 1 to 500 |
+
+```rust
+struct RadioLink { id, name, ends: [LinkEnd; 2], pairing: Pairing,
+    control: both|master_only|slave_only|none, sync_group?, policy: LinkPolicy,
+    state: observing|held,                       // proposal|executing|probation|settled come later
+    held_by: [String], created_at, updated_at }
+struct LinkEnd { role: master|slave, device_id?, interface?, mac?, seen_as?,
+    manageable: yes|read_only|unreachable|not_in_inventory, site?, stack?, software? }
+struct Pairing { source: auto|manual, confidence: confirmed|one_sided|manual,
+    evidence: [String], seen_many_at?, at }
+struct LinkPolicy { committed_down_bps?, committed_up_bps?, exclude_mhz: [[from, to]], evaluate: bool }
+
+struct LinkSummary { id, name, control, state, held_by, master: EndBrief, slave: EndBrief,
+    channel?: Channel,                           // the whole channel, or nothing
+    frequency_mhz+?,                             // the control frequency, also where the rest was not read
+    one_sided: bool, in_probation: false, last_evaluation: null,
+    last_move+?: Move, problems+: [String], unverified: bool, lab: bool }
+struct EndBrief { device_id?, device_name?, interface?, mac?, seen_as+?, manageable,
+    reach: direct|through_link|behind_link|unknown,
+    signal_dbm?,                                 // what this end receives, by its own account or as the other is told
+    snr_db?, quality_pct?,                       // quality only where 100 is good, never an error rate
+    read_at+? }                                  // when these figures were read
+struct EndStatus { end: LinkEnd, radio?: Radio, peer?: RadioPeer, read_at?, peers_read_at+?,
+    read_error?, not_available: [String], unverified: bool }
+
+struct Sector { device_id, device_name+, interface, peers }
+struct Unpaired { device_id, device_name, interface, role: master|slave|other, why }          // +
+struct DeviceCoverage { device_id, state: ok|unsupported|no_radio|failed|held|never, at?, unverified, error? }
+struct Move { at, from?: Channel, to?: Channel, from_mhz+?, to_mhz+, by: person|device|outside|unknown,
+    change_id?, note+?, predicted_gain: null, realised_gain: null, outcome: null }
+struct Channel { control_mhz, width_mhz, offset_mhz }
+struct Reach { reach, via?, evidence: [String], not_seen: [String], last_test?, as_of }
+```
+
+`Move.to` can be `null`, unlike in the specification: a width that was not
+read is not made up, and `to_mhz` always says the frequency.
+
+`coverage` has every device the question is about, so that nobody has to
+guess what the absence of a radio means. A read this feature has seen and
+the monitor's own word about the device (`monitor.radio`) are put together,
+and the later of the two counts; `held` is the monitor's.
+
+`unpaired` has every radio that is no end of a link, with the reason: how
+many of the reads that make a pair there have been, a station that is on two
+devices, a pair a person took apart, a radio that is switched off.
+
+The reach in the list is as old as a minute; on the page of a link it is
+asked for each time.
+
+### `radio.link.save`
+
+Without `id` it makes a link and needs `ends`, the master first. With `id`
+what is not given stays as it is; `null` (or an empty name) takes away. Keys
+it does not know are refused, so that a misspelt one is not silently
+nothing.
+
+An end is `{device_id, interface?, mac?}`: a device by id, name or address,
+and its radio interface, which may be left out when the device has one. Or it
+is `{mac, seen_as?}`: when a device of the link's world has that address the
+end is that device's radio.
+
+Refused with `invalid`: ends in two worlds, on one device or with one
+address, none of them in the inventory, a radio its device does not report,
+an address its radio does not have, the slave named before the master.
+Refused with `conflict`: a radio that is an end of another link. What the
+reads merely do not support is taken, and the link says what speaks against
+it.
+
+Naming the same two radios again changes nothing about them. Naming others
+makes the link `manual` and keeps its id and its history. Any save accepts
+the link: what had been seen of its master until then has been answered.
+
+`policy` can only narrow what will be recommended; nothing in it is a
+permission. Nothing reads it yet.
+
+A pair that is deleted is remembered and does not come back by itself; saved
+by hand, it does.
+
+### `radio.links.refresh`
+
+A job (`radio.refresh`): it starts a `collect.run` of the two kinds on the
+devices named, or on every device whose radios can be read, waits for it and
+pairs again. Cancelling it cancels the reading. Its result:
+
+`{asked, failed: [{device_id, name, error}], incomplete: [{…}], skipped:
+[{device_id, name, why}], made: [{id, name}], links}`
+
+`failed` are reads that did not work; they are kept as the state of that
+device's coverage until a later read answers them. `incomplete` are reads
+that worked and left rows out. `skipped` are devices that were named and
+cannot be asked. When none can be asked it is refused.
+
+## Events, settings, audit
+
+Events: `radio.link.changed {id, change+: created|updated|deleted}`;
+`radio.state {link_id, state, held_by}`; `radio.moved {link_id, at+, from,
+to, from_mhz+, to_mhz+, by, change_id+}`, once for each move and not for the
+first sighting. A read that shows nothing new announces nothing.
+
+Settings, section `radio`, read key by key and each brought into range:
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | `true` | off: no link is made, completed or followed by itself, and no move is written down. What the latest reads say of the links there are is still answered, links can still be made by hand, and `gaps` says that it is off |
+| `pair_after_reads` | `3` | 1 to 100 |
+
+The other keys of the specification are declared by the pieces that read
+them: a setting nothing reads is a switch that does nothing.
+
+Audit: `radio.link.pair` (a link made by itself, with its evidence),
+`radio.link.save`, `radio.link.delete`.
+
+Collections: `radio.links`, `radio.links.removed`, `radio.moves.<link id>`.
+
+## How it keeps up
+
+Everything the feature holds is behind one lock, and every method and the
+background task go through the same door: take in what was announced since
+the last look, look at what that made due, and only then answer or change
+anything. A method called after a read was stored has seen that read. The
+background task does the same 200 ms after an announcement, so that a round
+of reads is looked at once.
+
+A look that fails half way stays due. One device whose stored rows cannot be
+read hides no other device. Announcements that were missed (the event bus
+keeps 1024) make everything due.
+
+The lock is not held while another feature is asked, with two exceptions
+that need it: who moved a link is found out before the answer that would
+show the move, and a link is not deleted before the change engine has said
+that nothing is being applied to it.
+
+## Tests
+
+`cargo test -p nocturne-radio`. Every method through `App::rpc`, on the
+core with stand-ins for `changes.*` and `monitor.radio` (`tests/common`): a
+feature crate links no other, not even in a test. The reads are stored as a
+collector stores them; the refresh reads the core's fake devices over a
+command-line session.
+
+* `tests/boundaries.rs`: the list of methods, and that no source file but
+  `calls.rs` reaches another one or the core's module for device sessions.
+* `tests/pairing.rs`: what is made a link, what is not and why, and what
+  holds one.
+* `tests/links.rs`: the list, one link, the coverage, and neighbours that
+  are absent, fail or never answer.
+* `tests/edit.rs`: saving, deleting, and what outlives a restart.
+* `tests/history.rs`: moves and who made them.
+* `tests/refresh.rs`: the job, its failures and its cancellation.
