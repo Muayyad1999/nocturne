@@ -44,7 +44,7 @@
 //! # Radio stacks
 //!
 //! Every step of `radio` and `radio_peers` reads one of the menus the platform
-//! keeps radios in, its `stack` ([`radio`](crate::radio)).
+//! keeps radios in, its `stack` ([`radio`]).
 //!
 //! * A step that lists a stack may name the answers that say the device has no
 //!   such menu (`absent`). The stack was read, then, and it is empty.

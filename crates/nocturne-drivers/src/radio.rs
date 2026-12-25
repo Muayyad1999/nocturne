@@ -10,7 +10,7 @@
 //!   lists a stack may declare the answers that mean the device has no such
 //!   menu (`absent`). They name the menu, because a device gives the same
 //!   answer to any wrong word, and a mistyped sub-command must not read as
-//!   "no radio" ([`says_absent`]). A stack that could not be listed, or none
+//!   "no radio" (`says_absent`). A stack that could not be listed, or none
 //!   of whose rows could be understood, fails the whole read: a table without
 //!   it would say that it is empty.
 //! * **A command may be run once for each radio** (`per: row`), with the
