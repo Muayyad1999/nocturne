@@ -241,7 +241,7 @@ impl Heard {
 }
 
 /// An address for a device of this name, so that no two have the same.
-fn address(name: &str) -> String {
+pub fn address(name: &str) -> String {
     format!("{}.example.net", name.to_lowercase().replace(' ', "-"))
 }
 

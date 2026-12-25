@@ -11,7 +11,7 @@ use common::{A, B, C, master, peer, radio_type, slave};
 use nocturne_app::connect::{ConnectState, SimConnector};
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_app::model::LabRef;
-use nocturne_app::testing::{self, Lab};
+use nocturne_app::testing::{self, FakeSim, Lab};
 use nocturne_app::{App, AppResult, profiles};
 use nocturne_transport::Connection;
 use pretty_assertions::assert_eq;
@@ -264,7 +264,7 @@ async fn only_devices_whose_radios_can_be_read_are_asked() {
                 "why": "it is of a type whose radios are not read"}])
     );
     for name in ["TOWER", "HOUSE"] {
-        call(&lab.app, "devices.delete", json!({"id": lab.id(name)})).await;
+        call(&lab.app, "devices.delete", json!({"ids": [lab.id(name)]})).await;
     }
     let nothing = refused(json!({})).await;
     assert_eq!(nothing.code, "invalid");
@@ -293,22 +293,50 @@ async fn whoever_asked_is_on_the_job_and_on_the_reading_it_starts() {
     );
 }
 
-/// A lab whose devices never answer the door.
-struct Silent;
+/// The lab, with some of its devices never answering the door.
+struct Silent {
+    lab: FakeSim,
+    nodes: &'static [&'static str],
+}
 
 #[async_trait]
 impl SimConnector for Silent {
-    async fn open(&self, _: &App, _: &LabRef, _: u16, _: u16) -> AppResult<Connection> {
-        std::future::pending().await
+    async fn open(&self, app: &App, lab: &LabRef, cols: u16, rows: u16) -> AppResult<Connection> {
+        if self.nodes.contains(&lab.node.as_str()) {
+            std::future::pending::<()>().await;
+        }
+        self.lab.open(app, lab, cols, rows).await
     }
+}
+
+fn silence(lab: &Lab, nodes: &'static [&'static str]) {
+    let devices = ["TOWER", "HOUSE"].map(|name| lab.fake(name).clone());
+    let lab_with_silence = Silent {
+        lab: FakeSim {
+            devices: devices.to_vec(),
+        },
+        nodes,
+    };
+    lab.app
+        .state::<ConnectState>()
+        .set_sim_connector(Arc::new(lab_with_silence));
+}
+
+/// The one job of a kind there is.
+fn job_of(app: &App, kind: &str) -> Job {
+    let of_it = jobs::JobFilter {
+        kind: Some(kind.to_string()),
+        ..Default::default()
+    };
+    let found = jobs::list(app, &of_it).expect("the jobs");
+    assert_eq!(found.len(), 1, "{kind}: {found:?}");
+    jobs::get(app, &found[0].id).expect("the job")
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_refresh_that_is_cancelled_takes_its_reading_with_it() {
     let lab = network().await;
-    lab.app
-        .state::<ConnectState>()
-        .set_sim_connector(Arc::new(Silent));
+    silence(&lab, &["TOWER", "HOUSE"]);
     let started = call(&lab.app, "radio.links.refresh", json!({})).await;
     let id = started["job_id"].as_str().expect("a job").to_string();
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -325,11 +353,55 @@ async fn a_refresh_that_is_cancelled_takes_its_reading_with_it() {
     let job = jobs::wait(&lab.app, &id).await.expect("it ends");
     assert_eq!(job.state, JobState::Cancelled);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let all = call(&lab.app, "jobs.list", json!({})).await;
-    let jobs = all.as_array().or_else(|| all["rows"].as_array());
-    for job in jobs.expect("jobs") {
-        assert_eq!(job["state"], "cancelled", "{job:#}");
-    }
+    let reading = job_of(&lab.app, "collect.run");
+    assert!(reading.state.is_finished(), "{reading:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reading_that_somebody_stopped_is_not_passed_off_as_one_that_worked() {
+    // The core ends such a job like any other, without the devices whose
+    // turn had not come.
+    let stop_the_reading = async |lab: &Lab| {
+        let started = call(&lab.app, "radio.links.refresh", json!({})).await;
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let reading = job_of(&lab.app, "collect.run");
+        assert_eq!(reading.state, JobState::Running);
+        call(&lab.app, "jobs.cancel", json!({"id": reading.id})).await;
+        let id = started["job_id"].as_str().expect("a job");
+        jobs::wait(&lab.app, id).await.expect("it ends")
+    };
+    let lab = network().await;
+    silence(&lab, &["HOUSE"]);
+    let job = stop_the_reading(&lab).await;
+    assert_eq!(job.state, JobState::Succeeded, "the tower was read");
+    let result = job.result.expect("a result");
+    assert_eq!(result["asked"], 2);
+    assert_eq!(
+        result["failed"],
+        json!([{"device_id": lab.id("HOUSE"), "name": "HOUSE",
+                "error": "it was not read: the reading was stopped before it was done"}])
+    );
+    let page = list(&lab.app).await;
+    let states: Vec<&Value> = page["coverage"]["devices"]
+        .as_array()
+        .expect("devices")
+        .iter()
+        .map(|entry| &entry["state"])
+        .collect();
+    assert_eq!(
+        states,
+        ["never", "unsupported", "ok"],
+        "HOUSE did not fail, SWITCH has none, TOWER was read"
+    );
+
+    let lab = network().await;
+    silence(&lab, &["TOWER", "HOUSE"]);
+    let job = stop_the_reading(&lab).await;
+    assert_eq!(job.state, JobState::Failed);
+    assert_eq!(
+        job.error.as_deref(),
+        Some("the radios were not read: the reading was stopped before it was done")
+    );
 }
 
 #[tokio::test(start_paused = true)]

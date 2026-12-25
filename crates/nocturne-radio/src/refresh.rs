@@ -117,6 +117,8 @@ pub async fn start(app: &App, params: RefreshParams) -> AppResult<Value> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Outcome {
+    /// One for every device that was read or could not be. A reading that
+    /// somebody stopped ends like any other and is silent about the rest.
     devices: Vec<OfDevice>,
 }
 
@@ -170,6 +172,8 @@ impl OfDevice {
     }
 }
 
+const STOPPED: &str = "the reading was stopped before it was done";
+
 async fn read_and_pair(
     ctx: &JobCtx,
     asked: &[String],
@@ -197,6 +201,12 @@ async fn read_and_pair(
     }
     let outcome: Outcome = serde_json::from_value(read.result.unwrap_or_default())
         .map_err(|err| AppError::internal(format!("the outcome of the read is not one: {err}")))?;
+    let told: BTreeSet<&String> = outcome.devices.iter().map(|it| &it.device_id).collect();
+    if told.is_empty() {
+        return Err(AppError::unavailable(format!(
+            "the radios were not read: {STOPPED}"
+        )));
+    }
 
     let mut hub = state.current(app).await?;
     let (mut failed, mut incomplete) = (Vec::new(), Vec::new());
@@ -212,6 +222,13 @@ async fn read_and_pair(
             failed.push(entry(&failure.message));
             hub.failed(&device.device_id, failure);
         }
+    }
+    // These have not failed: nobody found out how they would have answered.
+    for id in asked.iter().filter(|id| !told.contains(id)) {
+        let name = hub.air.device(id).map(|device| device.name.as_str());
+        let why = format!("it was not read: {STOPPED}");
+        ctx.device(id, "warn", &why);
+        failed.push(json!({"device_id": id, "name": name.unwrap_or(id), "error": why}));
     }
     hub.look_again(app)?;
     let made: Vec<Value> = hub

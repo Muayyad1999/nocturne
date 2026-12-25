@@ -664,7 +664,8 @@ async fn a_device_that_leaves_the_inventory_holds_its_link_and_can_come_back() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
     let link = net.link().await;
-    net.call("devices.delete", json!({"id": pair.slave})).await;
+    net.call("devices.delete", json!({"ids": [pair.slave]}))
+        .await;
     let held = net.link().await;
     assert_eq!(held["id"], link["id"]);
     assert_eq!(held["state"], "held");
@@ -706,10 +707,10 @@ async fn a_lab_takes_its_links_with_it_when_it_is_deleted() {
     assert_eq!(net.links().await[0]["lab"], true);
 
     // One device less is a lab that was changed, and the link says so.
-    net.call("devices.delete", json!({"id": house})).await;
+    net.call("devices.delete", json!({"ids": [house]})).await;
     assert_eq!(net.link().await["state"], "held");
     let mut heard = net.listen();
-    net.call("devices.delete", json!({"id": tower})).await;
+    net.call("devices.delete", json!({"ids": [tower]})).await;
     assert_eq!(net.links().await, Vec::<Value>::new());
     assert_eq!(
         heard.of("radio.link.changed"),

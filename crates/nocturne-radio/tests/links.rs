@@ -3,11 +3,15 @@
 
 mod common;
 
-use common::{A, B, C, Net, change, master, peer, rows, slave, with};
+use common::{A, B, C, Net, address, change, master, peer, rows, slave, with};
 use nocturne_app::AppError;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::time::Duration;
+
+/// Longer than the list goes by an answer about a reach. The reads that make
+/// a link here are followed by a call each, so the first answers are in.
+const REACH_IS_ASKED_AGAIN: Duration = Duration::from_secs(61);
 
 fn sentences(list: &Value) -> Vec<&str> {
     let list = list.as_array().expect("a list of sentences");
@@ -31,7 +35,8 @@ fn mac(last: u8) -> String {
 impl Net {
     /// A link from a master to a station outside the inventory.
     async fn link_to(&self, master_name: &str, number: u8, station: &str, extra: Value) -> String {
-        let extra = with(json!({"address": master_name, "transport": "ssh"}), extra);
+        let at = json!({"address": address(master_name), "transport": "ssh"});
+        let extra = with(at, extra);
         let id = self.add(master_name, extra).await;
         for _ in 0..3 {
             self.read(
@@ -444,6 +449,7 @@ async fn how_an_end_is_reached_is_the_change_engines_word() {
         "wlan1",
         json!({"reach": "direct", "evidence": [], "not_seen": [], "as_of": 78}),
     );
+    tokio::time::sleep(REACH_IS_ASKED_AGAIN).await;
     let row = &net.links().await[0];
     assert_eq!(row["master"]["reach"], "through_link");
     assert_eq!(row["slave"]["reach"], "direct");
@@ -466,7 +472,7 @@ async fn how_an_end_is_reached_is_the_change_engines_word() {
     let row = &net.links().await[0];
     assert_eq!(row["master"]["reach"], "through_link");
     assert_eq!(net.others.asked("changes.reach").len(), asked);
-    tokio::time::sleep(Duration::from_secs(61)).await;
+    tokio::time::sleep(REACH_IS_ASKED_AGAIN).await;
     let row = &net.links().await[0];
     assert_eq!(row["master"]["reach"], "direct");
     assert_eq!(row["slave"]["reach"], "behind_link");
@@ -535,6 +541,7 @@ async fn a_neighbour_that_fails_costs_its_own_answer_and_no_other() {
     net.others.fails("changes.reach", broken());
     net.others.fails("monitor.radio", broken());
     net.others.fails("changes.proofs", broken());
+    tokio::time::sleep(REACH_IS_ASKED_AGAIN).await;
     let page = net.list().await;
     assert_eq!(page["rows"][0]["state"], "observing");
     assert_eq!(page["rows"][0]["master"]["signal_dbm"], -61);
@@ -561,6 +568,7 @@ async fn a_neighbour_that_never_answers_is_waited_for_once() {
             .await;
     }
     net.others.is_stuck("changes.reach");
+    tokio::time::sleep(REACH_IS_ASKED_AGAIN).await;
     let began = tokio::time::Instant::now();
     let page = net.list().await;
     assert_eq!(rows(&page).len(), 5);
