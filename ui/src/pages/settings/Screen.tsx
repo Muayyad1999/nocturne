@@ -584,9 +584,19 @@ const SAMPLES: readonly { value: Exclude<ScreenSound, 'none'>; label: string }[]
   { value: 'chime', label: 'Chime' },
 ];
 
-/** What a browser needs before it lets a page sound by itself. Chrome's per-site Sound was tried in Chromium 159. */
-const ALLOWED_BY =
-  'In Chrome, set Sound to Allow in this site’s settings; in Firefox, set Autoplay to allow audio; for many computers there is the policy AutoplayAllowlist (Chrome and Edge).';
+/**
+ * What makes this browser let the page sound by itself, in the words of its
+ * own settings. The per-site Sound was tried, in Chromium 159; what Edge and
+ * Firefox call it is from what is written about them.
+ */
+function howToAllow(): string {
+  const agent = navigator.userAgent;
+  const forMany = 'for many computers there is the policy AutoplayAllowlist.';
+  if (agent.includes('Edg/')) return `add this site to Allow, under Media autoplay in Edge’s settings; ${forMany}`;
+  if (agent.includes('Firefox/')) return 'set Autoplay to Allow Audio and Video in this site’s permissions, beside the address.';
+  if (agent.includes('Chrome/')) return `set Sound to Allow in this site’s settings, beside the address; ${forMany}`;
+  return 'look for autoplay in its settings for this site.';
+}
 
 function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnapshot }) {
   const [sample, setSample] = useState(SAMPLES[0]!.value);
@@ -642,10 +652,10 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
         <Setting
           narrow
           label="Play sound without waiting for a click"
-          help={`For a wall screen, which nobody clicks after it reloads. The browser has to allow it. ${ALLOWED_BY} It takes effect when this page next loads.`}
+          help={`For a wall screen, which nobody clicks after it reloads. The browser has to allow it: ${howToAllow()} It takes effect when this page next loads.`}
           error={
             prefs.start_without_click && refusedAtLoad
-              ? `This browser did not allow it when this page loaded. ${ALLOWED_BY} Then load this page again.`
+              ? `This browser did not allow it when this page loaded. To allow it, ${howToAllow()} Then load this page again.`
               : undefined
           }
           saved={saved === 'start_without_click'}
@@ -797,7 +807,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
 function whyNoVoice(cannotSpeak: boolean, desktop: boolean): string {
   const here = desktop ? 'This computer’s web view' : 'This browser';
   if (cannotSpeak) return `${here} cannot speak, so nothing is said on this screen.`;
-  return `${here} offers no voice that speaks on this computer itself, and Nocturne never sends an alert to an online one. Voices are added in this computer’s speech settings.`;
+  return `${here} offers no voice that speaks on this computer itself, and Nocturne never sends an alert to an online one. Voices are added in this computer’s own settings (in Windows: Time & language → Speech).`;
 }
 
 /** Whether an alert is said is its channel's choice as well: which of those that ring here speak. */
@@ -927,7 +937,7 @@ function BrowserNotifications({ prefs, change, saved, channel }: Omit<Part, 'des
         window.focus();
         notification.close();
       };
-      setShown('One is on its way. If none appears, allow this browser’s notifications in this computer’s own settings.');
+      setShown('One is on its way.');
     } catch {
       // Chrome on Android lets only an installed application show them.
       setShown('This browser shows notifications only for installed applications, so this page cannot show any.');
@@ -967,7 +977,7 @@ const WHEN_NOTIFIED =
 
 const ABOUT_NOTIFICATIONS: Record<ReturnType<typeof useNotificationAccess>, string> = {
   default: WHEN_NOTIFIED,
-  granted: WHEN_NOTIFIED,
+  granted: `${WHEN_NOTIFIED} If none appears, this computer’s own settings hold them back (in Windows: System → Notifications).`,
   denied:
     'This browser was told to show none for this site. Allow them in the site’s settings, beside the address; this page notices by itself.',
   insecure:

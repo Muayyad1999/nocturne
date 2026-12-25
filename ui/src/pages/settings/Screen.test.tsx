@@ -728,9 +728,16 @@ describe('Settings → This screen', () => {
 
   it('sound without a click says what the browser needs, and goes on saying that it refused', async () => {
     const label = 'Play sound without waiting for a click';
-    await open();
-    expect(help(label)).toContain('In Chrome, set Sound to Allow in this site’s settings');
-    expect(help(label)).toContain('AutoplayAllowlist');
+    for (const [agent, what] of [
+      ['Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0', 'add this site to Allow, under Media autoplay in Edge’s settings; for many computers'],
+      ['Chrome/143.0.0.0 Safari/537.36', 'set Sound to Allow in this site’s settings, beside the address; for many computers'],
+      ['Gecko/20100101 Firefox/146.0', 'set Autoplay to Allow Audio and Video in this site’s permissions, beside the address.'],
+      ['Version/26.0 Safari/605.1.15', 'look for autoplay in its settings for this site.'],
+    ] as const) {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(`Mozilla/5.0 (…) ${agent}`);
+      await open();
+      expect(help(label)).toContain(`The browser has to allow it: ${what}`);
+    }
     await click(toggle(label));
     expect(kept()?.start_without_click).toBe(true);
     // Nothing was refused yet: it was not asked for when this page loaded.
@@ -865,7 +872,8 @@ describe('Settings → This screen', () => {
     expect(shown).toEqual([
       { title: 'Nocturne test notification', body: 'A test of the screen channel Nocturne screens. No device is in trouble.' },
     ]);
-    expect(result('Browser notifications')).toContain('One is on its way.');
+    expect(result('Browser notifications')).toBe('One is on its way.');
+    expect(help('Browser notifications')).toContain('System → Notifications');
     await click(toggle('Browser notifications'));
     expect(kept()?.browser_notifications).toBe(false);
     expect(button('Show one here')).toBeUndefined();
