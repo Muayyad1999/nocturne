@@ -472,7 +472,7 @@ impl World {
         // busy, a share of the frames dies in late collisions.
         let collided =
             !self.lossless && loaded && sender_full != receiver_full && dice >> 8 & 7 == 0;
-        // A second in which the noise at the far end leaves no rate at all.
+        // A second in which the far end of a radio link understands nothing.
         let drowned =
             !self.lossless && link.is_radio() && !self.air_carries((node_id, port), link_id);
         if lost || collided || drowned {
@@ -485,7 +485,7 @@ impl World {
                     format!("The frame is lost on the cable (packet-loss fault on the link out of {}).", port.short())
                 } else if drowned {
                     format!(
-                        "The frame is lost in the air: in this second the noise at the far end of the link out of {} is too strong for any rate.",
+                        "The frame is lost in the air: in this second the far end of the link out of {} cannot make out even the slowest rate.",
                         port.short()
                     )
                 } else {

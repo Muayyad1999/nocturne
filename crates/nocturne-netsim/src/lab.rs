@@ -579,6 +579,8 @@ impl Lab {
                 .and_then(|n| n.procs.get(proc))
                 .is_some_and(|p| !p.done)
         };
+        // A scan has its radio off the air from the moment it starts.
+        self.world.after_event();
         while running(&self.world) {
             match self.world.next_event_at() {
                 Some(at) if at <= limit => self.world.run_until(at),

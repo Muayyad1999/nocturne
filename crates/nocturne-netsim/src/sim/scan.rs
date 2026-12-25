@@ -154,11 +154,7 @@ impl World {
             .faults
             .values()
             .any(|fault| matches!(fault, Fault::ScanNeverEnds { node: at } if *at == node));
-        let Some(scan) = self
-            .nodes
-            .get_mut(&node)
-            .and_then(|n| n.procs.scan_mut(id))
-        else {
+        let Some(scan) = self.nodes.get_mut(&node).and_then(|n| n.procs.scan_mut(id)) else {
             return;
         };
         scan.hears(there);
@@ -196,9 +192,9 @@ impl World {
     /// or not they are busy, and the roots of the lab that serve there. A
     /// station announces nothing and is never decoded.
     fn decodable(&self, node: NodeId, port: IfId, channel: u32) -> Vec<Decoded> {
-        let second = Second::until(self.seed, self.now);
-        let row = Span::row(channel);
-        let noise = |except: Option<Mac>| self.ear(node, row, 20, except).noise_cdb(second);
+        let air = self
+            .ear(node, Span::row(channel), 20)
+            .listen(Second::until(self.seed, self.now));
         let mut there: Vec<Decoded> = self
             .sources_at(node)
             .iter()
@@ -209,7 +205,7 @@ impl World {
                 channel,
                 width: source.width_mhz,
                 signal_cdb: source.level_cdb,
-                noise_cdb: noise(Some(source.address)),
+                noise_cdb: air.noise_under(source.address),
                 name: source.name.clone(),
             })
             .collect();
@@ -234,7 +230,7 @@ impl World {
                 channel,
                 width: settings.width,
                 signal_cdb: settings.power_cdb(channel) - loss_cdb(loss),
-                noise_cdb: noise(None),
+                noise_cdb: air.noise_under(address),
                 name,
             });
         }

@@ -2,108 +2,14 @@
 //! its reads and the radio medium. All text here is the simulator's own
 //! output; nothing in it was recorded from a real radio.
 
+mod common;
+
+use common::radio::{advance_to, air, came_up, link_up, pair, radio, set, state};
+use common::{SECOND, exec};
 use nocturne_netsim::{
     CableKind, Fault, HostConfig, Lab, LabEvent, LabSpec, LinkId, NodeId, NodeOptions, NodeSpec,
     catalog, radio_catalog,
 };
-
-const SECOND: u64 = 1_000_000;
-
-fn radio(lab: &mut Lab, name: &str) -> NodeId {
-    lab.add_node("radio-bridge", Some(name), 0.0, 0.0).unwrap()
-}
-
-fn air(lab: &mut Lab, a: NodeId, b: NodeId, loss: f64) -> LinkId {
-    lab.add_link(
-        a,
-        "Dot11Radio0",
-        b,
-        "Dot11Radio0",
-        CableKind::Radio { path_loss_db: loss },
-    )
-    .unwrap()
-}
-
-fn exec(lab: &mut Lab, node: NodeId, command: &str) -> String {
-    lab.exec(node, command).unwrap()
-}
-
-/// Settings that are accepted print nothing.
-fn set(lab: &mut Lab, node: NodeId, settings: &[&str]) {
-    for setting in settings {
-        let out = exec(lab, node, &format!("radio Dot11Radio0 set {setting}"));
-        assert_eq!(out, "", "radio Dot11Radio0 set {setting}");
-    }
-}
-
-fn advance_to(lab: &mut Lab, at: u64) {
-    let now = lab.now();
-    assert!(at >= now, "the clock does not go back");
-    lab.advance(at - now);
-}
-
-/// `State` of the radio in `show radio brief`.
-fn state(lab: &mut Lab, node: NodeId) -> String {
-    let brief = exec(lab, node, "show radio brief");
-    brief
-        .lines()
-        .nth(1)
-        .and_then(|row| row.split_whitespace().nth(2))
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn link_up(lab: &Lab, link: LinkId) -> bool {
-    lab.snapshot()
-        .links
-        .iter()
-        .find(|l| l.id == link)
-        .is_some_and(|l| l.up)
-}
-
-/// The instants at which a node's radio came up, from its log.
-fn came_up(events: &[LabEvent], node: NodeId) -> Vec<u64> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            LabEvent::Syslog {
-                node: n,
-                time,
-                message,
-                ..
-            } if *n == node
-                && message == "Line protocol on Interface Dot11Radio0, changed state to up" =>
-            {
-                Some(*time)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// A root on 5745 and a non-root of the same name and key, across 78 dB.
-fn pair(station_list: &str) -> (Lab, NodeId, NodeId, LinkId) {
-    let mut lab = Lab::new("pair");
-    let root = radio(&mut lab, "TOWER-A");
-    let station = radio(&mut lab, "TOWER-B");
-    let link = air(&mut lab, root, station, 78.0);
-    set(
-        &mut lab,
-        root,
-        &["role root", "ssid TOWERS", "key 7Q2xLab", "channel 5745"],
-    );
-    set(
-        &mut lab,
-        station,
-        &[
-            "role non-root",
-            "ssid TOWERS",
-            "key 7Q2xLab",
-            &format!("scan-list {station_list}"),
-        ],
-    );
-    (lab, root, station, link)
-}
 
 #[test]
 fn a_link_forms_only_where_the_non_root_looks() {

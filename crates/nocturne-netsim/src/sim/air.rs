@@ -393,14 +393,12 @@ impl World {
     }
 
     /// What a radio hears on a channel of this width besides its own link.
-    /// `except`: a source that is being listened to and is not its own noise.
-    pub(crate) fn ear(&self, node: NodeId, span: Span, width: u32, except: Option<Mac>) -> Ear {
+    pub(crate) fn ear(&self, node: NodeId, span: Span, width: u32) -> Ear {
         Ear {
             quiet_cdb: quiet_cdbm(width),
             voices: self
                 .sources_at(node)
                 .iter()
-                .filter(|source| Some(source.address) != except)
                 .filter_map(|source| Voice::of(source, span, quiet_cdbm(width)))
                 .collect(),
         }
@@ -481,15 +479,40 @@ impl Ear {
             .iter()
             .filter(|voice| on(voice))
             .fold((self.quiet_cdb, 0), |(noise, penalty), voice| {
-                (
-                    noise.max(voice.level_cdb),
-                    penalty.max(voice.penalty_cdb),
-                )
+                (noise.max(voice.level_cdb), penalty.max(voice.penalty_cdb))
             })
     }
 
-    pub(crate) fn noise_cdb(&self, at: Second) -> i64 {
-        self.with(|voice| voice.transmits(at)).0
+    /// Who is heard in one second.
+    pub(crate) fn listen(&self, at: Second) -> Loudest {
+        let mut voices: Vec<(i64, Mac)> = self
+            .voices
+            .iter()
+            .filter(|voice| voice.transmits(at))
+            .map(|voice| (voice.level_cdb, voice.address))
+            .collect();
+        voices.sort_unstable_by(|a, b| b.cmp(a));
+        Loudest {
+            quiet_cdb: self.quiet_cdb,
+            voices,
+        }
+    }
+}
+
+/// Who a receiver hears in one second, the strongest first.
+pub(crate) struct Loudest {
+    quiet_cdb: i64,
+    voices: Vec<(i64, Mac)>,
+}
+
+impl Loudest {
+    /// The noise under a transmitter that is being listened to: it is not its
+    /// own noise.
+    pub(crate) fn noise_under(&self, address: Mac) -> i64 {
+        self.voices
+            .iter()
+            .find(|(_, who)| *who != address)
+            .map_or(self.quiet_cdb, |(level, _)| self.quiet_cdb.max(*level))
     }
 }
 
@@ -509,7 +532,7 @@ impl Reception {
     }
 
     pub(crate) fn noise_cdb(&self, at: Second) -> i64 {
-        self.ear.noise_cdb(at)
+        self.ear.with(|voice| voice.transmits(at)).0
     }
 
     /// What this direction carries in one second, in tenths of Mbit/s.
@@ -684,4 +707,312 @@ pub(crate) fn look(path: &Path, seed: u64, first: SimTime, every: u64, now: SimT
         at = at.saturating_add(every);
     }
     Look::NotBefore(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEED: u64 = 0xA1B2;
+
+    fn source(centre: u32, width: u32, level: f64) -> RfSource {
+        RfSource {
+            centre_mhz: centre,
+            width_mhz: width,
+            level_dbm: level,
+            decodable: width >= 20,
+            ..RfSource::default()
+        }
+    }
+
+    fn compiled(source: &RfSource) -> Source {
+        compile(source, Identity::listed(1)).unwrap()
+    }
+
+    fn voice(level_cdb: i64, busy: Busy, who: u8) -> Voice {
+        Voice {
+            level_cdb,
+            penalty_cdb: 0,
+            address: Mac([2, 0, 0, 0, 0, who]),
+            busy,
+        }
+    }
+
+    /// A 20 MHz reception at `snr_db` over the quiet level, against `voices`.
+    fn reception(snr_db: i64, voices: Vec<Voice>) -> Reception {
+        let quiet_cdb = quiet_cdbm(20);
+        Reception {
+            signal_cdb: quiet_cdb + snr_db * 100,
+            width_mhz: 20,
+            ear: Ear { quiet_cdb, voices },
+        }
+    }
+
+    /// A link that carries nothing in every second one voice at its root is on.
+    fn drowned_by(busy: Busy) -> Path {
+        Path {
+            at_station: reception(30, Vec::new()),
+            at_root: reception(30, vec![voice(-6000, busy, 7)]),
+        }
+    }
+
+    #[test]
+    fn a_source_counts_by_the_share_of_it_inside_and_leaks_from_beside() {
+        let channel = Span::channel(5745, 40, 10);
+        let taken = |centre: u32, width: u32| {
+            reduction_cdb(Span::around(i64::from(centre), width), channel)
+        };
+        // 5735 to 5775 is the channel. All of the source inside it: nothing off.
+        assert_eq!(taken(5745, 20), Some(0));
+        assert_eq!(taken(5755, 40), Some(0));
+        // Half and a quarter of it, by width.
+        assert_eq!(taken(5735, 20), Some(301));
+        assert_eq!(taken(5755, 80), Some(301));
+        assert_eq!(taken(5755, 160), Some(602));
+        // A sliver counts as a sixteenth, never as nothing.
+        assert_eq!(taken(5726, 20), Some(1204));
+        // Beside it, edge to edge: touching, 5, 10, 20, 35 and 40 MHz away.
+        assert_eq!(taken(5725, 20), Some(2000));
+        assert_eq!(taken(5720, 20), Some(2000));
+        assert_eq!(taken(5715, 20), Some(2800));
+        assert_eq!(taken(5705, 20), Some(4000));
+        assert_eq!(taken(5820, 20), Some(4000));
+        assert_eq!(taken(5825, 20), None);
+        assert_eq!(taken(5685, 20), None);
+        // Half a MHz of a 5 MHz source is a tenth of it: two sixteenths, up.
+        assert_eq!(taken(5777, 5), Some(903));
+    }
+
+    #[test]
+    fn a_source_is_on_for_the_share_of_the_seconds_it_is_given() {
+        for share in [0, 1500, 6000, 9900, WHOLE] {
+            let voice = voice(-6000, Busy::Constant(share), 7);
+            let on = (0..20_000)
+                .filter(|number| {
+                    voice.transmits(Second {
+                        seed: SEED,
+                        number: *number,
+                    })
+                })
+                .count() as f64
+                / 20_000.0;
+            let wanted = f64::from(share) / f64::from(WHOLE);
+            assert!((on - wanted).abs() < 0.01, "{on} for {wanted}");
+        }
+    }
+
+    #[test]
+    fn two_sources_and_two_seeds_do_not_keep_time_with_each_other() {
+        let half = Busy::Constant(5000);
+        let (a, b) = (voice(-6000, half.clone(), 1), voice(-6000, half, 2));
+        let agree = |x: (&Voice, u64), y: (&Voice, u64)| {
+            (0..4000)
+                .filter(|number| {
+                    let on = |(voice, seed): (&Voice, u64)| {
+                        voice.transmits(Second {
+                            seed,
+                            number: *number,
+                        })
+                    };
+                    on(x) == on(y)
+                })
+                .count()
+        };
+        // Half the seconds by chance, and not nearly all or none of them.
+        for matches in [agree((&a, SEED), (&b, SEED)), agree((&a, SEED), (&a, 9))] {
+            assert!((1850..2150).contains(&matches), "{matches}");
+        }
+        assert_eq!(agree((&a, SEED), (&a, SEED)), 4000);
+    }
+
+    #[test]
+    fn a_weekly_source_follows_the_hours_from_monday_and_begins_again() {
+        let mut hours = vec![0.0; HOURS_IN_A_WEEK];
+        hours[0] = 1.0;
+        hours[26] = 1.0;
+        let weekly = compiled(&RfSource {
+            busy: RfBusy::Weekly(hours),
+            ..source(5745, 20, -70.0)
+        });
+        let voice = Voice::of(&weekly, Span::row(5745), quiet_cdbm(20)).unwrap();
+        let on = |hour: u64, second: u64| {
+            voice.transmits(Second {
+                seed: SEED,
+                number: hour * 3600 + second,
+            })
+        };
+        assert!(
+            on(0, 0) && on(0, 3599) && !on(1, 0),
+            "Monday 00:00 to 01:00"
+        );
+        assert!(!on(25, 3599) && on(26, 0) && !on(27, 0), "Tuesday 02:00");
+        assert!(on(168, 0) && !on(169, 0), "the next Monday");
+        assert!(voice.busy.ever() && !voice.busy.always());
+    }
+
+    #[test]
+    fn a_source_is_found_on_the_lowest_channel_of_its_width_unless_it_says() {
+        for (centre, width, control) in [
+            (5745, 20, 5745),
+            (5755, 40, 5745),
+            (5775, 80, 5745),
+            (5815, 160, 5745),
+        ] {
+            assert_eq!(compiled(&source(centre, width, -70.0)).control_mhz, control);
+        }
+        let at = |control: u32| {
+            compile(
+                &RfSource {
+                    control_mhz: Some(control),
+                    ..source(5775, 80, -70.0)
+                },
+                Identity::listed(1),
+            )
+            .map(|s| s.control_mhz)
+        };
+        assert_eq!(at(5805), Ok(5805));
+        assert!(at(5755).is_err(), "between two of its channels");
+        assert!(at(5825).is_err(), "outside it");
+    }
+
+    /// The instant a link that came up at `from` drops, second by second and
+    /// without reading ahead: what the watch has to come to.
+    fn plainly(path: &Path, from: SimTime, until: SimTime) -> Option<SimTime> {
+        let mut low: Option<SimTime> = None;
+        let mut at = from;
+        while at < until {
+            let next = (at / SECOND + 1) * SECOND;
+            if path.carries(Second::at(SEED, at)) {
+                low = None;
+            } else {
+                let drops = *low.get_or_insert(at) + DROPS_AFTER;
+                if drops <= next {
+                    return Some(drops);
+                }
+            }
+            at = next;
+        }
+        None
+    }
+
+    #[test]
+    fn however_often_it_is_looked_at_a_link_drops_at_the_same_instant() {
+        let mut dropped = 0;
+        for (index, share) in [5000, 7000, 8500, 9500, WHOLE].into_iter().enumerate() {
+            let path = drowned_by(Busy::Constant(share));
+            for start in 0..40 {
+                let from = start * 7_300_111 + index as u64;
+                let wanted = plainly(&path, from, from + AHEAD);
+                let once = Watch::new(path.clone(), SEED, from);
+                assert_eq!(once.drops_at, wanted);
+                assert_eq!(once.look_again_at.is_none(), wanted.is_some());
+                let Some(drops_at) = wanted else {
+                    continue;
+                };
+                dropped += 1;
+                // Looked at again and again on the way there, with an air that
+                // turned out to be the same: what was under way still counts.
+                let mut watch = once;
+                let mut at = from;
+                while at < drops_at {
+                    let other = drowned_by(Busy::Constant(0));
+                    let changed = Watch {
+                        path: other,
+                        ..watch.clone()
+                    };
+                    assert!(changed.renewed(&changed.path, SEED, at).is_none());
+                    watch.look_again_at = Some(at);
+                    watch = watch.renewed(&path, SEED, at).unwrap();
+                    assert_eq!(watch.drops_at, Some(drops_at), "looked at {at}");
+                    at += 1_700_003;
+                }
+            }
+        }
+        assert!(dropped > 80, "{dropped} of 200 links dropped");
+    }
+
+    #[test]
+    fn noise_that_lets_a_link_through_once_starts_the_ten_seconds_again() {
+        let always = drowned_by(Busy::Constant(WHOLE));
+        let quiet = drowned_by(Busy::Constant(0));
+        // It gets loud at 5.25 s: ten seconds later the link is gone.
+        let up = Watch::new(quiet.clone(), SEED, 0);
+        assert_eq!((up.drops_at, up.look_again_at), (None, None));
+        let loud = up.renewed(&always, SEED, 5_250_000).unwrap();
+        assert_eq!(loud.drops_at, Some(15_250_000));
+        // Quiet again a microsecond before that, and loud again right after.
+        let saved = loud.renewed(&quiet, SEED, 15_249_999).unwrap();
+        assert_eq!(saved.drops_at, None);
+        let again = saved.renewed(&always, SEED, 15_250_000).unwrap();
+        assert_eq!(again.drops_at, Some(25_250_000));
+        // Loud in another way is still loud: the run goes on.
+        let mut other = always.clone();
+        other.at_root.signal_cdb -= 1;
+        let still = loud.renewed(&other, SEED, 12_000_000).unwrap();
+        assert_eq!(still.drops_at, Some(15_250_000));
+        assert!(loud.renewed(&always, SEED, 12_000_000).is_none());
+    }
+
+    #[test]
+    fn a_search_finds_at_the_first_of_its_looks_that_gets_through() {
+        let (first, every) = (5 * SECOND, 6 * SECOND);
+        for share in [0, 3000, 9000, 9900] {
+            let path = drowned_by(Busy::Constant(share));
+            for now in [0, first, first + 1, 90 * SECOND, 1234 * SECOND + 7] {
+                let wanted = (0..)
+                    .map(|round| first + round * every)
+                    .find(|at| *at >= now && path.carries(Second::at(SEED, *at)))
+                    .unwrap();
+                assert_eq!(
+                    look(&path, SEED, first, every, now),
+                    Look::Finds(wanted),
+                    "share {share} from {now}"
+                );
+            }
+        }
+        let never = drowned_by(Busy::Constant(WHOLE));
+        assert_eq!(look(&never, SEED, first, every, 0), Look::Never);
+        // Out of hearing in the quietest air is as good as never.
+        let far = Path {
+            at_station: reception(3, Vec::new()),
+            at_root: reception(30, Vec::new()),
+        };
+        assert_eq!(look(&far, SEED, first, every, 0), Look::Never);
+    }
+
+    #[test]
+    fn a_search_that_does_not_get_through_for_long_is_read_in_pieces() {
+        // One hour of the week lets it through: far beyond one piece.
+        let mut hours = vec![WHOLE; HOURS_IN_A_WEEK];
+        hours[100] = 0;
+        let path = drowned_by(Busy::Weekly(hours.into()));
+        let (first, every) = (5 * SECOND, 2 * SECOND);
+        let mut now = 0;
+        let mut pieces = 0;
+        let found = loop {
+            match look(&path, SEED, first, every, now) {
+                Look::Finds(at) => break at,
+                Look::NotBefore(at) => {
+                    assert!(at > now);
+                    now = at;
+                    pieces += 1;
+                }
+                Look::Never => panic!("it is let through on Friday"),
+            }
+        };
+        assert_eq!(
+            found,
+            100 * 3600 * SECOND + SECOND,
+            "looks fall on odd seconds"
+        );
+        assert!(pieces > 100, "{pieces}");
+    }
+
+    #[test]
+    fn levels_print_as_whole_decibels_rounded_half_up() {
+        assert_eq!(whole_db(-5550), -55);
+        assert_eq!(whole_db(-5551), -56);
+        assert_eq!(whole_db(-5549), -55);
+        assert_eq!(whole_db(-9498), -95);
+    }
 }

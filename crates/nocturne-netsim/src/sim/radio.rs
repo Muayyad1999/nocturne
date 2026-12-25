@@ -209,9 +209,9 @@ impl World {
     /// root's wait for radar?
     pub(crate) fn radio_converging(&self) -> bool {
         self.nodes.values().any(|n| {
-            n.radio_run
-                .values()
-                .any(|run| run.next_find.is_some() || (run.on.is_some() && run.serves_from > self.now))
+            n.radio_run.values().any(|run| {
+                run.next_find.is_some() || (run.on.is_some() && run.serves_from > self.now)
+            })
         })
     }
 
@@ -345,6 +345,7 @@ impl World {
                 .unwrap_or(assoc.watch);
             if watch.drops_at.is_some_and(|at| at <= now) {
                 self.drop_association(*radio);
+                self.log_lost(*radio, assoc.root);
             } else if let Some(held) = self.run_mut(*radio).and_then(|r| r.assoc.as_mut()) {
                 held.watch = watch;
             }
@@ -550,7 +551,7 @@ impl World {
         let end = |at: NodeId, from: &RadioSettings| Reception {
             signal_cdb: from.power_cdb(channel) - loss,
             width_mhz: r.width,
-            ear: self.ear(at, r.span(channel), r.width, None),
+            ear: self.ear(at, r.span(channel), r.width),
         };
         Some(Path {
             at_station: end(station.0, r),
@@ -586,6 +587,25 @@ impl World {
             }
             _ => false,
         }
+    }
+
+    /// Say why a link went that nobody touched.
+    fn log_lost(&mut self, station: (NodeId, IfId), root: (NodeId, IfId)) {
+        let Some((_, name)) = self.peer_side(root) else {
+            return;
+        };
+        self.with_node(station.0, |node, fx| {
+            node.log(
+                fx,
+                4,
+                "RADIO",
+                "LOST",
+                format!(
+                    "Interface {}, link to {name} lost: nothing got through for 10 seconds",
+                    station.1.name()
+                ),
+            );
+        });
     }
 
     /// A non-root loses its root and searches again from now.
@@ -836,6 +856,9 @@ impl World {
                 continue;
             };
             if let Some(run) = node.radio_run.get_mut(&radio.1) {
+                if (run.state, run.channel, run.width) != (state, channel, width) {
+                    self.changed.insert(radio.0);
+                }
                 run.state = state;
                 run.channel = channel;
                 run.width = width;
@@ -847,7 +870,10 @@ impl World {
             let Some(port) = node.ifs.get_mut(&radio.1) else {
                 continue;
             };
-            port.speed = speed;
+            if port.speed != speed {
+                port.speed = speed;
+                self.changed.insert(radio.0);
+            }
             if port.carrier != carrier {
                 port.carrier = carrier;
                 port.last_change = now;
