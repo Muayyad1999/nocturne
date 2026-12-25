@@ -34,6 +34,7 @@ Contents:
 | `config` | Fetch the configuration, diff two fetches, apply lines, save, arm a dead-man switch |
 | `policy` | Tell a read from a change, or from a command that interrupts service, before anything is sent — the AI and the automation never get past this |
 | `collect` | Fill the common model: interfaces, neighbours, VLANs, MAC table, ARP, routes, health, inventory, per-class QoS statistics, radios and their peers |
+| `radio` | Read radios that sit in menus a device may or may not have, and ask each radio for what its listing does not say |
 | `snmp` | Read CPU, memory and temperature without a login |
 
 Everything is optional. A profile with nothing but a prompt and a read-only
@@ -486,6 +487,7 @@ are tables.
 | `when` | Keep a row only when this expression is true. |
 | `merge_on` | Merge this step's rows into earlier rows matched on this model field, instead of adding rows. |
 | `optional` | A failure is recorded and skipped instead of failing the kind. |
+| `stack`, `absent`, `per`, `for` | For steps of `radio` and `radio_peers` only: see [`radio`](#radio-the-radio-stacks). |
 
 A dotted key fills a nested field: `counters.in_errors`, `extra.image`.
 
@@ -506,8 +508,12 @@ What happens when things go wrong is fixed, and worth knowing:
 * a number that does not fit in 64 bits — printed that large, or the sum of
   two that are — is left out and counted, never cut down to the largest
   number that does fit;
+* a radio stack that could not be listed fails the whole kind, `optional` or
+  not, and one the device does not have is empty: see
+  [`radio`](#radio-the-radio-stacks);
 * the message of a problem quotes what the device printed, up to 2 000
-  characters of it.
+  characters of it, with `********` for every value `config.secrets` finds in
+  what the device printed.
 
 ### The `qos` kind
 
@@ -586,7 +592,7 @@ problem:
 | Field | Meaning |
 |---|---|
 | `interface` | The radio interface. |
-| `stack` | Which of the platform's radio stacks the row was read from (RouterOS: `wireless`, `wifi`, `w60g`). |
+| `stack` | Which of the platform's radio stacks the row was read from (RouterOS: `wireless`, `wifi`, `w60g`). The collector writes it, from the step's own `stack`; leave it out of `map`. |
 | `role` | `master` (the end that owns the frequency: an access point, a bridge), `slave` (the end that looks for it: a station) or `other` (a mode that is neither, such as a sniffer or an alignment mode). Map the platform's mode words onto these three, and give nothing when the mode was not read: any other word is refused, and a mode nobody read is not `other`. |
 
 Everything else is optional, and a figure the device does not print is left
@@ -639,11 +645,94 @@ care:
 Ask the device for the properties you map and nothing else (RouterOS:
 `proplist=`): some platforms print a wireless passphrase in a full listing.
 
-What a profile cannot write yet: a step runs its command once per device,
-so a command that has to be run once for each radio (RouterOS's
-`/interface wireless monitor wlan1 once`) has no step to go in; and a
-platform without a radio package answers the read with an error, which is a
-failed read like any other, not an empty table.
+### `radio`: the radio stacks
+
+A *stack* is one of the menus a platform keeps radios in, with commands and
+words of its own. RouterOS has `wireless`, `wifi` and `w60g`, and a router may
+have any of them or none. Declare each under `radio.stacks`, by the word its
+menu has on the device, and say on every step of `radio` and `radio_peers`
+which one it reads:
+
+```yaml
+# profile
+id: example_radios
+name: Example (two radio stacks)
+description: A router with radios in either of two menus, in both, or in neither.
+maturity: experimental
+interface_names: verbatim
+cli:
+  errors: ['^(?:bad command name|expected end of command|not enough permissions)\b']
+config:
+  secrets: ['\bpassphrase="(?P<secret>[^"]*)"']
+policy:
+  read_only: ['^/interface [\w-]+ (?:print\b|monitor [\w.-]+ once$)']
+radio:
+  stacks:
+    wireless:
+      values: {interface: '[\w.-]+'}
+    w60g: {}
+collect:
+  radio:
+    - command: /interface wireless print detail proplist=name,mode
+      stack: wireless
+      absent: ['^bad command name wireless\b']
+      parser: kv
+      map:
+        interface: name
+        mode: mode
+        role: "'master' if mode == 'ap-bridge' else 'slave' if mode == 'station' else 'other' if mode else none"
+        enabled: "'X' not in flags"
+    - command: /interface wireless monitor {interface} once
+      stack: wireless
+      per: row
+      for: enabled
+      merge_on: interface
+      parser: colon
+      map: {state: status}
+    - command: /interface w60g print detail proplist=name,mode
+      stack: w60g
+      absent: ['^bad command name w60g\b']
+      parser: kv
+      map:
+        interface: name
+        mode: mode
+        role: "'master' if mode in ['ap-bridge', 'bridge'] else 'slave' if mode else none"
+```
+
+| Key of a step | Meaning |
+|---|---|
+| `stack` | The stack the step reads. **Required** in the two radio kinds, and written into every row the step lists. |
+| `absent` | Patterns for the answers that mean the device has no such stack. Only on a step that lists one. |
+| `per: row` | Run the command once for each radio of the stack, with the radio's name in place of `{interface}`, and add what it reads to that radio's row. Only in `radio`, and always with `merge_on: interface`. |
+| `for` | Which of those radios: an expression over the row so far (`for: enabled`). Without it, all of them. |
+
+Four rules, because the difference between "no radio" and "could not look" is
+what everything built on these rows depends on:
+
+* **A stack the device does not have is empty, not failed.** `absent` says
+  how the device answers for a menu it does not know. Each pattern must hold
+  the menu's word: RouterOS says `bad command name` to every word it does not
+  know, and a mistyped `prnt` must not read as "no radio".
+* **A stack that could not be listed fails the kind**, whatever the other
+  stacks gave and also when the step is `optional`: a table without it would
+  say that the device has none of its radios. Nothing is stored, what was read
+  before stays, and the problem names every stack that failed. An answer
+  nobody declared counts as a failure with the `kv` parser; with another
+  parser, make sure `cli.errors` knows how the device refuses.
+* **A listing that asks for certain properties never falls back to one that
+  asks for all of them.** Once a listing of a stack is refused, no other step
+  of that stack is run: the full listing is the one with the passphrase in it.
+* **A name is checked before it goes into a command.** On most platforms a
+  radio can be called anything. `values.interface` is the pattern the *whole*
+  name must match, and the command with the name in it must be read-only under
+  `policy`: a radio named `scan` would turn `monitor {interface}` into a
+  survey. A radio that fails either test is still listed, is not asked for
+  more, and is named in a **partial** problem. Write the pattern for plain
+  words; nothing is quoted or escaped for you.
+
+The steps that list a stack are run first, wherever they stand, and then the
+others in their order. A radio that does not answer ends the session: this way
+it costs the details that were still to be asked for, and never a listing.
 
 ### `snmp`
 
@@ -1047,8 +1136,12 @@ cargo run -p nocturne-drivers --example try_profile -- my_profile.yaml ./capture
 The file names are the command with everything that is not a letter, a digit,
 `.`, `+` or `-` turned into `_`: `show version` → `show_version.txt`,
 `/ip route print detail` → `ip_route_print_detail.txt`,
-`cat /proc/meminfo` → `cat_proc_meminfo.txt`. Run it without a directory and
-it prints the names the profile expects.
+`cat /proc/meminfo` → `cat_proc_meminfo.txt`. A command that is run for each
+radio (`per: row`) has a file for each: the name of the command as the profile
+writes it, `@`, and the radio, so `/interface wireless monitor {interface} once`
+for `wlan1` → `interface_wireless_monitor_interface_once@wlan1.txt`. What
+cannot stand in a file name is written as its bytes (`0/1` → `0%2F1`). Run it
+without a directory and it prints the names the profile expects.
 
 ### Before it ships
 
@@ -1068,7 +1161,8 @@ policy.yml      read_only / change / disruptive / dangerous: commands with the c
 detect.yml      banner / snmp / probe, each with `match` and `reject`, judged against the
                 whole pack: evidence that must select this profile, and evidence that must not
 captures/<case>/
-                <command slug>.txt — the recorded output of each command, verbatim
+                <command slug>.txt — the recorded output of each command, verbatim;
+                <command slug>@<interface>.txt for a command run for each radio
                 expect.yml       — per kind, the exact row `count` and the `rows` that must
                                    come out (each row is found by its first field; every
                                    field listed must match exactly). `count: 0` with no
@@ -1203,4 +1297,6 @@ anonymise and cite it.
 - [ ] Test data under `tests/profiles/<id>/`, with `SOURCE.md` saying where
       every capture came from, and `origin:` saying what it is. Nothing that
       was not recorded from a device is called a recording.
+- [ ] A radio listing asks for the properties it maps and no others, and
+      `absent` says how the device answers when it has no such menu.
 - [ ] A read with no recording behind it is listed under `unverified`.

@@ -35,8 +35,17 @@ pub struct Recorded { /* command → output; unknown command → DriverError::Re
 impl Recorded {
     pub fn new() -> Recorded;
     pub fn with(self, command: &str, output: &str) -> Recorded;
+    /// The device refuses `command`, with this line.
+    pub fn refusing(self, command: &str, error: &str) -> Recorded;
     pub fn commands_run(&self) -> &[String];
 }
+
+/// The file name (without `.txt`) a command's output is recorded under, the
+/// one for a command run for one radio (`<slug>@<interface>`), and the command
+/// a name stands for.
+pub fn command_slug(command: &str) -> String;
+pub fn row_slug(command: &str, interface: &str) -> String;
+pub fn recorded_command(platform: &Platform, name: &str) -> Result<String, String>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StepReport {
@@ -121,6 +130,51 @@ Semantics (write them into the module docs and `docs/profiles.md`):
 * A failing step: `optional: true` → recorded in `steps`, collection goes on.
   Otherwise the kind fails only if **no** step produced rows; if an earlier
   step succeeded the kind is kept and a `Partial` problem recorded.
+* **Radio stacks** (`src/radio.rs`). A platform keeps its radios in menus of
+  its own, its *stacks*; the profile declares them in `radio.stacks`, each by
+  the word its menu has. Every step of `radio` and `radio_peers` has a
+  `stack`, which must be a declared one, and no step of another kind has it.
+  The collector writes it into each `radio` row the step lists (`map.stack` is
+  a load error); a `radio_peers` row has no such field.
+  * *A step that lists a stack* is one with neither `merge_on` nor `per`. These
+    run before the other steps of the kind, in their order: a radio that does
+    not answer costs the session, and must not cost a listing.
+  * *Absent is empty.* `absent` on a listing step holds patterns for the
+    answers that mean the device has no such stack: zero rows, read, no
+    problem. The answer is the line the device refused the command with
+    (`cli.errors`), or a whole output of one line that the parser places
+    nothing of. Each pattern must hold the stack's word, as a word of its own,
+    and so must the command; what the pattern matched must hold it again when
+    the answer comes, because a device gives the same answer to any wrong word
+    and a mistyped sub-command is a failure.
+  * *Anything else is a failure, and fails the kind.* When a listing fails (a
+    timeout, "not enough permissions"), nothing is stored whatever the other
+    stacks gave, and `optional` changes nothing: a table without that stack
+    would say it is empty. The `Failed` problem names every stack that could
+    not be listed. The other stacks are still listed, for that; no other step
+    is run, so a listing with `proplist=` that is refused never falls back to
+    an unrestricted one of the same stack.
+  * A listing read with the `kv` parser that gives no rows and yet prints
+    something other than its legend and echoed log lines has failed. The other
+    parsers cannot tell a header from a refusal; there `cli.errors` must know
+    the refusals.
+* **A command per radio.** A step of `radio` with `per: row` runs its command
+  once for each row whose `stack` is the step's and for which `for` (an
+  expression over the row so far, plus `row` and `facts`; optional) is truthy,
+  with that row's `interface` in place of `{interface}`. What it reads fills
+  that row's empty fields; `merge_on: interface` is required and says so. Each
+  command sent has a `StepReport` of its own; a step with no radio to run for
+  is reported once, `ok` and `skipped`.
+  * The whole name must match `radio.stacks.<stack>.values.interface`; a name
+    with a control character in it, or a blank one, never does. The command
+    with the name in it is then classified, and is sent only when it is
+    read-only.
+  * A radio that fails either test, or whose `for` cannot be evaluated, is not
+    asked. It stays in the table, its step is reported as not run with the
+    reason, and one `Partial` problem names all such radios.
+  * At load the command is judged with a few common names in it, those the
+    pattern admits, and refused when it is read-only with none of them. When
+    the pattern admits none of them, only the check before sending is left.
 * Rows become model structs through serde (`model.rs` has lenient
   deserialisers). A row that does not deserialise is dropped and counted in
   one `Partial` problem per kind that quotes the first offending row's error,
@@ -140,6 +194,15 @@ Semantics (write them into the module docs and `docs/profiles.md`):
 * The message of every `Problem`, and a step's `error`, is cut at 2 000
   characters with a note of how many were left out: both quote device
   output, and a device can print a line of any length.
+* Before that, and before the row a problem quotes is cut, every value
+  `config.secrets` finds in what the device printed during the collection is
+  replaced by `********`, however the message spells it: as printed, with its
+  escapes read, inside JSON. The patterns are asked about the output and not
+  about the message, whose own words they would hide ("the `key=value` form").
+  A value under four characters, a number under six digits and a value that is
+  part of one of the profile's own commands is hidden only where it stands
+  behind its key, as the device printed it. `map_output` does the same for the
+  error it returns.
 * Interface names are canonicalised (`ifname::long`) in every model field
   that holds one (`Interface.name`, `Interface.parent`, `Interface.members`,
   `Neighbor.local_interface`, `MacEntry.interface`, `MacEntry.bridge`,
