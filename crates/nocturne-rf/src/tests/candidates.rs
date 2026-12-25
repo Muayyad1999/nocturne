@@ -101,6 +101,20 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
         input.policy.bins.assumed_busy = assumed_busy;
         unscored(&input, "the setting assumed_busy is not a fraction");
     }
+    let mut input = clean();
+    input.policy.min_ratio = 0.0;
+    unscored(
+        &input,
+        "headroom, mac_efficiency and min_ratio must be over 0",
+    );
+    // A leak whose steps are out of order would give a far radio the leak of
+    // a near one.
+    let mut input = clean();
+    input.policy.leak.swap(0, 1);
+    unscored(&input, "the steps of the leak are not in rising order");
+    let mut input = clean();
+    input.link.nss = 0;
+    unscored(&input, "the link reports no spatial stream");
     // A table whose modulations carry nothing gives a need of nothing to a
     // link whose need is not known: every share would be divided by zero.
     let mut input = clean();
@@ -298,6 +312,19 @@ fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
     share(n1.gain.unwrap(), 0.42, 0.420);
     assert_eq!(n1.decision, Decision::Proposal);
     assert!(n1.trial);
+    // How often the neighbour sends nobody measured: the baseline rests on
+    // it, and the evaluation says so although the best channel does not.
+    assert_eq!(current.assumed, vec!["occupancy at the master"]);
+    assert!(quiet.assumed.is_empty(), "{:?}", quiet.assumed);
+    assert_eq!(n1.assumed, vec!["occupancy at the master"]);
+    // A radio that reported no floor of its own: the quiet level is the
+    // default, and is named at that end.
+    let mut no_floor = input.clone();
+    no_floor.link.master.surveys[0].survey.noise_floor_dbm = None;
+    assert_eq!(
+        scored(&evaluate(&no_floor), ch(5795, 40)).assumed,
+        vec!["noise floor at the master"]
+    );
     let row_2 = n1
         .held_by
         .iter()
@@ -373,6 +400,28 @@ fn a_channel_never_surveyed_is_unknown_and_is_never_scored_as_clean() {
         finding.text,
         "a survey of the slave: it covered one channel (5755 MHz); the order is: prepare the \
          slave's list, survey, evaluate"
+    );
+
+    // Two narrow surveys of the slave are both described, once each.
+    let mut twice = input.clone();
+    let mut other = twice.link.slave.surveys[0].clone();
+    other.survey.covered.control_mhz = vec![5765, 5765];
+    twice
+        .link
+        .slave
+        .surveys
+        .extend([other, twice.link.slave.surveys[0].clone()]);
+    let texts: Vec<String> = evaluate(&twice)
+        .findings
+        .into_iter()
+        .map(|finding| finding.text)
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "surveys of the slave: it covered one channel (5755 MHz); it covered one channel (5765 \
+             MHz); the order is: prepare the slave's list, survey, evaluate"
+        ]
     );
 
     // With the list `default`, what the survey walked cannot be shown: it
@@ -540,6 +589,9 @@ fn a_radar_channel_is_priced_and_never_chosen() {
     );
     assert_eq!(t7a.decision, Decision::Stay);
     assert!(t7a.findings.is_empty(), "{:?}", t7a.findings);
+    // Neither is a target: the higher score is shown first.
+    let shown: Vec<Channel> = t7a.candidates.iter().map(|c| c.channel).collect();
+    assert_eq!(shown, vec![ch(5510, 40), ch(5795, 40)]);
 
     // T7b: busier, and no radar history. The radar channel would gain
     // 0.510: it is the best channel, shown with what it would cost and not
@@ -633,6 +685,20 @@ fn a_channel_with_no_radar_mark_is_a_radar_channel() {
         vec!["radar status unknown at the master"]
     );
     assert_eq!(unmarked.best, None);
+    // The best channel is not offered for it, and is not called a radar
+    // channel: nobody said that it is.
+    let said = |outcome: &Outcome| -> Vec<String> {
+        outcome.findings.iter().map(|f| f.text.clone()).collect()
+    };
+    assert_eq!(
+        said(&unmarked),
+        vec![
+            "5795/40 scores 0.950 and would gain 0.370, over the 0.20 a radar channel would have to \
+             clear: its radar status is not known, which counts as a radar channel, shown with what \
+             it would cost and never offered"
+        ]
+    );
+    assert!(said(&one_radar)[0].contains("clear: it is a radar channel, shown"));
     // A list whose read has not been checked is no list: unknown again.
     let mut unchecked = input.clone();
     unchecked
@@ -737,6 +803,21 @@ fn another_width_is_shown_and_never_chosen() {
     assert_eq!(t4.decision, Decision::Stay);
     assert_eq!(t4.findings.len(), 1);
     assert_eq!(t4.findings[0].kind, FindingKind::NarrowerWouldServe);
+
+    // Where the link carries nothing now, no number of times is a ratio.
+    let mut dead = input.clone();
+    dead.link.slave.surveys = vec![super::fixtures::fresh(usage(
+        "s",
+        End::Slave,
+        &[(5745, 20, -40.0, 100.0)],
+    ))];
+    let dead = evaluate(&dead);
+    assert_eq!(dead.base, Some(0.0));
+    assert_eq!(
+        dead.findings[0].text,
+        "5795/40 scores 0.312 and would gain 0.312: it is 40 MHz wide where the link is 80, and no \
+         width is changed, so it is shown and not offered"
+    );
 
     // The same spectrum with its control channel at the other end is another
     // layout: the slave would look for the master where it is not.
@@ -1049,6 +1130,19 @@ fn an_unseen_slaves_power_is_an_assumption_and_a_lower_limit_on_the_masters_list
     figure(t9b.required.unwrap(), 0.2, 0.20, 2);
     assert_eq!(t9b.decision, Decision::Proposal);
     assert!(t9b.trial);
+    assert_eq!(
+        t9b.held_by,
+        vec![
+            "row 2 (measured): 5755/40 at the slave: assumed no better than now; 5795/40 at the \
+             slave: assumed no better than now",
+            "row 3 (both ends seen): no survey at the slave",
+            "row 4 (explained): what the link achieves on its current channel is not known",
+            "row 5 (persistence): surveys of 5795/40 that qualified on 1 day at the master and 0 \
+             different days at the slave within the last 5 days, where 3 different days are needed \
+             at each end, one of them taken in the busy hours; none at the slave was",
+            "row 7 (fresh): no survey of 5795/40 at the slave"
+        ]
+    );
 
     // Variant: the master's list gives 5795 a lower figure than 5755. A slave
     // in a fixed-power mode that followed would transmit above that limit,
@@ -1339,6 +1433,53 @@ fn a_power_limit_that_would_drop_an_unsurveyed_end_is_no_target() {
             "busy SNR 10.0 dB at the slave"
         ]
     );
+    // 13.996 dB is the 14 a channel must promise, in whole hundredths, and
+    // 13.994 is not.
+    let present = input.link.slave.present.as_mut().unwrap();
+    present.quiet_snr_db = 23.996;
+    present.busy_snr_db = 23.994;
+    assert_eq!(
+        reasons(&input, ch(5795, 40)),
+        vec!["busy SNR 14.0 dB at the slave"]
+    );
+}
+
+#[test]
+fn a_neighbour_beside_a_measured_channel_makes_its_figure_what_was_heard() {
+    // The master measured 5795/40 clean in the busy hours, and scanned the
+    // rest: on 5825/20, touching it, it decoded a neighbour whose leakage
+    // reaches the channel. How often that one sends nobody measured, and the
+    // figure holds its share: it is as good as what was heard.
+    let mut input = t1();
+    let mut measured = usage("m", End::Master, &[]);
+    measured.rows.truncate(2);
+    measured.rows[0].control_mhz = 5785;
+    measured.rows[1].control_mhz = 5805;
+    let heard = scan(
+        "m-scan",
+        End::Master,
+        &[5745, 5765, 5825],
+        -92,
+        ch(5755, 40),
+        vec![network("4C:5E:0C:11:22:33", 5825, 20, -60)],
+    );
+    input.link.master.surveys = vec![
+        super::fixtures::fresh(measured),
+        super::fixtures::fresh(heard),
+    ];
+    let beside = evaluate(&input);
+    let candidate = scored(&beside, ch(5795, 40));
+    assert_eq!(candidate.ends.master.busy, 1.0);
+    assert_eq!(candidate.evidence.master, Class::Heard);
+    assert_eq!(candidate.assumed, vec!["occupancy at the master"]);
+
+    // A neighbour too faint for its leakage to matter lends the channel
+    // nothing, and leaves it measured.
+    input.link.master.surveys[1].survey.networks[0].signal_dbm = Some(-80);
+    let faint = evaluate(&input);
+    let candidate = scored(&faint, ch(5795, 40));
+    assert_eq!(candidate.ends.master.busy, 0.0);
+    assert_eq!(candidate.evidence.master, Class::Measured);
 }
 
 #[test]

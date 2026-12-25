@@ -168,6 +168,18 @@ fn a_prediction_far_from_what_the_link_achieves_moves_nothing_either_way() {
     let unknown = achieving_t1(None);
     assert!(held_by_row(&unknown.held_by, 4), "{:?}", unknown.held_by);
 
+    // 0.150 apart is within 0.15, though 0.73 less 0.58 comes out a hair over
+    // it in floating point; 0.151 is not.
+    let at_the_bound = achieving_t1(Some(0.73));
+    assert!(at_the_bound.achieved.unwrap() - at_the_bound.current.as_ref().unwrap().a > 0.15);
+    assert!(
+        !held_by_row(&at_the_bound.held_by, 4),
+        "{:?}",
+        at_the_bound.held_by
+    );
+    assert!(at_the_bound.findings.is_empty());
+    assert!(held_by_row(&achieving_t1(Some(0.731)).held_by, 4));
+
     // Within 0.15 it is explained, and row 4 is not among what holds it.
     let explained = achieving_t1(Some(0.58));
     assert!(
@@ -334,6 +346,49 @@ fn ties_go_to_the_channel_that_harms_less_and_stands_farther_from_the_operators_
         order(&evaluate(&beside_own)),
         vec![ch(5825, 20), ch(5765, 20)]
     );
+}
+
+#[test]
+fn the_links_own_peer_is_no_network_to_keep_away_from() {
+    // On 5765/20 the slave's scan decodes its own master and nothing else.
+    // 5745/20 and 5805/20 are clean and equal; the one touches the channel in
+    // use, the other lies 20 MHz off. That is no distance from anybody: the
+    // master will not be there after the move. The lower goes first.
+    let walked = [5745, 5765, 5785, 5805];
+    let mut input = link(
+        ch(5765, 20),
+        vec![scan(
+            "m",
+            End::Master,
+            &walked,
+            -95,
+            ch(5765, 20),
+            Vec::new(),
+        )],
+        vec![scan(
+            "s",
+            End::Slave,
+            &walked,
+            -95,
+            ch(5765, 20),
+            vec![network(super::fixtures::MASTER_MAC, 5765, 20, -55)],
+        )],
+    );
+    input.candidates = candidates(&[ch(5745, 20), ch(5805, 20)]);
+    let order: Vec<_> = evaluate(&input)
+        .candidates
+        .iter()
+        .map(|c| c.channel)
+        .collect();
+    assert_eq!(order, vec![ch(5745, 20), ch(5805, 20)]);
+    // A stranger there is one to keep away from.
+    input.link.slave.surveys[0].survey.networks[0].address = "4C:5E:0C:11:22:33".to_string();
+    let order: Vec<_> = evaluate(&input)
+        .candidates
+        .iter()
+        .map(|c| c.channel)
+        .collect();
+    assert_eq!(order, vec![ch(5805, 20), ch(5745, 20)]);
 }
 
 #[test]

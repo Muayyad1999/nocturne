@@ -148,21 +148,11 @@ impl<'a> Ctx<'a> {
             need,
             master: EndEvidence::new(End::Master, &link.master, policy, &[]),
             slave: EndEvidence::new(End::Slave, &link.slave, policy, &[]),
-            others: {
-                // Taken in an order of their own, as the site's radios are
-                // (`EndEvidence::new`): the harm is a sum.
-                let mut others: Vec<&OtherLink> = input.others.iter().collect();
-                others.sort_by(|a, b| {
-                    a.link
-                        .id
-                        .cmp(&b.link.id)
-                        .then_with(|| key(&a.link.current).cmp(&key(&b.link.current)))
-                });
-                others
-                    .into_iter()
-                    .map(|other| Other::new(other, input))
-                    .collect()
-            },
+            others: input
+                .others
+                .iter()
+                .map(|other| Other::new(other, input))
+                .collect(),
         }
     }
 
@@ -295,8 +285,8 @@ impl<'a> Ctx<'a> {
                 Err(why) => assumed.push(format!("the harm to link {}: {why}", other.link.id)),
             }
         }
-        // Two links given under one name would otherwise still be added, and
-        // named, in the input's order.
+        // A sum changes in its last digit with the order it is taken in; the
+        // links' order is the caller's.
         terms.sort_by(f64::total_cmp);
         assumed.sort();
         assumed.dedup();

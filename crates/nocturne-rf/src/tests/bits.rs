@@ -427,3 +427,47 @@ fn the_answer_does_not_depend_on_the_order_of_a_surveys_rows_and_networks() {
     }
     assert_eq!(evaluate(&turned), first);
 }
+
+#[test]
+fn a_modulation_does_not_hang_on_the_order_two_radios_were_listed_in() {
+    // A neighbour with a radio of the operator's beside it, which hears two
+    // radios of this link from 5765/20. The three powers added one way round
+    // put its signal-to-noise a hair over 15.995 dB, which rounds to the 16 a
+    // modulation needs, and the other way round a hair under it: 78 Mbit/s,
+    // or 52. They are taken by name, whichever way they were listed.
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20)]);
+    let mut neighbour = link(
+        ch(5785, 20),
+        vec![usage("l2-m", End::Master, &[])],
+        vec![usage("l2-s", End::Slave, &[])],
+    )
+    .link;
+    neighbour.id = "link-2".to_string();
+    neighbour.master.signal_dbm = Some(-50.749_339_856_033_68);
+    neighbour.master.own = vec![own("MAST/L9", 5825, -58.3)];
+    let hears = |name: &str, coupled_dbm: f64| Coupling {
+        end: End::Master,
+        name: name.to_string(),
+        addresses: Vec::new(),
+        coupled_dbm: Some(coupled_dbm),
+        synchronised: false,
+    };
+    let radios = [hears("MAST/L1", -53.1), hears("MAST/L1-spare", -47.9)];
+    let mut other_way = radios.to_vec();
+    other_way.reverse();
+    for couplings in [radios.to_vec(), other_way] {
+        input.others = vec![OtherLink {
+            link: neighbour.clone(),
+            couplings,
+        }];
+        let outcome = evaluate(&input);
+        let harm = scored(&outcome, ch(5765, 20)).harm;
+        // 1 less 78 of 173.3.
+        assert!((harm - 0.55).abs() < 1e-12, "{harm}");
+    }
+}

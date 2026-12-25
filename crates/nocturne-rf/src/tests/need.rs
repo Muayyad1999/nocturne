@@ -252,6 +252,18 @@ fn a_need_beyond_every_number_is_refused_and_an_ht_band_stands_in_with_its_own_t
          more"
     );
 
+    // A split a device cannot have reported.
+    for downlink_share in [0.0, 1.0, 1.5, -0.2] {
+        input.link.need = NeedInput {
+            downlink_share: Some(downlink_share),
+            ..traffic(10.0, 10.0)
+        };
+        assert_eq!(
+            evaluate(&input).why,
+            "the need cannot be formed: the device's airtime split is not a share between 0 and 1"
+        );
+    }
+
     // A band whose table is `ht` stops at index 7: two streams carry 270
     // Mbit/s at 40 MHz at most, and that is what stands in for an unknown need.
     input.link.need = NeedInput::default();
