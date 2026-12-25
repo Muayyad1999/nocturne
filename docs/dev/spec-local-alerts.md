@@ -1411,8 +1411,8 @@ And what this review settled:
     `nocturne.screen`.
 23. **No display test is added to `tests/launch.rs`**: it cannot raise an
     alert inside the application it launches. The desktop's display
-    behaviour is checked by hand under `xvfb-run` and recorded, and its
-    decisions are unit tests.
+    behaviour is checked by hand, under `xvfb-run` and on a Windows desktop,
+    and recorded, and its decisions are unit tests.
 
 ## Open
 

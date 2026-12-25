@@ -13,8 +13,8 @@
 //! that is active, taking back included. The flashing for a critical alert
 //! ends there by itself; the four flashes for any other do not, and somebody
 //! who clicked the notification came to a window whose button went on
-//! flashing for three seconds. So a request is taken back before the program
-//! brings the window forward as well.
+//! flashing for two or three seconds. So a request is taken back before the
+//! program brings the window forward as well.
 //!
 //! A window hidden in the tray has no taskbar button to flash, and is asked
 //! for nothing: Windows would show the flashes on the button it comes back
@@ -65,6 +65,8 @@ pub fn urgency(severity: &str) -> UserAttentionType {
 /// made on another one would wait in the event loop's queue while the
 /// focus that answers it is handled at once, and would then be carried out
 /// after it had been taken back: a window flashing in front of the person.
+/// `take_back` may be called on any: what it asks goes through the queue
+/// that the window's coming forward goes through after it.
 #[derive(Debug, Default)]
 pub struct Attention {
     focused: AtomicBool,
@@ -242,7 +244,9 @@ mod tests {
         let from = shell
             .find("fn bring_forward(")
             .expect("the shell brings its window forward in one place");
-        let to = from + shell[from..].find("\n}\n").expect("a function ends");
+        // The first brace in the first column. Not a whole line: a checkout
+        // on Windows ends them differently.
+        let to = from + shell[from..].find("\n}").expect("a function ends");
         let body = &shell[from..to];
         let at = |step: &str| {
             body.find(step).unwrap_or_else(|| {
