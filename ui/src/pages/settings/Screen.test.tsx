@@ -597,6 +597,9 @@ describe('Settings → This screen', () => {
       // What keeps sound back can be undone from here, and only what would sound can be muted.
       expect(Boolean(button('Unmute')), label).toBe(/^Muted|also muted/.test(`${label}${text}`));
       expect(Boolean(button('Mute here')), label).toBe(/^(Sound on|Muted|Quiet hours)/.test(label));
+      // Whatever has to be put right in Monitoring is one press away.
+      expect(main().querySelectorAll('a').length).toBeGreaterThan(text.includes('Monitoring') ? 1 : 0);
+      for (const link of main().querySelectorAll('a')) expect(link.getAttribute('href')).toBe('/monitoring/rules');
     }
 
     vi.stubGlobal('AudioContext', undefined);
@@ -658,13 +661,21 @@ describe('Settings → This screen', () => {
     expect(kept()?.listen).toEqual(['night']);
     await click(radio('Every screen channel'));
     expect(kept()?.listen).toBe('all');
-    // Whoever only looked gets the ticks back, without those of a channel deleted meanwhile.
+    // Whoever only looked gets the ticks back.
     await click(radio('Only those ticked here'));
     expect(kept()?.listen).toEqual(['night']);
-    await changeChannels(screenChannel('builtin.screens'), screenChannel('shop', { name: 'Workshop' }));
+
+    // The tick of a deleted channel goes with the next one, and does not come back with the others.
+    const [builtin, shop] = [screenChannel('builtin.screens'), screenChannel('shop', { name: 'Workshop' })];
+    await changeChannels(builtin, shop);
     expect(cardSays()[0]).toBe('Nothing rings here');
     await click(box('Workshop'));
     expect(kept()?.listen).toEqual(['shop']);
+    await click(box('Nocturne screens'));
+    await click(radio('Every screen channel'));
+    await changeChannels(builtin);
+    await click(radio('Only those ticked here'));
+    expect(kept()?.listen).toEqual(['builtin.screens']);
   });
 
   it('one channel among many is found by its name, and ticking it leaves those out of sight alone', async () => {
@@ -731,16 +742,23 @@ describe('Settings → This screen', () => {
     await click(button('Play a sample here'));
     expect(result('Volume')).toBe('The volume is 0, so there was nothing to hear.');
 
-    vi.stubGlobal('AudioContext', undefined);
-    await open({ prefs: {} });
-    await click(button('Play a sample here'));
-    expect(result('Volume')).toBe('This browser cannot play sound from a page.');
-
-    vi.stubGlobal('AudioContext', fakeAudio({ allowed: false }).Context);
-    await open({ prefs: {} });
-    await click(button('Play a sample here'));
-    await pass(1_100);
-    expect(result('Volume')).toBe('This browser did not let the page play it. Allow sound for this site in the browser’s own settings, then try again.');
+    for (const [Context, inBrowser, inDesktop] of [
+      [fakeAudio({ allowed: true }).Context, 'and that this tab is not muted.', 'Heard nothing? Check this computer’s own volume.'],
+      [
+        fakeAudio({ allowed: false }).Context,
+        'This browser did not let the page play it. Allow sound for this site in the browser’s own settings, then try again.',
+        'This window could not play it. Check this computer’s sound output, then try again.',
+      ],
+      [undefined, 'This browser cannot play sound from a page.', 'This computer’s web view cannot play sound.'],
+    ] as const) {
+      vi.stubGlobal('AudioContext', Context);
+      for (const [desktop, told] of [[false, inBrowser], [true, inDesktop]] as const) {
+        await open({ desktop, prefs: {} });
+        await click(button('Play a sample here'));
+        await pass(1_100);
+        expect(result('Volume').endsWith(told), `${result('Volume')} | ${told}`).toBe(true);
+      }
+    }
   });
 
   it('sound without a click says what the browser needs, and goes on saying that it refused', async () => {
@@ -993,6 +1011,18 @@ describe('Settings → This screen', () => {
     }
     await choose(soundFile('horn.wav', '3'));
     expect(help('Sound file')).toContain('horn.wav: 3s');
+
+    // Fifteen seconds take a moment to decode: the button says so, and takes no second file meanwhile.
+    let decoded: (sound: { duration: number }) => void = () => {};
+    vi.stubGlobal('OfflineAudioContext', class { decodeAudioData = () => new Promise((done) => void (decoded = done)); });
+    await choose(soundFile('slow.flac', '15'));
+    expect(button('Choose another…')?.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {
+      decoded({ duration: 15 });
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(button('Choose another…')?.hasAttribute('aria-busy')).toBe(false);
+    expect(kept()?.own_sound?.name).toBe('slow.flac');
   });
 
   it('says so where files are not kept, and where the one kept no longer plays', async () => {
