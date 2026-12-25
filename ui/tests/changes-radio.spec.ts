@@ -48,6 +48,26 @@ const attributes = (rows: Locator, name: string) =>
 const question = (page: Page) => page.getByRole('dialog');
 const typeName = (page: Page, name: string) => page.getByRole('textbox', { name: `Type ${name} to confirm` });
 
+/**
+ * What nobody can see the whole of, here and inside it: whatever is wider
+ * than the box it stands in, whether it sticks out or is cut off. A box
+ * inside that scrolls by itself may hold more than it shows; the page may
+ * not, because then all of it has to be pushed sideways.
+ */
+const cutOff = (within: Locator) =>
+  within.evaluate((start) => {
+    const wider = (node: Element) => node.scrollWidth - node.clientWidth > 1;
+    const found: string[] = [];
+    const look = (node: Element) => {
+      if (node !== start && /(auto|scroll)/.test(getComputedStyle(node).overflowX)) return;
+      // A label for screen readers alone is a box of one pixel, and a word in a line has none.
+      if (node.clientWidth > 1 && wider(node)) found.push(`${node.tagName} ${node.textContent?.slice(0, 60)}`);
+      if (node.clientWidth !== 1) [...node.children].forEach(look);
+    };
+    look(start);
+    return found;
+  });
+
 /** The dead-man of the move itself, on the device it is written for. */
 const own = (over: Partial<GuardEntry> = {}) =>
   radio.guardEntry({
@@ -952,41 +972,45 @@ test.describe('the page around it', () => {
   });
 
   test('never runs out of its window, whatever the names and however narrow it is', async ({ page }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(150_000);
     const long = (end: string) => `TOWER-${end}.north-ridge.backhaul.example.net-rack-04-mast-2-sector-west`;
-    // One to be signed, with its statement, and one that ended with things left to do.
-    for (const change of [radio.moveHome(), lost()]) {
+    const heard = radio.survey({
+      state: 'applied',
+      result: radio.resultOf({
+        state: 'applied',
+        steps: radio.steps(['survey', '6 s']),
+        survey: radio.surveyResult({
+          networks: [
+            { address: '02:00:5E:20:00:01', ssid: 'a-name-of-thirty-two-characters!', name: long('C'), control_mhz: 5765, width_mhz: 20, signal_dbm: -74, own: true },
+          ],
+        }),
+      }),
+    });
+    // One to be signed, with its statement, one that ended with things left to
+    // do, one with a table in it, and the one with the most lines to send.
+    for (const change of [radio.moveHome(), lost(), heard, radio.drill(2)]) {
       const world: World = {
         changes: [change, radio.prepare({ state: 'failed' })],
         devices: [radio.device(radio.TOWER_A, long('A')), radio.device(radio.TOWER_B, long('B'))],
         guards: [own(), radio.guardEntry()],
       };
       for (const [width, dock] of [[1024, true], [760, false]] as const) {
-        const where = `${change.state} at ${width} px`;
+        const where = `“${change.title}”, ${change.state}, at ${width} px`;
         await page.setViewportSize({ width, height: 800 });
         await open(page, world, { dock });
         await expect(page.getByTestId('radio-step').first()).toBeVisible();
         await expect(page.getByTestId('armed-revert')).toHaveCount(2);
-        const over = await page.evaluate(() => {
-          const main = document.querySelector('main') as HTMLElement;
-          // What scrolls inside a box of its own may be wider than the page.
-          const scrolls = (node: Element | null): boolean =>
-            node !== null &&
-            node !== main &&
-            (/(auto|scroll|hidden)/.test(getComputedStyle(node).overflowX) || scrolls(node.parentElement));
-          return [...main.querySelectorAll('[data-testid="device-card"], section')].flatMap((box) => {
-            const right = box.getBoundingClientRect().right;
-            return [...box.querySelectorAll('*')]
-              .filter((node) => node.getBoundingClientRect().right > right + 1 && !scrolls(node.parentElement))
-              .map((node) => `${node.tagName} ${node.textContent?.slice(0, 40)}`);
-          });
-        });
-        expect(over, where).toEqual([]);
-        // The whole name can be read, broken over lines and not cut off.
-        const name = page.getByTestId('device-card').getByText(long('A'), { exact: true }).first();
-        expect(await name.evaluate((node) => node.scrollWidth - node.clientWidth), where).toBeLessThanOrEqual(1);
+        expect(await cutOff(page.locator('main > div')), where).toEqual([]);
       }
     }
+
+    await open(
+      page,
+      { changes: [lost()], guards: [own()], devices: [radio.device(radio.TOWER_A, long('A'))] },
+      { list: true },
+    );
+    await expect(page.getByTestId('leftover')).toContainText(long('A'));
+    expect(await cutOff(page.getByTestId('leftover-notice')), 'above the list').toEqual([]);
   });
 
   test('stays usable with a thousand networks in one survey', async ({ page }) => {
