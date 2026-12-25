@@ -47,6 +47,7 @@ vi.mock('./data', () => {
     useCoverage: () => ({ ...idle, data: COVERAGE }),
     useUnsaved: () => ({ ...idle, data: undefined }),
     useBackup: () => ({ starting: false, running: false, job: null, start: () => undefined }),
+    useRefreshAfterBackups: () => undefined,
     useHistory: () => ({ ...idle, data: { pages: [VERSIONS] }, hasNextPage: false, isFetchingNextPage: false }),
     useVersion: () => ({ ...idle, isPending: true, data: undefined }),
     useConfigText: () => ({ ...idle, data: { version: VERSIONS[0], text: 'hostname SW1\nvlan 10\n', redacted: true } }),

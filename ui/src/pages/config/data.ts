@@ -18,7 +18,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { rpc, subscribe } from '@/api/client';
 import type { RpcError } from '@/api/errors';
-import { rpcQueryKey, useRpc, useRpcMutation } from '@/api/hooks';
+import { invalidateMethods, rpcQueryKey, useEvent, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   ComplianceResults,
   ComplianceResultsParams,
@@ -60,6 +60,23 @@ const STORED = [
 ];
 
 // ------------------------------------------------------------------- reading
+
+/**
+ * Refreshes what is on screen when a backup ends, whoever started it.
+ *
+ * The events above speak of a new version. A backup that found nothing new,
+ * or could not read a device, publishes none of them, and still it moves
+ * dates: when a version was last seen, when a device was last backed up and
+ * why it could not be. Without this the screen goes on saying "1h ago" of
+ * what has been looked at a moment before.
+ */
+export function useRefreshAfterBackups(): void {
+  const queryClient = useQueryClient();
+  useEvent<Pick<Job, 'kind' | 'state'>>('jobs.changed', (job) => {
+    if (job.kind !== 'config.backup' || job.state === 'running') return;
+    void invalidateMethods(queryClient, ['config.']);
+  });
+}
 
 export function useCoverage() {
   return useRpc<Coverage[]>('config.devices', {}, { invalidateOn: [...STORED, 'devices.changed'] });

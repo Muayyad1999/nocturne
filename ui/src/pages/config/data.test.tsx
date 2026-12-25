@@ -7,21 +7,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCompare, useHistory, useVersion } from './data';
+import { useCompare, useCoverage, useHistory, useRefreshAfterBackups, useVersion } from './data';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const engine = vi.hoisted(() => ({
   calls: [] as [string, Record<string, unknown>][],
   answer: (_method: string, _params: Record<string, unknown>): unknown => ({}),
-  listeners: new Map<string, Set<() => void>>(),
+  listeners: new Map<string, Set<(event: unknown) => void>>(),
 }));
 vi.mock('@/api/client', () => ({
   rpc: (method: string, params: Record<string, unknown>) => {
     engine.calls.push([method, params]);
     return Promise.resolve(engine.answer(method, params));
   },
-  subscribe: (topic: string, handler: () => void) => {
+  subscribe: (topic: string, handler: (event: unknown) => void) => {
     const of = engine.listeners.get(topic) ?? new Set();
     engine.listeners.set(topic, of.add(handler));
     return () => of.delete(handler);
@@ -48,7 +48,8 @@ afterEach(() => {
 });
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-const happens = (topic: string) => engine.listeners.get(topic)?.forEach((handler) => handler());
+const happens = (topic: string, payload: unknown = {}) =>
+  engine.listeners.get(topic)?.forEach((handler) => handler({ topic, payload, at: 1 }));
 
 async function show(what: () => unknown): Promise<void> {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -86,6 +87,39 @@ describe('a comparison of two devices', () => {
     happens('config.changed');
     await wait(500);
     expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('a backup', () => {
+  it('that found nothing new still moves the dates on screen, once it has ended', async () => {
+    engine.answer = () => [];
+    await show(() => {
+      useRefreshAfterBackups();
+      useCoverage();
+      useHistory('d1', 'running');
+    });
+    const first = engine.calls.map(([method]) => method);
+    expect(first).toEqual(['config.devices', 'config.versions']);
+
+    // What says how far it is comes many times, and other jobs end all day long.
+    happens('jobs.changed', { kind: 'config.backup', state: 'running' });
+    happens('jobs.changed', { kind: 'collect.run', state: 'succeeded' });
+    await wait(500);
+    expect(engine.calls).toHaveLength(2);
+
+    happens('jobs.changed', { kind: 'config.backup', state: 'succeeded' });
+    await wait(500);
+    expect(engine.calls.slice(2).map(([method]) => method)).toEqual(first);
+  });
+
+  it.each(['failed', 'cancelled'])('that %s says so in the list of devices', async (state) => {
+    await show(() => {
+      useRefreshAfterBackups();
+      useCoverage();
+    });
+    happens('jobs.changed', { kind: 'config.backup', state });
+    await wait(500);
+    expect(engine.calls).toHaveLength(2);
   });
 });
 

@@ -39,7 +39,7 @@ import { plural } from '@/lib/format';
 import { BackupsTab } from './Backups';
 import { ComplianceTab } from './Compliance';
 import styles from './Config.module.css';
-import { useBackup, useCoverage, useUnsaved } from './data';
+import { useBackup, useCoverage, useRefreshAfterBackups, useUnsaved } from './data';
 import { HistoryTab } from './History';
 import { HISTORY_ONLY, placeQuery, readPlace, type HistoryPlace } from './place';
 import { IntendedTab } from './Intended';
@@ -100,6 +100,7 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
       ? 'history'
       : DEFAULT_TAB;
 
+  useRefreshAfterBackups();
   const coverage = useCoverage();
   const unsaved = useUnsaved();
   const backup = useBackup();
