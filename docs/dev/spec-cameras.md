@@ -2494,19 +2494,34 @@ and once to end. Speech and sounds have a switch and stand as text.
 
 The names are those of `spec-people.md`; until it lands everybody is "This
 computer", or whoever holds the server's token, and may do all: Settings says
-so in one sentence.
+so in one sentence. What holds before that: a ticket is the secret of one view,
+good once, for half a minute and for nothing else; whose session it belongs to
+is checked from P1b on, and so is every line below that names a right.
 
 * **Who watches need not see the network.** A guard holds `cameras.watch` and
   `cameras.steer` and not `see`. So all a wall and `/watch` need answers to
   `watch` alone and holds no address, MAC, serial number, switch or port. Her
   sentence is the short one: "ATTIC-B without power or cable, 8 cameras, since
   10:41. R. is on it."
-* **Without `see` no name, without `watch` no picture**, not even a small one in
-  a list, an alert or a search.
+* **Without `see` or `watch` no name, without `watch` no picture**, not even a
+  small one in a list, an alert or a search.
 * **Keeping is not taking.** Keep, *Something is wrong here* and *into the open
   case* need `watch`: whoever sees something must be able to hold it. Opening
-  what was kept needs `back`; whatever leaves this machine (file, clipboard,
-  package) needs `copy`, with a reason. *Asked of People: this line, split so.*
+  what was kept needs `back`; whatever leaves this machine needs `copy`: film
+  and a package with a reason, a still written down and not questioned. *Asked
+  of People: this line, split so.*
+* **Who else signs in** (`accounts`, `sessions`, the names of whoever holds a
+  full camera) is for `logins`. Others read "NVR-1 and one more", and
+  `left_out` says what they were not given.
+* **Listening** is `watch` and the building's own switch. Where it is not
+  allowed the sound track is not even set up, so no view, clip, copy or stand-in
+  can hold it.
+* **A relay may open a gate.** It has a right of its own, asked of People;
+  before People it is `manage`, and it answers nobody until a person has written
+  what it switches.
+* **Pictures leave this computer only when that was allowed once**, at that
+  computer (`pictures_over_server`), under the sentence who will be able to see
+  them. Over plain HTTP from elsewhere no ticket is given at all.
 * **Days**: the number of days a grant of `back` carries holds for film, small
   pictures, clips and copies alike. Beyond it: "You may look back 7 days", never
   "nothing recorded".
@@ -2532,10 +2547,11 @@ so in one sentence.
   until a date: `cameras.job`, the view (these lenses, no sound),
   `cameras.fitted`. Ticks: *picture* · *what it should see* · *where it hangs* ·
   *may say "done"*. Never the past, another camera, a recorder, an address, a
-  setting, a login. Its page asks every five seconds, for a visit hears no
-  events. Kind `package`: one finished copy, five fetches, a password beside the
-  link, an end. That is an exception from "no visit reaches a recording", off
-  until the owner allows it; without it the file is handed over by hand.
+  setting, a login; and a visit keeps nothing here. Its page asks every five
+  seconds, for a visit hears no events. Kind `package`: one finished copy, five
+  fetches, a password beside the link, an end. That is an exception from "no
+  visit reaches a recording", off until the owner allows it; without it the file
+  is handed over by hand.
 * **The assistant** has `look_up_cameras` (one tool over the starred methods),
   `why_is_it_down` (`cameras.test`, asks first) and `draft_camera_change` (asks
   first, ends as a draft in Changes). It never opens a stream, takes a still,
@@ -2561,44 +2577,72 @@ lock held half a second at most.
 streams of 512 kbit/s to 16 windows cost Nocturne one processor core at most,
 because it passes bytes and touches no picture. 200 lost streams are back 30 s
 after the power, with at most eight sign-ins a second. A source keeps 8 MB at
-most, all of them 128.
+most, that of the selected tile 16 for its last 30 seconds, all together 128;
+the test sends 8 Mbit/s.
 
 **Limits**, each refused in words with its number: 2,000 cameras, 256 channels a
 recorder; 64 tiles a window, 4 windows a session, 64 attached to a server; per
 device the streams its profile allows, one of them always left for its recorder;
-one film and one copy a recorder; 500 devices a change; 24 hours and 16 lenses a
-copy, with the space looked at before; names cut nowhere: what a make does not
-take is refused before it is sent.
+as many films as a recorder was seen to give, and one copy; 500 devices a
+change; 24 hours and 16 lenses a copy, with the space looked at before; names
+cut nowhere: what a make does not take is refused before it is sent.
 
-**How a camera is asked.** One request at a time a device, never one repeated by
-itself but the one with a used-up challenge; connections closed after 5 s idle;
-at most two questions a second to all recorders together in the nightly round;
-nothing at all to a device marked *leave alone*. A restart, a firmware change
-and a copy each keep the round away from that device. *What Nocturne asks
-devices* lists every question with its rhythm and a switch.
+**How a camera is asked.** By the four lanes of "Doors", and by nothing else:
+one question at a time (more only where its file says so), 100 ms between two,
+connections closed after 5 s without use; streams, its events and a *stop*
+beside them, never behind them. A question is never repeated by itself but the
+one with a used-up challenge, a setting never. At most two questions a second to
+all recorders together in the nightly round; nothing at all to a device marked
+*leave alone*. A restart, a firmware change and a copy each keep the round away
+from that device, and **while its firmware may be being written nothing of ours
+cuts its power**. *What Nocturne asks devices* lists every question with its
+rhythm and a switch.
 
 **Security.** A camera is not trusted, and neither is what claims to be one.
 
 * An address a device names (in a redirect, a stream description, a snapshot or
   service address) is used only if it is this device's own; else it is an error
   with both addresses. The search's answers are claims and nothing signs in on
-  their strength.
-* Digest first. Basic only over TLS, or after a person said yes for this one
-  device. HTTPS with a certificate nobody signed is remembered at first sight;
-  another one later stops every sign-in there, as a changed host key does, and
-  in the same dialog: "another certificate, or another device" [Keep refusing]
-  [Trust the new one].
-* Answers are data: XML without DTD and entities, 64 levels, 4 MiB; JSON and
-  text alike; a stream's description 64 KiB, a record 8 MiB; a picture is shown
-  only if its first bytes say JPEG or PNG. Every string goes through the one
-  escape function of its format, `spec-physical.md`. All parsers are fuzzed for
-  a minute in each run, from a fixed seed.
+  their strength; at a new or changed address nothing signs in by itself until a
+  switch or a router shows this MAC there.
+* Digest only. Basic gives the password away and needs a person's yes for this
+  one device, with TLS or without. The first certificate is shown with its
+  fingerprint where somebody signs in there first; another one later stops every
+  sign-in there, as a changed host key does, and in the same dialog: "another
+  certificate, or another device" [Keep refusing] [Trust the new one]. From
+  HTTPS nothing falls back to HTTP by itself.
+* **Answers are data, and each has its limit**, a constant with its reason where
+  it is read:
+
+  | What | At most |
+  |---|---|
+  | XML, no DTD, no entities | 4 MiB, 32 levels, 200,000 elements, 64 KiB a text |
+  | JSON, `key=value` text | 4 MiB, 32 levels, 200,000 lines or fields |
+  | the head of an answer | HTTP 64 KiB, RTSP 16 KiB and 100 lines; an address 2 KiB |
+  | a stream's description · its tracks | 64 KiB · 16 |
+  | one part of a many-part answer (events) | 1 MiB, and a beat every 20 s |
+  | one picture as it travels | 8 MiB; no viewer is sent a larger record |
+  | one picture as it is decoded | 64 megapixels, read from the stream's own parameter sets or the JPEG's head before anything opens it; more is refused on that tile alone |
+  | bytes that are not the protocol | 1 MB, then the connection is closed |
+  | a fetched stretch of film · a film file from elsewhere | what its list says and a tenth more · 8 GB |
+
+  A picture is shown only if its first bytes say JPEG or PNG. All parsers are
+  fuzzed for a few seconds in each run, from a fixed seed, and a hostile test
+  camera sends one of each.
+* **One function a form** makes foreign text harmless, `spec-physical.md`'s
+  `escape` with five more: a file name on Windows (`CON`, a trailing dot, `:`),
+  a line of a list of sums, XML as text and as an attribute, a value in a
+  request, a line of a playlist. The same hostile names go through every one.
 * A device's own web page opens in the system's browser, without a login in its
   address, never inside our window.
 * Secrets: one list of what carries one (`secret` in the profiles) for answers,
-  copies, logs, errors, exports and the assistant. A stream address with a login
-  exists only inside the engine; its `Debug` and `Display` leave the login out.
-  Nothing here listens on a port.
+  copies, logs, errors, exports and the assistant; and before anything a device
+  said is kept or shown, the very secrets of that request are taken out of it
+  as they are, percent-encoded and in base64. A login in the path or the query
+  of an address is recognised and goes to the vault. A stream address with a
+  login exists only inside the engine; its `Debug` and `Display` leave it out.
+* **Nothing here waits for a caller**: no TCP port at all, and UDP only while a
+  search runs.
 
 **Privacy.** Watching, looking back, listening and copying are written down for
 a year: who, which lens, from, to, why; one's own lines are open to everybody,
@@ -2607,6 +2651,8 @@ after a person said yes. Privacy masks are never worked around, and one that is
 gone or smaller is a finding. Listening is off for each building until somebody
 allows it. No face, gait or plate is recognised, no person counted, by us.
 Clips, copies, cases and events have an end; what goes is said a week before.
+Marking a lens as private, switching the keeping off, exchanging or taking out a
+camera deletes what is kept of that lens at once.
 The *register* (S27) says for each camera what it is for, which area it sees,
 how long film is kept, and whether a sign hangs there.
 
@@ -2617,17 +2663,21 @@ switch comes with Places): a MAC that can be set, an address or the factory
 one, watts by day and with lamps, a start-up time, a small frame a minute,
 nothing but seed and lab time in it; the recorder with sockets of its own and a
 private network behind them, channels, spans it recorded, a clock. As a device
-each is `transport: sim` with a real profile, marked LAB on every tile, and
-stays out of the counts of the real network. A pulled cable in the lab cuts the
-picture in the middle, for `SimConnector::stream` opens only what the simulator
-can reach.
+each has a real profile, `transport: none` and its `lab`: that field, not the
+transport, leads `connect::stream` into the lab. It is marked LAB on every tile
+and stays out of the counts of the real network. The monitor asks it as it asks
+a real one, by a knock at port 554, only through the lab. Connections and
+searches start at the lab's own node `nms`, and `SimConnector::stream` and
+`.ask` open only what that node can reach: a pulled cable cuts the picture in
+the middle, and a search hears nobody behind it.
 
-**The test camera** is one small server in `nocturne-video`, feature `testing`,
-that speaks over any byte stream and, for the web side, answers what the
-profiles ask: one personality a make, written after the makers' documents. So it
-proves our reading of the document, not the camera, and never lifts
-*unverified*. It misbehaves on command, by a word in a test and a menu in the
-lab:
+**The test camera** is one small server in `nocturne-video`, feature `camera`,
+that speaks RTSP over any byte stream and hands every web request to a function
+it is given. The answers are data beside the profiles, one documented answer a
+request ("What a simulated device answers"), compiled in with the same feature,
+and a small table for each make: paths, clock, dialect. So it proves our reading
+of the document, not the camera, and never lifts *unverified*. It misbehaves on
+command, by a word in a test and a menu in the lab:
 
 `refuses` · `locks after five, by account, by address, tells until when or not`
 · `full` · `silent, connection open` · `closes in the middle` · `rubbish between
@@ -2639,46 +2689,58 @@ with a hole`, `film in local time over the autumn night` · `says yes and does
 nothing`, `takes a near value`, `restarts when told a stream` · `new address,
 the answer lost`, `comes back at another one`, `never comes back` · `another
 serial number at its address` · `event stream dead without a word` · `goes on
-turning`
+turning` · `one TCP connection reaches another camera than the last` · `repeats
+the request in its error` · `one thing too large`, for each line of the limits
+above
 
-**The picture** it sends is written by about 350 lines of our own: a whole
-picture of raw 16×16 blocks, then pictures that say "nothing changed" but where
-something did; H.264 and H.265, legal, uncompressed, no codec library. Its top
-row is 20 cells, black or white: the picture's number in bits; below it the
-camera's number, its clock and LAB. A program can so read from the *painted
-canvas* which camera, which picture, which second is shown: a frozen, swapped,
-skipped or falsely live picture cannot pass.
+**The picture.** No camera's picture is ever decoded or encoded here; the test
+camera writes its own. **What ships with the lab sends JPEG** (blocks of one
+brightness each, which need no encoder): every window can show it, and nobody
+asks a licence for it. **In the tests** it writes H.264 and H.265 as well, about
+350 lines of our own, behind the feature `testing`, which nothing that ships
+switches on: a whole picture of raw 16×16 blocks, then pictures that say
+"nothing changed" but where something did; legal, uncompressed, no codec
+library. In both the top row is 20 cells, black or white: the picture's number
+in bits; below it the camera's number, its clock and LAB. A program can so read
+from the *painted canvas* which camera, which picture, which second is shown: a
+frozen, swapped, skipped or falsely live picture cannot pass.
 
 | Layer | Runs | Proves |
 |---|---|---|
 | engine, no network | every `cargo test` | packets, parameter sets, MP4 and `.dav`, by bytes |
-| engine against others | the same, skipped with a reason without them | `retina` and `ffprobe` read our camera and our files; both are tools of the test, never of the product |
+| engine against others | the same, skipped with a reason where it is missing | `ffprobe` reads our camera and our files; a tool of the test, never of the product. Small files it judged once lie beside the tests, so that a computer without it still compares bytes |
 | feature through `App::rpc`, time held | every run | one connection for ten viewers, tickets, leases, refusals, reconnecting |
 | page, by unit tests | vitest | the record parser on cut and joined pieces, every line of the tile table, the ladder |
 | **whole way** | Playwright against a real server with the ready lab | below |
 | by hand, once a release | the self-test page | WebView2, H.265, chips, sound, real cameras: a table in `docs/STATUS.md` with the date each was last seen working, and by nobody claimed before |
 
-*The whole way*: open a wall of nine; read the numbers off the canvases
-(`sample(track)`, in test builds and the self-test): they rise, none comes
-twice, the newest is at most 15 behind what the camera sent; one camera falls
-silent: its tile says *Stopped* within 8 s and eight go on; it comes back within
-5; another layout makes no new connection; a hidden page has no viewer after 12
-s; five seconds are kept, fetched and played in a `<video>`, and the number read
-again; an H.265 lens shows its light picture and says why. The Chromium that
-Playwright brings decodes H.264 on every system: if it is missing the test
-*fails*, it does not skip. Judged by numbers and counts, never by "within 100
-ms"; one browser at a time; no sound device needed.
+*The whole way*, begun by S10 on its own page and lengthened by whoever adds a
+part: nine tiles open; the numbers are read off the canvases (`sample(track)`,
+in test builds and the self-test): they rise, none comes twice, the newest is at
+most 15 behind what the camera sent; one camera falls silent: its tile says
+*Stopped* within 8 s and eight go on; it comes back within 5; one camera behind
+a slow pipe loses the word *Live*; a hidden page has no viewer after 12 s; an
+H.265 lens shows its light picture and says why (S10) · another layout makes no
+new connection (S16a) · five seconds are kept, fetched and played in a
+`<video>`, and the number read again (S18). The Chromium that Playwright brings
+decodes H.264 on every system: if it is missing the test *fails*, it does not
+skip. Judged by numbers and counts, never by "within 100 ms". These tests are a
+project of their own in `ui/playwright.config.ts`, with one worker, because the
+others run side by side; no sound device is needed.
 
 **The ready lab "Two buildings, twenty cameras"**, offered on the empty page, is
-what all browser tests here use: SW-CORE, asked over SNMP · SW-B2 with PoE and a
-budget of 60 W, by command line · ATTIC-B, a box of 8 + 2 on SW-B2 port 12 with
-eight cameras · ATTIC-EAST, 4 + 1, on ATTIC-B with three · a radio link to a
-gate house with a box and two cameras · NVR-1 and NVR-2, one of them with three
-cameras on its own sockets · one camera with an old password in NVR-1, one with
-a clock 61 min slow, one still at the factory address · a printer, a telephone,
-an unknown thing. Switches have their buildings; names, boxes and who hangs
-where are not filled in: that is the exercise. *Pull a plug · Cut the power ·
-Move a camera · Make it misbehave*.
+what all browser tests here use: SW-CORE and SW-B2, both read by command line,
+because nothing in the lab answers SNMP yet · SW-B2 with PoE and a budget of 60
+W · ATTIC-B, a box of 8 + 2 on SW-B2 port 12 with eight cameras · ATTIC-EAST, 4
++ 1, on ATTIC-B with three · **one camera alone behind a third box** on SW-B2
+port 9, which looks exactly like a camera plugged in directly · a radio link to
+a gate house with a box and two cameras · NVR-1 and NVR-2, one of them with
+three cameras on its own sockets; the one gives a single film at a time, the
+other four · one camera with an old password in NVR-1, one with a clock 61 min
+slow, two still at the factory address · a printer, a telephone, an unknown
+thing · `nms`, where Nocturne stands. Switches have their buildings; names,
+boxes and who hangs where are not filled in: that is the exercise. *Pull a plug
+· Cut the power · Move a camera · Make it misbehave*.
 
 ## Tests
 
