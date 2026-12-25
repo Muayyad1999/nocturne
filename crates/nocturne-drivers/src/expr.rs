@@ -22,6 +22,7 @@
 //! and the test `x is matching("^up")`. `cidr` also works as a function over
 //! two lists (`cidr(IP_ADDRESS, PREFIX_LENGTH)`), pairing them item by item.
 
+use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::sync::LazyLock;
 
@@ -111,6 +112,23 @@ impl Expressions {
             return Err(describe(&err));
         }
         Ok(())
+    }
+
+    /// The variables an expression looks up, sorted, without the functions of
+    /// the language. Nothing for an expression that does not parse.
+    ///
+    /// A variable that is not there is empty and not an error, so a misspelled
+    /// one can only be found by its name.
+    pub fn names(&self, expression: &str) -> BTreeSet<String> {
+        let Ok(compiled) = self.env.compile_expression(expression) else {
+            return BTreeSet::new();
+        };
+        let mut names: BTreeSet<String> =
+            compiled.undeclared_variables(false).into_iter().collect();
+        for (function, _) in self.env.globals() {
+            names.remove(function);
+        }
+        names
     }
 
     /// Evaluate against a JSON context (usually one parsed row).

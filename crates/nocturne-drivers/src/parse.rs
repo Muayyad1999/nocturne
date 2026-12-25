@@ -130,6 +130,18 @@ pub fn kv_unread_item(output: &str) -> Option<&str> {
     })
 }
 
+/// The first line of an output that has no part in a listing: neither blank,
+/// nor its legend, nor a log line echoed into it.
+///
+/// For a listing that gave no rows, where an empty listing means something and
+/// an answer nobody knows must not be taken for one.
+pub fn kv_other_text(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))
+}
+
 /// One listed item while its lines are being gathered.
 struct Item {
     index: String,
