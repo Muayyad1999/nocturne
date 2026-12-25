@@ -203,10 +203,10 @@ Written in full at the top of `lib.rs`; in short:
   `defaults.monitor: false` is honoured (the device joins with monitoring
   off but configured), the preview row says `monitor`, and a transport
   other than `ssh`/`telnet`/`none` is refused instead of becoming `none`.
-  An address named twice is added once.
   `discovery.crawl` has the same rule for its seeds: left out means every
   device, an empty list is refused (`Option<Vec<String>>`, because serde
-  cannot tell the two apart otherwise).
+  cannot tell the two apart otherwise). And what is named twice is added, or
+  crawled from, once.
 * **Only a find that is added takes a name.** Names in the inventory are
   unique, so a second `CORE1` gets its address appended; a find the import
   skips used to take the name all the same, and the one that was added then
