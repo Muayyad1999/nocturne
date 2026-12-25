@@ -669,7 +669,7 @@ policy:
 radio:
   stacks:
     wireless:
-      values: {interface: '[\w.-]+'}
+      values: {interface: '\d*[A-Za-z_][\w.-]*'}  # a word, and not a bare number
     w60g: {}
 collect:
   radio:
@@ -731,7 +731,10 @@ what everything built on these rows depends on:
   `policy`: a radio named `scan` would turn `monitor {interface}` into a
   survey. A radio that fails either test is still listed, is not asked for
   more, and is named in a **partial** problem. Write the pattern for plain
-  words; nothing is quoted or escaped for you.
+  words; nothing is quoted or escaped for you. And leave out a name that the
+  device can take for something else: RouterOS takes a number for a place in
+  the last listing, so `monitor 1` could give the figures of another radio than
+  the one called `1`.
 
 The steps that list a stack are run first, wherever they stand, and then the
 others in their order; and a kind that has a `per: row` step is collected after

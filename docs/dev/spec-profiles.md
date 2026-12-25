@@ -57,7 +57,7 @@ pub struct StepReport {
     pub rows: usize,
     pub error: Option<String>,
     pub elapsed_ms: u64,
-    pub skipped: bool,          // optional step that failed, or `when`-less step not needed
+    pub skipped: bool,          // optional step that failed, or one not run: nothing to add, or a radio stack could not be listed
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -81,7 +81,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Problem { pub kind: Kind, pub code: ProblemCode, pub message: String }
 #[serde(rename_all = "snake_case")]
-pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind */, Failed /* every required step failed */, Partial /* some rows or fields could not be mapped */ }
+pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind */, Failed /* no step that creates rows succeeded, or a radio stack could not be listed */, Partial /* some rows or fields could not be mapped */ }
 
 impl Snapshot {
     pub fn has(&self, kind: Kind) -> bool;
