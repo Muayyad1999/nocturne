@@ -534,36 +534,49 @@ async fn apply_device(
         .map(|left| left.armed);
     let mut armed: Option<Armed> = None;
     if let Some(guard) = &plan.guard {
+        let on_record = |at: i64| db::ArmedGuard {
+            change_id: change_id.to_string(),
+            title: title.to_string(),
+            guard: guard.clone(),
+            armed_at: at,
+            // Where the device has to get back to: before the first of the
+            // changes that are still on it.
+            before_version_id: match &inherited {
+                Some(earlier) => earlier.before_version_id,
+                None => run.result.before_version_id,
+            },
+        };
         match arm(&mut cli, guard).await {
             Ok((detail, how)) => {
-                db::guard_armed(
-                    app,
-                    device_id,
-                    &db::ArmedGuard {
-                        change_id: change_id.to_string(),
-                        title: title.to_string(),
-                        guard: guard.clone(),
-                        armed_at: how.at,
-                        // Where the device has to get back to: before the first
-                        // of the changes that are still on it.
-                        before_version_id: match &inherited {
-                            Some(earlier) => earlier.before_version_id,
-                            None => run.result.before_version_id,
-                        },
-                    },
-                );
+                db::guard_armed(app, device_id, &on_record(how.at));
                 armed = Some(how);
                 run.step("arm guard", true, detail);
             }
-            Err(message) => {
-                run.step("arm guard", false, message.clone());
-                run.fail(
-                    TargetState::Failed,
-                    format!(
-                        "nothing was sent: the {} could not be armed ({message}), and this change needs one",
-                        guard.name
-                    ),
+            Err(NotArmed { why, perhaps, lost }) => {
+                let said = format!(
+                    "nothing was sent: the {} could not be armed ({why}), and this change needs one",
+                    guard.name
                 );
+                if perhaps {
+                    let armed = Armed {
+                        at: now_ms(),
+                        said: Vec::new(),
+                    };
+                    db::guard_armed(app, device_id, &on_record(armed.at));
+                    run.step("arm guard", false, why);
+                    let undo = Undo {
+                        app,
+                        plan,
+                        before: &before,
+                        settings,
+                        syntax,
+                        armed: Some(&armed),
+                        inherited: inherited.as_ref(),
+                    };
+                    return perhaps_armed(run, cli, &undo, said, lost).await;
+                }
+                run.step("arm guard", false, why);
+                run.fail(TargetState::Failed, said);
                 finish(&mut run, cli, settings).await;
                 return run.result;
             }
@@ -810,27 +823,49 @@ struct Armed {
     said: Vec<String>,
 }
 
-async fn arm(cli: &mut Cli, guard: &GuardPlan) -> Result<(String, Armed), String> {
+/// Why the dead-man switch is not known to be armed.
+struct NotArmed {
+    why: String,
+    /// It may run all the same: the device took a command before the one it
+    /// refused, or one whose answer never came.
+    perhaps: bool,
+    /// The session died over it.
+    lost: Option<DriverError>,
+}
+
+impl NotArmed {
+    fn no(why: impl Into<String>) -> NotArmed {
+        NotArmed {
+            why: why.into(),
+            perhaps: false,
+            lost: None,
+        }
+    }
+}
+
+async fn arm(cli: &mut Cli, guard: &GuardPlan) -> Result<(String, Armed), NotArmed> {
     if guard.arm.is_empty() {
-        return Err("the device type defines no command to arm it".into());
+        return Err(NotArmed::no("the device type defines no command to arm it"));
     }
     // With nothing to send, the disarm step would report the switch
     // cancelled and the change would be saved over a switch still armed.
     if guard.disarm.is_empty() {
-        return Err(
-            "the device type defines no command to cancel it, so it would fire after every change"
-                .into(),
-        );
+        return Err(NotArmed::no(
+            "the device type defines no command to cancel it, so it would fire after every change",
+        ));
     }
     let mut said = Vec::new();
-    for command in &guard.arm {
-        let output = cli
-            .session()
-            .exec(command)
-            .await
-            .map_err(|err| err.to_string())?;
+    for (taken, command) in guard.arm.iter().enumerate() {
+        let output = cli.session().exec(command).await.map_err(|err| NotArmed {
+            why: err.to_string(),
+            perhaps: true,
+            lost: session_lost(&err).then_some(err),
+        })?;
         if let Some(error) = output.error {
-            return Err(format!("`{command}`: {error}"));
+            return Err(NotArmed {
+                perhaps: taken > 0,
+                ..NotArmed::no(format!("`{command}`: {error}"))
+            });
         }
         said.extend(statements(&cli.platform, &output.output));
     }
@@ -986,15 +1021,13 @@ async fn disarm(run: &mut Run<'_>, cli: &mut Cli, guard: &GuardPlan) -> Result<(
             Err(err) if session_lost(&err) => StillArmed::Lost(err),
             Err(err) => StillArmed::Refused(err.to_string()),
         };
-        let why = match &still {
-            StillArmed::Refused(why) => why.clone(),
-            StillArmed::Lost(err) => err.to_string(),
+        let detail = match &still {
+            StillArmed::Refused(why) => format!("{why} — {} is still armed", guard.name),
+            StillArmed::Lost(err) => {
+                format!("{err} — whether {} is still armed is not known", guard.name)
+            }
         };
-        run.step(
-            "disarm guard",
-            false,
-            format!("{why} — {} is still armed", guard.name),
-        );
+        run.step("disarm guard", false, detail);
         return Err(still);
     }
     db::guard_cancelled(run.app, &run.device_id);
@@ -1021,6 +1054,75 @@ impl Undo<'_> {
     fn guarded(&self) -> Option<(&Armed, &GuardPlan)> {
         Some((self.armed?, self.plan.guard.as_ref()?))
     }
+}
+
+/// Nothing was sent, because the dead-man switch could not be armed (`said`)
+/// — but the device may have taken the command, and would then reload over
+/// nothing. It is cancelled there, unless an earlier change needs it: which of
+/// the two switches runs is not known, and either is that one's way back.
+async fn perhaps_armed(
+    mut run: Run<'_>,
+    cli: Cli,
+    undo: &Undo<'_>,
+    said: String,
+    lost: Option<DriverError>,
+) -> TargetResult {
+    let device = run.device_name.clone();
+    let Some((armed, guard)) = undo.guarded() else {
+        run.fail(TargetState::Failed, said);
+        return run.result;
+    };
+    if let Some(earlier) = undo.inherited {
+        db::guard_armed(
+            run.app,
+            &run.device_id,
+            &db::ArmedGuard {
+                guard: guard.clone(),
+                armed_at: armed.at,
+                ..earlier.clone()
+            },
+        );
+        let words = still_the_way_back(&device, guard, armed);
+        run.step(
+            "guard",
+            true,
+            format!("left armed: at the latest it {words}"),
+        );
+        run.fail(
+            TargetState::Failed,
+            format!(
+                "{said}. The {} `{}` left armed on `{device}` is not cancelled, because what that change left is still there: at the latest it {words}",
+                guard.name, earlier.title
+            ),
+        );
+        finish(&mut run, cli, undo.settings).await;
+        return run.result;
+    }
+    let (cli, cancelled) = cancel(&mut run, cli, undo, lost).await;
+    match cancelled {
+        Ok(()) => run.fail(
+            TargetState::Failed,
+            format!(
+                "{said}. `{device}` may have taken the command all the same, so it was cancelled there."
+            ),
+        ),
+        Err(why) => {
+            let fires = fires(&device, guard, armed);
+            run.step("guard", false, format!("may be armed: it then {fires}"));
+            run.fail(
+                TargetState::GuardFired,
+                format!(
+                    "{said}. `{device}` may have taken the command all the same, and that could not be cancelled ({why}): if it did, the {} {fires}. There is nothing for it to undo: cancel it by hand ({}) before then, or the device reloads all the same.",
+                    guard.name,
+                    cancelling(guard)
+                ),
+            );
+        }
+    }
+    if let Some(cli) = cli {
+        finish(&mut run, cli, undo.settings).await;
+    }
+    run.result
 }
 
 /// Write down how undoing the change ended (`said` is why it had to be), and
@@ -1068,7 +1170,7 @@ async fn conclude(
                 finish(&mut run, cli, undo.settings).await;
                 return run.result;
             }
-            let (cli, cancelled) = cancel(&mut run, cli, undo).await;
+            let (cli, cancelled) = cancel(&mut run, cli, undo, None).await;
             let error = match (cancelled, undo.guarded()) {
                 (Err(why), Some((armed, guard))) => {
                     let fires = fires(&device, guard, armed);
@@ -1107,22 +1209,27 @@ async fn conclude(
     run.result
 }
 
-/// Cancel the dead-man switch of a device that is back as it was, reaching
-/// the device again when the session is lost on the way: a switch forgotten
-/// there reloads a device that has nothing wrong with it. Gives back the
-/// session, if there still is one, and why the switch is still armed.
+/// Cancel the dead-man switch of a device that is as it was, reaching the
+/// device again when the session is lost (`lost`: before this) or dies on the
+/// way: a switch forgotten there reloads a device that has nothing wrong with
+/// it. Gives back the session, if there still is one, and why the switch is
+/// still armed.
 async fn cancel(
     run: &mut Run<'_>,
     mut cli: Cli,
     undo: &Undo<'_>,
+    lost: Option<DriverError>,
 ) -> (Option<Cli>, Result<(), String>) {
     let Some((_, guard)) = undo.guarded() else {
         return (Some(cli), Ok(()));
     };
-    let lost = match disarm(run, &mut cli, guard).await {
-        Ok(()) => return (Some(cli), Ok(())),
-        Err(StillArmed::Refused(why)) => return (Some(cli), Err(why)),
-        Err(StillArmed::Lost(err)) => err,
+    let lost = match lost {
+        Some(err) => err,
+        None => match disarm(run, &mut cli, guard).await {
+            Ok(()) => return (Some(cli), Ok(())),
+            Err(StillArmed::Refused(why)) => return (Some(cli), Err(why)),
+            Err(StillArmed::Lost(err)) => err,
+        },
     };
     let Some(mut cli) = reconnect(run, cli, undo).await else {
         return (
@@ -1295,6 +1402,9 @@ struct Loss {
     err: DriverError,
     /// Why the change was being undone already, when it was.
     failure: Option<String>,
+    /// What else may be the case on a device that does not answer again: a
+    /// sentence.
+    or_else: Option<String>,
 }
 
 impl Loss {
@@ -1303,10 +1413,12 @@ impl Loss {
             when: "while the change was being made".into(),
             err,
             failure: None,
+            or_else: None,
         }
     }
 
-    /// Before a verified change had its dead-man switch cancelled.
+    /// Before a verified change was heard to have its dead-man switch
+    /// cancelled.
     fn of_the_switch(err: DriverError, guard: &GuardPlan) -> Loss {
         Loss {
             when: format!(
@@ -1315,6 +1427,10 @@ impl Loss {
             ),
             err,
             failure: None,
+            or_else: Some(format!(
+                "If the device did take {}, that does not happen and it keeps the change, which is not saved.",
+                cancelling(guard)
+            )),
         }
     }
 
@@ -1323,6 +1439,7 @@ impl Loss {
             when: "while it was being undone".into(),
             err,
             failure: Some(failure),
+            or_else: None,
         }
     }
 }
@@ -1369,7 +1486,12 @@ async fn reconnect(run: &mut Run<'_>, mut cli: Cli, undo: &Undo<'_>) -> Option<C
 /// The session died before the change was over: reconnect and undo it, or
 /// report what the device is about to do by itself.
 async fn lost(mut run: Run<'_>, cli: Cli, undo: &Undo<'_>, loss: Loss) -> TargetResult {
-    let Loss { when, err, failure } = loss;
+    let Loss {
+        when,
+        err,
+        failure,
+        or_else,
+    } = loss;
     let device = run.device_name.clone();
     let story = match &failure {
         Some(failure) => format!(
@@ -1383,10 +1505,13 @@ async fn lost(mut run: Run<'_>, cli: Cli, undo: &Undo<'_>, loss: Loss) -> Target
             Some((armed, guard)) => {
                 let fires = fires(&device, guard, armed);
                 run.step("guard", true, format!("left armed: it {fires}"));
+                let or_else = or_else
+                    .map(|sentence| format!(" {sentence}"))
+                    .unwrap_or_default();
                 run.fail(
                     TargetState::GuardFired,
                     format!(
-                        "{story} and `{device}` could not be reached again. Its {} {fires}. Nothing has been saved, so the device comes back as it was last saved.",
+                        "{story} and `{device}` could not be reached again. Its {} {fires}. Nothing has been saved, so the device comes back as it was last saved.{or_else}",
                         guard.name
                     ),
                 );

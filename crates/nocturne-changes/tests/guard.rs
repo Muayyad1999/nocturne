@@ -150,6 +150,162 @@ async fn a_verified_change_the_switch_will_take_away_is_not_recorded_as_applied(
     finish(app, &undo).await;
 }
 
+// ------------------------------------------- a session lost on the way in
+
+/// The switch takes `reload in 10` and the session dies before it is heard to
+/// say so. Nothing of the change was sent — and in ten minutes the switch
+/// would reload over nothing, with a record that read "nothing was sent" and
+/// said no more. It is reached again and its timer cancelled.
+#[tokio::test]
+async fn a_switch_whose_answer_was_never_heard_is_cancelled_because_nothing_was_sent() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    impatient(app).await;
+    let before = lab.fake("SW1").running_config();
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    cut_after(&lab, "SW1", "reload in 10", 1, true);
+    let applied = apply(app, &change).await;
+
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_armed, 1, "the switch did take it");
+        assert_eq!(state.reload_in, None, "and it is cancelled");
+        assert_eq!(state.reload_cancelled, 1);
+    });
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    assert_eq!(target_state(&applied), "failed", "{}", story(&applied));
+    says(
+        &error_of(&applied),
+        &[
+            "nothing was sent: the reload timer could not be armed (",
+            "`SW1` may have taken the command all the same, so it was cancelled there.",
+        ],
+    );
+}
+
+/// The same, and the switch does not answer again. Whether its timer runs is
+/// not known, so it is told as one that does: when it would fire, that
+/// nothing is there for it to undo, and how to stop it — and the next plan
+/// for the switch knows of it.
+#[tokio::test]
+async fn a_switch_that_may_have_been_armed_and_does_not_answer_again_is_said_to_reload_perhaps() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    impatient(app).await;
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    cut_after(&lab, "SW1", "reload in 10", 1, false);
+    let applied = apply(app, &change).await;
+
+    lab.fake("SW1")
+        .with(|state| assert_eq!(state.reload_in, Some(10), "it does run"));
+    assert_eq!(target_state(&applied), "guard_fired", "{}", story(&applied));
+    let error = error_of(&applied);
+    says(
+        &error,
+        &[
+            "nothing was sent: the reload timer could not be armed (",
+            "`SW1` may have taken the command all the same, and that could not be cancelled (the session was lost, ",
+            "the device could not be reached again): if it did, the reload timer fires at about ",
+            "10 minutes after it was armed",
+            "There is nothing for it to undo: cancel it by hand (`reload cancel`) before then, or the device reloads all the same.",
+        ],
+    );
+    assert!(!error.contains(".."), "two sentences run into one: {error}");
+
+    // It answers again, for whoever looks at it next.
+    cut_at(&lab, "SW1", "", 0, true);
+    let next = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    says(&warnings(&next), &["left the reload timer of `SW1` armed"]);
+}
+
+/// A switch that takes two commands and is refused the second: what the first
+/// one armed is running, on a device that was not changed.
+#[tokio::test]
+async fn a_switch_armed_half_way_is_cancelled_because_nothing_was_sent() {
+    let profile = format!(
+        "{}\nmaturity: verified\n",
+        nocturne_app::testing::LAB_IOS
+            .replace("id: test_ios", "id: test_ios_two_steps")
+            .replace(
+                "arm: ['reload in {minutes}']",
+                "arm: ['reload in {minutes}', 'reload confirm']"
+            )
+    );
+    assert!(profile.contains("'reload confirm'"), "{profile}");
+    let lab = lab_with(&["SW1"], &[profile]).await;
+    let app = &lab.app;
+    app.rpc(
+        "devices.update",
+        json!({"id": lab.id("SW1"), "profile": "test_ios_two_steps"}),
+    )
+    .await
+    .expect("the device type");
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    let applied = apply(app, &change).await;
+
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_armed, 1, "the first command armed it");
+        assert_eq!(state.reload_in, None, "and it is cancelled");
+        assert_eq!(state.sessions, 2, "in the session that armed it");
+    });
+    assert_eq!(target_state(&applied), "failed", "{}", story(&applied));
+    says(
+        &error_of(&applied),
+        &[
+            "nothing was sent: the reload timer could not be armed (`reload confirm`: % Invalid input detected at '^' marker.)",
+            "so it was cancelled there.",
+        ],
+    );
+}
+
+/// Where an earlier change left the device to its switch, the one that runs
+/// there — that one, or this one in its place — is the way back of what it
+/// left. It is not cancelled because this change could not be made.
+#[tokio::test]
+async fn a_switch_an_earlier_change_needs_is_not_cancelled_because_another_could_not_be_armed() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    impatient(app).await;
+    left_to_its_switch(&lab).await;
+    let cancelled = lab.fake("SW1").with(|state| state.reload_cancelled);
+
+    let change = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    cut_after(&lab, "SW1", "reload in 10", 1, true);
+    let applied = apply(app, &change).await;
+
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_in, Some(10), "still armed");
+        assert_eq!(state.reload_cancelled, cancelled, "nobody cancelled it");
+    });
+    assert_eq!(target_state(&applied), "failed", "{}", story(&applied));
+    says(
+        &error_of(&applied),
+        &[
+            "nothing was sent: the reload timer could not be armed (",
+            "The reload timer `test change` left armed on `SW1` is not cancelled",
+            "fires at about ",
+            "at the latest",
+        ],
+    );
+}
+
 // ------------------------------------------- a session lost on the way out
 
 /// The session dies between the checks and `reload cancel`. Until the switch
@@ -220,6 +376,8 @@ async fn a_device_that_goes_silent_before_its_switch_is_cancelled_is_left_to_the
             "10 minutes after it was armed",
             "`Reload scheduled in 10 minutes`",
             "Nothing has been saved, so the device comes back as it was last saved.",
+            // Nobody heard whether it took the command.
+            "If the device did take `reload cancel`, that does not happen and it keeps the change, which is not saved.",
         ],
     );
     assert!(!error.contains(".."), "two sentences run into one: {error}");

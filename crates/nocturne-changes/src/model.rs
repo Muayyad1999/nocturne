@@ -364,7 +364,9 @@ pub enum TargetState {
     RollbackFailed,
     Skipped,
     /// The device's dead-man switch will fire and take the change away: the
-    /// device could not be reached again, or would not cancel it.
+    /// device could not be reached again, or would not cancel it. Also where
+    /// it may fire over nothing: the session died while it was being armed,
+    /// and the device could not be asked again.
     GuardFired,
 }
 

@@ -434,11 +434,22 @@ impl nocturne_app::connect::SimConnector for Tap {
 /// lost at one exact point; `reachable` says whether the device answers again
 /// afterwards.
 pub fn cut_at(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool) {
+    cut(lab, name, line, false, times, reachable);
+}
+
+/// The same a moment later: the device receives `line` and does what it says,
+/// and nobody hears what it answered.
+pub fn cut_after(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool) {
+    cut(lab, name, line, true, times, reachable);
+}
+
+fn cut(lab: &Lab, name: &str, line: &str, arrives: bool, times: u32, reachable: bool) {
     lab.app
         .state::<nocturne_app::connect::ConnectState>()
         .set_sim_connector(std::sync::Arc::new(Cut {
             fake: lab.fake(name).clone(),
             line: line.to_string(),
+            arrives,
             left: std::sync::Arc::new(parking_lot::Mutex::new(times)),
             was_cut: std::sync::Arc::default(),
             reachable,
@@ -448,6 +459,7 @@ pub fn cut_at(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool) {
 struct Cut {
     fake: nocturne_app::testing::FakeDevice,
     line: String,
+    arrives: bool,
     left: std::sync::Arc<parking_lot::Mutex<u32>>,
     was_cut: std::sync::Arc<parking_lot::Mutex<bool>>,
     reachable: bool,
@@ -470,6 +482,7 @@ impl nocturne_app::connect::SimConnector for Cut {
         let (engine, Backend { mut input, output }) = Connection::pair(device.info().clone(), 256);
         let (writer, mut reader) = device.split();
         let (line, left, was_cut) = (self.line.clone(), self.left.clone(), self.was_cut.clone());
+        let arrives = self.arrives;
         tokio::spawn(async move {
             // Held back until its line is whole, so that a line that cuts the
             // session does not reach the device at all.
@@ -489,6 +502,10 @@ impl nocturne_app::connect::SimConnector for Cut {
                             if cuts && *left.lock() > 0 {
                                 *left.lock() -= 1;
                                 *was_cut.lock() = true;
+                                if arrives {
+                                    // It reads this before it reads the end of the session.
+                                    let _ = writer.send(whole).await;
+                                }
                                 writer.close().await;
                                 let _ = output.send(Output::Closed { reason: None }).await;
                                 break;

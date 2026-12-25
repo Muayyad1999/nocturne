@@ -368,15 +368,23 @@ Per device (in `options.parallel` lanes, in target order):
    arm it, or none to cancel it (it would fire after every change, and be
    saved over), fails the device before anything is sent. If no guard will be
    armed and the plan has a management-path hit, say so as a warning at
-   planning time. When it was
-   armed, by Nocturne's clock, and what the device answered (on IOS `Reload
-   scheduled for …`, by its own clock; its questions and the answers typed
-   to them left out) are kept for step 8, and the answer is quoted in the
-   step's detail. That it is armed is also kept apart from the change (store
-   collection `changes.guards`, one per device, removed when Nocturne cancels
-   it): the change itself is written down only when a device is done with,
-   and starts over when it is planned again, and the switch fires all the
-   same.
+   planning time. When it was armed, by Nocturne's clock, and what the device
+   answered (on IOS `Reload scheduled for …`, by its own clock; its questions
+   and the answers typed to them left out) are kept for step 8, and the
+   answer is quoted in the step's detail. That it is armed is also kept apart
+   from the change (store collection `changes.guards`, one per device, removed
+   when Nocturne cancels it): the change itself is written down only when a
+   device is done with, and starts over when it is planned again, and the
+   switch fires all the same.
+
+   Where a guard could not be armed nothing is sent, but the device may have
+   taken the command all the same: the session died before its answer was
+   heard, or it refused a later command of the guard. It would then reload
+   over nothing. So the guard is cancelled there, reaching the device again
+   first when the session is gone, and the target is `failed`, saying so. If
+   that fails too it is `guard_fired`: `error` says that it may fire, when,
+   and to cancel it by hand. A device an earlier change left to its guard
+   keeps whichever of the two is running.
 5. Send the commands (`CliSession::configure`). A rejected line stops the
    device immediately → rollback.
 6. Wait `settle_s`, then verify: re-read the running-config and compare with
@@ -413,8 +421,10 @@ Per device (in `options.parallel` lanes, in target order):
    under way left to do is worked out from what the device holds, the plan's
    own is not sent twice. Lost a second time, that is where it ends. If not
    reachable, the result is `guard_fired` when a guard was armed (with when it
-   fires and what it does) or `failed` with "the device is unreachable and no
-   dead-man switch was armed".
+   fires and what it does; and, where the session died over the command that
+   cancels it, that the device keeps the change unsaved if it did take that)
+   or `failed` with "the device is unreachable and no dead-man switch was
+   armed".
 8. Disarm the guard — after a verified change, or a rollback that put the
    device back; save if `options.save` (a verified change only); store the
    post-change version (`after_version_id`); done.
@@ -1105,8 +1115,12 @@ still armed and never cancelled, nothing saved, the words with the switch's
 own answer.
 
 The guard when something goes wrong with it, or with the session that has to
-cancel it (`tests/guard.rs`, the fake switch; the session is cut at one exact
-line, which the switch never receives): a `reload cancel` the switch refuses,
+arm or cancel it (`tests/guard.rs`, the fake switch; the session is cut at one
+exact line, which the switch never receives, or receives and is not heard to
+answer): a `reload in` whose answer never comes (the switch reached again and
+the timer cancelled, nothing sent; not reached, `guard_fired` and known to the
+next plan; not cancelled where an earlier change needs it), and a guard of two
+commands refused at the second; a `reload cancel` the switch refuses,
 after a rollback that put it back (`rolled_back`, and `error` says it reloads
 all the same) and after a verified change (`guard_fired`, not `applied`,
 nothing saved, how to keep it); a session lost before the guard of a verified
