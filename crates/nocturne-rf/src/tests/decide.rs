@@ -259,10 +259,10 @@ fn a_radar_channels_price_is_not_what_the_surveys_predict_of_it() {
         panic!("{:?}", overstated.findings);
     };
     assert_eq!(finding.kind, FindingKind::SurveysOverstate);
-    assert!(
-        finding.text.contains("(0.580 against 0.800)"),
-        "{}",
-        finding.text
+    assert_eq!(
+        finding.text,
+        "the surveys predict 5510/40 0.220 worse than the link achieves on it (0.580 against \
+         0.800): they count something that is not hurting this link"
     );
 }
 

@@ -162,7 +162,7 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
     let mut input = clean();
     input.link.nss = 0;
     unscored(&input, "the link reports no spatial stream");
-    // A table with a step missing, or whose symbol takes no time or less.
+    // A table with a step missing, or with none.
     let mut input = clean();
     input.link.rates.bits.pop();
     unscored(
@@ -2025,6 +2025,10 @@ fn a_width_the_band_cannot_carry_is_said_before_what_nobody_knows_of_it() {
         outcome.not_scored[0].reason,
         "the radio's band has no rate table for 160 MHz"
     );
+    // A table that names the width and gives it no subcarrier has none either.
+    let mut empty = input.clone();
+    empty.link.rates.nsd.insert(160, 0);
+    assert_eq!(evaluate(&empty), outcome);
     // The same of the channel in use: there is no baseline, and nothing to
     // compare the others with.
     input.link.need = NeedInput {

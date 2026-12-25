@@ -28,7 +28,7 @@ use crate::survey::End;
 
 use super::end::{DAY_MS, EndEvidence, SurveyCover, word};
 use super::output::{Class, Decision, Finding, FindingKind, NotScored, Outcome, Scored};
-use super::{Ctx, Draft, at_least, key, millionths, of_need, rank, rules, shown};
+use super::{Ctx, Draft, at_least, millionths, of_need, rank, rules, shown};
 
 const HOUR_MS: i64 = 3_600_000;
 
@@ -37,11 +37,10 @@ pub(super) fn decide(
     need: Need,
     achieved: Option<f64>,
     mut drafts: Vec<Draft>,
-    mut not_scored: Vec<NotScored>,
+    not_scored: Vec<NotScored>,
 ) -> Outcome {
     let input = ctx.input;
     let policy = &input.policy;
-    not_scored.sort_by_key(|n| key(&n.channel));
     let order = rank::rank(ctx, &mut drafts);
     let mut assumed = Vec::new();
     for what in &input.assumed {
