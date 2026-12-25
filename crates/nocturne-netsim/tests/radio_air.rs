@@ -440,8 +440,13 @@ fn a_command_does_not_outlive_the_console_it_was_typed_on() {
 
 #[test]
 fn a_scan_that_never_ends_keeps_the_radio_until_the_fault_is_cleared() {
-    let (mut lab, _, station, _) = linked_pair();
+    let (mut lab, root, station, _) = linked_pair();
     let fault = lab.inject(Fault::ScanNeverEnds { node: station }).unwrap();
+    // Another radio's scans end as they always did.
+    let began = lab.now();
+    exec(&mut lab, root, "radio Dot11Radio0 scan rounds 1");
+    assert_eq!(state(&mut lab, root), "up");
+    assert!(lab.now() < began + MINUTE);
     let console = lab.console_open(station).unwrap();
     typed(&mut lab, console, "enable");
     typed(&mut lab, console, "");
@@ -765,6 +770,25 @@ fn radar_is_heard_while_a_root_still_listens_and_over_all_its_channel() {
     assert_eq!(channel(&mut lab, root), "5540");
 }
 
+/// The ten seconds run from the first radar on the channel. Neither more of it
+/// nor a new list starts them again, and it is the list at their end that says
+/// where the root goes.
+#[test]
+fn a_root_leaves_ten_seconds_after_the_first_radar_whatever_comes_meanwhile() {
+    let (mut lab, root, _, _) = linked_pair();
+    set(&mut lab, root, &["scan-list 5745,5765"]);
+    radar(&mut lab, root, 5745);
+    let leaves = lab.now() + 10 * SECOND;
+    lab.advance(4 * SECOND);
+    radar(&mut lab, root, 5745);
+    lab.advance(4 * SECOND);
+    set(&mut lab, root, &["scan-list 5180,5745,5805,5765"]);
+    advance_to(&mut lab, leaves - 1);
+    assert_eq!(channel(&mut lab, root), "5745");
+    lab.advance(1);
+    assert_eq!(channel(&mut lab, root), "5805");
+}
+
 #[test]
 fn radar_keeps_a_root_off_a_channel_for_half_an_hour() {
     let (mut lab, root, _, _) = pair("5500,5745");
@@ -1007,7 +1031,7 @@ fn speeds<const N: usize>(lab: &Lab, nodes: [NodeId; N]) -> [u64; N] {
 /// root is held to what its best station receives, and the radios of all of
 /// them show that station's speed.
 #[test]
-fn a_far_station_does_not_hold_back_the_flows_of_a_near_one() {
+fn a_far_station_costs_a_near_one_of_the_same_root_nothing() {
     let (mut lab, root, near, _) = pair("5745");
     set(&mut lab, root, &["max-stations 2"]);
     let far = radio(&mut lab, "TOWER-C");
@@ -1031,6 +1055,12 @@ fn a_far_station_does_not_hold_back_the_flows_of_a_near_one() {
     lab.advance(10 * SECOND);
     let mbps = (delivered(&lab) - before) as f64 * 8.0 / 1e7;
     assert!((mbps - 100.0).abs() < 0.5, "{mbps}");
+    // Nor does it cost the near one its link when the far one is lost.
+    let joined = peer(&mut lab, near).unwrap().uptime;
+    interferer(&mut lab, source("TOWER-C", 5745, 20, -60.0, 1.0));
+    lab.advance(10 * SECOND);
+    assert_eq!(state(&mut lab, far), "searching");
+    assert_eq!(peer(&mut lab, near).unwrap().uptime, joined + 10);
 }
 
 #[test]
