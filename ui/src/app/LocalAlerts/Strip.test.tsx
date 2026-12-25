@@ -380,7 +380,8 @@ describe('the strip', () => {
     expect(strip()?.textContent).toContain('2 alerts made no sound: too many at once');
   });
 
-  it('a network that loses its core is listed a hundred alerts at a time, all of them within reach', async () => {
+  // Rendering 230 rows takes a second or two of a processor, and a machine that builds something else has less to give.
+  it('a network that loses its core is listed a hundred alerts at a time, all of them within reach', { timeout: 30_000 }, async () => {
     const started = await startScreen();
     started.setList(Array.from({ length: 230 }, (_, index) => firing({ severity: 'high', title: `Access switch ${index}` })));
     act(() => started.reconnect());

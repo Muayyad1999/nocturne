@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuietHours } from '@/api/types/monitor';
 import { createElection } from './election';
 import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
+import { SETTLE_MS } from './gate';
 import { firing, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
 import { HEARD_KEY, SILENCED_KEY } from './memory';
 import { agoText, RETRY_MIN_MS } from './runtime';
@@ -897,6 +898,9 @@ describe('when it is closed', () => {
     const waiting = screenHarness({ desktop: true });
     waiting.setList(null);
     await started(waiting);
+    // The page's audio has had its moment to start; what is left is the list to be asked for again.
+    await pass(SETTLE_MS);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
     waiting.runtime.dispose();
     expect(vi.getTimerCount()).toBe(0);
   });

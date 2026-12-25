@@ -5,9 +5,10 @@
  * makes Chromium log the warning the end-to-end suite fails on.
  */
 
+import { Window } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeAudio } from './fakes.fixture';
-import { createGate, SETTLE_MS, type GateApis } from './gate';
+import { createGate, SETTLE_MS, type GateApis, type GateSnapshot } from './gate';
 import { firing, screenHarness, T0 } from './harness.fixture';
 
 function setup(options: {
@@ -24,7 +25,7 @@ function setup(options: {
     getAutoplayPolicy: options.policy === undefined ? undefined : () => options.policy as string,
     target,
   };
-  return { audio, target, activation, gate: createGate(apis) };
+  return { audio, apis, target, activation, gate: createGate(apis) };
 }
 
 /** A press the browser counts as the person using the page. */
@@ -83,14 +84,64 @@ describe('the sound gate', () => {
     expect(gate.output(70)).toBeNull();
 
     // When the browser does let it run, the screen follows at once.
-    const context = audio.made[0] as unknown as { run(): void } | undefined;
+    const context = audio.made[0] as unknown as { run(): void; suspendByBrowser(): void } | undefined;
     context?.run();
     expect(gate.snapshot().state).toBe('running');
 
-    // A refused utterance counts the same as a context that will not run.
+    // A refused utterance counts the same as a context that will not run, and
+    // a key that is no activation does not make it welcome.
     gate.refused();
     expect(gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
+    if (activation) activation.isActive = false;
+    target.dispatchEvent(new Event('keydown'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gate.snapshot().state).toBe('waiting');
     click(target, activation);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gate.snapshot().state).toBe('running');
+
+    // Taken away again (another program has the audio device), it waits again.
+    context?.suspendByBrowser();
+    expect(gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
+    expect(gate.output(70)).toBeNull();
+  });
+
+  it('listeners hear of a change once, and of nothing else', async () => {
+    const { audio, target, activation, gate } = setup({ allowed: false });
+    const said: string[] = [];
+    const stop = gate.subscribe(() => said.push(gate.snapshot().state));
+    gate.start({ desktop: false, withoutClick: false });
+    for (let press = 0; press < 3; press += 1) {
+      click(target, activation);
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    }
+    expect(said).toEqual([]);
+    const context = audio.made[0] as unknown as { run(): void; suspendByBrowser(): void } | undefined;
+    context?.run();
+    // Running, it no longer listens: a click is not asked about again.
+    const asked = vi.spyOn(audio.Context.prototype as AudioContext, 'resume');
+    click(target, activation);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect([said, asked.mock.calls.length]).toEqual([['running'], 0]);
+    stop();
+    context?.suspendByBrowser();
+    expect(said).toEqual(['running']);
+  });
+
+  it('a click that a control keeps to itself turns sound on all the same', async () => {
+    const { document, Event: PageEvent } = new Window();
+    const audio = fakeAudio({ allowed: true });
+    const gate = createGate({
+      AudioContext: audio.Context,
+      userActivation: undefined,
+      getAutoplayPolicy: undefined,
+      target: document as unknown as EventTarget,
+    });
+    gate.start({ desktop: false, withoutClick: false });
+    const button = document.createElement('button');
+    document.body.append(button);
+    button.addEventListener('click', (event) => event.stopPropagation());
+    button.dispatchEvent(new PageEvent('click', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(gate.snapshot().state).toBe('running');
   });
@@ -108,10 +159,13 @@ describe('the sound gate', () => {
     expect(refusedInAdvance.gate.snapshot()).toEqual({ state: 'waiting', reason: 'policy' });
 
     const allowedByPolicy = setup({ allowed: true, policy: 'allowed' });
+    const said: GateSnapshot[] = [];
+    allowedByPolicy.gate.subscribe(() => said.push(allowedByPolicy.gate.snapshot()));
     allowedByPolicy.gate.start({ desktop: false, withoutClick: true });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(allowedByPolicy.audio.made).toHaveLength(1);
-    expect(allowedByPolicy.gate.snapshot().state).toBe('running');
+    // It takes a moment to start, and is not called refused in the meantime.
+    expect(said).toEqual([{ state: 'running', reason: null }]);
 
     // Chromium cannot say in advance: the context is made, and if it does not
     // run the screen says this browser does not allow sound before a click.
@@ -168,6 +222,16 @@ describe('the sound gate', () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(stubborn.gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
 
+    // One that runs the moment it is made has no change of state to report.
+    const instant = setup({ allowed: false, activation: undefined });
+    const Running = class extends (instant.audio.Context as unknown as new () => EventTarget & { state: string }) {
+      override state = 'running';
+    };
+    const prompt = createGate({ ...instant.apis, AudioContext: Running as unknown as new () => AudioContext });
+    prompt.start({ desktop: true, withoutClick: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prompt.snapshot()).toEqual({ state: 'running', reason: null });
+
     const noAudio = createGate({ AudioContext: undefined, userActivation: undefined, getAutoplayPolicy: undefined, target: new EventTarget() });
     noAudio.start({ desktop: true, withoutClick: false });
     expect(noAudio.snapshot()).toEqual({ state: 'unavailable', reason: null });
@@ -183,13 +247,15 @@ describe('the sound gate', () => {
     } as unknown as new () => AudioContext;
     const target = new EventTarget();
     const gate = createGate({ AudioContext: Limited, userActivation: undefined, getAutoplayPolicy: undefined, target });
-    gate.start({ desktop: false, withoutClick: false });
+    // Asked for before a click, as this screen may ask, and in vain; the click
+    // is heard all the same.
+    gate.start({ desktop: false, withoutClick: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
     // "Turn on sound here" is answered, not thrown at.
     await expect(gate.unlock()).resolves.toBe('waiting');
-    for (const expected of ['waiting', 'running']) {
-      target.dispatchEvent(new Event('pointerdown'));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(gate.snapshot().state).toBe(expected);
-    }
+    target.dispatchEvent(new Event('pointerdown'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gate.snapshot().state).toBe('running');
   });
 });

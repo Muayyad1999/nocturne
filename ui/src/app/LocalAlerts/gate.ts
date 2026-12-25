@@ -78,24 +78,7 @@ const GESTURES = ['pointerdown', 'pointerup', 'keydown', 'click'] as const;
 /** How long a context gets to report that it runs before the screen says it does not. */
 export const SETTLE_MS = 1_000;
 
-function waitFor(context: AudioContext, ms: number): Promise<void> {
-  return new Promise((done) => {
-    if (context.state === 'running') {
-      done();
-      return;
-    }
-    const timer = setTimeout(finish, ms);
-    function finish() {
-      clearTimeout(timer);
-      context.removeEventListener('statechange', onChange);
-      done();
-    }
-    function onChange() {
-      if (context.state === 'running') finish();
-    }
-    context.addEventListener('statechange', onChange);
-  });
-}
+const settle = () => new Promise<void>((done) => setTimeout(done, SETTLE_MS));
 
 export function createGate(apis: GateApis): Gate {
   let context: AudioContext | null = null;
@@ -103,7 +86,6 @@ export function createGate(apis: GateApis): Gate {
   let snapshot: GateSnapshot = apis.AudioContext
     ? { state: 'waiting', reason: 'click' }
     : { state: 'unavailable', reason: null };
-  let listening = false;
   let started = false;
   const listeners = new Set<() => void>();
 
@@ -113,35 +95,22 @@ export function createGate(apis: GateApis): Gate {
     for (const listener of [...listeners]) listener();
   };
 
-  const onGesture = () => {
-    // A key such as Escape is not an activation; trying then would only earn
-    // the console warning a test fails on.
-    if (apis.userActivation && !apis.userActivation.isActive) return;
-    void unlock();
-  };
+  const onGesture = () => void unlock();
 
-  const listen = () => {
-    if (listening) return;
-    listening = true;
+  /** Waits for the next click or key (heard once, however often this is called). */
+  const wait = (reason: WaitReason) => {
     for (const type of GESTURES) apis.target.addEventListener(type, onGesture, { capture: true, passive: true });
-  };
-
-  const stopListening = () => {
-    if (!listening) return;
-    listening = false;
-    for (const type of GESTURES) apis.target.removeEventListener(type, onGesture, { capture: true });
+    set({ state: 'waiting', reason });
   };
 
   /** Reads the context's own state; `reason` is used when it does not run. */
   const sync = (reason: WaitReason) => {
-    if (!context) return;
-    if (context.state === 'running') {
-      stopListening();
-      set({ state: 'running', reason: null });
-    } else {
-      listen();
-      set({ state: 'waiting', reason });
+    if (context?.state !== 'running') {
+      wait(reason);
+      return;
     }
+    for (const type of GESTURES) apis.target.removeEventListener(type, onGesture, { capture: true });
+    set({ state: 'running', reason: null });
   };
 
   const make = (): AudioContext | null => {
@@ -158,25 +127,22 @@ export function createGate(apis: GateApis): Gate {
     return context;
   };
 
-  /** Makes the context without a click and gives it a moment to start. */
+  /** Makes the context without a click and gives it a moment to start; `statechange` says when it has. */
   const tryWithoutClick = async (reason: WaitReason) => {
     const made = make();
-    if (!made) return;
-    await waitFor(made, SETTLE_MS);
-    sync(reason);
+    if (made && made.state !== 'running') await settle();
+    sync(made ? reason : 'click');
   };
 
   async function unlock(): Promise<GateState> {
-    if (!apis.AudioContext) return snapshot.state;
-    // Outside a click or a key the browser would refuse, and say so in the
-    // console; where it can tell, nothing is tried then.
-    if (apis.userActivation && !apis.userActivation.isActive && context?.state !== 'running') return snapshot.state;
+    // Outside a click, or with a key that does not count as one (Escape), the
+    // browser would refuse and say so in the console; where it can tell,
+    // nothing is tried then.
+    if (!apis.AudioContext || (apis.userActivation && !apis.userActivation.isActive)) return snapshot.state;
     const made = make();
-    if (made && made.state !== 'running') {
-      // `resume` inside the gesture is what starts it; a context that may not
-      // start keeps its promise waiting, so the wait is bounded.
-      await Promise.race([made.resume().catch(() => undefined), waitFor(made, SETTLE_MS)]);
-    }
+    // `resume` inside the gesture is what starts it; a context that may not
+    // start keeps its promise waiting, so the wait is bounded.
+    if (made && made.state !== 'running') await Promise.race([made.resume().catch(() => undefined), settle()]);
     sync('click');
     return snapshot.state;
   }
@@ -190,40 +156,24 @@ export function createGate(apis: GateApis): Gate {
       return output;
     },
     start({ desktop, withoutClick }) {
-      if (started) return;
+      if (started || !apis.AudioContext) return;
       started = true;
-      if (!apis.AudioContext) {
-        set({ state: 'unavailable', reason: null });
-        return;
-      }
       if (desktop) {
         void tryWithoutClick('click');
-        return;
-      }
-      if (withoutClick) {
+      } else if (withoutClick) {
         // Where the browser can say in advance (Firefox), a "no" is taken
         // without making a context that would only be refused.
-        const policy = apis.getAutoplayPolicy?.('audiocontext');
-        if (policy !== undefined && policy !== 'allowed') {
-          listen();
-          set({ state: 'waiting', reason: 'policy' });
-          return;
-        }
-        void tryWithoutClick('policy');
-        return;
-      }
-      if (apis.userActivation?.hasBeenActive) {
+        const policy = apis.getAutoplayPolicy?.('audiocontext') ?? 'allowed';
+        if (policy === 'allowed') void tryWithoutClick('policy');
+        else wait('policy');
+      } else if (apis.userActivation?.hasBeenActive) {
         void tryWithoutClick('click');
-        return;
+      } else {
+        wait('click');
       }
-      listen();
-      set({ state: 'waiting', reason: 'click' });
     },
     unlock,
-    refused() {
-      listen();
-      set({ state: 'waiting', reason: 'click' });
-    },
+    refused: () => wait('click'),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
