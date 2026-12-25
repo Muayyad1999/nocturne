@@ -12,9 +12,8 @@
 # file. A crate that is renamed fails its own part (cargo refuses a `-p` it
 # cannot find) instead of quietly dropping out of the tests.
 #
-# The lists are balanced by the time the tests take on Windows, the slowest of
-# the three systems. When `rest` has outgrown the others, move its slowest
-# crate.
+# The lists are balanced by the time the tests take on Windows. When `rest` has
+# outgrown the others, move its slowest crate.
 set -euo pipefail
 
 monitor=(nocturne-monitor nocturne-changes)

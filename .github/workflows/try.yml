@@ -20,9 +20,9 @@ on:
         type: string
         default: ""
       os:
-        description: Where, separated by spaces (ubuntu-24.04 windows-latest macos-latest)
+        description: Where to test, separated by spaces (windows-latest ubuntu-24.04 macos-latest)
         type: string
-        default: ubuntu-24.04
+        default: windows-latest
       ui:
         description: Typecheck, unit tests and build of the interface
         type: boolean
@@ -55,8 +55,8 @@ jobs:
     name: What to run
     runs-on: ubuntu-24.04
     outputs:
-      linux: ${{ steps.plan.outputs.linux }}
-      elsewhere: ${{ steps.plan.outputs.elsewhere }}
+      lint: ${{ steps.plan.outputs.lint }}
+      tests: ${{ steps.plan.outputs.tests }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
       - id: plan
@@ -65,13 +65,13 @@ jobs:
           SYSTEMS: ${{ inputs.os }}
           SPECS: ${{ inputs.specs }}
         run: |
-          jobs=$(jq -cn --arg crates "$CRATES" --arg systems "$SYSTEMS" '
-            [ ($systems | splits(" +") | select(. != "")) as $os
-            | ($crates | splits(";") | gsub("^ +| +$"; "") | select(. != "")) as $c
-            | {os: $os, crates: $c} ]')
+          groups=$(jq -cn --arg crates "$CRATES" '
+            [ $crates | splits(";") | gsub("^ +| +$"; "") | select(. != "") ]')
           {
-            echo "linux=$(jq -c '[.[] | select(.os | startswith("ubuntu"))]' <<<"$jobs")"
-            echo "elsewhere=$(jq -c '[.[] | select(.os | startswith("ubuntu") | not)]' <<<"$jobs")"
+            echo "lint=$groups"
+            echo "tests=$(jq -c --arg systems "$SYSTEMS" '
+              [ ($systems | splits(" +") | select(. != "")) as $os
+              | .[] as $crates | {os: $os, crates: $crates} ]' <<<"$groups")"
             case "$SPECS" in
               '') echo 'shards=[]' ;;
               all) echo 'shards=["1/4","2/4","3/4","4/4"]' ;;
@@ -79,15 +79,44 @@ jobs:
             esac
           } | tee -a "$GITHUB_OUTPUT"
 
-  rust:
-    name: ${{ matrix.crates }} (Linux)
+  # Beside the tests and not before them: one run should say everything it
+  # knows, and this half of it does not depend on the system.
+  lint:
+    name: ${{ matrix.crates }} (format, lint)
     continue-on-error: true
     needs: plan
-    if: needs.plan.outputs.linux != '[]'
+    if: needs.plan.outputs.lint != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.linux) }}
+        crates: ${{ fromJSON(needs.plan.outputs.lint) }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Format and lint
+        env:
+          WANTED: ${{ matrix.crates }}
+        run: |
+          packages=()
+          for crate in $WANTED; do packages+=(-p "$crate"); done
+          failed=0
+          cargo fmt "${packages[@]}" -- --check || failed=1
+          cargo clippy "${packages[@]}" --all-targets -- -D warnings || failed=1
+          exit $failed
+
+  rust:
+    name: ${{ matrix.crates }} (${{ matrix.os }})
+    continue-on-error: true
+    needs: plan
+    if: needs.plan.outputs.tests != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.tests) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -97,47 +126,13 @@ jobs:
           shared-key: tests-rest
           save-if: false
       - name: Install net-snmp, OpenSSH server and telnetd for interop tests
+        if: runner.os == 'Linux'
         # As in ci.yml: without them those tests skip and say so.
         continue-on-error: true
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             snmpd snmp openssh-server sshpass inetutils-telnetd telnet
-      - name: Format and lint
-        env:
-          WANTED: ${{ matrix.crates }}
-        run: |
-          packages=()
-          for crate in $WANTED; do packages+=(-p "$crate"); done
-          cargo fmt "${packages[@]}" -- --check
-          cargo clippy "${packages[@]}" --all-targets -- -D warnings
-      - name: Test
-        # Also when the lint failed: one run should say everything it knows.
-        if: ${{ !cancelled() }}
-        env:
-          WANTED: ${{ matrix.crates }}
-        run: |
-          packages=()
-          for crate in $WANTED; do packages+=(-p "$crate"); done
-          cargo test "${packages[@]}" --no-fail-fast
-
-  rust-portability:
-    name: ${{ matrix.crates }} (${{ matrix.os }})
-    continue-on-error: true
-    needs: plan
-    if: needs.plan.outputs.elsewhere != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.elsewhere) }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: tests-rest
-          save-if: false
       - name: Test
         shell: bash
         env:

@@ -1,5 +1,10 @@
 name: CI
 
+# Windows only, for now: the application is built and tested for Windows until
+# the turn of the other systems comes. The jobs on Linux check the source and
+# drive the interface in a browser; nothing they build is shipped. To bring
+# Linux or macOS back, add it to the `os` lists here and in release.yml, and
+# name it when starting try.yml.
 on:
   push:
     branches: [main]
@@ -38,9 +43,8 @@ jobs:
       # anything reached only from a test does not look dead to it — which
       # is how seven warnings reached somebody's first `cargo run` while CI
       # stayed green. What this still cannot see is code that is dead only
-      # on another platform: that needs a lint over there, and the jobs on
-      # the other systems run `cargo test` rather than clippy to keep them
-      # short.
+      # on another system: that needs a lint over there, and the tests on
+      # Windows run without one to keep them short.
       # Not `--workspace`: that reaches `apps/desktop`, which needs GTK and
       # WebKitGTK, and only the desktop job installs those. Without the flag
       # this is the workspace's `default-members` — the same set as every
@@ -58,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [windows-latest]
         # What is in a part, and why there are parts: scripts/test-part.sh.
         part: [monitor, logs, toolbox, rest]
     runs-on: ${{ matrix.os }}
@@ -72,7 +76,10 @@ jobs:
         with:
           shared-key: tests-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Real peers for the interoperability tests (they skip cleanly when absent).
+      # Real peers for the interoperability tests, which exist on Linux only.
+      # Elsewhere those tests skip with a reason, so while Linux is not in the
+      # list above, run them on a Linux machine before a change to SNMP, SSH
+      # or Telnet goes onto main.
       - name: Install net-snmp, OpenSSH server and telnetd for interop tests
         if: runner.os == 'Linux'
         # A package mirror having a bad afternoon must not fail a build. The
@@ -100,13 +107,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows as well as Linux, because a case-insensitive filesystem
-        # resolves an import differently and that made the whole interface
-        # unbuildable there while this job was green: `import './Compare'`
-        # found `compare.ts` instead of `Compare.tsx`. Nothing else in CI
-        # built the interface anywhere but Linux, so the first time anyone
-        # found out was the first time a release was attempted.
-        os: [ubuntu-24.04, windows-latest]
+        # On Windows, because a case-insensitive filesystem resolves an import
+        # differently and that made the whole interface unbuildable there
+        # while a job on Linux was green: `import './Compare'` found
+        # `compare.ts` instead of `Compare.tsx`. The first time anyone found
+        # out was the first time a release was attempted. The end-to-end jobs
+        # build it on Linux.
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -124,14 +131,6 @@ jobs:
       - run: pnpm --dir ui install --frozen-lockfile
       - run: pnpm --dir ui test
       - run: pnpm --dir ui build
-      # Only the Linux build's output is kept: it is what the end-to-end job
-      # consumes, and two jobs uploading one name is an error.
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
-        with:
-          name: ui-dist
-          path: ui/dist
-          retention-days: 3
 
   e2e:
     name: End to end — the UI against the real backend (${{ matrix.shard }} of 2)
@@ -182,8 +181,12 @@ jobs:
   # test` never compiles it: without this, it could stop building the moment a
   # feature crate changes and nobody would find out until a release.
   desktop:
-    name: Desktop shell — it still compiles
-    runs-on: ubuntu-24.04
+    name: Desktop shell — it still compiles (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -191,6 +194,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the Linux WebView dependencies Tauri needs
+        if: runner.os == 'Linux'
         # Unlike the interop peers these are needed to build at all, so a
         # failure here is a real failure — but it is usually a transient one.
         run: |
