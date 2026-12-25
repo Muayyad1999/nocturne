@@ -74,9 +74,10 @@ export function MonitoringFields({
   const kept = known.find((login) => login.id === form.snmp_credential_id);
   const unreachable = simulated ? null : wayProblem(form);
 
-  // Opened to look at this part: at what is missing if something is, else at
-  // the first switch.
-  const focusLogin = autoFocus && form.monitor_snmp && !simulated && draft.draft === null;
+  // Opened to look at this part: at the login where one can be chosen, else at
+  // the first switch, which is what has to be on before anything else is.
+  const focusLogin =
+    autoFocus && !off && form.monitor_snmp && !simulated && draft.draft === null;
 
   return (
     <div className={styles.switches}>

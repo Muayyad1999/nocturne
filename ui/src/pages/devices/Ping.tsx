@@ -8,7 +8,7 @@
  */
 
 import { CircleCheck, CircleX, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type { Job } from '@/api/types/core';
 import type { PingParams, PingResult, StartedProbe } from '@/api/types/toolbox';
@@ -111,11 +111,25 @@ export function usePing(): Ping {
 }
 
 export function PingAnswer({ ping }: { ping: Ping }) {
-  if (!ping.asked) return null;
-  if (!ping.words) return <TestResultPending />;
-  const { tone, headline, detail } = ping.words;
+  const box = useRef<HTMLDivElement>(null);
+  const { asked, words } = ping;
+  const answered = words !== null;
+  // It stands below the answer it was asked after, where a form has ended.
+  useEffect(() => {
+    if (asked) box.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [asked, answered]);
+
+  if (!asked) return null;
+  if (!words) {
+    return (
+      <div ref={box}>
+        <TestResultPending />
+      </div>
+    );
+  }
+  const { tone, headline, detail } = words;
   return (
-    <div className={styles.result} data-tone={tone} role="status">
+    <div ref={box} className={styles.result} data-tone={tone} role="status">
       <div className={styles.head}>
         <Icon
           icon={tone === 'ok' ? CircleCheck : tone === 'warn' ? TriangleAlert : CircleX}

@@ -138,7 +138,7 @@ pub(super) async fn ask(app: &App, device: &Device) -> Option<SnmpAnswer> {
     let mut warnings = Vec::new();
     if shows_ports(&mut client).await == Some(false) {
         warnings.push(format!(
-            "`{}` answers, but shows this login none of its ports, so there is nothing for monitoring to read. The community many switches come with may read their name and nothing else: use one that may read everything, or allow this one to on the switch.",
+            "`{}` answers, but shows this login none of its ports, so there is nothing for monitoring to read. The community many switches come with may read their name and nothing else: use one that may read everything, or let this one do so on the switch.",
             device.name
         ));
     }

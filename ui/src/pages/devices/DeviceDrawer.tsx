@@ -355,9 +355,7 @@ function OpenDrawer({
 
   const onPing = async () => {
     setTest(null);
-    showResult();
     await ping.start(form.address);
-    showResult();
   };
 
   return (

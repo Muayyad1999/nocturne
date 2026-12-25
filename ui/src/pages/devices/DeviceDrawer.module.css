@@ -52,9 +52,10 @@
   gap: var(--sp-2);
 }
 
+/* 36px: the switch and its gap, so that this starts where the label does. */
 .switchHint {
   margin: 0;
-  padding-left: 42px;
+  padding-left: 36px;
   color: var(--text-3);
   font-size: var(--fs-12);
 }
@@ -120,7 +121,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-12);
-  padding: var(--sp-4) 0 var(--sp-8) 42px;
+  padding: var(--sp-4) 0 var(--sp-8) 36px;
 }
 
 .kept {

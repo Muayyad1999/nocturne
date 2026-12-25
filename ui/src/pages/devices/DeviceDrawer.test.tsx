@@ -369,6 +369,18 @@ describe('an open form', () => {
     // Somebody was sent here by "SNMP cannot be read": it says why at once.
     expect(said(field('SNMP login'))).toContain('There is no login to ask it with');
   });
+
+  it('opened at the same place for a device that is not monitored starts at the switch that is off', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const device = deviceRow({
+      transport: 'none',
+      monitor: { enabled: false, icmp: true, snmp: true, interval_s: 60 },
+    });
+    await show({ device, devices: [device], at: 'monitoring' });
+    // The login cannot be chosen yet, and what cannot be used takes no focus.
+    expect(field('SNMP login').disabled).toBe(true);
+    expect(document.activeElement).toBe(field('Monitor this device'));
+  });
 });
 
 describe('“Check it works”', () => {
@@ -447,16 +459,29 @@ describe('“Check it works”', () => {
         error: { code: 'timeout', message: '`sw1` does not answer SNMP at 10.0.0.1:161' },
       },
     });
+    let ended = false;
     answers['probe.ping'] = () => ({ job_id: 'j1', run_id: 'r1' });
     answers['jobs.get'] = () => ({
       id: 'j1',
-      state: 'succeeded',
-      result: { address: '10.0.0.1', sent: 3, received: 0, avg_ms: null },
+      state: ended ? 'succeeded' : 'running',
+      result: ended ? { address: '10.0.0.1', sent: 3, received: 0, avg_ms: null } : null,
     });
     await show({ device: monitored, devices: [monitored] });
     await press('Test SNMP');
     expect(document.body.textContent).toContain('SNMP does not answer');
+    const broughtIntoSight: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      broughtIntoSight.push(this.textContent ?? '');
+    });
     await press('Ping it');
+    expect(document.body.textContent).not.toContain('No answer to 3 pings');
+    ended = true;
+    await act(() => queryClient.invalidateQueries());
+    await settle();
     expect(document.body.textContent).toContain('No answer to 3 pings');
+    // It stands below the answer it was asked after, where the form has ended:
+    // both that something is happening and what came of it have to be seen.
+    expect(broughtIntoSight).toHaveLength(2);
+    expect(broughtIntoSight[1]).toContain('No answer to 3 pings');
   });
 });

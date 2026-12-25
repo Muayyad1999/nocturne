@@ -53,9 +53,12 @@ describe('what is sent for a device', () => {
     expect(sent.monitor).toMatchObject({ snmp_port: null, interval_s: 60 });
   });
 
-  it('leaves out what is no number in a field that is switched off', () => {
+  it.each([
+    ['no number', { interval_s: '1m', snmp_port: '16l' }],
+    ['a number no device can have', { interval_s: '2', snmp_port: '70000' }],
+  ])('leaves out %s in a field that is switched off', (_, fields) => {
     // It keeps nobody from saving there, and the engine would not take it.
-    const typed = { address: '10.0.0.1', monitor_enabled: false, interval_s: '1m', snmp_port: '16l' };
+    const typed = { address: '10.0.0.1', monitor_enabled: false, ...fields };
     expect(problemsOf({ ...BLANK, ...typed }, null, [])).toEqual({});
     expect(toInput({ ...BLANK, ...typed }, null, []).monitor).toMatchObject({
       snmp_port: null,
