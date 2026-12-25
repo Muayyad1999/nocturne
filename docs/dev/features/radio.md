@@ -177,7 +177,7 @@ walks over other people's channels.
 | `device` | the radio's configured channel is what it was before: it went by itself, as it does for radar or on `auto` |
 | `person` | one of Nocturne's own channel changes explains it (`change_id`): it names the new channel and ran since the link came to the old one, or it did not stay and was at work between the two reads |
 | `outside` | the configured channel changed, and no change of Nocturne's was at work on the device |
-| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, the change engine did not answer, or the link is only seen from its slave |
+| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, more of them ran at the time than are looked at (the last twenty), the change engine did not answer, or the link is only seen from its slave |
 
 A move is written down before it is explained, so none is lost when Nocturne
 stops in between; it then stays `unknown` and says why.

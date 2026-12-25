@@ -26,8 +26,8 @@ use crate::model::{HistoryPage, Move, MovedBy};
 /// must not fill the disk; the oldest go first.
 const KEPT: usize = 1_000;
 
-/// How many of a device's changes are opened, newest first, to find the one
-/// that explains a move.
+/// How many of a device's changes are opened, the last to run first, to find
+/// the one that explains a move.
 const OPENED: usize = 20;
 
 /// The channel a link was seen on.
@@ -213,12 +213,17 @@ pub async fn explain(
     }
     let changes = match silent.clone() {
         Some(gap) => Err(gap),
-        None => own_changes(app, device_id, from.since).await,
+        None => own_changes(app, device_id, from).await,
     };
     match changes {
-        Ok(changes) => {
+        Ok((changes, more)) => {
             if let Some(reason) = own_doing(&changes, device_id, interface, from, to) {
                 return reason;
+            }
+            if more {
+                return Reason::unknown(
+                    "more of Nocturne's changes ran on this device at the time than were looked at",
+                );
             }
         }
         // Without a change engine there is nothing of Nocturne's that could
@@ -243,22 +248,32 @@ pub async fn explain(
     }
 }
 
-/// The changes that sent something to a device, or may have, after a
-/// moment: newest first, each opened.
-async fn own_changes(app: &App, device_id: &str, since: i64) -> Result<Vec<Change>, Gap> {
-    let sent = calls::changes(app, device_id, None).await?;
-    let sent = sent.into_iter().filter(|change| {
+/// The changes that sent something to a device, or may have, since the link
+/// came to a channel: the last to run first, each opened. And whether there
+/// were more that may have run since it was last seen there.
+async fn own_changes(
+    app: &App,
+    device_id: &str,
+    from: &Sighting,
+) -> Result<(Vec<Change>, bool), Gap> {
+    let mut sent = calls::changes(app, device_id, None).await?;
+    sent.retain(|change| {
         let ran = matches!(
             change.state.as_str(),
             "applying" | "applied" | "failed" | "rolled_back" | "partially_applied"
         );
-        ran && change.updated_at >= since
+        ran && change.updated_at >= from.since
     });
+    // They are listed by when they were made, and one can wait for weeks
+    // before somebody approves it.
+    sent.sort_by_key(|change| std::cmp::Reverse(change.updated_at));
+    let next = sent.get(OPENED);
+    let more = next.is_some_and(|change| change.updated_at >= from.last);
     let mut opened = Vec::new();
-    for change in sent.take(OPENED) {
+    for change in sent.iter().take(OPENED) {
         opened.push(calls::change(app, &change.id).await?);
     }
-    Ok(opened)
+    Ok((opened, more))
 }
 
 /// Whether one of Nocturne's own changes moved the radio.

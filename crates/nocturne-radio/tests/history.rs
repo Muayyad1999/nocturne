@@ -7,6 +7,7 @@ use nocturne_app::AppError;
 use nocturne_app::util::now_ms;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn channel(mhz: u32, width: u32) -> Value {
     json!({"control_mhz": mhz, "width_mhz": width, "offset_mhz": 0})
@@ -206,6 +207,53 @@ async fn what_does_not_decide_who_did_it_leaves_it_unknown_and_says_why() {
         (
             &json!("unknown"),
             &json!("its configured channel was not read before and after")
+        )
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_change_that_moved_a_link_is_found_among_many_or_not_denied() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.link().await;
+    let thirty_others = |at: i64| {
+        for n in 0..30 {
+            let lines = json!({"type": "lines", "lines": ["/ip address ..."]});
+            let id = format!("{at}-{n}");
+            net.others
+                .change(change(&id, "applied", &pair.master, lines, Some((at, at))));
+        }
+    };
+    // It was made before all the others, and was the last to be approved.
+    let at = now_ms();
+    net.others
+        .change(retune("c1", "applied", &pair, 5745, (at + 1, at + 1)));
+    thirty_others(at);
+    net.tuned(&pair, 5745, "5745").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["change_id"]),
+        (&json!("person"), &json!("c1"))
+    );
+
+    // Thirty others ran before anybody looked at the read.
+    let at = now_ms();
+    net.others
+        .change(retune("c2", "applied", &pair, 5200, (at, at)));
+    let tuned = json!({"frequency_mhz": 5200, "configured_frequency": "5200"});
+    net.read_unseen(
+        &pair.master,
+        &[with(master("wlan1", A), tuned)],
+        &[peer("wlan1", B, "HOUSE")],
+    );
+    std::thread::sleep(Duration::from_millis(2));
+    thirty_others(now_ms());
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["note"]),
+        (
+            &json!("unknown"),
+            &json!("more of Nocturne's changes ran on this device at the time than were looked at")
         )
     );
 }

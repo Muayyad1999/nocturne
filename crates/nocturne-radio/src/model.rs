@@ -44,7 +44,8 @@ pub struct LinkEnd {
     pub device_id: Option<String>,
     pub interface: Option<String>,
     pub mac: Option<String>,
-    /// The name the other end reports for it.
+    /// The name the other end reports for it, or the one a person gave with
+    /// a bare address.
     pub seen_as: Option<String>,
     pub manageable: Manageable,
     /// The device's `site`; `None` when it is empty, which is not a place
@@ -198,7 +199,7 @@ pub struct EndBrief {
     pub device_name: Option<String>,
     pub interface: Option<String>,
     pub mac: Option<String>,
-    /// The name the other end reports for it.
+    /// As in [`LinkEnd::seen_as`].
     pub seen_as: Option<String>,
     pub manageable: Manageable,
     pub reach: ReachValue,
