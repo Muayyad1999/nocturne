@@ -1,0 +1,706 @@
+[
+ {
+  "name": "channel: a radar row beside one without a mark is unknown",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "        if self.rows.iter().any(|row| row.radar == Some(true)) {\n            return Radar::Radar;\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: the highest of the rows' power limits",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "low.min(figure)",
+  "new": "low.max(figure)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: a stretch on no row has a known power",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "        if self.rows.is_empty() || !self.unlisted.is_empty() {\n            return None;\n        }",
+  "new": "        if self.rows.is_empty() {\n            return None;\n        }",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: written by its control frequency",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "write!(f, \"{}/{}\", self.centre_mhz(), self.width_mhz)",
+  "new": "write!(f, \"{}/{}\", self.control_mhz, self.width_mhz)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: the top of a span that no row covers is not seen",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "    if from < span.hi_khz {\n",
+  "new": "    if from < span.lo_khz {\n",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "usage: the floor is not spread over the bins",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "Some(floor) => (floor - spread, false),",
+  "new": "Some(floor) => (floor, false),",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "usage: the level is not spread over the bins",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(level - spread, BinState::Measured)",
+  "new": "(level, BinState::Measured)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "usage: busy less than never is never busy",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "finite(row.busy_pct).filter(|busy| *busy >= 0.0)",
+  "new": "finite(row.busy_pct)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "spectrum: the quiet level is the highest average",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": ".reduce(f64::min) else {",
+  "new": ".reduce(f64::max) else {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "spectrum: a peak under its average is believed",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(peak >= avg).then_some((k, avg, peak))",
+  "new": "Some((k, avg, peak))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "spectrum: the busy share is taken in decibels",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "((lin(avg) - quiet) / above).clamp(0.0, 1.0)",
+  "new": "((avg - q_dbm) / (peak - q_dbm)).clamp(0.0, 1.0)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "networks: the signal is not spread over the bins",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(f64::from(signal) - db(own_bins as f64), false)",
+  "new": "(f64::from(signal), false)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "networks: a list that cannot be shown rules channels in",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "        if self.covered.known {\n            for",
+  "new": "        if self.covered.known || !self.covered.known {\n            for",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "networks: no signal figure is a quiet network",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "None => (q_dbm + constants.assumed_level_db, true),",
+  "new": "None => (q_dbm, true),",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "bins: a level nobody read becomes measured beside one that was",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "a.state == BinState::LevelAssumed || b.state == BinState::LevelAssumed",
+  "new": "a.state == BinState::LevelAssumed && b.state == BinState::LevelAssumed",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "bins: a network heard keeps its own quiet level",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "    Bin {\n        q_dbm,\n        q_assumed,\n        ..strong\n    }",
+  "new": "    let _ = (q_dbm, q_assumed);\n    strong",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "bins: measured in the busy hours only if every survey was",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "a.measured_in_busy_hours || b.measured_in_busy_hours",
+  "new": "a.measured_in_busy_hours && b.measured_in_busy_hours",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "bins: equal levels, one of them assumed, are assumed",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(a.0, a.1 && b.1)",
+  "new": "(a.0, a.1 || b.1)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "survey: a failed one has bins",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "        if !self.ok {\n            return Bins::new();\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "peer: a MAC in capitals is another",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "        .map(|c| c.to_ascii_lowercase())\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "peer: a blank address is one",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "                .filter(|address| !address.is_empty())\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "peer: taken out and not recorded",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "                    self.removed.push(network.address);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "level: hundredths cut off",
+  "file": "crates/nocturne-rf/src/level.rs",
+  "old": "Some((x * 100.0).round() as i64)",
+  "new": "Some((x * 100.0).trunc() as i64)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "level: meets is over",
+  "file": "crates/nocturne-rf/src/level.rs",
+  "old": "(Some(x), Some(t)) if x >= t)",
+  "new": "(Some(x), Some(t)) if x > t)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "rate: one stream",
+  "file": "crates/nocturne-rf/src/rate.rs",
+  "old": "f64::from(nss) * f64::from(nsd)",
+  "new": "f64::from(nss.min(1)) * f64::from(nsd)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "rate: a table of two lengths passes",
+  "file": "crates/nocturne-rf/src/rate.rs",
+  "old": "self.snr_req_db.is_empty() || self.snr_req_db.len() != self.bits.len()",
+  "new": "self.snr_req_db.is_empty() || self.bits.is_empty()",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "rate: a symbol of no time passes",
+  "file": "crates/nocturne-rf/src/rate.rs",
+  "old": "self.tsym_us.is_finite() && self.tsym_us > 0.0",
+  "new": "self.tsym_us.is_finite()",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "need: more than the need counts for more",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "rate_bps.min(need_bps) / need_bps",
+  "new": "rate_bps / need_bps",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "Qach: of an even number of hours the better one",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "(means[n / 2 - 1] + means[n / 2]) / 2.0",
+  "new": "means[n / 2]",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "need: the uplink has the downlink's share",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "up: 1.0 - share,",
+  "new": "up: share,",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: the guard has no margin",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "\n        + u64::from(settings.confirm_margin_s);",
+  "new": ";",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: the way home allows one follow",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "let return_deadline = 2 * follow + wait;",
+  "new": "let return_deadline = follow + wait;",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: a measured wait is never under the unknown one",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "                u64::from(figure.seconds),\n                WaitBasis",
+  "new": "                u64::from(figure.seconds.max(settings.unknown_wait_s)),\n                WaitBasis",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: a flagged figure takes the way home's room",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "        .min(max.saturating_sub(wait) / 2);",
+  "new": ";",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: a flagged figure takes the margins' room",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "max.saturating_sub(management_return + margins)",
+  "new": "max.saturating_sub(management_return)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: the worst outage forgets the way home",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "to_u32(guard_delay + return_deadline)",
+  "new": "to_u32(guard_delay)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: a deadline at the limit is refused",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": ".filter(|(_, seconds)| *seconds > max)",
+  "new": ".filter(|(_, seconds)| *seconds >= max)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: the least deadline over the limit is named",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "if next.1 > longest.1 { next }",
+  "new": "if next.1 < longest.1 { next }",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: one cause is named of two",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "for (each, _) in &over {",
+  "new": "for (each, _) in over.iter().take(1) {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: December is the month nine",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "if mp < 10 { mp + 3 }",
+  "new": "if mp < 9 { mp + 3 }",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: row 4 asks the price",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "    let predicted = current.scored.q;",
+  "new": "    let predicted = current.scored.a;",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: the finding asks the price",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "    let predicted = drafts[current].scored.q;",
+  "new": "    let predicted = drafts[current].scored.a;",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: a tie with what is offered hides nothing",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": ".take_while(|draft| offered.is_none_or(|offered| !rank::ties(draft, offered)))",
+  "new": ".take_while(|draft| offered.is_none() || !draft.rankable)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: advice for a link that has what it needs",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "if sufficient.is_none() && bottleneck.is_none() {",
+  "new": "if bottleneck.is_none() {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: advice where a bottleneck keeps the link",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "if sufficient.is_none() && bottleneck.is_none() {",
+  "new": "if sufficient.is_none() {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: the cure is said of the best-scoring only",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "        .find(|draft| draft.unprepared)",
+  "new": "        .take(1)\n        .find(|draft| draft.unprepared)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: every channel never moved to counts as the best",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "        .take_while(|draft| rank::ties(others[0], draft))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "end: a peer nobody knows is a stranger",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "if peer_unknown && evidence.survey.removed.is_empty() {",
+  "new": "if peer_unknown && !evidence.survey.ok {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "end: a survey stored without its peer is refused",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "if peer_unknown && evidence.survey.removed.is_empty() {",
+  "new": "if peer_unknown {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wire: a decision in capitals",
+  "file": "crates/nocturne-rf/src/score/output.rs",
+  "old": "#[serde(rename_all = \"snake_case\")]\npub enum Decision {",
+  "new": "pub enum Decision {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wire: the bins' settings in a block of their own",
+  "file": "crates/nocturne-rf/src/score/input.rs",
+  "old": "    #[serde(flatten)]\n    pub bins: BinConstants,",
+  "new": "    pub bins: BinConstants,",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: only the highest place",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "lo_khz: at(width, below).lo_khz,",
+  "new": "lo_khz: highest.lo_khz.max(at(width, below).lo_khz),",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: only the lowest place",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "hi_khz: highest.hi_khz,",
+  "new": "hi_khz: at(width, below).hi_khz,",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: one place too few",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(width / CONTROL_WIDTH_MHZ - 1) as i32 * step",
+  "new": "(width / CONTROL_WIDTH_MHZ - 2) as i32 * step",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: one place too many",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "(width / CONTROL_WIDTH_MHZ - 1) as i32 * step",
+  "new": "(width / CONTROL_WIDTH_MHZ) as i32 * step",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: its level is spread over the whole stretch",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "    (span, highest.bins().len())\n",
+  "new": "    one(span)\n",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: a width that is not given is 40",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "network.width_mhz.unwrap_or(CONTROL_WIDTH_MHZ)",
+  "new": "network.width_mhz.unwrap_or(40)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: a given offset is ignored",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "if let Some(offset) = network.offset_mhz {",
+  "new": "if let Some(offset) = network.offset_mhz.filter(|_| false) {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: a width no radio has is believed",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "    if width > MAX_WIDTH_MHZ {\n        return one(at(CONTROL_WIDTH_MHZ, 0));\n    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: nothing of a network's stretch is near",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "                if !span.is_empty() {\n                    heard.push(span);\n                }\n",
+  "new": "                let _ = &mut heard;\n                let _ = span.is_empty();\n",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "wide: a network of no width is near",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "                if !span.is_empty() {\n                    heard.push(span);\n                }\n",
+  "new": "                heard.push(span);\n",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "required: surveys of a master that cannot be asked make it one of ours",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "self.blind() || link.master.radio.is_none()",
+  "new": "self.blind()",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "required: a blind end asks for no more",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "self.blind() || link.master.radio.is_none()",
+  "new": "link.master.radio.is_none()",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "required: an unseen slave doubles it again",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "let one_ended = self.blind() || link.master.radio.is_none();",
+  "new": "let one_ended = self.blind() || link.master.radio.is_none() || link.slave.radio.is_none();",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "harm: a neighbour's peer nobody knows is a stranger",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "if peer_unknown && evidence.survey.removed.is_empty() {",
+  "new": "if peer_unknown && evidence.survey.removed.is_empty() && !also_left_out.is_empty() {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "own: a radio counts at an end nobody surveyed only by its channel now",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "let (there, reaching) = self.own_power(c, case.beside, arith);",
+  "new": "let (there, reaching) = self.own_power(case.present, case.beside, arith);",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "rows: a survey stored without its verdict counts for nothing",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": ".is_none_or(|verdict| verdict.qualified && verdict.best == Some(best_channel))",
+  "new": ".is_some_and(|verdict| verdict.qualified && verdict.best == Some(best_channel))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "fault: a percentage passes for a share",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "shares.iter().find(|(_, x)| !(0.0..=1.0).contains(x))",
+  "new": "shares.iter().find(|(name, x)| *name == \"assumed_busy\" && !(0.0..=1.0).contains(x))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "fault: a share of all of it is refused",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "shares.iter().find(|(_, x)| !(0.0..=1.0).contains(x))",
+  "new": "shares.iter().find(|(_, x)| !(0.0..1.0).contains(x))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "fault: a gain of less than nothing passes",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "shares.iter().find(|(_, x)| !(0.0..=1.0).contains(x))",
+  "new": "shares.iter().find(|(_, x)| *x > 1.0)",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: a span lies on the bin it ends at",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "        while lo < hi {\n            bins.extend(",
+  "new": "        while lo <= hi {\n            bins.extend(",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: spectrum has no upper end",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "let hi = self.hi_khz.min(i64::from(MAX_FREQUENCY_MHZ) * 1000);",
+  "new": "let hi = self.hi_khz;",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "channel: spectrum ends under the highest band",
+  "file": "crates/nocturne-rf/src/channel.rs",
+  "old": "pub const MAX_FREQUENCY_MHZ: u32 = 200_000;",
+  "new": "pub const MAX_FREQUENCY_MHZ: u32 = 100_000;",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "spectrum: a row at no radio's frequency sets the floor",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "            .filter(|row| row.control_mhz < MAX_FREQUENCY_MHZ)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: a survey dated ahead is of this minute",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "(started <= at).then(|| at.saturating_sub(started))",
+  "new": "Some(at.saturating_sub(started).max(0))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: a survey of this minute has no known age",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "(started <= at).then(",
+  "new": "(started < at).then(",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: a survey dated ahead is a day",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": ".is_some_and(|age| age <= window))",
+  "new": ".is_none_or(|age| age <= window))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: a survey dated ahead goes unnamed",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "if of_gain.contains(&None) {",
+  "new": "if false && of_gain.contains(&None) {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: only the best channel's surveys are looked at for age",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "let of_gain = ages(&|survey| !survey.keys.is_disjoint(&rests_on));",
+  "new": "let of_gain = ages(&|survey| best_bins.is_subset(&survey.keys));",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "decide: the oldest survey of the best channel is held to the age",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "match of_best.iter().flatten().min() {",
+  "new": "match of_best.iter().flatten().max() {",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: of two figures equal but for a restart the list decides",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "            .then(a.may_include_restart.cmp(&b.may_include_restart))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: of two figures equal but for the length the list decides",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "            .then(a.scan_list_len.cmp(&b.scan_list_len))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "bins: the lesser busy share counts where both are measured",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "b: a.b.max(b.b),\n                    state: if a.state",
+  "new": "b: a.b.min(b.b),\n                    state: if a.state",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "bins: the lesser busy share counts where both heard a network",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "b: a.b.max(b.b),\n                    state: BinState::Heard,",
+  "new": "b: a.b.min(b.b),\n                    state: BinState::Heard,",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: of equal waits the older",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "fn longest<'a>(figures: impl Iterator<Item = &'a Figure>) -> Option<&'a Figure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(a.at.cmp(&b.at))",
+  "new": "fn longest<'a>(figures: impl Iterator<Item = &'a Figure>) -> Option<&'a Figure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(b.at.cmp(&a.at))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: of equal follow figures the older",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "fn longest_follow<'a>(figures: impl Iterator<Item = &'a FollowFigure>) -> Option<&'a FollowFigure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(a.at.cmp(&b.at))",
+  "new": "fn longest_follow<'a>(figures: impl Iterator<Item = &'a FollowFigure>) -> Option<&'a FollowFigure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(b.at.cmp(&a.at))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: of equal waits of one moment the last change",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "fn longest<'a>(figures: impl Iterator<Item = &'a Figure>) -> Option<&'a Figure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(a.at.cmp(&b.at))\n            .then_with(|| b.change_id.cmp(&a.change_id))",
+  "new": "fn longest<'a>(figures: impl Iterator<Item = &'a Figure>) -> Option<&'a Figure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(a.at.cmp(&b.at))\n            .then_with(|| a.change_id.cmp(&b.change_id))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ },
+ {
+  "name": "timers: of equal follow figures of one moment the last change",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "fn longest_follow<'a>(figures: impl Iterator<Item = &'a FollowFigure>) -> Option<&'a FollowFigure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(a.at.cmp(&b.at))\n            .then_with(|| b.change_id.cmp(&a.change_id))",
+  "new": "fn longest_follow<'a>(figures: impl Iterator<Item = &'a FollowFigure>) -> Option<&'a FollowFigure> {\n    figures.max_by(|a, b| {\n        a.seconds\n            .cmp(&b.seconds)\n            .then(a.at.cmp(&b.at))\n            .then_with(|| a.change_id.cmp(&b.change_id))",
+  "test": "cargo test -p nocturne-rf",
+  "minutes": 4
+ }
+]
