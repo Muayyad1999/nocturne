@@ -86,6 +86,11 @@ are marked *(not in the contract)* in `api/types/radio.ts`; every one is
 optional, and without them the list asks `radio.history` for the last move of
 the rows in sight.
 
+Whether it writes `null` for what it has nothing for or leaves the field out
+does not matter: `nulls.test.tsx` reads every screen both ways. A field the
+contract gains has to be added to `tests/support/radioNulls.ts`, or that does
+not compile.
+
 ## For K1b
 
 * The candidates belong under the recommendation: a panel after

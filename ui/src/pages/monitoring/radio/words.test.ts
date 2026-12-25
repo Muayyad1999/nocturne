@@ -342,6 +342,18 @@ describe('the backend’s words on a page', () => {
       'Coupling of tower-a/wlan2.',
     ]);
     expect(sentence('5795/40 would gain 0.220 over 0.710')).toBe('5795/40 would gain 0.220 over 0.710.');
+    // What the feature says it could not find out, word for word.
+    expect(
+      [
+        'some radios are shown as they were read before, or are missing: `collect.get` is not in this build',
+        'radio links are switched off in the settings: none is made or followed by itself',
+        '3 stored links cannot be read by this version of Nocturne and are not shown',
+      ].map(sentence),
+    ).toEqual([
+      'Some radios are shown as they were read before, or are missing: `collect.get` is not in this build.',
+      'Radio links are switched off in the settings: none is made or followed by itself.',
+      '3 stored links cannot be read by this version of Nocturne and are not shown.',
+    ]);
   });
 
   it('name a rule by what it asks for, not by its place in a table nobody can see', () => {

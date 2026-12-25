@@ -531,8 +531,9 @@ export function heldRow(text: string): string {
  */
 const ORDINARY = new Set(
   (
-    'a an another both busy cannot coupling either excluded how in it its licensed marked neither never no nobody ' +
-    'noise not nothing occupancy one only paired radar seen survey surveys the there this two what whether which why'
+    'a an another both busy cannot coupling either excluded how in it its licensed marked more neither never no nobody ' +
+    'noise none not nothing occupancy one only paired radar radio seen some survey surveys the there this two what ' +
+    'whether which why'
   ).split(' '),
 );
 
