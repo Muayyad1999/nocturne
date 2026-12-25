@@ -180,7 +180,7 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
 
   return (
     <>
-      <DockTranscript>{body()}</DockTranscript>
+      <DockTranscript waiting={(chat.snapshot.live?.approvals.length ?? 0) > 0}>{body()}</DockTranscript>
       <DockComposer
         onSubmit={send}
         pending={sending || answering}

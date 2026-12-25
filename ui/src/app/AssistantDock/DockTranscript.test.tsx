@@ -102,18 +102,21 @@ const card = (height: number, key: string) => <div key={key} role="group" data-h
 const above = (height: number) => <div key="above" data-height={height} />;
 
 let root: Root;
+let host: HTMLElement;
 let browser: Browser;
+/** Something at the end needs the reader. */
+let waiting: boolean;
 
 /** Draws the transcript, as a task of its own: what waits for the end of one has run. */
 async function show(...content: ReactNode[]): Promise<void> {
-  act(() => root.render(<DockTranscript>{content}</DockTranscript>));
-  await Promise.resolve();
+  await act(async () => root.render(<DockTranscript waiting={waiting}>{content}</DockTranscript>));
 }
 
 beforeEach(async () => {
   watched.clear();
+  waiting = false;
   vi.stubGlobal('ResizeObserver', StandInResizeObserver);
-  const host = document.createElement('div');
+  host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await show();
@@ -225,6 +228,42 @@ describe('a transcript whose reader has scrolled up', () => {
     browser.read(100);
     browser.frame();
     expect(browser.below).toBe(918 - 100 - 557);
+  });
+
+  it('is told that something waits at the end, and is taken there', async () => {
+    const line = () => host.textContent?.includes('The assistant is waiting for you') ?? false;
+    await show(above(900), card(400, 'one'));
+    browser.frame();
+    browser.read(200);
+    // Reading, with nothing that needs them: nothing to say.
+    expect(line()).toBe(false);
+
+    waiting = true;
+    await show(above(900), card(400, 'one'), card(300, 'two'));
+    browser.frame();
+    expect(line()).toBe(true);
+    act(() => host.querySelector('button')?.click());
+    expect(browser.below).toBe(0);
+    expect(line()).toBe(false);
+    // The keyboard is not left on a button that has gone.
+    expect(document.activeElement).toBe(host.querySelector('[role="log"]'));
+    // What comes next is followed again, and needs no line.
+    await show(above(900), card(400, 'one'), card(483, 'three'));
+    browser.frame();
+    browser.frame();
+    expect(browser.below).toBe(0);
+    expect(line()).toBe(false);
+
+    // Whoever goes up again, past a question that still waits, is told again,
+    // until they are back or it is answered.
+    browser.read(0);
+    expect(line()).toBe(true);
+    browser.read(5_000);
+    expect(line()).toBe(false);
+    browser.read(0);
+    waiting = false;
+    await show(above(900), card(400, 'one'));
+    expect(line()).toBe(false);
   });
 
   it('is followed again once it is back at the end', async () => {
