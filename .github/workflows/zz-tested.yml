@@ -1,0 +1,42 @@
+name: Try the first question of CI
+'on':
+  push:
+    branches:
+    - try/tested
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        filter: blob:none
+    - name: expect true
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "export GITHUB_SHA=$(git rev-parse fc437d1) BEFORE=$(git rev-parse a6c24ba 2>/dev/null || echo a6c24ba) GITHUB_OUTPUT=/dev/stdout\nbash -e <<'END'\nsay() { echo \"$1\"; echo \"skip=$2\" >> \"$GITHUB_OUTPUT\"; exit 0; }\npassed=$(gh api \"repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success\" --jq .total_count || echo 0)\n[ \"$passed\" -gt 0 ] || say \"No run of every job has passed on this commit.\" false\ngit diff --quiet \"$BEFORE\" \"$GITHUB_SHA\" -- Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml \\\n  ui/pnpm-lock.yaml .github/workflows/ci.yml || say \"What the caches are made from has changed.\" false\ncaches=$(gh api \"repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-&per_page=100\" --jq '.actions_caches[].key' || true)\n# One for each job below that compiles Rust.\nfor job in lint tests-monitor tests-logs tests-toolbox tests-rest e2e desktop-Windows; do\n  grep -q \"^v0-rust-$job\"\
+        \ <<< \"$caches\" || say \"The build cache of $job is not there.\" false\ndone\nsay \"Every job has passed on this commit, before it went onto main.\" true\n\nEND\n"
+    - name: expect false, a cache is missing
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "export GITHUB_SHA=$(git rev-parse fc437d1) BEFORE=$(git rev-parse a6c24ba 2>/dev/null || echo a6c24ba) GITHUB_OUTPUT=/dev/stdout\nbash -e <<'END'\nsay() { echo \"$1\"; echo \"skip=$2\" >> \"$GITHUB_OUTPUT\"; exit 0; }\npassed=$(gh api \"repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success\" --jq .total_count || echo 0)\n[ \"$passed\" -gt 0 ] || say \"No run of every job has passed on this commit.\" false\ngit diff --quiet \"$BEFORE\" \"$GITHUB_SHA\" -- Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml \\\n  ui/pnpm-lock.yaml .github/workflows/ci.yml || say \"What the caches are made from has changed.\" false\ncaches=$(gh api \"repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-&per_page=100\" --jq '.actions_caches[].key' || true)\n# One for each job below that compiles Rust.\nfor job in lint tests-monitor tests-logs tests-toolbox tests-nobody e2e desktop-Windows; do\n  grep -q \"^v0-rust-$job\"\
+        \ <<< \"$caches\" || say \"The build cache of $job is not there.\" false\ndone\nsay \"Every job has passed on this commit, before it went onto main.\" true\n\nEND\n"
+    - name: expect false, never tested
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "export GITHUB_SHA=$(git rev-parse d36c31c) BEFORE=$(git rev-parse 505fc7c 2>/dev/null || echo 505fc7c) GITHUB_OUTPUT=/dev/stdout\nbash -e <<'END'\nsay() { echo \"$1\"; echo \"skip=$2\" >> \"$GITHUB_OUTPUT\"; exit 0; }\npassed=$(gh api \"repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success\" --jq .total_count || echo 0)\n[ \"$passed\" -gt 0 ] || say \"No run of every job has passed on this commit.\" false\ngit diff --quiet \"$BEFORE\" \"$GITHUB_SHA\" -- Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml \\\n  ui/pnpm-lock.yaml .github/workflows/ci.yml || say \"What the caches are made from has changed.\" false\ncaches=$(gh api \"repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-&per_page=100\" --jq '.actions_caches[].key' || true)\n# One for each job below that compiles Rust.\nfor job in lint tests-monitor tests-logs tests-toolbox tests-rest e2e desktop-Windows; do\n  grep -q \"^v0-rust-$job\"\
+        \ <<< \"$caches\" || say \"The build cache of $job is not there.\" false\ndone\nsay \"Every job has passed on this commit, before it went onto main.\" true\n\nEND\n"
+    - name: expect false, a manifest changed
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "export GITHUB_SHA=$(git rev-parse 505fc7c) BEFORE=$(git rev-parse fc437d1 2>/dev/null || echo fc437d1) GITHUB_OUTPUT=/dev/stdout\nbash -e <<'END'\nsay() { echo \"$1\"; echo \"skip=$2\" >> \"$GITHUB_OUTPUT\"; exit 0; }\npassed=$(gh api \"repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success\" --jq .total_count || echo 0)\n[ \"$passed\" -gt 0 ] || say \"No run of every job has passed on this commit.\" false\ngit diff --quiet \"$BEFORE\" \"$GITHUB_SHA\" -- Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml \\\n  ui/pnpm-lock.yaml .github/workflows/ci.yml || say \"What the caches are made from has changed.\" false\ncaches=$(gh api \"repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-&per_page=100\" --jq '.actions_caches[].key' || true)\n# One for each job below that compiles Rust.\nfor job in lint tests-monitor tests-logs tests-toolbox tests-rest e2e desktop-Windows; do\n  grep -q \"^v0-rust-$job\"\
+        \ <<< \"$caches\" || say \"The build cache of $job is not there.\" false\ndone\nsay \"Every job has passed on this commit, before it went onto main.\" true\n\nEND\n"
+    - name: expect false, GitHub does not answer
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: "export GITHUB_SHA=$(git rev-parse fc437d1) BEFORE=$(git rev-parse a6c24ba 2>/dev/null || echo a6c24ba) GITHUB_OUTPUT=/dev/stdout\nbash -e <<'END'\nsay() { echo \"$1\"; echo \"skip=$2\" >> \"$GITHUB_OUTPUT\"; exit 0; }\npassed=$(gh api \"repos/$GITHUB_REPOSITORY/actions/workflows/no-such.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success\" --jq .total_count || echo 0)\n[ \"$passed\" -gt 0 ] || say \"No run of every job has passed on this commit.\" false\ngit diff --quiet \"$BEFORE\" \"$GITHUB_SHA\" -- Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml \\\n  ui/pnpm-lock.yaml .github/workflows/ci.yml || say \"What the caches are made from has changed.\" false\ncaches=$(gh api \"repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-&per_page=100\" --jq '.actions_caches[].key' || true)\n# One for each job below that compiles Rust.\nfor job in lint tests-monitor tests-logs tests-toolbox tests-rest e2e desktop-Windows; do\n  grep -q \"^v0-rust-$job\"\
+        \ <<< \"$caches\" || say \"The build cache of $job is not there.\" false\ndone\nsay \"Every job has passed on this commit, before it went onto main.\" true\n\nEND\n"
