@@ -150,6 +150,17 @@ function row(page: Page, address: string): Locator {
   return finds(page).locator(`tr[data-row="${address}"]`);
 }
 
+/**
+ * Opens a find the way a person does, by its address: the middle of a crawl's
+ * row is the name of the device, which is a link to it.
+ */
+async function openFind(page: Page, address: string): Promise<Locator> {
+  await finds(page).getByText(address, { exact: true }).dblclick();
+  const detail = page.getByRole('dialog', { name: address, exact: true });
+  await expect(detail).toBeVisible();
+  return detail;
+}
+
 async function newScan(page: Page): Promise<Locator> {
   // The page header's: an empty scan offers the same action in its own words.
   await page.getByRole('banner').getByRole('button', { name: 'New scan', exact: true }).click();
@@ -209,8 +220,7 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   await expect(page.locator('body')).not.toContainText(COMMUNITY);
 
   // A find opens with what it said, as text: the Telnet console's banner.
-  await row(page, TELNET_CONSOLE).dblclick();
-  const detail = page.getByRole('dialog', { name: TELNET_CONSOLE });
+  const detail = await openFind(page, TELNET_CONSOLE);
   await expect(detail).toContainText('Unknown device.');
   const telnet = answer.hosts.find((host) => host.address === TELNET_CONSOLE);
   await expect(detail).toContainText(telnet?.open_ports[0]?.banner ?? '(no banner recorded)');
@@ -337,8 +347,7 @@ test('a sweep finds a host that answers SNMP and nothing else, and says so', asy
   // One packet: the GET it was found by.
   await expect(view).toContainText('Probes sent1');
 
-  await line.dblclick();
-  const detail = page.getByRole('dialog', { name: AGENT });
+  const detail = await openFind(page, AGENT);
   await expect(detail).toContainText('answered SNMP; no echo request was sent and no TCP port was tried');
   await expect(detail).toContainText(`On UDP port${agent.port}`);
   await expect(detail).not.toContainText(COMMUNITY);
@@ -464,16 +473,20 @@ test('a crawl from a lab device names the lab’s devices and sends nothing on t
   // A find says why it was not probed, in the engine's own words, and nothing
   // about it reads as a question that went unanswered.
   const neighbour = answer.hosts.find((host) => host.device_name === 'OSPF triangle/R2');
-  await finds(page)
-    .locator('tbody tr[data-row]')
-    .filter({ hasText: neighbour?.address ?? '' })
-    .dblclick();
-  const detail = page.getByRole('dialog', { name: neighbour?.address });
+  const detail = await openFind(page, neighbour?.address ?? '');
   await expect(detail).toContainText('Why it was not probed');
   await expect(detail).toContainText('exists only inside its lab: nothing was sent to it on the real network');
   await expect(detail).toContainText('no SNMP agent was asked');
   await expect(detail).not.toContainText('What adding it would create');
   await expect(detail.getByRole('button', { name: /Add to the inventory/ })).toHaveCount(0);
+  await detail.getByRole('button', { name: 'Close' }).first().click();
+
+  // The name in its row goes to the device itself.
+  await finds(page)
+    .getByRole('link', { name: 'OSPF triangle/R2', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { level: 1, name: 'OSPF triangle/R2' })).toBeVisible();
 
   expect(console.messages).toEqual([]);
 });

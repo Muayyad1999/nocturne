@@ -206,7 +206,7 @@ test('discovery — scans and their finds', async ({ page }) => {
     await all.getByRole('button', { name: 'Cancel' }).click();
 
     // A find that answered SNMP and nothing else, from the top and from the evidence.
-    await page.getByRole('table', { name: 'Finds' }).locator(`tr[data-row="${AGENT}"]`).dblclick();
+    await page.getByRole('table', { name: 'Finds' }).getByText(AGENT, { exact: true }).dblclick();
     const find = page.getByRole('dialog', { name: AGENT });
     await expect(find).toBeVisible();
     await shoot(page, theme, 'find');
@@ -234,7 +234,7 @@ test('discovery — scans and their finds', async ({ page }) => {
     await expect(crawled).toContainText('1 device could not be read');
     await expect(crawled).toContainText('Only in a lab');
     await shoot(page, theme, 'crawl');
-    await page.getByRole('table', { name: 'Finds' }).locator('tr[data-row]').filter({ hasText: PRINTER }).dblclick();
+    await page.getByRole('table', { name: 'Finds' }).getByText(PRINTER, { exact: true }).dblclick();
     await expect(page.getByRole('dialog', { name: PRINTER })).toContainText('Why it was not probed');
     await shoot(page, theme, 'find-in-a-lab');
     await page.keyboard.press('Escape');
