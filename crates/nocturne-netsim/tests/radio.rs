@@ -1072,16 +1072,15 @@ impl Dice {
         from[self.roll(from.len())].clone()
     }
 
-    /// A transmitter as a lab file could state it, possible or not.
+    /// A transmitter as a lab file could state it: mostly a possible one, and
+    /// now and then one that has something wrong with it.
     fn source(&mut self) -> RfSource {
         let text = |word: &str| Some(word.to_string());
-        RfSource {
-            node: self
-                .pick(&["R0", "R1", "R2", "R0", "R1", "R2", "PC", "X"])
-                .into(),
-            centre_mhz: self.one_of(&[5745, 5755, 5765, 5775, 5500, 5180, 5190, 5250, 5747, 0]),
-            width_mhz: self.one_of(&[20, 20, 20, 40, 40, 80, 160, 10, 5, 60]),
-            level_dbm: self.one_of(&[-95.0, -80.0, -70.0, -55.0, -30.0, -120.0, 1.0, f64::NAN]),
+        let mut source = RfSource {
+            node: self.pick(&["R0", "R1", "R2"]).into(),
+            centre_mhz: self.one_of(&[5745, 5755, 5765, 5775, 5500, 5180, 5190, 5250]),
+            width_mhz: self.one_of(&[20, 20, 20, 40, 40, 80, 160]),
+            level_dbm: self.one_of(&[-95.0, -80.0, -70.0, -55.0, -30.0]),
             decodable: self.roll(3) > 0,
             busy: self.one_of(&[
                 RfBusy::Constant(1.0),
@@ -1089,15 +1088,26 @@ impl Dice {
                 RfBusy::Constant(0.5),
                 RfBusy::Constant(0.93),
                 RfBusy::Weekly([0.0, 1.0, 0.7, 0.95].repeat(42)),
-                RfBusy::Weekly(vec![0.5; 3]),
-                RfBusy::Constant(-1.0),
             ]),
-            penalty: self.one_of(&[None, None, None, Some(3.0), Some(25.0), Some(-1.0)]),
-            control_mhz: self.one_of(&[None, None, None, Some(5745), Some(5765)]),
-            address: self.one_of(&[None, None, text("02:00:00:00:00:01"), text("x")]),
-            ssid: self.one_of(&[None, text("SHOP"), text("SHOP"), text("two words")]),
-            name: None,
+            penalty: self.one_of(&[None, None, Some(3.0), Some(25.0)]),
+            control_mhz: None,
+            address: self.one_of(&[None, None, None, text("02:00:00:00:00:01")]),
+            ssid: self.one_of(&[None, text("SHOP")]),
+            name: self.one_of(&[None, text("shop-1")]),
+        };
+        if self.roll(6) == 0 {
+            match self.roll(8) {
+                0 => source.node = self.pick(&["PC", "X", ""]).into(),
+                1 => source.centre_mhz = self.one_of(&[0, 5747, u32::MAX]),
+                2 => source.width_mhz = self.one_of(&[0, 5, 10, 60, u32::MAX]),
+                3 => source.level_dbm = self.one_of(&[-121.0, 1.0, f64::NAN, f64::INFINITY]),
+                4 => source.busy = RfBusy::Weekly(vec![0.5; self.roll(170)]),
+                5 => source.penalty = self.one_of(&[Some(-1.0), Some(f64::NAN)]),
+                6 => source.control_mhz = self.one_of(&[Some(5745), Some(5765), Some(0)]),
+                _ => source.ssid = text("two words"),
+            }
         }
+        source
     }
 }
 

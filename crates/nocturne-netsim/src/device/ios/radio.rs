@@ -67,13 +67,12 @@ fn scan(cx: &mut Cx, a: &Args) {
     if cx.n.procs.scan_on(port).is_some() {
         return cx.fail("% a scan is running on this radio");
     }
-    let list = cx
-        .n
-        .cfg
-        .radios
-        .get(&port)
-        .map(|settings| settings.effective_list())
-        .unwrap_or_default();
+    let list =
+        cx.n.cfg
+            .radios
+            .get(&port)
+            .map(|settings| settings.effective_list())
+            .unwrap_or_default();
     if list.is_empty() {
         return cx.fail("% the scan list holds no channel this radio may use");
     }

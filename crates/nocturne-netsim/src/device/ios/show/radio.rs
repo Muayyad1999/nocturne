@@ -6,9 +6,9 @@
 
 use std::fmt::Write as _;
 
+use crate::air_tables::quiet_cdbm;
 use crate::api::SimTime;
 use crate::device::cli::grammar::Args;
-use crate::air_tables::quiet_cdbm;
 use crate::device::ios::{Cx, Table, c};
 use crate::device::radio::Channel;
 use crate::ifname::IfId;

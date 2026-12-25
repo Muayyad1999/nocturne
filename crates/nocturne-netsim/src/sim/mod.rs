@@ -646,26 +646,17 @@ impl World {
                 epoch,
                 timer: Timer::Reload { at },
             } => self.scheduled_reload(node, epoch, at),
-            Event::Timer {
-                node,
-                epoch,
-                timer: Timer::Scan { id },
-            } => {
-                if self
-                    .nodes
-                    .get(&node)
-                    .is_some_and(|n| n.powered && n.epoch == epoch)
-                {
-                    self.scan_listened(node, id);
-                }
-            }
             Event::Timer { node, epoch, timer } => {
                 let live = self
                     .nodes
                     .get(&node)
                     .is_some_and(|n| n.powered && n.epoch == epoch);
-                if live {
-                    self.with_node(node, |n, fx| n.on_timer(fx, timer));
+                match timer {
+                    _ if !live => {}
+                    Timer::Scan { id } => self.scan_listened(node, id),
+                    _ => {
+                        self.with_node(node, |n, fx| n.on_timer(fx, timer));
+                    }
                 }
             }
             Event::FlowTick => flows::tick(self),

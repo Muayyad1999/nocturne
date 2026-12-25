@@ -144,6 +144,9 @@ impl World {
             | Fault::Flapping { .. }
             | Fault::DuplexMismatch { .. } => true,
         });
+        let faults = &self.faults;
+        self.fault_clock
+            .retain(|fault, _| faults.contains_key(fault));
         self.forget_listener(id);
         self.flows.retain(|_, f| f.src != id);
         self.dirty.remove(&id);
