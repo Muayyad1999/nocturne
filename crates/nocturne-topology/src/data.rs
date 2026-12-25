@@ -1,5 +1,5 @@
-//! Everything collected, read once, plus the index that turns what a
-//! neighbour calls itself into a device in the inventory.
+//! Everything collected, read once, one network at a time, plus the index that
+//! turns what a neighbour calls itself into a device in the inventory.
 //!
 //! Nothing here reaches a device: it is all `collect::latest_all` and
 //! `inventory::list`.
@@ -7,11 +7,14 @@
 use std::collections::BTreeMap;
 
 use nocturne_app::collect::{self, Stored};
-use nocturne_app::error::AppResult;
+use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::model::{Device, DeviceRow};
 use nocturne_app::{App, inventory};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{ArpEntry, Facts, Interface, Kind, MacEntry, Neighbor, Route, Vlan};
+use serde_json::json;
+
+use crate::model::{Lab, Network};
 
 /// Rows of one kind from one device, with the time they were read.
 #[derive(Clone, Debug, Default)]
@@ -40,8 +43,205 @@ fn load<T: serde::de::DeserializeOwned>(app: &App, kind: Kind) -> AppResult<ByDe
     Ok(by_device)
 }
 
-/// Every device and everything read from it, loaded once per request.
+/// What these devices reported, taken out of what all of them did.
+fn taken<T>(all: &mut ByDevice<T>, devices: &[DeviceRow]) -> ByDevice<T> {
+    devices
+        .iter()
+        .filter_map(|row| all.remove_entry(&row.device.id))
+        .collect()
+}
+
+/// Every network there is, loaded once per request: the real one, and each
+/// lab by itself.
+///
+/// A lab, and above all a twin of the real network, has the names, the
+/// addresses, the MAC addresses and the VLANs of the real devices on purpose.
+/// Looked up in one heap, a real neighbour's name has two owners and its cable
+/// disappears, or has one, in the lab, and a cable is drawn between real and
+/// simulated hardware. So there is no heap: a [`Collected`] holds the devices
+/// of one network and what they reported, whatever is asked is asked of one
+/// `Collected`, and what a device reports cannot be matched with a device of
+/// another network because it is not in there.
+pub struct Networks {
+    /// The real network. Always there; with no device in it when only labs exist.
+    pub real: Collected,
+    /// The labs, by name.
+    pub labs: Vec<Collected>,
+}
+
+impl Networks {
+    /// Everything, for the questions that need the forwarding tables.
+    pub async fn load(app: &App) -> AppResult<Networks> {
+        Networks::load_with(app, true).await
+    }
+
+    /// `tables` false leaves the MAC and ARP tables unread. They are the
+    /// largest thing a campus collects — hundreds of thousands of rows — and
+    /// drawing the graph does not need them unless hosts are being drawn.
+    pub async fn load_with(app: &App, tables: bool) -> AppResult<Networks> {
+        let mut interfaces = load::<Interface>(app, Kind::Interfaces)?;
+        let mut neighbors = load::<Neighbor>(app, Kind::Neighbors)?;
+        let mut vlans = load::<Vlan>(app, Kind::Vlans)?;
+        let mut routes = load::<Route>(app, Kind::Routes)?;
+        let mut facts = load::<Facts>(app, Kind::Facts)?;
+        let (mut mac_table, mut arp) = if tables {
+            (load(app, Kind::MacTable)?, load(app, Kind::Arp)?)
+        } else {
+            (ByDevice::new(), ByDevice::new())
+        };
+        let mut all = by_network(app)
+            .await?
+            .into_iter()
+            .map(|(network, devices)| {
+                let interfaces = taken(&mut interfaces, &devices);
+                let facts = taken(&mut facts, &devices);
+                Collected {
+                    index: Index::build(&devices, &interfaces, &facts),
+                    neighbors: taken(&mut neighbors, &devices),
+                    vlans: taken(&mut vlans, &devices),
+                    mac_table: taken(&mut mac_table, &devices),
+                    arp: taken(&mut arp, &devices),
+                    routes: taken(&mut routes, &devices),
+                    network,
+                    devices,
+                    interfaces,
+                    facts,
+                }
+            })
+            .collect::<Vec<_>>()
+            .into_iter();
+        let real = all.next().unwrap_or_default();
+        Ok(Networks {
+            real,
+            labs: all.collect(),
+        })
+    }
+
+    /// The real network, then the labs by name.
+    pub fn all(&self) -> impl Iterator<Item = &Collected> {
+        std::iter::once(&self.real).chain(&self.labs)
+    }
+
+    /// Those with a device in them. The real network has none while somebody
+    /// is only trying a lab, and then there is no question to ask it.
+    pub fn inhabited(&self) -> Vec<&Collected> {
+        self.all()
+            .filter(|network| !network.devices.is_empty())
+            .collect()
+    }
+
+    /// The lab with an id, when it has a device in it.
+    pub fn lab(&self, lab_id: &str) -> Option<&Collected> {
+        self.labs.iter().find(|collected| {
+            collected
+                .network
+                .as_ref()
+                .is_some_and(|lab| lab.lab_id == lab_id)
+        })
+    }
+
+    /// The network a device is in.
+    pub fn of_device(&self, device_id: &str) -> Option<&Collected> {
+        self.all()
+            .find(|network| network.device(device_id).is_some())
+    }
+}
+
+/// The devices of each network: the real one first, even when it has none, then
+/// the labs by name.
+async fn by_network(app: &App) -> AppResult<Vec<(Network, Vec<DeviceRow>)>> {
+    let mut apart: BTreeMap<Option<String>, Vec<DeviceRow>> = BTreeMap::new();
+    for row in inventory::list(app, &inventory::DeviceFilter::default())? {
+        apart.entry(row.device.network()).or_default().push(row);
+    }
+    let real = (None, apart.remove(&None).unwrap_or_default());
+    if apart.is_empty() {
+        return Ok(vec![real]);
+    }
+    let names = lab_names(app).await;
+    let mut labs: Vec<(Lab, Vec<DeviceRow>)> = apart
+        .into_iter()
+        .filter_map(|(lab_id, devices)| Some((lab_id?, devices)))
+        .map(|(lab_id, devices)| {
+            let name = names
+                .get(&lab_id)
+                .cloned()
+                .unwrap_or_else(|| match devices.as_slice() {
+                    // A simulated device of no lab is a network of its own,
+                    // and has no other name than the device's.
+                    [only] if only.device.lab.is_none() => only.device.name.clone(),
+                    _ => lab_id.clone(),
+                });
+            (Lab { lab_id, name }, devices)
+        })
+        .collect();
+    labs.sort_by_key(|(lab, _)| (lab.name.to_lowercase(), lab.lab_id.clone()));
+    Ok(std::iter::once(real)
+        .chain(labs.into_iter().map(|(lab, devices)| (Some(lab), devices)))
+        .collect())
+}
+
+/// The networks with a device in them: the real one first, then the labs by
+/// name. For what needs to know which there are, and nothing they reported.
+pub async fn inhabited(app: &App) -> AppResult<Vec<Network>> {
+    Ok(by_network(app)
+        .await?
+        .into_iter()
+        .filter(|(_, devices)| !devices.is_empty())
+        .map(|(network, _)| network)
+        .collect())
+}
+
+/// Nobody can answer for this lab: it was deleted, or none of its nodes is a
+/// device.
+pub fn no_such_lab(lab_id: &str) -> AppError {
+    AppError::new(
+        "not_found",
+        format!("no lab with the id `{lab_id}` has a device in the inventory"),
+    )
+}
+
+/// What the labs are called, by id. Only the lab feature knows: in a build
+/// without it, or when it cannot say, a lab goes by its id.
+async fn lab_names(app: &App) -> BTreeMap<String, String> {
+    let Ok(rows) = app.rpc("labs.list", json!({})).await else {
+        return BTreeMap::new();
+    };
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let name = row.get("name")?.as_str()?.trim();
+            let id = row.get("id")?.as_str()?;
+            (!name.is_empty()).then(|| (id.to_string(), name.to_string()))
+        })
+        .collect()
+}
+
+/// A device by id, name or address. An address the record of a real device and
+/// that of a simulated one both have is the real device's.
+pub fn find_device(app: &App, reference: &str) -> AppResult<Device> {
+    let wanted = reference.trim();
+    if wanted.is_empty() {
+        // A simulated device has an empty address, and is not what is meant.
+        return Err(AppError::invalid("say which device"));
+    }
+    let found = inventory::find(app, reference)?;
+    if found.network().is_none() || !found.address.eq_ignore_ascii_case(wanted) {
+        return Ok(found);
+    }
+    let real = inventory::list(app, &inventory::DeviceFilter::default())?
+        .into_iter()
+        .map(|row| row.device)
+        .find(|device| device.network().is_none() && device.address.eq_ignore_ascii_case(wanted));
+    Ok(real.unwrap_or(found))
+}
+
+/// The devices of one network and everything read from them.
+#[derive(Default)]
 pub struct Collected {
+    /// Which network this is.
+    pub network: Network,
     pub devices: Vec<DeviceRow>,
     pub interfaces: ByDevice<Interface>,
     pub neighbors: ByDevice<Neighbor>,
@@ -53,41 +253,28 @@ pub struct Collected {
     index: Index,
 }
 
+/// Which device of a network a name or an address belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Owner<'a> {
+    Nobody,
+    Device(&'a str),
+    /// More than one. Which of them is meant, or answers, is not known, so
+    /// nothing is chosen.
+    Several(Vec<&'a str>),
+}
+
+impl<'a> Owner<'a> {
+    fn of(ids: impl IntoIterator<Item = &'a String>) -> Owner<'a> {
+        let ids: Vec<&str> = ids.into_iter().map(String::as_str).collect();
+        match ids.as_slice() {
+            [] => Owner::Nobody,
+            [only] => Owner::Device(only),
+            _ => Owner::Several(ids),
+        }
+    }
+}
+
 impl Collected {
-    /// Everything, for the questions that need the forwarding tables.
-    pub fn load(app: &App) -> AppResult<Collected> {
-        Collected::load_with(app, true)
-    }
-
-    /// `tables` false leaves the MAC and ARP tables unread. They are the
-    /// largest thing a campus collects — hundreds of thousands of rows — and
-    /// drawing the graph does not need them unless hosts are being drawn.
-    pub fn load_with(app: &App, tables: bool) -> AppResult<Collected> {
-        let devices = inventory::list(app, &inventory::DeviceFilter::default())?;
-        let interfaces = load::<Interface>(app, Kind::Interfaces)?;
-        let facts = load::<Facts>(app, Kind::Facts)?;
-        let index = Index::build(&devices, &interfaces, &facts);
-        Ok(Collected {
-            neighbors: load(app, Kind::Neighbors)?,
-            vlans: load(app, Kind::Vlans)?,
-            mac_table: if tables {
-                load(app, Kind::MacTable)?
-            } else {
-                BTreeMap::new()
-            },
-            arp: if tables {
-                load(app, Kind::Arp)?
-            } else {
-                BTreeMap::new()
-            },
-            routes: load(app, Kind::Routes)?,
-            devices,
-            interfaces,
-            facts,
-            index,
-        })
-    }
-
     pub fn device(&self, id: &str) -> Option<&DeviceRow> {
         self.devices.iter().find(|row| row.device.id == id)
     }
@@ -102,6 +289,51 @@ impl Collected {
         &self.index
     }
 
+    /// The id of something that is not a device — a neighbour nobody manages,
+    /// a host, a site, a subnet — as this network's own. The real network and
+    /// a lab can both have an `AP-LOBBY`, and those are two access points.
+    pub fn own_id(&self, id: &str) -> String {
+        match &self.network {
+            None => id.to_string(),
+            Some(lab) => format!("{id}@{}", lab.lab_id),
+        }
+    }
+
+    /// The device a person means: by id, by its name in the inventory or in
+    /// its lab, by the address in its record, or by what it calls itself.
+    pub fn find(&self, reference: &str) -> Owner<'_> {
+        let wanted = reference.trim();
+        if wanted.is_empty() {
+            return Owner::Nobody;
+        }
+        let those = |is_it: &dyn Fn(&Device) -> bool| {
+            Owner::of(
+                self.devices
+                    .iter()
+                    .filter(|row| is_it(&row.device))
+                    .map(|row| &row.device.id),
+            )
+        };
+        let by: [&dyn Fn(&Device) -> bool; 4] = [
+            &|device| device.id == wanted,
+            &|device| device.name.eq_ignore_ascii_case(wanted),
+            &|device| {
+                let lab = device.lab.as_ref();
+                lab.is_some_and(|lab| lab.node.eq_ignore_ascii_case(wanted))
+            },
+            &|device| device.address.eq_ignore_ascii_case(wanted),
+        ];
+        by.into_iter()
+            .map(those)
+            .find(|owner| *owner != Owner::Nobody)
+            .unwrap_or_else(|| {
+                let name = normalise_name(wanted);
+                let claim = self.index.by_name.get(&name);
+                let claim = claim.or_else(|| self.index.by_label.get(&name));
+                Owner::of(claim.map(Claim::ids).unwrap_or_default())
+            })
+    }
+
     /// The interface of a device by any spelling of its name.
     pub fn interface(&self, device_id: &str, name: &str) -> Option<&Interface> {
         self.interfaces
@@ -111,13 +343,11 @@ impl Collected {
             .find(|interface| ifname::same(&interface.name, name))
     }
 
-    /// The device that owns an IP address, by its collected interfaces or its
+    /// The device that has an IP address, by its collected interfaces or its
     /// inventory address.
-    pub fn device_with_address(&self, address: &str) -> Option<&str> {
-        self.index
-            .by_address
-            .get(&normalise_address(address))?
-            .one()
+    pub fn device_with_address(&self, address: &str) -> Owner<'_> {
+        let claim = self.index.by_address.get(&normalise_address(address));
+        Owner::of(claim.map(Claim::ids).unwrap_or_default())
     }
 
     /// Every address of a device, longest prefix first, for display.
@@ -176,6 +406,11 @@ impl Claim {
             _ => None,
         }
     }
+
+    /// Every device that claims it.
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
 }
 
 /// How a neighbour report was matched to the inventory.
@@ -186,12 +421,12 @@ pub enum Matched {
     /// Not in the inventory: a stable key and a name to show.
     Unmanaged { key: String, name: String },
     /// Two devices answer to this name; refusing is better than guessing.
-    Ambiguous { name: String },
+    Ambiguous { name: String, ids: Vec<String> },
     /// The report named nobody at all.
     Nothing,
 }
 
-/// Name → device, address → device, chassis MAC → device.
+/// Name → device, address → device, chassis MAC → device, within one network.
 #[derive(Debug, Default)]
 pub struct Index {
     pub by_name: BTreeMap<String, Claim>,
@@ -253,7 +488,8 @@ impl Index {
         }
     }
 
-    /// Match what a neighbour protocol reported to a device in the inventory.
+    /// Match what a neighbour protocol reported to a device in the inventory,
+    /// among the devices of the network the report came from.
     ///
     /// Exact matches only, in order of how much they prove: chassis MAC, full
     /// name, first DNS label, management address. Never by similarity.
@@ -271,7 +507,10 @@ impl Index {
                     ),
                 };
             }
-            return Matched::Ambiguous { name: pretty(&mac) };
+            return Matched::Ambiguous {
+                name: pretty(&mac),
+                ids: claim.ids().to_vec(),
+            };
         }
         if !name.is_empty() {
             if let Some(claim) = self.by_name.get(&name) {
@@ -281,7 +520,10 @@ impl Index {
                         how: format!("reported name `{name}` is the device's name"),
                     };
                 }
-                return Matched::Ambiguous { name };
+                return Matched::Ambiguous {
+                    ids: claim.ids().to_vec(),
+                    name,
+                };
             }
             let label = first_label(&name);
             if let Some(claim) = self
@@ -295,7 +537,10 @@ impl Index {
                         how: format!("`{name}` is the fully qualified name of `{label}`"),
                     };
                 }
-                return Matched::Ambiguous { name };
+                return Matched::Ambiguous {
+                    ids: claim.ids().to_vec(),
+                    name,
+                };
             }
         }
         let address_key = normalise_address(address);
@@ -308,7 +553,10 @@ impl Index {
                     how: format!("management address {address_key} belongs to this device"),
                 };
             }
-            return Matched::Ambiguous { name: address_key };
+            return Matched::Ambiguous {
+                ids: claim.ids().to_vec(),
+                name: address_key,
+            };
         }
         if name.is_empty() && address_key.is_empty() {
             return Matched::Nothing;

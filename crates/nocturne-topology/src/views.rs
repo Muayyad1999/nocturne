@@ -7,7 +7,7 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
 
 use crate::layout;
-use crate::model::{DEFAULT_VIEW, Graph, Position, View};
+use crate::model::{DEFAULT_VIEW, Graph, Position, SETTINGS_SECTION, Settings, View};
 
 const VIEWS: &str = "topology.views";
 const POSITIONS: &str = "topology.positions";
@@ -89,34 +89,38 @@ pub fn clear_positions(app: &App, view: &str) -> AppResult<()> {
 /// a full automatic layout where there are none, and new nodes next to their
 /// neighbours without moving anything that is already placed.
 pub fn apply_positions(app: &App, view: &str, graph: &mut Graph) -> AppResult<()> {
-    let stored = positions(app, view)?;
-    if stored.is_empty() {
-        let config: crate::model::Settings =
-            nocturne_app::settings::get(app, crate::model::SETTINGS_SECTION)?;
-        let placed = layout::run(graph, config.default_algorithm, &BTreeMap::new(), None);
-        apply(graph, &placed);
-        return Ok(());
-    }
-    apply(graph, &stored);
-    let missing: Vec<String> = graph
-        .nodes
-        .iter()
-        .filter(|node| !stored.contains_key(&node.id))
-        .map(|node| node.id.clone())
-        .collect();
-    if !missing.is_empty() {
-        let placed = layout::place_near_neighbours(graph, &missing);
-        apply(graph, &placed);
+    let mut stored = positions(app, view)?;
+    keep_former_places(graph, &mut stored);
+    let config: Settings = nocturne_app::settings::get(app, SETTINGS_SECTION)?;
+    let placed = layout::complete(graph, &stored, config.default_algorithm);
+    for node in &mut graph.nodes {
+        if let Some(position) = placed.get(&node.id) {
+            node.x = position.x;
+            node.y = position.y;
+            node.pinned = position.pinned;
+        }
     }
     Ok(())
 }
 
-fn apply(graph: &mut Graph, positions: &BTreeMap<String, Position>) {
-    for node in &mut graph.nodes {
-        if let Some(position) = positions.get(&node.id) {
-            node.x = position.x;
-            node.y = position.y;
-            node.pinned = position.pinned;
+/// Find the places stored before a lab's neighbours and hosts had ids of their
+/// own, when the access point of a lab was `u:ap-lobby` like a real one. Such
+/// a place is the lab's only where no other node can have been meant by it.
+fn keep_former_places(graph: &Graph, stored: &mut BTreeMap<String, Position>) {
+    let mut former: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for node in &graph.nodes {
+        let id = match &node.network {
+            Some(lab) => node.id.strip_suffix(&format!("@{}", lab.lab_id)),
+            None => None,
+        };
+        former
+            .entry(id.unwrap_or(&node.id).to_string())
+            .or_default()
+            .push(&node.id);
+    }
+    for (id, nodes) in former {
+        if let ([only], Some(place)) = (nodes.as_slice(), stored.get(&id).copied()) {
+            stored.entry((*only).to_string()).or_insert(place);
         }
     }
 }

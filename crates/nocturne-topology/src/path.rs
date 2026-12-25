@@ -3,8 +3,12 @@
 //! Longest-prefix match on each device in turn, then ARP and the MAC tables
 //! for the last hop. Where the data runs out the walk stops and says which
 //! device it stopped at and what is missing — it never guesses the next hop.
+//!
+//! The walk stays in one network. A lab has the next hop's address too, and
+//! following it there would end in a building that does not exist.
 
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
@@ -13,20 +17,25 @@ use nocturne_drivers::ifname;
 use nocturne_drivers::model::Route;
 use serde::{Deserialize, Serialize};
 
-use crate::data::{Collected, host_of};
+use crate::ask::{self, Asked, Named, called};
+use crate::data::{Collected, Networks, Owner, host_of};
 use crate::endpoints::{self, PortKind};
-use crate::model::{SETTINGS_SECTION, Settings};
+use crate::model::{Network, SETTINGS_SECTION, Settings};
 use crate::physical;
 
 /// How far the walk may go before it is obviously a loop.
 const MAX_HOPS: usize = 32;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct Params {
     /// A device id, name or IP address to start from.
     pub from: String,
     /// A device id, name or IP address to reach.
     pub to: String,
+    /// Follow the path in this lab. Left out, the question goes to the network
+    /// that has both devices, and to the real one when several do.
+    #[serde(default)]
+    pub lab_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -46,6 +55,10 @@ pub struct Hop {
 
 #[derive(Debug, Serialize)]
 pub struct Trace {
+    /// Which network the path is in: `null` is the real one.
+    pub network: Network,
+    /// The other networks that have both ends too.
+    pub also_in: Vec<Network>,
     pub from: String,
     pub to: String,
     /// The address the walk was aiming at.
@@ -62,38 +75,53 @@ pub struct Trace {
 }
 
 /// One end of the question, resolved as far as the data allows.
-struct Endpoint {
-    device_id: Option<String>,
+struct Endpoint<'a> {
+    device: Owner<'a>,
     ip: Option<String>,
     label: String,
 }
 
-fn resolve(app: &App, collected: &Collected, text: &str) -> AppResult<Endpoint> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err(AppError::invalid("give a device or an address"));
-    }
-    if let Ok(device) = nocturne_app::inventory::find(app, text) {
-        let ip = pick_address(collected, &device.id).or_else(|| {
-            Some(device.address.clone()).filter(|a| a.parse::<std::net::IpAddr>().is_ok())
-        });
-        return Ok(Endpoint {
-            label: device.name.clone(),
-            device_id: Some(device.id),
+fn is_address(text: &str) -> bool {
+    text.parse::<IpAddr>().is_ok()
+}
+
+/// One end in a network, or `None` when it is a name no device there has.
+fn resolve<'a>(collected: &'a Collected, text: &str) -> Option<Endpoint<'a>> {
+    let device = collected.find(text);
+    if let Owner::Device(id) = device
+        && let Some(row) = collected.device(id)
+    {
+        let ip = pick_address(collected, id)
+            .or_else(|| Some(row.device.address.clone()).filter(|address| is_address(address)));
+        return Some(Endpoint {
+            label: row.device.name.clone(),
+            device,
             ip,
         });
     }
-    if text.parse::<std::net::IpAddr>().is_ok() {
+    if is_address(text) {
         let lowered = text.to_ascii_lowercase();
-        return Ok(Endpoint {
-            device_id: collected.device_with_address(&lowered).map(str::to_string),
+        return Some(Endpoint {
+            device: collected.device_with_address(&lowered),
             ip: Some(lowered),
             label: text.to_string(),
         });
     }
-    Err(AppError::not_found(format!(
-        "`{text}` is neither a device in the inventory nor an IP address"
-    )))
+    (device != Owner::Nobody).then(|| Endpoint {
+        device,
+        ip: None,
+        label: text.to_string(),
+    })
+}
+
+/// Whether a network knows an address: a device has it, or an ARP table does.
+fn knows_address(collected: &Collected, address: &str) -> bool {
+    collected.device_with_address(address) != Owner::Nobody
+        || collected
+            .arp
+            .values()
+            .flat_map(|aged| &aged.rows)
+            .any(|entry| entry.ip.trim().eq_ignore_ascii_case(address))
 }
 
 /// The address of a device a route would be matched against: its management
@@ -217,36 +245,167 @@ fn describe(route: &Route, prefix: Option<u8>) -> String {
     detail
 }
 
-pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
+pub async fn trace(app: &App, params: &Params) -> AppResult<Trace> {
+    let texts = [params.from.trim(), params.to.trim()];
+    if texts.iter().any(|text| text.is_empty()) {
+        return Err(AppError::invalid("give a device or an address"));
+    }
     let config: Settings = settings::get(app, SETTINGS_SECTION)?;
-    let collected = Collected::load(app)?;
-    let from = resolve(app, &collected, &params.from)?;
-    let to = resolve(app, &collected, &params.to)?;
-
-    let mut trace = Trace {
-        from: from.label.clone(),
-        to: to.label.clone(),
-        destination: to.ip.clone(),
+    let networks = Networks::load(app).await?;
+    let named = texts.map(|text| {
+        if is_address(text) {
+            Named::Address(text)
+        } else {
+            Named::Device(text)
+        }
+    });
+    let Asked {
+        collected, also_in, ..
+    } = ask::which(&networks, params.lab_id.as_deref(), &named, knows_address)?;
+    let trace = |from: &str, to: &str| Trace {
+        network: collected.network.clone(),
+        also_in: also_in.clone(),
+        from: from.to_string(),
+        to: to.to_string(),
+        destination: None,
         hops: Vec::new(),
         complete: false,
         stopped_because: None,
         notes: Vec::new(),
     };
+    match texts.map(|text| resolve(collected, text)) {
+        [Some(from), Some(to)] => Ok(walk(
+            collected,
+            &config,
+            Trace {
+                destination: to.ip.clone(),
+                ..trace(&from.label, &to.label)
+            },
+            from,
+            to,
+        )),
+        _ => {
+            let [from, to] = whereabouts(&networks, collected, &texts)?;
+            Ok(Trace {
+                stopped_because: Some(apart(&from, &to, &collected.network)),
+                ..trace(&from.name, &to.name)
+            })
+        }
+    }
+}
 
-    let Some(mut current) = from.device_id.clone() else {
-        trace.stopped_because = Some(format!(
-            "{} is not a device Nocturne manages, so there is no routing table to start from. Give \
-             a device as `from`",
-            from.label
-        ));
-        return Ok(trace);
+/// Where one end of a question is, when not both are in the network asked.
+struct Whereabouts {
+    name: String,
+    /// The network the device is in; `None` for an address, which can be in
+    /// any of them.
+    device_of: Option<Network>,
+}
+
+fn whereabouts(
+    networks: &Networks,
+    asked: &Collected,
+    texts: &[&str; 2],
+) -> AppResult<[Whereabouts; 2]> {
+    let find = |text: &str| {
+        let device = |network: &Collected| {
+            let name = match network.find(text) {
+                Owner::Nobody => return None,
+                Owner::Device(id) => network.name_of(id),
+                Owner::Several(_) => text.to_string(),
+            };
+            Some(Whereabouts {
+                name,
+                device_of: Some(network.network.clone()),
+            })
+        };
+        let address = || {
+            is_address(text).then(|| Whereabouts {
+                name: text.to_string(),
+                device_of: None,
+            })
+        };
+        device(asked)
+            .or_else(address)
+            .or_else(|| networks.inhabited().into_iter().find_map(device))
+            .ok_or_else(|| {
+                AppError::new(
+                    "not_found",
+                    format!("`{text}` is neither a device in the inventory nor an IP address"),
+                )
+            })
+    };
+    Ok([find(texts[0])?, find(texts[1])?])
+}
+
+/// Why there is no path when the ends are not in one network.
+fn apart(from: &Whereabouts, to: &Whereabouts, asked: &Network) -> String {
+    const WHY: &str = "a lab is a network of its own, and no path leads from one into another";
+    if let (Some(one), Some(other)) = (&from.device_of, &to.device_of)
+        && one != other
+    {
+        return format!(
+            "{} is in {} and {} is in {}: {WHY}",
+            from.name,
+            called(one),
+            to.name,
+            called(other)
+        );
+    }
+    let (name, network) = [from, to]
+        .into_iter()
+        .find_map(|end| {
+            let network = end.device_of.as_ref().filter(|network| *network != asked)?;
+            Some((&end.name, network))
+        })
+        .unwrap_or((&from.name, asked));
+    format!(
+        "{name} is in {}, and the path was asked for in {}: {WHY}",
+        called(network),
+        called(asked)
+    )
+}
+
+/// Follow the routes of one network from one end to the other.
+fn walk(
+    collected: &Collected,
+    config: &Settings,
+    mut trace: Trace,
+    from: Endpoint,
+    to: Endpoint,
+) -> Trace {
+    let mut current = match &from.device {
+        Owner::Device(id) => (*id).to_string(),
+        Owner::Several(ids) => {
+            trace.stopped_because = Some(format!(
+                "{} can mean {}, so where to start from cannot be told. Give one of them as `from`",
+                from.label,
+                ask::names(collected, ids)
+            ));
+            return trace;
+        }
+        Owner::Nobody => {
+            trace.stopped_because = Some(format!(
+                "{} is not a device Nocturne manages in this network, so there is no routing table \
+                 to start from. Give a device as `from`",
+                from.label
+            ));
+            return trace;
+        }
     };
     let Some(destination) = to.ip.clone() else {
-        trace.stopped_because = Some(format!(
-            "no IP address is known for {}. Collect `interfaces` from it, or give an address",
-            to.label
-        ));
-        return Ok(trace);
+        trace.stopped_because = Some(match &to.device {
+            Owner::Several(ids) => format!(
+                "{} can mean {}, so where to go cannot be told. Give one of them as `to`",
+                to.label,
+                ask::names(collected, ids)
+            ),
+            Owner::Nobody | Owner::Device(_) => format!(
+                "no IP address is known for {}. Collect `interfaces` from it, or give an address",
+                to.label
+            ),
+        });
+        return trace;
     };
 
     let mut in_interface: Option<String> = None;
@@ -257,7 +416,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
                 "the path returns to {}, which is a routing loop in the collected data",
                 collected.name_of(&current)
             ));
-            return Ok(trace);
+            return trace;
         }
         let name = collected.name_of(&current);
 
@@ -266,7 +425,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
             .addresses_of(&current)
             .iter()
             .any(|address| address.eq_ignore_ascii_case(&destination));
-        if to.device_id.as_deref() == Some(current.as_str()) || owns {
+        if to.device == Owner::Device(&current) || owns {
             trace.hops.push(Hop {
                 node: name,
                 device_id: Some(current.clone()),
@@ -276,7 +435,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
                 detail: format!("{destination} is an address of this device"),
             });
             trace.complete = true;
-            return Ok(trace);
+            return trace;
         }
 
         let Some(routes) = collected.routes.get(&current) else {
@@ -292,7 +451,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
                 "no route data collected for {name}. Run a collection of `routes` on it and ask \
                  again"
             ));
-            return Ok(trace);
+            return trace;
         };
 
         let (best, prefix) = best_routes(&routes.rows, &destination);
@@ -309,7 +468,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
                 ),
             });
             trace.stopped_because = Some(format!("{name} has no route to {destination}"));
-            return Ok(trace);
+            return trace;
         };
         if best.len() > 1 {
             let choices: Vec<String> = best
@@ -342,7 +501,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
             let out = Some(route.interface.trim())
                 .filter(|name| !name.is_empty())
                 .map(ifname::long)
-                .or_else(|| interface_towards(&collected, &current, &next_hop));
+                .or_else(|| interface_towards(collected, &current, &next_hop));
             trace.hops.push(Hop {
                 node: name.clone(),
                 device_id: Some(current.clone()),
@@ -351,16 +510,26 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
                 via: "route".to_string(),
                 detail: describe(&route, prefix),
             });
-            let Some(next) = collected.device_with_address(&next_hop) else {
-                trace.stopped_because = Some(format!(
-                    "the next hop {next_hop} is not an address of any device Nocturne manages (or \
-                     `interfaces` has not been collected from it), so the path cannot be followed \
-                     past {name}"
-                ));
-                return Ok(trace);
+            let next = match collected.device_with_address(&next_hop) {
+                Owner::Device(next) => next.to_string(),
+                Owner::Nobody => {
+                    trace.stopped_because = Some(format!(
+                        "the next hop {next_hop} is not an address of any device Nocturne manages \
+                         in this network (or `interfaces` has not been collected from it), so the \
+                         path cannot be followed past {name}"
+                    ));
+                    return trace;
+                }
+                Owner::Several(ids) => {
+                    trace.stopped_because = Some(format!(
+                        "the next hop {next_hop} is an address of {}, so which of them answers \
+                         cannot be told and the path cannot be followed past {name}",
+                        ask::names(collected, &ids)
+                    ));
+                    return trace;
+                }
             };
-            let next = next.to_string();
-            in_interface = interface_with_address(&collected, &next, &next_hop);
+            in_interface = interface_with_address(collected, &next, &next_hop);
             current = next;
             continue;
         }
@@ -369,7 +538,7 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
         let out = Some(route.interface.trim())
             .filter(|name| !name.is_empty())
             .map(ifname::long)
-            .or_else(|| interface_towards(&collected, &current, &destination));
+            .or_else(|| interface_towards(collected, &current, &destination));
         trace.hops.push(Hop {
             node: name.clone(),
             device_id: Some(current.clone()),
@@ -378,19 +547,12 @@ pub fn trace(app: &App, params: &Params) -> AppResult<Trace> {
             via: "connected".to_string(),
             detail: describe(&route, prefix),
         });
-        return Ok(last_hop(
-            &collected,
-            &config,
-            trace,
-            &current,
-            &destination,
-            out,
-        ));
+        return last_hop(collected, config, trace, &current, &destination, out);
     }
     trace.stopped_because = Some(format!(
         "the path is longer than {MAX_HOPS} hops, which is not a path any more"
     ));
-    Ok(trace)
+    trace
 }
 
 /// From the connected device to the host: ARP for the MAC, then the MAC tables
@@ -480,7 +642,8 @@ fn last_hop(
         None => {
             trace.complete = true;
             trace.notes.push(format!(
-                "{} is in no collected MAC table, so the final switch port is unknown",
+                "{} is in no collected MAC table of this network, so the final switch port is \
+                 unknown",
                 crate::data::pretty(&mac)
             ));
         }

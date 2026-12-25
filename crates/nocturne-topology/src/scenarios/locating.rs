@@ -1,6 +1,7 @@
 //! `locate.host`: which switch port is this plugged into, and how we know.
 
 use nocturne_app::App;
+use nocturne_app::error::AppResult;
 use nocturne_drivers::model::Kind;
 
 use super::*;
@@ -88,20 +89,26 @@ fn three_switches() -> Campus3 {
     }
 }
 
-fn locate(app: &App, query: &str) -> Located {
+async fn ask(app: &App, query: &str) -> AppResult<Located> {
+    let query = query.to_string();
     locate::locate(
         app,
         &Params {
-            query: query.to_string(),
+            query,
+            lab_id: None,
         },
     )
-    .expect("the search runs")
+    .await
+}
+
+async fn locate(app: &App, query: &str) -> Located {
+    ask(app, query).await.expect("the search runs")
 }
 
 #[tokio::test]
 async fn an_ip_is_followed_through_arp_to_the_edge_port() {
     let net = three_switches();
-    let found = locate(&net.app, HOST_IP);
+    let found = locate(&net.app, HOST_IP).await;
     assert_eq!(found.mac.as_deref(), Some("00:1b:21:aa:00:55"));
     assert_eq!(found.ip.as_deref(), Some(HOST_IP));
     assert_eq!(found.locations.len(), 4, "{:#?}", found.locations);
@@ -156,7 +163,7 @@ async fn a_mac_in_any_notation_finds_the_same_port() {
         "00-1B-21-AA-00-55",
         "001b21aa0055",
     ] {
-        let found = locate(&net.app, query);
+        let found = locate(&net.app, query).await;
         let best = found.best.expect("a best port");
         assert_eq!(
             (
@@ -188,7 +195,7 @@ async fn a_port_with_many_macs_is_not_the_answer() {
     }
     store(&net.app, &net.acc2, vec![(Kind::MacTable, rows)]);
 
-    let found = locate(&net.app, HOST_IP);
+    let found = locate(&net.app, HOST_IP).await;
     let best = found.best.expect("a best port");
     assert_eq!(found.locations[best].device, "ACC01");
     let crowded = found
@@ -213,7 +220,7 @@ async fn with_no_edge_port_the_best_guess_says_it_is_a_guess() {
         &net.acc1,
         vec![(Kind::MacTable, vec![mac_entry(HOST_MAC, "Gi1/0/48", 10)])],
     );
-    let found = locate(&net.app, HOST_IP);
+    let found = locate(&net.app, HOST_IP).await;
     let best = found.best.expect("a best guess");
     assert_eq!(found.locations[best].kind, "uplink");
     let how = found.how.join("\n");
@@ -226,13 +233,7 @@ async fn with_no_edge_port_the_best_guess_says_it_is_a_guess() {
 #[tokio::test]
 async fn an_address_with_no_arp_entry_says_what_to_collect() {
     let net = three_switches();
-    let error = locate::locate(
-        &net.app,
-        &Params {
-            query: "10.1.10.200".into(),
-        },
-    )
-    .unwrap_err();
+    let error = ask(&net.app, "10.1.10.200").await.unwrap_err();
     assert_eq!(error.code, "not_found");
     assert!(
         error.message.contains("no collected ARP table") && error.message.contains("`arp`"),
@@ -241,7 +242,7 @@ async fn an_address_with_no_arp_entry_says_what_to_collect() {
     assert_eq!(error.details.as_ref().expect("details")["step"], "arp");
 
     // A MAC nobody has seen is not an error: it is an answer with no locations.
-    let found = locate(&net.app, "00:1b:21:ff:ff:ff");
+    let found = locate(&net.app, "00:1b:21:ff:ff:ff").await;
     assert!(found.locations.is_empty() && found.best.is_none());
     assert!(
         found
@@ -281,7 +282,7 @@ async fn a_device_name_finds_where_that_device_is_plugged_in() {
         )],
     );
 
-    let found = locate(&net.app, "ACC01");
+    let found = locate(&net.app, "ACC01").await;
     assert_eq!(found.mac.as_deref(), Some("00:1b:21:ac:c0:01"));
     let how = found.how.join("\n");
     assert!(
@@ -299,27 +300,16 @@ async fn a_device_name_finds_where_that_device_is_plugged_in() {
     );
 
     // Anything that is neither an address nor a device is refused plainly.
-    let error = locate::locate(
-        &net.app,
-        &Params {
-            query: "printer-upstairs".into(),
-        },
-    )
-    .unwrap_err();
+    let error = ask(&net.app, "printer-upstairs").await.unwrap_err();
     assert_eq!(error.code, "not_found");
     assert!(error.message.contains("does not resolve names"), "{error}");
-    assert_eq!(
-        locate::locate(&net.app, &Params { query: "  ".into() })
-            .unwrap_err()
-            .code,
-        "invalid"
-    );
+    assert_eq!(ask(&net.app, "  ").await.unwrap_err().code, "invalid");
 }
 
 #[tokio::test]
 async fn the_vendor_of_the_card_is_reported() {
     let net = three_switches();
-    let found = locate(&net.app, HOST_IP);
+    let found = locate(&net.app, HOST_IP).await;
     // 00:1b:21 is a real IEEE assignment, so the registry has a name for it.
     assert!(found.vendor.is_some(), "{found:#?}");
 }

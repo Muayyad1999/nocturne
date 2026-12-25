@@ -11,10 +11,12 @@ mod drawio;
 mod mermaid;
 mod svg;
 
+use std::collections::BTreeSet;
+
 use nocturne_app::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 
-use crate::model::Graph;
+use crate::model::{Graph, Group, GroupKind, Layer, Network, Node};
 
 /// What `topology.export` can write.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +130,142 @@ pub fn timestamp(ms: i64) -> String {
         time / 3600,
         (time % 3600) / 60
     )
+}
+
+/// How much bigger than its nodes the outline of a group is.
+pub struct Margins {
+    /// The size a node is drawn in.
+    pub card: (f64, f64),
+    pub side: f64,
+    /// Room for the label.
+    pub top: f64,
+    pub bottom: f64,
+}
+
+/// The outline of a group: a box around its nodes.
+pub struct Outline<'a> {
+    pub group: &'a Group,
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Outline<'_> {
+    fn area(&self) -> f64 {
+        self.width * self.height
+    }
+
+    fn cuts(&self, other: &Outline) -> bool {
+        self.left < other.left + other.width
+            && other.left < self.left + self.width
+            && self.top < other.top + other.height
+            && other.top < self.top + self.height
+    }
+}
+
+/// The outlines a drawing gets.
+///
+/// One kind per layer: the cables are grouped by site, the addresses by
+/// subnet, and drawing both at once is a thicket. A lab is one outline
+/// whatever sites its devices were given, because it is a lab before it is a
+/// place.
+///
+/// Overlapping outlines make a drawing worse, not better: the smallest ones
+/// are kept and anything that would cut across them is dropped. Those of the
+/// real network come first, so that no lab takes one from it.
+pub fn outlines<'a>(graph: &'a Graph, margins: &Margins) -> Vec<Outline<'a>> {
+    let mut boxes: Vec<(&'a Network, Outline<'a>)> = graph
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let members: Vec<&Node> = group.nodes.iter().filter_map(|id| graph.node(id)).collect();
+            if members.len() < 2 {
+                return None;
+            }
+            let network = &members[0].network;
+            let wanted = match (graph.layer, group.kind) {
+                (Layer::Physical, GroupKind::Site) => network.is_none(),
+                (Layer::Physical, GroupKind::Lab) => true,
+                (Layer::L3, GroupKind::Subnet) => true,
+                _ => false,
+            };
+            wanted.then(|| (network, around(group, &members, margins)))
+        })
+        .collect();
+    boxes.sort_by(|(one_in, one), (other_in, other)| {
+        one_in
+            .is_some()
+            .cmp(&other_in.is_some())
+            .then(one.area().total_cmp(&other.area()))
+            .then_with(|| one.group.label.cmp(&other.group.label))
+    });
+    let mut kept: Vec<(&Network, Outline)> = Vec::new();
+    let mut incomplete: BTreeSet<Option<&str>> = BTreeSet::new();
+    let id_of = |network: &'a Network| network.as_ref().map(|lab| lab.lab_id.as_str());
+    for (network, candidate) in boxes {
+        if kept.iter().any(|(_, other)| candidate.cuts(other)) {
+            incomplete.insert(id_of(network));
+        } else {
+            kept.push((network, candidate));
+        }
+    }
+    // Sites divide the devices of a network between them, so drawing some of
+    // the outlines and not others would say something untrue about the ones
+    // left out. Subnets genuinely overlap, so there the ones that fit are drawn.
+    if graph.layer == Layer::Physical {
+        kept.retain(|(network, _)| !incomplete.contains(&id_of(network)));
+    }
+    kept.into_iter().map(|(_, outline)| outline).collect()
+}
+
+fn around<'a>(group: &'a Group, members: &[&Node], margins: &Margins) -> Outline<'a> {
+    let (half_width, half_height) = (margins.card.0 / 2.0, margins.card.1 / 2.0);
+    let (mut left, mut top) = (f64::INFINITY, f64::INFINITY);
+    let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for node in members {
+        left = left.min(node.x - half_width);
+        right = right.max(node.x + half_width);
+        top = top.min(node.y - half_height);
+        bottom = bottom.max(node.y + half_height);
+    }
+    left -= margins.side;
+    top -= margins.top;
+    Outline {
+        group,
+        left,
+        top,
+        width: right + margins.side - left,
+        height: bottom + margins.bottom - top,
+    }
+}
+
+/// The labs of a drawing that also has another network in it, each with its
+/// nodes. The formats without positions put them in a box of their own: the
+/// real `AP-LOBBY` and the one a lab has seen are not told apart by a name.
+/// A lab that is all there is needs no telling apart.
+pub fn labs_apart(graph: &Graph) -> Vec<(&str, Vec<&Node>)> {
+    let mut labs: Vec<(&crate::model::Lab, Vec<&Node>)> = Vec::new();
+    let mut real = false;
+    for node in &graph.nodes {
+        match &node.network {
+            None => real = true,
+            Some(lab) => match labs
+                .iter_mut()
+                .find(|(known, _)| known.lab_id == lab.lab_id)
+            {
+                Some((_, nodes)) => nodes.push(node),
+                None => labs.push((lab, vec![node])),
+            },
+        }
+    }
+    if !real && labs.len() < 2 {
+        return Vec::new();
+    }
+    labs.sort_by_key(|(lab, _)| (lab.name.to_lowercase(), lab.lab_id.clone()));
+    labs.into_iter()
+        .map(|(lab, nodes)| (lab.name.as_str(), nodes))
+        .collect()
 }
 
 /// A short, safe identifier for a node, for formats with their own id syntax.

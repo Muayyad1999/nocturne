@@ -117,21 +117,23 @@ fn routed_network() -> Routed {
     }
 }
 
-fn trace(app: &App, from: &str, to: &str) -> Trace {
+async fn trace(app: &App, from: &str, to: &str) -> Trace {
     path::trace(
         app,
         &Params {
             from: from.to_string(),
             to: to.to_string(),
+            lab_id: None,
         },
     )
+    .await
     .expect("the trace runs")
 }
 
 #[tokio::test]
 async fn a_path_to_a_host_ends_at_the_switch_port_it_is_plugged_into() {
     let net = routed_network();
-    let found = trace(&net.app, "R1", HOST_IP);
+    let found = trace(&net.app, "R1", HOST_IP).await;
     assert!(found.complete, "{found:#?}");
     assert_eq!(found.stopped_because, None);
     let steps: Vec<(&str, &str)> = found
@@ -173,14 +175,14 @@ async fn a_path_to_a_host_ends_at_the_switch_port_it_is_plugged_into() {
 #[tokio::test]
 async fn a_path_between_two_devices_stops_when_it_arrives() {
     let net = routed_network();
-    let found = trace(&net.app, "R1", "R2");
+    let found = trace(&net.app, "R1", "R2").await;
     assert!(found.complete, "{found:#?}");
     assert_eq!(found.hops.len(), 2);
     assert_eq!(found.hops[1].node, "R2");
     assert_eq!(found.hops[1].via, "connected");
     assert!(found.hops[1].detail.contains("an address of this device"));
     // Starting and ending in the same place is one hop, not a refusal.
-    let same = trace(&net.app, "R1", "R1");
+    let same = trace(&net.app, "R1", "R1").await;
     assert!(same.complete && same.hops.len() == 1, "{same:#?}");
     let _ = &net.r1;
 }
@@ -188,7 +190,7 @@ async fn a_path_between_two_devices_stops_when_it_arrives() {
 #[tokio::test]
 async fn the_default_route_is_used_and_the_edge_is_an_honest_stop() {
     let net = routed_network();
-    let found = trace(&net.app, "R2", "8.8.8.8");
+    let found = trace(&net.app, "R2", "8.8.8.8").await;
     assert!(!found.complete);
     let steps: Vec<&str> = found.hops.iter().map(|hop| hop.node.as_str()).collect();
     assert_eq!(steps, ["R2", "R1"], "{found:#?}");
@@ -221,7 +223,7 @@ async fn missing_route_data_stops_the_walk_and_names_the_device() {
             ],
         )],
     );
-    let found = trace(&net.app, "R1", "10.20.0.9");
+    let found = trace(&net.app, "R1", "10.20.0.9").await;
     assert!(!found.complete);
     assert_eq!(found.hops.last().map(|hop| hop.node.as_str()), Some("R3"));
     let because = found.stopped_because.expect("a reason");
@@ -233,7 +235,7 @@ async fn missing_route_data_stops_the_walk_and_names_the_device() {
     let _ = &net.r3;
 
     // With no route that matches at all, R1 itself is the honest stop.
-    let nowhere = trace(&net.app, "R1", "203.0.113.9");
+    let nowhere = trace(&net.app, "R1", "203.0.113.9").await;
     assert!(!nowhere.complete);
     assert_eq!(
         nowhere.stopped_because.as_deref(),
@@ -264,7 +266,7 @@ async fn equal_cost_paths_are_reported_and_the_first_is_followed() {
             ],
         )],
     );
-    let found = trace(&net.app, "R1", HOST_IP);
+    let found = trace(&net.app, "R1", HOST_IP).await;
     assert!(found.complete, "{found:#?}");
     assert!(
         found
@@ -294,7 +296,7 @@ async fn a_higher_metric_route_is_not_an_equal_cost_path() {
             ],
         )],
     );
-    let found = trace(&net.app, "R1", HOST_IP);
+    let found = trace(&net.app, "R1", HOST_IP).await;
     assert!(found.notes.is_empty(), "{:#?}", found.notes);
     assert!(found.complete);
 }
@@ -326,7 +328,7 @@ async fn a_routing_loop_in_the_data_is_reported_as_one() {
             ),
         ],
     );
-    let found = trace(&app, "R1", "203.0.113.9");
+    let found = trace(&app, "R1", "203.0.113.9").await;
     assert!(!found.complete);
     assert!(
         found
@@ -342,7 +344,7 @@ async fn a_routing_loop_in_the_data_is_reported_as_one() {
 async fn a_connected_destination_with_no_arp_entry_says_so() {
     let net = routed_network();
     store(&net.app, &net.r2, vec![(Kind::Arp, vec![])]);
-    let found = trace(&net.app, "R1", "10.1.10.77");
+    let found = trace(&net.app, "R1", "10.1.10.77").await;
     assert!(!found.complete);
     let because = found.stopped_because.expect("a reason");
     assert!(
@@ -354,7 +356,7 @@ async fn a_connected_destination_with_no_arp_entry_says_so() {
 #[tokio::test]
 async fn an_address_nobody_owns_cannot_be_a_starting_point() {
     let net = routed_network();
-    let found = trace(&net.app, "192.0.2.7", HOST_IP);
+    let found = trace(&net.app, "192.0.2.7", HOST_IP).await;
     assert!(!found.complete && found.hops.is_empty());
     assert!(
         found
@@ -369,11 +371,16 @@ async fn an_address_nobody_owns_cannot_be_a_starting_point() {
         &Params {
             from: "R1".into(),
             to: "printer-upstairs".into(),
+            lab_id: None,
         },
     )
+    .await
     .unwrap_err();
     assert_eq!(error.code, "not_found");
-    assert!(error.message.contains("neither a device"), "{error}");
+    assert_eq!(
+        error.message,
+        "`printer-upstairs` is neither a device in the inventory nor an IP address"
+    );
 }
 
 #[tokio::test]
@@ -385,7 +392,7 @@ async fn the_last_hop_over_a_trunk_only_is_flagged() {
         &net.sw1,
         vec![(Kind::MacTable, vec![mac_entry(HOST_MAC, "Gi1/0/48", 10)])],
     );
-    let found = trace(&net.app, "R1", HOST_IP);
+    let found = trace(&net.app, "R1", HOST_IP).await;
     assert!(found.complete);
     assert!(
         found
@@ -412,7 +419,7 @@ async fn another_vrf_is_only_used_when_the_default_table_has_no_route() {
             ],
         )],
     );
-    let found = trace(&net.app, "R1", HOST_IP);
+    let found = trace(&net.app, "R1", HOST_IP).await;
     assert!(found.complete, "{found:#?}");
     assert!(
         found
@@ -436,7 +443,7 @@ async fn another_vrf_is_only_used_when_the_default_table_has_no_route() {
             ],
         )],
     );
-    let found = trace(&net.app, "R1", HOST_IP);
+    let found = trace(&net.app, "R1", HOST_IP).await;
     assert!(found.complete && found.notes.is_empty(), "{found:#?}");
     assert!(found.hops[0].detail.contains("ospf"));
 }

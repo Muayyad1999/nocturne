@@ -3,14 +3,16 @@
 
 use std::collections::BTreeSet;
 
+use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
+use nocturne_app::model::Device;
 use nocturne_app::util::{new_id, now_ms};
-use nocturne_app::{App, inventory};
 use nocturne_drivers::ifname;
 use serde::{Deserialize, Serialize};
 
-use crate::data::Collected;
+use crate::data::{Collected, Networks, find_device};
 use crate::model::{Confidence, End, Link, LinkKind, Node, NodeKind, Status};
+use crate::warning::Warning;
 
 const COLLECTION: &str = "topology.manual";
 
@@ -46,12 +48,14 @@ pub fn list(app: &App) -> AppResult<Vec<ManualLink>> {
 
 /// Check both ends and store the link.
 pub fn save(app: &App, mut link: ManualLink) -> AppResult<ManualLink> {
+    let mut devices: Vec<Device> = Vec::new();
     for (side, end) in [("a", &mut link.a), ("b", &mut link.b)] {
         match &end.device {
             Some(reference) if !reference.trim().is_empty() => {
-                let device = inventory::find(app, reference.trim())?;
-                end.device = Some(device.id);
+                let device = find_device(app, reference.trim())?;
+                end.device = Some(device.id.clone());
                 end.name = None;
+                devices.push(device);
             }
             _ => {
                 end.device = None;
@@ -76,6 +80,15 @@ pub fn save(app: &App, mut link: ManualLink) -> AppResult<ManualLink> {
         && link.a.interface == link.b.interface
     {
         return Err(AppError::invalid("a manual link needs two different ends"));
+    }
+    if let [one, other] = devices.as_slice()
+        && one.network() != other.network()
+    {
+        return Err(AppError::invalid(format!(
+            "there is no cable between `{}` and `{}`: a lab is a network of its own, and these \
+             two are not in the same one",
+            one.name, other.name
+        )));
     }
     let now = now_ms();
     if link.id.is_empty() {
@@ -113,15 +126,22 @@ fn node_id(name: &str) -> String {
     format!("m:{}", slug.trim_matches('-'))
 }
 
-/// The stored manual links as graph links, plus the nodes they invent.
+/// The links one network has of the drawn ones, plus the nodes they invent.
+///
+/// A link belongs to the network its devices are in. One between two things
+/// that are no devices at all is a person's note about the real network.
 pub fn links(
-    app: &App,
+    drawn: &[ManualLink],
     collected: &Collected,
     scope: &BTreeSet<String>,
-) -> AppResult<(Vec<Link>, Vec<Node>)> {
+) -> (Vec<Link>, Vec<Node>) {
     let mut graph_links = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
-    for manual in list(app)? {
+    for manual in drawn {
+        let of_no_device = manual.a.device.is_none() && manual.b.device.is_none();
+        if of_no_device && collected.network.is_some() {
+            continue;
+        }
         let mut ends = Vec::new();
         let mut in_scope = true;
         for end in [&manual.a, &manual.b] {
@@ -138,12 +158,14 @@ pub fn links(
                 }
                 None => {
                     let name = end.name.clone().unwrap_or_default();
-                    let id = node_id(&name);
+                    let id = collected.own_id(&node_id(&name));
                     if !nodes.iter().any(|node| node.id == id) {
                         nodes.push(Node {
                             id: id.clone(),
                             kind: end.kind.unwrap_or(NodeKind::Cloud),
                             name,
+                            lab: collected.network.is_some(),
+                            network: collected.network.clone(),
                             status: Status::Unknown,
                             unmanaged: true,
                             ..Node::default()
@@ -179,16 +201,40 @@ pub fn links(
         .flat_map(|link| [link.a.node.clone(), link.b.node.clone()])
         .collect();
     nodes.retain(|node| used.contains(&node.id));
-    Ok((graph_links, nodes))
+    (graph_links, nodes)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_become_stable_node_ids() {
-        assert_eq!(node_id("Riser switch 3"), "m:riser-switch-3");
-        assert_eq!(node_id("WAN / MPLS"), "m:wan---mpls");
-    }
+/// The drawn links that lead from one network into another, as warnings.
+///
+/// Nothing saves one any more, but one may be stored from before labs were
+/// kept apart, or have been drawn to a device that has since moved. It is not
+/// drawn, and not dropped in silence either.
+pub fn between_networks(
+    drawn: &[ManualLink],
+    networks: &Networks,
+    in_view: impl Fn(&Device) -> bool,
+) -> Vec<Warning> {
+    let end = |id: &str| {
+        let collected = networks.of_device(id)?;
+        let device = &collected.device(id)?.device;
+        in_view(device).then_some((&collected.network, device))
+    };
+    drawn
+        .iter()
+        .filter_map(|link| {
+            let (from, one) = end(link.a.device.as_ref()?)?;
+            let (to, other) = end(link.b.device.as_ref()?)?;
+            (from != to).then(|| {
+                Warning::about(
+                    [&one.id, &other.id],
+                    format!(
+                        "the link drawn by hand between {} and {} is left out: a lab is a network \
+                         of its own, and these two are not in the same one. Delete it from the \
+                         list of drawn links",
+                        one.name, other.name
+                    ),
+                )
+            })
+        })
+        .collect()
 }

@@ -1,5 +1,10 @@
 //! Putting the graph together: nodes from the inventory, links from every
 //! source we have, and the honest bookkeeping about what was missing.
+//!
+//! Each network is drawn by itself, from what its own devices reported, and
+//! the drawings are put side by side at the end. A lab therefore cannot change
+//! anything in the part that is real, whatever names and addresses it shares
+//! with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,11 +14,13 @@ use nocturne_app::{App, settings};
 use nocturne_drivers::ifname;
 use serde_json::{Value, json};
 
-use crate::data::{self, Collected};
+use crate::data::{self, Collected, Networks};
+use crate::manual::ManualLink;
 use crate::model::{
     Confidence, DataAge, End, Filter, Graph, Group, GroupKind, Layer, Link, LinkKind, Node,
     NodeKind, SETTINGS_SECTION, Settings, Stats, Status, View, compress_ranges,
 };
+use crate::warning::Warning;
 use crate::{endpoints, l3, manual, paged, physical, rates, views};
 
 /// How many open alerts are asked for at a time: inside the two thousand
@@ -27,6 +34,8 @@ pub struct Options {
     pub layer: Layer,
     pub filter: Filter,
     pub include_endpoints: bool,
+    /// Draw only the network this device is in.
+    pub around: Option<String>,
 }
 
 impl Default for Options {
@@ -36,6 +45,7 @@ impl Default for Options {
             layer: Layer::Physical,
             filter: Filter::default(),
             include_endpoints: false,
+            around: None,
         }
     }
 }
@@ -48,6 +58,7 @@ impl Options {
             layer: view.layer,
             filter: view.filter.clone(),
             include_endpoints: view.include_endpoints,
+            around: None,
         }
     }
 }
@@ -56,87 +67,192 @@ impl Options {
 /// build without the feature is carried on without in silence; one whose
 /// feature refused leaves the drawing short of something that would
 /// otherwise look like nothing — no alert on a device, no load on a link —
-/// and says so. These name no device, because they are true of all of them.
-pub(crate) const ALERTS_UNREAD: &str = "open alerts could not be read";
-pub(crate) const UTILISATION_UNREAD: &str = "link utilisation could not be read";
-pub(crate) const LAB_UNREAD: &str = "the lab feature's wiring could not be read";
+/// and says so.
+const ALERTS_UNREAD: &str = "open alerts could not be read";
+const UTILISATION_UNREAD: &str = "link utilisation could not be read";
+const LAB_UNREAD: &str = "the lab feature's wiring could not be read";
 
-/// A warning about the whole drawing rather than about some devices in it:
-/// `topology.neighbors` keeps these, although they name no device.
-pub(crate) fn about_every_device(warning: &str) -> bool {
-    [ALERTS_UNREAD, UTILISATION_UNREAD, LAB_UNREAD]
-        .iter()
-        .any(|start| warning.starts_with(start))
+/// A graph, and its warnings with the devices each of them is about.
+pub struct Drawn {
+    pub graph: Graph,
+    pub warnings: Vec<Warning>,
+}
+
+/// One network's part of the drawing.
+struct Part<'a> {
+    collected: &'a Collected,
+    nodes: Vec<Node>,
+    links: Vec<Link>,
+    /// The subnets of the addressing layer.
+    subnets: Vec<Group>,
+    warnings: Vec<Warning>,
+    /// Warnings that say themselves which lab they are about.
+    of_the_wiring: Vec<Warning>,
+    endpoints: usize,
+    stale: usize,
+    /// When the data each device is drawn from was collected.
+    collected_at: Vec<i64>,
+}
+
+/// What the parts are drawn from besides the collected data.
+struct Sources<'a> {
+    options: &'a Options,
+    config: &'a Settings,
+    /// Open alerts, by device id.
+    alerts: &'a BTreeMap<String, u32>,
+    /// The rows of `labs.links`.
+    wiring: &'a [Value],
+    drawn_by_hand: &'a [ManualLink],
 }
 
 /// Build the graph the options ask for.
 pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
+    Ok(draw(app, options).await?.graph)
+}
+
+/// Build the graph the options ask for, keeping what its warnings are about.
+pub async fn draw(app: &App, options: &Options) -> AppResult<Drawn> {
     let config: Settings = settings::get(app, SETTINGS_SECTION)?;
     // The MAC and ARP tables are only read when hosts are being drawn.
-    let collected = Collected::load_with(app, options.include_endpoints)?;
-    let scope: BTreeSet<String> = collected
-        .devices
-        .iter()
-        .filter(|row| options.filter.matches(&row.device))
-        .map(|row| row.device.id.clone())
+    let networks = Networks::load_with(app, options.include_endpoints).await?;
+    let in_view = |collected: &Collected| -> BTreeSet<String> {
+        collected
+            .devices
+            .iter()
+            .filter(|row| options.filter.matches(&row.device))
+            .map(|row| row.device.id.clone())
+            .collect()
+    };
+    let drawn: Vec<(&Collected, BTreeSet<String>)> = networks
+        .all()
+        .filter(|collected| {
+            options
+                .around
+                .as_deref()
+                .is_none_or(|device_id| collected.device(device_id).is_some())
+        })
+        .map(|collected| (collected, in_view(collected)))
+        // The real network has a part even with none of its devices in the
+        // view: a drawn link between two things that are no devices is in it.
+        // Only a view of one lab leaves it out.
+        .filter(|(collected, scope)| match collected.network {
+            None => options.filter.lab_id.is_none(),
+            Some(_) => !scope.is_empty(),
+        })
         .collect();
 
     let (alerts, alerts_unread) = open_alerts(app).await;
-    let mut warnings: Vec<String> = alerts_unread.into_iter().collect();
+    let mut warnings: Vec<Warning> = alerts_unread.into_iter().collect();
+    let simulated: Vec<&String> = drawn
+        .iter()
+        .filter(|(collected, _)| collected.network.is_some())
+        .flat_map(|(_, scope)| scope)
+        .collect();
+    let physical = options.layer == Layer::Physical;
+    let wiring = if physical && config.use_lab_links && !simulated.is_empty() {
+        match lab_wiring(app).await {
+            Ok(rows) => rows,
+            Err(unread) => {
+                warnings.push(Warning::about(simulated, unread));
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let drawn_by_hand = if physical {
+        manual::list(app)?
+    } else {
+        Vec::new()
+    };
+    warnings.extend(manual::between_networks(
+        &drawn_by_hand,
+        &networks,
+        |device| options.filter.matches(device),
+    ));
+
+    let sources = Sources {
+        options,
+        config: &config,
+        alerts: &alerts,
+        wiring: &wiring,
+        drawn_by_hand: &drawn_by_hand,
+    };
+    let mut parts: Vec<Part> = drawn
+        .iter()
+        .map(|(collected, scope)| part(collected, scope, &sources))
+        .collect();
+
+    let (monitored, unread) = if config.use_monitor_utilisation {
+        monitored_ports(app, &parts).await
+    } else {
+        (None, None)
+    };
+    for part in &mut parts {
+        decorate(&mut part.links, part.collected, monitored.as_ref());
+    }
+    let graph = side_by_side(app, options, parts, &mut warnings, unread)?;
+    Ok(Drawn { graph, warnings })
+}
+
+/// Draw one network: its devices in the view, and what they reported.
+fn part<'a>(collected: &'a Collected, scope: &BTreeSet<String>, sources: &Sources) -> Part<'a> {
+    let Sources {
+        options, config, ..
+    } = sources;
+    let mut warnings: Vec<Warning> = Vec::new();
+    let mut of_the_wiring: Vec<Warning> = Vec::new();
     let mut links: Vec<Link>;
-    let mut groups: Vec<Group> = Vec::new();
+    let mut subnets: Vec<Group> = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
     let mut unmanaged: Vec<physical::Unmanaged> = Vec::new();
     let mut capabilities: BTreeMap<String, String> = BTreeMap::new();
     let mut network_ports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut endpoint_count = 0;
 
     match options.layer {
         Layer::Physical => {
-            let reported = physical::build(&collected, &scope);
+            let reported = physical::build(collected, scope);
             warnings.extend(reported.warnings);
             capabilities = reported.capabilities;
             network_ports = reported.network_ports;
             links = reported.links;
             unmanaged = reported.unmanaged;
 
-            if config.use_lab_links {
-                let (lab_links, lab_warnings) = lab_links(app, &collected, &scope).await;
-                if !lab_links.is_empty() {
-                    let lab_pairs: BTreeSet<(String, String)> = lab_links
-                        .iter()
-                        .map(|link| pair_key(&link.a.node, &link.b.node))
-                        .collect();
-                    // The lab knows its own wiring; reported links between two
-                    // lab devices it already describes are dropped as duplicates.
-                    links.retain(|link| !lab_pairs.contains(&pair_key(&link.a.node, &link.b.node)));
-                    links.extend(lab_links);
-                }
-                warnings.extend(lab_warnings);
+            let (lab_links, unwired) = lab_links(sources.wiring, collected, scope);
+            if !lab_links.is_empty() {
+                let lab_pairs: BTreeSet<(String, String)> = lab_links
+                    .iter()
+                    .map(|link| pair_key(&link.a.node, &link.b.node))
+                    .collect();
+                // The lab knows its own wiring; reported links between two
+                // lab devices it already describes are dropped as duplicates.
+                links.retain(|link| !lab_pairs.contains(&pair_key(&link.a.node, &link.b.node)));
+                links.extend(lab_links);
             }
+            of_the_wiring = unwired;
 
-            let (manual_links, manual_nodes) = manual::links(app, &collected, &scope)?;
+            let (manual_links, manual_nodes) =
+                manual::links(sources.drawn_by_hand, collected, scope);
             links.extend(manual_links);
             nodes.extend(manual_nodes);
 
             if config.fold_port_channels {
-                links = fold_aggregates(links, &collected);
+                links = fold_aggregates(links, collected);
             }
         }
         Layer::L3 => {
-            let addressing = l3::build(&collected, &scope);
+            let addressing = l3::build(collected, scope);
             warnings.extend(addressing.warnings);
             links = addressing.links;
-            groups = addressing.groups;
+            subnets = addressing.groups;
         }
     }
 
     // Nodes for every device in scope.
     let stale_before = now_ms() - i64::from(config.stale_after_hours) * 3_600_000;
-    let mut stale_devices = 0;
-    let mut no_data: Vec<String> = Vec::new();
-    let mut oldest: Option<i64> = None;
-    let mut newest: Option<i64> = None;
+    let mut stale: Vec<(&String, &str)> = Vec::new();
+    let mut no_data: Vec<(&String, &str)> = Vec::new();
+    let mut read_at: Vec<i64> = Vec::new();
     for row in &collected.devices {
         if !scope.contains(&row.device.id) {
             continue;
@@ -147,15 +263,12 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
             Layer::L3 => collected.interfaces.get(&device.id).map(|aged| aged.at),
         };
         match collected_at {
-            Some(at) => {
-                oldest = Some(oldest.map_or(at, |known: i64| known.min(at)));
-                newest = Some(newest.map_or(at, |known: i64| known.max(at)));
-            }
-            None => no_data.push(device.name.clone()),
+            Some(at) => read_at.push(at),
+            None => no_data.push((&device.id, &device.name)),
         }
-        let stale = collected_at.is_some_and(|at| at < stale_before);
-        if stale {
-            stale_devices += 1;
+        let is_stale = collected_at.is_some_and(|at| at < stale_before);
+        if is_stale {
+            stale.push((&device.id, &device.name));
         }
         let facts = collected
             .facts
@@ -163,7 +276,7 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
             .and_then(|aged| aged.rows.first());
         nodes.push(Node {
             id: device.id.clone(),
-            kind: device_kind(&collected, device, capabilities.get(&device.id)),
+            kind: device_kind(collected, device, capabilities.get(&device.id)),
             device_id: Some(device.id.clone()),
             name: device.name.clone(),
             address: Some(device.address.clone()).filter(|address| !address.is_empty()),
@@ -173,12 +286,13 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
             model: facts
                 .map(|facts| facts.model.clone())
                 .filter(|model| !model.is_empty()),
-            lab: device.lab.is_some(),
+            lab: collected.network.is_some(),
+            network: collected.network.clone(),
             status: data::status_of(row),
             unmanaged: false,
-            alerts: alerts.get(&device.id).copied(),
+            alerts: sources.alerts.get(&device.id).copied(),
             collected_at,
-            stale,
+            stale: is_stale,
             ..Node::default()
         });
     }
@@ -190,16 +304,19 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
             name: neighbour.name.clone(),
             address: neighbour.address.clone(),
             model: Some(neighbour.platform.clone()).filter(|platform| !platform.is_empty()),
+            lab: collected.network.is_some(),
+            network: collected.network.clone(),
             status: Status::Unknown,
             unmanaged: true,
             ..Node::default()
         });
     }
 
+    let mut endpoint_count = 0;
     if options.include_endpoints && options.layer == Layer::Physical {
         let found = endpoints::build(
-            &collected,
-            &scope,
+            collected,
+            scope,
             &network_ports,
             config.endpoint_max_macs as usize,
         );
@@ -210,61 +327,20 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
     }
 
     // Only keep links whose ends we actually have nodes for.
-    let known: BTreeSet<String> = nodes.iter().map(|node| node.id.clone()).collect();
+    let known: BTreeSet<&String> = nodes.iter().map(|node| &node.id).collect();
     links.retain(|link| known.contains(&link.a.node) && known.contains(&link.b.node));
-    warnings.extend(decorate(app, &mut links, &collected, &config).await);
-    links.sort_by_key(Link::signature);
-    links.dedup_by(|a, b| a.signature() == b.signature());
 
-    // Groups: sites, then labs, then whatever the layer added.
-    let mut site_groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut lab_groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for node in &nodes {
-        if let Some(site) = &node.site {
-            site_groups
-                .entry(site.clone())
-                .or_default()
-                .push(node.id.clone());
-        }
-        if let Some(device_id) = &node.device_id
-            && let Some(lab) = collected
-                .device(device_id)
-                .and_then(|row| row.device.lab.as_ref())
-        {
-            lab_groups
-                .entry(lab.lab_id.clone())
-                .or_default()
-                .push(node.id.clone());
-        }
-    }
-    let mut all_groups: Vec<Group> = site_groups
-        .into_iter()
-        .map(|(site, members)| Group {
-            id: format!("site:{site}"),
-            kind: GroupKind::Site,
-            label: site,
-            nodes: members,
-        })
-        .collect();
-    all_groups.extend(lab_groups.into_iter().map(|(lab_id, members)| Group {
-        id: format!("lab:{lab_id}"),
-        kind: GroupKind::Lab,
-        label: format!("Lab {lab_id}"),
-        nodes: members,
-    }));
-    all_groups.append(&mut groups);
-
-    if stale_devices > 0 {
-        let names: Vec<&str> = nodes
-            .iter()
-            .filter(|node| node.stale)
-            .map(|node| node.name.as_str())
-            .collect();
-        warnings.push(format!(
-            "{stale_devices} device(s) have not been collected from for more than {} hours and \
-             may be drawn out of date: {}",
-            config.stale_after_hours,
-            summarise(&names)
+    if !stale.is_empty() {
+        let names: Vec<&str> = stale.iter().map(|(_, name)| *name).collect();
+        warnings.push(Warning::about(
+            stale.iter().map(|(id, _)| *id),
+            format!(
+                "{} device(s) have not been collected from for more than {} hours and may be \
+                 drawn out of date: {}",
+                stale.len(),
+                config.stale_after_hours,
+                summarise(&names)
+            ),
         ));
     }
     if !no_data.is_empty() {
@@ -272,37 +348,129 @@ pub async fn build(app: &App, options: &Options) -> AppResult<Graph> {
             Layer::Physical => "neighbour",
             Layer::L3 => "interface",
         };
-        let names: Vec<&str> = no_data.iter().map(String::as_str).collect();
-        warnings.push(format!(
-            "no {kind} data has been collected from {} device(s), so anything connected only to \
-             them is missing: {}",
-            no_data.len(),
-            summarise(&names)
+        let names: Vec<&str> = no_data.iter().map(|(_, name)| *name).collect();
+        warnings.push(Warning::about(
+            no_data.iter().map(|(id, _)| *id),
+            format!(
+                "no {kind} data has been collected from {} device(s), so anything connected only \
+                 to them is missing: {}",
+                no_data.len(),
+                summarise(&names)
+            ),
         ));
     }
 
-    nodes.sort_by_key(|node| crate::graph_sort_key(&node.name));
-    nodes.dedup_by(|a, b| a.id == b.id);
-    let unmanaged_count = nodes.iter().filter(|node| node.unmanaged).count() - endpoint_count;
-    let device_count = nodes.iter().filter(|node| node.device_id.is_some()).count();
-
-    let mut graph = Graph {
-        stats: Stats {
-            devices: device_count,
-            links: links.len(),
-            unmanaged: unmanaged_count,
-            stale_devices,
-            endpoints: endpoint_count,
-        },
+    Part {
+        collected,
         nodes,
         links,
-        groups: all_groups,
+        subnets,
         warnings,
+        of_the_wiring,
+        endpoints: endpoint_count,
+        stale: stale.len(),
+        collected_at: read_at,
+    }
+}
+
+/// The devices of one network by site, and the lab they are all in.
+fn site_groups(part: &Part) -> Vec<Group> {
+    let mut by_site: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+    for node in &part.nodes {
+        if let Some(site) = &node.site {
+            by_site.entry(site).or_default().push(node.id.clone());
+        }
+    }
+    by_site
+        .into_iter()
+        .map(|(site, nodes)| Group {
+            id: part.collected.own_id(&format!("site:{site}")),
+            kind: GroupKind::Site,
+            label: site.clone(),
+            nodes,
+        })
+        .collect()
+}
+
+fn lab_group(part: &Part) -> Option<Group> {
+    let lab = part.collected.network.as_ref()?;
+    Some(Group {
+        id: format!("lab:{}", lab.lab_id),
+        kind: GroupKind::Lab,
+        label: format!("Lab {}", lab.name),
+        nodes: part
+            .nodes
+            .iter()
+            .filter(|node| node.device_id.is_some())
+            .map(|node| node.id.clone())
+            .collect(),
+    })
+}
+
+/// The parts as one graph, real network first, with every node in its place.
+fn side_by_side(
+    app: &App,
+    options: &Options,
+    mut parts: Vec<Part>,
+    warnings: &mut Vec<Warning>,
+    unread: Option<Warning>,
+) -> AppResult<Graph> {
+    // Said of a lab only where there is something to tell it apart from.
+    let several = parts.iter().filter(|part| !part.nodes.is_empty()).count() > 1;
+    if several {
+        for part in &mut parts {
+            if let Some(lab) = &part.collected.network {
+                part.warnings = std::mem::take(&mut part.warnings)
+                    .into_iter()
+                    .map(|warning| warning.in_lab(&lab.name))
+                    .collect();
+                for subnet in &mut part.subnets {
+                    subnet.label = format!("{} · lab {}", subnet.label, lab.name);
+                }
+            }
+        }
+    }
+
+    let mut groups: Vec<Group> = parts.iter().flat_map(site_groups).collect();
+    groups.extend(parts.iter().filter_map(lab_group));
+    let mut stats = Stats::default();
+    let mut age = DataAge::default();
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
+    for part in parts {
+        stats.stale_devices += part.stale;
+        stats.endpoints += part.endpoints;
+        for at in part.collected_at {
+            age.oldest_at = Some(age.oldest_at.map_or(at, |known| known.min(at)));
+            age.newest_at = Some(age.newest_at.map_or(at, |known| known.max(at)));
+        }
+        nodes.extend(part.nodes);
+        links.extend(part.links);
+        groups.extend(part.subnets);
+        warnings.extend(part.warnings);
+        warnings.extend(part.of_the_wiring);
+    }
+    warnings.extend(unread);
+
+    links.sort_by_key(Link::signature);
+    links.dedup_by(|a, b| a.signature() == b.signature());
+    nodes.sort_by_key(|node| crate::graph_sort_key(&node.name));
+    nodes.dedup_by(|a, b| a.id == b.id);
+    stats.devices = nodes.iter().filter(|node| node.device_id.is_some()).count();
+    stats.unmanaged = nodes.iter().filter(|node| node.unmanaged).count() - stats.endpoints;
+    stats.links = links.len();
+
+    let mut graph = Graph {
+        stats,
+        nodes,
+        links,
+        groups,
+        warnings: warnings
+            .iter()
+            .map(|warning| warning.text.clone())
+            .collect(),
         generated_at: now_ms(),
-        data_age: DataAge {
-            oldest_at: oldest,
-            newest_at: newest,
-        },
+        data_age: age,
         layer: options.layer,
         view: options.view.clone(),
     };
@@ -377,32 +545,34 @@ fn device_kind(
     }
 }
 
-/// Ask the lab feature for the wiring it owns.
-async fn lab_links(
-    app: &App,
+/// Ask the lab feature for the wiring it owns: the rows of `labs.links`, or
+/// why there are none to draw from.
+async fn lab_wiring(app: &App) -> Result<Vec<Value>, String> {
+    match app.rpc("labs.links", json!({})).await {
+        Ok(rows) => Ok(rows.as_array().cloned().unwrap_or_default()),
+        Err(err) if err.code == "unknown_method" => Ok(Vec::new()),
+        Err(err) => Err(format!(
+            "{LAB_UNREAD} ({}): links between lab devices are drawn from what the devices report, \
+             and may be missing",
+            err.message
+        )),
+    }
+}
+
+/// The wires of one lab, between its devices in the view.
+fn lab_links(
+    rows: &[Value],
     collected: &Collected,
     scope: &BTreeSet<String>,
-) -> (Vec<Link>, Vec<String>) {
-    let rows = match app.rpc("labs.links", json!({})).await {
-        Ok(rows) => rows,
-        Err(err) if err.code == "unknown_method" => return (Vec::new(), Vec::new()),
-        Err(err) => {
-            return (
-                Vec::new(),
-                vec![format!(
-                    "{LAB_UNREAD} ({}): links between lab devices are drawn from what the devices \
-                     report, and may be missing",
-                    err.message
-                )],
-            );
-        }
-    };
-    let Some(rows) = rows.as_array() else {
+) -> (Vec<Link>, Vec<Warning>) {
+    let Some(this) = &collected.network else {
         return (Vec::new(), Vec::new());
     };
     let mut links = Vec::new();
     let mut warnings = BTreeSet::new();
-    for row in rows {
+    let of_this_lab =
+        |row: &&Value| row.get("lab_id").and_then(Value::as_str) == Some(this.lab_id.as_str());
+    for row in rows.iter().filter(of_this_lab) {
         let end = |side: &str| -> Option<(String, Option<String>)> {
             let value = row.get(side)?;
             let device_id = value.get("device_id")?.as_str()?.to_string();
@@ -415,8 +585,12 @@ async fn lab_links(
         };
         let (Some((a_id, a_if)), Some((b_id, b_if))) = (end("a"), end("b")) else {
             if let Some(lab) = row.get("lab").and_then(Value::as_str) {
-                warnings.insert(format!(
-                    "lab `{lab}` has a link to a node that is not in the inventory, so it is not drawn"
+                warnings.insert(Warning::about(
+                    [],
+                    format!(
+                        "lab `{lab}` has a link to a node that is not in the inventory, so it is \
+                         not drawn"
+                    ),
                 ));
             }
             continue;
@@ -454,7 +628,6 @@ async fn lab_links(
         link.id = crate::id_of(&link.signature());
         links.push(link);
     }
-    let _ = collected;
     (links, warnings.into_iter().collect())
 }
 
@@ -610,19 +783,8 @@ fn member_speed(collected: &Collected, link: &Link) -> Option<u64> {
 }
 
 /// Fill in what the collected interfaces (and the monitor, when it is in the
-/// build) know about each link. Returns the warning for a monitor that was
-/// asked and could not answer.
-async fn decorate(
-    app: &App,
-    links: &mut [Link],
-    collected: &Collected,
-    config: &Settings,
-) -> Option<String> {
-    let (monitored, unread) = if config.use_monitor_utilisation {
-        monitored_ports(app, links, collected).await
-    } else {
-        (None, None)
-    };
+/// build and answered) know about each link of one network.
+fn decorate(links: &mut [Link], collected: &Collected, monitored: Option<&rates::Ports>) {
     for link in links.iter_mut() {
         let mut speeds: Vec<u64> = Vec::new();
         let mut states: Vec<Option<bool>> = Vec::new();
@@ -644,9 +806,7 @@ async fn decorate(
                     vlans = vlans_of(collected, &end.node, name, interface);
                 }
             }
-            if let Some(port) = monitored
-                .as_ref()
-                .and_then(|ports| ports.get(&end.node, name))
+            if let Some(port) = monitored.and_then(|ports| ports.get(&end.node, name))
                 && let Some(value) = port.util_pct
                 && util.is_none_or(|(known, _)| value > known)
             {
@@ -679,7 +839,6 @@ async fn decorate(
             };
         }
     }
-    unread
 }
 
 /// The VLANs an interface carries, from the collected VLAN table, falling back
@@ -713,7 +872,7 @@ fn vlans_of(
 /// takes the place of the counts. A device with no count is drawn without a
 /// badge, which is also how a device with no open alert is drawn: without the
 /// warning, a read that failed would show every card clean.
-async fn open_alerts(app: &App) -> (BTreeMap<String, u32>, Option<String>) {
+async fn open_alerts(app: &App) -> (BTreeMap<String, u32>, Option<Warning>) {
     let mut counts: BTreeMap<String, u32> = BTreeMap::new();
     // Read to the end: a count taken from the first page alone gives a device
     // whose alerts are further down a clean card.
@@ -726,7 +885,7 @@ async fn open_alerts(app: &App) -> (BTreeMap<String, u32>, Option<String>) {
                  without a count may still have alerts open",
                 err.message
             );
-            return (counts, Some(warning));
+            return (counts, Some(Warning::of_everything(warning)));
         }
     };
     // The pages are cut by offset, newest first: an alert that fires while
@@ -746,23 +905,22 @@ async fn open_alerts(app: &App) -> (BTreeMap<String, u32>, Option<String>) {
     (counts, None)
 }
 
-/// What monitoring last measured on the ports these links end on, when the
+/// What monitoring last measured on the ports the links end on, when the
 /// monitor feature is in the build and answers. Utilisation is a decoration
 /// on the graph: a monitor that refuses costs the drawing a number, not the
 /// drawing — and a warning, so that the missing number is not taken for an
 /// unmeasured link.
-async fn monitored_ports(
-    app: &App,
-    links: &[Link],
-    collected: &Collected,
-) -> (Option<rates::Ports>, Option<String>) {
+async fn monitored_ports(app: &App, parts: &[Part<'_>]) -> (Option<rates::Ports>, Option<Warning>) {
     // The same ends `decorate` goes on to look up: a named port of a device
     // whose interfaces were collected. Nothing else is worth a read.
-    let devices: BTreeSet<String> = links
+    let devices: BTreeSet<String> = parts
         .iter()
-        .flat_map(|link| [&link.a, &link.b])
-        .filter(|end| end.interface.is_some() && collected.interfaces.contains_key(&end.node))
-        .map(|end| end.node.clone())
+        .flat_map(|part| part.links.iter().map(|link| (part.collected, link)))
+        .flat_map(|(collected, link)| [(collected, &link.a), (collected, &link.b)])
+        .filter(|(collected, end)| {
+            end.interface.is_some() && collected.interfaces.contains_key(&end.node)
+        })
+        .map(|(_, end)| end.node.clone())
         .collect();
     if devices.is_empty() {
         return (None, None);
@@ -771,10 +929,10 @@ async fn monitored_ports(
         Ok(ports) => (ports, None),
         Err(err) => (
             None,
-            Some(format!(
+            Some(Warning::of_everything(format!(
                 "{UTILISATION_UNREAD} from monitoring ({}), so no link shows it",
                 err.message
-            )),
+            ))),
         ),
     }
 }

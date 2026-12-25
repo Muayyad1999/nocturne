@@ -17,15 +17,125 @@ pub const X_GAP: f64 = 48.0;
 pub const Y_GAP: f64 = 150.0;
 /// Extra space between two sites in the same rank.
 pub const SITE_GAP: f64 = 90.0;
+/// Space between two networks: wider than any gap inside one, so that a lab is
+/// seen to stand beside the real network and not in it.
+pub const NETWORK_GAP: f64 = 2.0 * SITE_GAP;
 /// Distance between the lines a rank too wide to fit is wrapped onto.
 pub const SUB_ROW_GAP: f64 = 100.0;
 const MARGIN: f64 = 80.0;
+/// How much wider than high a drawing may get before the next network goes
+/// under it instead of beside it: about the shape of a screen.
+const ASPECT: f64 = 1.6;
 
 type Positions = BTreeMap<String, Position>;
 
 /// Lay the graph out. `fixed` positions are kept exactly as they are and are
 /// treated as obstacles; `root` is only used by `radial`.
+///
+/// Each network is laid out by itself: ranks, sites and distances of a lab say
+/// nothing about those of the real network. The real one comes first and is
+/// drawn exactly as it is without any lab; each lab gets a block of its own
+/// beside it.
 pub fn run(
+    graph: &Graph,
+    algorithm: Algorithm,
+    fixed: &Positions,
+    root: Option<&str>,
+) -> Positions {
+    let networks = networks_of(graph);
+    if networks.len() < 2 {
+        return arrange(graph, algorithm, fixed, root);
+    }
+    let mut placed = Positions::new();
+    for (index, part) in networks.iter().enumerate() {
+        let own: Positions = part
+            .nodes
+            .iter()
+            .filter_map(|node| Some((node.id.clone(), *fixed.get(&node.id)?)))
+            .collect();
+        let mut block = if index == 0 {
+            arrange(part, algorithm, &own, root)
+        } else if own.is_empty() {
+            block_beside(part, algorithm, root, &placed)
+        } else {
+            around_the_pinned(part, algorithm, root, &own)
+        };
+        // A node a person pinned stays where it is, in whichever network, and
+        // nothing is laid on top of it.
+        let taken: Positions = placed
+            .iter()
+            .chain(fixed.iter().filter(|(id, _)| graph.node(id).is_some()))
+            .filter(|(id, _)| !block.contains_key(*id))
+            .map(|(id, position)| (id.clone(), *position))
+            .collect();
+        make_room(&mut block, &own, &taken);
+        placed.extend(block);
+    }
+    placed
+}
+
+/// A place for every node: where it was put, and for a node nobody has placed
+/// yet, one that moves nothing else.
+///
+/// New nodes go next to their neighbours. A network with no place at all yet
+/// (somebody built a lab) is laid out as a whole, beside the drawing.
+pub fn complete(graph: &Graph, stored: &Positions, algorithm: Algorithm) -> Positions {
+    let mut placed: Positions = graph
+        .nodes
+        .iter()
+        .filter_map(|node| Some((node.id.clone(), *stored.get(&node.id)?)))
+        .collect();
+    if placed.is_empty() {
+        return run(graph, algorithm, &Positions::new(), None);
+    }
+    for part in networks_of(graph) {
+        let missing: Vec<String> = part
+            .nodes
+            .iter()
+            .filter(|node| !placed.contains_key(&node.id))
+            .map(|node| node.id.clone())
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        let new = if missing.len() == part.nodes.len() {
+            block_beside(&part, algorithm, None, &placed)
+        } else {
+            place_near_neighbours(&part, &missing, &placed)
+        };
+        placed.extend(new);
+    }
+    placed
+}
+
+/// The graph of each network in the drawing: the real one first, then the labs
+/// by name.
+fn networks_of(graph: &Graph) -> Vec<Graph> {
+    let network = |node: &Node| {
+        node.network
+            .as_ref()
+            .map(|lab| (lab.name.to_lowercase(), lab.lab_id.clone()))
+    };
+    let mut of_node: BTreeMap<&str, Option<(String, String)>> = BTreeMap::new();
+    let mut parts: BTreeMap<Option<(String, String)>, Graph> = BTreeMap::new();
+    for node in &graph.nodes {
+        let network = network(node);
+        of_node.insert(&node.id, network.clone());
+        parts.entry(network).or_default().nodes.push(node.clone());
+    }
+    for link in &graph.links {
+        if let Some(part) = of_node
+            .get(link.a.node.as_str())
+            .and_then(|network| parts.get_mut(network))
+        {
+            part.links.push(link.clone());
+        }
+    }
+    parts.into_values().collect()
+}
+
+/// Lay one network out as if it were the only one.
+fn arrange(
     graph: &Graph,
     algorithm: Algorithm,
     fixed: &Positions,
@@ -47,24 +157,137 @@ pub fn run(
     positions
 }
 
-/// Place nodes that have no position yet next to the neighbours that do,
-/// without moving anything already placed.
-pub fn place_near_neighbours(graph: &Graph, missing: &[String]) -> Positions {
+/// One network laid out as a block of its own, clear of everything placed.
+fn block_beside(
+    graph: &Graph,
+    algorithm: Algorithm,
+    root: Option<&str>,
+    placed: &Positions,
+) -> Positions {
+    let mut block = arrange(graph, algorithm, &Positions::new(), root);
+    let (Some(drawing), Some(new)) = (Extent::of(placed), Extent::of(&block)) else {
+        return block;
+    };
+    // To the right or underneath, whichever leaves the drawing nearer the
+    // shape of a screen: five labs in one row are a strip nobody can read.
+    let size = |width: f64, height: f64| (width / ASPECT).max(height);
+    let beside = size(
+        drawing.width() + NETWORK_GAP + new.width(),
+        drawing.height().max(new.height()),
+    );
+    let below = size(
+        drawing.width().max(new.width()),
+        drawing.height() + NETWORK_GAP + new.height(),
+    );
+    let (left, top) = if beside <= below {
+        (drawing.right + NETWORK_GAP, drawing.top)
+    } else {
+        (drawing.left, drawing.bottom + NETWORK_GAP)
+    };
+    shift(&mut block, left - new.left, top - new.top);
+    block
+}
+
+/// One network some of whose nodes a person has pinned: the others go where
+/// they would be relative to those.
+fn around_the_pinned(
+    graph: &Graph,
+    algorithm: Algorithm,
+    root: Option<&str>,
+    pinned: &Positions,
+) -> Positions {
+    let mut block = arrange(graph, algorithm, &Positions::new(), root);
+    let count = pinned.len() as f64;
+    let (dx, dy) = pinned.iter().fold((0.0, 0.0), |(dx, dy), (id, to)| {
+        let from = block.get(id).copied().unwrap_or_default();
+        (dx + (to.x - from.x) / count, dy + (to.y - from.y) / count)
+    });
+    shift(&mut block, dx.round(), dy.round());
+    block.extend(pinned.iter().map(|(id, at)| (id.clone(), *at)));
+    separate(&mut block, pinned);
+    block
+}
+
+/// Move what lies on top of a node of another network. A block that touches
+/// nothing is left exactly as it is.
+fn make_room(block: &mut Positions, pinned: &Positions, taken: &Positions) {
+    let touches = |one: &Position, other: &Position| {
+        (one.x - other.x).abs() < NODE_WIDTH && (one.y - other.y).abs() < NODE_HEIGHT
+    };
+    let clear = block
+        .values()
+        .all(|node| !taken.values().any(|other| touches(node, other)));
+    if clear {
+        return;
+    }
+    let mut everything = taken.clone();
+    everything.extend(block.iter().map(|(id, at)| (id.clone(), *at)));
+    let mut fixed = taken.clone();
+    fixed.extend(pinned.iter().map(|(id, at)| (id.clone(), *at)));
+    separate(&mut everything, &fixed);
+    for (id, at) in block.iter_mut() {
+        if let Some(moved) = everything.get(id) {
+            *at = *moved;
+        }
+    }
+}
+
+/// The paper a drawing takes up, cards included.
+struct Extent {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Extent {
+    fn of(positions: &Positions) -> Option<Extent> {
+        let mut extent: Option<Extent> = None;
+        for at in positions.values() {
+            let known = extent.get_or_insert(Extent {
+                left: f64::INFINITY,
+                top: f64::INFINITY,
+                right: f64::NEG_INFINITY,
+                bottom: f64::NEG_INFINITY,
+            });
+            known.left = known.left.min(at.x - NODE_WIDTH / 2.0);
+            known.right = known.right.max(at.x + NODE_WIDTH / 2.0);
+            known.top = known.top.min(at.y - NODE_HEIGHT / 2.0);
+            known.bottom = known.bottom.max(at.y + NODE_HEIGHT / 2.0);
+        }
+        extent
+    }
+
+    fn width(&self) -> f64 {
+        self.right - self.left
+    }
+
+    fn height(&self) -> f64 {
+        self.bottom - self.top
+    }
+}
+
+fn shift(positions: &mut Positions, dx: f64, dy: f64) {
+    for position in positions.values_mut() {
+        position.x += dx;
+        position.y += dy;
+    }
+}
+
+/// Place nodes of one network that have no position yet next to the neighbours
+/// that do, without moving anything already placed — in this network or, as
+/// `everything` may also have, in another one beside it.
+pub fn place_near_neighbours(
+    graph: &Graph,
+    missing: &[String],
+    everything: &Positions,
+) -> Positions {
     let adjacency = Adjacency::of(graph);
-    let placed: BTreeMap<String, Position> = graph
+    let placed: Positions = graph
         .nodes
         .iter()
         .filter(|node| !missing.contains(&node.id))
-        .map(|node| {
-            (
-                node.id.clone(),
-                Position {
-                    x: node.x,
-                    y: node.y,
-                    pinned: node.pinned,
-                },
-            )
-        })
+        .filter_map(|node| Some((node.id.clone(), *everything.get(&node.id)?)))
         .collect();
     let bottom = placed
         .values()
@@ -105,7 +328,7 @@ pub fn place_near_neighbours(graph: &Graph, missing: &[String]) -> Positions {
         };
         // The spot a node wants is often taken, so look outwards from it for
         // the nearest free one rather than sliding it away across the drawing.
-        let free = nearest_free(position, &placed, &new);
+        let free = nearest_free(position, everything, &new);
         new.insert(id.clone(), free);
     }
     new

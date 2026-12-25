@@ -6,10 +6,13 @@
 
 use nocturne_app::collect;
 use nocturne_app::inventory::DeviceInput;
-use nocturne_app::{App, AppBuilder, inventory};
+use nocturne_app::model::{LabRef, Transport};
+use nocturne_app::{App, AppBuilder, NoParams, inventory};
 use nocturne_drivers::model::Kind;
 use serde_json::{Value, json};
 
+mod any_lab;
+mod apart;
 mod exports;
 mod graph_tests;
 mod layout_tests;
@@ -38,11 +41,51 @@ pub fn device(app: &App, name: &str, address: &str, role: &str, site: &str) -> S
             address: Some(address.to_string()),
             role: Some(role.to_string()),
             site: Some(site.to_string()),
-            transport: Some(nocturne_app::model::Transport::Ssh),
+            transport: Some(Transport::Ssh),
             ..DeviceInput::default()
         },
     )
     .expect("the device is created");
+    inventory::update_state(app, &row.device.id, |state| state.reachable = Some(true))
+        .expect("state");
+    row.device.id
+}
+
+/// An app whose lab feature has these labs, by id and name.
+///
+/// The real one is another crate, which this one may not know. It answers what
+/// the topology asks: which labs there are, and what is wired to what.
+pub fn with_labs(labs: &'static [(&'static str, &'static str)]) -> AppBuilder {
+    let mut builder = builder();
+    builder
+        .router
+        .add("labs.list", move |_: App, _: NoParams| async move {
+            Ok(labs
+                .iter()
+                .map(|(id, name)| json!({"id": id, "name": name, "nodes": 1, "links": 0}))
+                .collect::<Vec<Value>>())
+        });
+    builder
+}
+
+/// Add a lab's node to the inventory the way the lab feature does: named
+/// `<lab>/<node>`, at the site `Lab: <lab>`, simulated, without an address.
+pub fn lab_device(app: &App, lab_id: &str, lab: &str, node: &str, role: &str) -> String {
+    let row = inventory::create(
+        app,
+        DeviceInput {
+            name: Some(format!("{lab}/{node}")),
+            role: Some(role.to_string()),
+            site: Some(format!("Lab: {lab}")),
+            transport: Some(Transport::Sim),
+            lab: Some(LabRef {
+                lab_id: lab_id.to_string(),
+                node: node.to_string(),
+            }),
+            ..DeviceInput::default()
+        },
+    )
+    .expect("the lab device is created");
     inventory::update_state(app, &row.device.id, |state| state.reachable = Some(true))
         .expect("state");
     row.device.id

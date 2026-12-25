@@ -642,12 +642,12 @@ async fn the_other_features_fill_in_lab_links_utilisation_and_alerts() {
     // The lab, monitor and alert features are separate crates that may or may
     // not be in a build. When they are, the graph uses what they know; when
     // they are not, it carries on without them (every other test here).
-    let mut builder = builder();
+    let mut builder = with_labs(&[("testlab", "Test lab")]);
     builder.router.add(
         "labs.links",
         |app: App, _: nocturne_app::NoParams| async move {
-            let one = nocturne_app::inventory::find(&app, "SW1")?;
-            let two = nocturne_app::inventory::find(&app, "SW2")?;
+            let one = nocturne_app::inventory::find(&app, "Test lab/SW1")?;
+            let two = nocturne_app::inventory::find(&app, "Test lab/SW2")?;
             Ok(json!([{
                 "lab_id": "testlab",
                 "lab": "Test lab",
@@ -662,7 +662,7 @@ async fn the_other_features_fill_in_lab_links_utilisation_and_alerts() {
     builder.router.add(
         "monitor.interfaces",
         |app: App, _: nocturne_app::NoParams| async move {
-            let one = nocturne_app::inventory::find(&app, "SW1")?;
+            let one = nocturne_app::inventory::find(&app, "Test lab/SW1")?;
             Ok(json!([
                 {"device_id": one.id, "name": "GigabitEthernet0/1", "util_pct": 42.5},
             ]))
@@ -671,7 +671,7 @@ async fn the_other_features_fill_in_lab_links_utilisation_and_alerts() {
     builder.router.add(
         "alerts.list",
         |app: App, _: nocturne_app::NoParams| async move {
-            let one = nocturne_app::inventory::find(&app, "SW1")?;
+            let one = nocturne_app::inventory::find(&app, "Test lab/SW1")?;
             Ok(json!([
                 {"device_id": one.id, "severity": "warning"},
                 {"device_id": one.id, "severity": "critical"},
@@ -680,8 +680,8 @@ async fn the_other_features_fill_in_lab_links_utilisation_and_alerts() {
     );
     let app = builder.build();
 
-    let one = device(&app, "SW1", "10.0.0.1", "access", "HQ");
-    let two = device(&app, "SW2", "10.0.0.2", "access", "HQ");
+    let one = lab_device(&app, "testlab", "Test lab", "SW1", "access");
+    let two = lab_device(&app, "testlab", "Test lab", "SW2", "access");
     store(
         &app,
         &one,
@@ -691,15 +691,19 @@ async fn the_other_features_fill_in_lab_links_utilisation_and_alerts() {
                 vec![neighbor("Gi0/1", "SW2", "Gi0/2", "lldp")],
             ),
             (Kind::Interfaces, vec![trunk("Gi0/1", 1_000_000_000)]),
+            (Kind::Facts, vec![json!({"hostname": "SW1"})]),
         ],
     );
     store(
         &app,
         &two,
-        vec![(
-            Kind::Neighbors,
-            vec![neighbor("Gi0/2", "SW1", "Gi0/1", "lldp")],
-        )],
+        vec![
+            (
+                Kind::Neighbors,
+                vec![neighbor("Gi0/2", "SW1", "Gi0/1", "lldp")],
+            ),
+            (Kind::Facts, vec![json!({"hostname": "SW2"})]),
+        ],
     );
 
     let graph = call(&app, "topology.get", Value::Null).await;
@@ -734,7 +738,7 @@ async fn the_other_features_fill_in_lab_links_utilisation_and_alerts() {
 
 #[tokio::test]
 async fn a_lab_feature_that_fails_is_said_to_have_failed_and_the_reported_links_are_drawn() {
-    let mut builder = builder();
+    let mut builder = with_labs(&[("testlab", "Test lab")]);
     builder.router.add(
         "labs.links",
         |_: App, _: nocturne_app::NoParams| async move {
@@ -744,53 +748,56 @@ async fn a_lab_feature_that_fails_is_said_to_have_failed_and_the_reported_links_
         },
     );
     let app = builder.build();
-    let one = device(&app, "SW1", "10.0.0.1", "access", "HQ");
-    let two = device(&app, "SW2", "10.0.0.2", "access", "HQ");
+    let one = lab_device(&app, "testlab", "Test lab", "SW1", "access");
+    let two = lab_device(&app, "testlab", "Test lab", "SW2", "access");
+    // The hostname is what makes `SW2` in a report the device `Test lab/SW2`.
     store(
         &app,
         &one,
-        vec![(
-            Kind::Neighbors,
-            vec![neighbor("Gi0/1", "SW2", "Gi0/2", "lldp")],
-        )],
+        vec![
+            (
+                Kind::Neighbors,
+                vec![neighbor("Gi0/1", "SW2", "Gi0/2", "lldp")],
+            ),
+            (Kind::Facts, vec![json!({"hostname": "SW1"})]),
+        ],
     );
     store(
         &app,
         &two,
-        vec![(
-            Kind::Neighbors,
-            vec![neighbor("Gi0/2", "SW1", "Gi0/1", "lldp")],
-        )],
+        vec![
+            (
+                Kind::Neighbors,
+                vec![neighbor("Gi0/2", "SW1", "Gi0/1", "lldp")],
+            ),
+            (Kind::Facts, vec![json!({"hostname": "SW2"})]),
+        ],
     );
+    let unread = |answer: &Value| {
+        answer["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|warning| {
+                warning.starts_with("the lab feature's wiring could not be read")
+                    && warning.contains("the lab store is locked")
+            })
+    };
 
     let graph = call(&app, "topology.get", Value::Null).await;
     let links = graph["links"].as_array().expect("links");
     assert_eq!(links.len(), 1, "what the devices report is still drawn");
     assert_eq!(links[0]["kind"], "lldp");
-    let warnings: Vec<&str> = graph["warnings"]
-        .as_array()
-        .expect("warnings")
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(
-        warnings.iter().any(|warning| {
-            warning.starts_with("the lab feature's wiring could not be read")
-                && warning.contains("the lab store is locked")
-        }),
-        "{warnings:?}"
-    );
+    assert!(unread(&graph), "{:#}", graph["warnings"]);
 
     // The device page's table may be short of the same links, so it says so
     // too, although the warning names no device.
     let neighbours = call(&app, "topology.neighbors", json!({"device_id": one})).await;
-    assert!(
-        neighbours["warnings"]
-            .as_array()
-            .expect("warnings")
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|warning| warning.starts_with("the lab feature's wiring could not be read")),
-        "{neighbours}"
-    );
+    assert!(unread(&neighbours), "{neighbours:#}");
+
+    // A real switch has no wire in any lab, so nothing is missing from it.
+    let real = device(&app, "SW9", "10.0.0.9", "access", "HQ");
+    let neighbours = call(&app, "topology.neighbors", json!({"device_id": real})).await;
+    assert!(!unread(&neighbours), "{neighbours:#}");
 }

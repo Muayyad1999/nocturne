@@ -204,11 +204,6 @@ fn pinned_nodes_do_not_move_and_nothing_lands_on_them() {
 fn a_new_node_is_placed_next_to_its_neighbours() {
     let mut graph = synthetic(2, 4, 12);
     let positions = layout::run(&graph, Algorithm::Layered, &BTreeMap::new(), None);
-    for node in &mut graph.nodes {
-        let place = positions[&node.id];
-        node.x = place.x;
-        node.y = place.y;
-    }
     graph.nodes.push(Node {
         id: "accNEW".into(),
         name: "ACC-NEW".into(),
@@ -223,7 +218,7 @@ fn a_new_node_is_placed_next_to_its_neighbours() {
     link.id = crate::id_of(&link.signature());
     graph.links.push(link);
 
-    let placed = layout::place_near_neighbours(&graph, &["accNEW".to_string()]);
+    let placed = layout::place_near_neighbours(&graph, &["accNEW".to_string()], &positions);
     assert_eq!(placed.len(), 1, "only the new node is placed");
     let new = placed["accNEW"];
     let anchor = positions["dist1"];

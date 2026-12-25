@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use nocturne_drivers::ifname;
 
-use super::{clip, timestamp, xml_text};
+use super::{Margins, clip, outlines, timestamp, xml_text};
 use crate::layout::Y_GAP;
 use crate::model::{Confidence, Graph, GroupKind, Layer, Link, LinkKind, Node, NodeKind, Status};
 
@@ -196,7 +196,7 @@ fn subtitle(node: &Node) -> String {
     } else if let Some(address) = &node.address {
         parts.push(address.clone());
     }
-    if node.lab {
+    if node.lab && node.device_id.is_some() {
         parts.push("lab".to_string());
     }
     if node.stale {
@@ -312,103 +312,31 @@ pub fn render(graph: &Graph) -> String {
     );
 
     // Group outlines behind everything.
-    // One kind of outline per layer: the cables are grouped by site, the
-    // addresses by subnet. Drawing both at once is a thicket.
-    let wanted = match graph.layer {
-        Layer::Physical => [GroupKind::Site, GroupKind::Lab].as_slice(),
-        Layer::L3 => [GroupKind::Subnet].as_slice(),
+    let margins = Margins {
+        card: (CARD_WIDTH, CARD_HEIGHT),
+        side: 18.0,
+        top: 26.0,
+        bottom: 18.0,
     };
-    let mut boxes: Vec<(String, f64, f64, f64, f64, GroupKind)> = Vec::new();
-    for group in graph
-        .groups
-        .iter()
-        .filter(|group| wanted.contains(&group.kind))
-    {
-        let members: Vec<&(f64, f64)> = group
-            .nodes
-            .iter()
-            .filter_map(|id| places.get(id.as_str()))
-            .collect();
-        if members.len() < 2 {
-            continue;
-        }
-        let left = members
-            .iter()
-            .map(|(x, _)| x)
-            .fold(f64::INFINITY, |a, b| a.min(*b))
-            - CARD_WIDTH / 2.0
-            - 18.0;
-        let right = members
-            .iter()
-            .map(|(x, _)| x)
-            .fold(f64::NEG_INFINITY, |a, b| a.max(*b))
-            + CARD_WIDTH / 2.0
-            + 18.0;
-        let top = members
-            .iter()
-            .map(|(_, y)| y)
-            .fold(f64::INFINITY, |a, b| a.min(*b))
-            - CARD_HEIGHT / 2.0
-            - 26.0;
-        let bottom = members
-            .iter()
-            .map(|(_, y)| y)
-            .fold(f64::NEG_INFINITY, |a, b| a.max(*b))
-            + CARD_HEIGHT / 2.0
-            + 18.0;
-        boxes.push((
-            group.label.clone(),
-            left,
-            top,
-            right - left,
-            bottom - top,
-            group.kind,
-        ));
-    }
-    // Overlapping outlines make a drawing worse, not better: the smallest
-    // ones are kept and anything that would cut across them is dropped.
-    boxes.sort_by(|one, other| {
-        (one.3 * one.4)
-            .partial_cmp(&(other.3 * other.4))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(one.0.cmp(&other.0))
-    });
-    let boxes_wanted = boxes.len();
-    let mut kept: Vec<(String, f64, f64, f64, f64, GroupKind)> = Vec::new();
-    for candidate in boxes {
-        let clashes = kept.iter().any(|other| {
-            candidate.1 < other.1 + other.3
-                && other.1 < candidate.1 + candidate.3
-                && candidate.2 < other.2 + other.4
-                && other.2 < candidate.2 + candidate.4
-        });
-        if !clashes {
-            kept.push(candidate);
-        }
-    }
-    // Sites and labs divide the devices between them, so drawing some of the
-    // outlines and not others would say something untrue about the ones left
-    // out. Subnets genuinely overlap, so there the ones that fit are drawn.
-    if wanted[0] != GroupKind::Subnet && kept.len() != boxes_wanted {
-        kept.clear();
-    }
-    {
-        for (label, x, y, box_width, box_height, kind) in &kept {
-            let dash = if *kind == GroupKind::Subnet {
-                "6 4"
-            } else {
-                "none"
-            };
-            let _ = writeln!(
-                out,
-                "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{box_width:.1}\" height=\"{box_height:.1}\" rx=\"12\" \
-                 fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1\" stroke-dasharray=\"{dash}\"/>\n\
-                 <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"600\" fill=\"#64748b\">{}</text>",
-                x + 12.0,
-                y + 16.0,
-                xml_text(&clip(label, 42))
-            );
-        }
+    for outline in outlines(graph, &margins) {
+        let dash = if outline.group.kind == GroupKind::Subnet {
+            "6 4"
+        } else {
+            "none"
+        };
+        let _ = writeln!(
+            out,
+            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"12\" \
+             fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1\" stroke-dasharray=\"{dash}\"/>\n\
+             <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" font-weight=\"600\" fill=\"#64748b\">{}</text>",
+            outline.left,
+            outline.top,
+            outline.width,
+            outline.height,
+            outline.left + 12.0,
+            outline.top + 16.0,
+            xml_text(&clip(&outline.group.label, 42))
+        );
     }
 
     // Links.

@@ -184,16 +184,25 @@ fn parse_xml(document: &str) -> Result<Vec<String>, String> {
 // --------------------------------------------------------- Mermaid and DOT
 
 /// Mermaid by a simple grammar: a header, then node, edge and style
-/// statements, with every label quoted and free of markup.
-fn check_mermaid(source: &str) -> Result<usize, String> {
+/// statements and boxes of nodes, with every label quoted and free of markup.
+pub fn check_mermaid(source: &str) -> Result<usize, String> {
     let mut lines = source.lines();
     if lines.next() != Some("graph TD") {
         return Err("the first line is not `graph TD`".to_string());
     }
     let mut nodes = 0;
+    let mut in_a_box = false;
     for (number, line) in lines.enumerate() {
         let line = line.trim();
         if line.is_empty() {
+            continue;
+        }
+        if in_a_box {
+            // The nodes are declared outside, so a box is a list of their ids.
+            in_a_box = line != "end";
+            if in_a_box && !line.strip_prefix('n').is_some_and(is_a_number) {
+                return Err(format!("line {number} is no node of a box: {line}"));
+            }
             continue;
         }
         let inert = |text: &str| -> Result<(), String> {
@@ -212,6 +221,17 @@ fn check_mermaid(source: &str) -> Result<usize, String> {
         if line.starts_with("linkStyle ") {
             continue;
         }
+        if let Some(opened) = line.strip_prefix("subgraph ") {
+            let quoted = opened.split_once("[\"").and_then(|(id, label)| {
+                let label = label.strip_suffix("\"]")?;
+                Some(id.strip_prefix("lab").is_some_and(is_a_number) && !label.contains('"'))
+            });
+            if quoted != Some(true) {
+                return Err(format!("line {number} opens no box: {line}"));
+            }
+            in_a_box = true;
+            continue;
+        }
         if line.contains("---") {
             if line.split("---").count() != 2 {
                 return Err(format!("line {number} is not one edge: {line}"));
@@ -227,12 +247,20 @@ fn check_mermaid(source: &str) -> Result<usize, String> {
         }
         nodes += 1;
     }
+    if in_a_box {
+        return Err("a box is never closed".to_string());
+    }
     Ok(nodes)
 }
 
+fn is_a_number(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|character| character.is_ascii_digit())
+}
+
 /// DOT by a simple grammar: one `graph name { … }` of `;`-terminated
-/// statements, with every double-quoted string properly closed.
-fn check_dot(source: &str) -> Result<usize, String> {
+/// statements and `subgraph cluster… { … }` of the same, with every
+/// double-quoted string properly closed.
+pub fn check_dot(source: &str) -> Result<usize, String> {
     let mut lines = source.lines();
     let first = lines.next().unwrap_or_default();
     if !first.starts_with("graph ") || !first.ends_with('{') {
@@ -240,13 +268,22 @@ fn check_dot(source: &str) -> Result<usize, String> {
     }
     let mut statements = 0;
     let mut closed = false;
+    let mut in_a_box = false;
     for line in lines {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
         if line == "}" {
-            closed = true;
+            closed = !in_a_box;
+            in_a_box = false;
+            continue;
+        }
+        let box_of = line
+            .strip_prefix("subgraph cluster_lab")
+            .and_then(|rest| rest.strip_suffix(" {"));
+        if !in_a_box && !closed && box_of.is_some_and(is_a_number) {
+            in_a_box = true;
             continue;
         }
         if closed {
@@ -315,7 +352,12 @@ fn the_xml_checker_catches_what_it_is_for() {
 #[test]
 fn the_mermaid_and_dot_checkers_catch_what_they_are_for() {
     assert!(check_mermaid("graph TD\n  n0[\"a\"]").is_ok());
+    let boxed = "graph TD\n  n0[\"a\"]\n  subgraph lab0[\"Lab x\"]\n    n0\n  end";
+    assert_eq!(check_mermaid(boxed), Ok(1));
     for bad in [
+        "graph TD\n  subgraph lab0[\"Lab x\"]\n    n0",
+        "graph TD\n  subgraph lab0[Lab x]\n    n0\n  end",
+        "graph TD\n  subgraph lab0[\"Lab x\"]\n    junk\n  end",
         "flowchart TD\n  n0[\"a\"]",
         "graph TD\n  n0[\"a<b>\"]",
         "graph TD\n  n0[a]",
@@ -324,7 +366,11 @@ fn the_mermaid_and_dot_checkers_catch_what_they_are_for() {
         assert!(check_mermaid(bad).is_err(), "`{bad}` should be rejected");
     }
     assert!(check_dot("graph t {\n  n0 [label=\"a\"];\n}").is_ok());
+    let boxed = "graph t {\n  subgraph cluster_lab0 {\n    label=\"x\";\n    n0;\n  }\n}";
+    assert_eq!(check_dot(boxed), Ok(2));
     for bad in [
+        "graph t {\n  subgraph cluster_lab0 {\n    n0;\n}",
+        "graph t {\n  subgraph cluster_lab0 {\n    n0\n  }\n}",
         "digraph t {\n}",
         "graph t {\n  n0 [label=\"a\"]\n}",
         "graph t {\n  n0 [label=\"a];\n}",

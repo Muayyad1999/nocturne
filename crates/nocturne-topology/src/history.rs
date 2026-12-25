@@ -1,16 +1,20 @@
 //! What changed: snapshots of the physical graph, stored whenever its shape
 //! changes, and the difference between two of them.
+//!
+//! Each network has a history of its own. A lab that is built, wired and thrown
+//! away is not something that changed in the real network, and its snapshots do
+//! not push the real network's out of the store.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_app::App;
 use nocturne_app::error::AppResult;
-use nocturne_app::settings;
 use nocturne_app::util::{new_id, now_ms};
+use nocturne_app::{App, inventory, settings};
 use serde::{Deserialize, Serialize};
 
+use crate::data;
 use crate::graph::{self, Options};
-use crate::model::{Graph, Layer, SETTINGS_SECTION, Settings};
+use crate::model::{Graph, Layer, Network, Node, SETTINGS_SECTION, Settings, signature_of};
 
 const COLLECTION: &str = "topology.snapshots";
 
@@ -47,6 +51,12 @@ pub struct SnapshotLink {
 pub struct Snapshot {
     pub id: String,
     pub at: i64,
+    /// The lab this is a snapshot of; absent for the real network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lab_id: Option<String>,
+    /// It is of one network. Those stored before labs were kept apart have
+    /// every network in one drawing; see [`take_apart`].
+    pub apart: bool,
     pub nodes: Vec<SnapshotNode>,
     pub links: Vec<SnapshotLink>,
 }
@@ -66,54 +76,188 @@ impl Snapshot {
     }
 }
 
-fn of(graph: &Graph) -> Snapshot {
-    let names: BTreeMap<&str, &str> = graph
+fn lab_id_of(network: &Network) -> Option<String> {
+    network.as_ref().map(|lab| lab.lab_id.clone())
+}
+
+/// The graph as snapshots, one of each network in it and always one of the
+/// real one: that it had nothing in it yet is where its history starts.
+fn of(graph: &Graph) -> Vec<Snapshot> {
+    let nodes: BTreeMap<&str, &Node> = graph
         .nodes
         .iter()
-        .map(|node| (node.id.as_str(), node.name.as_str()))
+        .map(|node| (node.id.as_str(), node))
         .collect();
-    let name_of = |id: &str| names.get(id).copied().unwrap_or(id).to_string();
-    Snapshot {
-        id: String::new(),
-        at: graph.generated_at,
-        nodes: graph
-            .nodes
-            .iter()
-            .map(|node| SnapshotNode {
-                id: node.id.clone(),
-                name: node.name.clone(),
-                device_id: node.device_id.clone(),
-                kind: node.kind.as_str().to_string(),
-                unmanaged: node.unmanaged,
-            })
-            .collect(),
-        links: graph
-            .links
-            .iter()
-            .map(|link| SnapshotLink {
-                signature: link.signature(),
-                a_node: link.a.node.clone(),
-                a_name: name_of(&link.a.node),
-                a_interface: link.a.interface.clone(),
-                b_node: link.b.node.clone(),
-                b_name: name_of(&link.b.node),
-                b_interface: link.b.interface.clone(),
-                kind: link.kind.as_str().to_string(),
-                confidence: link.confidence.as_str().to_string(),
-            })
-            .collect(),
-    }
+    let name_of = |id: &str| {
+        nodes
+            .get(id)
+            .map_or_else(|| id.to_string(), |node| node.name.clone())
+    };
+    let network_of = |id: &str| nodes.get(id).and_then(|node| lab_id_of(&node.network));
+    let mut networks: BTreeSet<Option<String>> = BTreeSet::from([None]);
+    networks.extend(graph.nodes.iter().map(|node| lab_id_of(&node.network)));
+    networks
+        .into_iter()
+        .map(|lab_id| Snapshot {
+            id: String::new(),
+            at: graph.generated_at,
+            apart: true,
+            nodes: graph
+                .nodes
+                .iter()
+                .filter(|node| lab_id_of(&node.network) == lab_id)
+                .map(|node| SnapshotNode {
+                    id: node.id.clone(),
+                    name: node.name.clone(),
+                    device_id: node.device_id.clone(),
+                    kind: node.kind.as_str().to_string(),
+                    unmanaged: node.unmanaged,
+                })
+                .collect(),
+            links: graph
+                .links
+                .iter()
+                .filter(|link| network_of(&link.a.node) == lab_id)
+                .map(|link| SnapshotLink {
+                    signature: link.signature(),
+                    a_node: link.a.node.clone(),
+                    a_name: name_of(&link.a.node),
+                    a_interface: link.a.interface.clone(),
+                    b_node: link.b.node.clone(),
+                    b_name: name_of(&link.b.node),
+                    b_interface: link.b.interface.clone(),
+                    kind: link.kind.as_str().to_string(),
+                    confidence: link.confidence.as_str().to_string(),
+                })
+                .collect(),
+            lab_id,
+        })
+        .collect()
 }
 
 /// Every stored snapshot, oldest first.
 pub fn snapshots(app: &App) -> AppResult<Vec<Snapshot>> {
     let mut stored: Vec<Snapshot> = app.store().list(COLLECTION)?;
+    if stored.iter().any(|snapshot| !snapshot.apart) {
+        stored = take_apart(app, stored)?;
+    }
     stored.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
     Ok(stored)
 }
 
-/// Store a snapshot of the physical graph if its shape has changed since the
-/// last one. Returns whether anything was stored.
+/// Turn snapshots that have every network in one drawing into one of each.
+///
+/// Compared as they are, the first snapshot of the real network alone would
+/// say that every device of a lab had been taken out of it. The ids are made
+/// from the old one, so doing this twice stores the same thing twice.
+fn take_apart(app: &App, stored: Vec<Snapshot>) -> AppResult<Vec<Snapshot>> {
+    let networks: BTreeMap<String, Option<String>> =
+        inventory::list(app, &inventory::DeviceFilter::default())?
+            .into_iter()
+            .map(|row| (row.device.id.clone(), row.device.network()))
+            .collect();
+    let mut apart = Vec::new();
+    for snapshot in stored {
+        if snapshot.apart {
+            apart.push(snapshot);
+            continue;
+        }
+        // A device that is gone from the inventory cannot be asked where it
+        // was, and is left in the real network's past.
+        let mut present: BTreeSet<Option<String>> = BTreeSet::from([None]);
+        present.extend(
+            snapshot
+                .nodes
+                .iter()
+                .filter_map(|node| networks.get(node.device_id.as_ref()?).cloned()),
+        );
+        for lab_id in present {
+            let part = part_of(&snapshot, lab_id, &networks);
+            app.store().put(COLLECTION, &part.id, &part)?;
+            apart.push(part);
+        }
+    }
+    Ok(apart)
+}
+
+/// What one network has of a snapshot of all of them.
+fn part_of(
+    whole: &Snapshot,
+    lab_id: Option<String>,
+    networks: &BTreeMap<String, Option<String>>,
+) -> Snapshot {
+    let devices: BTreeMap<&str, Option<&str>> = whole
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let device_id = node.device_id.as_ref()?;
+            let network = networks.get(device_id).and_then(Option::as_deref);
+            Some((node.id.as_str(), network))
+        })
+        .collect();
+    let this = lab_id.as_deref();
+    // What is no device is where the devices that report it are.
+    let within = |link: &SnapshotLink| match (
+        devices.get(link.a_node.as_str()),
+        devices.get(link.b_node.as_str()),
+    ) {
+        (Some(one), Some(other)) => *one == this && *other == this,
+        (Some(one), None) | (None, Some(one)) => *one == this,
+        (None, None) => this.is_none(),
+    };
+    let own_id = |id: &str| match this {
+        Some(lab_id) if !devices.contains_key(id) => format!("{id}@{lab_id}"),
+        _ => id.to_string(),
+    };
+    let links: Vec<SnapshotLink> = whole
+        .links
+        .iter()
+        .filter(|link| within(link))
+        .map(|link| {
+            let (a_node, b_node) = (own_id(&link.a_node), own_id(&link.b_node));
+            SnapshotLink {
+                signature: signature_of(
+                    &link.kind,
+                    (&a_node, link.a_interface.as_deref()),
+                    (&b_node, link.b_interface.as_deref()),
+                ),
+                a_node,
+                b_node,
+                ..link.clone()
+            }
+        })
+        .collect();
+    let linked: BTreeSet<&str> = links
+        .iter()
+        .flat_map(|link| [link.a_node.as_str(), link.b_node.as_str()])
+        .collect();
+    let nodes = whole
+        .nodes
+        .iter()
+        .filter(|node| match devices.get(node.id.as_str()) {
+            Some(network) => *network == this,
+            None => linked.contains(own_id(&node.id).as_str()),
+        })
+        .map(|node| SnapshotNode {
+            id: own_id(&node.id),
+            ..node.clone()
+        })
+        .collect();
+    Snapshot {
+        id: match this {
+            Some(lab_id) => format!("{}@{lab_id}", whole.id),
+            None => whole.id.clone(),
+        },
+        at: whole.at,
+        apart: true,
+        nodes,
+        links,
+        lab_id,
+    }
+}
+
+/// Store a snapshot of the physical graph of every network whose shape has
+/// changed since its last one. Returns whether anything was stored.
 pub async fn record(app: &App) -> AppResult<bool> {
     let config: Settings = settings::get(app, SETTINGS_SECTION)?;
     let graph = graph::build(
@@ -124,34 +268,62 @@ pub async fn record(app: &App) -> AppResult<bool> {
         },
     )
     .await?;
-    let mut snapshot = of(&graph);
-    let stored = snapshots(app)?;
-    if stored
-        .last()
-        .is_some_and(|previous| previous.shape() == snapshot.shape())
-    {
-        return Ok(false);
+    let mut stored: BTreeMap<Option<String>, Vec<Snapshot>> = BTreeMap::new();
+    for snapshot in snapshots(app)? {
+        stored
+            .entry(snapshot.lab_id.clone())
+            .or_default()
+            .push(snapshot);
     }
-    snapshot.id = new_id();
-    // Two snapshots in the same millisecond cannot be told apart by `since`,
-    // so the clock is nudged forward rather than allowed to collide.
-    snapshot.at = match stored.last() {
-        Some(previous) => now_ms().max(previous.at + 1),
-        None => now_ms(),
-    };
-    app.store().put(COLLECTION, &snapshot.id, &snapshot)?;
-    let keep = config.max_snapshots.max(2) as usize;
-    if stored.len() + 1 > keep {
-        for old in &stored[..stored.len() + 1 - keep] {
-            app.store().delete(COLLECTION, &old.id)?;
+    let mut changed = false;
+    for mut snapshot in of(&graph) {
+        let before = stored.remove(&snapshot.lab_id).unwrap_or_default();
+        if before
+            .last()
+            .is_some_and(|previous| previous.shape() == snapshot.shape())
+        {
+            continue;
+        }
+        snapshot.id = new_id();
+        // Two snapshots in the same millisecond cannot be told apart by
+        // `since`, so the clock is nudged forward rather than allowed to
+        // collide.
+        snapshot.at = match before.last() {
+            Some(previous) => now_ms().max(previous.at + 1),
+            None => now_ms(),
+        };
+        app.store().put(COLLECTION, &snapshot.id, &snapshot)?;
+        changed = true;
+        let keep = config.max_snapshots.max(2) as usize;
+        if before.len() + 1 > keep {
+            for old in &before[..before.len() + 1 - keep] {
+                app.store().delete(COLLECTION, &old.id)?;
+            }
         }
     }
-    Ok(true)
+    // What is left are labs that no longer exist. Nobody can ask what changed
+    // in them.
+    for old in stored.into_values().flatten() {
+        app.store().delete(COLLECTION, &old.id)?;
+    }
+    Ok(changed)
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Params {
+    pub since: i64,
+    /// The lab to answer for. Without one the real network answers.
+    #[serde(default)]
+    pub lab_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Changes {
     pub since: i64,
+    /// Which network this is about: `null` is the real one.
+    pub network: Network,
+    /// The other networks in which something changed since then.
+    pub also_in: Vec<Network>,
     /// The snapshot the comparison started from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_at: Option<i64>,
@@ -166,11 +338,62 @@ pub struct Changes {
     pub notes: Vec<String>,
 }
 
-/// What appeared and disappeared since a moment in time.
-pub fn changes(app: &App, since: i64) -> AppResult<Changes> {
+impl Changes {
+    fn anything(&self) -> bool {
+        !self.nodes_added.is_empty()
+            || !self.nodes_removed.is_empty()
+            || !self.links_added.is_empty()
+            || !self.links_removed.is_empty()
+    }
+}
+
+/// What appeared and disappeared in one network since a moment in time.
+pub async fn changes(app: &App, params: &Params) -> AppResult<Changes> {
+    let networks = data::inhabited(app).await?;
     let stored = snapshots(app)?;
+    let mut answers: Vec<Changes> = networks
+        .into_iter()
+        .map(|network| compare(&stored, network, params.since))
+        .collect();
+    let lab_id = params.lab_id.as_deref().map(str::trim);
+    let asked = match lab_id.filter(|lab_id| !lab_id.is_empty()) {
+        Some(lab_id) => Some(
+            answers
+                .iter()
+                .position(|answer| lab_id_of(&answer.network).as_deref() == Some(lab_id))
+                .ok_or_else(|| data::no_such_lab(lab_id))?,
+        ),
+        // The real network is asked first. Only where there is none is it a
+        // lab, and then one that has something to tell.
+        None if answers.first().is_some_and(|first| first.network.is_none()) => Some(0),
+        None => answers
+            .iter()
+            .position(Changes::anything)
+            .or_else(|| (!answers.is_empty()).then_some(0)),
+    };
+    let Some(asked) = asked else {
+        return Ok(compare(&stored, None, params.since));
+    };
+    let mut answer = answers.remove(asked);
+    answer.also_in = answers
+        .into_iter()
+        .filter(Changes::anything)
+        .map(|other| other.network)
+        .collect();
+    Ok(answer)
+}
+
+/// The snapshot of a network at or before `since` against its newest one.
+fn compare(all: &[Snapshot], network: Network, since: i64) -> Changes {
+    let lab_id = lab_id_of(&network);
+    let stored: Vec<&Snapshot> = all
+        .iter()
+        .filter(|snapshot| snapshot.lab_id == lab_id)
+        .collect();
     let mut changes = Changes {
         since,
+        network,
+        also_in: Vec::new(),
         from_at: None,
         to_at: None,
         snapshots: stored.len(),
@@ -186,7 +409,7 @@ pub fn changes(app: &App, since: i64) -> AppResult<Changes> {
              changes after a collection"
                 .to_string(),
         );
-        return Ok(changes);
+        return changes;
     };
     changes.to_at = Some(latest.at);
     let earlier = stored.iter().rev().find(|snapshot| snapshot.at <= since);
@@ -205,7 +428,7 @@ pub fn changes(app: &App, since: i64) -> AppResult<Changes> {
         changes
             .notes
             .push("the graph has not changed since then".to_string());
-        return Ok(changes);
+        return changes;
     }
 
     let before: BTreeMap<&str, &SnapshotNode> = from
@@ -249,5 +472,5 @@ pub fn changes(app: &App, since: i64) -> AppResult<Changes> {
         .filter(|(signature, _)| !after_links.contains_key(*signature))
         .map(|(_, link)| (*link).clone())
         .collect();
-    Ok(changes)
+    changes
 }

@@ -4,9 +4,9 @@ use std::fmt::Write as _;
 
 use nocturne_drivers::ifname;
 
-use super::{clip, node_ids, xml_attribute};
+use super::{Margins, clip, node_ids, outlines, xml_attribute};
 use crate::layout::{NODE_HEIGHT, NODE_WIDTH};
-use crate::model::{Confidence, Graph, GroupKind, Layer, Node, NodeKind, Status};
+use crate::model::{Confidence, Graph, GroupKind, Node, NodeKind, Status};
 
 fn shape(kind: NodeKind) -> &'static str {
     // mxgraph's own network stencils, so the shapes stay editable in the app.
@@ -50,70 +50,16 @@ pub fn render(graph: &Graph) -> String {
          <mxCell id=\"0\"/>\n        <mxCell id=\"1\" parent=\"0\"/>\n",
     );
 
-    // One kind of container per layer, and never two that overlap: draw.io
-    // nests whatever a shape sits inside, and crossed containers make a mess
-    // of that.
-    let wanted: &[GroupKind] = match graph.layer {
-        Layer::Physical => &[GroupKind::Site, GroupKind::Lab],
-        Layer::L3 => &[GroupKind::Subnet],
+    // Never two containers that overlap: draw.io nests whatever a shape sits
+    // inside, and crossed containers make a mess of that.
+    let margins = Margins {
+        card: (NODE_WIDTH, NODE_HEIGHT),
+        side: 20.0,
+        top: 32.0,
+        bottom: 20.0,
     };
-    let candidates: Vec<&crate::model::Group> = graph
-        .groups
-        .iter()
-        .filter(|group| {
-            wanted.contains(&group.kind)
-                && group
-                    .nodes
-                    .iter()
-                    .filter(|id| graph.node(id).is_some())
-                    .count()
-                    >= 2
-        })
-        .collect();
-    let mut drawn: Vec<(f64, f64, f64, f64)> = Vec::new();
-    let mut skipped = false;
-    let mut outlines: Vec<(&crate::model::Group, f64, f64, f64, f64)> = Vec::new();
-    for group in candidates {
-        let members: Vec<&Node> = group.nodes.iter().filter_map(|id| graph.node(id)).collect();
-        let left = members
-            .iter()
-            .map(|node| node.x - NODE_WIDTH / 2.0)
-            .fold(f64::INFINITY, f64::min)
-            - 20.0;
-        let top = members
-            .iter()
-            .map(|node| node.y - NODE_HEIGHT / 2.0)
-            .fold(f64::INFINITY, f64::min)
-            - 32.0;
-        let right = members
-            .iter()
-            .map(|node| node.x + NODE_WIDTH / 2.0)
-            .fold(f64::NEG_INFINITY, f64::max)
-            + 20.0;
-        let bottom = members
-            .iter()
-            .map(|node| node.y + NODE_HEIGHT / 2.0)
-            .fold(f64::NEG_INFINITY, f64::max)
-            + 20.0;
-        if drawn.iter().any(|other| {
-            left < other.0 + other.2
-                && other.0 < right
-                && top < other.1 + other.3
-                && other.1 < bottom
-        }) {
-            skipped = true;
-            continue;
-        }
-        drawn.push((left, top, right - left, bottom - top));
-        outlines.push((group, left, top, right, bottom));
-    }
-    // Sites and labs divide the devices between them, so drawing some of the
-    // containers and not others would say something untrue about the rest.
-    if skipped && wanted[0] != GroupKind::Subnet {
-        outlines.clear();
-    }
-    for (group, left, top, right, bottom) in outlines {
-        let dashed = if group.kind == GroupKind::Subnet {
+    for outline in outlines(graph, &margins) {
+        let dashed = if outline.group.kind == GroupKind::Subnet {
             1
         } else {
             0
@@ -122,11 +68,13 @@ pub fn render(graph: &Graph) -> String {
             out,
             "        <mxCell id=\"g{}\" value=\"{}\" style=\"rounded=1;whiteSpace=wrap;html=0;\
              fillColor=none;strokeColor=#b1b1b1;dashed={dashed};verticalAlign=top;\" vertex=\"1\" parent=\"1\">\n          \
-             <mxGeometry x=\"{left:.0}\" y=\"{top:.0}\" width=\"{:.0}\" height=\"{:.0}\" as=\"geometry\"/>\n        </mxCell>",
-            xml_attribute(&group.id),
-            xml_attribute(&clip(&group.label, 48)),
-            right - left,
-            bottom - top
+             <mxGeometry x=\"{:.0}\" y=\"{:.0}\" width=\"{:.0}\" height=\"{:.0}\" as=\"geometry\"/>\n        </mxCell>",
+            xml_attribute(&outline.group.id),
+            xml_attribute(&clip(&outline.group.label, 48)),
+            outline.left,
+            outline.top,
+            outline.width,
+            outline.height
         );
     }
 
