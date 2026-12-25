@@ -1,0 +1,133 @@
+/** Every channel the link has been on, who moved it, and what each move was worth. */
+
+import { History as HistoryIcon } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import type { Move } from '@/api/types/radio';
+import { Button } from '@/design/Button';
+import { EmptyState } from '@/design/EmptyState';
+import { ErrorState } from '@/design/ErrorState';
+import { Panel } from '@/design/Panel';
+import { Skeleton } from '@/design/Skeleton';
+import { Table, type TableColumn } from '@/design/Table';
+import { TimeAgo } from '@/design/TimeAgo';
+import shared from '../Monitoring.module.css';
+import { MOVES_SHOWN, useHistory } from './data';
+import { Two } from './parts';
+import styles from './Radio.module.css';
+import { airText, gainText, isFirstSeen, MOVED_BY, movedFrom, movedTo } from './words';
+
+/** What a move was worth, or why no such figure is there. */
+function Gain({ move, gain, absent }: { move: Move; gain: number | null | undefined; absent: string }) {
+  if (gain != null) return <>{gainText(gain)}</>;
+  return <span className={styles.absent}>{isFirstSeen(move) || move.by !== 'person' ? '' : absent}</span>;
+}
+
+const COLUMNS: readonly TableColumn<Move>[] = [
+  { id: 'at', header: 'When', width: 100, sortValue: (move) => move.at, cell: (move) => <TimeAgo at={move.at} /> },
+  {
+    id: 'move',
+    header: 'Move',
+    width: 190,
+    cell: (move) => (isFirstSeen(move) ? `First seen on ${movedTo(move)}` : `${movedFrom(move)} to ${movedTo(move)}`),
+  },
+  {
+    id: 'by',
+    header: 'By',
+    width: 260,
+    sortValue: (move) => (isFirstSeen(move) ? null : MOVED_BY[move.by]),
+    cell: (move) =>
+      isFirstSeen(move) ? (
+        ''
+      ) : (
+        <Two
+          first={
+            move.change_id ? (
+              <Link className={shared.linkButton} to={`/changes/${encodeURIComponent(move.change_id)}`}>
+                {MOVED_BY[move.by]}
+              </Link>
+            ) : (
+              <span className={styles.cut}>{MOVED_BY[move.by]}</span>
+            )
+          }
+          second={
+            move.note ? (
+              <span className={styles.cut} title={airText(move.note)}>
+                {airText(move.note)}
+              </span>
+            ) : undefined
+          }
+        />
+      ),
+  },
+  {
+    id: 'predicted',
+    header: 'Gain predicted',
+    width: 150,
+    sortValue: (move) => move.predicted_gain ?? null,
+    cell: (move) => <Gain move={move} gain={move.predicted_gain} absent="None claimed" />,
+  },
+  {
+    id: 'realised',
+    header: 'Gain realised',
+    width: 150,
+    sortValue: (move) => move.realised_gain ?? null,
+    cell: (move) => <Gain move={move} gain={move.realised_gain} absent="Not known yet" />,
+  },
+  {
+    id: 'outcome',
+    header: 'Outcome',
+    cell: (move) => {
+      const outcome = move.outcome ? airText(move.outcome) : '';
+      return <span title={outcome}>{outcome}</span>;
+    },
+  },
+];
+
+export function HistoryPanel({ linkId }: { linkId: string }) {
+  const [all, setAll] = useState(false);
+  const history = useHistory(linkId, { limit: all ? 1_000 : MOVES_SHOWN });
+  const rows = history.data?.rows ?? [];
+
+  return (
+    <Panel title="Moves" padding="none">
+      {history.isError && !history.data ? (
+        <ErrorState
+          size="compact"
+          title="The history could not be read"
+          error={history.error}
+          onRetry={() => void history.refetch()}
+        />
+      ) : history.isPending ? (
+        <Skeleton shape="block" height={72} />
+      ) : (
+        <Table
+          aria-label="Moves of this link"
+          density="comfortable"
+          columns={COLUMNS}
+          rows={rows}
+          rowKey={(move) => `${move.at}:${movedTo(move)}`}
+          maxHeight={360}
+          empty={
+            <EmptyState
+              size="compact"
+              icon={HistoryIcon}
+              title="No move is recorded"
+              description="A move is recorded when a read finds the link on another channel, whoever moved it."
+            />
+          }
+        />
+      )}
+      {history.data?.next_cursor && (
+        <div className={styles.foot}>
+          <span className={styles.quiet}>Only the latest {rows.length} are shown.</span>
+          {!all && (
+            <Button size="sm" onClick={() => setAll(true)}>
+              Show more
+            </Button>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}

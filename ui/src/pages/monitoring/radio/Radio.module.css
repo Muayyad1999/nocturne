@@ -29,6 +29,68 @@
   overflow-wrap: anywhere;
 }
 
+.stackTight {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.stackWide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+}
+
+.heading {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.name {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-20);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+/* A figure old enough not to be taken for the present one. */
+.old {
+  color: var(--warn);
+}
+
+.above {
+  padding: var(--sp-12) var(--sp-16);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8);
+}
+
+.end {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.end legend {
+  padding: 0 var(--sp-4);
+  font-weight: var(--fw-medium);
+}
+
 .list {
   display: flex;
   flex-direction: column;
@@ -235,6 +297,18 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
+}
+
+.leftover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+
+  --tone-ink: var(--warn);
 }
 
 /* A button that cannot be pressed and the reason, which stay together. */
@@ -476,6 +550,27 @@
   border-radius: 2px;
   background: var(--bg-1);
   --hour-color: var(--chart-muted);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--series-1);
+}
+
+.swatch[data-side='1'] {
+  background: var(--series-2);
+}
+
+.surveyKey {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  background: var(--text-1);
+  transform: rotate(45deg);
 }
 
 .readout {

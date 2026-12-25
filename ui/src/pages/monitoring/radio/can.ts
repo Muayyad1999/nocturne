@@ -7,21 +7,18 @@
  * (`docs/dev/spec-radio.md`, "Control", "Surveys", `plan.rs`): they save a
  * person a plan that would come back refused. They decide nothing. What the
  * page cannot see it leaves to the planner, and a missing fact is never
- * turned into a refusal here.
+ * turned into a refusal here: a caution goes into the dialog instead.
  */
 
-import type { EndStatus, LedgerGuard, LinkDetail, Proof } from '@/api/types/radio';
-import { channelOf, plainMac, REACH_LABEL, sameChannel, sentence } from './words';
+import type { Radio } from '@/api/types/core';
+import type { Channel, EndStatus, LedgerGuard, LinkDetail, Move, Proof } from '@/api/types/radio';
+import { channelOf, channelText, megahertz, plainMac, REACH_LABEL, sameChannel, sentence } from './words';
 
 /** 0 is the master, 1 the slave: their places in `ends` and `reach`. */
 export type Side = 0 | 1;
 
 /** What the ends are called on this page. */
 export type Names = readonly [master: string, slave: string];
-
-function endOf(detail: LinkDetail, side: Side): EndStatus {
-  return detail.ends[side];
-}
 
 /** One change of a link at a time: the devices are held while it runs. */
 function whileApplying({ link }: LinkDetail): string | null {
@@ -32,7 +29,7 @@ function whileApplying({ link }: LinkDetail): string | null {
 
 /** Why Nocturne cannot write to an end at all. */
 function notWritable(detail: LinkDetail, side: Side, names: Names): string | null {
-  switch (endOf(detail, side).end.manageable) {
+  switch (detail.ends[side].end.manageable) {
     case 'yes':
       return null;
     case 'read_only':
@@ -52,6 +49,45 @@ function wayTo(detail: LinkDetail, side: Side): string {
   return `is ${label.charAt(0).toLowerCase()}${label.slice(1)}${reach === 'behind_link' && via ? ` (${via})` : ''}`;
 }
 
+// ------------------------------------------------------------ the slave's list
+
+/** The plain frequencies in a list a device printed; `null` when something in it is not one. */
+function plainFrequencies(list: string): number[] | null {
+  const entries = list.split(',').map((entry) => entry.trim()).filter(Boolean);
+  return entries.every((entry) => /^\d+$/.test(entry)) ? entries.map(Number) : null;
+}
+
+/**
+ * Whether a slave looks for its master on a control frequency, as the planner
+ * tells it: the list the device says it walks decides where it prints one
+ * that can be read, else only a plain number in the configured list counts.
+ * `null`: not known here.
+ */
+export function looksOn({ radio, unverified }: EndStatus, frequency: number): boolean | null {
+  if (!radio) return null;
+  const walked = radio.scan_effective && !unverified ? plainFrequencies(radio.scan_effective) : null;
+  if (walked) return walked.includes(frequency);
+  if (radio.scan_numbers == null) return null;
+  return (plainFrequencies(radio.scan_numbers) ?? []).includes(frequency);
+}
+
+/** The frequencies a slave is known to look on, and the entries that name none. */
+export function listOf(radio: Radio | null | undefined): { numbers: number[]; opaque: string[] } | null {
+  if (!radio || (radio.scan_numbers == null && radio.scan_opaque == null && radio.scan_list == null)) return null;
+  const words = (text: string | null | undefined) =>
+    (text ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  if (radio.scan_numbers == null && radio.scan_opaque == null) {
+    const written = words(radio.scan_list);
+    return {
+      numbers: written.filter((entry) => /^\d+$/.test(entry)).map(Number),
+      opaque: written.filter((entry) => !/^\d+$/.test(entry)),
+    };
+  }
+  return { numbers: words(radio.scan_numbers).map(Number).filter(Number.isFinite), opaque: words(radio.scan_opaque) };
+}
+
+// ------------------------------------------------------------------- surveys
+
 /** Why this end cannot be surveyed, in sentences, or `null` when it can be asked for. */
 export function whyNoSurvey(detail: LinkDetail, side: Side, names: Names): string | null {
   const blocked = notWritable(detail, side, names) ?? whileApplying(detail);
@@ -64,7 +100,11 @@ export function whyNoSurvey(detail: LinkDetail, side: Side, names: Names): strin
       : `${names[side]} ${wayTo(detail, side)}. A survey takes the link down, and if that radio did not return, nothing could bring it back: this is a blind end.`;
   }
 
-  const status = endOf(detail, side);
+  const { radio } = detail.ends[side];
+  if (radio?.peers === 0) {
+    return `No peer is registered on ${names[side]} now, and a survey is planned only while the link is up.`;
+  }
+
   if (side === 0) {
     if (way.last_test && !way.last_test.passed) {
       return `The latest channel change of ${names[0]} did not pass its reach test${
@@ -74,59 +114,79 @@ export function whyNoSurvey(detail: LinkDetail, side: Side, names: Names): strin
     // Only for the channel it is on now: an evaluation made before a move
     // speaks of the channel the link has left.
     const scored = detail.evaluation?.ok ? detail.evaluation.current : undefined;
-    if (scored && scored.radar !== 'not_radar' && sameChannel(scored.channel, channelOf(status.radio))) {
+    if (scored && scored.radar !== 'not_radar' && sameChannel(scored.channel, channelOf(radio))) {
       return scored.radar === 'radar'
         ? `${names[0]} is on a radar channel. After a survey it would have to listen for radar before it transmits again, for a time nobody has measured.`
         : `Whether the channel ${names[0]} is on is a radar channel is not known, and a master is surveyed only where it is known not to be.`;
     }
-    if (status.radio?.peers === 0) {
-      return `No peer is registered on ${names[0]} now, and a survey is planned only while the link is up.`;
-    }
+    return null;
+  }
+
+  // A scan walks the list and nothing else.
+  const list = listOf(radio);
+  if (list && list.opaque.length === 0 && !radio?.scan_effective && list.numbers.every((mhz) => mhz === radio?.frequency_mhz)) {
+    return `${names[1]} looks only on the channel in use, so a survey would show no other. Add frequencies to its list first.`;
   }
   return null;
 }
 
-/** Whether the engine holds a proof, still good, that this end's revert works. */
-function revertTested(detail: LinkDetail, side: Side): boolean {
-  const { device_id, interface: radio } = endOf(detail, side).end;
-  return detail.proofs.some(
-    (proof) =>
-      proof.kind === 'guard' &&
-      proof.valid &&
-      proof.device_id === device_id &&
-      (!radio || proof.interface === radio) &&
-      isComplete(proof),
-  );
-}
+// ------------------------------------------------------------ the revert test
 
 /** Both stages passed here, or the second was taken from another radio's test. */
 export function isComplete({ stages, real_line_from }: Proof): boolean {
   return stages.frame && (stages.real_line || Boolean(real_line_from));
 }
 
-export function whyNoDrill(detail: LinkDetail, side: Side, names: Names): string | null {
-  const blocked = notWritable(detail, side, names) ?? whileApplying(detail);
-  if (blocked) return blocked;
-  // A proof only counts for the way the device was reached when it was made,
-  // and Nocturne moves no master but one reached directly: testing this one
-  // would risk the link and prove nothing it could use.
-  if (side === 0 && detail.reach[0].reach !== 'direct') {
-    return `${names[0]} ${wayTo(detail, 0)}, and Nocturne moves only a master that is reached directly: there is no move this test would be for.`;
+/** Why an end's revert does not count as tested, or `null` when it does. */
+function revertUntested(detail: LinkDetail, side: Side, names: Names): string | null {
+  const { device_id, interface: radio } = detail.ends[side].end;
+  const now = detail.reach[side].reach;
+  const good = detail.proofs.filter(
+    (proof) =>
+      proof.kind === 'guard' &&
+      proof.valid &&
+      isComplete(proof) &&
+      proof.device_id === device_id &&
+      (!radio || proof.interface === radio),
+  );
+  if (good.length === 0) {
+    return `The revert has not been shown to work on ${names[side]}. Test it first: nothing is changed on a radio whose way back is unproven.`;
+  }
+  // A test made over one path says nothing about another.
+  if (now !== 'unknown' && !good.some((proof) => proof.reach === now)) {
+    return `The revert was tested on ${names[side]} while it was reached another way, and that does not count now that it ${wayTo(detail, side)}. Test it again.`;
   }
   return null;
 }
+
+export function whyNoDrill(detail: LinkDetail, side: Side, names: Names): string | null {
+  return notWritable(detail, side, names) ?? whileApplying(detail);
+}
+
+/** What a person should know before they test a revert, a sentence each. */
+export function drillCautions(detail: LinkDetail, side: Side, names: Names): string[] {
+  const cautions: string[] = [];
+  if (detail.reach[side].reach === 'through_link') {
+    cautions.push(
+      `${names[side]} is reached through its own link: while the link is down, Nocturne cannot see it, and only the revert can bring it back.`,
+    );
+  }
+  if (side === 0 && detail.reach[0].reach !== 'direct') {
+    cautions.push(
+      `Nocturne moves only a master that is reached directly, and ${names[0]} ${wayTo(detail, 0)}: no move could use this test today.`,
+    );
+  }
+  return cautions;
+}
+
+// ------------------------------------------------------------ the two changes
 
 /** Why nothing can be added to the slave's list. */
 export function whyNoPrepare(detail: LinkDetail, names: Names): string | null {
-  const blocked = notWritable(detail, 1, names) ?? whileApplying(detail);
-  if (blocked) return blocked;
-  if (!revertTested(detail, 1)) {
-    return `The revert has not been shown to work on ${names[1]}. Test it first: nothing is changed on a radio whose way back is unproven.`;
-  }
-  return null;
+  return notWritable(detail, 1, names) ?? whileApplying(detail) ?? revertUntested(detail, 1, names);
 }
 
-/** Why the master cannot be moved. */
+/** Why the master cannot be moved, wherever to. */
 export function whyNoMove(detail: LinkDetail, names: Names): string | null {
   const { control } = detail.link;
   if (control === 'none') return 'Nocturne can write neither end of this link.';
@@ -144,25 +204,63 @@ export function whyNoMove(detail: LinkDetail, names: Names): string | null {
   if (radio?.managed_by && radio.managed_by !== 'none') {
     return `${radio.managed_by} owns the settings of this radio on ${names[0]}, so Nocturne does not move it.`;
   }
+  const configured = Number(radio?.configured_frequency ?? Number.NaN);
+  if (radio?.frequency_mhz != null && Number.isFinite(configured) && configured !== radio.frequency_mhz) {
+    return `${names[0]} is on ${megahertz(radio.frequency_mhz)} and its configuration says ${configured}: the radio moved by itself, and Nocturne does not push it back.`;
+  }
+  if (radio && !channelOf(radio)) {
+    return `The present channel of ${names[0]} was not read in full, and a move keeps its width.`;
+  }
 
   const rung = detail.ladder.find((entry) => entry.rung === 2);
-  if (!rung?.done && !revertTested(detail, 0)) {
-    return `First test the revert. ${
-      rung?.missing ? sentence(rung.missing) : `It has not been shown to work on ${names[0]}, and nothing is moved without it.`
-    }`;
-  }
-  return null;
+  if (rung?.done) return null;
+  if (rung?.missing) return `First test the revert. ${sentence(rung.missing)}`;
+  return revertUntested(detail, 0, names);
 }
 
-/** Why a channel of a person's own choosing cannot be asked for, beside {@link whyNoMove}. */
-export function whyNoOtherChannel(detail: LinkDetail, names: Names): string | null {
-  return (
-    whyNoMove(detail, names) ??
-    (channelOf(detail.ends[0].radio)
-      ? null
-      : `The present channel of ${names[0]} was not read in full, and a move keeps its width.`)
-  );
+/**
+ * The channel a move back would return to: the one the latest move that was
+ * approved here left. Such a move asks nothing of the slave, whose list was
+ * made ready before the link left that channel.
+ */
+export function homeOf(moves: readonly Move[] | undefined): Channel | null {
+  const [latest] = moves ?? [];
+  return latest?.by === 'person' ? (latest.from ?? null) : null;
 }
+
+/** Why the link cannot be moved to this channel, beside what {@link whyNoMove} says of any. */
+export function whyNotThere(detail: LinkDetail, names: Names, to: Channel, home: Channel | null): string | null {
+  if (sameChannel(to, channelOf(detail.ends[0].radio))) return `The link is on ${channelText(to)} already.`;
+  if (sameChannel(to, home) || detail.link.control !== 'both') return null;
+  return looksOn(detail.ends[1], to.control_mhz) === false
+    ? `${names[1]} does not look on ${megahertz(to.control_mhz)}. Add it to its list first: moved now, the link would stay down until the revert brings it back.`
+    : null;
+}
+
+/** What a person states, or should know, before they ask for a move. */
+export function moveCautions(detail: LinkDetail, names: Names, to: Channel | null, home: Channel | null): string[] {
+  const cautions: string[] = [];
+  const back = to !== null && sameChannel(to, home);
+  if (detail.link.control === 'master_only') {
+    cautions.push(
+      `Nocturne cannot read the list of ${names[1]}, nor its country or power. By approving the plan you state that it will find the new channel. If it does not, the link is down until the revert brings it back.`,
+    );
+  }
+  if (detail.ends[0].radio?.peers === 0 && !back) {
+    cautions.push(
+      'No peer is registered on the master now. A move to a new channel is planned only while the link is up; a move back to the channel it left last can be planned either way.',
+    );
+  }
+  const test = detail.reach[0].last_test;
+  if (test && !test.passed) {
+    cautions.push(
+      `The latest channel change did not show ${names[0]} answering while its link was down${test.seen ? `: ${sentence(test.seen)}` : '.'} If it is reached through this link after all, this move will be put back the same way.`,
+    );
+  }
+  return cautions;
+}
+
+// ------------------------------------------------------------------ the ledger
 
 /**
  * Reverts of Nocturne's that were left armed on an end: by its id, or by its
@@ -172,9 +270,9 @@ export function whyNoOtherChannel(detail: LinkDetail, names: Names): string | nu
  */
 export function leftovers(ledger: readonly LedgerGuard[] | undefined, detail: LinkDetail, side: Side): LedgerGuard[] {
   if (!ledger || detail.link.state === 'executing') return [];
-  const { end, radio } = endOf(detail, side);
+  const { end, radio } = detail.ends[side];
   const macs = new Set([end.mac, radio?.mac].map(plainMac).filter(Boolean));
   return ledger.filter(
-    (entry) => entry.open && (entry.device_id === end.device_id || macs.has(plainMac(entry.mac))),
+    (entry) => entry.open && ((entry.device_id === end.device_id && Boolean(end.device_id)) || macs.has(plainMac(entry.mac))),
   );
 }
