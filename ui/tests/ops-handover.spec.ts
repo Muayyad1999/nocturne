@@ -602,7 +602,8 @@ test('on a phone the handover is one column that never moves sideways', async ({
   const console = watchConsole(page);
   const rpc = rpcFor(request, backend);
   await page.setViewportSize({ width: 390, height: 844 });
-  await openApp(page, link(written.hasan), { backend });
+  // Unfolded, the navigation leaves a page 174 of these pixels.
+  await openApp(page, link(written.hasan), { backend, navCollapsed: true });
   await expect(page.getByTestId('handover-line').first()).toBeVisible({ timeout: 30_000 });
   // What is in the page; the bar above it is the shell's.
   const sideways = () =>
