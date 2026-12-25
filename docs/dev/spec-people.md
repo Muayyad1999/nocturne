@@ -104,11 +104,12 @@ impl Within {
 ```
 
 * **The handle carries the caller.** `App` is today a cheap clone of one
-  `Arc`; it becomes that and an `Arc<Caller>`. `AppBuilder::build` returns a
-  handle whose caller is `here`; the functions given to `on_start` get one
-  whose caller is `nocturne`. A handler is given the handle of the call it
-  serves, and so are the job it starts (`JobCtx::app`), the turn the assistant
-  runs and the audit entry it writes.
+  `Arc`; it becomes that and a second one, with the caller and the name of the
+  method being served. `AppBuilder::build` returns a handle whose caller is
+  `here`; the functions given to `on_start` get one whose caller is
+  `nocturne`. A handler is given the handle of the call it serves, and so are
+  the job it starts (`JobCtx::app`), the turn the assistant runs and the audit
+  entry it writes.
 * **`App::rpc` is the one door**: it checks the caller against the table, then
   serves. `nocturne`, and `here` except on its owner's phone ("Phones"), pass
   unchecked, which is why the desktop application, every test and every worker
@@ -203,13 +204,14 @@ struct Grant { give: String,            // a role or a right
   screens at all.
 * `manage` cannot be ticked and `owner` cannot be held to places (`invalid`).
   So only owners make owners, and nobody hands on a right they lack.
-* **On a lab device that holds nothing real, `lab` stands for `read`, `ask`,
-  `propose`, `approve`, `apply` and `terminal`**, so a trainee can take a
-  change through the whole pipeline. `nocturne-lab` knows which labs were
-  built from real configurations (`LabRecord.source_profiles`) and vouches for
-  the others, at the start and when one is made
-  (`access::lab_is_made_up(&app, &lab_id)`, in memory). In a lab nobody
-  vouched for the ordinary rights apply.
+* **Made-up lab devices stand in a place of their own, `lab`, and whoever has
+  the right `lab` has `read`, `ask`, `propose`, `approve`, `apply` and
+  `terminal` there**, so a trainee can take a change through the whole
+  pipeline. `nocturne-lab` knows which labs were built from real
+  configurations (`LabRecord.source_profiles`) and vouches for the others, at
+  the start and when one is made (`access::lab_is_made_up(&app, &lab_id)`, in
+  memory). The devices of a lab nobody vouched for are in no place, and the
+  ordinary rights apply.
 * **A session on a phone let in by picture** keeps, of all its person holds,
   only `see`, `shift`, `ask`, `field`, `document`, `propose`, `assistant`,
   `invite`, `cameras.watch` and `cameras.steer`, and not what these bring
@@ -495,7 +497,9 @@ trait Places: Send + Sync {
 * **A device nobody placed is in no place, and a limited person does not see
   it.** The People screen counts them for owners ("14 devices have no place:
   nobody limited to a place can see them") and links to them.
-* A lab device is in no place. `lab` is held everywhere or not at all.
+* A made-up lab device stands in `lab` and nowhere else, any other lab device
+  nowhere. `lab` is not offered as a place, and the right of that name is held
+  everywhere or not at all.
 * `inventory::{list, get, find, facets}` are the narrow end of nearly every
   feature, so they narrow by themselves: to where the caller holds the right
   of **the method being served** (the handle knows which). With that right
@@ -625,9 +629,10 @@ later says how many passkeys it makes useless.
 
 A browser that signed in holds **two halves**, 32 random bytes each:
 
-* a cookie, `nocturne-<first 8 hex digits of the installation's id>`:
-  `HttpOnly; SameSite=Strict; Path=/api`, `Secure` when the address is
-  `https`, `Max-Age` only when kept;
+* a cookie, `nocturne-<8 hex digits>`: `HttpOnly; SameSite=Strict; Path=/api`,
+  `Secure` when the address is `https`, `Max-Age` only when kept. The digits
+  are made once and kept in the store (`kv`), so that two servers on one host
+  do not overwrite each other's;
 * a page half, kept in `localStorage`, sent as `X-Nocturne-Page`, and as
   `?page=` when the event stream is opened.
 
@@ -644,9 +649,9 @@ with a phone's camera opens signed in.
   the last minute, so a wall of refreshing charts does not keep a forgotten
   desk open.
 * At most 20 a person; the oldest goes. They survive a restart of the server.
-* When a session or its person's rights change, its event stream is closed
-  with 4401 (signed out) or 4403 (rights changed: reconnect and read
-  `people.me` again).
+* When a session ends, or the rights of a person or a key change, the event
+  stream is closed with 4401 (signed out) or 4403 (rights changed: reconnect
+  and read `people.me` again).
 * **Proof**: signing in counts, for ten minutes (`access.proof_minutes`).
   Later, a method marked *proof* answers `forbidden` with
   `details: {needs: "proof"}`; the page asks for the password or the passkey,
@@ -689,7 +694,7 @@ cannot be the result of a method. Everything else is RPC.
 | on one account from a browser that has signed in to it before | 10 | 1 min, doubling to 15 | after a right one or an hour |
 | on one account from one address, any other browser | 5 | 30 s, doubling to 15 min | the same |
 | on one account from all such browsers together | 100 an hour | the rest of the hour | |
-| from one address on anything: accounts, links, numbers, codes on walls | 30 in 10 min | 15 min | |
+| from one address on accounts, links and numbers together; and on codes on walls, counted by themselves | 30 in 10 min | 15 min | |
 
 * "Has signed in before" is a cookie of its own (`nocturne-known-…`,
   `HttpOnly`, 400 days) given at each right sign-in, whose digest is kept with
@@ -728,12 +733,13 @@ or switched off, not removed.
 
 `nocturne-server recover [--data-dir DIR]`, run by somebody who can write in
 the data folder, puts the digest of a one-time secret and its end (15 minutes)
-into `<data-dir>/recover.json` (`private_file`, mode 0600) and prints the
-link. It needs no running server and no lock: the server reads the file when a
-link it does not know is presented, at most once a second, and deletes it with
-the first use. The page then offers the owners by name to start one over with
-a new password, or a new owner. Everything done is in the trail as "Somebody
-at the machine" (`key`, `recover`).
+into `<data-dir>/recover.json` (`private_file`, mode 0600) and prints what to
+open: the server's address with `/#/in/<secret>` behind it. It needs no
+running server and no lock: the server reads the file when a link it does not
+know is presented, at most once a second, and deletes it with the first use.
+The page then offers the owners by name to start one over with a new password,
+or a new owner. Everything done is in the trail as "Somebody at the machine"
+(`key`, `recover`).
 
 ### Behind a proxy
 
@@ -980,7 +986,7 @@ struct Visit { id, kind: String, about: { id, name }, for_name: String, ticks: V
   removed or over. The next call answers 401 `signed_out`; on `withdrawn` the
   page forgets everything it kept, on `expired` it keeps notes that were not
   sent yet and says whom to call.
-* At most 120 calls a minute from one visit. Text from a visitor is at most
+* At most 240 calls a minute from one visit. Text from a visitor is at most
   2,000 characters, is shown as text, and reaches the assistant only inside a
   data block, like everything a stranger wrote.
 * A thing with no visit kind has no "Let somebody in" button. Without a server
@@ -1245,7 +1251,7 @@ The end-to-end tests open their servers with `#token=` and go on doing so.
 | is a visitor who types a script, an order to the assistant, a book | shown as text; a data block; limits | |
 | photographs the codes in a building | one sentence for every code; public views are few, listed, counted, dated | a public view is public |
 | has few rights and looks for a side door: events, a call inside a call, a job's log, a kept report, a cached overview, the assistant, a schedule, the audit stream read as a log, a changed address that brings the stored password to their own machine, a device type that calls everything "read-only", a retention of one day | each is a rule above, and each has a test below | |
-| uses the server to look where they cannot (probes, `probe.http`) | `ask`, and `read` for what comes back; in the trail with a name | it is what a network tool is for |
+| uses the server to look where they cannot (probes, `probe.http`) | `ask`, and `read` for what comes back | whoever has both can look where the server can: it is what a network tool is for |
 | finds a key of an owner's script | cannot give proof, so it makes no people and no keys; networks; *last used*; off in one click | what the key's role allows, until then |
 | holds the data folder | verifiers and digests only, the authenticator's secret sealed with the password | they can make themselves an owner: guard the folder like the vault's key |
 | floods the sign-in | two Argon2 runs at a time, 20 waiting, counters bounded | sign-in is slow meanwhile, the rest is not |
@@ -1338,8 +1344,8 @@ record in the store and come through the same door as the server's.
   `a_settings_write_is_in_the_trail_with_before_and_after`,
   `how_long_the_trail_is_kept_is_an_owners_decision`
 * `an_entry_from_before_names_says_so`
-* `on_a_made_up_lab_device_lab_is_enough_and_on_a_copy_of_a_real_one_it_is_not`,
-  `a_lab_nobody_vouched_for_counts_as_a_copy`
+* `on_a_made_up_lab_device_lab_is_enough_and_on_a_copy_of_a_real_one_it_is_not`
+  (`terminal.open`), `a_lab_nobody_vouched_for_counts_as_a_copy`
 
 **P2, people** (`access/*`)
 
