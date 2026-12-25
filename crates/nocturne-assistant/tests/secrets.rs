@@ -192,6 +192,71 @@ async fn an_error_message_from_a_device_is_redacted_too() {
     }
 }
 
+/// A question goes to every screen that is open, and stays in the chat for as
+/// long as it waits. What the model wants to run can hold a secret somebody
+/// told it in so many words, and whoever answers from another desk is not to
+/// read it there.
+#[tokio::test]
+async fn a_question_about_a_call_does_not_repeat_a_secret_that_is_in_it() {
+    let harness = harness_with_secrets().await;
+    let app = harness.app();
+    app.rpc(
+        "settings.set",
+        json!({"section": "assistant",
+               "value": {"confirm_reads": true, "approval_timeout_s": 60}}),
+    )
+    .await
+    .expect("settings");
+    let command = format!("show logging | include {}", VAULT_SECRETS[0]);
+    harness.script(vec![
+        Step::tool(
+            "run_commands",
+            json!({"devices": ["SW1"], "commands": [command]}),
+        ),
+        Step::text("Then I leave it at that."),
+    ]);
+
+    let mut events = app.subscribe();
+    harness
+        .start(&harness.chat_id, "does anybody still log in with it?")
+        .await
+        .expect("the turn starts");
+    let mut asked = 0;
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        let said = &event.payload["event"];
+        match said["type"].as_str() {
+            Some("approval_needed") => {
+                asked += 1;
+                let view = app
+                    .rpc("ai.chats.get", json!({"id": harness.chat_id}))
+                    .await
+                    .expect("the chat is readable");
+                for question in [said, &view["approvals"][0]] {
+                    let detail = question["detail"].as_str().expect("a question has words");
+                    assert!(!detail.contains(VAULT_SECRETS[0]), "{detail}");
+                    assert!(
+                        detail.contains("show logging | include <secret:"),
+                        "it still says what would run: {detail}"
+                    );
+                }
+                app.rpc(
+                    "ai.approve",
+                    json!({"chat_id": harness.chat_id, "call_id": said["call_id"], "allow": false}),
+                )
+                .await
+                .expect("the answer is taken");
+            }
+            Some("done") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(asked, 1);
+}
+
 #[tokio::test]
 async fn restoring_a_placeholder_cannot_be_turned_into_a_way_of_reading_it() {
     let harness = harness_with_secrets().await;
