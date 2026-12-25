@@ -1,0 +1,128 @@
+[
+ {
+  "name": "a device that is only monitored is not asked over SNMP",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "        return Ok(try_snmp::whole_test(app, &device).await);",
+  "new": "        return Ok(ConnectionTest::default());",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a login that fails hides that SNMP answers",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "    Ok(ConnectionTest { snmp, ..login })",
+  "new": "    let snmp = snmp.filter(|_| login.ok);\n    Ok(ConnectionTest { snmp, ..login })",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the login of the command line goes before the one chosen for SNMP",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "    let credential_id = device\n        .monitor\n        .snmp_credential_id\n        .clone()\n        .or_else(|| device.credential_id.clone())\n",
+  "new": "    let credential_id = device\n        .credential_id\n        .clone()\n        .or_else(|| device.monitor.snmp_credential_id.clone())\n",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the port set for SNMP is not used",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "    let port = device.monitor.snmp_port.unwrap_or(PORT);",
+  "new": "    let port = PORT;",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a simulated device is asked on the real network",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "    if !device.monitor.snmp || device.lab.is_some() {",
+  "new": "    if !device.monitor.snmp {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "silence is told as a refusal",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "            AppError::timeout(format!(",
+  "new": "            AppError::unauthorized(format!(",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a locked vault is told as a refusal by the device",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "    let secrets = credentials::resolve(app, &credential_id)?;",
+  "new": "    let secrets = credentials::resolve(app, &credential_id)\n        .map_err(|err| err.with_details(json!({\"field\": \"monitor.snmp_credential_id\"})))?;",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a login that may read the name and no port is called fine",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "    if shows_ports(&mut client).await == Some(false) {",
+  "new": "    if shows_ports(&mut client).await.is_none() {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "an SNMPv1 agent without a name counts as not answering",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "        Err(SnmpError::Agent { status, .. }) if status == NO_SUCH_NAME => {\n            let mut binds = Vec::new();",
+  "new": "        Err(SnmpError::Agent { status, .. }) if status == u32::MAX => {\n            let mut binds = Vec::new();",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the type a monitored device was recognised as is not kept",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "        remember(app, device, found);",
+  "new": "        let _ = (remember, found);",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a host name is looked up nowhere and refused at no field",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "            .with_details(json!({\"field\": \"address\"}))",
+  "new": "            .with_details(json!({}))",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "silence behind a jump host is told without a word of it",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "            let way = match device.jump_device_id {",
+  "new": "            let way = match device.jump_device_id.as_ref().filter(|id| id.is_empty()) {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a bulk edit stores device after device until one refuses",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        changed.push(checked(app, device, input, Some(&devices))?);",
+  "new": "        changed.push(save(app, device, input, Some(&devices))?);",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "a login without a community can be chosen for a device",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        check_snmp_login(app, login, \"monitor.snmp_credential_id\")?;",
+  "new": "        let _ = login;",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "a login that lost its community keeps the device from being renamed",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        && snmp_login_before.as_ref() != Some(login)\n",
+  "new": "        && snmp_login_before.as_ref() != Some(&String::new())\n",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "a bulk edit gives a simulated device something to ask over SNMP with",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        if device.lab.is_some() {\n            return monitor;\n        }",
+  "new": "        if device.lab.is_some() && self.monitor_snmp == Some(false) {\n            return monitor;\n        }",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "an interval no device can have is taken for forty at once",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "            && !(MIN_INTERVAL_S..=MAX_INTERVAL_S).contains(&seconds)",
+  "new": "            && seconds == u32::MAX",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "a refusal by version 3 is told as silence (net-snmp)",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "        SnmpError::Auth(why) => login(AppError::unauthorized(format!(",
+  "new": "        SnmpError::Auth(why) => login(AppError::timeout(format!(",
+  "test": "cargo test -p nocturne-app --lib -- net_snmps_agent_is_understood_in_every_version"
+ }
+]
