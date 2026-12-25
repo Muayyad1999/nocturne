@@ -554,14 +554,6 @@ export interface Health {
   uptime_s?: number | null;
 }
 
-/** A row of `inventory`: one physical part. */
-export interface InventoryItem {
-  name: string;
-  description: string;
-  part_id: string;
-  serial: string;
-}
-
 /**
  * A row of `radio`: one radio interface. Only `interface`, `stack` and `role`
  * are always there; anything else absent was not given by the read, and is
@@ -652,6 +644,14 @@ export interface RadioPeer {
   /** Starts again when the link drops. */
   uptime_s?: number | null;
   distance_m?: number | null;
+}
+
+/** A row of `inventory`: one physical part. */
+export interface InventoryItem {
+  name: string;
+  description: string;
+  part_id: string;
+  serial: string;
 }
 
 /** The row type each kind stores. */

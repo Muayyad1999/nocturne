@@ -1002,12 +1002,12 @@ export interface MonitorSettings {
    * such an alert is raised, listed and shown, and sent to no channel.
    */
   notify_for_lab: boolean;
+  /** How often radios are read over the CLI (lab devices: every 30 s of the lab's time). */
+  radio_interval_s?: number;
   /** How often per-class QoS statistics are read over the CLI (lab devices: every 30 s). */
   qos_interval_s: number;
   /** The most classes of one device that get time series; the table holds them all. */
   qos_max_series: number;
-  /** How often radios are read over the CLI (lab devices: every 30 s of the lab's time). */
-  radio_interval_s?: number;
 }
 
 // -------------------------------------------------------------- parameters
