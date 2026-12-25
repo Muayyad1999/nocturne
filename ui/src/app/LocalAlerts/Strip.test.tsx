@@ -145,6 +145,7 @@ describe('the strip', () => {
 
     act(() => button('Acknowledge…', strip()!).click());
     expect(dialog()?.textContent).toContain('Core switch is not answering');
+    expect(dialog()?.textContent).toContain('Every screen stops ringing for it, and everybody can see that somebody has it.');
     expect(engine.calls).toEqual([]);
 
     // Escape and Cancel acknowledge nothing.
@@ -466,6 +467,8 @@ describe('the strip', () => {
     });
     expect(dialog()?.textContent).toContain('Core switch is not answering');
     expect(dialog()?.textContent).toContain('Somebody has just acknowledged this alert: “replacing the PSU”.');
+    expect(dialog()?.textContent).toContain('Already answered');
+    expect(dialog()?.textContent).not.toContain('Every screen stops ringing');
     expect(engine.calls).toEqual([{ method: 'alerts.get', params: { id: alert.id } }]);
     expect(() => button('Acknowledge', dialog()!)).toThrow();
     act(() => [...dialog()!.querySelectorAll('button')].find((found) => found.textContent === 'Close')?.click());
