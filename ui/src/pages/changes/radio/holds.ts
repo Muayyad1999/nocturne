@@ -28,9 +28,10 @@ function configuration(facts: RadioFacts): Hold {
 }
 
 /**
- * The signal check. Before the change runs its limit does not exist yet: it
- * is tonight's signal, read just before the frequency is set. That is not the
- * same as an end that has no signal to compare with, which is never checked.
+ * The signal check. Its limit does not exist before the change runs: it is
+ * tonight's signal, read just before the frequency is set. So a limit that is
+ * missing says nothing about the check by itself; once the change has run,
+ * the check's own line is the record of how it came out.
  */
 function signal(facts: RadioFacts, ran: boolean): Hold {
   const { device, peer, plan, verify } = facts;
@@ -39,7 +40,7 @@ function signal(facts: RadioFacts, ran: boolean): Hold {
     return {
       id: 'signal',
       text: ran
-        ? 'There was no signal to compare with before the change, so the signal is not checked.'
+        ? 'The signal is compared with a reading made just before the frequency was set, where there was one. The checks after the change say how that came out.'
         : `The signal is not much weaker than just before the move. The limit is worked out from a reading made at that moment${
             plan?.home ? '; if the link is down then, there is nothing to compare with and this is not checked' : ''
           }.`,

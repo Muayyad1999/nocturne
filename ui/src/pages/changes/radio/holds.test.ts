@@ -41,8 +41,10 @@ describe('what a move has to hold to be confirmed', () => {
     expect(holds(moveHome()).get('signal')).toMatch(/if the link is down then, there is nothing to compare with/);
   });
 
-  it('says so afterwards, when there was no signal to compare with', () => {
-    expect(holds(retune(), true).get('signal')).toMatch(/so the signal is not checked/);
+  it('leaves it to the check itself afterwards, when no limit is recorded with the plan', () => {
+    const text = holds(retune(), true).get('signal');
+    expect(text).toMatch(/The checks after the change say how that came out/);
+    expect(text).not.toMatch(/at least|not checked/);
   });
 
   it('gives each end its own limit once there is one', () => {

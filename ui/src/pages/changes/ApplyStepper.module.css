@@ -16,7 +16,7 @@
 }
 
 .check {
-  grid-template-columns: 16px 16ch 1fr;
+  grid-template-columns: 16px 16ch 7ch 1fr;
 }
 
 .icon {
@@ -28,12 +28,12 @@
 }
 
 .step[data-status='done'] .icon,
-.check[data-ok='true'] .icon {
+.check[data-state='passed'] .icon {
   color: var(--ok);
 }
 
 .step[data-status='failed'] .icon,
-.check[data-ok='false'] .icon {
+.check[data-state='failed'] .icon {
   color: var(--crit);
 }
 
@@ -57,8 +57,25 @@
   overflow-wrap: anywhere;
 }
 
+.outcome {
+  color: var(--text-2);
+}
+
+.check[data-state='failed'] .outcome {
+  color: var(--crit);
+  font-weight: var(--fw-medium);
+}
+
+.skipped {
+  margin: var(--sp-4) 0 0;
+  max-width: 76ch;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+}
+
 .step[data-status='failed'] .detail,
-.check[data-ok='false'] .detail {
+.check[data-state='failed'] .detail {
   color: var(--crit);
 }
 

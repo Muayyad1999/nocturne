@@ -1,0 +1,400 @@
+/* The plan of a radio change. Its frame (card, blocks, callouts, hits) is the
+   device card's, imported from DeviceCard.module.css; here is what only a
+   radio change has. */
+
+.summary {
+  flex-wrap: wrap;
+}
+
+/* What the card has room for depends on the card and not on the window: the
+   navigation and the assistant's dock take their share of it. */
+.body {
+  container-type: inline-size;
+}
+
+.lead {
+  margin: 0;
+  max-width: 76ch;
+  color: var(--text-1);
+  font-size: var(--fs-14);
+  line-height: var(--lh);
+}
+
+.text {
+  margin: 0;
+  max-width: 76ch;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+  overflow-wrap: anywhere;
+}
+
+/* A box for what has to be read before anything else: its text is in the
+   text's own ink, and the tone is carried by the edge, the icon and the
+   words. */
+.notice {
+  display: flex;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-left: 2px solid var(--idle);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: var(--idle-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+}
+
+.notice > svg {
+  margin-top: 2px;
+  color: var(--idle);
+}
+
+.notice[data-tone='warn'] {
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.notice[data-tone='warn'] > svg {
+  color: var(--warn);
+}
+
+.notice[data-tone='crit'] {
+  border-left-color: var(--crit);
+  background: var(--crit-soft);
+}
+
+.notice[data-tone='crit'] > svg {
+  color: var(--crit);
+}
+
+.noticeText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  max-width: 80ch;
+  overflow-wrap: anywhere;
+}
+
+.noticeText strong {
+  font-weight: var(--fw-semibold);
+}
+
+.bullets {
+  margin: 0;
+  padding-left: var(--sp-16);
+  list-style: disc;
+}
+
+.bullets li {
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
+/* The figures a person approves by. */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-12) var(--sp-24);
+  margin: var(--sp-4) 0 0;
+}
+
+.figure dt {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.figure dd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.figureValue {
+  color: var(--text-1);
+  font-size: var(--fs-20);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+
+.figureNote {
+  max-width: 36ch;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+}
+
+/* The steps, in the order they run. */
+.order {
+  display: flex;
+  flex-direction: column;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: var(--sp-12);
+  padding-bottom: var(--sp-16);
+}
+
+.step:last-child {
+  padding-bottom: 0;
+}
+
+.stepNumber {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.stepNumber span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The rail that ties a step to the next one. */
+.step:not(:last-child) .stepNumber::after {
+  position: absolute;
+  top: 26px;
+  bottom: calc(-1 * var(--sp-12));
+  width: 1px;
+  background: var(--line);
+  content: '';
+}
+
+.stepBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.stepHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-8);
+  margin: 0;
+  font-size: var(--fs-13);
+}
+
+.stepHead strong {
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+}
+
+.on {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.within {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.step[data-left-out] .stepNumber span {
+  border-style: dashed;
+  color: var(--text-3);
+}
+
+.step[data-left-out] .stepHead strong {
+  color: var(--text-2);
+}
+
+/* The walk toward Nocturne: the engine's own sentences, hop by hop. */
+.walk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding-left: var(--sp-24);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+  list-style: decimal;
+}
+
+.walk li {
+  max-width: 76ch;
+  overflow-wrap: anywhere;
+}
+
+/* The deadlines, in the order they fall. */
+.times {
+  display: flex;
+  flex-direction: column;
+}
+
+.time {
+  display: grid;
+  grid-template-columns: 14ch minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-16);
+  padding: var(--sp-6) 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+}
+
+.time:first-child {
+  border-top: 0;
+}
+
+.timeAt {
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-medium);
+}
+
+.timeText {
+  display: flex;
+  flex-direction: column;
+  max-width: 76ch;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.timeText small {
+  color: var(--text-2);
+  font-size: inherit;
+}
+
+/* One property that changes: what it is, and what it becomes. */
+.changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.property {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-8);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.property dt {
+  color: var(--text-2);
+}
+
+.property dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-8);
+  margin: 0;
+  min-width: 0;
+  color: var(--text-1);
+}
+
+.was {
+  color: var(--text-2);
+}
+
+/* An armed revert. */
+.entries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.end {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-2);
+}
+
+.endHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.endHead strong {
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+
+.entryHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+}
+
+.entryName {
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.push {
+  flex: 1;
+}
+
+/* The page of the list: a notice above it, in line with its content. */
+.leftover {
+  display: flex;
+  flex: none;
+  gap: var(--sp-8);
+  margin: var(--sp-16) var(--sp-20) 0;
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-card);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+}
+
+.leftover > svg {
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+@container (max-width: 560px) {
+  .time {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .step {
+    column-gap: var(--sp-8);
+  }
+}

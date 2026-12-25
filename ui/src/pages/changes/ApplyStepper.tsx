@@ -7,11 +7,11 @@
  * reported is "waiting" — never a tick.
  */
 
-import { Check, Circle, CircleDashed, X } from 'lucide-react';
+import { Check, Circle, CircleDashed, CircleSlash, X } from 'lucide-react';
 import type { Check as VerifyCheck, TargetResult } from '@/api/types/changes';
 import { Spinner } from '@/design/Spinner';
 import { formatTime } from '@/lib/time';
-import { stepper } from './change';
+import { stepper, type StepperRow } from './change';
 import styles from './ApplyStepper.module.css';
 
 export interface ApplyStepperProps {
@@ -19,10 +19,11 @@ export interface ApplyStepperProps {
   /** The plan arms a dead-man switch, so its two steps are expected. */
   guard: boolean;
   label: string;
+  /** Instead of the pipeline's own rows: a radio change has steps of its own. */
+  rows?: readonly StepperRow[];
 }
 
-export function ApplyStepper({ result, guard, label }: ApplyStepperProps) {
-  const rows = stepper(result, { guard });
+export function ApplyStepper({ result, guard, label, rows = stepper(result, { guard }) }: ApplyStepperProps) {
   if (rows.length === 0) return null;
   return (
     <ol className={styles.steps} aria-label={label}>
@@ -60,20 +61,53 @@ export interface ChecksProps {
   label: string;
 }
 
-/** The post-change checks, pass or fail, with the engine's own words. */
+/**
+ * How a check ended. `not_run` is looked at first and whatever `ok` says: the
+ * engine marks a check it could not make so that nobody reads it as passed.
+ */
+type CheckState = 'passed' | 'failed' | 'not run';
+
+function checkState(check: VerifyCheck): CheckState {
+  if (check.not_run) return 'not run';
+  return check.ok ? 'passed' : 'failed';
+}
+
+const CHECK_ICON = { passed: Check, failed: Circle, 'not run': CircleSlash } as const;
+
+/** The post-change checks: passed, failed or not run, with the engine's own words. */
 export function Checks({ checks, label }: ChecksProps) {
   if (checks.length === 0) return null;
+  const skipped = checks.filter((check) => checkState(check) === 'not run').length;
   return (
-    <ul className={styles.checks} aria-label={label}>
-      {checks.map((check) => (
-        <li key={check.name} className={styles.check} data-ok={check.ok} data-testid="verify-check">
-          <span className={styles.icon} aria-hidden>
-            {check.ok ? <Check size={13} /> : <Circle size={13} />}
-          </span>
-          <span className={styles.name}>{check.name}</span>
-          <span className={styles.detail}>{check.detail}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className={styles.checks} aria-label={label}>
+        {checks.map((check) => {
+          const state = checkState(check);
+          const CheckIcon = CHECK_ICON[state];
+          return (
+            <li
+              key={check.name}
+              className={styles.check}
+              data-ok={check.ok}
+              data-state={state}
+              data-testid="verify-check"
+            >
+              <span className={styles.icon} aria-hidden>
+                <CheckIcon size={13} />
+              </span>
+              <span className={styles.name}>{check.name}</span>
+              <span className={styles.outcome}>{state}</span>
+              <span className={styles.detail}>{check.detail}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {skipped > 0 && (
+        <p className={styles.skipped} data-testid="checks-not-run">
+          {skipped === 1 ? 'One check was not run' : `${skipped} checks were not run`}: that is neither a pass nor a
+          failure, and nothing here counts it as one.
+        </p>
+      )}
+    </>
   );
 }

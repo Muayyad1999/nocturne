@@ -35,15 +35,18 @@ const keyOf = (entry: GuardEntry) => `${entry.device_id}/${entry.name}`;
 /**
  * The entries that concern a change: the written device's, as the engine
  * answers them for that id, and the peer's, found by its id or its radio's
- * MAC among all of them.
+ * MAC among all of them. `inventory` is missing while it has not been read;
+ * a device is then taken to be in it, because the engine refuses a removal
+ * for one that is not, and a button that comes and goes helps nobody.
  */
 export function ledgerOf(
   deviceId: string,
   peer: PeerEnd,
   ofDevice: readonly GuardEntry[],
   all: readonly GuardEntry[],
-  inventory: ReadonlySet<string>,
+  inventory: ReadonlySet<string> | undefined,
 ): Ledger {
+  const known = (id: string) => inventory === undefined || inventory.has(id);
   const rows = new Map<string, LedgerRow>();
   for (const entry of ofDevice) {
     rows.set(keyOf(entry), {
@@ -51,7 +54,7 @@ export function ledgerOf(
       end: 'device',
       // Answered for this id although it was written for another: the same
       // radio under a new inventory record, and the engine takes it there.
-      removeOn: inventory.has(entry.device_id) ? entry.device_id : deviceId,
+      removeOn: known(entry.device_id) ? entry.device_id : deviceId,
     });
   }
   for (const entry of all) {
@@ -60,9 +63,9 @@ export function ledgerOf(
     rows.set(keyOf(entry), {
       entry,
       end: 'peer',
-      removeOn: inventory.has(entry.device_id)
+      removeOn: known(entry.device_id)
         ? entry.device_id
-        : peer.deviceId !== undefined && inventory.has(peer.deviceId)
+        : peer.deviceId !== undefined && known(peer.deviceId)
           ? peer.deviceId
           : undefined,
     });
