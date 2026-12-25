@@ -154,11 +154,11 @@ monitoring, log receivers and schedules running with the window closed, turn
 on **Settings → General → Keep running in the tray**: closing then hides the
 window, a Nocturne icon stays in the tray (the menu bar on macOS) with
 **Show** and **Quit**, and serious new alerts still arrive as notifications —
-clicking one brings the window back. Starting Nocturne again also brings the
-window back. On GNOME the tray needs the AppIndicator extension (Ubuntu has
-it; on Debian and Fedora install "AppIndicator and KStatusNotifierItem
-Support"); without it there is no icon, the window still hides, and starting
-Nocturne again is the way back.
+clicking one while it is on the screen brings the window back. Starting
+Nocturne again also brings the window back. On GNOME the tray needs the
+AppIndicator extension (Ubuntu has it; on Debian and Fedora install
+"AppIndicator and KStatusNotifierItem Support"); without it there is no icon,
+the window still hides, and starting Nocturne again is the way back.
 
 ## Pointing it at something real
 
