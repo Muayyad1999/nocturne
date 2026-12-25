@@ -34,8 +34,8 @@ import { plural } from '@/lib/format';
 import { linkedFrom } from '../change';
 import {
   ledgerTime,
-  restoresText,
   standingOf,
+  wouldDo,
   type LedgerRow,
   type Standing,
 } from './ledger';
@@ -181,7 +181,7 @@ function Entry({
   const remove = async (deviceId: string) => {
     const ok = await confirm({
       title: `Plan the removal of this revert from ${name}?`,
-      description: `It would put ${restoresText(entry)}. Removing it is one line, sent at once whatever its next run is, and cannot be undone. Nocturne reads ${name} and works out the plan as a new change, opened next: nothing is sent until it is approved and applied.`,
+      description: `It would ${wouldDo(entry)}. Removing it is one line, sent at once whatever its next run is, and cannot be undone. Nocturne reads ${name} and works out the plan as a new change, opened next: nothing is sent until it is approved and applied.`,
       confirmLabel: 'Plan the removal',
     });
     if (!ok) return;
@@ -208,10 +208,7 @@ function Entry({
         <StatusPill tone={STANDING[standing].tone}>{STANDING[standing].label}</StatusPill>
         <span className={styles.entryName}>{entry.name}</span>
       </div>
-      <p className={styles.text}>
-        {entry.restores.length === 0 ? 'It would change ' : 'It would put '}
-        {restoresText(entry)}.
-      </p>
+      <p className={styles.text}>It would {wouldDo(entry)}.</p>
       <p className={styles.text}>
         Armed at {ledgerTime(entry.armed_at, facts.lab)}
         {entry.change_id === change.id ? (

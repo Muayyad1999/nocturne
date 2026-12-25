@@ -52,7 +52,7 @@ describe('what approving and applying stand for', () => {
   it('says that the plan would be refused as things stand, instead of what applying it does', () => {
     const held = radioFacts(retune(), retune().targets[0]!, NAMES, false, false)!;
     expect(approveLead(held, 'critical', fresh)).toMatch(
-      /^Approving lets Nocturne move TOWER-A .* As things stand Nocturne refuses to apply this plan: .* is off\.$/,
+      /^As things stand Nocturne refuses to apply this plan: .* is off\. Approving lets Nocturne move TOWER-A /,
     );
     expect(applyLead(held, fresh)).toMatch(/^Bound to this plan\. As things stand Nocturne refuses to apply this plan: /);
     expect(applyLead(held, fresh)).not.toMatch(/It arms the dead-man/);

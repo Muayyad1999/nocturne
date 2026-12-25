@@ -295,7 +295,7 @@ const SHOTS_OF: Record<string, Shot> = {
   },
   'held-back': {
     world: {
-      changes: [radio.retune({ state: 'approved' }, { setting_opened: false })],
+      changes: [radio.retune({}, { setting_opened: false })],
       settings: { ...SETTINGS, allow_unverified_writes: false },
     },
     route: change(radio.RETUNE),

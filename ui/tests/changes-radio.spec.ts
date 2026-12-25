@@ -847,6 +847,7 @@ test.describe('a revert that was left armed', () => {
 
     await entry.getByRole('button', { name: 'Remove the leftover revert…' }).click();
     await expect(question(page)).toContainText('Plan the removal of this revert from TOWER-A?');
+    await expect(question(page)).toContainText('It would put frequency back to 5745. Removing it is one line');
     await expect(question(page)).toContainText('nothing is sent until it is approved and applied');
     await question(page).getByRole('button', { name: 'Plan the removal' }).click();
 

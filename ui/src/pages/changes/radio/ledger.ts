@@ -108,12 +108,11 @@ export function standingOf(
   }
 }
 
-/** What the revert would put back when it runs. */
-export function restoresText(entry: Pick<GuardEntry, 'restores'>): string {
-  if (entry.restores.length === 0) {
-    return 'nothing on the radio: it only removes itself and leaves its mark in the log';
-  }
-  return entry.restores.map(({ property, value }) => `${property} back to ${value}`).join(', ');
+/** What the revert does if it runs, for a sentence that says "it would". */
+export function wouldDo(entry: Pick<GuardEntry, 'restores'>): string {
+  return entry.restores.length === 0
+    ? 'change nothing on the radio: it only removes itself and leaves its mark in the log'
+    : `put ${entry.restores.map(({ property, value }) => `${property} back to ${value}`).join(', ')}`;
 }
 
 /** Before 2001 is no date of a device: it is a lab's time counted from its start. */

@@ -37,7 +37,8 @@ change `changes.guards`, `changes.guards.check`, `changes.proofs`,
 `changes.reach` (each only where it exists), `profiles.list` and the
 `changes` section of `settings.get`.
 Events: `changes.changed`, `changes.progress`, `jobs.changed`,
-`devices.changed`, `audit.appended`.
+`devices.changed`, `audit.appended`; for a radio change also
+`settings.changed`.
 
 ## Decisions
 

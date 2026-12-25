@@ -9,7 +9,7 @@ import {
   TOWER_A,
   TOWER_B,
 } from '../../../../tests/support/radioChanges';
-import { ledgerOf, ledgerTime, restoresText, standingOf } from './ledger';
+import { ledgerOf, ledgerTime, standingOf, wouldDo } from './ledger';
 import type { PeerEnd } from './words';
 
 const PEER: PeerEnd = { name: 'TOWER-B', deviceId: TOWER_B, mac: MAC_B, read: true };
@@ -100,11 +100,11 @@ describe('what an open entry is', () => {
 
 describe('what a revert would do', () => {
   it('names each property and what it goes back to', () => {
-    expect(restoresText(guardEntry())).toBe('scan-list back to default,5745');
+    expect(wouldDo(guardEntry())).toBe('put scan-list back to default,5745');
   });
 
   it('says so when it changes nothing on the radio', () => {
-    expect(restoresText({ restores: [] })).toMatch(/^nothing on the radio/);
+    expect(wouldDo({ restores: [] })).toMatch(/^change nothing on the radio/);
   });
 });
 

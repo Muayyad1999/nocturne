@@ -10,7 +10,7 @@
 
 import type { Channel, Plan, RiskLevel } from '@/api/types/changes';
 import { hitKindLabel } from '../change';
-import { ledgerTime, restoresText, type Ledger } from './ledger';
+import { ledgerTime, wouldDo, type Ledger } from './ledger';
 import { lapseSentence, type Lapse } from './timing';
 import { applySentence, approveSentence, channelText, HELD_BACK, type RadioFacts } from './words';
 
@@ -21,10 +21,10 @@ const lapsedLead = (lapse: Lapse) => `${lapseSentence(lapse)} Plan it again, and
 export function approveLead(facts: RadioFacts, risk: RiskLevel | undefined, lapse: Lapse | undefined): string {
   if (lapse?.lapsed) return lapsedLead(lapse);
   return [
+    ...(facts.heldBack ? [HELD_BACK] : []),
     approveSentence(facts, risk),
     'The approval is bound to the plan above: if it is worked out again, it stops being valid.',
     ...(lapse ? [lapseSentence(lapse)] : []),
-    ...(facts.heldBack ? [HELD_BACK] : []),
   ].join(' ');
 }
 
@@ -95,7 +95,7 @@ function revertsAhead(peer: string, to: Channel | undefined, armed: ArmedThere, 
           const which = `The revert on ${peer}, armed at ${ledgerTime(entry.armed_at, lab)} and due at ${ledgerTime(entry.due_at, lab)}, may still run`;
           if (entry.restores.length === 0) return `${which}. It changes nothing on the radio.`;
           const looks = to && entry.restores.some(({ value }) => looksOn(value, to.control_mhz));
-          return `${which} and put ${restoresText(entry)}, ${looks ? 'which looks on' : 'which does not look on'} ${to ? channelText(to) : 'the home channel'}.`;
+          return `${which} and ${wouldDo(entry)}, ${looks ? 'which looks on' : 'which does not look on'} ${to ? channelText(to) : 'the home channel'}.`;
         });
   }
 }

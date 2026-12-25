@@ -12,7 +12,7 @@ import { Link } from 'react-router';
 import { useHasMethod, useRpc } from '@/api/hooks';
 import type { ChangesListParams, ChangeSummary, GuardEntry } from '@/api/types/changes';
 import type { DeviceRow } from '@/api/types/core';
-import { ledgerTime, restoresText } from './ledger';
+import { ledgerTime, wouldDo } from './ledger';
 import { useGuards } from './useLedger';
 import { asSentence } from './words';
 import styles from './radio.module.css';
@@ -91,8 +91,7 @@ function Leftover({
   const name = device?.name ?? (read ? 'A device that is not in the inventory any more' : entry.device_id);
   return (
     <li data-testid="leftover">
-      <strong>{name}</strong>, due at {ledgerTime(entry.due_at, Boolean(device?.lab))}: it would{' '}
-      {entry.restores.length === 0 ? 'change' : 'put'} {restoresText(entry)}.{' '}
+      <strong>{name}</strong>, due at {ledgerTime(entry.due_at, Boolean(device?.lab))}: it would {wouldDo(entry)}.{' '}
       <Link to={`/changes/${entry.change_id}`}>Open the change that armed it</Link>, to read the device again or to
       remove the revert.
     </li>
