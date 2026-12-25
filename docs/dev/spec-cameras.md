@@ -248,8 +248,9 @@ before. The page names what each folder uses, the largest thing and the oldest.
 
 **Film has an end.** A clip and a case are kept for `keep_clips_days` (90), a
 week before that somebody is told; *Keep without an end* is an act of its own
-with a reason, and the page lists what is kept so. The oldest that nobody marked
-goes first when a folder is full.
+with a reason, and the page lists what is kept so. When a folder is full the
+oldest that nobody marked goes first; of clips only the oldest of the person who
+keeps the new one, never somebody else's.
 
 **Pictures of rooms are personal.** Keeping last pictures is asked once, in the
 first steps, and is off until answered. Lenses marked `private` or `neighbour`
@@ -339,7 +340,7 @@ trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, p
   | Lane | For | At once |
   |---|---|---|
   | `Question` | every reading and every setting | as many as `api.pace.at_once` says, one where it says nothing; 100 ms between two; closed after 5 s without use |
-  | `Stream` | live, film, a copy, speaking | `limits.streams`, one of them always left for its recorder; film `limits.films` |
+  | `Stream` | live, film, a copy, speaking | `limits.streams`, one of them always left for its recorder; film begins at `limits.films` and learns more ("Looking back") |
   | `Events` | its event stream | one; it counts as one of `limits.users` |
   | `Now` | *stop* of a movement, *off* of a lamp | never waits for the others |
 
@@ -1271,10 +1272,10 @@ seconds once more, `J` and `L` ten seconds, typed `-10`, `10:31`, `yesterday
 14:30`; `Shift+R` takes the whole wall to the same moment; `Esc` is live again.
 
 **Where the film comes from**, tried in this order and always named on the
-tile: the kept group in memory (30 s) → a clip on this machine → the recorder,
-or the first of several that has the moment → the card in the camera. If none
-has it the two nearest recordings are offered with their times; it never jumps
-by itself.
+tile: the 30 seconds in memory (the light picture, at once) → a clip on this
+machine → the recorder, or the first of several that has the moment → the card
+in the camera. If none has it the two nearest recordings are offered with their
+times; it never jumps by itself.
 
 | Source | Way | Whose clock is asked | Speed |
 |---|---|---|---|
@@ -1283,12 +1284,27 @@ by itself.
 | by address (`streams.playback` of the profile) | a new address for each jump | what `clock:` says: the device's local time on one make, UTC on another | 1 until measured; faster from fetched pieces |
 | a file of the recorder | its list, then the file (`.dav` by our own reader) | as the list says | 1/8 to 16 |
 
-* **Never in the recorder's way.** One film and one copy at a time from one
-  recorder, unless its profile and its own answer allow more; a jump ends the
-  old one first; 60 s without a look closes it. For a whole wall each tile
-  first gets one picture of that moment, one after the other, marked *Held*;
-  the selected tile plays. Where a source plays at life speed only, the next
-  five minutes are fetched as a file meanwhile and kept 48 h.
+* **As many films as this recorder gives.** No maker says how many that is, so
+  it is learned, as with live streams. The selected tile plays at once. The
+  light films of the others are added one after the other, as long as nothing is
+  refused, every film comes at its pace and the recorder goes on recording (its
+  newest film still grows); a refusal takes that one film away and nothing else.
+  What worked is kept for this recorder ("9 at once worked here") and is where
+  the next look begins; `limits.films` is only the first guess, 1 where nobody
+  knows. The bar says "plays 4 of 16, the others show this moment": every tile
+  that does not play holds one picture of the same moment, marked *Held*. A jump
+  ends the old films first, 60 s without a look closes them, and a copy counts
+  as one film and gives way to a person who looks.
+* **Where a source plays at life speed only**, the next five minutes are fetched
+  meanwhile as a file, by from and to where the make has that (`fetch_span`),
+  and kept 48 h. Where it has not, that is said before anybody starts: "This
+  recorder gives film at life speed: one hour takes one hour", with the minutes
+  beside the count, and with the light picture offered, of which more run at
+  once.
+* **Backwards, and picture by picture**, goes from what lies here: memory, a
+  clip, a fetched piece, a file. A group is decoded forwards and shown from its
+  end. Where film only streams, the minutes before are fetched first, and the
+  bar says so.
 * **Whose clock** is one module with a table of cases (`back/clock.rs`). Ours is
   typed, shown, linked and stored. Theirs is compared at every sign-in and once
   a day; for a moment in the past the comparison *of that day* counts. A device
@@ -1308,15 +1324,27 @@ by itself.
   Above it marks, events, clips, and the **network's story** of this camera:
   port down, power refused, switch restarted, moved, changed. A hole with
   "SW-CORE restarted" above it is no riddle.
+* **A still** (`S`, or `F8`) is taken at once and written down, not questioned.
+  For ten seconds a bar offers *Copied · Save as · Ticket · Case*, and the last
+  choice is remembered. A reason is asked for film and for packages; for stills
+  only where the setting `reason_for_stills` says so (off).
 * **Keeping** (`K`): begins with what is in memory and runs until `K` again, or
   10 minutes. Plain MP4 in the camera's own coding, written so that a crash
   costs the last second at most; a gap over 30 s or a new size begins a new
   part. Beside it the facts: camera, serial number, place *then*, both clocks,
-  gaps, who, why, SHA-256. The folder has a limit (20 GB, and 5 GB stay free);
-  if nothing can go, nothing new is kept and that is an alarm.
+  gaps, who, why, SHA-256. Folder and film have an end ("Tables, files, ages");
+  if nothing can go, nothing new is kept and that is an alarm. One person may
+  keep two clips at a time and 2 GB in all (`clips_each_gb`), and is told when
+  that is reached; what others kept never goes to make room for it.
 * **A stretch that must not be lost**: "Keep 10:28 to 10:36 until 4 August"
   copies it now; where a make documents a lock on the recorder, that is
   offered as a change. On the date it asks once.
+* **A film file from elsewhere** (*Open a film file …*): `.dav` and `.mp4`, from
+  a stick or from a colleague. It plays, steps, and is saved as MP4 with the
+  original beside it. On the desktop it is read where it lies; to a server it
+  goes in pieces and is deleted when the tile closes. Its clock is "not known"
+  until somebody says whose recorder it is from. The readers are those of the
+  recorders' own files, and trust nothing in it.
 * **Cases**: a folder with a number, clips, stills, marks, notes, who opened it
   and who looked. In a still, faces and plates can be covered before it goes
   out; the original stays. *Moving* film cannot be covered: it would have to be
@@ -1327,6 +1355,15 @@ by itself.
   `film/*.mp4`, the recorder's own files byte for byte, stills, `facts.json`
   and `SHA256SUMS.txt`. *Done* is said only after the finished files were read
   back from where they lie. The sums stand in the audit trail.
+  * **Sound.** Our MP4 of a building that does not allow listening has none. The
+    recorder's own files may: then plan, page, package and audit say "contains
+    sound", and to hand them out needs the right to listen there.
+  * **Out of Nocturne**: on the desktop into a folder a person picks; from a
+    server file by file, each with its size and sum and a ticket of its own
+    (`cameras.copy.fetch`).
+  * A camera called `=cmd` or `<script>` or `..\CON` does no harm: every name
+    that goes into a file name, a page, a table, a playlist or a list of sums
+    passes one function that knows them all ("What must hold").
 
 ## What happened: events, alarms, rules
 
@@ -1345,23 +1382,27 @@ by itself.
   an alarm.
 * **One cause, one alarm**: a camera behind a dead switch, box or link raises
   nothing of its own. The alert carries number and name, building, port, since
-  when, recorded until when, what changed there in the last day, the next step.
-  The last picture goes along only where the channel is allowed to have it (off
-  by default: a chat group is not a control room).
+  when, recorded until when, what changed there in the last day, the next step,
+  and a link that opens the picture here for whoever may see it. **No picture
+  goes along**: messages are text, and a chat group is not a control room.
 * **Rules** are one sentence of lists: *When* a person is seen by Gate 3 *while*
   Night *then* show it in the alarm tile, keep a clip from 10 s before to 30 s
   after, go to preset "Gate", *at most* once in 2 minutes a camera. A siren
   needs the author's right to steer, a tick "this makes noise", 30 s at most,
   and stands on the list *What runs by itself*. No rule switches a relay, which
-  may open a gate, and none changes a setting. *Try it on last week* answers
-  "would have rung 14 times" from stored events; *Try it now* does each action
-  once with the word test. Where a rule needs the camera's own detection and it
-  is off, the change is drafted.
+  may open a gate, and none changes a setting. *Try it on what was kept* answers
+  from stored events, and the dialog says first what there is: "Events are kept
+  since Tuesday: 3 days" or "Nothing is kept yet [Keep them from now on]". A
+  number never stands without its days: "would have rung 14 times in 3 days".
+  *Try it now* does each action once with the word test. Where a rule needs the
+  camera's own detection and it is off, the change is drafted.
 * **Armed**: named states (Open, Night, Closed), a week, holidays, sunset by
   position, for each building; by hand with an end, seen in the status bar.
-* **On the wall** an alarm has its own tile; the tiles a person looks at are not
-  touched. "Only what moves, rings or is broken": a view that fills itself, 16
-  tiles at most, each stays 20 s after its reason ended.
+* **On the wall** an alarm has its own tile, with *Take · Done · False alarm ·
+  Ten seconds before* as buttons that arrows reach; their keys work only while
+  that tile has the frame. The tiles a person looks at are not touched. "Only
+  what moves, rings or is broken": a view that fills itself, 16 tiles at most,
+  each stays 20 s after its reason ended.
 * **Less noise**: many of one kind within ten minutes are one row with a number;
   *Quiet for this until 07:00* ends by itself; every row has *False alarm*,
   counted by rule and camera. `F9`, *Something is wrong here*, marks the second,
@@ -1374,7 +1415,9 @@ walks a ladder **from the building inwards to the picture and stops at the first
 rung that is broken**; what lies behind it is "not asked, because …". It is one
 pure function, `why(facts) → Verdict`, beside one that collects the facts, so
 that every combination is tested without a network and the button, the alarm,
-the report, the assistant and last month's case all say the same.
+the report, the assistant and last month's case all say the same. Rungs 0 to 6
+come with S9a, the first time a camera has a place; the rest with S13. A rung
+that is not built yet is "not asked: not in this version".
 
 | Rung | Asks | Whom | Causes it can name |
 |---|---|---|---|
@@ -1388,9 +1431,9 @@ the report, the assistant and last month's case all say the same.
 | 7 answers | echo, a knock, its page | the camera; the recorder as second witness | `silent`, `answers_slowly`, `our_way` |
 | 8 login | none chosen, refused, locked by whom, no password yet? | the ledger; the camera once | `no_login`, `refused`, `locked`, `new`, `weak_login_only` |
 | 9 service | stream service or interface off, all places taken? | the camera | `stream_off`, `interface_off`, `full` |
-| 10 picture | does a whole picture come, can it be shown here, does the next one differ? | its light stream | `stopped`, `cannot_show`, `losing_pictures`, `one_colour` |
+| 10 picture | do pictures arrive, whole ones among them, how often, how many lost? Only what bytes can tell. That it is of one colour, or cannot be shown, comes from a window that shows this camera now, with its name and time ("seen in Sara's window, 10:41"), else it is left out | its light stream; a window | `stopped`, `losing_pictures`; from a window `one_colour`, `cannot_show` |
 | 11 clock | how far from ours? | the camera, without a login | `wrong_clock` |
-| 12 recording | does the recorder have it now, is the newest film fresh, disks? | the recorder | `recorder_old_password`, `recorder_old_address`, `not_recorded`, `disk`, `hole_since` |
+| 12 recording | does the recorder have it now, is the newest film fresh, disks? | the recorder | `recorder_refused`, `recorder_old_password` (only when a change of ours is on record since), `recorder_old_address`, `not_recorded`, `disk`, `hole_since` |
 
 Rungs 0 to 6 need no login and speak about a camera that is dead. Rung 8 sends
 one signed question, and only with a login that worked last time.
@@ -1413,7 +1456,7 @@ its own login; its word costs one question for all channels.
 |---|---|---|
 | no answer | has it | our way to it is broken, the camera is fine: `our_way`, and it is not called silent |
 | no answer | lost it | camera, cable, port or box: on with rungs 1 to 5 |
-| answer | wrong login | "NVR-1 still uses an old password for it; nothing is recorded since …" |
+| answer | wrong login | "NVR-1 is refused with the login it holds; nothing is recorded since …"; "an old one" only when we changed the password since; where the maker's word leaves the reason open, that word in quotes |
 | answer | lost it | the way between them, or an old address in the recorder: both are compared |
 | answer | does not know it | nobody records it: a fact, said once; an alarm only where it should be recorded |
 
@@ -1434,7 +1477,7 @@ Verdict { device_id, at, took_ms, word: 'fine'|'worth_a_look'|'broken'|'cannot_s
     others: { silent: [device_id], fine: [device_id], share?: string },
     same_before?: [{ at, cause, fixed_by? }], changed_before?: [{ at, what, change_id? }],
     tries: [Remedy], cannot: [{ what, why }] }
-Remedy { do, label, costs: string, who_feels: [device_id], change?: Draft /* for cameras.change or ports.change */, method?, params? }
+Remedy { do, label, costs: string, who_feels: [device_id], change?: Draft /* for cameras.change or ports.change */, method?, params?, not_before? }
 ```
 
 `proven` only where one device says so itself ("the port is shut"); `points_to`
@@ -1466,6 +1509,10 @@ without it "the same port above" groups. Own doings are held back:
 a change, a restart, a port test or a window keeps its cameras quiet until
 their usual start-up time has passed.
 
+**Announced by cause as well**, on the screen and to a screen reader: "ATTIC-B
+without power: 8 pictures dark", one line in two seconds at most, never a line a
+camera.
+
 ### What helps
 
 Each verdict brings its remedies, cheapest first, with what each costs and who
@@ -1477,8 +1524,8 @@ else feels it. What cannot work is one sentence below them.
 | Try the login again | refused, not locked: one of n tries | use | signed in |
 | Take in its new address | same serial number and MAC elsewhere | an edit here | it answers there |
 | Give it its address back | at the factory address, same serial number | change | same serial number at the right address |
-| Restart the camera | it answers and takes a login, but the picture or a service is broken | change | its running time went back, a new picture |
-| Port off and on | read switch, exact port, it gives power, the camera does not answer | change to the **switch** | link, watts, answer, picture |
+| Restart the camera | it answers and takes a login, but the picture or a service is broken | change | the link of its port went down and came back, or its answers stopped and returned; then its stream began anew with a whole picture. No make publishes a running time, so none is asked |
+| Port off and on | read switch, exact port, this port gives it its power, the camera does not answer, and no change touches it or did in the last 30 minutes | change to the **switch** | link, watts, answer, picture |
 | The box's power off and on | the box is fed by a port or a socket that can be switched; everybody behind it is named first | change to that switch or socket | all are back, counted |
 | Open the port again | shut by hand or stopped by the switch, with who and when | change to the switch | link |
 | Free watts | power refused | change to the switch | power is given |
@@ -1489,19 +1536,31 @@ else feels it. What cannot work is one sentence below them.
 **Never offered**: a restart at a port of an unmanaged switch; switching the
 port *above* a box that has its own supply (it cuts everybody behind it off and
 restarts nobody); anything but waiting on a locked camera; a factory reset.
+**While its firmware may be being written nothing cuts its power**: during a
+firmware change, after a failed or unknown one, and as long as its profile's
+longest `takes_min` plus its start-up time last, every remedy that would is
+missing, and in its place stands "Do not switch it off". Where a person switches
+a port by hand that carries a camera that is silent for less than that, the
+dialog says: "If its firmware is being written right now, this destroys it."
 
 * **A restart is one dialog**, and the dialog is the plan: "Restart Camera 14,
   Gate 3? About 55 s without picture; NVR-1 will have a hole of about a minute.
   It is the only camera on the gate. Afterwards: same serial number, new
   picture, recording again. [Restart now] [Tonight at 02:00]". Planned, hashed,
   approved by that press, sent, proven, written down: no side door.
-* **A standing permission** ("if it hangs, switch its port once") is one
+* **A standing permission** ("if it hangs, switch its port once") comes last
+  (S31); until then the alarm offers the restart as one press. It is one
   approved plan for one port of one read switch, by somebody who may approve,
-  for 30 days at most. It runs only when the port is exact, one MAC was ever
-  seen there, the camera is silent for five minutes, the port carries no
-  traffic and gives power, nothing around it is silent and no window is open;
-  at most twice a day, then it stops and raises an alarm. Off by default,
-  listed on one page with all it did, never for *hands off*.
+  for 30 days at most. The change engine keeps the rule and asks it each time.
+  It runs only when this port gives this very camera its power, one MAC was ever
+  seen there, the port carries no traffic, nothing around it is silent, no
+  window is open, no change touched the camera in the last 30 minutes, and it
+  has been silent for longer than the longest write its profile knows plus its
+  start-up (about 20 minutes for most). At most twice a day; a third time, a
+  failed proof, another MAC, another switch at the other end or the last day end
+  it and raise an alarm. Off by default, listed on one page with all it did,
+  never for *hands off*, and not to be had where the vault needs a person to
+  open it after a restart.
 * **The visit sheet**: what is broken and why it is believed; building, floor,
   closet, box, port, photo; what to bring; what to try, in order; what Nocturne
   will see at once when it worked. Several in one building are one sheet in
@@ -1511,8 +1570,11 @@ restarts nobody); anything but waiting on a locked camera; a factory reset.
 
 The one remedy that needs no login on the camera. It is the operation
 `Intent::Port {interface, do: 'power_cycle'|'bounce'}` of `spec-physical.md` ("A
-port's settings, power and fibre"), and it lives in one folder,
-`crates/nocturne-changes/src/port/`, begun by whichever delivery comes first.
+port's settings, power and fibre"; its `blink` and `cable_test` are not
+repeated here), and it lives in one folder, `crates/nocturne-changes/src/port/`,
+begun by whichever of S29 and Places' D15 comes first; the other adds its kinds
+and changes none. The pause is five seconds for `bounce`, ten for
+`power_cycle`, in both documents.
 The commands come from `operations:` of the switch's profile. **A switch without
 them is told over SNMP**, and that way is specified here:
 
@@ -1523,14 +1585,18 @@ them is told over SNMP**, and that way is specified here:
 
 One function of the core writes them, takes nothing but these two and these two
 values, and is reached only by the change engine. A maker whose own table has
-the switch names its column in the profile (`snmp.poe[].admin: {oid, on, off}`);
-that is the third and last kind of object it takes. The row is the one the
-reading of port power has tied to this interface; a port it could not tie is not
-offered.
+the switch names its column in the profile (`snmp.poe[].admin: {oid, enabled: 1,
+disabled: 2}`, the numbers that maker uses); that is the third and last kind of
+object it takes. The row is the one the reading of port power has tied to this
+interface (`PoePort.row {group, port}`); a port it could not tie is not offered.
+The table is read once more right before the first write, and the step stops
+when row and interface no longer belong together.
 
 * **A login that may write** is a vault entry of its own, chosen by a person for
-  this switch and used for nothing else; v3 with encryption stands first, and of
-  a 2c word the plan says "readable on the wire".
+  this switch and used for nothing else (`changes.port_login`, asked for on the
+  page of the port and in the plan that needs it, named in the vault's list of
+  what uses a login); v3 with encryption stands first, and of a 2c word the plan
+  says "readable on the wire".
 * **Refused while planning**, each with its sentence: an uplink; a neighbour
   that is a network device; a port with a second MAC, unless that is a box which
   gets its power there (then everybody behind it is listed and the words are
@@ -1539,13 +1605,18 @@ offered.
 * **Order.** The step stands in the journal · state, MACs and neighbours are
   read again and are those of the plan · *on* is written while it still is on: a
   switch that refuses this has refused before anything went dark · *off*, read
-  back · ten seconds · *on*, sent until it is read back · proof: power, link,
+  back · the pause · *on*, sent until it is read back · proof: power, link,
   the same MAC, and the thing answers within its usual start-up time.
-* **The way back is *on*, and it needs nobody**: after a crash it is the first
-  thing sent at the next start, before any question. Nothing is saved in the
-  switch: one that restarts meanwhile comes up as it was stored. The plan says
-  what is left: "if this computer dies in these ten seconds, port 7 stays dark
-  until Nocturne runs again".
+* **The way back is *on*, and it is sent as soon as the vault is open**: after a
+  crash it is the first thing sent at the next start, before any question. Where
+  the vault opens by itself that needs nobody. Where a person must unlock it,
+  the page that asks for the master password says first what waits: "Port 7 of
+  SW-B2 is still switched off, since 17:05". The plan says all this beforehand:
+  "If this computer dies in these ten seconds, port 7 stays dark until Nocturne
+  runs again **and somebody has unlocked it**". Most switches forget what was
+  not saved, and nothing is saved here; the plan says what the profile knows of
+  that: "one that restarts meanwhile comes up as it was stored", or "not known
+  for this make".
 
 Unverified until recorded on a switch of that make, and agreed to as such by
 make and operation.
@@ -1555,32 +1626,37 @@ make and operation.
 | Asked | How often | Of 200 cameras |
 |---|---|---|
 | does it answer | 60 s, by the monitor | 3.3 a second |
-| what the recorder says of all channels, disks | 1 min; 5 min | one question a recorder |
+| what the recorder says of all channels, disks | 1 min; 5 min; not asked where the make pushes it | one question a recorder |
 | clocks | 1 h, without a login where it can | 3 a minute |
 | a whole picture (`picture_proof`) | nightly; one, not kept | 200 a night |
 | readings, settings copy | 12 h; nightly | 1 at a time a device |
 | switch tables, ports, power | as Places and the monitor do | – |
 
-**Is it recorded?** Every night, camera by camera: recorded without a hole ·
-with holes, each with the network's story · nothing · could not ask. It also
-opens five seconds of each and counts whole pictures, because a list of files
-is not yet film. In the morning one line: "38 of 40 recorded yesterday without
-a hole; 22 has a hole 03:10 to 03:14 (SW-CORE restarted); 31: NVR-2 could not be
-asked." How far back each recorder reaches is read once a night, against the
-days that were promised, with the trend: "NVR-1: 22 days, promised 30; it was 31
-in March". The hour that vanishes next stands on the line, and a mark, a case or
-a stretch in its way warns three days ahead.
+**Is it recorded?** Every night, camera by camera, **against the recorder's own
+plan** (`record.mode`, `record.week`): *as planned, always*: without a hole, or
+with holes, each with the network's story · *on movement*: "41 pieces, the last
+05:12; whether something is missing nobody can say" · nothing although planned ·
+the plan was not read: "cannot say" · could not ask. It also opens five seconds
+of each and counts whole pictures, because a list of files is not yet film. In
+the morning one line: "38 of 40 recorded yesterday as planned; 22 has a hole
+03:10 to 03:14 (SW-CORE restarted); 31: NVR-2 could not be asked." How far back
+each recorder reaches is read once a night, against the days that were promised,
+with the trend: "NVR-1: 22 days, promised 30; it was 31 in March". The hour that
+vanishes next stands on the line, and a mark, a case or a stretch in its way
+warns three days ahead.
 
 **A recorder is broken.** *Record here meanwhile* (`cameras.bridge.*`): its
 cameras' light or full stream is kept on this machine, for seven days at most
 and up to a size, and both are said before, with what it takes from the network
-and the disk. It asks the cameras directly, one connection each, shared with
-whoever looks. It ends by itself when time or room is over, or ten minutes after
-the recorder has fresh film of all of them again. As long as it runs every page
-says so: "Recording 14 cameras of NVR-1 here since 09:12 · 61 of 200 GB · until
-Friday 09:12 · missed 22:10 to 22:14, this computer slept". Looking back finds
-its film like that of a recorder, under its own name; what it missed is a hole
-with a cause. It is never called a recorder.
+and the disk. It wants a reason, keeps no sound where listening is not allowed,
+and is the first to stop when room runs out. It asks the cameras directly, one
+connection each, shared with whoever looks. It ends by itself when time or room
+is over, or ten minutes after the recorder has fresh film of all of them again.
+As long as it runs every page says so: "Recording 14 cameras of NVR-1 here since
+09:12, begun by Sara · 61 of 200 GB · until Friday 09:12 · missed 22:10 to
+22:14, this computer slept". Looking back finds its film like that of a
+recorder, under its own name; what it missed is a hole with a cause. It is never
+called a recorder.
 
 ## Setting up
 
