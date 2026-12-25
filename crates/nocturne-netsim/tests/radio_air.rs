@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use common::radio::{
     PeerRow, address, advance_to, air, came_up, channel, link_up, linked_pair, pair, peer, radio,
     set, source, state, went,
@@ -708,6 +710,10 @@ fn a_station_that_does_not_walk_where_radar_sent_its_root_stays_lost() {
     );
     lab.advance(2 * MINUTE);
     assert!(link_up(&lab, link));
+    // Radar where the station is: only a root listens for it.
+    radar(&mut lab, station, 5500);
+    lab.advance(MINUTE);
+    assert!(link_up(&lab, link));
     radar(&mut lab, root, 5500);
     lab.advance(HOUR);
     assert_eq!(channel(&mut lab, root), "5765");
@@ -980,6 +986,34 @@ fn a_flow_over_the_air_gets_what_the_link_carries_in_each_second() {
     assert!(loud > 100 && quiet > 60, "{loud} loud, {quiet} quiet");
 }
 
+/// How several stations share the air is not modelled: what goes out of their
+/// root is held to what its best station receives.
+#[test]
+fn a_far_station_does_not_hold_back_the_flows_of_a_near_one() {
+    let (mut lab, root, near, _) = pair("5745");
+    set(&mut lab, root, &["max-stations 2"]);
+    let far = radio(&mut lab, "TOWER-C");
+    air(&mut lab, root, far, 100.0);
+    set(
+        &mut lab,
+        far,
+        &[
+            "role non-root",
+            "ssid TOWERS",
+            "key 7Q2xLab",
+            "scan-list 5745",
+        ],
+    );
+    // From the host behind the root to the one behind the near station.
+    let (mut lab, _) = with_hosts(lab, near, root, 100_000_000);
+    let rates = [near, far].map(|node| peer(&mut lab, node).unwrap().rx);
+    assert_eq!(rates, [173.3, 52.0]);
+    let before = delivered(&lab);
+    lab.advance(10 * SECOND);
+    let mbps = (delivered(&lab) - before) as f64 * 8.0 / 1e7;
+    assert!((mbps - 100.0).abs() < 0.5, "{mbps}");
+}
+
 #[test]
 fn both_ends_of_a_radio_link_show_the_same_speed() {
     let (mut lab, root, station, _) = pair("5745");
@@ -1052,6 +1086,36 @@ fn a_penalty_takes_from_the_rate_and_shows_in_no_printed_figure() {
     .unwrap();
     let after = peer(&mut lab, station).unwrap();
     assert_eq!(after, PeerRow { rx: 78.0, ..before });
+    let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
+    assert_eq!(
+        rows(&printed),
+        [("5745".into(), -58, -95, "TOWER-A".into())],
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_penalty_costs_the_seconds_its_source_is_on_and_the_largest_counts_alone() {
+    let (mut lab, _, station, _) = linked_pair();
+    let costs = |db: f64, busy: f64| RfSource {
+        penalty: Some(db),
+        ..source("TOWER-B", 5745, 20, -115.0, busy)
+    };
+    // 37 dB less 20 is 17, and less both of them would be 7.
+    lab.set_rf_sources(vec![costs(10.0, 1.0), costs(20.0, 1.0)])
+        .unwrap();
+    assert_eq!(peer(&mut lab, station).unwrap().rx, 78.0);
+    // A source that is on for half the seconds costs nothing in the others.
+    lab.set_rf_sources(vec![costs(20.0, 0.5)]).unwrap();
+    let mut rates = BTreeMap::new();
+    for _ in 0..200 {
+        lab.advance(SECOND);
+        let rate = peer(&mut lab, station).unwrap().rx;
+        *rates.entry(rate.to_string()).or_insert(0) += 1;
+    }
+    let seconds = |rate: &str| rates.get(rate).copied().unwrap_or(0);
+    let (on, off) = (seconds("78"), seconds("173.3"));
+    assert!(on > 60 && off > 60 && on + off == 200, "{rates:?}");
 }
 
 #[test]
@@ -1107,36 +1171,70 @@ fn a_moment_that_gets_through_starts_the_ten_seconds_again() {
     assert_eq!(went(&events, station, "down"), [again + 10 * SECOND]);
 }
 
-/// Reads the root's noise in every second and says when a link of ten drowned
-/// seconds in a row has to drop.
+/// Reads in every second what gets through each way, and says when the link has
+/// to drop: at the end of ten in a row in which one end or the other could not
+/// make out the one it is linked with, whichever of the two it was in each.
 #[test]
 fn a_link_in_a_restless_air_drops_after_ten_loud_seconds_in_a_row_and_not_before() {
-    let mut dropped = 0;
-    for busy in [0.7, 0.8, 0.9] {
+    let (mut dropped, mut in_turns) = (0, 0);
+    for (at_root, at_station) in [(0.7, 0.0), (0.8, 0.0), (0.0, 0.9), (0.5, 0.5)] {
         let (mut lab, root, station, link) = pair("5745");
-        lab.set_rf_sources(vec![source("TOWER-A", 5745, 20, -40.0, busy)])
-            .unwrap();
+        lab.set_rf_sources(vec![
+            source("TOWER-A", 5745, 20, -40.0, at_root),
+            source("TOWER-B", 5745, 20, -40.0, at_station),
+        ])
+        .unwrap();
         advance_to(&mut lab, 500_000);
-        let mut run = 0;
+        // Which ends were deaf, in the seconds in a row in which one was.
+        let mut run: Vec<(bool, bool)> = Vec::new();
         for _ in 0..1200 {
             let was_up = link_up(&lab, link);
-            let loud = peer(&mut lab, root).map(|peer| peer.rx == 0.0);
+            let deaf = peer(&mut lab, root).map(|peer| (peer.rx == 0.0, peer.tx == 0.0));
             lab.take_events();
             lab.advance(SECOND / 2);
             // On the second: ten of them, all loud, and the link is gone now.
-            run = if loud == Some(true) { run + 1 } else { 0 };
+            match deaf {
+                Some(ends) if ends != (false, false) => run.push(ends),
+                _ => run.clear(),
+            }
             let events = lab.take_events();
-            if run == 10 {
+            if run.len() == 10 {
                 assert_eq!(went(&events, station, "down"), [lab.now()]);
                 dropped += 1;
-                run = 0;
+                let one_end = run.iter().all(|ends| ends.0) || run.iter().all(|ends| ends.1);
+                in_turns += usize::from(!one_end);
+                run.clear();
             } else if was_up {
-                assert!(went(&events, station, "down").is_empty(), "after {run}");
+                assert!(went(&events, station, "down").is_empty(), "after {run:?}");
             }
             lab.advance(SECOND / 2);
         }
     }
-    assert!(dropped > 10, "{dropped}");
+    assert!(
+        dropped > 20 && in_turns > 5,
+        "{dropped}, {in_turns} in turns"
+    );
+}
+
+/// A look that finds nothing for the noise is repeated when the search comes
+/// round to the channel again, which takes it the whole of its list.
+#[test]
+fn a_search_the_noise_got_the_better_of_looks_again_once_in_every_round_of_its_list() {
+    let (first, round) = (7 * SECOND, 6 * SECOND);
+    let mut late = 0;
+    for seed in 1..=20 {
+        // 5745 is the second of three channels: looked at after 7 s, 13 s, ...
+        let (lab, _, station, _) = pair("5765,5745,5785");
+        let mut spec = lab.to_spec();
+        spec.seed = seed;
+        spec.rf = vec![source("TOWER-B", 5745, 20, -40.0, 0.7)];
+        let mut lab = Lab::from_spec(&spec).unwrap();
+        lab.advance(5 * MINUTE);
+        let found = came_up(&lab.take_events(), station)[0];
+        assert_eq!((found - first) % round, 0, "seed {seed}: {found}");
+        late += usize::from(found > first);
+    }
+    assert!(late > 8, "{late}");
 }
 
 /// What the air holds is read ahead for minutes at a time. What lies beyond
@@ -1250,9 +1348,16 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     let known = &listed[0];
     let noise = |lab: &mut Lab| peer(lab, station).unwrap().noise;
     assert_eq!(noise(&mut lab), -80);
-    // A louder one beside it.
+    // A louder one beside it, which says no more of itself than that.
     let louder = interferer(&mut lab, source("TOWER-B", 5745, 20, -65.0, 1.0));
     assert_eq!(noise(&mut lab), -65);
+    let scan = "radio Dot11Radio0 scan rounds 1";
+    let printed = exec(&mut lab, station, scan);
+    let row = format!(
+        "02:5e:00:00:00:{louder:02x}  NEIGHBOR  5745     20     -65     -80    fault-{louder}\n"
+    );
+    assert!(printed.contains(&row), "{printed}");
+    lab.advance(10 * SECOND);
     // The known one falls silent.
     let silent = interferer(
         &mut lab,
@@ -1264,7 +1369,6 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     lab.clear_fault(louder);
     assert_eq!(noise(&mut lab), -95);
     // Still a source to be decoded, and only once.
-    let scan = "radio Dot11Radio0 scan rounds 1";
     let printed = exec(&mut lab, station, scan);
     assert_eq!(printed.matches("02:00:5e:20:00:01").count(), 1, "{printed}");
     // With nothing to decode either, it is gone altogether.
@@ -1284,6 +1388,53 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     assert_eq!(noise(&mut lab), -80);
     // The lab's own list never knew of any of it.
     assert_eq!(lab.rf_sources(), listed);
+}
+
+/// The nodes the lab has said to look at again since it was last asked.
+fn changed(lab: &mut Lab) -> Vec<NodeId> {
+    let nodes: BTreeSet<NodeId> = lab
+        .take_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            LabEvent::NodeChanged { node } => Some(node),
+            _ => None,
+        })
+        .collect();
+    nodes.into_iter().collect()
+}
+
+/// A screen that shows a radio reads it again when it is told to, and not
+/// before: what it is not told of it shows wrong.
+#[test]
+fn a_lab_says_which_radio_to_look_at_again_when_it_or_its_air_is_another() {
+    let (mut lab, root, station, _) = linked_pair();
+    let noise = interferer(&mut lab, source("TOWER-B", 5745, 20, -70.0, 1.0));
+    assert_eq!(changed(&mut lab), [station]);
+    lab.clear_fault(noise);
+    assert_eq!(changed(&mut lab), [station]);
+    lab.set_rf_sources(vec![source("TOWER-A", 5745, 20, -70.0, 1.0)])
+        .unwrap();
+    assert_eq!(changed(&mut lab), [root]);
+    lab.set_rf_sources(Vec::new()).unwrap();
+    assert_eq!(changed(&mut lab), [root]);
+    // A root nobody has found is up before radar sends it on and up after, and
+    // it is another channel that it is up on.
+    let mut lab = Lab::new("alone");
+    let root = radio(&mut lab, "TOWER-A");
+    set(
+        &mut lab,
+        root,
+        &["role root", "scan-list 5745,5765", "channel 5745"],
+    );
+    radar(&mut lab, root, 5745);
+    lab.advance(10 * SECOND - 1);
+    changed(&mut lab);
+    lab.advance(1);
+    assert_eq!(changed(&mut lab), [root]);
+    assert_eq!(
+        (state(&mut lab, root), channel(&mut lab, root)),
+        ("up".into(), "5765".into())
+    );
 }
 
 // ------------------------------------------------- the lab file and its edits
@@ -1411,6 +1562,10 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
     assert_eq!(lab.faults(), []);
     lab.set_rf_sources(vec![twin("TOWER-A"), twin("TOWER-B")])
         .unwrap();
+    // As many as there may be, all of them far from the link's channel.
+    lab.set_rf_sources(vec![source("TOWER-B", 5180, 20, -70.0, 1.0); 4096])
+        .unwrap();
+    assert_eq!(lab.rf_sources().len(), 4096);
 }
 
 #[test]
