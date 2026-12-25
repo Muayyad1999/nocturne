@@ -28,7 +28,10 @@ const NOTHING: DeleteResult = {
 /** What the engine would answer, by what it was asked. */
 let engine: (params: ConfigDeleteParams) => DeleteResult = () => NOTHING;
 let asked: (ConfigDeleteParams | null)[] = [];
+/** Whether the engine refuses the deletion itself. */
+let refuses = false;
 const deleted = vi.fn();
+const askedAgain = vi.fn();
 
 vi.mock('./data', () => ({
   useDeletionPlan: (params: ConfigDeleteParams | null) => {
@@ -37,14 +40,18 @@ vi.mock('./data', () => ({
       data: params ? engine(params) : undefined,
       isError: false,
       isFetching: false,
-      refetch: () => undefined,
+      refetch: askedAgain,
     };
   },
   useDeleteVersions: () => ({
     isPending: false,
-    mutate: (params: ConfigDeleteParams, handlers: { onSuccess: (result: DeleteResult) => void }) => {
+    mutate: (
+      params: ConfigDeleteParams,
+      handlers: { onSuccess: (result: DeleteResult) => void; onError: () => void },
+    ) => {
       deleted(params);
-      handlers.onSuccess({ ...engine(params), dry_run: false });
+      if (refuses) handlers.onError();
+      else handlers.onSuccess({ ...engine(params), dry_run: false });
     },
   }),
 }));
@@ -55,7 +62,9 @@ const onDeleted = vi.fn();
 
 beforeEach(() => {
   asked = [];
+  refuses = false;
   deleted.mockReset();
+  askedAgain.mockReset();
   onDeleted.mockReset();
   useToasts.setState({ toasts: [] });
   host = document.createElement('div');
@@ -118,6 +127,16 @@ describe('deleting old versions', () => {
     expect(deleted).toHaveBeenCalledExactlyOnceWith({ version_ids: [101, 102] });
     expect(onDeleted).toHaveBeenCalledWith([101, 102]);
     expect(useToasts.getState().toasts.map((entry) => entry.title)).toEqual(['2 versions deleted']);
+  });
+
+  it('names anew what there is to delete when the engine refuses, because one has gone meanwhile', () => {
+    engine = () => ({ ...NOTHING, deleted: 2, versions: [gone(1), gone(2)] });
+    refuses = true;
+    show();
+    act(() => button(/^Delete 2 versions$/).click());
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(useToasts.getState().toasts).toEqual([]);
+    expect(askedAgain).toHaveBeenCalledOnce();
   });
 
   it('asks about the day that is typed, and about nothing while it is no day', () => {

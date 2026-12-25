@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCompare, useHistory } from './data';
+import { useCompare, useHistory, useVersion } from './data';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,5 +113,13 @@ describe('a history', () => {
     await wait(500);
     // Both pages again: a title or a state may be on either.
     expect(engine.calls.map(([, params]) => params.before_id)).toEqual([undefined, 31, undefined, 31]);
+  });
+
+  it('follows the change of a version that lies beyond the loaded part, too', async () => {
+    await show(() => useVersion(7));
+    expect(engine.calls).toEqual([['config.versions', { version_ids: [7] }]]);
+    happens('changes.changed');
+    await wait(500);
+    expect(engine.calls).toHaveLength(2);
   });
 });

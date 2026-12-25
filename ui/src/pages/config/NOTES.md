@@ -3,7 +3,8 @@
 Author: screens-config slice.
 Owned paths: `ui/src/pages/config/`, `ui/src/api/types/config.ts`,
 `ui/tests/config.spec.ts`, `ui/tests/config-versions.spec.ts`,
-`ui/tests/config-support.ts`, `ui/tests/config.shots.ts`.
+`ui/tests/config-support.ts`, `ui/tests/config.shots.ts`,
+`ui/tests/config-versions.shots.ts`.
 
 ## Shape
 
@@ -12,6 +13,7 @@ index.tsx          the route: five tabs, the URL state, the palette commands
 data.ts            every query and mutation this screen makes, in one place
 methods.ts         `app.methods`, to leave out what a build cannot do
 place.ts           where in a history somebody is, as an address        (unit tested)
+addressed.ts       a search field whose text is part of the address     (unit tested)
 wording.ts         what the history says: numbers, dates, whose doing   (unit tested)
 vocab.ts           words, tones, capture states, the diff projection   (unit tested)
 redaction.ts       finding and describing `<secret:N>` placeholders    (unit tested)
@@ -67,6 +69,17 @@ below.
   pushed onto the browser's history; what is typed into the search and the
   box that hides names replace the address they started from. Back therefore
   leads to the thing before, never through eleven letters of a search.
+* **Whoever asks for an address builds on the one asked for last**, not on the
+  one last rendered. The router renders every address in a transition, so the
+  page is a moment behind the reader: two boxes ticked in quick succession
+  each started from a page without the other's tick, and the second took the
+  first one back. `asked` in `index.tsx` holds the address asked for last.
+  Boxes whose state is in the address move at once and follow it afterwards,
+  for the same reason.
+* **A search field hands its text over when it is left.** While somebody types,
+  the address follows a moment after the last key (`addressed.ts`). A field
+  that was still waiting when a version was opened wrote itself over the
+  address that opening had just asked for, and the version closed again.
 * **Numbers people say, ids machines use.** Every version is shown by its
   number in the history of its own device. The id is in links and nowhere on
   the screen: it counts over all devices together, and "version 13" of a
@@ -255,6 +268,18 @@ below.
   list no longer prints "No section changed" next to a drift diff, where the
   statement was meaningless.
 
+* **On a phone a version opened somewhere below.** The list and the version
+  shared the height of the window, and what was pressed appeared under the
+  edge. On a narrow window the page scrolls as one, what is opened from the
+  list is brought into view, and the list gives way altogether to the unsaved
+  lines and to the comparison with another device, which are not about one of
+  its versions. The list itself scrolls only its own box to the version that
+  is open: `scrollIntoView` there moved the page away from what had just been
+  opened.
+* **Side by side cut every long line on a small window.** Each half wraps its
+  lines now; one column still scrolls sideways, where a line is worth reading
+  unbroken.
+
 ## Things the foundation might want
 
 * `Combobox` has no way to render a label with two parts (a device's name and
@@ -309,8 +334,9 @@ below.
 * Both start a real `nocturne-server` with simulated IOS switches behind it,
   and assert that the console stays clean. What they share is in
   `tests/config-support.ts`.
-* `tests/config.shots.ts` writes pictures into `tests/shots/config/`, in both
-  themes, at 1440×900, 1280×720 and 390×844.
+* `tests/config.shots.ts` and `tests/config-versions.shots.ts` write pictures
+  into `tests/shots/config/` and `tests/shots/config-versions/`, in both
+  themes; the second at 1440×900, 1280×720 and 390×844.
 * `pnpm --dir ui build` is clean (typecheck of both projects, then the
   bundle). The Configuration route's own chunk is 68 kB (21 kB gzipped) and
   the CodeMirror chunk (212 kB) is reachable only through the dynamic

@@ -77,6 +77,8 @@ export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDe
         });
         onDeleted(result.versions.map((version) => version.id));
       },
+      // One of them may have gone in the meantime: name anew what there is to delete.
+      onError: () => void plan.refetch(),
     });
   };
 

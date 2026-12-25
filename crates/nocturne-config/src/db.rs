@@ -447,8 +447,12 @@ const BESIDE: [&str; 6] = [
     "config_saves",
 ];
 
-/// Remove versions and everything recorded about them. `ids` go oldest first.
-pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<usize> {
+/// Remove versions and everything recorded about them, and say which went.
+///
+/// One that is pinned stays, although nobody names a pinned one here: between
+/// the choice and this moment a change may have begun, and pinned what it
+/// needs for its way back.
+pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<Vec<i64>> {
     // The end of a version is when its successor came, and that is about to be
     // forgotten: keep it for the version that stays before each one that goes.
     // Oldest first, and never overwritten, so that of several that go in a row
@@ -456,8 +460,17 @@ pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<usize> {
     let mut ids = ids.to_vec();
     ids.sort_unstable();
     store.transaction(|tx| {
-        let mut removed = 0;
+        let mut removed = Vec::with_capacity(ids.len());
         for id in &ids {
+            let goes: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM configs WHERE id = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM config_pins WHERE version_id = ?1)",
+                params![id],
+                |row| row.get(0),
+            )?;
+            if !goes {
+                continue;
+            }
             tx.execute(
                 "INSERT OR IGNORE INTO config_spans (version_id, replaced_at)
                  SELECT p.id, c.taken_at FROM configs c
@@ -467,7 +480,8 @@ pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<usize> {
                  WHERE c.id = ?1",
                 params![id],
             )?;
-            removed += tx.execute("DELETE FROM configs WHERE id = ?1", params![id])?;
+            tx.execute("DELETE FROM configs WHERE id = ?1", params![id])?;
+            removed.push(*id);
             for table in BESIDE {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE version_id = ?1"),
@@ -663,4 +677,35 @@ pub(crate) fn trim_runs(store: &Store, keep_findings: u32, keep_runs: u32) -> Ap
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_pinned_since_it_was_chosen_stays() {
+        let store = Store::in_memory().unwrap();
+        init(&store).unwrap();
+        let ids: Vec<i64> = ["one\n", "two\n", "three\n"]
+            .iter()
+            .map(|text| {
+                let (stored, _) = store
+                    .config_insert("sw1", "running", text, "manual", "")
+                    .unwrap();
+                stored.id
+            })
+            .collect();
+        number(&store, "sw1").unwrap();
+        let chosen = expired(&store, "sw1", "running", 1).unwrap();
+        assert_eq!(chosen, ids[..2]);
+
+        pin(&store, ids[0], "needed to roll back change 7", 1).unwrap();
+        assert_eq!(delete(&store, &chosen).unwrap(), [ids[1]]);
+        let kept = version(&store, ids[0]).unwrap().expect("it is still there");
+        assert_eq!(kept.pins, ["needed to roll back change 7"]);
+        assert_eq!(kept.number, Some(1));
+        // Somebody else was quicker: nothing went by this hand.
+        assert_eq!(delete(&store, &chosen).unwrap(), Vec::<i64>::new());
+    }
 }

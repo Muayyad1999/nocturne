@@ -136,7 +136,7 @@ export function useVersion(versionId: number | null) {
   return useRpc<ConfigVersion[]>(
     'config.versions',
     { version_ids: [versionId] },
-    { enabled: versionId !== null, invalidateOn: STORED },
+    { enabled: versionId !== null, invalidateOn: HISTORY_TOPICS },
   );
 }
 

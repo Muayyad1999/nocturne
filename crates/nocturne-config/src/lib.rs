@@ -25,15 +25,15 @@ pub mod versions;
 
 use nocturne_app::{AppError, AppResult};
 
-/// Run work off the async runtime that reads, inflates, redacts or compares
-/// stored configurations: a hundred of them take long enough to hold up
+/// Run work off the async runtime that reads, inflates, redacts, compares or
+/// deletes stored configurations: a hundred of them take long enough to hold up
 /// everything else the application is doing.
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> AppResult<T> + Send + 'static,
 ) -> AppResult<T> {
     tokio::task::spawn_blocking(work).await.map_err(|err| {
         AppError::internal(format!(
-            "reading the stored configurations stopped unexpectedly: {err}"
+            "the work on the stored configurations stopped unexpectedly: {err}"
         ))
     })?
 }

@@ -74,9 +74,9 @@ count: a change that saves is one new version in each.
   the role stays `after`. `title` and `state` come from `changes.get`, asked by
   name; without the change feature the id is all there is, and a change whose
   record has been deleted is `gone`.
-* **Deleting.** `config.delete` never takes a pinned version, and takes the
-  newest one only when a whole history is deleted: the next backup is compared
-  with it. With `dry_run: true` it answers the same and deletes nothing, so that
+* **Deleting.** `config.delete` never takes a pinned version, not even one that
+  was pinned while the deletion was under way, and takes the newest one only
+  when a whole history is deleted: the next backup is compared with it. With `dry_run: true` it answers the same and deletes nothing, so that
   what goes is named before it goes. A deletion is audited by numbers ("Deleted
   versions 1, 3, 4 of the running-config of `SW1`") and publishes
   `config.deleted {device_ids, version_ids}`. A later backup counts on from the
@@ -178,7 +178,8 @@ Events: `compliance.finished {run_id, summary}`.
 * `config.intended.get/set/clear {device_id, text}` — the configuration (or
   the part of it) the device should have. Stored as a document; full files or
   fragments are both fine.
-* `config.drift {device_id}` → `{supported, commands: [..], warnings, diff}`:
+* `config.drift {device_id}` → `{supported, commands: [..], warnings, diff,
+  version_id, version_number, fetched_at, ..}`:
   `hier::remediate(latest running, intended, syntax)` — what would have to be
   sent to make the device match. `config.drift.fix {device_id}` →
   `{change_id}` via `changes.create` (intent `intended`).

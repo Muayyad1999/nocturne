@@ -778,14 +778,23 @@ fn remove(
     for versions in by_device.values_mut() {
         versions.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.id.cmp(&b.id)));
     }
-    let ids: Vec<i64> = by_device.values().flatten().map(|gone| gone.id).collect();
-    if dry_run {
-        result.deleted = ids.len();
-    } else {
-        result.deleted = db::delete(app.store(), &ids)?;
+    if !dry_run {
+        let ids: Vec<i64> = by_device.values().flatten().map(|gone| gone.id).collect();
+        let went: HashSet<i64> = db::delete(app.store(), &ids)?.into_iter().collect();
+        // Pinned since it was chosen, or taken by somebody else: neither was deleted here.
+        for id in ids.into_iter().filter(|id| !went.contains(id)) {
+            if db::version(app.store(), id)?.is_some() {
+                result.kept_pinned.push(id);
+            }
+        }
+        for versions in by_device.values_mut() {
+            versions.retain(|gone| went.contains(&gone.id));
+        }
+        by_device.retain(|_, versions| !versions.is_empty());
         announce_deleted(app, &by_device);
     }
     result.versions = by_device.into_values().flatten().collect();
+    result.deleted = result.versions.len();
     Ok(result)
 }
 
@@ -858,7 +867,7 @@ pub fn prune(app: &App, device_id: &str, kind: &str, keep: u32) -> AppResult<usi
     }
     // Numbers are given before anything goes, so that the next one is right.
     db::number(app.store(), device_id)?;
-    let removed = db::delete(app.store(), &expired)?;
+    let removed = db::delete(app.store(), &expired)?.len();
     tracing::debug!(
         device_id,
         kind,
@@ -1050,14 +1059,17 @@ pub(crate) fn register(router: &mut Router) {
                 let which = params
                     .replaced_before
                     .map_or(Which::Everything, Which::ReplacedBefore);
-                delete_of_device(&app, &device.id, params.kind, which, params.dry_run)
+                blocking(move || {
+                    delete_of_device(&app, &device.id, params.kind, which, params.dry_run)
+                })
+                .await
             }
             (None, Some(ids))
                 if !ids.is_empty()
                     && params.kind.is_none()
                     && params.replaced_before.is_none() =>
             {
-                delete_versions(&app, &ids, params.dry_run)
+                blocking(move || delete_versions(&app, &ids, params.dry_run)).await
             }
             _ => Err(AppError::invalid(
                 "name what to delete: either `device_id` (every stored version of that device, or with `kind` and `replaced_before` part of its history) or `version_ids`",
