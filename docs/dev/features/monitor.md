@@ -532,7 +532,7 @@ until the check's own next run, on its own schedule.
 | `checks.kinds` | → what a form can offer: each kind with its default timeout and whether it sees certificates |
 | `alerts.summary` | → `{open, by_severity, newest, on_screens: {firing, worst}}` — every open alert is counted, however many there are (`alerts.list` gives at most 2,000). `on_screens.firing` counts the open alerts in state `firing` (snoozed ones included: a snooze silences, it does not answer) whose `screens` holds at least one screen channel that exists and is switched on now; `worst` is the highest severity among them, `null` when there are none. It is what the desktop's tray and badge show, so a channel switched off takes its alerts out at once (Notifications, *Screen channels*) |
 | `maintenance.list` / `.save` / `.delete` | windows that mute alerts: `{id, name, scope, starts_at, ends_at, recurring?: weekly}` |
-| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or `null` — always `null` for a screen channel. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
+| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or that the vault does not give its secret, or `null` — always `null` for a screen channel. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
 
 ```rust
 struct Alert { id, rule_id?, rule_name, device_id?, device?, instance?, severity: info|low|medium|high|critical,
@@ -611,7 +611,20 @@ raised them, with a note that says why: `alerts.changed` for each, and the
 resolved notice of those whose firing notice went out. Dropped without a
 word, an alert would leave every screen it rang on ringing about a row that
 is no longer there to acknowledge, and an incident in a chat or a pager that
-never closes.
+never closes. None comes after them: raising asks, inside the transaction
+that writes the alert, whether the inventory still has the device
+(`not_found` otherwise), so an evaluation that was under way when it was
+deleted adds nothing.
+
+**What was not heard is looked for.** Both of these, a device deleted and a
+device taken off monitoring, are heard of from `devices.changed`, and an
+event can be missed: the application closes a moment after the click, or the
+bus has dropped it by the time this feature gets to it (it keeps so many, and
+one busy terminal fills it). So the devices that open alerts are about are
+compared with the inventory at every start and whenever this feature has
+fallen behind the bus, and what those events would have ended is ended then.
+An inventory that cannot be read is not a device that is gone: its alerts
+stay.
 
 **One key, one open alert** holds under concurrency: looking for the open
 alert and writing the new one (or the counted one, the acknowledged one, the
@@ -836,8 +849,8 @@ e-mail, screen.
   every webhook and e-mail of the other, which does not know the kind. The
   same goes for what a later build stores in turn: screen channels this one
   cannot read cost the screens and nothing else — said in the log, with the
-  alert recorded and everybody else told — and a kind of the others it does
-  not know leaves the screens ringing.
+  alert recorded, everybody else told and the open alerts counted — and a
+  kind of the others it does not know leaves the screens ringing.
 * *Which screens an alert reaches* (`Alert.screens`) is decided once, in
   the transaction that sets `notified_at` (`alerts::announce_if_due`, at
   the raise, a later sighting or evaluation, or the scheduler's pass): the
@@ -922,7 +935,12 @@ on the channel as stored, and only an edit changes it. The audit entry of
 the test says `A test message to `<name>` was not sent`. So that nobody
 learns of it from the first alert that was lost, `notify.channels.list`
 gives each channel `refused`: the same `<why>`, worked out for each answer
-from the channel as stored, or `null` — and the channel screen shows it.
+from the channel as stored, or `null` — and the channel screen shows it. The
+same place says that a channel's secret cannot be read, in the vault's own
+words: after a restart with a master password, every channel that has one
+sends nothing until the password has been entered. The list itself answers
+all the same, because the screens take their sounds from it, and an alarm
+that needs no secret must not fall silent over a webhook that does.
 A save that succeeds drops a `last_error` that was such a refusal: it has
 just passed the rules the refusal named, and the stale words would tell the
 person to do what they have just done.
@@ -1064,7 +1082,9 @@ sighting and at the scheduler's pass, from the channels as they are then;
 later severity, and the resolved notice marking the same channels; none for
 an alert announced before screen channels existed; the alerts about a
 deleted device ending for everybody who was told, and only for them, before
-they go with it; a screen channel marked
+they go with it, also when one of them cannot be read, when the deletion was
+pushed off the bus, and when the application closed before it was heard of,
+and none raised about it afterwards; a screen channel marked
 sent for both notices in place, with nothing delivered or logged; a test
 publishing one `notify.screen_tested` and audited, also while the channel is
 switched off; `alerts.summary` counting firing alerts on screen channels
@@ -1083,8 +1103,10 @@ was held back never ringing; nothing sent for a screen channel, by any of its
 methods, even with a URL in the vault under its id; a build from before
 screen channels reading every channel it knows after everything that writes
 one has run, and channels a later build wrote, of either sort, costing their
-own notices and never an alert; a storm of alerts marking the channel while
-it is switched off,
+own notices and never an alert, a raise for another channel or the count of
+what is open; the screens ringing, listed, saved and tested while the vault
+is locked, with every other channel saying what the vault keeps from it; a
+storm of alerts marking the channel while it is switched off,
 renamed and deleted, a hundred times over, undoing none of it; the summary
 right for 2,600 open alerts of which the oldest is the one critical; real
 restarts on one data directory never adding the built-in channel twice or

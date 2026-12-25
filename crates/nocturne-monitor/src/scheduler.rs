@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use nocturne_app::{App, inventory};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::settings::MonitorSettings;
@@ -309,11 +309,19 @@ pub fn run_maintenance(app: &App, now: i64) -> nocturne_app::AppResult<()> {
 
 /// React to what other features announce.
 async fn events(app: App, mut stream: tokio::sync::broadcast::Receiver<nocturne_app::Event>) {
+    // What went by while the application was closing the last time.
+    catch_up(&app);
     loop {
         let event = match stream.recv().await {
             Ok(event) => event,
-            // Falling behind the bus loses notifications, not state.
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            // Behind by more than the bus keeps, which takes one busy
+            // terminal while this task is ending a large site's alerts. A
+            // configuration change that went by is a notice nobody gets; a
+            // device that did leaves alerts nothing else would ever close.
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                catch_up(&app);
+                continue;
+            }
             Err(_) => return,
         };
         match event.topic.as_str() {
@@ -333,6 +341,27 @@ async fn events(app: App, mut stream: tokio::sync::broadcast::Receiver<nocturne_
             _ => {}
         }
     }
+}
+
+/// Close what is open about devices that were deleted, or taken off
+/// monitoring, without this feature hearing of it: published as the
+/// application closed, or pushed off the bus before this task got to it.
+///
+/// Gone is a device the inventory says is not there. One it cannot read is
+/// not: nothing is known about that, and its alerts stay.
+fn catch_up(app: &App) {
+    let devices = match alerts::devices_with_open(app) {
+        Ok(devices) => devices,
+        Err(err) => {
+            tracing::warn!(%err, "the open alerts could not be read, so none of a deleted device was looked for");
+            return;
+        }
+    };
+    let (gone, there): (Vec<String>, Vec<String>) = devices
+        .into_iter()
+        .partition(|id| inventory::get(app, id).is_err_and(|err| err.code == "not_found"));
+    forget_devices(app, &json!({"ids": gone}));
+    stand_down_unmonitored(app, &json!({"ids": there}));
 }
 
 /// Close the rule alerts of every device in a `devices.changed` event whose
@@ -358,10 +387,7 @@ fn stand_down_unmonitored(app: &App, payload: &Value) {
     }
     if any {
         // Its checks have just stopped counting as up or down.
-        app.publish(
-            "monitor.status_changed",
-            &serde_json::json!({"what": "checks"}),
-        );
+        app.publish("monitor.status_changed", &json!({"what": "checks"}));
     }
 }
 

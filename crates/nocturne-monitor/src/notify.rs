@@ -295,24 +295,40 @@ fn logs_in_in_clear(settings: &EmailSettings, has_password: bool) -> bool {
 /// `deliver` makes before it sends, made without sending. Only a channel
 /// stored before a rule existed can fail them — a save refuses what would —
 /// and after an upgrade nothing else shows it until an alert is lost.
-fn refusal(app: &App, channel: &Channel) -> AppResult<Option<&'static str>> {
-    Ok(match channel.kind {
+///
+/// Or its secret cannot be read, which is how every channel that has one is
+/// after a restart until the master password has been entered. That is said
+/// of the channel too, and is not a failure of the list: the screens take
+/// their sounds from the same list, and an alarm that needs no secret must
+/// not fall silent over a webhook that does.
+fn refusal(app: &App, channel: &Channel) -> Option<String> {
+    let secret = match channel.kind {
+        // Nothing is sent, so nothing can go where it should not, and there
+        // is no vault entry to read.
+        ChannelKind::Screen => return None,
+        ChannelKind::Email
+        | ChannelKind::Webhook
+        | ChannelKind::Slack
+        | ChannelKind::Teams
+        | ChannelKind::Discord => match secret(app, channel) {
+            Ok(secret) => secret,
+            Err(err) => return Some(err.message),
+        },
+    };
+    let why = if channel.kind.is_webhook() {
+        secret
+            .filter(|url| !url.trim().is_empty())
+            .and_then(|url| usable_url(url.trim(), channel.own_network).err())
+    } else {
         // A password stored without a user name is never sent, so only the
         // user name decides whether this would log in.
-        ChannelKind::Email => channel
+        channel
             .email
             .as_ref()
             .filter(|settings| logs_in_in_clear(settings, false))
-            .map(|_| LOGIN_IN_CLEAR),
-        ChannelKind::Webhook | ChannelKind::Slack | ChannelKind::Teams | ChannelKind::Discord => {
-            secret(app, channel)?
-                .filter(|url| !url.trim().is_empty())
-                .and_then(|url| usable_url(url.trim(), channel.own_network).err())
-        }
-        // Nothing is sent, so nothing can go where it should not, and there
-        // is no vault entry to read.
-        ChannelKind::Screen => None,
-    })
+            .map(|_| LOGIN_IN_CLEAR)
+    };
+    why.map(str::to_string)
 }
 
 /// How a refusal starts, wherever it is written.
@@ -595,16 +611,24 @@ pub fn targets(app: &App, audience: &Audience) -> AppResult<Vec<Channel>> {
 }
 
 /// The first of `wanted` that is not the id of a notification channel.
+///
+/// Whether there is one, and not what it says: a channel this build cannot
+/// read is still there, and an alert is not refused because of one it is not
+/// even for.
 pub fn unknown_channel(app: &App, wanted: &[String]) -> AppResult<Option<String>> {
-    let known = every_channel(app)?;
-    Ok(wanted
-        .iter()
-        .find(|id| !known.iter().any(|channel| &channel.id == *id))
-        .cloned())
+    let there = |collection: &str, id: &str| -> AppResult<bool> {
+        Ok(app.store().get::<Value>(collection, id)?.is_some())
+    };
+    for id in wanted {
+        if !there(CHANNELS, id)? && !there(SCREENS, id)? {
+            return Ok(Some(id.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// The screen channels that are switched on: what [`screens_for`] chooses
-/// from and what `alerts.summary` counts against.
+/// from.
 pub fn enabled_screens(app: &App) -> AppResult<Vec<Channel>> {
     let mut screens: Vec<Channel> = app.store().list(SCREENS)?;
     screens.retain(|channel| channel.enabled);
@@ -792,9 +816,9 @@ struct Listed {
     #[serde(flatten)]
     channel: Channel,
     /// Why nothing is sent to this channel as it is stored — the words its
-    /// test gives after `nothing was sent:` — or `None`. Worked out for each
-    /// answer, never stored.
-    refused: Option<&'static str>,
+    /// test gives after `nothing was sent:` — or because the vault does not
+    /// give its secret, or `None`. Worked out for each answer, never stored.
+    refused: Option<String>,
 }
 
 /// A refusal of `notify.channels.save`, with the field of the form it is
@@ -1217,15 +1241,13 @@ pub fn register(router: &mut Router) {
         |app: App, _: nocturne_app::NoParams| async move {
             let mut channels = every_channel(&app)?;
             channels.sort_by_key(|channel| channel.name.to_lowercase());
-            channels
+            Ok(channels
                 .into_iter()
-                .map(|channel| {
-                    Ok(Listed {
-                        refused: refusal(&app, &channel)?,
-                        channel,
-                    })
+                .map(|channel| Listed {
+                    refused: refusal(&app, &channel),
+                    channel,
                 })
-                .collect::<AppResult<Vec<_>>>()
+                .collect::<Vec<_>>())
         },
     );
     router.add(

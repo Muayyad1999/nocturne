@@ -30,13 +30,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nocturne_app::model::{Device, Transport};
+use nocturne_app::model::{Device, Transport, collections::DEVICES};
 use nocturne_app::store::LogEntry;
 use nocturne_app::{App, AppError, AppResult, inventory};
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::db::collections::{RULES, SCREENS};
 use crate::model::{Alert, AlertRule, AlertState, Channel, Severity};
 use crate::notify::{Audience, Stage};
 use crate::settings::MonitorSettings;
@@ -198,6 +199,28 @@ pub fn open_by_key(app: &App, dedup_key: &str) -> AppResult<Option<Alert>> {
     app.store().with(|conn| open_with_key(conn, dedup_key))
 }
 
+/// Whether the inventory still holds a device.
+fn in_inventory(conn: &Connection, device_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM docs WHERE collection = ?1 AND id = ?2)",
+        params![DEVICES, device_id],
+        |row| row.get(0),
+    )
+}
+
+/// The devices something is open about, each once.
+pub(crate) fn devices_with_open(app: &App) -> AppResult<Vec<String>> {
+    app.store().with(|conn| {
+        conn.prepare_cached(
+            "SELECT DISTINCT device_id FROM monitor_alerts
+             WHERE state IN ('firing', 'acknowledged') AND device_id IS NOT NULL
+             ORDER BY device_id",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect()
+    })
+}
+
 /// Every alert that has not resolved yet for a device.
 pub fn open_of_device(app: &App, device_id: &str) -> AppResult<Vec<Alert>> {
     app.store().with(|conn| {
@@ -220,9 +243,14 @@ pub fn open_of_device(app: &App, device_id: &str) -> AppResult<Vec<Alert>> {
 /// and whoever was sent it would keep an incident that never closes. It is
 /// the end a device gets whose monitoring is switched off
 /// (`rules::stand_down`), here for every alert about it, whoever raised it:
-/// there is no device left for any of them to be true of.
+/// there is no device left for any of them to be true of. None can come
+/// after these: [`fire`] raises nothing about a device that is gone.
 pub fn forget_device(app: &App, device_id: &str, now: i64) -> AppResult<()> {
-    for alert in open_of_device(app, device_id)? {
+    let open = open_of_device(app, device_id).unwrap_or_else(|err| {
+        tracing::warn!(%err, "the alerts about a deleted device could not be read, so they go without a word");
+        Vec::new()
+    });
+    for alert in open {
         let channels = rule_channels(app, &alert);
         let ended = resolve(
             app,
@@ -347,13 +375,6 @@ pub struct OnScreens {
 /// at the most: a site going dark raises more, and the ones such a list
 /// drops are the oldest, which is where its cause is.
 pub fn summary(app: &App) -> AppResult<Summary> {
-    // As the channels are now, not as they were at the announcement: a
-    // channel switched off takes its alerts out of the count at once.
-    let ringing: Vec<String> = notify::enabled_screens(app)?
-        .into_iter()
-        .map(|channel| channel.id)
-        .collect();
-    let ringing = serde_json::to_string(&ringing)?;
     app.store().with(|conn| {
         let mut open = 0;
         let mut by_severity = std::collections::BTreeMap::new();
@@ -374,12 +395,19 @@ pub fn summary(app: &App) -> AppResult<Summary> {
             [],
             row_to_alert,
         ))?;
+        // As the channels are now, not as they were at the announcement: a
+        // channel switched off takes its alerts out of the count at once.
+        // Asked of the stored documents, not of channels read from them: how
+        // many alerts are open is not to become an error because of a sound
+        // this build does not know.
         let on_screens = conn.query_row(
             "SELECT COUNT(*), MAX(severity) FROM monitor_alerts
              WHERE state = 'firing' AND EXISTS (
-                 SELECT 1 FROM json_each(body, '$.screens') AS rang
-                 WHERE rang.value IN (SELECT value FROM json_each(?1)))",
-            params![ringing],
+                 SELECT 1 FROM json_each(monitor_alerts.body, '$.screens') AS rang
+                 WHERE rang.value IN (
+                     SELECT docs.id FROM docs
+                     WHERE docs.collection = ?1 AND json_extract(docs.body, '$.enabled')))",
+            params![SCREENS],
             |row| {
                 Ok(OnScreens {
                     firing: u64::from(row.get::<_, u32>(0)?),
@@ -516,12 +544,7 @@ fn rule_channels(app: &App, alert: &Alert) -> Vec<String> {
     alert
         .rule_id
         .as_deref()
-        .and_then(|id| {
-            app.store()
-                .get::<AlertRule>(crate::db::collections::RULES, id)
-                .ok()
-                .flatten()
-        })
+        .and_then(|id| app.store().get::<AlertRule>(RULES, id).ok().flatten())
         .map(|rule| rule.notify)
         .unwrap_or_default()
 }
@@ -543,6 +566,8 @@ fn publish(app: &App, alert: &Alert, notification: Option<Stage>) {
 /// brings an observation the key's alert has already seen counts nothing
 /// and returns that alert as it stands — unless the alert's firing notice
 /// was being held back and no longer is, in which case this call sends it.
+/// `not_found`, and nothing recorded, when the device it is about has been
+/// deleted.
 pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     let device = spec
         .device_id
@@ -579,7 +604,18 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     let announces =
         |alert: &Alert| about(alert) && (alert.rule_id.is_none() || alert.rule_id == rule);
 
-    let (alert, sighting, announce) = app.store().transaction(|tx| {
+    let told = app.store().transaction(|tx| {
+        // The device was there when this call began, and can have been
+        // deleted since: evaluating a poll takes a moment. Asked here, where
+        // the deletion either has happened or has not: an alert written
+        // before it is ended with the device ([`forget_device`]), and one
+        // that came after would ring for good, about a device that nothing
+        // looks at again.
+        if let Some(id) = &spec.device_id
+            && !in_inventory(tx, id)?
+        {
+            return Ok(None);
+        }
         let (mut alert, sighting) = match open_with_key(tx, &spec.dedup_key)? {
             Some(seen)
                 if spec
@@ -596,10 +632,10 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                 let mut alert = seen.clone();
                 alert.muted_by_maintenance = muted;
                 if !announces(&alert) || !announce_if_due(&mut alert, &look, &rule_channels) {
-                    return Ok((seen, Sighting::AlreadySeen, false));
+                    return Ok(Some((seen, Sighting::AlreadySeen, false)));
                 }
                 write(tx, &alert)?;
-                return Ok((alert, Sighting::AlreadySeen, true));
+                return Ok(Some((alert, Sighting::AlreadySeen, true)));
             }
             Some(mut alert) => {
                 alert.count += 1;
@@ -632,7 +668,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                     && let Some(last) = last_with_key(tx, &spec.dedup_key)?
                     && observed < last.last_seen_at
                 {
-                    return Ok((last, Sighting::AlreadySeen, false));
+                    return Ok(Some((last, Sighting::AlreadySeen, false)));
                 }
                 let alert = Alert {
                     id: nocturne_app::util::new_id(),
@@ -666,8 +702,14 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
         };
         let announce = announces(&alert) && announce_if_due(&mut alert, &look, &rule_channels);
         write(tx, &alert)?;
-        Ok((alert, sighting, announce))
+        Ok(Some((alert, sighting, announce)))
     })?;
+    let Some((alert, sighting, announce)) = told else {
+        return Err(AppError::not_found(format!(
+            "device `{}`",
+            spec.device_id.as_deref().unwrap_or_default()
+        )));
+    };
 
     match sighting {
         Sighting::AlreadySeen if !announce => return Ok((alert, false)),

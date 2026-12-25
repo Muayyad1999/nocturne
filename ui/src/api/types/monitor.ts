@@ -409,8 +409,9 @@ export interface ChannelRow extends Channel {
    * channel saved before a rule existed can have one (an `http://` webhook not
    * marked `own_network`, an e-mail channel set to log in without STARTTLS),
    * since a save refuses what breaks a rule; it is worked out for each answer,
-   * so a list shows it before any alert is lost. Always `null` for a screen
-   * channel.
+   * so a list shows it before any alert is lost. Or the vault does not give the
+   * channel's secret, in the vault's own words: it is locked until the master
+   * password has been entered. Always `null` for a screen channel.
    */
   refused: string | null;
 }
