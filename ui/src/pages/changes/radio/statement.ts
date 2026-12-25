@@ -1,0 +1,76 @@
+/**
+ * What typing the device's name confirms.
+ *
+ * A move home is sent into a link nobody can test, and may go ahead of a
+ * revert still armed at the far end, so the person has to be told exactly
+ * what the typed name stands for ("The order, exactly", a move home). For
+ * every other radio change the name stands for the hits found in its plan.
+ */
+
+import type { Channel, Plan } from '@/api/types/changes';
+import { hitKindLabel } from '../change';
+import { ledgerTime, restoresText, type Ledger } from './ledger';
+import { channelText, type RadioFacts } from './words';
+
+/** What is known of the reverts still armed at the far end. */
+export type ArmedThere =
+  | { status: 'loading' }
+  /** Not readable, or this engine keeps no list. */
+  | { status: 'not known' }
+  | { status: 'read'; ledger: Ledger };
+
+export interface Statement {
+  lead: string;
+  points: string[];
+}
+
+/** For a radio plan with protected hits; nothing otherwise, because no name is asked for. */
+export function statementOf(facts: RadioFacts, plan: Plan, armed: ArmedThere): Statement | undefined {
+  if (plan.protected_hits.length === 0) return undefined;
+  return facts.plan?.home || facts.plan?.link_down
+    ? moveHome(facts, armed)
+    : {
+        lead: `Typing the name of ${facts.device} confirms that you have read what was found, and accept it:`,
+        points: [...new Set(plan.protected_hits.map((hit) => hitKindLabel(hit.kind)))],
+      };
+}
+
+function moveHome(facts: RadioFacts, armed: ArmedThere): Statement {
+  const { device, peer, plan, lab } = facts;
+  const to = plan?.to ? channelText(plan.to) : 'the home channel';
+  return {
+    lead: `Typing the name of ${device} confirms that you accept all of this:`,
+    points: [
+      'The link is down now, or may be by the time this is sent.',
+      `Nocturne could not test the path, the signal or the list of ${peer.name} before sending. The list the plan shows is the one last read, with its date.`,
+      ...revertsAhead(peer.name, plan?.to, armed, lab),
+      `If ${peer.name} does not register on ${to}, ${device} is left exactly as it was found.`,
+    ],
+  };
+}
+
+/** Whether a list of places to look holds a frequency as a plain number, `default,5745` for one. */
+function looksOn(value: string, mhz: number): boolean {
+  return value.split(/[^0-9]+/).includes(String(mhz));
+}
+
+function revertsAhead(peer: string, to: Channel | undefined, armed: ArmedThere, lab: boolean): string[] {
+  switch (armed.status) {
+    case 'loading':
+      return [`Whether a revert is still armed on ${peer} is being read.`];
+    case 'not known':
+      return [
+        `Whether a revert is still armed on ${peer} could not be read here. If the plan goes ahead of one, its notes say which, and it may still run.`,
+      ];
+    case 'read':
+      return armed.ledger.open
+        .filter((row) => row.end === 'peer')
+        .map(({ entry }) => {
+          const which = `The revert on ${peer}, armed at ${ledgerTime(entry.armed_at, lab)} and due at ${ledgerTime(entry.due_at, lab)}, may still run`;
+          if (entry.restores.length === 0) return `${which}. It changes nothing on the radio.`;
+          const looks = to && entry.restores.some(({ value }) => looksOn(value, to.control_mhz));
+          return `${which} and put ${restoresText(entry)}, ${looks ? 'which looks on' : 'which does not look on'} ${to ? channelText(to) : 'the home channel'}.`;
+        });
+  }
+}
+

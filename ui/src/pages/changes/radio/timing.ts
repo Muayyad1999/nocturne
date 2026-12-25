@@ -1,0 +1,175 @@
+/**
+ * How long a radio change may take, and when its plan stops counting.
+ *
+ * Every figure is the plan's own. Nothing here counts down: the time left on
+ * an armed revert is read from the device, never taken from a stopwatch, so a
+ * browser has no business showing one.
+ */
+
+import { channelText, inSeconds, startPeer, type RadioFacts } from './words';
+
+export interface KeyFigure {
+  id: 'follow' | 'outage' | 'guard' | 'return';
+  label: string;
+  seconds: number;
+  /** What it rests on, or what it is counted from. */
+  note: string;
+}
+
+/** The figures a person approves by, for the top of the plan. */
+export function keyFigures(facts: RadioFacts): KeyFigure[] {
+  const { step, device, peer, plan } = facts;
+  if (!plan) return [];
+  const guard = plan.guard ?? undefined;
+  const figures: KeyFigure[] = [];
+  if (step === 'retune') {
+    figures.push({
+      id: 'follow',
+      label: 'Follow deadline',
+      seconds: plan.follow_deadline_s,
+      note: plan.follow_set_by || (plan.measured ? 'measured on this link' : 'estimated'),
+    });
+  }
+  const down = step === 'retune' || step === 'survey' || plan.link_effect !== 'none';
+  if (down && step !== 'guard_remove' && plan.outage_worst_s > 0) {
+    figures.push({
+      id: 'outage',
+      label: 'Worst-case outage',
+      seconds: plan.outage_worst_s,
+      note:
+        step === 'retune'
+          ? 'forward, not confirmed, put back, home'
+          : step === 'survey'
+            ? `until ${peer.name} is registered again`
+            : 'if the radio restarts and does not come straight back',
+    });
+  }
+  if (guard) {
+    figures.push({
+      id: 'guard',
+      label: step === 'drill' ? 'The revert runs after' : 'Dead-man runs after',
+      seconds: guard.delay_s,
+      note: step === 'drill' ? 'each time it is armed' : `on ${device}, unless it is removed first`,
+    });
+  }
+  if (step === 'survey' && plan.return_deadline_s > 0) {
+    figures.push({
+      id: 'return',
+      label: 'Wait for the link',
+      seconds: plan.return_deadline_s,
+      note: 'after the survey, before it counts as not back',
+    });
+  }
+  return figures;
+}
+
+export interface Moment {
+  id: string;
+  /** Seconds after the frequency, or the list, is set. */
+  at_s: number;
+  title: string;
+  detail?: string;
+}
+
+export interface Timing {
+  /** What the seconds are counted from. */
+  from: string;
+  moments: Moment[];
+}
+
+/**
+ * The deadlines of a change that takes a link away and has to bring it back,
+ * in the order they fall. The other kinds have no more than their key figures.
+ */
+export function timingOf(facts: RadioFacts): Timing | undefined {
+  const { step, device, peer, plan } = facts;
+  if (!plan || (step !== 'retune' && step !== 'prepare')) return undefined;
+  const guard = plan.guard ?? undefined;
+  if (step === 'prepare' && !guard) return undefined;
+  const to = plan.to ? channelText(plan.to) : 'the new channel';
+  const from = plan.from ? channelText(plan.from) : 'the old channel';
+  const moments: Moment[] = [];
+
+  if (step === 'retune') {
+    moments.push(
+      { id: 'set', at_s: 0, title: `${to} is set`, detail: 'The link is down from here on.' },
+      {
+        id: 'follow',
+        at_s: plan.follow_deadline_s,
+        title: `${startPeer(peer)} is registered on ${to}, or ${from} is set again`,
+        detail: `The follow deadline: ${plan.follow_set_by || (plan.measured ? 'measured on this link' : 'estimated')}.`,
+      },
+    );
+    if (peer.read) {
+      moments.push({
+        id: 'management',
+        at_s: plan.follow_deadline_s + plan.management_return_s,
+        title: `${peer.name} answers Nocturne, or ${from} is set again`,
+        detail: `Up to ${inSeconds(plan.management_return_s)} after it registered: routing and bridging need their own time.`,
+      });
+    }
+    if (guard) {
+      moments.push({
+        id: 'guard',
+        at_s: guard.delay_s,
+        title: `The dead-man sets ${from}, unless it was removed`,
+        detail: `Counted by ${device} itself, from the moment it was armed.`,
+      });
+    }
+    moments.push({
+      id: 'worst',
+      at_s: plan.outage_worst_s,
+      title: 'The link is home again, or Nocturne says that it did not come back',
+      detail: `The worst case: ${peer.name} has up to ${inSeconds(plan.return_deadline_s)} to find its way back to ${from}.`,
+    });
+  } else {
+    moments.push(
+      { id: 'set', at_s: 0, title: 'The new list is set', detail: 'The session may be lost from here on.' },
+      {
+        id: 'follow',
+        at_s: plan.follow_deadline_s + plan.management_return_s,
+        title: `${device} answers with the list as planned, or the old list is put back`,
+      },
+    );
+    if (guard) {
+      moments.push({
+        id: 'guard',
+        at_s: guard.delay_s,
+        title: 'The dead-man puts the old list back, unless it was removed',
+        detail: `Counted by ${device} itself, from the moment it was armed.`,
+      });
+    }
+    if (plan.outage_worst_s > 0) {
+      moments.push({
+        id: 'worst',
+        at_s: plan.outage_worst_s,
+        title: 'The worst case',
+        detail: `By then ${device} is back with its old list, or the change fails and says what may still be armed there.`,
+      });
+    }
+  }
+  moments.sort((a, b) => a.at_s - b.at_s);
+  return {
+    from: step === 'retune' ? 'Counted from the moment the frequency is set.' : 'Counted from the moment the list is set.',
+    moments,
+  };
+}
+
+// ------------------------------------------------------------------ the lapse
+
+/** What the engine allows where the setting could not be read (`changes.radio.plan_valid_h`). */
+export const PLAN_VALID_H = 12;
+
+export interface Lapse {
+  at: number;
+  hours: number;
+  /** By this computer's clock. The engine judges by its own, so this only warns. */
+  lapsed: boolean;
+}
+
+/** When a planned radio change can no longer be approved or applied. */
+export function lapseOf(plannedAt: number, validHours: number | null | undefined, now: number): Lapse {
+  const hours = validHours != null && validHours > 0 ? validHours : PLAN_VALID_H;
+  const at = plannedAt + hours * 3_600_000;
+  return { at, hours, lapsed: now >= at };
+}
