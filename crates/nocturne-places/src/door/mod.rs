@@ -12,7 +12,7 @@ use nocturne_app::{App, AppBuilder, AppError, AppResult};
 use nocturne_cabling::op::MAX_OPS;
 
 pub use types::{
-    Applied, AppliedOp, ApplyParams, Counts, Item, MovedRow, Request, SiteFill, Status,
+    Applied, AppliedOp, ApplyParams, Counts, Item, MovedRow, Request, SiteFill, Status, day,
 };
 
 use crate::out::Caller;

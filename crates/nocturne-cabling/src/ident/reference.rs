@@ -51,6 +51,14 @@ impl RefKind {
         }
     }
 
+    /// What a person calls it, in a sentence.
+    pub const fn spoken(self) -> &'static str {
+        match self {
+            RefKind::Gear => "thing",
+            other => other.word(),
+        }
+    }
+
     pub fn from_word(word: &str) -> Option<RefKind> {
         RefKind::ALL.into_iter().find(|kind| kind.word() == word)
     }
