@@ -1,0 +1,205 @@
+[
+ {
+  "name": "an unknown parameter of the vault is passed over",
+  "file": "crates/nocturne-app/src/vault/rpc.rs",
+  "old": "if given.keys().any(|name| !known.contains(&name.as_str())) {",
+  "new": "if known.is_empty() && given.keys().any(|name| !known.contains(&name.as_str())) {",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "nothing said about what to do takes the password away",
+  "file": "crates/nocturne-app/src/vault/rpc.rs",
+  "old": "        (None, false) => {\n            return Err(refused(\n                \"new\",\n                \"say what to do: `new` sets or changes the master password, `remove: true` takes it away\",\n            ));\n        }",
+  "new": "        (None, false) => Change::Remove,",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "the next try is not held back",
+  "file": "crates/nocturne-app/src/vault/attempts.rs",
+  "old": "tokio::time::sleep_until(last + pause(streak.wrong)).await;",
+  "new": "let _ = last + pause(streak.wrong);",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "a crowd that tries passwords is let in",
+  "file": "crates/nocturne-app/src/vault/attempts.rs",
+  "old": "const PLACES: usize = 4;",
+  "new": "const PLACES: usize = 4000;",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "the right password does not end the row of wrong ones",
+  "file": "crates/nocturne-app/src/vault/attempts.rs",
+  "old": "    pub fn right(&mut self) {\n        *self.streak = Streak::default();",
+  "new": "    pub fn right(&mut self) {\n        self.streak.last = None;",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "an unlocking is not told to anybody",
+  "file": "crates/nocturne-app/src/vault/rpc.rs",
+  "old": "        app.publish(\"vault.changed\", &status);\n        Ok(status)\n    });",
+  "new": "        Ok(status)\n    });",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "what was typed is in the audit entry",
+  "file": "crates/nocturne-app/src/vault/rpc.rs",
+  "old": "                json!({ \"method\": method }),\n            );\n            return Err(match (wait",
+  "new": "                json!({ \"method\": method, \"details\": err.details, \"typed\": \"correct horse batter\" }),\n            );\n            return Err(match (wait",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "a locked vault is not told from a wrong password",
+  "file": "crates/nocturne-app/src/error.rs",
+  "old": "        .with_details(json!({ \"reason\": VAULT_LOCKED }))",
+  "new": "        .with_details(json!({ \"reason\": VAULT_LOCKED.len() }))",
+  "test": "cargo test -p nocturne-app --lib -- vault:: connect::tests::only_what"
+ },
+ {
+  "name": "trusting one key settles whatever was refused",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "refusal.mismatch.presented.fingerprint == record.fingerprint",
+  "new": "!refusal.mismatch.presented.fingerprint.is_empty()",
+  "test": "cargo test -p nocturne-app --lib -- hostkeys"
+ },
+ {
+  "name": "a misspelled port is the usual one",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "#[serde(deny_unknown_fields)]\nstruct HostParams {",
+  "new": "struct HostParams {",
+  "test": "cargo test -p nocturne-app --lib -- hostkeys"
+ },
+ {
+  "name": "every poll writes the same changed key down again",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "                if first {",
+  "new": "                if first || port > 0 {",
+  "test": "cargo test -p nocturne-app --lib -- hostkeys"
+ },
+ {
+  "name": "nobody is told that a key was trusted",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "    changed(app, &record.host, record.port);\n    Ok(record)",
+  "new": "    Ok(record)",
+  "test": "cargo test -p nocturne-app --lib -- hostkeys"
+ },
+ {
+  "name": "a notice behind the lock is not kept",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    if !behind_the_lock(app, channel)? {\n        return Ok(false);",
+  "new": "    if !behind_the_lock(app, channel)? || !channel.id.is_empty() {\n        return Ok(false);",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a poll that asked nobody counts as a failure",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "poll.unknown = !poll.ok && (!asked ||",
+  "new": "poll.unknown = !poll.ok && plan.snmp && !plan.snmp && (!asked ||",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "nobody is let in when the vault is opened",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "            let_in(&state, &devices, &services, now);",
+  "new": "            let _ = |all| let_in(&state, &devices, all, now);",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a kept notice is sent although it is over",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "    if alert.state != AlertState::Firing {\n        return Ok(Late::Drop);\n    }\n    let device = alert",
+  "new": "    if alert.state != AlertState::Firing {\n        return Ok(Late::Send);\n    }\n    let device = alert",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::only_cli"
+ },
+ {
+  "name": "a forwarder does not wait for its address",
+  "file": "crates/nocturne-logs/src/forward/deliver.rs",
+  "old": "if outlet.is_none() && needs_the_vault(forwarder) && app.vault().is_locked() {",
+  "new": "if outlet.is_none() && needs_the_vault(forwarder) && app.vault().is_locked() && batch.is_empty() {",
+  "test": "cargo test -p nocturne-logs --test forwarding -- vault"
+ },
+ {
+  "name": "a change reported behind the lock is tried and forgotten",
+  "file": "crates/nocturne-config/src/backup.rs",
+  "old": ".partition(|target| connect::waits_for_the_vault(app, &target.device));",
+  "new": ".partition(|target| target.device.id.is_empty() && connect::waits_for_the_vault(app, &target.device));",
+  "test": "cargo test -p nocturne-config --test backups -- vault"
+ },
+ {
+  "name": "unattended work runs into the locked vault",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "    if !app.vault().is_locked() {",
+  "new": "    if !app.vault().is_locked() || action.method != \"x\" {",
+  "test": "cargo test -p nocturne-automation --test schedules --test triggers --no-fail-fast"
+ },
+ {
+  "name": "a held burst is as old as the first it heard",
+  "file": "crates/nocturne-automation/src/triggers.rs",
+  "old": "entry.fire_at = now;",
+  "new": "let _ = now;",
+  "test": "cargo test -p nocturne-automation --test schedules --test triggers --no-fail-fast"
+ },
+ {
+  "name": "a message goes to the model while the vault is locked",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "    if app.vault().is_locked() {",
+  "new": "    if app.vault().is_locked() && app.vault().exists(\"x\").is_err() {",
+  "test": "cargo test -p nocturne-assistant --test secrets -- vault"
+ },
+ {
+  "name": "a device only logged in to is measured against its polls",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "    poll_ms.max(login_ms)",
+  "new": "    poll_ms.min(login_ms.max(poll_ms))",
+  "test": "cargo test -p nocturne-ops --test reports"
+ },
+ {
+  "name": "a password file its group can read is taken",
+  "file": "crates/nocturne-server/src/vault_password.rs",
+  "old": "if mode & 0o077 == 0 {",
+  "new": "if mode & 0o007 == 0 {",
+  "test": "cargo test -p nocturne-server --lib -- vault_password"
+ },
+ {
+  "name": "an access list that is not understood lets nobody in",
+  "file": "crates/nocturne-server/src/vault_password/access.rs",
+  "old": "            .find_map(|flag| flags.strip_prefix(flag))?;",
+  "new": "            .find_map(|flag| flags.strip_prefix(flag))\n            .unwrap_or(\"\");",
+  "test": "cargo test -p nocturne-server --lib -- vault_password"
+ },
+ {
+  "name": "the password is printed with what holds it",
+  "file": "crates/nocturne-server/src/vault_password.rs",
+  "old": "write!(f, \"Password from `{}`\", self.file.display())",
+  "new": "write!(f, \"Password from `{}`: {}\", self.file.display(), self.text)",
+  "test": "cargo test -p nocturne-server --lib -- vault_password"
+ },
+ {
+  "name": "the server does not open the vault at start",
+  "file": "crates/nocturne-server/src/vault_password.rs",
+  "old": "        if state == \"open\" {",
+  "new": "        if state != \"nothing\" {",
+  "test": "cargo test -p nocturne-server --test it -- binary"
+ },
+ {
+  "name": "the toast stays on the answers of its question",
+  "file": "ui/src/app/HostKeyDialog/HostKeyDialog.tsx",
+  "old": "if (said !== undefined) toast.dismiss(said);",
+  "new": "if (said === -1) toast.dismiss(said);",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a dismissed question comes back with every poll",
+  "file": "ui/src/app/HostKeyDialog/asked.ts",
+  "old": "return useHostKeyQuestions.getState().kept[hostKeyId(host)] === fingerprint;",
+  "new": "return useHostKeyQuestions.getState().kept[hostKeyId(host)] === `${fingerprint} `;",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "an alert that rings is not said in the question",
+  "file": "ui/src/app/VaultGate/VaultGate.tsx",
+  "old": "        <Firing onShow={() => carryOnWithout(since)} />",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ }
+]
