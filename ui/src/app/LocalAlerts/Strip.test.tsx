@@ -10,23 +10,29 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
 import type { Alert } from '@/api/types/monitor';
 import { AckDialog, useAckTarget } from './AckDialog';
 import { readSilenced } from './memory';
-import { firing, screenHarness, T0, type Harness } from './harness.fixture';
+import { firing, screenHarness, T0, type Harness, type HarnessOptions } from './harness.fixture';
 import { LiveRegions } from './LiveRegions';
 import { useStrip } from './runtime';
 import { Strip } from './Strip';
 
-const engine = vi.hoisted(() => ({ calls: [] as { method: string; params: unknown }[] }));
+const engine = vi.hoisted(() => ({
+  calls: [] as { method: string; params: unknown }[],
+  /** What each method answers; anything else answers `{}`. An `Error` is refused with. */
+  answers: {} as Record<string, unknown>,
+}));
 
 vi.mock('@/api/client', () => ({
   rpc: async (method: string, params: unknown) => {
     engine.calls.push({ method, params });
-    return {};
+    const answer = engine.answers[method];
+    if (answer instanceof Error) throw answer;
+    return answer ?? {};
   },
   subscribe: () => () => {},
 }));
@@ -36,6 +42,15 @@ let host: HTMLElement | null = null;
 let screen: Harness | null = null;
 
 const strip = () => document.querySelector<HTMLElement>('section[aria-label="Alerts that need attention"]');
+const list = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Ringing on this screen"]');
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+
+let address = '';
+function Address() {
+  const { pathname, search } = useLocation();
+  address = pathname + search;
+  return null;
+}
 
 function button(name: string, within: ParentNode = document): HTMLButtonElement {
   const found = [...within.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === name);
@@ -43,8 +58,8 @@ function button(name: string, within: ParentNode = document): HTMLButtonElement 
   return found;
 }
 
-async function startScreen(): Promise<Harness> {
-  const started = screenHarness({ desktop: true, store: useStrip });
+async function startScreen(options: HarnessOptions = { desktop: true }): Promise<Harness> {
+  const started = screenHarness({ ...options, store: useStrip });
   screen = started;
   started.start();
   await act(() => vi.advanceTimersByTimeAsync(0));
@@ -55,6 +70,7 @@ async function startScreen(): Promise<Harness> {
           <Strip runtime={started.runtime} />
           <AckDialog />
           <LiveRegions />
+          <Address />
         </MemoryRouter>
       </QueryClientProvider>,
     ),
@@ -80,6 +96,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
   engine.calls = [];
+  engine.answers = {};
   host = document.createElement('div');
   host.id = 'root';
   document.body.append(host);
@@ -120,7 +137,6 @@ describe('the strip', () => {
     await announce(alert, 1_000);
 
     act(() => button('Acknowledge…', strip()!).click());
-    const dialog = () => document.querySelector('[role="dialog"]');
     expect(dialog()?.textContent).toContain('Core switch is not answering');
     expect(engine.calls).toEqual([]);
 
@@ -193,5 +209,120 @@ describe('the strip', () => {
     await announce(firing({ severity: 'medium', title: 'Fan speed high', device: 'AS1' }));
     expect(polite()?.textContent).toBe('Medium alert: Fan speed high, AS1');
     expect(assertive()?.textContent).toBe('');
+  });
+
+  it('a press that began on another line does nothing, however long it was held', async () => {
+    const started = await startScreen();
+    await announce(firing({ severity: 'high', title: 'Uplink errors' }), 1_000);
+    const press = (target: Element) => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    const release = (target: Element) => target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+
+    act(() => void press(button('Silence here', strip()!)));
+    const worse = firing({ severity: 'critical', title: 'Core switch is not answering' });
+    await announce(worse, 2_000);
+    // The same button is another alert's now, and has been for two seconds.
+    act(() => void release(button('Silence here', strip()!)));
+    expect(readSilenced(started.storage)).toEqual({});
+    act(() => {
+      press(button('Silence here', strip()!));
+      release(button('Silence here', strip()!));
+    });
+    expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'silenced' });
+  });
+
+  it('counts only what still needs attention, and lists every alert with its own actions', async () => {
+    const started = await startScreen();
+    const core = firing({ severity: 'critical', title: 'Core switch is not answering' });
+    const uplink = firing({ severity: 'high', title: 'Uplink errors' });
+    const fan = firing({ severity: 'high', title: 'Fan speed high' });
+    await announce(core);
+    expect(strip()?.textContent).not.toContain('more need');
+    await announce(uplink);
+    expect(button('1 more needs attention', strip()!)).toBeTruthy();
+    await announce(fan, 1_000);
+    act(() => started.change({ ...uplink, state: 'resolved', resolved_at: Date.now() }, 'resolved'));
+    // Resolved is not something that needs attention, though it is in the list for its ten seconds.
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    act(() => button('1 more needs attention', strip()!).click());
+    const rows = () => [...(list()?.querySelectorAll('li') ?? [])];
+    expect(rows().map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Core switch is not answering'),
+      expect.stringContaining('Fan speed high'),
+      expect.stringContaining('Uplink errors'),
+    ]);
+    expect(rows()[2]?.textContent).toContain('Resolved');
+    // Each button says which alert it is for.
+    const silence = button('Silence here', rows()[1]!);
+    const described = silence.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(described)?.textContent).toContain('Fan speed high');
+    act(() => silence.click());
+    expect(readSilenced(started.storage)).toEqual({ [fan.id]: 'silenced' });
+    expect(button('Dismiss here', rows()[1]!)).toBeTruthy();
+
+    // Open closes the list and shows the alert where it lives.
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    act(() => button('Open', rows()[1]!).click());
+    expect(list()).toBeNull();
+    expect(address).toBe(`/monitoring/alerts?alert=${fan.id}`);
+
+    // With one alert left and one just over, the button says that.
+    act(() => started.change({ ...fan, state: 'resolved', resolved_at: Date.now() }));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(strip()?.textContent).toContain('1 resolved');
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(strip()?.textContent).not.toContain('resolved');
+    expect(strip()?.textContent).toContain('Core switch is not answering');
+  });
+
+  it('the dialog says that somebody else answered, and does not answer over them', async () => {
+    const started = await startScreen();
+    const alert = firing({ title: 'Core switch is not answering' });
+    await announce(alert, 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    type(dialog()!.querySelector('textarea')!, 'half a no');
+    const answered = { ...alert, state: 'acknowledged' as const, acked_at: Date.now(), ack_note: 'replacing the PSU' };
+    engine.answers['alerts.get'] = answered;
+    await act(async () => {
+      started.change(answered);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(dialog()?.textContent).toContain('Core switch is not answering');
+    expect(dialog()?.textContent).toContain('Somebody has just acknowledged this alert: “replacing the PSU”.');
+    expect(() => button('Acknowledge', dialog()!)).toThrow();
+    act(() => [...dialog()!.querySelectorAll('button')].find((found) => found.textContent === 'Close')?.click());
+    expect(dialog()).toBeNull();
+    expect(engine.calls.filter((call) => call.method === 'alerts.ack')).toEqual([]);
+    // The next one starts with an empty note.
+    await announce(firing(), 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    expect(dialog()?.querySelector('textarea')?.value).toBe('');
+  });
+
+  it('the dialog shows why the engine refused, and stays', async () => {
+    await startScreen();
+    await announce(firing(), 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    engine.answers['alerts.ack'] = new Error('the disk is full');
+    await act(async () => {
+      button('Acknowledge', dialog()!).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe('the disk is full');
+    expect(button('Acknowledge', dialog()!)).toBeTruthy();
+  });
+
+  it('says why a test makes no sound here, and how many alerts made none', async () => {
+    const started = await startScreen({ desktop: false });
+    act(() => started.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' }));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(strip()?.textContent).toContain('Test of Nocturne screens — no device is in trouble');
+    expect(strip()?.textContent).toContain('No sound yet: this browser plays sound only after you click on the page.');
+    expect(button('Turn on sound here', strip()!)).toBeTruthy();
+    act(() => button('Dismiss', strip()!).click());
+    expect(strip()).toBeNull();
+
+    act(() => started.click());
+    for (let index = 0; index < 14; index += 1) await announce(firing({ severity: 'high' }), 3_000);
+    expect(strip()?.textContent).toContain('2 alerts made no sound: too many at once');
   });
 });

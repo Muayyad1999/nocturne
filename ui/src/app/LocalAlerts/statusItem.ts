@@ -7,13 +7,14 @@
  */
 
 import { Moon, Volume2, VolumeOff, VolumeX } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useStatusItem, type StatusItem } from '@/app/StatusBar/statusItems';
 import { formatTime } from '@/lib/time';
 import { listensTo, screenChannels } from './decide';
-import { pageGate, type WaitReason } from './gate';
+import type { WaitReason } from './gate';
 import { quietUntil } from './quiet';
-import { useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
+import { turnOnSound, useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
 import type { SoundState, ThisScreenPrefs } from './types';
 
 /** After Monitoring's alert count (30). */
@@ -32,11 +33,16 @@ export interface SoundItemInput {
 
 /** The item's words, or null when it is hidden. */
 export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
+  const quietNames = quiet.map((entry) => entry.name).join(', ');
   switch (state) {
     case 'no_channel':
       return null;
     case 'on':
-      return { label: 'Sound on', icon: Volume2, detail: 'Alerts on the screen channels this screen listens to make sound here.' };
+      return {
+        label: 'Sound on',
+        icon: Volume2,
+        detail: `Alerts on the screen channels this screen listens to make sound here.${quietNames && ` In their quiet hours: ${quietNames}.`}`,
+      };
     case 'waiting_for_click':
       return {
         label:
@@ -58,7 +64,7 @@ export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit
       return {
         label: Number.isFinite(until) ? `Quiet hours until ${hhmm(until)}` : 'Quiet hours',
         icon: Moon,
-        detail: `In their quiet hours: ${quiet.map((entry) => entry.name).join(', ')}. Alerts are still shown.`,
+        detail: `In their quiet hours: ${quietNames}. Alerts are still shown.`,
       };
     }
     case 'off_here':
@@ -68,8 +74,41 @@ export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit
   }
 }
 
+/**
+ * What the item said when the press now on it began. The gate hears a press
+ * before the item does, at its very start, and turns sound on inside it: by
+ * the time the click arrives the item says "Sound on", and would take the
+ * press that turned sound on for one that asks for the settings. Read on the
+ * window, which hears a press before anything on the page.
+ */
+function useStateAtPress(state: SoundState): () => SoundState {
+  const now = useRef(state);
+  const atPress = useRef<SoundState | null>(null);
+  useEffect(() => {
+    now.current = state;
+  });
+  useEffect(() => {
+    const press = () => {
+      atPress.current = now.current;
+    };
+    const over = () => {
+      atPress.current = null;
+    };
+    window.addEventListener('pointerdown', press, { capture: true, passive: true });
+    window.addEventListener('keydown', press, { capture: true, passive: true });
+    window.addEventListener('click', over);
+    return () => {
+      window.removeEventListener('pointerdown', press, { capture: true });
+      window.removeEventListener('keydown', press, { capture: true });
+      window.removeEventListener('click', over);
+    };
+  }, []);
+  return () => atPress.current ?? now.current;
+}
+
 export function useSoundStatusItem(): void {
   const state = useSoundState();
+  const stateAtPress = useStateAtPress(state);
   const gate = useGate();
   const [prefs] = useThisScreen();
   const desktop = useIsDesktop();
@@ -92,7 +131,7 @@ export function useSoundStatusItem(): void {
           order: SOUND_ITEM_ORDER,
           ...item,
           onSelect: () => {
-            if (state === 'waiting_for_click') void pageGate().unlock();
+            if (stateAtPress() === 'waiting_for_click') void turnOnSound();
             else void navigate(SCREEN_SETTINGS_PATH);
           },
         }

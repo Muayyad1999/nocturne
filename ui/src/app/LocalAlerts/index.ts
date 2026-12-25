@@ -1,23 +1,44 @@
 /**
  * Local alerts: sound, speech, a strip and a sign wherever Nocturne is open
  * (`docs/dev/spec-local-alerts.md`). The shell mounts `<LocalAlerts />`;
- * Settings → This screen and the screen-channel editor build on the rest.
+ * Settings → This screen and the screen-channel editor build on the rest, and
+ * on nothing else in this folder.
  */
 
 export { LocalAlerts } from './LocalAlerts';
 export { useElectionMode, type ElectionMode } from './election';
+export type { GateSnapshot, GateState, WaitReason } from './gate';
+export {
+  canKeepOwnSound,
+  OWN_SOUND_MAX_BYTES,
+  OWN_SOUND_MAX_MS,
+  removeOwnSound,
+  saveOwnSound,
+  useOwnSoundProblem,
+} from './ownSound';
+export type { PrefsChange } from './prefs';
+export {
+  notificationWords,
+  spokenLine,
+  testNotificationWords,
+  testSpokenLine,
+  type AlertWords,
+  type Stage,
+  type WordChoice,
+} from './speech';
 export {
   askForBrowserNotifications,
   MUTE_CHOICES,
   muteThisScreen,
   playSample,
+  turnOnSound,
   unmuteThisScreen,
   useGate,
   useIsDesktop,
   useLocalVoices,
+  useNotificationAccess,
   useSoundState,
   useThisScreen,
+  type NotificationAccess,
 } from './thisScreen';
-export { removeOwnSound, saveOwnSound, useOwnSoundProblem, OWN_SOUND_MAX_BYTES, OWN_SOUND_MAX_MS } from './ownSound';
-export { notificationWords, spokenLine, testNotificationWords, testSpokenLine, type AlertWords, type WordChoice } from './speech';
 export type { OwnSoundInfo, SampleResult, SoundState, ThisScreenPrefs } from './types';

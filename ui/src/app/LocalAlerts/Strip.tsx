@@ -8,7 +8,8 @@
  * starts. "N more need attention" opens the list of every alert ringing here.
  *
  * A press on the strip in the half second after its lines changed does
- * nothing, so a click aimed at what was there acknowledges nothing.
+ * nothing, and neither does one that began before they changed, however long
+ * it was held: a click aimed at what was there acknowledges nothing.
  */
 
 import { BellRing, ChevronDown, CircleCheck, ExternalLink, Volume2, VolumeX } from 'lucide-react';
@@ -20,13 +21,12 @@ import type { MenuEntry } from '@/design/Menu';
 import { Popover } from '@/design/Popover';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { askToAcknowledge } from './AckDialog';
-import { pageGate } from './gate';
 import { mutedNow } from './prefs';
-import { useStrip, type Runtime, type StripLine } from './runtime';
+import { moreText, useStrip, type Runtime, type StripLine } from './runtime';
 import { severityTone } from './severity';
 import { SeverityMark } from './SeverityMark';
 import styles from './Strip.module.css';
-import { MUTE_CHOICES, muteThisScreen, unmuteThisScreen, useThisScreen } from './thisScreen';
+import { MUTE_CHOICES, muteThisScreen, turnOnSound, unmuteThisScreen, useThisScreen } from './thisScreen';
 
 /** How long after the strip changed a press on it is ignored. */
 export const PRESS_GUARD_MS = 500;
@@ -67,11 +67,13 @@ function MuteMenu() {
 interface LineProps {
   line: StripLine;
   runtime: Runtime;
-  /** Ids the line's controls are described by, so a list of lines says which alert each button is for. */
+  /** In the list: the id of the words its buttons are described by, so that each says which alert it is for. */
   describedBy?: string;
+  /** Called when the line takes the person to another page, so that the list can close. */
+  onLeave?: () => void;
 }
 
-function Line({ line, runtime, describedBy }: LineProps) {
+function Line({ line, runtime, describedBy, onLeave }: LineProps) {
   const navigate = useNavigate();
   const { alert } = line;
 
@@ -89,14 +91,36 @@ function Line({ line, runtime, describedBy }: LineProps) {
         ) : (
           alert && <SeverityMark severity={alert.severity} />
         )}
-        {alert && <span className={styles.title}>{alert.title}</span>}
-        {alert?.device && <span className={styles.device}>{alert.device}</span>}
+        {alert && (
+          <span className={styles.title} title={alert.title}>
+            {alert.title}
+          </span>
+        )}
+        {alert?.device && (
+          <span className={styles.device} title={alert.device}>
+            {alert.device}
+          </span>
+        )}
         {alert?.lab && <LabPill />}
-        {line.kind !== 'resolved' && <span className={styles.status}>{line.status}</span>}
+        {line.kind === 'test' ? (
+          <span className={styles.title}>{line.status}</span>
+        ) : (
+          line.kind === 'ringing' && (
+            <span className={styles.status} title={line.status}>
+              {line.status}
+            </span>
+          )
+        )}
+        {line.silence && (
+          <span className={styles.status} title={line.silence}>
+            {line.silence}
+          </span>
+        )}
       </span>
       <span className={styles.actions}>
-        {line.heldBack && (
-          <Button size="sm" variant="primary" icon={Volume2} aria-describedby={describedBy} onClick={() => void pageGate().unlock()}>
+        {/* Once, on the strip: one click turns sound on for every alert in the list. */}
+        {line.heldBack && !describedBy && (
+          <Button size="sm" variant="primary" icon={Volume2} onClick={() => void turnOnSound()}>
             Turn on sound here
           </Button>
         )}
@@ -127,7 +151,10 @@ function Line({ line, runtime, describedBy }: LineProps) {
               variant="ghost"
               icon={ExternalLink}
               aria-describedby={describedBy}
-              onClick={() => void navigate(alertPath(alert.id))}
+              onClick={() => {
+                onLeave?.();
+                void navigate(alertPath(alert.id));
+              }}
             >
               Open
             </Button>
@@ -138,44 +165,64 @@ function Line({ line, runtime, describedBy }: LineProps) {
   );
 }
 
+/** What the list's button says: how many more ring here, else how many have just resolved beside the one on the line. */
+function othersText(lines: readonly StripLine[]): string | null {
+  const others = lines.slice(1);
+  const ringing = others.filter((line) => line.kind === 'ringing').length;
+  if (ringing > 0) return moreText(ringing);
+  return others.length > 0 ? `${others.length} resolved` : null;
+}
+
 export function Strip({ runtime }: { runtime: Runtime }) {
   const lines = useStrip((state) => state.lines);
   const dropped = useStrip((state) => state.dropped);
   const id = useId();
-  const changedAt = useRef(0);
   // What a press could land on: which lines, in which order, with which buttons.
   const shape = lines.map((line) => `${line.key}:${line.kind}:${line.heldBack}:${line.silenced}`).join('|');
+  const changedAt = useRef(0);
+  const pressedOn = useRef<string | null>(null);
   useLayoutEffect(() => {
     changedAt.current = Date.now();
   }, [shape]);
 
   const primary = lines[0];
   if (!primary) return null;
-  const more = lines.length - 1;
+  const others = othersText(lines);
 
+  const onPress = () => {
+    pressedOn.current = shape;
+  };
   const guard = (event: MouseEvent) => {
-    if (Date.now() - changedAt.current < PRESS_GUARD_MS) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
+    // A click from the keyboard has no press before it (`detail` is 0).
+    const began = event.detail === 0 ? shape : (pressedOn.current ?? shape);
+    pressedOn.current = null;
+    if (Date.now() - changedAt.current >= PRESS_GUARD_MS && began === shape) return;
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   return (
-    <section className={styles.strip} aria-label="Alerts that need attention" data-tone={toneOf(primary)} onClickCapture={guard}>
+    <section
+      className={styles.strip}
+      aria-label="Alerts that need attention"
+      data-tone={toneOf(primary)}
+      onPointerDownCapture={onPress}
+      onClickCapture={guard}
+    >
       <Line line={primary} runtime={runtime} />
       {dropped > 0 && (
         <span className={styles.dropped}>
           {dropped === 1 ? '1 alert' : `${dropped} alerts`} made no sound: too many at once
         </span>
       )}
-      {more > 0 && (
+      {others && (
         <Popover
-          aria-label="Alerts that need attention"
+          aria-label="Ringing on this screen"
           placement="bottom-end"
           className={styles.panel}
           trigger={
             <Button size="sm" variant="ghost" trailingIcon={ChevronDown}>
-              {more} more need attention
+              {others}
             </Button>
           }
         >
@@ -188,7 +235,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
               <ul className={styles.list}>
                 {lines.map((line, index) => (
                   <li key={line.key} className={styles.item} data-tone={toneOf(line)}>
-                    <Line line={line} runtime={runtime} describedBy={`${id}-${index}`} />
+                    <Line line={line} runtime={runtime} describedBy={`${id}-${index}`} onLeave={close} />
                   </li>
                 ))}
               </ul>

@@ -126,11 +126,21 @@ export function useLocalVoices(): readonly SpeechSynthesisVoice[] | null {
     const synthesis = (globalThis as { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
     if (!synthesis) return;
     const update = () => setVoices(localVoices());
-    synthesis.addEventListener('voiceschanged', update);
+    // Called as optional: some WebKits have speech and no such event, and
+    // their voices are there from the start.
+    synthesis.addEventListener?.('voiceschanged', update);
     update();
-    return () => synthesis.removeEventListener('voiceschanged', update);
+    return () => synthesis.removeEventListener?.('voiceschanged', update);
   }, []);
   return voices;
+}
+
+/**
+ * "Turn on sound here". Call it from a click, which is what lets a browser
+ * start its audio; it answers whether this page can make sound now.
+ */
+export async function turnOnSound(): Promise<boolean> {
+  return (await pageGate().unlock()) === 'running';
 }
 
 /**
@@ -160,17 +170,52 @@ export async function playSample(sound: ScreenSound | 'own'): Promise<SampleResu
 }
 
 /**
+ * What stands between this screen and a browser notification, for the
+ * settings to say: `desktop` (the shell shows its own, and the page neither
+ * asks nor looks), `insecure` (plain HTTP on a network, where browsers offer
+ * none), `unsupported`, or the permission a person gave or refused — which
+ * they can take back in the browser at any time.
+ */
+export type NotificationAccess = 'desktop' | 'insecure' | 'unsupported' | NotificationPermission;
+
+function notificationAccess(): NotificationAccess {
+  if (isDesktop()) return 'desktop';
+  const scope = globalThis as { isSecureContext?: boolean; Notification?: typeof Notification };
+  if (!scope.isSecureContext) return 'insecure';
+  return scope.Notification?.permission ?? 'unsupported';
+}
+
+const accessListeners = new Set<() => void>();
+
+function subscribeToAccess(listener: () => void): () => void {
+  accessListeners.add(listener);
+  // The browser's own prompt and its site settings take the focus from the
+  // page: when it is back, the answer may be another.
+  window.addEventListener('focus', listener);
+  document.addEventListener('visibilitychange', listener);
+  return () => {
+    accessListeners.delete(listener);
+    window.removeEventListener('focus', listener);
+    document.removeEventListener('visibilitychange', listener);
+  };
+}
+
+/** {@link NotificationAccess}, kept current. */
+export function useNotificationAccess(): NotificationAccess {
+  return useSyncExternalStore(subscribeToAccess, notificationAccess, notificationAccess);
+}
+
+/**
  * Asks this browser for permission to show notifications — only from the
  * settings' button, never on load — and, when granted, turns this screen's
- * browser notifications on. `unavailable` in the desktop (the shell shows its
- * own), where the browser has no notifications, and outside a secure context
- * (plain HTTP on a network), where browsers offer none.
+ * browser notifications on. `unavailable` in the desktop, where the browser
+ * has no notifications, and outside a secure context.
  */
 export async function askForBrowserNotifications(): Promise<NotificationPermission | 'unavailable'> {
-  if (isDesktop()) return 'unavailable';
-  const scope = globalThis as { isSecureContext?: boolean; Notification?: typeof Notification };
-  if (!scope.isSecureContext || !scope.Notification) return 'unavailable';
-  const answer = await scope.Notification.requestPermission();
+  const access = notificationAccess();
+  if (access === 'desktop' || access === 'insecure' || access === 'unsupported') return 'unavailable';
+  const answer = await globalThis.Notification.requestPermission();
   if (answer === 'granted') setThisScreen({ browser_notifications: true });
+  for (const listener of [...accessListeners]) listener();
   return answer;
 }

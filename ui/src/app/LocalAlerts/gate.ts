@@ -70,9 +70,10 @@ export interface Gate {
 
 /**
  * The events that can carry a user activation: a mouse's press, a touch's
- * release, a key.
+ * release, a key — and a click alone, which is all there is when a screen
+ * reader presses a button.
  */
-const GESTURES = ['pointerdown', 'pointerup', 'keydown'] as const;
+const GESTURES = ['pointerdown', 'pointerup', 'keydown', 'click'] as const;
 
 /** How long a context gets to report that it runs before the screen says it does not. */
 export const SETTLE_MS = 1_000;

@@ -161,6 +161,17 @@
   font-size: var(--fs-12);
 }
 
+.ackAnswered {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+}
+
+.ackAnswered svg {
+  margin-top: 2px;
+  color: var(--ok);
+}
+
 .ackError {
   color: var(--crit);
 }
