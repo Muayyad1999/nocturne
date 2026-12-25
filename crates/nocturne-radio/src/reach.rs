@@ -86,7 +86,7 @@ impl Asking {
         }
         let answer = calls::reach(app, &spot.device_id, &spot.interface).await;
         if let Err(gap) = &answer
-            && (gap.is_absent() || gap.is_stuck())
+            && gap.is_lasting()
         {
             self.silent = Some(gap.clone());
         }

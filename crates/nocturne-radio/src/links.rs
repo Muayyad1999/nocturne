@@ -99,7 +99,8 @@ pub struct LinkRecord {
     /// made.
     #[serde(default)]
     pub paired_after: Option<u32>,
-    /// What spoke for the pairing the last time anything did.
+    /// What the reads had to say for the pairing the last time they had
+    /// anything to say for it.
     #[serde(default)]
     pub evidence: Vec<String>,
     /// When both ends were first read naming each other.
@@ -206,7 +207,7 @@ impl LinkRecord {
     }
 
     /// What the pairing rests on, first of all.
-    pub fn origin(&self) -> String {
+    fn origin(&self) -> String {
         match self.paired_after {
             Some(1) => "paired after one read with one station on the master".to_string(),
             Some(reads) => {
@@ -275,7 +276,9 @@ impl LinkRecord {
                     (Source::Auto, Some(_)) => Confidence::Confirmed,
                     (Source::Auto, None) => Confidence::OneSided,
                 },
-                evidence: self.evidence.clone(),
+                evidence: std::iter::once(self.origin())
+                    .chain(self.evidence.iter().cloned())
+                    .collect(),
                 seen_many_at: self.seen_many_at,
                 at: self.paired_at,
             },

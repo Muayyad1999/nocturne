@@ -271,10 +271,8 @@ fn own_doing(
 ) -> Option<Reason> {
     let at_work = |change: &Change, since: i64| {
         change.targets.iter().any(|target| {
-            let ran = target.result.as_ref().is_some_and(|result| {
-                result.started_at <= to.last && result.finished_at.is_none_or(|end| end >= since)
-            });
-            target.device_id == device_id && ran
+            let result = target.result.as_ref();
+            target.device_id == device_id && result.is_some_and(|it| it.between(since, to.last))
         })
     };
     let retunes = |change: &Change, channel: Option<u32>| {

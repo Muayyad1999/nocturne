@@ -1,0 +1,361 @@
+//! Having the radios read now. The one method here that makes something
+//! read a device; the devices are the core's fakes, over a command-line
+//! session.
+
+mod common;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use common::{A, B, C, master, peer, radio_type, slave};
+use nocturne_app::connect::{ConnectState, SimConnector};
+use nocturne_app::jobs::{self, Job, JobState};
+use nocturne_app::model::LabRef;
+use nocturne_app::testing::{self, Lab};
+use nocturne_app::{App, AppResult, profiles};
+use nocturne_transport::Connection;
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+/// A tower, a house and a switch, each with a command line. The first two
+/// are of a type whose radios can be read.
+async fn network() -> Lab {
+    let mut builder = testing::builder();
+    nocturne_radio::init(&mut builder);
+    let lab = testing::lab(builder, &["TOWER", "HOUSE", "SWITCH"]).await;
+    profiles::save(&lab.app, &radio_type()).expect("the device type loads");
+    for name in ["TOWER", "HOUSE"] {
+        let update = json!({"id": lab.id(name), "profile": "test_radio"});
+        call(&lab.app, "devices.update", update).await;
+    }
+    answers(
+        &lab,
+        "TOWER",
+        &[master("wlan1", A)],
+        &[peer("wlan1", B, "house")],
+    );
+    answers(
+        &lab,
+        "HOUSE",
+        &[slave("wlan1", B, A)],
+        &[peer("wlan1", A, "tower")],
+    );
+    lab
+}
+
+/// What a fake prints when it is asked for its radios.
+fn answers(lab: &Lab, name: &str, radios: &[Value], peers: &[Value]) {
+    lab.fake(name).with(|state| {
+        state
+            .outputs
+            .insert("show radios".into(), json!(radios).to_string());
+        state
+            .outputs
+            .insert("show radio peers".into(), json!(peers).to_string());
+    });
+}
+
+async fn call(app: &App, method: &str, params: Value) -> Value {
+    let shown = params.to_string();
+    match app.rpc(method, params).await {
+        Ok(value) => value,
+        Err(err) => panic!("{method} {shown}: {err:?}"),
+    }
+}
+
+async fn refresh(app: &App, params: Value) -> Job {
+    let started = call(app, "radio.links.refresh", params).await;
+    let id = started["job_id"].as_str().expect("a job");
+    jobs::wait(app, id).await.expect("the job is there")
+}
+
+async fn list(app: &App) -> Value {
+    call(app, "radio.links", json!({})).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refresh_reads_every_radio_there_is_and_pairs_them() {
+    let lab = network().await;
+    for round in 1..=2 {
+        let job = refresh(&lab.app, json!({})).await;
+        assert_eq!(job.state, JobState::Succeeded, "{job:?}");
+        assert_eq!(
+            job.result,
+            Some(
+                json!({"asked": 2, "failed": [], "incomplete": [], "skipped": [], "made": [],
+                        "links": 0})
+            ),
+            "round {round}"
+        );
+    }
+    let job = refresh(&lab.app, json!({})).await;
+    let page = list(&lab.app).await;
+    let link = &page["rows"][0];
+    assert_eq!(link["name"], "TOWER – HOUSE");
+    assert_eq!(link["one_sided"], false);
+    let result = job.result.expect("a result");
+    assert_eq!(
+        result["made"],
+        json!([{"id": link["id"], "name": "TOWER – HOUSE"}])
+    );
+    assert_eq!(result["links"], 1);
+
+    // It is the two reads and nothing else, and a device without radios is
+    // left alone.
+    for name in ["TOWER", "HOUSE"] {
+        let mut seen = lab.fake(name).seen();
+        seen.retain(|line| line.contains("radio"));
+        assert_eq!(
+            seen,
+            ["show radios", "show radio peers"].repeat(3),
+            "{name}"
+        );
+    }
+    assert_eq!(lab.fake("SWITCH").seen(), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_failed_is_kept_as_one_until_a_read_answers_it() {
+    let lab = network().await;
+    for _ in 0..3 {
+        refresh(&lab.app, json!({})).await;
+    }
+    // The house does not know the second command any more.
+    lab.fake("HOUSE").with(|state| {
+        state.outputs.remove("show radio peers");
+    });
+    let job = refresh(&lab.app, json!({})).await;
+    assert_eq!(
+        job.state,
+        JobState::Succeeded,
+        "one device is not the round"
+    );
+    let failed = &job.result.expect("a result")["failed"];
+    assert_eq!(failed.as_array().map(Vec::len), Some(1), "{failed:#}");
+    assert_eq!(
+        (&failed[0]["device_id"], &failed[0]["name"]),
+        (&json!(lab.id("HOUSE")), &json!("HOUSE"))
+    );
+    let why = failed[0]["error"].as_str().expect("a reason");
+    assert!(
+        why.starts_with("what is registered on them: ") && why.contains("show radio peers"),
+        "{why}"
+    );
+
+    let page = list(&lab.app).await;
+    let covered = page["coverage"]["devices"].as_array().expect("devices");
+    let house = covered
+        .iter()
+        .find(|entry| entry["device_id"] == json!(lab.id("HOUSE")))
+        .expect("the house");
+    assert_eq!(
+        (&house["state"], &house["error"]),
+        (&json!("failed"), &json!(why))
+    );
+    let link = &page["rows"][0];
+    assert_eq!(
+        link["state"], "observing",
+        "a failed read contradicts nothing"
+    );
+    assert_eq!(
+        link["problems"],
+        json!([format!("the last read of HOUSE did not work: {why}")])
+    );
+    let detail = call(&lab.app, "radio.link.get", json!({"id": link["id"]})).await;
+    assert_eq!(detail["ends"][1]["read_error"], json!(why));
+    assert!(
+        detail["ends"][1]["radio"].is_object(),
+        "what was read before is still shown"
+    );
+
+    answers(
+        &lab,
+        "HOUSE",
+        &[slave("wlan1", B, A)],
+        &[peer("wlan1", A, "tower")],
+    );
+    refresh(&lab.app, json!({"device_ids": [lab.id("HOUSE")]})).await;
+    let page = list(&lab.app).await;
+    assert_eq!(page["rows"][0]["problems"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_cannot_be_reached_is_said_to_have_failed_and_not_to_have_no_radio() {
+    let lab = network().await;
+    let gone = json!({"name": "GONE", "profile": "test_radio",
+                      "lab": {"lab_id": "testlab", "node": "nobody"}});
+    let gone = call(&lab.app, "devices.create", gone).await;
+    let job = refresh(
+        &lab.app,
+        json!({"device_ids": [gone["id"], lab.id("TOWER")]}),
+    )
+    .await;
+    let result = job.result.expect("a result");
+    assert_eq!(result["asked"], 2);
+    assert_eq!(result["failed"][0]["name"], "GONE");
+    let page = list(&lab.app).await;
+    let covered = page["coverage"]["devices"].as_array().expect("devices");
+    let entry = covered
+        .iter()
+        .find(|entry| entry["device_id"] == gone["id"]);
+    let entry = entry.expect("it is covered");
+    assert_eq!(entry["state"], "failed");
+    assert_eq!(entry["error"], result["failed"][0]["error"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rows_that_were_left_out_are_told_apart_from_a_read_that_failed() {
+    let lab = network().await;
+    let no_role = json!({"interface": "wlan2", "stack": "wireless"});
+    answers(
+        &lab,
+        "TOWER",
+        &[master("wlan1", A), no_role],
+        &[peer("wlan1", B, "house")],
+    );
+    let job = refresh(&lab.app, json!({"device_ids": ["tower"]})).await;
+    let result = job.result.expect("a result");
+    assert_eq!(result["failed"], json!([]));
+    let why = result["incomplete"][0]["error"].as_str().expect("a reason");
+    assert!(
+        why.starts_with("its radios: 1 of 2 rows did not fit the model"),
+        "{why}"
+    );
+    assert_eq!(
+        list(&lab.app).await["coverage"]["devices"][2]["state"],
+        "ok"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_devices_whose_radios_can_be_read_are_asked() {
+    let lab = network().await;
+    let refused = |params: Value| {
+        let app = lab.app.clone();
+        async move {
+            app.rpc("radio.links.refresh", params)
+                .await
+                .expect_err("refused")
+        }
+    };
+    let unknown = refused(json!({"device_ids": ["nobody"]})).await;
+    assert_eq!(
+        (unknown.code, unknown.message.as_str()),
+        ("not_found", "device `nobody` was not found")
+    );
+    let switch = refused(json!({"device_ids": [lab.id("SWITCH")]})).await;
+    assert_eq!(
+        (switch.code, switch.message.as_str()),
+        (
+            "invalid",
+            "none of these devices has radios that can be read (SWITCH: it is of a type whose \
+             radios are not read)"
+        )
+    );
+    // Beside one that can, it is left out and said to be.
+    let both = json!({"device_ids": [lab.id("SWITCH"), "TOWER", lab.id("TOWER")]});
+    let job = refresh(&lab.app, both).await;
+    assert_eq!(job.title, "Read the radios of TOWER");
+    let result = job.result.expect("a result");
+    assert_eq!(result["asked"], 1);
+    assert_eq!(
+        result["skipped"],
+        json!([{"device_id": lab.id("SWITCH"), "name": "SWITCH",
+                "why": "it is of a type whose radios are not read"}])
+    );
+    for name in ["TOWER", "HOUSE"] {
+        call(&lab.app, "devices.delete", json!({"id": lab.id(name)})).await;
+    }
+    let nothing = refused(json!({})).await;
+    assert_eq!(nothing.code, "invalid");
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_asked_is_on_the_job_and_on_the_reading_it_starts() {
+    let lab = network().await;
+    refresh(&lab.app, json!({"origin": "schedule"})).await;
+    let all = call(&lab.app, "jobs.list", json!({})).await;
+    let jobs = all.as_array().or_else(|| all["rows"].as_array());
+    let mut seen: Vec<(&str, &str)> = jobs
+        .expect("jobs")
+        .iter()
+        .map(|job| {
+            (
+                job["kind"].as_str().expect("a kind"),
+                job["origin"].as_str().expect("an origin"),
+            )
+        })
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        [("collect", "schedule"), ("radio.refresh", "schedule")]
+    );
+}
+
+/// A lab whose devices never answer the door.
+struct Silent;
+
+#[async_trait]
+impl SimConnector for Silent {
+    async fn open(&self, _: &App, _: &LabRef, _: u16, _: u16) -> AppResult<Connection> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refresh_that_is_cancelled_takes_its_reading_with_it() {
+    let lab = network().await;
+    lab.app
+        .state::<ConnectState>()
+        .set_sim_connector(Arc::new(Silent));
+    let started = call(&lab.app, "radio.links.refresh", json!({})).await;
+    let id = started["job_id"].as_str().expect("a job").to_string();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(
+        jobs::get(&lab.app, &id).expect("it").state,
+        JobState::Running
+    );
+    // Nobody waits for the radios while they are being read.
+    let began = tokio::time::Instant::now();
+    list(&lab.app).await;
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+
+    call(&lab.app, "jobs.cancel", json!({"id": id})).await;
+    let job = jobs::wait(&lab.app, &id).await.expect("it ends");
+    assert_eq!(job.state, JobState::Cancelled);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let all = call(&lab.app, "jobs.list", json!({})).await;
+    let jobs = all.as_array().or_else(|| all["rows"].as_array());
+    for job in jobs.expect("jobs") {
+        assert_eq!(job["state"], "cancelled", "{job:#}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_station_that_changed_between_two_refreshes_starts_the_count_again() {
+    let lab = network().await;
+    refresh(&lab.app, json!({})).await;
+    refresh(&lab.app, json!({})).await;
+    answers(
+        &lab,
+        "TOWER",
+        &[master("wlan1", A)],
+        &[peer("wlan1", C, "barn")],
+    );
+    refresh(&lab.app, json!({})).await;
+    answers(
+        &lab,
+        "TOWER",
+        &[master("wlan1", A)],
+        &[peer("wlan1", B, "house")],
+    );
+    refresh(&lab.app, json!({})).await;
+    refresh(&lab.app, json!({})).await;
+    assert_eq!(list(&lab.app).await["rows"], json!([]));
+    refresh(&lab.app, json!({})).await;
+    assert_eq!(
+        list(&lab.app).await["rows"].as_array().map(Vec::len),
+        Some(1)
+    );
+}

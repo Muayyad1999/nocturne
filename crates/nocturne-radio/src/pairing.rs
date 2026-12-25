@@ -841,3 +841,128 @@ impl Seeking<'_> {
             .and_then(|peer| peer.peer_name.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::air::Generations;
+    use crate::air::tests::{A, B, C, mac, network, peer, radio, table};
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    fn link(master: (&str, &str), slave: (&str, &str)) -> LinkRecord {
+        let end = |(device, address): (&str, &str)| EndRecord {
+            device_id: Some(device.to_string()),
+            interface: Some("wlan1".to_string()),
+            mac: Some(mac(address)),
+            ..EndRecord::default()
+        };
+        LinkRecord::new(&World::Real, [end(master), end(slave)], 1)
+    }
+
+    /// `TOWER` read at one moment with these stations, and `HOUSE` at
+    /// another, connected to one of these.
+    fn read(tower: (i64, &[&str]), house: Option<(i64, &str)>) -> Air {
+        let mut air = network(&["TOWER", "HOUSE", "OTHER"]);
+        let stations = tower.1.iter().map(|mac| peer("wlan1", mac)).collect();
+        air.absorb(
+            "TOWER",
+            Generations {
+                radios: Some(table(tower.0, vec![radio("wlan1", "master", A)])),
+                peers: Some(table(tower.0, stations)),
+                ..Generations::default()
+            },
+        );
+        if let Some((at, master)) = house {
+            let mut slave = radio("wlan1", "slave", B);
+            slave["bssid"] = json!(master);
+            air.absorb(
+                "HOUSE",
+                Generations {
+                    radios: Some(table(at, vec![slave])),
+                    ..Generations::default()
+                },
+            );
+        }
+        air
+    }
+
+    fn judged(air: &Air) -> Judgement {
+        judge(air, &air.index(), &link(("TOWER", A), ("HOUSE", B)))
+    }
+
+    #[test]
+    fn of_two_ends_that_disagree_the_later_read_is_believed() {
+        const NOBODY: &str = "00:00:00:00:00:00";
+        // The slave went to another master after the first was read.
+        let left = judged(&read((5, &[B]), Some((9, C))));
+        assert_eq!(
+            left.against,
+            [format!(
+                "HOUSE wlan1 is connected to {C}, not to TOWER wlan1"
+            )]
+        );
+        assert!(!left.mutual && !left.connected);
+        // It came back, and has not been read since.
+        let back = judged(&read((9, &[B]), Some((5, C))));
+        assert_eq!((&back.against, &back.problems), (&vec![], &vec![]));
+        assert!(!back.mutual, "but it has not said so");
+        // Read at one moment there is no telling, so nothing is assumed.
+        assert_eq!(judged(&read((5, &[B]), Some((5, C)))).against.len(), 1);
+
+        // The same for a link that is down.
+        let down = judged(&read((9, &[]), Some((5, A))));
+        assert_eq!(down.against, Vec::<String>::new());
+        assert_eq!(down.problems, ["no station is registered on TOWER wlan1"]);
+        let up = judged(&read((5, &[]), Some((9, A))));
+        assert_eq!(up.problems, Vec::<String>::new());
+        assert!(up.connected);
+        let gone = judged(&read((5, &[B]), Some((9, NOBODY))));
+        assert_eq!(gone.problems, ["HOUSE wlan1 is connected to no master"]);
+
+        // Several stations are told whatever the slave says of itself.
+        let many = judged(&read((5, &[B, C]), Some((9, A))));
+        assert_eq!(many.many, Some((2, 5)));
+        assert_eq!(many.against.len(), 1);
+    }
+
+    #[test]
+    fn an_end_that_was_not_read_neither_confirms_nor_contradicts() {
+        let one = judged(&read((5, &[B]), None));
+        assert_eq!((&one.against, &one.problems), (&vec![], &vec![]));
+        assert!(!one.mutual);
+        assert_eq!(
+            one.evidence,
+            [
+                "HOUSE wlan1 is the one station registered on TOWER wlan1",
+                "seen from one end only: HOUSE: its radios have not been read",
+            ]
+        );
+        let both = judged(&read((5, &[B]), Some((6, A))));
+        assert!(both.mutual);
+        assert_eq!(both.evidence.len(), 2);
+    }
+
+    #[test]
+    fn a_station_is_on_one_master_at_a_time() {
+        let registered_too = |at: i64| {
+            let mut air = read((5, &[B]), None);
+            air.absorb(
+                "OTHER",
+                Generations {
+                    radios: Some(table(at, vec![radio("wlan1", "master", C)])),
+                    peers: Some(table(at, vec![peer("wlan1", B)])),
+                    ..Generations::default()
+                },
+            );
+            judged(&air).against
+        };
+        assert_eq!(registered_too(4), Vec::<String>::new(), "before");
+        assert_eq!(
+            registered_too(6),
+            [
+                "HOUSE wlan1 is registered on OTHER wlan1, by a read no older than that of TOWER wlan1"
+            ]
+        );
+    }
+}

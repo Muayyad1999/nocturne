@@ -15,7 +15,7 @@ use nocturne_drivers::model::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::air::Air;
+use crate::air::{Air, Failure};
 use crate::calls;
 use crate::state::RadioState;
 
@@ -133,20 +133,18 @@ struct OfDevice {
 #[serde(default)]
 struct Problem {
     kind: String,
+    /// `unsupported`, `failed`, or `partial`: rows were left out.
     code: String,
     message: String,
 }
 
 impl OfDevice {
-    /// Why its radios could not be read, or not all that was asked of them.
-    fn failure(&self) -> Option<String> {
-        if let Some(error) = &self.error {
-            return Some(error.clone());
-        }
+    /// What went wrong in one way, in one sentence.
+    fn said(&self, code: &str) -> Option<String> {
         let problems: Vec<String> = self
             .problems
             .iter()
-            .filter(|problem| problem.code != "unsupported")
+            .filter(|problem| problem.code == code)
             .map(|problem| match problem.kind.as_str() {
                 "radio" => format!("its radios: {}", problem.message),
                 "radio_peers" => format!("what is registered on them: {}", problem.message),
@@ -154,6 +152,21 @@ impl OfDevice {
             })
             .collect();
         (!problems.is_empty()).then(|| problems.join("; "))
+    }
+
+    /// Why its radios could not be read, by an attempt that began at `at`.
+    fn failure(&self, at: i64) -> Option<Failure> {
+        // Without a session neither of the two was read.
+        let failed = |kind: Kind| {
+            let of = |problem: &Problem| problem.code == "failed" && problem.kind == kind.as_str();
+            self.error.is_some() || self.problems.iter().any(of)
+        };
+        Some(Failure {
+            at,
+            message: self.error.clone().or_else(|| self.said("failed"))?,
+            radios: failed(Kind::Radio),
+            peers: failed(Kind::RadioPeers),
+        })
     }
 }
 
@@ -170,6 +183,7 @@ async fn read_and_pair(
         hub.links().map(|(link, _)| link.id.clone()).collect()
     };
     let kinds = [Kind::Radio, Kind::RadioPeers];
+    let began = now_ms();
     let reading = calls::collect(app, asked, &kinds, origin).await?;
     let read = follow(ctx, &reading).await?;
     if read.state != JobState::Succeeded {
@@ -185,13 +199,18 @@ async fn read_and_pair(
         .map_err(|err| AppError::internal(format!("the outcome of the read is not one: {err}")))?;
 
     let mut hub = state.current(app).await?;
-    let now = now_ms();
-    let mut failed = Vec::new();
+    let (mut failed, mut incomplete) = (Vec::new(), Vec::new());
     for device in &outcome.devices {
-        if let Some(why) = device.failure() {
-            ctx.device(&device.device_id, "warn", why.clone());
-            failed.push(json!({"device_id": device.device_id, "name": device.name, "error": why}));
-            hub.failed(&device.device_id, now, why);
+        let entry = |why: &str| {
+            ctx.device(&device.device_id, "warn", why);
+            json!({"device_id": device.device_id, "name": device.name, "error": why})
+        };
+        if let Some(why) = device.said("partial") {
+            incomplete.push(entry(&why));
+        }
+        if let Some(failure) = device.failure(began) {
+            failed.push(entry(&failure.message));
+            hub.failed(&device.device_id, failure);
         }
     }
     hub.look_again(app)?;
@@ -203,6 +222,7 @@ async fn read_and_pair(
     Ok(json!({
         "asked": asked.len(),
         "failed": failed,
+        "incomplete": incomplete,
         "skipped": skipped,
         "made": made,
         "links": hub.links().count(),

@@ -25,7 +25,7 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Mutex, MutexGuard};
 
-use crate::air::{Air, Device, Found, Generations, Index};
+use crate::air::{Air, Device, Failure, Found, Generations, Index, Spot};
 use crate::calls::{self, Gap};
 use crate::history::{self, Reason, Sighting, Step};
 use crate::links::{self, LinkRecord, MASTER, Removed, SLAVE};
@@ -257,7 +257,14 @@ impl Hub {
         if self.due.inventory || self.due.all_reads {
             self.look_at_the_inventory(app).await?;
         }
-        while let Some(id) = self.due.reads.first().cloned() {
+        self.look_at_the_reads(app).await;
+        self.look_at_the_interfaces(app).await;
+        Ok(())
+    }
+
+    async fn look_at_the_reads(&mut self, app: &App) {
+        let mut missed: Option<Gap> = None;
+        for id in self.due.reads.clone() {
             match last_said(app, &id).await {
                 Ok(held) => {
                     self.air.absorb(&id, held);
@@ -265,18 +272,25 @@ impl Hub {
                 }
                 // It was deleted since, which is announced as well.
                 Err(gap) if gap.is_not_found() => {}
+                // What is wrong with one device's reads must not hide those
+                // of all the others. It stays due.
                 Err(gap) => {
-                    self.missed.push(format!(
-                        "some radios are shown as they were read before: {}",
-                        gap.sentence()
-                    ));
-                    return Ok(());
+                    let hopeless = gap.is_lasting();
+                    missed.get_or_insert(gap);
+                    if hopeless {
+                        break;
+                    }
+                    continue;
                 }
             }
             self.due.reads.remove(&id);
         }
-        self.look_at_the_interfaces(app).await;
-        Ok(())
+        if let Some(gap) = missed {
+            self.missed.push(format!(
+                "some radios are shown as they were read before, or are missing: {}",
+                gap.sentence()
+            ));
+        }
     }
 
     async fn look_at_the_inventory(&mut self, app: &App) -> AppResult<()> {
@@ -318,7 +332,8 @@ impl Hub {
             self.air.start_interfaces();
             self.due.interfaces = self.air.devices.keys().cloned().collect();
         }
-        while let Some(id) = self.due.interfaces.first().cloned() {
+        let mut missed: Option<Gap> = None;
+        for id in self.due.interfaces.clone() {
             match calls::collected(app, &id, Kind::Interfaces, false).await {
                 Ok(table) => {
                     if let Some(table) = table {
@@ -328,12 +343,21 @@ impl Hub {
                 }
                 Err(gap) if gap.is_not_found() => {}
                 Err(gap) => {
-                    self.missed
-                        .push(format!("some addresses may be missing: {}", gap.sentence()));
-                    return;
+                    let hopeless = gap.is_lasting();
+                    missed.get_or_insert(gap);
+                    if hopeless {
+                        break;
+                    }
+                    continue;
                 }
             }
             self.due.interfaces.remove(&id);
+        }
+        if let Some(gap) = missed {
+            self.missed.push(format!(
+                "whose some addresses are may not be known: {}",
+                gap.sentence()
+            ));
         }
     }
 
@@ -525,8 +549,8 @@ impl Hub {
 
     /// A read of a device's radios did not work. Nothing else keeps that: a
     /// read that failed is stored nowhere.
-    pub fn failed(&mut self, device_id: &str, at: i64, why: String) {
-        self.air.failed(device_id, at, why);
+    pub fn failed(&mut self, device_id: &str, failure: Failure) {
+        self.air.failed(device_id, failure);
         self.stale = true;
     }
 
@@ -696,7 +720,7 @@ fn found_at(
     };
     let elsewhere = interface
         .as_deref()
-        .and_then(|interface| taken.spot(&crate::air::Spot::new(&device_id, interface)))
+        .and_then(|interface| taken.spot(&Spot::new(&device_id, interface)))
         .is_some_and(|owner| owner.id != link.id);
     let same_device = link.ends[1 - end].device_id.as_deref() == Some(device_id.as_str());
     (lost && !elsewhere && !same_device).then_some((device_id, interface))
@@ -714,9 +738,8 @@ fn learn(link: &mut LinkRecord, judged: &Judgement, now: i64) {
     if judged.mutual && link.confirmed_at.is_none() {
         link.confirmed_at = Some(now);
     }
-    if !judged.evidence.is_empty() || link.evidence.is_empty() {
-        link.evidence = vec![link.origin()];
-        link.evidence.extend(judged.evidence.iter().cloned());
+    if !judged.evidence.is_empty() {
+        link.evidence.clone_from(&judged.evidence);
     }
 }
 
@@ -789,7 +812,7 @@ fn announce(
             "radio.link.pair",
             link.ends[MASTER].device_id.as_deref(),
             format!("Paired radio link `{}`", link.title(air)),
-            json!({"link_id": id, "evidence": link.evidence}),
+            json!({"link_id": id, "evidence": view.pairing.evidence}),
         );
     }
     let was = before.map(|before| (before.state, before.held_by.as_slice()));

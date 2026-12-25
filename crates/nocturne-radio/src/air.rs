@@ -329,13 +329,6 @@ impl Reads {
             || self.peers.as_ref().is_some_and(|table| table.unverified)
     }
 
-    /// When the newest thing kept here was read.
-    pub fn latest_at(&self) -> Option<i64> {
-        let radios = self.radios.as_ref().map(|table| table.at);
-        let peers = self.peers.as_ref().map(|table| table.at);
-        radios.max(peers)
-    }
-
     /// Count one read of the peers.
     fn count(&mut self, moment: &Moment<'_>) {
         let mut runs = HashMap::new();
@@ -418,8 +411,23 @@ impl Spot {
 /// Why the latest attempt to read a device's radios did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
+    /// When the attempt began.
     pub at: i64,
     pub message: String,
+    /// Which of the two reads did not work.
+    pub radios: bool,
+    pub peers: bool,
+}
+
+impl Failure {
+    /// Whether it is still the latest there is to say: what did not work has
+    /// not been read since the attempt began.
+    fn stands(&self, reads: Option<&Reads>) -> bool {
+        let radios = reads.and_then(|reads| Some(reads.radios.as_ref()?.at));
+        let peers = reads.and_then(|reads| Some(reads.peers.as_ref()?.at));
+        let unanswered = |read: Option<i64>| read.is_none_or(|at| at < self.at);
+        (self.radios && unanswered(radios)) || (self.peers && unanswered(peers))
+    }
 }
 
 /// Where an address was found.
@@ -514,22 +522,17 @@ impl Air {
         }
         let reads = self.reads.entry(device_id.to_string()).or_default();
         reads.absorb(held);
-        // A failure is about the latest attempt: a read that came in since
-        // has answered it.
-        let answered = reads.latest_at();
         if let Some(failure) = self.failures.get(device_id)
-            && answered.is_some_and(|at| at >= failure.at)
+            && !failure.stands(Some(reads))
         {
             self.failures.remove(device_id);
         }
     }
 
     /// An attempt to read the device's radios did not work.
-    pub fn failed(&mut self, device_id: &str, at: i64, message: String) {
-        let answered = self.reads(device_id).and_then(Reads::latest_at);
-        if self.devices.contains_key(device_id) && answered.is_none_or(|answered| answered < at) {
-            self.failures
-                .insert(device_id.to_string(), Failure { at, message });
+    pub fn failed(&mut self, device_id: &str, failure: Failure) {
+        if self.devices.contains_key(device_id) && failure.stands(self.reads(device_id)) {
+            self.failures.insert(device_id.to_string(), failure);
         }
     }
 
@@ -759,5 +762,226 @@ pub fn named<'a>(names: impl Iterator<Item = &'a str> + Clone, given: &str) -> O
     match (alike.next(), alike.next()) {
         (Some(only), None) => Some(only),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use serde_json::{Value, json};
+
+    pub(crate) const A: &str = "4c:5e:0c:00:00:0a";
+    pub(crate) const B: &str = "4c:5e:0c:00:00:0b";
+    pub(crate) const C: &str = "4c:5e:0c:00:00:0c";
+
+    pub(crate) fn mac(text: &str) -> Mac {
+        Mac::parse(text).expect("an address")
+    }
+
+    pub(crate) fn table<T: DeserializeOwned>(at: i64, rows: Vec<Value>) -> Table<T> {
+        Table {
+            at,
+            rows: rows
+                .into_iter()
+                .map(|row| serde_json::from_value(row).expect("a row of the model"))
+                .collect(),
+            unreadable: 0,
+            unverified: false,
+        }
+    }
+
+    pub(crate) fn radio(interface: &str, role: &str, mac: &str) -> Value {
+        json!({"interface": interface, "stack": "wireless", "role": role, "mac": mac})
+    }
+
+    pub(crate) fn peer(interface: &str, mac: &str) -> Value {
+        json!({"interface": interface, "peer_mac": mac})
+    }
+
+    /// A network of devices with these names, whose radios can be read. A
+    /// device's id is its name.
+    pub(crate) fn network(names: &[&str]) -> Air {
+        let mut air = Air {
+            radio_types: BTreeSet::from(["ap".to_string()]),
+            ..Air::default()
+        };
+        let device = |name: &&str| Device {
+            id: name.to_string(),
+            name: name.to_string(),
+            address: String::new(),
+            site: None,
+            world: World::Real,
+            profile: Some("ap".to_string()),
+            detects: false,
+            has_cli: true,
+            reachable: None,
+            software: None,
+        };
+        air.set_devices(names.iter().map(device).collect());
+        air
+    }
+
+    /// What the core holds after a read of the peers at `at`: that one, and
+    /// the one before it.
+    fn held(at: i64, before: Option<i64>, station: &str) -> Generations {
+        let peers = |at| table(at, vec![peer("wlan1", station)]);
+        Generations {
+            radios: Some(table(1, vec![radio("wlan1", "master", A)])),
+            radios_before: None,
+            peers: Some(peers(at)),
+            peers_before: before.map(peers),
+        }
+    }
+
+    #[test]
+    fn every_read_is_counted_once_and_one_that_was_missed_starts_the_count_again() {
+        let mut reads = Reads::default();
+        let mut after = |at, before| {
+            reads.absorb(held(at, before, B));
+            reads.reads_running("wlan1", mac(B))
+        };
+        assert_eq!(after(10, None), 1);
+        assert_eq!(after(10, None), 1, "the same read again");
+        assert_eq!(after(20, Some(10)), 2);
+        assert_eq!(after(20, Some(10)), 2);
+        assert_eq!(after(30, Some(20)), 3);
+        // The read at 40 was never seen, and who was registered then cannot
+        // be known any more: only the last two are certain.
+        assert_eq!(after(60, Some(50)), 2);
+        assert_eq!(after(70, Some(60)), 3);
+        assert_eq!(
+            reads.reads_running("wlan1", mac(C)),
+            0,
+            "of another station"
+        );
+    }
+
+    #[test]
+    fn a_read_of_the_peers_is_counted_by_the_roles_of_its_own_moment() {
+        // The radio became a master after its peers were read: they were
+        // those of a slave, and nothing was registered on it.
+        let mut reads = Reads::default();
+        let became = Generations {
+            radios: Some(table(30, vec![radio("wlan1", "master", A)])),
+            radios_before: Some(table(10, vec![radio("wlan1", "slave", A)])),
+            ..held(20, None, B)
+        };
+        reads.absorb(became.clone());
+        assert_eq!(reads.reads_running("wlan1", mac(B)), 0);
+        reads.absorb(Generations {
+            radios: Some(table(20, vec![radio("wlan1", "master", A)])),
+            ..held(40, Some(20), B)
+        });
+        assert_eq!(reads.reads_running("wlan1", mac(B)), 1);
+    }
+
+    #[test]
+    fn stations_are_counted_by_the_later_of_two_reads_and_by_the_larger_of_one() {
+        let counted = |figure: Option<u32>, radios_at: i64, rows: Option<(i64, usize)>| {
+            let mut master = radio("wlan1", "master", A);
+            master["peers"] = json!(figure);
+            let stations = [peer("wlan1", B), peer("wlan1", C)];
+            let reads = Reads {
+                radios: Some(table(radios_at, vec![master])),
+                peers: rows.map(|(at, many)| table(at, stations[..many].to_vec())),
+                ..Reads::default()
+            };
+            let masters = reads.masters();
+            let stations = &masters["wlan1"].stations;
+            (stations.count, stations.sole().map(|(_, mac)| mac))
+        };
+        let only_b = Some(mac(B));
+        assert_eq!(counted(None, 5, None), (None, None), "nobody has said");
+        assert_eq!(
+            counted(Some(1), 5, None),
+            (Some(1), None),
+            "one, and not which"
+        );
+        assert_eq!(counted(None, 5, Some((5, 1))), (Some(1), only_b));
+        assert_eq!(counted(None, 5, Some((5, 0))), (Some(0), None));
+        // Of one read, a row that was not understood is still a station.
+        assert_eq!(counted(Some(2), 5, Some((5, 1))), (Some(2), None));
+        assert_eq!(counted(Some(1), 5, Some((5, 2))), (Some(2), None));
+        // Of two reads, the later.
+        assert_eq!(counted(Some(2), 5, Some((9, 1))), (Some(1), only_b));
+        assert_eq!(counted(Some(0), 9, Some((5, 1))), (Some(0), None));
+    }
+
+    #[test]
+    fn a_failure_is_answered_by_a_later_read_of_what_failed_and_by_no_other() {
+        let mut air = network(&["R1"]);
+        let failure = |radios, peers| Failure {
+            at: 10,
+            message: "no answer".into(),
+            radios,
+            peers,
+        };
+        let read = |radios_at: i64, peers_at: i64| Generations {
+            radios: Some(table(radios_at, vec![radio("wlan1", "master", A)])),
+            peers: Some(table(peers_at, vec![])),
+            ..Generations::default()
+        };
+        air.failed("R1", failure(false, true));
+        air.absorb("R1", read(12, 5));
+        assert!(air.failure("R1").is_some(), "it was the peers that failed");
+        air.absorb("R1", read(12, 12));
+        assert_eq!(air.failure("R1"), None);
+        // One that is told after it was answered is not news.
+        air.failed("R1", failure(true, true));
+        assert_eq!(air.failure("R1"), None);
+        air.failed("nobody", failure(true, true));
+        assert_eq!(air.failure("nobody"), None);
+    }
+
+    #[test]
+    fn an_address_is_a_radios_before_it_is_any_other_interfaces() {
+        let mut air = network(&["R1", "R2", "R3"]);
+        let read = |rows: Vec<Value>| Generations {
+            radios: Some(table(1, rows)),
+            ..Generations::default()
+        };
+        air.absorb("R1", read(vec![radio("wlan1", "master", A)]));
+        air.start_interfaces();
+        let interfaces = |rows: &[(&str, &str)]| -> Vec<Interface> {
+            let row = |(name, mac): &(&str, &str)| json!({"name": name, "mac": mac});
+            table(1, rows.iter().map(row).collect()).rows
+        };
+        // A bridge carries the address of one of its ports.
+        air.set_interfaces("R1", &interfaces(&[("bridge", A), ("wlan1", A)]));
+        air.set_interfaces(
+            "R2",
+            &interfaces(&[("bridge", B), ("ether1", B), ("ether2", C)]),
+        );
+        let at = |device: &str, interface: Option<&str>| Found::At {
+            device_id: device.into(),
+            interface: interface.map(str::to_string),
+        };
+        let find = |air: &Air, address: &str| air.index().find(&World::Real, mac(address));
+        assert_eq!(find(&air, A), at("R1", Some("wlan1")));
+        assert_eq!(
+            find(&air, B),
+            at("R2", None),
+            "which of the two is not said"
+        );
+        assert_eq!(find(&air, C), at("R2", Some("ether2")));
+        air.set_interfaces("R3", &interfaces(&[("ether1", C)]));
+        assert_eq!(
+            find(&air, C),
+            Found::Several(vec!["R2".into(), "R3".into()])
+        );
+        let elsewhere = air.index().find(&World::Lab("lab".into()), mac(A));
+        assert_eq!(elsewhere, Found::Nowhere);
+    }
+
+    #[test]
+    fn an_interface_is_found_by_the_one_other_way_to_write_it() {
+        let names = ["wlan1", "wlan2", "Wlan2"];
+        let find = |given| named(names.iter().copied(), given);
+        assert_eq!(find("wlan1"), Some("wlan1"));
+        assert_eq!(find(" WLAN1 "), Some("wlan1"));
+        assert_eq!(find("Wlan2"), Some("Wlan2"), "as written");
+        assert_eq!(find("WLAN2"), None, "which of the two?");
+        assert_eq!(find("wlan3"), None);
     }
 }

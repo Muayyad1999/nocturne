@@ -71,12 +71,15 @@ pub async fn link(app: &App, id: &str) -> AppResult<LinkDetail> {
     // The rest is asked of others, who can take their time.
     drop(hub);
 
-    let mut silent: Option<Gap> = None;
+    let mut missed: Vec<(&str, Gap)> = Vec::new();
     for (status, asked) in ends.iter_mut().zip(&asked) {
         status.read_error = read_error(asked.covered.as_ref());
-        let (Some(spot), Some(covered), None) = (&asked.spot, &asked.covered, &silent) else {
+        let (Some(spot), Some(covered)) = (&asked.spot, &asked.covered) else {
             continue;
         };
+        if missed.iter().any(|(_, gap)| gap.is_lasting()) {
+            continue;
+        }
         match calls::monitored_radio(app, &spot.device_id, &spot.interface).await {
             Ok(monitored) => {
                 let of_it = monitored
@@ -89,15 +92,20 @@ pub async fn link(app: &App, id: &str) -> AppResult<LinkDetail> {
                 let covered = coverage::with_the_monitors(covered.clone(), theirs);
                 status.read_error = read_error(Some(&covered));
             }
-            Err(gap) => silent = Some(gap),
+            Err(gap) => missed.push((&asked.title, gap)),
         }
     }
-    if let Some(gap) = silent {
-        gaps.push(format!(
-            "which figures these radios do not have, and whether they are being read, is not known: {}",
+    gaps.extend(missed.iter().map(|(title, gap)| {
+        let about = if gap.is_lasting() {
+            "these radios"
+        } else {
+            title
+        };
+        format!(
+            "what the monitor knows of {about} is missing: {}",
             gap.sentence()
-        ));
-    }
+        )
+    }));
 
     let mut asking = Asking::default();
     let reach = [

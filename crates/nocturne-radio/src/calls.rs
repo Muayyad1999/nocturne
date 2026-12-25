@@ -133,9 +133,10 @@ impl Gap {
         matches!(self, Gap::Absent(_))
     }
 
-    /// The method took too long, and would again.
-    pub fn is_stuck(&self) -> bool {
-        matches!(self, Gap::Failed { code, .. } if *code == "timeout")
+    /// Whether the next question to the same method would end the same way,
+    /// whatever it is about: it is not there, or it does not come back.
+    pub fn is_lasting(&self) -> bool {
+        self.is_absent() || matches!(self, Gap::Failed { code, .. } if *code == "timeout")
     }
 
     /// The method said that what it was asked about does not exist.
@@ -316,8 +317,21 @@ pub struct Target {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Outcome {
+    pub state: String,
     pub started_at: i64,
     pub finished_at: Option<i64>,
+}
+
+impl Outcome {
+    /// Whether the change may have been at work on the device at some moment
+    /// between the two. A device it is working on right now is still written
+    /// down as `pending`, without a beginning: what it did there is stored
+    /// when it has ended.
+    pub fn between(&self, from: i64, to: i64) -> bool {
+        self.state != "skipped"
+            && self.started_at <= to
+            && self.finished_at.is_none_or(|end| end >= from)
+    }
 }
 
 /// The page size `changes.list` allows at most.
