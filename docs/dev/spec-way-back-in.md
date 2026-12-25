@@ -268,9 +268,11 @@ Enter changes nothing.
   more than one), and trusts the key that is on the screen, whatever the host shows by
   then.
 * One question for a host, also when a poll meets it every minute, one at a time ("2
-  more hosts wait: see all"), and after the one about the vault. A key that was left
-  refused leaves a line in the bell and stays under Security → *Refused host keys*;
-  this window does not ask about it again unless the host shows yet another.
+  more hosts wait: see all"), and after the one about the vault. A key that was
+  refused while no window was open, by the backup at night, is asked about when one
+  opens. One that was left refused leaves a line in the bell and stays under Security
+  → *Refused host keys*; this window does not ask about it again, a reload included,
+  unless the host shows yet another.
 * On **`connect.host_key_unknown`** (strict): every new device does this, so it is a
   toast, "SW-7 showed a key nobody has confirmed" [Look at it…], and one for all that
   come within a second and a half: "50 hosts showed keys nobody has confirmed" [Look

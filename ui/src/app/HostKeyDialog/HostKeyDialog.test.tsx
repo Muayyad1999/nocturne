@@ -231,6 +231,24 @@ describe('a host key that changed', () => {
     expect(title()).toBe('EDGE-1 shows another key than before');
   });
 
+  it('is asked about by a window that is opened after it was refused, unless it was left there', async () => {
+    refused = [key('EDGE-1', '11'), key('SW-7', '77', { known: undefined })];
+    await open();
+    expect(title()).toBe('EDGE-1 shows another key than before');
+    // One that nobody has confirmed is every new device's, and waits in its list.
+    expect(button('1 more host waits: see all')).toBeUndefined();
+    press('Keep refusing');
+
+    // The same window, loaded anew: what a reload finds is what is left of it.
+    act(() => root?.unmount());
+    const kept = JSON.parse(sessionStorage.getItem('nocturne.hostkeys.kept') ?? '{}') as Record<string, string>;
+    expect(kept).toEqual({ 'edge-1.example.net 22': sha('11') });
+    useHostKeyQuestions.setState({ asked: [], kept });
+    await open();
+    expect(dialog()).toBeNull();
+    expect(toasts()).toEqual([]);
+  });
+
   it('closes by itself when somebody has judged it elsewhere', async () => {
     await open();
     await meet(key('EDGE-1', '11'));

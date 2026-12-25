@@ -65,14 +65,21 @@ function HostKeyQuestions() {
     toasts: new Map<string, number>(),
   }));
 
-  useEvent<HostKeyEvent>('connect.host_key_changed', (event) => {
-    if (event.accepted) {
-      toast.warning(`${addressOf(event)} shows another host key than before`, {
-        description: 'It was accepted, because checking host keys is switched off.',
-      });
-      return;
+  // Asked from the list and not from the event, which only has the list read
+  // again: a key may have been refused at night, by a backup, when no window
+  // was open to hear of it.
+  const keys = refused.data;
+  useEffect(() => {
+    for (const key of keys ?? []) {
+      if (key.known && !isLeft(key, key.presented.fingerprint)) askAboutHostKey(key);
     }
-    if (!isLeft(event, event.presented.fingerprint)) askAboutHostKey(event);
+  }, [keys]);
+
+  useEvent<HostKeyEvent>('connect.host_key_changed', (event) => {
+    if (!event.accepted) return;
+    toast.warning(`${addressOf(event)} shows another host key than before`, {
+      description: 'It was accepted, because checking host keys is switched off.',
+    });
   });
 
   // Under the strict policy every new device does this, so it is a toast, and
@@ -124,7 +131,7 @@ function HostKeyQuestions() {
     if (said !== undefined) toast.dismiss(said);
   }, [current, announced]);
 
-  const row = refused.data?.find((entry) => hostKeyId(entry) === current);
+  const row = keys?.find((entry) => hostKeyId(entry) === current);
   const { refetch } = refused;
   useEffect(() => {
     if (current === undefined || row) return;
@@ -144,7 +151,7 @@ function HostKeyQuestions() {
   }, [current, row, refetch]);
 
   if (!row || vaultAsks) return null;
-  const waiting = refused.data?.filter((entry) => asked.includes(hostKeyId(entry))) ?? [];
+  const waiting = keys?.filter((entry) => asked.includes(hostKeyId(entry))) ?? [];
   return (
     <Judge
       // Another key while the dialog is up is another question: whatever was

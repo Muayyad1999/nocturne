@@ -58,10 +58,11 @@ test.afterAll(async () => {
   }
 });
 
-/** Stops the engine and starts it again on the same data, as a restart does. */
+/** Stops the engine and starts it again on the same data and the same port, as a restart does. */
 async function restart(): Promise<void> {
+  const port = Number(new URL(backend.url).port);
   await backend.stop();
-  backend = await startBackend({ uiDir, dataDir });
+  backend = await startBackend({ uiDir, dataDir, port });
 }
 
 /** Somebody who is told things: the receiving end of a webhook channel, on this machine. */
@@ -109,22 +110,24 @@ test('a locked vault is unlocked from any page, and what waited goes on by itsel
   await set.getByRole('textbox', { name: 'Repeat it' }).fill(MASTER);
   await set.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
+  expect(console.messages, backend.log()).toEqual([]);
 
-  // Closed meanwhile: what an open page asks of an engine that is just away is
-  // an error in its console, and the console is looked at below.
-  await page.goto('about:blank');
   await restart();
   rpc = rpcFor(request, backend);
   expect(await rpc<{ state: string }>('vault.state')).toMatchObject({ state: 'locked' });
   // Something breaks before anybody has come to unlock it.
   await rpc('alerts.raise', { severity: 'critical', title: OUTAGE, dedup_key: 'e2e:core' });
 
-  // Any page asks, on every screen, and says what stands still until then.
+  // The page that was left open asks as soon as it has found the engine again…
+  const gate = gateOf(page);
+  await expect(gate).toBeVisible({ timeout: 30_000 });
+  // (What it asked for while there was none is an error in its console, rightly.)
+  const complaints = console.messages.length;
+  // …and so does any page, on every screen, and says what stands still until then.
+  await goTo(page, '/devices');
   const other = await context.newPage();
   await openApp(other, '/monitoring', { backend });
   await expect(gateOf(other)).toBeVisible();
-  await openApp(page, '/devices', { backend });
-  const gate = gateOf(page);
   await expect(gate).toContainText('devices cannot be logged in to');
   await expect(gate).toContainText('1 notification channel sends nothing (1 notice waits)');
   await expect(gate.getByRole('alert')).toContainText(`Critical alert: ${OUTAGE}`);
@@ -155,7 +158,7 @@ test('a locked vault is unlocked from any page, and what waited goes on by itsel
 
   await other.close();
   await nightShift.close();
-  expect(console.messages, backend.log()).toEqual([]);
+  expect(console.messages.slice(complaints), backend.log()).toEqual([]);
 });
 
 test('carrying on without it leaves a band on every page until the vault changes', async ({ page, request }) => {
@@ -210,7 +213,7 @@ test('carrying on without it leaves a band on every page until the vault changes
   await rpc('vault.set_password', { current: MASTER, remove: true });
 });
 
-test('a changed key is refused until it is trusted by name', async ({ page, request }) => {
+test('a changed key is refused until it is trusted by name', async ({ page, context, request }) => {
   const console = watchConsole(page);
   const rpc = rpcFor(request, backend);
   const device = await sshDevice(rpc, 'EDGE-1');
@@ -228,15 +231,21 @@ test('a changed key is refused until it is trusted by name', async ({ page, requ
   await expect(question.getByRole('button', { name: 'Keep refusing' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(question).toBeHidden();
-  expect(await reach()).toMatchObject({ ok: false, error: { code: 'host_key' } });
-  // The poll of a minute later is no new question.
-  await page.waitForTimeout(500);
-  await expect(question).toBeHidden();
 
+  // A window that is opened afterwards asks as well: it may be somebody else's.
+  const other = await context.newPage();
+  await openApp(other, '/devices', { backend });
+  const again = other.getByRole('dialog', { name: 'EDGE-1 shows another key than before' });
+  await expect(again).toBeVisible();
+
+  // This one has its answer, also after a reload and the poll of a minute later.
+  await page.reload();
+  expect(await reach()).toMatchObject({ ok: false, error: { code: 'host_key' } });
   // Where the refusal says to go, there is something to do there.
   await goTo(page, '/settings/security');
   const row = page.getByLabel('Refused SSH host keys').getByRole('row').filter({ hasText: 'EDGE-1' });
   await expect(row).toContainText('Another key');
+  await expect(question).toBeHidden();
   await row.getByRole('button', { name: 'Look at it…' }).click();
   const trust = question.getByRole('button', { name: 'Trust the new key' });
   await expect(trust).toBeDisabled();
@@ -244,6 +253,8 @@ test('a changed key is refused until it is trusted by name', async ({ page, requ
   await trust.click();
   await expect(question).toBeHidden();
   await expect(page.getByText('No key is refused')).toBeVisible();
+  await expect(again).toBeHidden();
+  await other.close();
   expect(await reach()).toMatchObject({ ok: true });
   expect(console.messages, backend.log()).toEqual([]);
 });

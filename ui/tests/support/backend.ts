@@ -57,6 +57,8 @@ export interface BackendOptions {
    * as a restart does. Whoever made the directory removes it.
    */
   dataDir?: string;
+  /** Listen on this port instead of a free one: a page that was open before a restart looks for the engine there. */
+  port?: number;
   /**
    * Cargo features the server is built with (`['isp']` for the ISP edition).
    * Only used when the binary is compiled here: a `NOCTURNE_SERVER_BIN`
@@ -67,7 +69,7 @@ export interface BackendOptions {
 }
 
 function command(options: BackendOptions, dataDir: string): { bin: string; args: string[] } {
-  const args = ['--data-dir', dataDir, '--port', '0'];
+  const args = ['--data-dir', dataDir, '--port', String(options.port ?? 0)];
   if (options.uiDir) args.push('--ui-dir', resolve(UI_DIR, options.uiDir));
   args.push(...(options.args ?? []));
 

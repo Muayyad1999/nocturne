@@ -2,7 +2,7 @@
  * Which host keys this window asks about, and which it was told to leave.
  *
  * A monitored device whose key changed is met by a poll every minute, and
- * each meeting is an event. The first one is a question; "Keep refusing" is
+ * stays in the list of refused keys. That is one question; "Keep refusing" is
  * an answer about that one key and is remembered for this window, until the
  * host shows yet another.
  */
