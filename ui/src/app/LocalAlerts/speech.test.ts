@@ -206,6 +206,13 @@ describe('the speaker', () => {
     createSpeaker(fake.apis, refused).say('first', { voice: null, volume: 70 });
     fake.spoken[0]?.onerror?.({ error: 'not-allowed' } as SpeechSynthesisErrorEvent);
     expect(refused).toHaveBeenCalledTimes(1);
+    // A line that fails for another reason is not told as one, and holds up no other.
+    const broken = createSpeaker(fake.apis, refused);
+    broken.say('second', { voice: null, volume: 70 });
+    broken.say('third', { voice: null, volume: 70 });
+    fake.spoken[1]?.onerror?.({ error: 'synthesis-failed' } as SpeechSynthesisErrorEvent);
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second', 'third']);
 
     const remoteOnly = fakeSynthesis([{ voiceURI: 'Google UK English', lang: 'en-GB', localService: false }]);
     const speaker = createSpeaker(remoteOnly.apis, () => {});
@@ -281,10 +288,18 @@ describe('the speaker', () => {
     expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second']);
 
     speaker.say('stopped', options);
+    speaker.say('never said', options);
     vi.advanceTimersByTime(3_000);
     speaker.stop();
-    speaker.say('after it', options);
-    vi.advanceTimersByTime(3_000);
+    // A long line is given the time it takes: a hundred characters are twelve seconds.
+    const long = 'x'.repeat(100);
+    speaker.say(long, options);
+    vi.advanceTimersByTime(11_000);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    fake.spoken[3]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second', 'stopped', long]);
+    // With nothing of its own to stop, it leaves the voice to who else uses it: the settings try one.
+    speaker.stop();
     expect(cancel).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });

@@ -261,9 +261,12 @@ describe('the strip', () => {
   it('Mute here lasts as long as it says, and offers the way back', async () => {
     await startScreen();
     await announce(firing(), 1_000);
+    // Where the window is narrow a quiet button shows its icon alone, and its words are its tooltip.
+    expect(button('Mute here', strip()!).title).toBe('Mute here');
     const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const choose = (label: string) => {
       act(() => button('Mute here', strip()!).click());
+      expect(document.querySelector('[role="menu"]')?.textContent).toContain('Sound and speech on this screen only');
       const choice = items().find((item) => item.textContent === label);
       if (!choice) throw new Error(`"${label}" is not among: ${items().map((item) => item.textContent).join(', ')}`);
       act(() => choice.click());
@@ -329,6 +332,7 @@ describe('the strip', () => {
       expect.stringContaining('Uplink errors'),
     ]);
     expect(rows()[2]?.textContent).toContain('Resolved');
+    expect(rows().map((row) => row.getAttribute('data-tone'))).toEqual(['crit', 'crit', 'ok']);
     // Each button says which alert it is for.
     const silence = button('Silence here', rows()[1]!);
     const described = silence.getAttribute('aria-describedby') ?? '';
@@ -402,6 +406,7 @@ describe('the strip', () => {
     act(() => started.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' }));
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(strip()?.textContent).toContain('Test of Nocturne screens — no device is in trouble');
+    expect(strip()?.getAttribute('data-tone')).toBe('info');
     expect(strip()?.textContent).toContain('No sound yet: this browser plays sound only after you click on the page.');
     expect(button('Turn on sound here', strip()!)).toBeTruthy();
     act(() => button('Dismiss', strip()!).click());

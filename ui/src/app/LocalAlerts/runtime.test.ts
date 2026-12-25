@@ -7,6 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Alert } from '@/api/types/monitor';
 import { createElection } from './election';
 import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
 import { SETTLE_MS } from './gate';
@@ -256,6 +257,34 @@ describe('an answer', () => {
     screen.change({ ...newer, state: 'acknowledged', acked_at: Date.now() });
     expect(screen.speech.cancelled).toBe(cancelled + 1);
     expect(cut(screen)).toEqual([]);
+  });
+
+  it('given in the two seconds before the sound, in whatever way, means that there is none', async () => {
+    const ways: Record<string, (screen: Harness, alert: Alert) => void> = {
+      acknowledged: (screen, alert) => screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() }),
+      'over, and announced as over by nobody': (screen, alert) => screen.change({ ...alert, state: 'resolved', resolved_at: Date.now() }),
+      snoozed: (screen, alert) => screen.change({ ...alert, snoozed_until: Date.now() + 60 * MINUTE }),
+      'silenced here': (screen, alert) => screen.runtime.silence(alert.id),
+      'the screen muted': (screen) => screen.setPrefs({ muted_until: 'manual' }),
+      'the channel switched off': (screen) => screen.setChannels([screenChannel('builtin.screens', { enabled: false })]),
+    };
+    for (const [way, answer] of Object.entries(ways)) {
+      const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+      const alert = firing();
+      screen.announce(alert);
+      await pass(1_000);
+      answer(screen, alert);
+      await pass(3_000);
+      expect([way, screen.frequencies(), screen.speech.lines]).toEqual([way, [], []]);
+    }
+    // What nobody can answer, a test and the end of an alert, a mute stops all the same.
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+    screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    screen.change(firing({ state: 'resolved', resolved_at: T0 }), 'resolved');
+    await pass(1_000);
+    screen.setPrefs({ muted_until: 'manual' });
+    await pass(3_000);
+    expect([screen.frequencies(), screen.speech.lines]).toEqual([[], []]);
   });
 
   it('given while this screen was cut off stops the sound as soon as the screen hears of it', async () => {
@@ -543,6 +572,8 @@ describe('a test of a channel', () => {
     screen.emit('notify.screen_tested', tested);
     await pass(3_000);
     expect([screen.sirens(), screen.speech.lines.length]).toEqual([2, 2]);
+    // It is about no alert, and nothing remembers that one was heard.
+    expect(screen.storage.getItem(HEARD_KEY)).toBeNull();
   });
 
   it('of a channel made a moment ago waits for the channel list', async () => {
@@ -935,6 +966,15 @@ describe('what goes wrong around it', () => {
     window.dispatchEvent(Object.assign(new Event('storage'), { key: HEARD_KEY }));
     expect(other.status(alert.id)).toBe('Rang here 1 of 10 times · just now');
     expect(other.frequencies()).toEqual([]);
+
+    // Two that hold themselves for the one to play, as tabs may for a moment without locks: one sound.
+    const both = await started(screenHarness({ desktop: true, storage }));
+    const next = firing();
+    both.announce(next);
+    await pass(1_000);
+    storage.setItem(HEARD_KEY, JSON.stringify({ [next.id]: { slot: 0, rang: 1, at: Date.now() } }));
+    await pass(3_000);
+    expect(both.frequencies()).toEqual([]);
   });
 
   it('silence here in one tab ends the sound another tab is in the middle of', async () => {
