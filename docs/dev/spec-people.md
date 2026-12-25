@@ -436,8 +436,8 @@ as today.
    `author` of `incidents.*`, `notes.save`, `handover.*`, `reports.*` and
    `evidence.*`, and `origin` of `config.backup`, `collect.run`, `runner.run`,
    `playbooks.run`, `tasks.run`, `templates.apply` and `ansible.run`. They
-count at the desk; `origin`, `lines_by` ("Changes") and the `needs` of
-`alerts.raise` ("The audit trail") also in a call made inside another.
+   count at the desk; `origin`, `lines_by` ("Changes") and the `needs` of
+   `alerts.raise` ("The audit trail") also in a call made inside another.
 3. The right is held somewhere, else `forbidden`,
    `details: {needs: "right", right}`; for a `whole` method everywhere, else
    `details: {needs: "place", right}`.
@@ -752,8 +752,9 @@ These links (`…/#/in/<22 characters>`, 128 random bits) are good once and for
 three days. Without a server all of this but `people.me`, `people.me.save` and
 `access.rights` is `unavailable`: "people sign in to a server".
 
-Events: `people.changed {}` (`manage`), `people.me_changed {}` and
-`people.phone_asks` to one person, `people.here_changed {}` (`see`, `any`).
+Events: `people.changed {}` (`manage`; for keys too), `people.me_changed {}`
+and `people.phone_asks` to one person, `people.here_changed {}` (`see`,
+`any`).
 
 ### Passwords
 
@@ -993,7 +994,7 @@ three columns, `who_id`, `who_name` and `via` (JSON), and an index on
 `(who_id, id)` where `who_id` is set, and creates
 `verifiers (id TEXT PRIMARY KEY, value TEXT NOT NULL)`. `App::audit` keeps its
 signature and writes the handle's caller. `LogEntry` stays as it is (some
-forty places build one by hand); `Store::audit_append` and
+fifty places build one by hand); `Store::audit_append` and
 `Store::audit_query` read and write `AuditEntry { ..LogEntry flattened, who:
 Option<Who>, via: Option<Via> }`.
 
@@ -1154,7 +1155,7 @@ acts as whoever pressed: a colleague's schedule lends nobody a right.
   `notify.channels.save` with another host, port or encryption and no secret
   is `invalid`, `details.field: "password"`, for everybody: today the stored
   one would go to the new address (`nocturne-monitor/src/notify.rs`, which
-  refuses a change of kind for this reason already).
+  refuses to turn an e-mail channel into a webhook for this reason already).
 
 ## Visits: one job, no account (contract)
 
@@ -1304,6 +1305,8 @@ struct PublicKind { id: &'static str, title: &'static str,
 * A kind's author lists in its specification what no tick can turn on. For
   every kind that is at least: addresses, MACs, serial numbers, logins, door
   codes, customers, people's private numbers.
+
+Event: `public.changed {}` (`publish`, `whole`).
 
 ## Phones (contract)
 
@@ -1750,11 +1753,11 @@ the server's door.
   `a_technician_cannot_print_a_configuration_through_a_playbook`,
   `a_kept_run_is_hidden_before_it_is_searched_or_compared`,
   `pressing_somebody_elses_task_lends_none_of_their_rights`,
-    `a_playbook_with_a_template_in_it_needs_propose_before_the_first_device`,
+  `a_playbook_with_a_template_in_it_needs_propose_before_the_first_device`,
   `a_template_of_commands_needs_what_a_run_needs`,
   `a_schedule_acts_with_the_rights_its_person_has_today`,
   `a_schedule_of_somebody_who_left_raises_an_alert_and_says_who_can_take_it_over`,
-    `a_schedule_from_before_names_runs_as_before`,
+  `a_schedule_from_before_names_runs_as_before`,
   `lowering_a_key_names_the_schedules_that_would_stop`,
   `a_trigger_hears_only_what_its_person_may`
 * c, assistant: `the_assistant_offers_and_reaches_only_what_the_asker_may`,
