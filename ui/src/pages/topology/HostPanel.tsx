@@ -67,9 +67,11 @@ export function HostPanel({
     );
   }
 
-  const from = error
+  const answer = error
     ? answerFromDetails(error.details)
-    : located && { network: located.network, alsoIn: located.also_in };
+    : located
+      ? { network: located.network, alsoIn: located.also_in }
+      : null;
 
   return (
     <section className={styles.panel} aria-label="Find a host">
@@ -90,15 +92,13 @@ export function HostPanel({
       )}
 
       {/* Before the answer: whose port it is comes before which port it is. */}
-      {from && !pending && (
-        <Elsewhere
-          {...from}
-          what={classify(query).kind === 'name' ? 'a device of this name' : 'this address'}
-          found={!error}
-          nodes={nodes}
-          onLook={onLook}
-        />
-      )}
+      <Elsewhere
+        answer={pending ? null : answer}
+        what={classify(query).kind === 'name' ? 'a device of this name' : 'this address'}
+        found={!error}
+        nodes={nodes}
+        onLook={onLook}
+      />
 
       {located && !error && !pending && (
         <Answer located={located} onSelectDevice={onSelectDevice} />

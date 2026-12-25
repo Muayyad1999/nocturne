@@ -47,12 +47,21 @@ function words(): string {
   return (host?.textContent ?? '').replace(/\s+/g, ' ');
 }
 
+/** Press a button the way the keyboard does: it has the focus while it is pressed. */
 function press(name: string): void {
   const found = [...document.querySelectorAll('button')].find(
     (candidate) => (candidate.getAttribute('aria-label') ?? candidate.textContent) === name,
   );
   if (!found) throw new Error(`no button called “${name}”`);
-  act(() => found.click());
+  act(() => {
+    found.focus();
+    found.click();
+  });
+}
+
+/** The words of what has the focus; the whole page when nothing has. */
+function focused(): string {
+  return document.activeElement?.textContent ?? '';
 }
 
 beforeEach(() => {
@@ -200,6 +209,34 @@ describe('find a host', () => {
     expect(words()).not.toContain('This is about');
   });
 
+  it('goes on from the new answer, because the button that was pressed went with the old one', () => {
+    render(panel({ located: located(null, [campus], 'SW1') }));
+    press('Look there, in the lab Campus');
+    render(panel({ pending: true }));
+    render(panel({ located: located(campus, [null], 'Campus/SW1') }));
+    expect(focused()).toBe('LABThis is about the lab Campus.');
+    // The other one is still in the cache, and there without a wait.
+    press('Look there, in the real network');
+    render(panel({ located: located(null, [campus], 'SW1') }));
+    expect(focused()).toBe('This is about the real network.');
+  });
+
+  it('takes the focus from nobody who has gone on to something else', () => {
+    const field = document.createElement('input');
+    document.body.append(field);
+    render(panel({ located: located(null, [campus], 'SW1') }));
+    press('Look there, in the lab Campus');
+    render(panel({ pending: true }));
+    field.focus();
+    render(panel({ located: located(campus, [null], 'Campus/SW1') }));
+    expect(document.activeElement).toBe(field);
+    field.remove();
+    // Nor does an answer to a question that was asked in the search box.
+    render(panel({ pending: true }));
+    render(panel({ located: located(campus, [null], 'Campus/SW1') }));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('shows a plain failure as it is, with nothing to look for elsewhere', () => {
     render(panel({ error: new RpcError('unavailable', 'Nocturne is not reachable.') }));
     expect(words()).toContain('Nocturne is not reachable.');
@@ -242,6 +279,14 @@ describe('trace a path', () => {
     expect(words()).toContain('The lab Campus has both ends too.');
     press('Look there, in the lab Campus');
     expect(asked).toEqual([campus]);
+  });
+
+  it('goes on from the path that was followed there', () => {
+    render(panel({ trace: trace(null, [campus]) }));
+    press('Look there, in the lab Campus');
+    render(panel({ pending: true }));
+    render(panel({ trace: trace(campus, [null]) }));
+    expect(focused()).toBe('LABThis is about the lab Campus.');
   });
 
   it('does not say that a lab has both ends too when the path did not arrive', () => {

@@ -161,8 +161,10 @@ for (const theme of THEMES) {
       timeout: 30_000,
     });
     await shoot(page, theme, 'host-real');
-    await host.getByRole('button', { name: 'Look there, in the lab Campus' }).click();
-    await expect(host.getByText('This is about the lab Campus.')).toBeVisible();
+    // With the keyboard here and with the mouse below: only the first of the
+    // two pictures has a ring around the sentence the focus goes on to.
+    await host.getByRole('button', { name: 'Look there, in the lab Campus' }).press('Enter');
+    await expect(host.getByText('This is about the lab Campus.')).toBeFocused();
     await shoot(page, theme, 'host-lab');
 
     const path = page.getByRole('region', { name: 'Trace a path' });

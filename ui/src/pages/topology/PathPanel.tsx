@@ -137,19 +137,14 @@ export function PathPanel({
 
       {error && <p className={styles.error}>{error.message}</p>}
 
-      {trace && !pending && (
-        <>
-          <Elsewhere
-            network={trace.network}
-            alsoIn={trace.also_in}
-            what="both ends"
-            found={trace.complete}
-            nodes={graph.nodes}
-            onLook={onLook}
-          />
-          <TraceResult trace={trace} />
-        </>
-      )}
+      <Elsewhere
+        answer={trace && !pending ? { network: trace.network, alsoIn: trace.also_in } : null}
+        what="both ends"
+        found={trace?.complete ?? false}
+        nodes={graph.nodes}
+        onLook={onLook}
+      />
+      {trace && !pending && <TraceResult trace={trace} />}
     </section>
   );
 }

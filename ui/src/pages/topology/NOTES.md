@@ -488,6 +488,12 @@ rounds of it. In order:
 5. The line that counts what is drawn got longer ("25 of them in 2 labs") and
    touched the side panel at 900 pixels. It keeps the margin it has on the
    left, and wraps.
+6. "Look there" goes with the answer it stood under, and the focus went with
+   it to the top of the page: somebody with a keyboard had the whole menu to
+   walk through to get back, and a screen reader said nothing at all. The
+   focus goes on to the sentence that says whose the new answer is, unless
+   the person has gone on to something else in the meantime (`Elsewhere`
+   stays mounted while the panel waits, or it would not know).
 
 ## What the review found (third pass)
 

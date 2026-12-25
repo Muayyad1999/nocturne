@@ -1449,8 +1449,10 @@ test.describe('a lab beside the real network', () => {
     // Not among the other sightings either: nobody can walk to a lab.
     await expect(panel.getByRole('button', { name: /^Campus\// })).toHaveCount(0);
 
-    await panel.getByRole('button', { name: 'Look there, in the lab Campus' }).click();
-    await expect(panel.getByText('This is about the lab Campus.')).toBeVisible();
+    // With the keyboard: the button goes with the answer it stood under, and
+    // the focus goes on to the sentence that says whose the new one is.
+    await panel.getByRole('button', { name: 'Look there, in the lab Campus' }).press('Enter');
+    await expect(panel.getByText('This is about the lab Campus.')).toBeFocused();
     await expect(port('Campus/AS3 FastEthernet0/2')).toBeVisible();
     await expect(port('AS3 FastEthernet0/2')).toHaveCount(0);
 
