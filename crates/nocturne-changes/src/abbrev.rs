@@ -137,10 +137,21 @@ pub fn inspect(line: &str) -> Verdict {
             previous = Some(lower);
             continue;
         }
-        if !token
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c == '-' || c == '_')
-        {
+        let letters = |lower_only: bool| {
+            token.chars().all(|c| {
+                c.is_ascii_lowercase()
+                    || (!lower_only && c.is_ascii_uppercase())
+                    || c == '-'
+                    || c == '_'
+            })
+        };
+        // A line starts with a keyword, whatever its case: `Inter vlan 99` is
+        // one cut short, and further on in a line a word in capitals is a
+        // label.
+        let starts = previous
+            .as_deref()
+            .is_none_or(|word| matches!(word, "no" | "undo" | "default"));
+        if !letters(!starts) {
             // A value: an interface name, an address, a number, a label.
             return Verdict::Full;
         }
@@ -333,6 +344,7 @@ const KEYWORDS: &[&str] = &[
     "line",
     "link",
     "link-status",
+    "list",
     "lldp",
     "load-interval",
     "local",
@@ -362,6 +374,7 @@ const KEYWORDS: &[&str] = &[
     "name",
     "name-server",
     "nameif",
+    "nat",
     "native",
     "negotiate",
     "negotiation",
@@ -377,6 +390,7 @@ const KEYWORDS: &[&str] = &[
     "out",
     "output",
     "outside",
+    "overload",
     "pagp",
     "passive",
     "passive-interface",
@@ -597,7 +611,13 @@ mod tests {
             assert_eq!(inspect(line), Verdict::Full, "{line}");
         }
         // The keyword in front of it is a keyword like any other.
-        for line in ["int fa 0/1", "int vlan 99", "INTERFACE Vlan 99"] {
+        for line in [
+            "int fa 0/1",
+            "int vlan 99",
+            "INTERFACE Vlan 99",
+            "Inter vlan 99",
+            "no INT vlan 99",
+        ] {
             assert!(
                 matches!(inspect(line), Verdict::Refuse(message) if message.contains("`interface`")),
                 "{line}"
