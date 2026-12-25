@@ -102,17 +102,12 @@ export function createPlayer(apis: PlayerApis): Player {
       channelSound();
       return;
     }
-    let settled = false;
-    const settle = (buffer: AudioBuffer | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
+    const tooLate = new Promise<null>((resolve) => setTimeout(() => resolve(null), OWN_SOUND_WAIT_MS));
+    void Promise.race([apis.ownSound(context).catch(() => null), tooLate]).then((buffer) => {
       if (mine.stopped) return;
       if (buffer) mine.playing = playBuffer(output, buffer, at());
       else channelSound();
-    };
-    const timer = setTimeout(() => settle(null), OWN_SOUND_WAIT_MS);
-    apis.ownSound(context).then(settle, () => settle(null));
+    });
   };
 
   return {

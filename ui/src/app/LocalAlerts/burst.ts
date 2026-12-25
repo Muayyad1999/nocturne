@@ -51,7 +51,7 @@ export interface Composed {
 }
 
 /** An alert can be answered. A test and a resolved notice cannot: there is nothing left to do about them. */
-function isAlert(item: BurstItem): item is BurstItem & { alertId: string } {
+function isAlert(item: BurstItem): item is BurstItem & { alertId: string; severity: Severity } {
   return item.kind === 'firing' || item.kind === 'repeat';
 }
 
@@ -62,7 +62,7 @@ const idsOf = (items: readonly { alertId: string }[]): ReadonlySet<string> => ne
  * test's, and a test's a resolved notice's.
  */
 export function soundRank(item: BurstItem): number {
-  if (isAlert(item)) return severityRank(item.severity ?? 'info');
+  if (isAlert(item)) return severityRank(item.severity);
   return item.kind === 'test' ? 100 : 200;
 }
 
@@ -97,7 +97,7 @@ function composeLine(spoken: readonly BurstItem[]): string {
   if (spoken.length <= LINES_SAID) return spoken.map((item) => item.line).join(' ');
   const tests = spoken.filter((item) => item.kind === 'test').map((item) => item.line);
   const resolved = spoken.filter((item) => item.kind === 'resolved').length;
-  const firing = spoken.filter((item) => item.kind === 'firing').map((item) => item.severity ?? 'info');
+  const firing = spoken.filter(isAlert).map((item) => item.severity);
   return [burstLine(firing, resolved), ...tests].filter(Boolean).join(' ');
 }
 

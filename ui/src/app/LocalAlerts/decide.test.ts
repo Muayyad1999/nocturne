@@ -11,7 +11,9 @@ import {
   decideNotice,
   decideTest,
   LISTS_EVERY_ALERT,
+  ringingChannel,
   screenChannels,
+  soundFor,
   testSound,
   type ScreenContext,
 } from './decide';
@@ -82,6 +84,27 @@ describe('deciding', () => {
     expect(screen.lines().map((line) => line.key)).toEqual([mine.id]);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(screen.frequencies().slice(0, 2)).toEqual([960, 770]);
+  });
+
+  it('reads nothing but screen channels, and has no sound for a severity a channel does not name', () => {
+    const mail = screenChannel('mail', { kind: 'email' });
+    const bare = screenChannel('bare');
+    expect([...screenChannels([mail, { ...bare, screen: null }, screenChannel('night')]).keys()]).toEqual(['night']);
+    expect(screenChannels(undefined).size).toBe(0);
+    const { info: _none, ...sounds } = bare.screen!.sounds;
+    expect(soundFor({ severity: 'info' }, { ...bare.screen!, sounds: sounds as typeof bare.screen.sounds })).toBe('none');
+  });
+
+  it('is never for an alert that needs nobody any more, or that this screen would not list', () => {
+    const alert = firing();
+    const acknowledged = { ...alert, state: 'acknowledged' as const, acked_at: T0 };
+    expect(ringingChannel(alert, context())?.id).toBe('builtin.screens');
+    expect(ringingChannel(acknowledged, context())).toBeNull();
+    // Announced, and answered before this screen heard of it.
+    expect(decideNotice({ alert: acknowledged, notification: 'firing' }, context()).kind).toBe('nothing');
+    const hidden = context({ lists: () => false });
+    expect(ringingChannel(alert, hidden)).toBeNull();
+    for (const notification of ['firing', 'resolved'] as const) expect(decideNotice({ alert, notification }, hidden).kind).toBe('nothing');
   });
 
   it('the first listened enabled channel in screens order decides', () => {

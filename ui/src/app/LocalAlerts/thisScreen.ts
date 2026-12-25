@@ -21,7 +21,7 @@ import { getThisScreen, mutedNow, setThisScreen, usePrefsStore, type PrefsChange
 import { inQuietHours } from './quiet';
 import { scoreFor } from './sounds';
 import { isLocalVoice } from './speech';
-import { playBuffer, playScore, setVolume } from './synth';
+import { playBuffer, playScore, setVolume, type Playing } from './synth';
 import type { SampleResult, SoundState, ThisScreenPrefs } from './types';
 
 export { DEFAULT_PREFS, PREFS_KEY, getThisScreen, mutedNow, parsePrefs, setThisScreen, type PrefsChange } from './prefs';
@@ -150,6 +150,9 @@ export async function turnOnSound(): Promise<boolean> {
   return (await pageGate().unlock()) === 'running';
 }
 
+/** The sample started last. */
+let sample: Playing | null = null;
+
 /**
  * "Play a sample here": plays `sound` — or this screen's own sound — on this
  * screen only, at this screen's volume, and calls nothing. Call it from a
@@ -166,14 +169,16 @@ export async function playSample(sound: ScreenSound | 'own'): Promise<SampleResu
   const output = gate.output(volume);
   if (state !== 'running' || !output) return 'waiting_for_click';
   setVolume(output, volume);
-  if (sound === 'own') {
-    const buffer = await ownSoundBuffer(output.context);
-    if (!buffer) return 'unavailable';
-    playBuffer(output, buffer);
+  const play = (start: () => Playing): SampleResult => {
+    // Pressed again, it starts over instead of sounding on top of itself: a
+    // person's own sound can last fifteen seconds.
+    sample?.stop();
+    sample = start();
     return 'played';
-  }
-  playScore(output, scoreFor(sound));
-  return 'played';
+  };
+  if (sound !== 'own') return play(() => playScore(output, scoreFor(sound)));
+  const buffer = await ownSoundBuffer(output.context);
+  return buffer ? play(() => playBuffer(output, buffer)) : 'unavailable';
 }
 
 /**
