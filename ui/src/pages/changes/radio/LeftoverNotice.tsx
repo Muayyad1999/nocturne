@@ -36,10 +36,15 @@ export function LeftoverNotice() {
   });
   if (!kept) return null;
 
-  if (guards.error && !guards.data) {
+  const unread = guards.data
+    ? !running.data && running.error && { what: 'Which changes are being applied', error: running.error }
+    : guards.error && { what: 'The list of armed reverts', error: guards.error };
+  if (unread) {
     return (
       <Notice title="Whether a revert was left armed on a radio is not known">
-        <p className={styles.text}>The list of armed reverts could not be read: {asSentence(guards.error.message)}</p>
+        <p className={styles.text}>
+          {unread.what} could not be read: {asSentence(unread.error.message)}
+        </p>
       </Notice>
     );
   }

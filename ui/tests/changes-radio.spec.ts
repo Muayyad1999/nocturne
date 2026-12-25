@@ -881,6 +881,19 @@ test.describe('a revert that was left armed', () => {
     await replaceChange(page, lost());
     await expect(page.getByTestId('leftover-notice')).toHaveCount(0);
   });
+
+  test('is neither claimed nor denied above the list when that could not be read', async ({ page }) => {
+    const locked = { code: 'internal', message: 'the database is locked' };
+    const notice = page.getByTestId('leftover-notice');
+    await open(page, { changes: [lost()], guards: [own()], failing: { 'changes.guards': locked } }, { list: true });
+    await expect(notice).toContainText('Whether a revert was left armed on a radio is not known');
+    await expect(notice).toContainText('The list of armed reverts could not be read: the database is locked.');
+
+    // One is armed, and whether its change is still at work is what could not be read.
+    await open(page, { changes: [lost()], guards: [own()], failing: { 'changes.list': locked } }, { list: true });
+    await expect(notice).toContainText('Which changes are being applied could not be read: the database is locked.');
+    await expect(page.getByTestId('leftover')).toHaveCount(0);
+  });
 });
 
 // ------------------------------------------------- everything else on the page
