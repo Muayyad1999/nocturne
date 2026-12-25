@@ -581,7 +581,7 @@ fn require_channel(app: &App, id: &str) -> AppResult<Channel> {
 
 /// The channels a notice is delivered to: the enabled ones among its
 /// audience that send something somewhere. Never a screen channel, which is
-/// marked from the alert's `screens` instead ([`mark_screens`]).
+/// marked from the alert's `screens` instead (`mark_screens`).
 pub fn targets(app: &App, audience: &Audience) -> AppResult<Vec<Channel>> {
     let all: Vec<Channel> = app.store().list(CHANNELS)?;
     Ok(all

@@ -1190,6 +1190,7 @@ export interface IfIndexMap {
 }
 
 export interface AlertSummary {
+  /** Every open alert, however many there are; `alerts.list` gives at most 2,000. */
   open: number;
   /** Open alerts per severity name. */
   by_severity: Record<string, number>;
