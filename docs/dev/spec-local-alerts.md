@@ -606,16 +606,17 @@ sound after an unattended reload is a browser — the desktop application
 shows only its own engine, never a server's — and the browser decides. A
 person can allow sound for the site in the browser's own settings: Chrome's
 *Sound: Allow* does it (tried in Chromium 159 on 25 Dec 2026: a page nobody
-had clicked sounded), Firefox has *Autoplay* and Edge a list of sites under
-*Media autoplay* (both read about, not tried); and an administrator can by
-policy (`AutoplayAllowlist`, in Chrome and Edge). This screen's **Play sound
-without waiting for a click** (browser only, off by default, and it says
-where the browser in use allows it) then creates the audio context when the
-page loads; where `navigator.getAutoplayPolicy` exists (Firefox) it is asked
-first, and the context is made only if it answers `allowed`. If the context
-does not run, the item says "Sound waits for a click: this browser does not
-allow sound before a click here" — and Chromium logs its warning, once, for
-a choice the person made.
+had clicked sounded), Firefox has *Autoplay* under *Permissions* in its Page
+Info window and Edge a list of sites under *Media autoplay* (both read about,
+not tried); and an administrator can by policy (`AutoplayAllowlist`, in
+Chrome and Edge). This screen's **Play sound without waiting for a click**
+(browser only, off by default, and it says where the browser in use allows
+it) then creates the audio context when the page loads; where
+`navigator.getAutoplayPolicy` exists (Firefox) it is asked first, and the
+context is made only if it answers `allowed`. If the context does not run,
+the item says "Sound waits for a click: this browser does not allow sound
+before a click here" — and Chromium logs its warning, once, for a choice the
+person made.
 
 The desktop application's WebView is built with media autoplay allowed —
 wry's default (`autoplay: true`), which Tauri 2.12 does not change and the

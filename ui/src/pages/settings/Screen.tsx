@@ -61,6 +61,7 @@ import { Switch } from '@/design/Switch';
 import type { StatusTone } from '@/design/tone';
 import { cx } from '@/lib/cx';
 import { formatBytes, formatDuration, formatPercent, plural } from '@/lib/format';
+import { formatShortcut } from '@/lib/keyboard';
 import { compareNatural } from '@/lib/net';
 import { storageKey } from '@/lib/storage';
 import { formatTime } from '@/lib/time';
@@ -329,7 +330,7 @@ function lineOf({ state, gate, prefs, channels = [] }: Moment, desktop: boolean)
         tone: 'idle',
         icon: VolumeX,
         label: 'Sound off here',
-        text: `${prefs.sound ? 'The volume below is 0' : 'Sound is switched off below'}, so nothing is played or spoken here. Alerts are still shown.`,
+        text: `${prefs.sound ? 'The volume below is 0' : 'Sound is switched off below'}, so alerts make no sound and are not spoken here. They are still shown.`,
       };
     case 'unavailable':
       return {
@@ -608,7 +609,10 @@ function howToAllow(): string {
   const agent = navigator.userAgent;
   const forMany = 'for many computers there is the policy AutoplayAllowlist.';
   if (agent.includes('Edg/')) return `add this site to Allow, under Media autoplay in Edge’s settings; ${forMany}`;
-  if (agent.includes('Firefox/')) return 'set Autoplay to Allow Audio and Video in this site’s permissions, beside the address.';
+  // Not "beside the address": Firefox puts its button there only once it has stopped a page that tried.
+  if (agent.includes('Firefox/')) {
+    return `set Autoplay to Allow Audio and Video in Page Info (${formatShortcut('mod+i').join('+')}), under Permissions.`;
+  }
   if (agent.includes('Chrome/')) return `set Sound to Allow in this site’s settings, beside the address; ${forMany}`;
   return 'look for autoplay in its settings for this site.';
 }
@@ -626,7 +630,7 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
       <Setting
         narrow
         label="Sound on this screen"
-        help="With it off nothing is played or spoken here. Alerts are still shown."
+        help="With it off alerts make no sound and are not spoken here. They are still shown."
         saved={saved === 'sound'}
       >
         <Switch
@@ -638,7 +642,7 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
 
       <Setting
         label="Volume"
-        help="For sounds and spoken lines here, within this computer’s own volume. A sample plays on this screen only, muted or not."
+        help="For sounds and spoken lines here, within this computer’s own volume. A sample plays on this screen only, also while sound is muted or off."
         saved={saved === 'volume'}
       >
         <Slider
@@ -1085,6 +1089,8 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
               <Checkbox
                 key={severity}
                 checked={own.severities.includes(severity)}
+                // The file being read comes with the ticks there were when it was chosen.
+                disabled={reading}
                 onChange={(event) => {
                   const on = event.target.checked;
                   const severities = SEVERITIES.filter((other) => (other === severity ? on : own.severities.includes(other)));

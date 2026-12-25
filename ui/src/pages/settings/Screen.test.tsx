@@ -263,9 +263,9 @@ function notifies(permission: NotificationPermission) {
   return { asked, shown, made };
 }
 
-/** A browser that keeps files for the page, and a decoder that reads a file's length from its text. Answers how many it keeps. */
-function keepsFiles(): () => number {
-  const { indexedDB, stores } = fakeIndexedDb();
+/** A browser that keeps files for the page, unless it `refuses`, and a decoder that reads a file's length from its text. Answers how many it keeps. */
+function keepsFiles(refuses?: Parameters<typeof fakeIndexedDb>[0]): () => number {
+  const { indexedDB, stores } = fakeIndexedDb(refuses);
   vi.stubGlobal('indexedDB', indexedDB);
   vi.stubGlobal(
     'OfflineAudioContext',
@@ -528,6 +528,7 @@ describe('Settings → This screen', () => {
 
   it('says what sound does here now, and why', async () => {
     const off = 'Alerts are still shown.';
+    const silent = 'so alerts make no sound and are not spoken here. They are still shown.';
     const strip = 'so no alert makes a sound or shows its strip here.';
     const quiet = { from: '22:00', to: '07:00', days: ['fri'], keep: 'critical' } as const;
     const builtin = screenChannel('builtin.screens');
@@ -538,12 +539,12 @@ describe('Settings → This screen', () => {
       [{}, [1, 2, 3, 4].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on any of 4 channels makes its sound here.'],
       [{ muted_until: NOW + 3_600_000 }, [builtin], 'Muted until 04:00', `No sound and no spoken line on this screen. ${off}`],
       [{ muted_until: 'manual' }, [builtin], 'Muted', `No sound and no spoken line on this screen. ${off}`],
-      [{ sound: false }, [builtin], 'Sound off here', `Sound is switched off below, so nothing is played or spoken here. ${off}`],
+      [{ sound: false }, [builtin], 'Sound off here', `Sound is switched off below, ${silent}`],
       [
         { volume: 0, muted_until: NOW + 3_600_000 },
         [builtin],
         'Sound off here',
-        `The volume below is 0, so nothing is played or spoken here. ${off} This screen is also muted until 04:00.`,
+        `The volume below is 0, ${silent} This screen is also muted until 04:00.`,
       ],
       // Longer than any mute there is: chosen on a wrong clock, and over. Nothing is said of it, and there is nothing to undo.
       [{ muted_until: NOW + 5 * 3_600_000 }, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
@@ -602,6 +603,13 @@ describe('Settings → This screen', () => {
     vi.setSystemTime(NOW + 3_600_000);
     await pass(15_000);
     expect(cardSays()[0]).toBe('Sound on');
+    // Also where something else keeps sound back as well.
+    await changeElsewhere({ sound: false, muted_until: Date.now() + 60_000 });
+    expect(cardSays()[1]).toContain('This screen is also muted until 04:01.');
+    await pass(75_000);
+    expect(cardSays()[1]).not.toContain('muted');
+    expect(button('Unmute')).toBeUndefined();
+    await changeElsewhere({});
 
     await click(button('Mute here'));
     await pick('Until unmuted');
@@ -750,7 +758,7 @@ describe('Settings → This screen', () => {
     for (const [agent, what] of [
       ['Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0', 'add this site to Allow, under Media autoplay in Edge’s settings; for many computers'],
       ['Chrome/143.0.0.0 Safari/537.36', 'set Sound to Allow in this site’s settings, beside the address; for many computers'],
-      ['Gecko/20100101 Firefox/146.0', 'set Autoplay to Allow Audio and Video in this site’s permissions, beside the address.'],
+      ['Gecko/20100101 Firefox/146.0', 'set Autoplay to Allow Audio and Video in Page Info (Ctrl+I), under Permissions.'],
       ['Version/26.0 Safari/605.1.15', 'look for autoplay in its settings for this site.'],
     ] as const) {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(`Mozilla/5.0 (…) ${agent}`);
@@ -1001,12 +1009,34 @@ describe('Settings → This screen', () => {
     vi.stubGlobal('OfflineAudioContext', class { decodeAudioData = () => new Promise((done) => void (decoded = done)); });
     await choose(soundFile('slow.flac', '15'));
     expect(button('Choose another…')?.getAttribute('aria-busy')).toBe('true');
+    // The new file comes with the ticks there were: one made now would be lost.
+    expect(box('Info')?.disabled).toBe(true);
     await act(async () => {
       decoded({ duration: 15 });
       await vi.advanceTimersByTimeAsync(50);
     });
     expect(button('Choose another…')?.hasAttribute('aria-busy')).toBe(false);
+    expect(box('Info')?.disabled).toBe(false);
     expect(kept()?.own_sound?.name).toBe('slow.flac');
+  });
+
+  it('a browser that would not keep the file, or not delete it, is told apart from one that did', async () => {
+    keepsFiles('commit');
+    await open();
+    await choose(soundFile('gong.ogg', '2.4'));
+    expect(help('Sound file')).toBe('This browser would not keep the sound: it may have no room left for this page.');
+    expect(kept()?.own_sound ?? null).toBeNull();
+    expect(button('Play it here')).toBeUndefined();
+
+    keepsFiles('request');
+    await open({ prefs: { own_sound: { ...GONG, severities: ['critical'] } } });
+    await click(button('Remove…'));
+    await answer('Remove');
+    await pass(50);
+    // It rings no more, which is what was asked; the copy left behind is told.
+    expect(kept()?.own_sound).toBeNull();
+    expect(help('Sound file')).toBe('Your sound is no longer used, but this browser would not delete the file it kept.');
+    expect(button('Choose a sound…')).toBeDefined();
   });
 
   it('says so where files are not kept, and where the one kept no longer plays', async () => {
