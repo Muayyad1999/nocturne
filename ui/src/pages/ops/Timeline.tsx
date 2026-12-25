@@ -408,12 +408,11 @@ function SuggestionRow({
               {formatDuration(suggestion.beforeStartMs)} before this incident started
             </span>
           )}
-          {suggestion.kind === 'config' &&
-            (suggestion.explained ? (
-              <span className={styles.muted}>an applied change covers it</span>
-            ) : (
-              <span className={styles.unexplained}>no change of ours covers it</span>
-            ))}
+          {suggestion.doing !== null && (
+            <span className={suggestion.doing.byHand ? styles.unexplained : styles.muted}>
+              {suggestion.doing.text}
+            </span>
+          )}
           {suggestion.link && (
             <Button
               size="sm"

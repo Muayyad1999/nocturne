@@ -1,0 +1,188 @@
+/* The shift log: a field, and the lines under it. */
+
+.log,
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.composerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6) var(--sp-8);
+}
+
+.spring {
+  flex: 1;
+}
+
+.about {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.notAbout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-badge);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.notAbout:hover {
+  background: var(--bg-3);
+  color: var(--text-1);
+}
+
+.time {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.timeField {
+  height: var(--control-sm);
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeField[aria-invalid] {
+  border-color: var(--crit);
+}
+
+.now {
+  color: var(--text-3);
+}
+
+.name {
+  max-width: 150px;
+}
+
+.as {
+  max-width: 150px;
+  padding: 0 var(--sp-4);
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-decoration: underline dotted;
+  text-overflow: ellipsis;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.as:hover {
+  color: var(--text-1);
+}
+
+.as:focus-visible,
+.notAbout:focus-visible,
+.timeField:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.failed {
+  margin: 0;
+  color: var(--crit);
+  font-size: var(--fs-12);
+}
+
+.none {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  gap: var(--sp-8);
+  align-items: baseline;
+  padding: var(--sp-6) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-13);
+}
+
+.line:last-child {
+  border-bottom: 0;
+}
+
+.when {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.words {
+  min-width: 0;
+}
+
+.text {
+  margin: 0;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-8);
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.facts a {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* It is there for a mistake, not an invitation; the keyboard finds it too. */
+.remove {
+  opacity: 0.55;
+}
+
+.line:hover .remove,
+.remove:focus-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .remove {
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+}

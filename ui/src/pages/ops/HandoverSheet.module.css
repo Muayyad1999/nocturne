@@ -1,0 +1,138 @@
+/*
+ * One sheet: headings, times in a column, sentences. It is read by somebody
+ * who has just come in, so it is set to be read, not to be scanned for
+ * controls: no boxes, one column, a line length a person can follow.
+ */
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+  min-width: 0;
+  max-width: 104ch;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.heading {
+  margin: 0;
+  color: var(--text-1);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.line {
+  display: grid;
+  /* "since 04:12" fits; a date takes what it needs and pushes nothing else. */
+  grid-template-columns: minmax(11ch, max-content) minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-12);
+  align-items: baseline;
+  padding-left: var(--sp-8);
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-1);
+  font-size: var(--fs-13);
+}
+
+.line[data-timeless] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.line[data-tone='bad'] {
+  border-left-color: var(--crit);
+}
+
+.line[data-tone='warn'] {
+  border-left-color: var(--warn);
+}
+
+.line[data-tone='good'] {
+  border-left-color: var(--ok);
+}
+
+.when {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.link {
+  color: var(--text-1);
+  font-weight: var(--fw-medium);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+}
+
+.link:hover {
+  color: var(--accent-strong);
+  text-decoration-color: currentcolor;
+}
+
+.link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.more {
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-badge);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-11);
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.more:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.more:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* What a line sums up, under it. */
+.words > .lines {
+  margin: var(--sp-6) 0 var(--sp-4);
+}
+
+.words > .lines .line {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* On a phone the time stands over its sentence and leaves it the width. */
+@container opsbody (max-width: 520px) {
+  .line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .when {
+    font-size: var(--fs-12);
+  }
+}

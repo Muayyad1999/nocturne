@@ -1,130 +1,223 @@
-/* The handover: sections of linked items on the left, the prose on the right. */
+/*
+ * The handover. Writing: the sheet on the left, what a person adds on the
+ * right. Reading: the notes and the sheet, and the nights before beside them.
+ */
 
-.sections,
-.aside {
+.desk {
+  display: grid;
+  grid-template-areas:
+    'main writing'
+    'main before';
+  grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+  gap: var(--sp-16) var(--sp-24);
+  align-items: start;
+}
+
+.main,
+.writing,
+.before {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.main {
+  grid-area: main;
+}
+
+.writing {
+  grid-area: writing;
+}
+
+.before {
+  grid-area: before;
+}
+
+/*
+ * With one column, what is written comes first: whoever stands at a cabinet
+ * with a phone wants to put a line down, not to scroll past the night. The
+ * document has the same order, so the keyboard goes the same way.
+ */
+@container opsbody (max-width: 1040px) {
+  .desk {
+    grid-template-areas:
+      'writing'
+      'main'
+      'before';
+    grid-template-rows: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.period {
+  max-width: 320px;
+}
+
+.reader {
   display: flex;
   flex-direction: column;
   gap: var(--sp-12);
   min-width: 0;
 }
 
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-8);
-  min-width: 0;
-}
-
-.summary {
+.title {
   margin: 0;
   color: var(--text-1);
-  font-size: var(--fs-13);
-  font-variant-numeric: tabular-nums;
-}
-
-.note {
-  margin: 0;
-  max-width: 82ch;
-  color: var(--text-3);
-  font-size: var(--fs-11);
-}
-
-.items {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--sp-4) var(--sp-8);
-  padding: var(--sp-4) var(--sp-8);
-  border-left: 2px solid var(--line-strong);
-  border-radius: 0 var(--radius-badge) var(--radius-badge) 0;
-  background: var(--bg-2);
-  font-size: var(--fs-12);
-}
-
-.item[data-tone='crit'] {
-  border-left-color: var(--crit);
-}
-
-.item[data-tone='warn'] {
-  border-left-color: var(--warn);
-}
-
-.item[data-tone='ok'] {
-  border-left-color: var(--ok);
-}
-
-.item[data-tone='info'] {
-  border-left-color: var(--info);
-}
-
-/* Every item is a link to the record it was made from. That is the contract. */
-.itemLink {
-  color: var(--text-1);
-  font-weight: var(--fw-medium);
-  text-decoration: none;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
   overflow-wrap: anywhere;
 }
 
-.itemLink:hover {
-  color: var(--accent-strong);
-  text-decoration: underline;
+.taken {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-4);
 }
 
-.itemLink:focus-visible {
+.taken svg {
+  color: var(--ok);
+}
+
+/* Somebody still has to take one over. */
+.waiting {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-12);
+  align-items: baseline;
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-13);
+}
+
+.link {
+  color: var(--accent-strong);
+  font-weight: var(--fw-medium);
+}
+
+.link:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
-.itemWhen {
-  color: var(--text-3);
-  font-size: var(--fs-11);
-  font-variant-numeric: tabular-nums;
+.takeOver {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8) var(--sp-12);
+  align-items: center;
+  padding: var(--sp-12);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-card);
+  background: var(--accent-soft);
 }
 
-.itemDetail {
-  color: var(--text-3);
-  font-size: var(--fs-11);
-  overflow-wrap: anywhere;
-}
-
-.warnings {
-  padding: var(--sp-6) var(--sp-12);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-control);
-  background: var(--warn-soft);
-}
-
-.warningHead {
+.takeOverWords {
+  flex: 1 1 320px;
   margin: 0;
   color: var(--text-1);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
 }
 
-.notesBody {
+.takeOverName {
+  flex: 0 1 200px;
+  min-width: 140px;
+}
+
+.takeOver .failed {
+  flex-basis: 100%;
+}
+
+/* A person's own words, as they typed them. */
+.words {
+  margin: 0;
+  max-width: 88ch;
+  color: var(--text-1);
+  font-size: var(--fs-14);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.notes {
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
 }
 
-.notesHint {
+.quiet {
   margin: 0;
   color: var(--text-3);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 
-.saved {
+.forgotten {
   margin: 0;
-  color: var(--ok);
+  color: var(--warn);
   font-size: var(--fs-12);
+}
+
+.quietButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.quietButton:hover {
+  color: var(--text-1);
+}
+
+.quietButton:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.failed {
+  margin: 0;
+  color: var(--crit);
+  font-size: var(--fs-12);
+}
+
+/* What did not arrive, over everything else: it is the one thing to deal with. */
+.notArrived {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--crit);
+  border-radius: var(--radius-control);
+  background: var(--crit-soft);
+  color: var(--text-1);
+  font-size: var(--fs-13);
+}
+
+.conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-12);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-card);
+  background: var(--warn-soft);
+}
+
+.conflictHead {
+  margin: 0;
+  color: var(--text-1);
+  font-size: var(--fs-13);
+}
+
+.conflict > .words {
+  padding-left: var(--sp-12);
+  border-left: 2px solid var(--warn);
 }
 
 /* Anything the assistant proposed, until a person accepts it. */
@@ -155,23 +248,34 @@
   overflow-wrap: anywhere;
 }
 
-.proposalError {
-  margin: 0;
-  color: var(--crit);
-  font-size: var(--fs-12);
-}
-
-.savedList {
+/* The nights before. */
+.saved {
+  max-height: 560px;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
 }
 
-.savedRow {
+.savedSearch {
+  padding: var(--sp-8);
+  border-bottom: 1px solid var(--line);
+}
+
+.savedEmpty {
   display: flex;
-  align-items: center;
-  gap: var(--sp-4);
+  flex-direction: column;
+  gap: var(--sp-8);
+  align-items: flex-start;
+  padding: var(--sp-12);
+}
+
+.savedMore {
   padding: var(--sp-4) var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+
+.savedRow {
   border-bottom: 1px solid var(--line);
 }
 
@@ -185,45 +289,48 @@
 
 .savedOpen {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: var(--sp-2);
-  padding: var(--sp-2);
-  min-width: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
+  padding: var(--sp-8) var(--sp-12);
   color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  text-decoration: none;
 }
 
-.savedOpen:hover .savedWhen {
-  color: var(--accent-strong);
+.savedOpen:hover {
+  background: var(--bg-3);
+}
+
+.savedRow[data-current] .savedOpen:hover {
+  background: none;
 }
 
 .savedOpen:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+  outline-offset: calc(-1 * var(--focus-offset));
+}
+
+.savedWho {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-8);
+  align-items: center;
+  color: var(--text-1);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
 }
 
 .savedWhen {
-  color: var(--text-1);
+  color: var(--text-2);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
 }
 
-.savedCounts {
+.savedFacts {
   display: flex;
   flex-wrap: wrap;
+  gap: 0 var(--sp-8);
   align-items: center;
-  gap: var(--sp-4) var(--sp-8);
-  color: var(--text-3);
-  font-size: var(--fs-11);
-}
-
-.savedAuthor {
   color: var(--text-3);
   font-size: var(--fs-11);
 }
@@ -234,7 +341,8 @@
   font-style: italic;
 }
 
-/* One section, addressable by `data-section` without depending on its heading. */
-.sectionWrap {
-  min-width: 0;
+@media (prefers-reduced-motion: no-preference) {
+  .savedOpen {
+    transition: background var(--dur-fast) var(--ease-out);
+  }
 }

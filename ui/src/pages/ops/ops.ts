@@ -21,11 +21,10 @@
  *    configuration changed four minutes before the outage" is only useful
  *    where it can be seen next to the outage — so {@link mergeTimeline}
  *    interleaves them under one explicit order.
- * 3. **A generated summary is auditable or it is worthless.**
- *    {@link handoverSections} turns a handover into sections of items, and
- *    every item it produces carries a link to the record it came from. The
- *    unit test asserts that invariant for a handover with something in every
- *    section: a summary nobody can check would be trusted anyway.
+ * 3. **A generated summary is auditable or it is worthless.** The engine
+ *    composes a handover's sheet and names, in every line, the records it is
+ *    about; {@link refLink} is the one place that knows which screen shows a
+ *    record. A summary nobody can check would be trusted anyway.
  * 4. **A zero timestamp is not a time.** The backend sends `null` for "never"
  *    on the fields it can, but some records carry a `0`, and `TimeAgo` would
  *    render that as "56 years ago". {@link instant} is the only way this
@@ -35,15 +34,8 @@
 import type { StatusTone } from '@/design/tone';
 import { formatCount, formatDuration, plural } from '@/lib/format';
 import type {
-  AlertRef,
   AuditRef,
-  ChangeRef,
-  DeviceRef,
-  Evidence,
   GeneratedReport,
-  Handover,
-  HandoverConfigChange,
-  IncidentHead,
   IncidentSeverity,
   IncidentState,
   IncidentsSuggestResult,
@@ -55,7 +47,6 @@ import type {
   TimelineKind,
   Unavailable,
   UnavailableReason,
-  WentDown,
 } from '@/api/types/ops';
 
 // --------------------------------------------------------------- null vs zero
@@ -212,7 +203,12 @@ export function incidentDuration(
 
 // -------------------------------------------------------------------- linking
 
-/** Where a reference goes, or `null` when this build has nowhere to send it. */
+/** A device's own history of its running configuration. */
+export function configHistory(deviceId: string): string {
+  return `/config/history?device=${encodeURIComponent(deviceId)}&kind=running`;
+}
+
+/** Where a reference goes, or `null` when there is nowhere to send it. */
 export function refLink(reference: Ref | AuditRef, deviceId?: string | null): string | null {
   const id = encodeURIComponent(reference.id);
   switch (reference.type) {
@@ -235,9 +231,12 @@ export function refLink(reference: Ref | AuditRef, deviceId?: string | null): st
       // this one can be seen in context.
       return deviceId ? `/monitoring/health?device=${encodeURIComponent(deviceId)}` : '/monitoring/alerts';
     case 'config_version':
-      // The version id cannot be addressed from the Configuration screen, so
-      // the device's configuration history is as close as this can point.
-      return deviceId ? `/config?device=${encodeURIComponent(deviceId)}` : null;
+      // One version cannot be addressed on the Configuration screen; the
+      // history of its device is where it stands, with its difference.
+      return deviceId ? configHistory(deviceId) : null;
+    case 'maintenance':
+      // Windows are listed under Rules, and one cannot be addressed.
+      return '/monitoring/rules';
     case 'lab':
       return `/lab/${id}`;
     case 'evidence':
@@ -271,13 +270,36 @@ export interface Suggestion {
   /** What `incidents.link` needs to adopt it, or `null` when it cannot be linked. */
   link: { alert_ids?: string[]; change_ids?: string[] } | null;
   lab: boolean;
-  /**
-   * For configuration movement: an applied change covers this device at this
-   * time, so somebody meant it. `false` is the interesting case.
-   */
-  explained: boolean;
+  /** For configuration movement: whose doing it was. */
+  doing: Doing | null;
   /** How long before the incident started it happened, when it did. */
   beforeStartMs: number | null;
+}
+
+/** Whose doing a configuration was, in the words the handover uses. */
+export interface Doing {
+  text: string;
+  /** Nothing made here did it: somebody was on the console. */
+  byHand: boolean;
+}
+
+/**
+ * Three answers and never a fourth: a change made here, a hand, or not
+ * known. The first capture of a device is none of them: nothing changed.
+ */
+export function whoseDoing(
+  change: Pick<SuggestedConfigChange, 'first' | 'made_by' | 'why' | 'who'>,
+): Doing {
+  if (change.first) return { text: 'the first backup, nothing changed', byHand: false };
+  if (change.made_by) {
+    const undone = change.made_by.undone ? ', which was taken back since' : '';
+    return { text: `made by the change “${change.made_by.title}”${undone}`, byHand: false };
+  }
+  if (change.why) {
+    return { text: `whether a change made here did it is not known: ${change.why}`, byHand: false };
+  }
+  const who = change.who ? `; its own log names ${change.who}` : '';
+  return { text: `changed by hand: no change made here did it${who}`, byHand: true };
 }
 
 function configSuggestion(change: SuggestedConfigChange): Suggestion {
@@ -293,12 +315,12 @@ function configSuggestion(change: SuggestedConfigChange): Suggestion {
     at: change.at,
     text: `${change.device} configuration changed`,
     detail: `${size} · ${change.source}`,
-    to: `/config?device=${encodeURIComponent(change.device_id)}`,
+    to: configHistory(change.device_id),
     // Configuration movement is evidence, not a record this feature can link:
     // the device is already linked, and there is no id for a snapshot.
     link: null,
     lab: false,
-    explained: change.explained_by_change,
+    doing: whoseDoing(change),
     beforeStartMs: change.before_start_ms ?? null,
   };
 }
@@ -317,7 +339,7 @@ export function suggestions(result: IncidentsSuggestResult | undefined): Suggest
       to: refLink({ type: 'alert', id: alert.id }, alert.device_id ?? null),
       link: { alert_ids: [alert.id] },
       lab: alert.lab,
-      explained: false,
+      doing: null,
       beforeStartMs: null,
     });
   }
@@ -331,7 +353,7 @@ export function suggestions(result: IncidentsSuggestResult | undefined): Suggest
       to: `/changes/${encodeURIComponent(change.id)}`,
       link: { change_ids: [change.id] },
       lab: false,
-      explained: false,
+      doing: null,
       beforeStartMs: null,
     });
   }
@@ -396,370 +418,6 @@ export function timelineDays(
 /** How many of a timeline's entries are a source that could not be read. */
 export function gapCount(entries: readonly TimelineEntry[]): number {
   return entries.filter((entry) => entry.kind === 'gap').length;
-}
-
-// ------------------------------------------------------------------- handover
-
-/** One item of a generated handover: a real record, and the way to check it. */
-export interface HandoverItem {
-  id: string;
-  /** What it was. */
-  text: string;
-  /** Where and when, in a second line. */
-  detail?: string;
-  /** The record this item was made from. Never `null`: see the module note. */
-  to: string;
-  tone?: StatusTone;
-  lab?: boolean;
-  at?: number | null;
-}
-
-/**
- * Why a section has no items. The distinction the whole screen turns on:
- * `nothing` was read and was empty; `unavailable` was not read at all.
- */
-export type HandoverBody =
-  | { kind: 'items'; items: HandoverItem[] }
-  | { kind: 'nothing'; sentence: string }
-  | { kind: 'unavailable'; reason: UnavailableReason; message: string };
-
-export interface HandoverSection {
-  id: string;
-  title: string;
-  /** How the section was counted, or what it deliberately leaves out. */
-  note?: string;
-  /** A short summary of the figures, when the section has any. */
-  summary?: string;
-  body: HandoverBody;
-}
-
-function deviceItem(device: DeviceRef, extra?: Partial<HandoverItem>): HandoverItem {
-  return {
-    id: device.id,
-    text: device.name,
-    detail: device.site || undefined,
-    to: `/devices/${encodeURIComponent(device.id)}`,
-    lab: device.lab,
-    ...extra,
-  };
-}
-
-function alertItem(alert: AlertRef): HandoverItem {
-  return {
-    id: alert.id,
-    text: alert.title,
-    detail: [alert.severity, alert.device, alert.state].filter(Boolean).join(' · '),
-    to: refLink({ type: 'alert', id: alert.id }, alert.device_id ?? null) ?? '/monitoring/alerts',
-    tone: alert.state === 'resolved' ? 'ok' : 'crit',
-    lab: alert.lab,
-    at: instant(alert.started_at),
-  };
-}
-
-function changeItem(change: ChangeRef, tone: StatusTone): HandoverItem {
-  return {
-    id: change.id,
-    text: change.title,
-    detail: [change.state, change.ticket, change.origin].filter(Boolean).join(' · '),
-    to: `/changes/${encodeURIComponent(change.id)}`,
-    tone,
-    at: instant(change.updated_at),
-  };
-}
-
-function incidentItem(incident: IncidentHead): HandoverItem {
-  return {
-    id: incident.id,
-    text: incident.title,
-    detail: [
-      SEVERITY_LABEL[incident.severity],
-      STATE_LABEL[incident.state],
-      incident.assignee || undefined,
-      incident.gaps > 0 ? `${plural(incident.gaps, 'gap')} in its evidence` : undefined,
-    ]
-      .filter(Boolean)
-      .join(' · '),
-    to: `/ops/incidents?incident=${encodeURIComponent(incident.id)}`,
-    tone: SEVERITY_TONE[incident.severity],
-    lab: incident.devices.some((device) => device.lab),
-    at: instant(incident.started_at),
-  };
-}
-
-function wentDownItem(down: WentDown): HandoverItem {
-  return {
-    id: `${down.id}:${down.at}`,
-    text: down.name,
-    detail: `${down.ongoing ? 'down since' : 'down for'} ${formatDuration(down.down_ms)} · read from ${down.from}`,
-    to: `/monitoring/health?device=${encodeURIComponent(down.id)}`,
-    tone: down.ongoing ? 'crit' : 'warn',
-    lab: down.lab,
-    at: instant(down.at),
-  };
-}
-
-function configItem(change: HandoverConfigChange): HandoverItem {
-  const unplanned = change.checked
-    ? change.unplanned
-      ? 'no change of ours covers it'
-      : 'covered by an applied change'
-    : 'nothing to check it against';
-  const added = change.lines_added;
-  const removed = change.lines_removed;
-  const size =
-    added === undefined && removed === undefined
-      ? 'difference not computed'
-      : `+${formatCount(added ?? 0)} −${formatCount(removed ?? 0)}`;
-  return {
-    id: `${change.device_id}:${change.version_id}`,
-    text: change.device,
-    detail: `${size} · ${change.source} · ${unplanned}`,
-    to: `/config?device=${encodeURIComponent(change.device_id)}`,
-    tone: change.checked && change.unplanned ? 'warn' : 'idle',
-    at: instant(change.at),
-  };
-}
-
-function jobItem(job: JobRef): HandoverItem {
-  return {
-    id: job.id,
-    text: job.title || job.kind,
-    detail: job.error ?? job.message,
-    to: `/ops/jobs?job=${encodeURIComponent(job.id)}`,
-    tone: 'crit',
-    at: instant(job.finished_at ?? job.started_at),
-  };
-}
-
-function evidenceItem(item: Evidence): HandoverItem {
-  const from = item.source.from === 'operator' ? 'supplied by a person' : item.source.from;
-  return {
-    id: item.id,
-    text: item.title,
-    detail: [
-      item.kind,
-      item.source.device,
-      from,
-      item.incident_ids.length > 0 ? `on ${plural(item.incident_ids.length, 'incident')}` : 'not attached',
-      `sha256 ${item.sha256.slice(0, 12)}…`,
-    ]
-      .filter(Boolean)
-      .join(' · '),
-    to: `/ops/evidence?item=${encodeURIComponent(item.id)}`,
-    tone: 'info',
-    lab: item.source.lab,
-    at: instant(item.captured_at),
-  };
-}
-
-function items(list: HandoverItem[], sentence: string): HandoverBody {
-  return list.length > 0 ? { kind: 'items', items: list } : { kind: 'nothing', sentence };
-}
-
-function unavailable(reading: Reading<unknown> & { present: false }): HandoverBody {
-  return { kind: 'unavailable', reason: reading.reason, message: reading.message };
-}
-
-/**
- * A generated handover as the screen shows it: sections of items, each item
- * carrying the record it came from.
- *
- * Nothing in here is written by this screen; every string is assembled from
- * fields of the answer. A section the backend could not fill keeps its
- * reason, and a section it filled with nothing says that nothing happened —
- * the two sentences are different because the two facts are.
- */
-export function handoverSections(handover: Handover): HandoverSection[] {
-  const gaps = handover.unavailable;
-  const sections: HandoverSection[] = [];
-
-  // Our own records: never null, so there is no "unavailable" case.
-  const { opened, resolved, open } = handover.incidents;
-  sections.push({
-    id: 'incidents',
-    title: 'Incidents',
-    summary: `${formatCount(opened.length)} opened, ${formatCount(resolved.length)} resolved, ${formatCount(open.length)} still open`,
-    note: 'Opened in the period, resolved in it, or open at the end of it. An incident can appear in more than one of those.',
-    body: items(
-      [
-        ...open.map((incident) => incidentItem(incident)),
-        ...opened
-          .filter((incident) => !open.some((other) => other.id === incident.id))
-          .map((incident) => incidentItem(incident)),
-        ...resolved
-          .filter(
-            (incident) =>
-              !open.some((other) => other.id === incident.id) &&
-              !opened.some((other) => other.id === incident.id),
-          )
-          .map((incident) => incidentItem(incident)),
-      ],
-      'No incident was opened, resolved or left open in this period.',
-    ),
-  });
-
-  const alerts = readSection(handover.alerts, gaps, 'alerts');
-  sections.push({
-    id: 'alerts',
-    title: 'Alerts',
-    summary: alerts.present
-      ? `${floorText(alerts.value.fired, alerts.value.truncated)} fired, ${formatCount(alerts.value.resolved)} resolved, ${formatCount(alerts.value.still_open.length)} still firing`
-      : undefined,
-    note: alerts.present
-      ? 'The list is the alerts that are still open now, whenever they fired.'
-      : undefined,
-    body: alerts.present
-      ? items(
-          alerts.value.still_open.map(alertItem),
-          `${floorText(alerts.value.fired, alerts.value.truncated)} fired in this period and none is still open.`,
-        )
-      : unavailable(alerts),
-  });
-
-  const changes = readSection(handover.changes, gaps, 'changes');
-  sections.push({
-    id: 'changes',
-    title: 'Changes',
-    summary: changes.present
-      ? `${formatCount(changes.value.applied.length)} applied, ${formatCount(changes.value.failed_or_rolled_back.length)} failed or rolled back, ${formatCount(changes.value.awaiting_approval.length)} awaiting approval`
-      : undefined,
-    note: changes.present
-      ? 'Applied and failed are from this period; awaiting approval is what is waiting now, whenever it was planned — that is what the next shift inherits.'
-      : undefined,
-    body: changes.present
-      ? items(
-          [
-            ...changes.value.failed_or_rolled_back.map((change) => changeItem(change, 'crit')),
-            ...changes.value.awaiting_approval.map((change) => changeItem(change, 'warn')),
-            ...changes.value.applied.map((change) => changeItem(change, 'ok')),
-          ],
-          'Nothing was applied, nothing failed, and nothing is waiting for approval.',
-        )
-      : unavailable(changes),
-  });
-
-  const configs = readSection(handover.config_changes, gaps, 'config_changes');
-  const unplanned = configs.present
-    ? configs.value.filter((change) => change.checked && change.unplanned).length
-    : 0;
-  sections.push({
-    id: 'config_changes',
-    title: 'Configuration movement',
-    summary: configs.present
-      ? `${plural(configs.value.length, 'device configuration')} changed, ${formatCount(unplanned)} of them unplanned`
-      : undefined,
-    note: configs.present
-      ? 'Read from the stored snapshots themselves. "Unplanned" means no applied change of ours covers that device at that time — somebody was on the console.'
-      : undefined,
-    body: configs.present
-      ? items(
-          configs.value.map(configItem),
-          'No stored configuration changed in this period.',
-        )
-      : unavailable(configs),
-  });
-
-  const devices = handover.devices;
-  const measurement: string[] = [];
-  if (devices.without_reachability_samples > 0) {
-    measurement.push(
-      `there are no reachability samples at all for ${plural(devices.without_reachability_samples, 'device')}, so whether those went down is unknown rather than no`,
-    );
-  }
-  if (devices.not_measured > 0) {
-    measurement.push(`${formatCount(devices.not_measured)} past the measurement limit were not looked at`);
-  }
-  sections.push({
-    id: 'devices',
-    title: 'Devices',
-    summary: `${formatCount(devices.added.length)} added, ${formatCount(devices.removed.length)} removed, ${formatCount(devices.went_down.length)} went down, ${formatCount(devices.unreachable_now.length)} unreachable now`,
-    note: measurement.length > 0 ? `${measurement.join('; ')}.` : undefined,
-    body: items(
-      [
-        ...devices.went_down.map(wentDownItem),
-        ...devices.unreachable_now.map((device) =>
-          deviceItem(device, {
-            id: `now:${device.id}`,
-            detail: [device.site || undefined, 'not answering now'].filter(Boolean).join(' · '),
-            tone: 'crit',
-          }),
-        ),
-        ...devices.added.map((device) =>
-          deviceItem(device, {
-            id: `added:${device.id}`,
-            detail: [device.site || undefined, 'added in this period'].filter(Boolean).join(' · '),
-            tone: 'info',
-          }),
-        ),
-        ...devices.removed.map((device) => ({
-          id: `removed:${device.device_id ?? device.name}:${device.at}`,
-          text: device.name,
-          // The device is gone, so the audit trail is the only thing left to
-          // check this against — and it is what the name came from.
-          detail: `removed · recovered from the ${device.from}`,
-          to: device.device_id
-            ? `/ops/audit?device=${encodeURIComponent(device.device_id)}`
-            : '/ops/audit?action=device.delete',
-          tone: 'idle' as StatusTone,
-          at: instant(device.at),
-        })),
-      ],
-      'No device was added or removed, and none was seen to go down.',
-    ),
-  });
-
-  const backups = readSection(handover.backups, gaps, 'backups');
-  sections.push({
-    id: 'backups',
-    title: 'Backups that failed',
-    note: backups.present
-      ? 'Only the configuration feature knows that a backup was attempted and failed; coverage itself is in the backups report.'
-      : undefined,
-    body: backups.present
-      ? items(
-          backups.value.failed.map((failure) => ({
-            id: failure.device_id,
-            text: failure.device,
-            detail: failure.error ?? 'the reason was not recorded',
-            to: `/config?device=${encodeURIComponent(failure.device_id)}`,
-            tone: 'warn' as StatusTone,
-            at: instant(failure.last_backup_at),
-          })),
-          'No backup failed.',
-        )
-      : unavailable(backups),
-  });
-
-  sections.push({
-    id: 'jobs_failed',
-    title: 'Jobs that failed',
-    body: items(handover.jobs_failed.map(jobItem), 'No job failed in this period.'),
-  });
-
-  // A handover saved before evidence existed has no such section at all, and
-  // that is not a shift in which nothing was captured: it gets no section
-  // here either, as in the engine's own export.
-  if (handover.evidence !== undefined) {
-    const evidence = readSection(handover.evidence, gaps, 'evidence');
-    sections.push({
-      id: 'evidence',
-      title: 'Evidence captured',
-      summary: evidence.present ? `${formatCount(evidence.value.captured.length)} kept` : undefined,
-      note: evidence.present
-        ? 'What was captured in the period, oldest first: the records, with their sources and hashes. Their content is under Evidence, not in the handover.'
-        : undefined,
-      body: evidence.present
-        ? items(evidence.value.captured.map(evidenceItem), 'Nothing was kept as evidence in this period.')
-        : unavailable(evidence),
-    });
-  }
-
-  return sections;
-}
-
-/** The sections of a handover that have items, for "is there anything to hand over?". */
-export function handoverHasContent(sections: readonly HandoverSection[]): boolean {
-  return sections.some((section) => section.body.kind === 'items');
 }
 
 // -------------------------------------------------------------------- periods
@@ -889,6 +547,7 @@ export const RESOLVABLE_KINDS: ReadonlySet<string> = new Set([
   'incident',
   'note',
   'handover',
+  'log',
   'report',
   'evidence',
 ]);

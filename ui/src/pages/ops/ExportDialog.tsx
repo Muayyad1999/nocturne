@@ -29,6 +29,7 @@ import { download } from '@/lib/download';
 import { formatBytes, plural } from '@/lib/format';
 import { useRendered, type ExportMethod } from './data';
 import styles from './Export.module.css';
+import { utcOffsetMinutes } from './moments';
 import { usePrintFrame } from './PrintFrame';
 
 const FORMATS: readonly { value: Format; label: string; about: string }[] = [
@@ -44,14 +45,31 @@ export interface ExportDialogProps {
   title: string;
   description: string;
   method: ExportMethod;
-  /** Everything but the format: the id, or the period. */
+  /** Everything but the format and the clock: the id, or the period. */
   params: Record<string, unknown>;
+  /**
+   * A moment the document is about. Its times are printed in this computer's
+   * clock as it was then: the engine may run elsewhere, and a review of July
+   * printed in December is about July.
+   */
+  at: number;
 }
 
-export function ExportDialog({ open, onClose, title, description, method, params }: ExportDialogProps) {
+export function ExportDialog({
+  open,
+  onClose,
+  title,
+  description,
+  method,
+  params,
+  at,
+}: ExportDialogProps) {
   const [format, setFormat] = useState<Format>('markdown');
   const { printDocument, printFrame } = usePrintFrame();
-  const rendered = useRendered(method, open ? { ...params, format } : null);
+  const rendered = useRendered(
+    method,
+    open ? { ...params, format, utc_offset_minutes: utcOffsetMinutes(at) } : null,
+  );
   const about = FORMATS.find((entry) => entry.value === format)?.about ?? '';
   const document_ = rendered.data;
 
