@@ -705,8 +705,13 @@ function Result({ children }: { children: ReactNode }) {
 
 // ------------------------------------------------------------------- speech
 
-/** Browsers load their voices late and never say that there are none: an empty list is believed this long after the page loaded. */
+/**
+ * Browsers load their voices late, once asked, and never say that there are
+ * none: an empty list is believed this long after the section's code came. The
+ * shell had asked by then.
+ */
 const VOICES_LATE_MS = 1_500;
+const LOADED_AT = performance.now();
 
 /** No voice's `voiceURI` is empty, so this stands for "none chosen". */
 const AUTOMATIC = '';
@@ -725,7 +730,7 @@ export function automaticVoice<V extends { lang: string }>(voices: readonly V[])
 
 function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: readonly ScreenChannel[] | undefined }) {
   const voices = useLocalVoices();
-  const [waited, setWaited] = useState(() => performance.now() > VOICES_LATE_MS);
+  const [waited, setWaited] = useState(() => performance.now() - LOADED_AT > VOICES_LATE_MS);
   const [saying, setSaying] = useState(false);
   const [heard, setHeard] = useState<string | null>(null);
   useEffect(() => {
