@@ -158,7 +158,7 @@ fn numbers_are_indexes(
 /// The base table then still says which interfaces are ports, and in which
 /// order; if their names count from one in just that order, the first port is
 /// the one that is called 1.
-fn counted_ports(base: &BTreeMap<u32, u32>, interfaces: &Interfaces) -> BTreeMap<u32, u32> {
+pub fn counted_ports(base: &BTreeMap<u32, u32>, interfaces: &Interfaces) -> BTreeMap<u32, u32> {
     let mut counted = BTreeMap::new();
     let mut family: Option<&str> = None;
     for (at, (port, index)) in base.iter().enumerate() {

@@ -37,8 +37,8 @@ use crate::state::MonitorState;
 /// something in or walks off with it.
 const OFTEN: [Kind; 2] = [Kind::MacTable, Kind::Arp];
 /// Read once every `tables_slow_interval_s`: what changes when somebody
-/// configures the device.
-const SELDOM: [Kind; 0] = [];
+/// configures the device or puts a cable elsewhere.
+const SELDOM: [Kind; 1] = [Kind::Neighbors];
 
 /// The most devices whose tables are read at the same time. A read is mostly
 /// waiting for the device, some seconds of it; eight at a time get through

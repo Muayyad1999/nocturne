@@ -85,7 +85,7 @@ return Ok(jobs::started(&job));                                                 
 // collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers)
 collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over the device's command line, its SNMP agent, or both; stores what it read, publishes `collect.updated`
                                                                    // each kind keeps one source: the command line for what the profile reads where the device has a login,
-                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp). The agent stands in for a command
+                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp, neighbors). The agent stands in for a command
                                                                    // line that does not answer only while that has never brought the kind.
 collect::run_within(app, device_id, &[Kind], Reach{cli: Option<Duration>, unattended: bool}) -> AppResult<Collected{snapshot, line, agent}>
                                                                    // the same, saying how long to wait for a session (None = not at all) and what came of each of the

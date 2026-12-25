@@ -661,6 +661,9 @@ snmp:
       - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}   # vtpVlanState: operational
     community: '@{vlan}'      # put behind the community (SNMPv1 and v2c)
     context: 'vlan-{vlan}'    # the context name of SNMPv3
+  neighbor_port: 1.3.6.1.4.1.14988.1.1.11.1.1.8   # mtxrNeighborInterfaceID: the
+                         #   ifIndex an LLDP neighbour was heard on, by
+                         #   lldpRemIndex, where lldpRemTable leaves it out
 ```
 
 `mac_port` is `bridge_port` (the default) or `if_index`: RouterOS numbers the
@@ -676,6 +679,12 @@ given, each with `{vlan}` in it. It is used only where the agent has nothing
 in `dot1qTpFdbTable`, which holds every VLAN at once, and an agent without
 that list is asked for the plain table: so a profile may say it for a family
 of which some switch and some do not, and `generic` does.
+
+`neighbor_port` is for an agent whose `lldpRemTable` says who its neighbours
+are and not on which port (RouterOS up to 7.1 has 0 there, or no port in the
+index at all). The column is one of the maker's own neighbour table with an
+ifIndex in it, whose rows are numbered as `lldpRemIndex` numbers them. It is
+read only for the neighbours the standard table leaves without a port.
 
 The rest is where the monitor reads CPU, memory and temperature. Six lists,
 each of entries:

@@ -265,7 +265,8 @@ Every non-abstract profile fills, as far as the platform allows:
   no profile has to fill them. Prefer one robust command per kind; add
   optional steps for enrichment.
 * `snmp`: OIDs for CPU / memory / temperature of that vendor, and how its
-  agent departs from the bridge MIBs (`mac_port`, `mac_per_vlan`).
+  agent departs from the bridge MIBs (`mac_port`, `mac_per_vlan`) and from
+  LLDP-MIB (`neighbor_port`).
 
 Sources to consult for facts (commands, prompts, behaviours — not code to
 copy): the vendor's command references as you know them; Netmiko's

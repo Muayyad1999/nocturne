@@ -264,3 +264,50 @@ async fn an_address_table_served_by_net_snmp_lands_on_the_machines_interfaces() 
         .collect();
     assert_eq!(read, expected);
 }
+
+/// The objects are those of LLDP-MIB; who is there is made up.
+#[tokio::test]
+async fn a_neighbour_served_by_net_snmp_is_on_the_port_the_agent_calls_by_that_name() {
+    let Some((_, name)) = interfaces().pop() else {
+        eprintln!("this machine lists no interfaces: skipping this test");
+        return;
+    };
+    let mut tables = String::new();
+    let mut serve = |oid: &str, kind: &str, value: &str| {
+        let _ = writeln!(tables, "override 1.0.8802.1.1.2.1.{oid} {kind} {value}");
+    };
+    // Port 4096 of the agent's LLDP is that interface; no table but this one
+    // knows the number.
+    serve("3.7.1.2.4096", "integer", "5");
+    serve("3.7.1.3.4096", "octet_str", &format!("\"{name}\""));
+    // A camera there: the address of its card, its name, what it is, what it
+    // can do and where it is managed.
+    serve("4.1.1.4.0.4096.1", "integer", "4");
+    serve("4.1.1.5.0.4096.1", "octet_str", "0x3cef8c102030");
+    serve("4.1.1.6.0.4096.1", "integer", "3");
+    serve("4.1.1.7.0.4096.1", "octet_str", "0x3cef8c102030");
+    serve("4.1.1.8.0.4096.1", "octet_str", "\"eth0\"");
+    serve("4.1.1.9.0.4096.1", "octet_str", "\"CAM-GATE-3\"");
+    serve("4.1.1.10.0.4096.1", "octet_str", "\"IP Camera\"");
+    serve("4.1.1.12.0.4096.1", "octet_str", "0x0100");
+    serve("4.2.1.3.0.4096.1.1.4.10.20.0.33", "integer", "2");
+
+    let Some(agent) = start(&tables) else { return };
+    let (app, id) = app_for(&agent).await;
+    let Some(device) = collect_when_ready(&app, &id, json!(["neighbors"])).await else {
+        return;
+    };
+    if device["problems"][0]["code"] == "unsupported" {
+        eprintln!("this snmpd is built without `override`: skipping the assertions of this test");
+        return;
+    }
+    assert_eq!(device["collected"], json!(["neighbors"]), "{device}");
+    assert_eq!(
+        rows(&app, &id, "neighbors").await,
+        [json!({
+            "local_interface": name, "device": "CAM-GATE-3", "remote_interface": "eth0",
+            "platform": "IP Camera", "address": "10.20.0.33", "protocol": "lldp",
+            "capabilities": "Station Only",
+        })]
+    );
+}

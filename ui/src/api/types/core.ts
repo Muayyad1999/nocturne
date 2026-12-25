@@ -1013,6 +1013,8 @@ export interface SnmpSpec {
   /** What a "port" of its BRIDGE-MIB table is; absent = the standard's bridge port. */
   mac_port?: 'if_index';
   mac_per_vlan?: SnmpMacPerVlan;
+  /** The maker's column with the ifIndex of each LLDP neighbour's port. */
+  neighbor_port?: string;
 }
 
 /** A device type with inheritance applied. */

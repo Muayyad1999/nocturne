@@ -133,6 +133,13 @@ async fn a_neighbour_is_put_on_the_port_the_agent_means_whichever_way_it_numbers
         .neighbour(&[0, 5, 7], &A_CAMERA);
     let mut without_time = switch();
     without_time.neighbour(&[2, 7], &A_CAMERA);
+    // Its bridge has its ports by their ifIndexes, and LLDP counts them.
+    let mut counting = Mib::named("SW1", "Synthetic switch");
+    counting
+        .port(49153, "gigabitEthernet 1/0/1", "gigabitEthernet 1/0/1")
+        .port(49154, "gigabitEthernet 1/0/2", "gigabitEthernet 1/0/2")
+        .bridge(&[(49153, 49153), (49154, 49154)])
+        .neighbour(&[0, 2, 7], &A_CAMERA);
 
     for (mib, on, what) in [
         (&by_name, "lan3", "the name it announces"),
@@ -142,6 +149,11 @@ async fn a_neighbour_is_put_on_the_port_the_agent_means_whichever_way_it_numbers
             &without_time,
             "GigabitEthernet1/0/2",
             "an index without its first number",
+        ),
+        (
+            &counting,
+            "GigabitEthernet1/0/2",
+            "the second port there is",
         ),
         (&crossed, "", "two readings, and nothing to choose by"),
     ] {
@@ -164,7 +176,7 @@ async fn a_neighbour_is_put_on_the_port_the_agent_means_whichever_way_it_numbers
     }
 }
 
-/// RouterOS before 7 leaves the port out of its LLDP table, and has it in its
+/// RouterOS up to 7.1 leaves the port out of its LLDP table, and has it in its
 /// own neighbour table under the same number, as published recordings show.
 #[tokio::test]
 async fn a_port_the_lldp_table_leaves_out_is_taken_from_the_makers_own() {

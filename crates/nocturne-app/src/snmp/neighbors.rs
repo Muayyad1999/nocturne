@@ -12,6 +12,7 @@ use nocturne_drivers::model::Neighbor;
 use nocturne_snmp::{Value, oids};
 
 use super::ask::{Asked, Row};
+use super::bridge::counted_ports;
 use super::{Answer, Reader, session, text};
 
 /// Several per port of the largest chassis.
@@ -216,7 +217,7 @@ impl Reader {
     /// number, as LLDP-MIB wants it of a bridge, and the interface of that
     /// ifIndex. Either is believed only while no port with a name shows that
     /// this agent does it differently, and where both are left and differ,
-    /// neither is.
+    /// neither is. A number that is neither may still count the ports.
     async fn lldp_interfaces(&mut self, used: &BTreeSet<u32>) -> Asked<BTreeMap<u32, u32>> {
         let announced = self.announced_ports().await?;
         if used.iter().all(|port| announced.contains_key(port)) {
@@ -238,6 +239,9 @@ impl Reader {
                 .all(|(port, index)| reading(*port).is_none_or(|read| read == *index))
         };
         let (base_holds, index_holds) = (holds(&by_base), holds(&by_index));
+        let counted = counted_ports(&base, &self.interfaces);
+        let by_count = |port: u32| counted.get(&port).copied();
+        let count_holds = holds(&by_count);
         Ok(used
             .iter()
             .filter_map(|port| {
@@ -246,7 +250,9 @@ impl Reader {
                     let index = by_index(*port).filter(|_| index_holds);
                     match (base, index) {
                         (Some(one), Some(other)) => (one == other).then_some(one),
-                        (one, other) => one.or(other),
+                        (one, other) => one
+                            .or(other)
+                            .or_else(|| by_count(*port).filter(|_| count_holds)),
                     }
                 })?;
                 Some((*port, index))
@@ -391,9 +397,14 @@ impl Reader {
 
 /// A neighbour as its row of `lldpRemTable` describes it.
 fn announced(row: &Row<8>) -> Neighbor {
-    let chassis = row.cells[1]
-        .as_ref()
-        .and_then(|id| identifier(id, row.number(0) == Some(5)));
+    let chassis = row.cells[1].as_ref().and_then(|id| {
+        let says = match row.number(0) {
+            Some(4) => Says::Mac,
+            Some(5) => Says::Network,
+            _ => Says::Text,
+        };
+        identifier(id, says)
+    });
     let port = Port {
         kind: row.number(2),
         id: row.cells[3].as_ref(),
@@ -406,7 +417,7 @@ fn announced(row: &Row<8>) -> Neighbor {
             .text(5)
             .or(chassis)
             // Something that says nothing but the address of its card.
-            .or_else(|| port.id.and_then(text::mac_of))
+            .or_else(|| port.mac())
             .unwrap_or_default(),
         remote_interface: port.name(),
         platform: row.text(6).unwrap_or_default(),
@@ -430,22 +441,33 @@ struct Port<'a> {
 }
 
 impl Port<'_> {
+    fn says(&self) -> Says {
+        match self.kind {
+            Some(3) => Says::Mac,
+            Some(4) => Says::Network,
+            _ => Says::Text,
+        }
+    }
+
+    /// The address of its card, if that is what it goes by.
+    fn mac(&self) -> Option<String> {
+        self.id.and_then(|id| mac_in(id, self.says()))
+    }
+
     /// Its name. The id is one, unless it is the address of the port's card
     /// or, with no word that it is a name, a bare number, which is an index
     /// of the far end's own; then the description says it if there is any.
     fn name(&self) -> String {
-        // macAddress, networkAddress
-        let address = matches!(self.kind, Some(3 | 4));
         // interfaceAlias, interfaceName
         let named = matches!(self.kind, Some(1 | 5));
         let id = self
             .id
-            .and_then(|id| identifier(id, self.kind == Some(4)))
+            .and_then(|id| identifier(id, self.says()))
             .unwrap_or_default();
-        let is_name = !address
+        let is_name = self.says() == Says::Text
             && !id.is_empty()
             && (named || !id.bytes().all(|byte| byte.is_ascii_digit()))
-            && (named || self.id.and_then(text::mac_of).is_none());
+            && (named || self.mac().is_none());
         if is_name {
             return id;
         }
@@ -453,14 +475,33 @@ impl Port<'_> {
     }
 }
 
+/// What the subtype of a chassis or port id says the id is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Says {
+    Mac,
+    Network,
+    /// Anything else, which is written out.
+    Text,
+}
+
 /// A chassis or port id as text: what it is written as, or an address in the
 /// usual spelling.
-fn identifier(id: &Value, is_network_address: bool) -> Option<String> {
-    if is_network_address && let Some(address) = network_address(id) {
+fn identifier(id: &Value, says: Says) -> Option<String> {
+    if says == Says::Network
+        && let Some(address) = network_address(id)
+    {
         return Some(address.to_string());
     }
-    // Six octets are an address whatever the agent says they are.
-    text::mac_of(id).or_else(|| text::name(id))
+    mac_in(id, says).or_else(|| text::name(id))
+}
+
+/// The MAC address an id is: because its subtype says so, or because it is
+/// one whatever that says. Six letters with no such word are a name
+/// (`ether2`, `Gi1/25`).
+fn mac_in(id: &Value, says: Says) -> Option<String> {
+    let mac = text::mac_of(id)?;
+    let letters = id.as_bytes().is_some_and(|octets| octets.len() == 6) && text::name(id).is_some();
+    (says == Says::Mac || !letters).then_some(mac)
 }
 
 /// A `networkAddress` id: the number of the address family (1 and 2 are the
@@ -710,6 +751,10 @@ mod tests {
                 "eth0",
             ),
             (7, octets(b"3c:ef:8c:01:02:03"), Some("eth0"), "eth0"),
+            // Six letters, which are no address.
+            (7, octets(b"Gi1/25"), None, "Gi1/25"),
+            (5, octets(b"ether2"), Some("to the shed"), "ether2"),
+            (3, octets(b"0.LU09"), None, "30:2e:4c:55:30:39"),
             // A port that is called by a number.
             (5, octets(b"24"), Some("Port 24"), "24"),
             // Nothing better than the id.

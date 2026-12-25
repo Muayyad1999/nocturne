@@ -2691,6 +2691,7 @@ snmp:
 id: bad_tests
 name: Bad
 snmp:
+  neighbor_port: mtxrNeighborInterfaceID
   mac_per_vlan:
     where: [{oid: vtpVlanState, is: 1}, {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3}]
     community: '@{vlan}'
@@ -2701,6 +2702,7 @@ snmp:
             .unwrap_err()
             .to_string();
         for expected in [
+            "snmp.neighbor_port: `mtxrNeighborInterfaceID` is not an OID",
             "snmp.mac_per_vlan: where[0].oid: `vtpVlanState` is not an OID",
             "snmp.mac_per_vlan: where[1]: give exactly one of `is`, `in` and `matches`",
         ] {
