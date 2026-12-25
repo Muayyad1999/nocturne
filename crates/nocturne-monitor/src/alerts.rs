@@ -27,7 +27,7 @@
 //!   and that is also the one place where an alert about a lab device is
 //!   kept from every channel.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use nocturne_app::model::{Device, Transport};
@@ -318,38 +318,56 @@ pub struct OnScreens {
     pub worst: Option<Severity>,
 }
 
+/// Counted by the store, not off a list of alerts, which holds two thousand
+/// at the most: a site going dark raises more, and the ones such a list
+/// drops are the oldest, which is where its cause is.
 pub fn summary(app: &App) -> AppResult<Summary> {
-    let open = list(
-        app,
-        &AlertQuery {
-            state: Some("open".into()),
-            limit: Some(2_000),
-            ..AlertQuery::default()
-        },
-    )?;
     // As the channels are now, not as they were at the announcement: a
     // channel switched off takes its alerts out of the count at once.
-    let ringing: HashSet<String> = notify::enabled_screens(app)?
+    let ringing: Vec<String> = notify::enabled_screens(app)?
         .into_iter()
         .map(|channel| channel.id)
         .collect();
-    let mut by_severity = std::collections::BTreeMap::new();
-    let mut on_screens = OnScreens::default();
-    for alert in &open {
-        *by_severity
-            .entry(alert.severity.as_str().to_string())
-            .or_insert(0) += 1;
-        if alert.state == AlertState::Firing && alert.screens.iter().any(|id| ringing.contains(id))
-        {
-            on_screens.firing += 1;
-            on_screens.worst = on_screens.worst.max(Some(alert.severity));
+    let ringing = serde_json::to_string(&ringing)?;
+    app.store().with(|conn| {
+        let mut open = 0;
+        let mut by_severity = std::collections::BTreeMap::new();
+        let mut counts = conn.prepare_cached(
+            "SELECT severity, COUNT(*) FROM monitor_alerts
+             WHERE state IN ('firing', 'acknowledged') GROUP BY severity",
+        )?;
+        let mut rows = counts.query([])?;
+        while let Some(row) = rows.next()? {
+            let count = u64::from(row.get::<_, u32>(1)?);
+            open += count;
+            let severity = Severity::from_rank(row.get(0)?);
+            by_severity.insert(severity.as_str().to_string(), count);
         }
-    }
-    Ok(Summary {
-        open: open.len() as u64,
-        newest: open.first().cloned(),
-        by_severity,
-        on_screens,
+        let newest = one(conn.query_row(
+            "SELECT body FROM monitor_alerts WHERE state IN ('firing', 'acknowledged')
+             ORDER BY started_at DESC, id DESC LIMIT 1",
+            [],
+            row_to_alert,
+        ))?;
+        let on_screens = conn.query_row(
+            "SELECT COUNT(*), MAX(severity) FROM monitor_alerts
+             WHERE state = 'firing' AND EXISTS (
+                 SELECT 1 FROM json_each(body, '$.screens') AS rang
+                 WHERE rang.value IN (SELECT value FROM json_each(?1)))",
+            params![ringing],
+            |row| {
+                Ok(OnScreens {
+                    firing: u64::from(row.get::<_, u32>(0)?),
+                    worst: row.get::<_, Option<i64>>(1)?.map(Severity::from_rank),
+                })
+            },
+        )?;
+        Ok(Summary {
+            open,
+            by_severity,
+            newest,
+            on_screens,
+        })
     })
 }
 
@@ -444,7 +462,10 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
         || alert.muted(look.now)
         || look.quiet_lab
         || alert.notify.as_ref().is_some_and(Vec::is_empty);
-    let Some(screens) = look.screens.as_ref().filter(|_| !held) else {
+    if held {
+        return false;
+    }
+    let Some(screens) = &look.screens else {
         return false;
     };
     alert.notified_at = Some(look.now);
@@ -453,11 +474,16 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
 }
 
 /// Who hears about an alert: whoever `alerts.raise` named for it, and
-/// otherwise the channels of its rule.
+/// otherwise the channels of its rule, or everybody when it has none.
+///
+/// Asked of the alert, not taken from the caller: a rule that finds an alert
+/// raised by hand open under its key sights it and closes it like its own,
+/// and the end of that alert is for the people who heard it begin.
 fn audience(alert: &Alert, rule_channels: &[String]) -> Audience {
-    match &alert.notify {
-        Some(only) => Audience::Only(only.clone()),
-        None => Audience::of_rule(rule_channels),
+    match (&alert.notify, &alert.rule_id) {
+        (Some(only), _) => Audience::Only(only.clone()),
+        (None, None) => Audience::Everyone,
+        (None, Some(_)) => Audience::of_rule(rule_channels),
     }
 }
 
@@ -509,11 +535,12 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     // it is announced to, so that rule's are read here, before the
     // transaction that cannot ask the store again; taken from the raise,
     // which names no rule, they would have told everybody.
-    let rule_channels = match spec.rule_id {
-        Some(_) => spec.notify.clone(),
-        None => open_by_key(app, &spec.dedup_key)?
-            .map(|open| rule_channels(app, &open))
-            .unwrap_or_default(),
+    let (rule, rule_channels) = match &spec.rule_id {
+        Some(rule) => (Some(rule.clone()), spec.notify.clone()),
+        None => match open_by_key(app, &spec.dedup_key)? {
+            Some(open) => (open.rule_id.clone(), rule_channels(app, &open)),
+            None => (None, Vec::new()),
+        },
     };
     // What was read above — the windows, whether the device is a lab's — is
     // about the device this call names. The alert open under the key may be
@@ -524,6 +551,11 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     // is holding back. The scheduler's pass asks about the alert's own
     // device and pays what is owed.
     let about = |alert: &Alert| alert.device_id == spec.device_id;
+    // The same goes for the channels: between reading them and the
+    // transaction a rule can have raised its own alert under the key, and
+    // announced with what was read for another it would go to everybody.
+    let announces =
+        |alert: &Alert| about(alert) && (alert.rule_id.is_none() || alert.rule_id == rule);
 
     let (alert, sighting, announce) = app.store().transaction(|tx| {
         let (mut alert, sighting) = match open_with_key(tx, &spec.dedup_key)? {
@@ -541,7 +573,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                 // knows of it, so this look pays what is owed.
                 let mut alert = seen.clone();
                 alert.muted_by_maintenance = muted;
-                if !about(&alert) || !announce_if_due(&mut alert, &look, &rule_channels) {
+                if !announces(&alert) || !announce_if_due(&mut alert, &look, &rule_channels) {
                     return Ok((seen, Sighting::AlreadySeen, false));
                 }
                 write(tx, &alert)?;
@@ -610,7 +642,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                 (alert, Sighting::Raised)
             }
         };
-        let announce = about(&alert) && announce_if_due(&mut alert, &look, &rule_channels);
+        let announce = announces(&alert) && announce_if_due(&mut alert, &look, &rule_channels);
         write(tx, &alert)?;
         Ok((alert, sighting, announce))
     })?;

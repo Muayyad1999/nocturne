@@ -1299,6 +1299,71 @@ async fn the_summary_counts_firing_alerts_on_enabled_screen_channels_snoozed_or_
     );
 }
 
+#[tokio::test]
+async fn the_summary_counts_every_open_alert_however_many_there_are() {
+    // A site goes dark: more alerts than any list of them holds. The oldest
+    // is the critical one, which is the one a list cut to the newest loses.
+    let (harness, _clock) = harness().await;
+    let wall = screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
+    let now = harness.now();
+    let alert = |n: i64| Alert {
+        id: format!("a{n:05}"),
+        dedup_key: format!("k{n}"),
+        rule_name: "a storm".into(),
+        title: format!("Something {n}"),
+        severity: if n == 0 {
+            Severity::Critical
+        } else {
+            Severity::Low
+        },
+        state: if n == 1 {
+            crate::model::AlertState::Acknowledged
+        } else {
+            crate::model::AlertState::Firing
+        },
+        started_at: now - 10_000 + n,
+        last_seen_at: now,
+        count: 1,
+        notified_at: Some(now),
+        screens: vec![wall.clone()],
+        ..Alert::default()
+    };
+    harness
+        .app
+        .store()
+        .transaction(|tx| {
+            for n in 0..2_600 {
+                let alert = alert(n);
+                tx.execute(
+                    "INSERT INTO monitor_alerts
+                     (id, dedup_key, state, severity, device_id, started_at, last_seen_at, body)
+                     VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        alert.id,
+                        alert.dedup_key,
+                        alert.state.as_str(),
+                        alert.severity.rank(),
+                        alert.started_at,
+                        alert.last_seen_at,
+                        serde_json::to_string(&alert).unwrap()
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let summary = harness.rpc("alerts.summary", json!({})).await;
+    assert_eq!(summary["open"], 2_600);
+    assert_eq!(summary["by_severity"], json!({"critical": 1, "low": 2_599}));
+    assert_eq!(summary["newest"]["id"], "a02599");
+    assert_eq!(
+        summary["on_screens"],
+        json!({"firing": 2_599, "worst": "critical"}),
+        "all but the one somebody has acknowledged"
+    );
+}
+
 // --------------------------------------------------- the first start of this version
 
 #[tokio::test]
@@ -1557,6 +1622,147 @@ async fn a_notice_paid_without_a_new_sighting_goes_to_the_rules_channels_too() {
     assert_eq!(told["notified_at"], json!(harness.now()));
     assert_eq!(screens(&told), [wall], "{told}");
     assert!(channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_null());
+}
+
+#[tokio::test]
+async fn an_alert_raised_by_hand_under_a_rules_key_ends_for_everybody_who_heard_it_begin() {
+    // The other way round: the alert is no rule's, and everybody was told of
+    // it. The rule whose key it has looks at the device, finds it answering
+    // and closes the alert. That end is for those who heard the beginning,
+    // not for the channels the rule names.
+    let (harness, clock) = harness().await;
+    let wall = screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
+    let (named, named_hears) = webhook(&harness, "named").await;
+    let (_, other_hears) = webhook(&harness, "other").await;
+    harness.only_rule("builtin.device_down").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.device_down", "notify": [wall, named]}),
+        )
+        .await;
+    let device = harness.device("SW1", "10.0.0.1", json!({})).await;
+    let raised = raise(
+        &harness,
+        &format!("rule:builtin.device_down:{device}:"),
+        "critical",
+        json!({"device_id": device}),
+    )
+    .await;
+    assert_eq!(
+        screens(&raised),
+        [BUILTIN_SCREENS.to_string(), wall],
+        "raised for nobody in particular"
+    );
+
+    clock.advance(MINUTES);
+    harness.poll_and_evaluate(&device).await;
+    let ended = get(&harness, &raised).await;
+    assert_eq!(ended["state"], "resolved");
+    assert_eq!(ended["detail"], "The device is answering again.");
+    assert_eq!(named_hears.events(2).await, ["firing", "resolved"]);
+    assert_eq!(other_hears.events(2).await, ["firing", "resolved"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_changes_hands_during_a_raise_never_lends_one_alert_the_others_audience() {
+    // Whose alert is open under the key is read before the transaction that
+    // announces it, and by then it can be another one: the rule raised its
+    // own a moment ago, or closed it. A rule's alert is told to the rule's
+    // channels, one raised by hand to everybody, whichever way the two fall.
+    let (harness, _clock) = harness().await;
+    let wall = screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
+    harness.only_rule("builtin.device_down").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.device_down", "notify": [wall]}),
+        )
+        .await;
+    let device = harness.device("SW1", "10.0.0.1", json!({})).await;
+    // The rule looks inside the window, so that its alert is held back and
+    // the raise, after the window, is what announces it.
+    window(&harness, Duration::ZERO, 60 * MINUTES).await;
+    let inside = harness.now();
+    let after = inside + 61 * 60_000;
+    let spec = |round: u32, rule: Option<&str>| crate::alerts::AlertSpec {
+        dedup_key: format!("rule:builtin.device_down:{device}:{round}"),
+        rule_id: rule.map(str::to_string),
+        rule_name: rule.unwrap_or("raised by hand").into(),
+        device_id: Some(device.clone()),
+        severity: Severity::Critical,
+        title: "Device down".into(),
+        notify: rule.map(|_| wall.clone()).into_iter().collect(),
+        ..Default::default()
+    };
+    // Both sides start each round together and go over it several times, so
+    // that every step of the one meets every step of the other.
+    const ROUNDS: u32 = 300;
+    let together = Arc::new(std::sync::Barrier::new(2));
+    let the_rule = tokio::task::spawn_blocking({
+        let (app, together) = (harness.app.clone(), together.clone());
+        let specs: Vec<_> = (0..ROUNDS)
+            .map(|round| spec(round, Some("builtin.device_down")))
+            .collect();
+        move || {
+            for spec in specs {
+                together.wait();
+                for _ in 0..6 {
+                    crate::alerts::fire(&app, &spec, inside).expect("the rule raises");
+                    crate::alerts::resolve_key(
+                        &app,
+                        &spec.dedup_key,
+                        inside,
+                        None,
+                        None,
+                        &spec.notify,
+                    )
+                    .expect("and closes");
+                }
+            }
+        }
+    });
+    let by_hand = tokio::task::spawn_blocking({
+        let app = harness.app.clone();
+        let specs: Vec<_> = (0..ROUNDS).map(|round| spec(round, None)).collect();
+        move || {
+            for spec in specs {
+                together.wait();
+                for _ in 0..6 {
+                    crate::alerts::fire(&app, &spec, after).expect("the raise");
+                }
+            }
+        }
+    });
+    the_rule.await.unwrap();
+    by_hand.await.unwrap();
+
+    let everybody = [BUILTIN_SCREENS.to_string(), wall.clone()];
+    let mut wrong = Vec::new();
+    for alert in crate::alerts::list(
+        &harness.app,
+        &crate::alerts::AlertQuery {
+            limit: Some(2_000),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    {
+        let right = match (&alert.rule_id, alert.notified_at) {
+            (_, None) => alert.screens.is_empty(),
+            (Some(_), Some(_)) => alert.screens == [wall.clone()],
+            (None, Some(_)) => alert.screens == everybody,
+        };
+        if !right {
+            wrong.push((alert.rule_name, alert.screens));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} notices went to the other alert's audience, the first: {:?}",
+        wrong.len(),
+        wrong[0]
+    );
 }
 
 // ------------------------------------------- nothing waits for itself
