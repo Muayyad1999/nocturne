@@ -43,9 +43,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
-# The job names of ci.yml are kept (rust, rust-portability, e2e) because the
-# build cache is found by them, and nothing here writes a cache: a branch's
-# own would push main's out of the space there is.
+# The build caches are the ones ci.yml writes on main, found by their names
+# (`shared-key`, or the name of the job), and nothing here writes one: a
+# branch's own would push main's out of the space there is.
 #
 # Every job that tests may fail without failing the run (`continue-on-error`).
 # A test that fails here is the answer to a question somebody asked about work
@@ -94,6 +94,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: tests-rest
           save-if: false
       - name: Install net-snmp, OpenSSH server and telnetd for interop tests
         # As in ci.yml: without them those tests skip and say so.
@@ -135,6 +136,7 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: tests-rest
           save-if: false
       - name: Test
         shell: bash
