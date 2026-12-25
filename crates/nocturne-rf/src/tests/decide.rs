@@ -6,8 +6,9 @@ use super::fixtures::{
     master_only, mbps, network, radio, scan, scored, share, slave_only, usage,
 };
 use crate::{
-    Candidate, Class, Coupling, Decision, End, EngineInput, EvidenceSurvey, FindingKind, LinkInput,
-    NeedInput, OtherLink, Outcome, OwnRadio, Present, ScanList, Survey, Verdict, evaluate,
+    Candidate, Channel, Class, Coupling, Decision, End, EngineInput, EvidenceSurvey, FindingKind,
+    LinkInput, NeedInput, OtherLink, Outcome, OwnRadio, Present, ScanList, Survey, Verdict,
+    evaluate,
 };
 
 /// T1's link: a neighbour busy 60 % of the time on the master's channel,
@@ -673,6 +674,16 @@ fn ties_go_to_the_channel_that_harms_less_and_stands_farther_from_the_operators_
         order(&evaluate(&beside_own)),
         vec![ch(5825, 20), ch(5765, 20)]
     );
+    // Read as on a channel its own control channel is not in, a radio whose
+    // carrier harms nothing stands nowhere: not even where that would be.
+    let nowhere = &mut beside_own.link.slave.own[0];
+    nowhere.synchronised = true;
+    nowhere.channel = Channel::new(5785, 20, -40);
+    assert_eq!(nowhere.channel.span(), ch(5745, 20).span());
+    assert_eq!(
+        order(&evaluate(&beside_own)),
+        vec![ch(5765, 20), ch(5825, 20)]
+    );
 }
 
 #[test]
@@ -708,14 +719,17 @@ fn the_links_own_peer_is_no_network_to_keep_away_from() {
         .map(|c| c.channel)
         .collect();
     assert_eq!(order, vec![ch(5745, 20), ch(5805, 20)]);
-    // A stranger there is one to keep away from.
-    input.link.slave.surveys[0].survey.networks[0].address = "4C:5E:0C:11:22:33".to_string();
+    // A stranger there is one to keep away from, too faint though it is to
+    // cost the channel beside it anything.
+    let stranger = &mut input.link.slave.surveys[0].survey.networks[0];
+    stranger.address = "4C:5E:0C:11:22:33".to_string();
+    stranger.signal_dbm = Some(-85);
     let order: Vec<_> = evaluate(&input)
         .candidates
         .iter()
-        .map(|c| c.channel)
+        .map(|c| (c.channel, c.a))
         .collect();
-    assert_eq!(order, vec![ch(5805, 20), ch(5745, 20)]);
+    assert_eq!(order, vec![(ch(5805, 20), 1.0), (ch(5745, 20), 1.0)]);
 }
 
 #[test]
@@ -1299,6 +1313,19 @@ fn the_answer_does_not_depend_on_the_order_of_surveys_radios_links_or_samples() 
         let mut changed = input.clone();
         changed.others = order;
         same(&changed, "the other links in another order");
+    }
+    // So are the names of what stood in for a level nobody measured.
+    let mut guessed = input.clone();
+    for other in &mut guessed.others {
+        other.couplings[0].coupled_dbm = None;
+    }
+    let rests_on = |input: &EngineInput| scored(&evaluate(input), ch(5765, 20)).assumed.clone();
+    let named = rests_on(&guessed);
+    assert!(named.len() >= guessed.others.len(), "{named:?}");
+    for order in permutations(&guessed.others) {
+        let mut changed = guessed.clone();
+        changed.others = order;
+        assert_eq!(rests_on(&changed), named);
     }
     for order in permutations(&hour) {
         let mut changed = input.clone();

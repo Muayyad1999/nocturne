@@ -241,6 +241,41 @@ fn a_neighbours_survey_that_heard_this_link_counts_it_once_and_where_it_goes() {
         assert!(next_to_it.assumed.is_empty(), "{:?}", next_to_it.assumed);
     }
 
+    // Nobody measured how strong L2 receives L1, and no survey of it heard L1:
+    // the default stands in, and the harm says so.
+    let guessed = evaluate(&on_the_mast(5745, vec![beside("link-2", None)]));
+    let next_to_it = scored(&guessed, ch(5765, 20));
+    assert!(next_to_it.harm > 0.0);
+    assert_eq!(
+        next_to_it.assumed,
+        vec!["coupling of MAST/L1 into link link-2"]
+    );
+
+    // A radio of L1's is left out of the bins of the end it is counted at, and
+    // of no other. L2's master decoded L1's far radio on its own channel, 13 dB
+    // under its slave, and L1 names that radio at L2's slave alone: L2 has
+    // 0.300 of its need as things are, and 0.225 with L1's near radio on
+    // 5765/20. Taken to be on a clean channel it would lose 0.700.
+    let mut both_ends = beside("link-2", Some(-48.0));
+    let far_radio = Coupling {
+        end: End::Slave,
+        name: "HILL/L1".to_string(),
+        addresses: vec!["00:0C:42:CC:00:02".to_string()],
+        coupled_dbm: Some(-110.0),
+        synchronised: false,
+    };
+    both_ends.couplings.push(far_radio);
+    both_ends.link.master.surveys = vec![fresh(scan(
+        "l2-scan",
+        End::Master,
+        &[5745, 5765, 5785, 5805, 5825],
+        -95,
+        ch(5785, 20),
+        vec![network("00:0C:42:CC:00:02", 5785, 20, -68)],
+    ))];
+    let outcome = evaluate(&on_the_mast(5745, vec![both_ends]));
+    share(scored(&outcome, ch(5765, 20)).harm, 0.075, 0.075);
+
     // A coupling with no level a number could hold is named wherever L1
     // might go, because nothing shows that it does not reach.
     let unknown = on_the_mast(5745, vec![beside("link-2", Some(f64::NAN))]);
@@ -309,4 +344,13 @@ fn another_link_reported_on_no_channel_is_named_and_never_laid_over_the_bins() {
     input.others[0].link.need.committed_down_bps = Some(20e6);
     input.others[0].link.need.committed_up_bps = Some(20e6);
     held(&input);
+    // Where nothing of L1's counts at either end of it, L1 takes nothing from
+    // it wherever it is.
+    let mut apart = input.clone();
+    apart.others[0].couplings[0].synchronised = true;
+    let mut elsewhere = input.clone();
+    elsewhere.others[0].couplings.clear();
+    for input in [apart, elsewhere] {
+        assert!(scored(&evaluate(&input), ch(5765, 20)).assumed.is_empty());
+    }
 }

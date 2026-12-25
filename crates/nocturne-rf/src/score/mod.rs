@@ -288,8 +288,8 @@ impl<'a> Ctx<'a> {
                 Err(why) => assumed.push(format!("the harm to link {}: {why}", other.link.id)),
             }
         }
+        // In an order of their own, as everything taken from a list is.
         assumed.sort();
-        assumed.dedup();
         (need::total(terms), assumed)
     }
 
