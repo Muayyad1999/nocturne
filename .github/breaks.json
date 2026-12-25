@@ -1,0 +1,23 @@
+[
+ {
+  "name": "nothing makes room for what a person placed",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "        make_room(&mut block, &own, &taken);\n",
+  "new": "        let _ = (make_room as fn(&mut Positions, &Positions, &Positions), &taken);\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a pin of a network that is drawn later is not looked at",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "            .chain(fixed.iter().filter(|(id, _)| graph.node(id).is_some()))\n",
+  "new": "            .chain(fixed.iter().take(0))\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "room is made by moving what a person pinned",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "    let mut fixed = taken.clone();\n    fixed.extend(pinned.iter().map(|(id, at)| (id.clone(), *at)));\n",
+  "new": "    let fixed: Positions = pinned.iter().map(|(id, at)| (id.clone(), *at)).collect();\n    let _ = taken;\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ }
+]
