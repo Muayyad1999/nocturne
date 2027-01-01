@@ -610,6 +610,23 @@ async fn flows_sent_in_several_versions_at_once_are_counted_once() {
 }
 
 #[tokio::test]
+async fn what_only_one_of_the_versions_can_carry_is_no_repeat() {
+    // The same traffic from softflowd twice, as though one exporter had sent
+    // both at once: version 5 has no room for the conversation over IPv6.
+    let (lab, _id, port) = exporting_switch().await;
+    let app = &lab.app;
+    let old = hex(captures::SOFTFLOWD_V5);
+    let mut new = hex(captures::SOFTFLOWD_V9);
+    new[4..12].copy_from_slice(&old[4..12]); // uptime and seconds
+    send_datagrams("127.0.0.1", port, &[old, new]).await;
+    let status = wait_until_flows_settled(app, 13).await;
+    assert_eq!(flows_of(&status, "counted"), 7, "{:#}", status["flows"]);
+    assert_eq!(status["flows"]["drops"]["repeated"], json!(6));
+    let hosts = top(app, json!({"by": "source"})).await;
+    assert!(hosts.to_string().contains("2001:db8::"), "{hosts:#}");
+}
+
+#[tokio::test]
 async fn a_version_that_was_changed_or_a_second_program_loses_nothing() {
     let (lab, _id, port) = exporting_switch().await;
     let app = &lab.app;

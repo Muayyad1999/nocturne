@@ -827,7 +827,7 @@ async fn a_name_that_reads_like_an_event_is_none() {
         let lines = [
             format!("<30>Jan  1 05:50:39 {identity} user admin logged in from 10.213.7.1 via ssh"),
             format!("<30>Jan  1 05:50:39 {identity} fmt info"),
-            format!("system,info,account user admin logged in from 10.213.7.1 via ssh"),
+            "system,info,account user admin logged in from 10.213.7.1 via ssh".to_string(),
         ];
         let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
         let signals = signals_of(app, "10.213.7.2", &lines);
