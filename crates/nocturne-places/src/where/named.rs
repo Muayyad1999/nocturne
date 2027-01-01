@@ -86,15 +86,25 @@ pub(super) async fn by_others(app: &App, target: Target, near: Vec<Known>) -> As
     // The search looks through the labs as well, so the name is asked for once
     // more on the side that is meant.
     let here = names_of(app, &ips, &[], target.lab.as_deref()).await;
-    let mut here = here
+    let mut here: Vec<String> = here
         .into_iter()
-        .filter(|row| row.name.as_deref().is_some_and(is_it));
-    match (here.next(), here.next()) {
-        (Some(one), None) => Asked::One(Target {
-            ip: Some(one.ip),
+        .filter(|row| row.name.as_deref().is_some_and(is_it))
+        .map(|row| row.ip)
+        .collect();
+    match here.len() {
+        0 => Asked::Nobody(target, near),
+        1 => Asked::One(Target {
+            ip: here.pop(),
             ..target
         }),
-        _ => Asked::Nobody(target, near),
+        // Which of them is meant only whoever asked can say.
+        _ => Asked::Several(
+            Target {
+                called: here,
+                ..target
+            },
+            Vec::new(),
+        ),
     }
 }
 

@@ -619,6 +619,24 @@ async fn a_lease_names_the_computer_on_a_port() {
 }
 
 #[tokio::test]
+async fn two_addresses_of_one_name_are_both_said() {
+    let (one, other) = ("10.20.4.14", "10.20.4.15");
+    let world = with_ipam(
+        json!([
+            {"ip": one, "name": "SRV-3", "from": "dns", "at": 1},
+            {"ip": other, "name": "SRV-3", "from": "dns", "at": 1},
+        ]),
+        json!([{"ip": one, "hostname": "SRV-3"}, {"ip": other, "hostname": "SRV-3"}]),
+    );
+    let row = world.whereis("srv-3").await;
+    assert_eq!(row["word"], "which");
+    assert_eq!(
+        row["text"],
+        "Two addresses are called that, by IPAM: 10.20.4.14 and 10.20.4.15."
+    );
+}
+
+#[tokio::test]
 async fn the_network_of_an_address_is_a_hint_and_no_place() {
     let world = with_ipam(
         json!([{"ip": "10.20.4.99", "network": {"cidr": "10.20.4.0/24", "site": "HQ"}}]),

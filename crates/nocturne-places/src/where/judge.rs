@@ -29,6 +29,8 @@ pub struct Target {
     pub mac: Option<String>,
     pub ip: Option<String>,
     pub lab: Option<String>,
+    /// Addresses IPAM has under this one name.
+    pub called: Vec<String>,
 }
 
 /// A table older than this says where something was.
@@ -334,10 +336,18 @@ impl Judge<'_> {
         draft.row.thing = None;
         draft.row.word = Word::Which;
         draft.row.candidates = crate::ops::candidates(view, among);
-        draft.says.push(format!(
-            "{} things are called that",
-            number(draft.row.candidates.len())
-        ));
+        draft.says.push(if target.called.is_empty() {
+            format!(
+                "{} things are called that",
+                number(draft.row.candidates.len())
+            )
+        } else {
+            format!(
+                "{} addresses are called that, by IPAM: {}",
+                number(target.called.len()),
+                rules::listing(&target.called, 4)
+            )
+        });
         self.done(draft, target)
     }
 

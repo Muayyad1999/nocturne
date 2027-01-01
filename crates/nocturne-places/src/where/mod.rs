@@ -186,6 +186,7 @@ fn of_thing(view: &View<'_>, query: Option<String>, of: Ref) -> Target {
             .filter(|address| address.parse::<IpAddr>().is_ok()),
         mac: view.gear(&of).and_then(|gear| gear.macs.first().cloned()),
         thing: Some(of),
+        called: Vec::new(),
     }
 }
 
@@ -199,7 +200,7 @@ fn by_text(view: &View<'_>, text: &str, lab: Option<&str>) -> Asked {
         mac: mac.clone(),
         ip: ip.clone(),
         lab: lab.map(str::to_owned),
-        thing: None,
+        ..Target::default()
     };
     let kinds: &[RefKind] = if mac.is_some() || ip.is_some() {
         &[RefKind::Gear]
@@ -398,6 +399,8 @@ pub(crate) async fn answer(
     let mut looked: Vec<(Asked, Option<Look>)> = Vec::with_capacity(all.len());
     for asked in all {
         let asked = match asked {
+            // That nothing is called so can only be said when all were asked.
+            Asked::Nobody(target, _) if started.elapsed() > patience => Asked::One(target),
             Asked::Nobody(target, near) => named::by_others(app, target, near).await,
             asked => asked,
         };
