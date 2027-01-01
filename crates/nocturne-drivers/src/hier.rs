@@ -1082,15 +1082,15 @@ pub fn opens_nested(line: &str, syntax: Syntax) -> bool {
 
 static IOS_SECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|management (?:api|ssh|telnet|console|security)\b)",
+        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|aaa server radius dynamic-author$|controller \S|dial-peer voice \S|l2vpn \S|parameter-map type \S|pseudowire-class \S|redundancy$|telephony-service$|voice service \S|zone security \S|zone-pair security \S|management (?:api|ssh|telnet|console|security)\b)",
     )
     .expect("ios section pattern")
 });
 
 /// What only starts like a section: `ip vrf forwarding RED` puts an interface
-/// into a VRF.
+/// into a VRF, and `ip access-list resequence WEB 10 10` numbers a list.
 static IOS_SETTING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^ip vrf (?:forwarding|receive|select|sitemap|autoclassify)\b")
+    Regex::new(r"(?i)^(?:ip vrf (?:forwarding|receive|select|sitemap|autoclassify)\b|ip access-list (?:(?:log-update|logging|resequence) |(?:match-local-traffic|persistent)$))")
         .expect("ios setting pattern")
 });
 
@@ -1130,7 +1130,7 @@ fn closed_by(line: &str) -> Option<&'static str> {
 /// a sub-command of an interface, a line or a routing process.
 static IOS_GLOBAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:hostname |sysname |username |enable (?:secret|password)\b|aaa |snmp-server |banner |clock |vtp |access-list |ip route |ipv6 route |ip domain|ip name-server |ip http |ip ssh |ip default-gateway |ip routing\b|ip forward-protocol |spanning-tree mode |spanning-tree vlan |spanning-tree portfast (?:edge |network |normal )?(?:bpduguard |bpdufilter )?default$|lldp run\b|cdp run\b|vlan internal |mac address-table |errdisable |boot system |crypto key |license |service (?:password-encryption|timestamps|compress|sequence|unsupported)\b)",
+        r"(?i)^(?:hostname |sysname |ip ospf name-lookup\b|username |enable (?:secret|password)\b|aaa |snmp-server |banner |clock |vtp |access-list |ip route |ipv6 route |ip domain|ip name-server |ip http |ip ssh |ip default-gateway |ip routing\b|ip forward-protocol |spanning-tree mode |spanning-tree vlan |spanning-tree portfast (?:edge |network |normal )?(?:bpduguard |bpdufilter )?default$|lldp run\b|cdp run\b|vlan internal |mac address-table |errdisable |boot system |crypto key |license |service (?:password-encryption|timestamps|compress|sequence|unsupported)\b)",
     )
     .expect("ios global pattern")
 });
@@ -1138,7 +1138,7 @@ static IOS_GLOBAL: LazyLock<Regex> = LazyLock::new(|| {
 /// What only starts like one of those: one VLAN's cost on this port, the clock
 /// of a serial line.
 static IOS_OF_A_PORT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:spanning-tree vlan \S+ (?:cost|port-priority)\b|clock rate )")
+    Regex::new(r"(?i)^(?:spanning-tree vlan \S+ (?:cost|port-priority)\b|clock (?:rate|source) )")
         .expect("ios port pattern")
 });
 
@@ -5305,6 +5305,10 @@ end
             "vlan 30",
             "ip access-list extended WEB",
             "ip dhcp pool LAN",
+            "ip access-list logging-hosts",
+            "controller E1 0/0/0",
+            "aaa server radius dynamic-author",
+            "redundancy",
         ] {
             assert!(opens_section(line, Syntax::Ios), "{line}");
         }
@@ -5313,6 +5317,9 @@ end
             "description vlan 30",
             "switchport trunk allowed vlan 10",
             "spanning-tree portfast",
+            "ip access-list resequence WEB 10 10",
+            "ip access-list logging interval 10",
+            "redundancy force-switchover",
         ] {
             assert!(!opens_section(line, Syntax::Ios), "{line}");
         }

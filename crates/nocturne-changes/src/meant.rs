@@ -246,6 +246,11 @@ impl<'a> Device<'a> {
         {
             return Some("throws the lines in front of it away; leave it out");
         }
+        // `copy system:running-config …`, `write file`: no configuration starts
+        // with these words, and NX-OS and EOS run them from inside it.
+        let operates = is_ios
+            && words.len() > 1
+            && ["copy", "write"].contains(&words[0].to_ascii_lowercase().as_str());
         if config.save.iter().any(|save| is(save, true)) || is_ios && is(ALSO_SAVES, false) {
             return Some(
                 "saves the configuration, which Nocturne does itself once the change has passed its check; leave it out",
@@ -260,7 +265,7 @@ impl<'a> Device<'a> {
             .unwrap_or_default()
             .iter()
             .any(|reading| reading.words.len() > 1);
-        (!known && platform.policy().is_read_only(line))
+        (!known && (operates || platform.policy().is_read_only(line)))
             .then_some("is a command of the session and configures nothing; leave it out")
     }
 
@@ -1309,6 +1314,47 @@ mod tests {
         };
         if let Err(refused) = super::lines(&printed, &Typing::default(), &mut device, &hide) {
             panic!("{:#}", refused.details.unwrap()["lines"]);
+        }
+    }
+
+    /// Half a change put into force, or thrown away, in the middle of it: on
+    /// every grammar, by what its profile says a session does.
+    #[test]
+    fn what_a_session_does_with_a_configuration_is_no_line_of_one() {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        for (id, line, belongs) in [
+            ("juniper_junos", "commit", true),
+            ("juniper_junos", "commit confirmed 5", true),
+            ("juniper_junos", "commit and-quit", true),
+            ("juniper_junos", "rollback 0", true),
+            ("juniper_junos", "configure exclusive", true),
+            ("juniper_junos", "set system host-name R2", false),
+            ("juniper_junos", "delete interfaces ge-0/0/1", false),
+            ("juniper_junos", "exit", false),
+            ("cisco_xr", "commit replace", true),
+            ("cisco_xr", "abort", true),
+            ("cisco_xr", "community-set C", false),
+            ("cisco_xr", "exit", false),
+            (
+                "cisco_nxos",
+                "copy running-config startup-config vdc-all",
+                true,
+            ),
+            (
+                "cisco_ios",
+                "copy system:running-config nvram:startup-config",
+                true,
+            ),
+            ("cisco_ios", "write file", true),
+            ("cisco_ios", "no shutdown", false),
+            ("cisco_ios", "end", false),
+        ] {
+            let platform = registry.get(id).expect(id);
+            let tree = ConfigTree::default();
+            let device = Device::of(&tree, &platform, "R1");
+            let mode = (platform.profile.config.syntax == Syntax::Ios).then_some(Mode::Global);
+            let why = device.is_for_the_session(line, mode);
+            assert_eq!(why.is_some(), belongs, "{id}: {line}: {why:?}");
         }
     }
 

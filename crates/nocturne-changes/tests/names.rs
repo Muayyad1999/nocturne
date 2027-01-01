@@ -1590,12 +1590,6 @@ async fn a_commit_in_the_middle_of_a_change_is_no_configuration() {
             ][..],
         ),
         (
-            "juniper_junos",
-            "set system host-name R1\n",
-            "set system host-name R2",
-            &["commit", "commit and-quit", "configure exclusive"],
-        ),
-        (
             "cisco_nxos",
             "hostname R1\n",
             "hostname R2",
