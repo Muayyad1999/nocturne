@@ -195,6 +195,9 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   * At load the command is judged with a few common names in it, those the
     pattern admits, and refused when it is read-only with none of them. When
     the pattern admits none of them, only the check before sending is left.
+  * At load the pattern is also asked which characters it admits. One that lets
+    a name bring more than itself into the command (a space or a `;` outside
+    double quotes, a `"` between them, a `,` anywhere) is refused.
 * **What a stack's tables make of a radio** (`src/radio/rows.rs`), for every
   stack that has the table; a field it fills must not be mapped as well.
   * When a radio is listed: `role` from `mode` by `roles` (a mode in neither
