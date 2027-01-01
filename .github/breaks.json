@@ -1,0 +1,30 @@
+[
+ {
+  "name": "a deleted lab is kept clear of for ever",
+  "file": "crates/nocturne-topology/src/views.rs",
+  "old": "(lab, seen && lab.is_none_or(|lab| labs.contains(lab)))",
+  "new": "(lab, seen || lab.is_none_or(|lab| labs.contains(lab)))",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "an end that is in both is said to be elsewhere",
+  "file": "crates/nocturne-topology/src/path.rs",
+  "old": "        device(asked)\n            .or_else(address)",
+  "new": "        address()",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a name not in the lab asked is said to be in no inventory",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "Some(lab_id) if !lab_id.trim().is_empty() => ask::called(&collected.network),",
+  "new": "Some(lab_id) if lab_id.trim().is_empty() => ask::called(&collected.network),",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a lab alone is put in a box in the text formats",
+  "file": "crates/nocturne-topology/src/export/mod.rs",
+  "old": "    if !real && labs.len() < 2 {",
+  "new": "    if !real && labs.is_empty() {",
+  "test": "cargo test -p nocturne-topology --lib"
+ }
+]
