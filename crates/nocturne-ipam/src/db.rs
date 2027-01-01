@@ -612,6 +612,37 @@ pub fn observations_of(
     Ok(found)
 }
 
+/// The addresses these network cards have: as somebody wrote it, or as an ARP
+/// table had it. One pass over each table, however many are asked for, because
+/// neither is in the order of the cards.
+pub fn ips_of_macs(
+    store: &Store,
+    scope: &str,
+    macs: &std::collections::BTreeSet<String>,
+) -> AppResult<std::collections::BTreeSet<String>> {
+    let mut found = std::collections::BTreeSet::new();
+    if macs.is_empty() {
+        return Ok(found);
+    }
+    store.with(|conn| {
+        for table in ["ipam_address", "ipam_observation"] {
+            let mut statement = conn.prepare_cached(&format!(
+                "SELECT ip, json_extract(body, '$.mac') FROM {table}
+                  WHERE scope = ?1 AND json_extract(body, '$.mac') IS NOT NULL"
+            ))?;
+            let mut rows = statement.query(params![scope])?;
+            while let Some(row) = rows.next()? {
+                let mac: String = row.get(1)?;
+                if macs.contains(&bare_mac(&mac).to_lowercase()) {
+                    found.insert(row.get(0)?);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
 pub fn all_observations(store: &Store) -> AppResult<Vec<Observation>> {
     store.with(|conn| {
         let mut statement = conn

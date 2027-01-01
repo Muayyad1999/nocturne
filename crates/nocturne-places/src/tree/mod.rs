@@ -3,7 +3,7 @@
 //! from a table.
 
 mod contents;
-mod hangs;
+pub(crate) mod hangs;
 mod list;
 mod of;
 mod one;

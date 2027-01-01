@@ -37,7 +37,7 @@ use crate::settings::PlacesSettings;
 pub use end::{Contradiction, at_the_end, retire_and_give};
 pub(crate) use gear::WAS_IN;
 pub use merge::SecretMove;
-pub(crate) use names::{any_of, not_there, one_named, refused};
+pub(crate) use names::{any_of, candidates, not_there, one_named, refused};
 pub use title::{field_words, fields_that_differ, is_a_person, title_of};
 
 pub fn init(_builder: &mut AppBuilder) {}
@@ -388,6 +388,8 @@ pub(crate) fn counted(count: usize, one: &str) -> String {
         && !one.ends_with("ay")
     {
         format!("{count} {stem}ies")
+    } else if one.ends_with("ch") || one.ends_with('s') {
+        format!("{count} {one}es")
     } else {
         format!("{count} {one}s")
     }

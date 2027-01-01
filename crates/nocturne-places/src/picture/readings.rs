@@ -29,6 +29,10 @@ pub struct Seen {
     pub site: String,
     pub lab: Option<String>,
     pub transport: Transport,
+    /// What the inventory has as its role, as somebody typed it.
+    pub role: String,
+    /// There is a way to ask it for its tables: a login, or SNMP.
+    pub readable: bool,
     /// The monitor polls it: a ping counts.
     pub asked: bool,
     /// How often, in milliseconds.
@@ -247,6 +251,8 @@ impl Readings {
             site: device.site.clone(),
             lab: device.lab.as_ref().map(|lab| lab.lab_id.clone()),
             transport: device.transport,
+            role: device.role.trim().to_owned(),
+            readable: device.transport != Transport::None || device.monitor.snmp,
             asked: device.monitor.enabled
                 && (device.monitor.icmp || device.monitor.snmp)
                 && (device.transport == Transport::Sim || !device.address.trim().is_empty()),
@@ -279,6 +285,7 @@ impl Readings {
         let mut seen = Seen::clone(before);
         seen.gone = Some(nocturne_app::util::now_ms());
         seen.asked = false;
+        seen.readable = false;
         seen.name_it(Vec::new());
         self.put(seen);
         self.devices.get(id).cloned()
@@ -367,6 +374,8 @@ fn last_seen(app: &App) -> AppResult<Vec<Seen>> {
                 site: String::new(),
                 lab: row.get(6)?,
                 transport: Transport::None,
+                role: String::new(),
+                readable: false,
                 asked: false,
                 every: 0,
                 long: false,

@@ -16,6 +16,7 @@ serde_json.workspace = true
 tracing.workspace = true
 nocturne-tools.workspace = true
 csv.workspace = true
+parking_lot.workspace = true
 # Records and observations live in this feature's own two tables: the
 # addresses of a prefix are a range query and a search is a `LIKE` over
 # hundreds of thousands of rows, neither of which a document collection does.

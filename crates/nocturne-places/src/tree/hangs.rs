@@ -46,7 +46,7 @@ fn is_none(more: &usize) -> bool {
 }
 
 /// Cords that carry no network: a switch does not hang on its console server.
-fn carries_network(kind: CableKind) -> bool {
+pub(crate) fn carries_network(kind: CableKind) -> bool {
     !matches!(
         kind,
         CableKind::Power | CableKind::Console | CableKind::Stack
@@ -55,7 +55,7 @@ fn carries_network(kind: CableKind) -> bool {
 
 /// The end at which something that answers, or hands on, stands: through
 /// every panel and jack between. `None` where it ends in one of them.
-fn far(view: &View<'_>, first: &Ref, near: u32, letter: char) -> Option<End> {
+pub(crate) fn far(view: &View<'_>, first: &Ref, near: u32, letter: char) -> Option<End> {
     let mut end = view.cable(first)?.across(near, letter)?.clone();
     let mut cable = first.clone();
     for _ in 0..PANELS {

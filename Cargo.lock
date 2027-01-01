@@ -3956,6 +3956,7 @@ dependencies = [
  "nocturne-drivers",
  "nocturne-netsim",
  "nocturne-tools",
+ "parking_lot",
  "pretty_assertions",
  "rusqlite",
  "serde",
