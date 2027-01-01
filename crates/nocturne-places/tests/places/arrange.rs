@@ -231,6 +231,20 @@ async fn a_decision_and_a_remark_are_records_like_any_other() {
         .write(json!([{"op": "decide", "key": "site:sw-1", "do": "keep"}]))
         .await;
     assert_eq!(again["counts"]["new"], 1);
+    // The key becomes the id of its row: one that cannot be an id is refused
+    // and not stored under something that no finding has.
+    for key in ["", "site:sw-1\n", &"x".repeat(5_000)] {
+        let err = world
+            .refused(
+                "places.apply",
+                json!({"ops": [{"op": "decide", "key": key, "do": "keep"}]}),
+            )
+            .await;
+        assert_eq!(
+            err.message,
+            "Operation 1: `decide`: `key` is the finding's own key"
+        );
+    }
 }
 
 /// A port that nothing is written on has no row, and a remark about it is
