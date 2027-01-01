@@ -474,7 +474,8 @@ like the plan's other lines.
 that was typed for them, under each; the plan's `written` has the line with
 the headers sent for it, so a screen can say "written out for 5 ports". Every
 port has to be there, as on the device: one that is not is refused, with the
-last one there is. So is a list that cannot be read for certain, a list kept
+last one there is. So is a list that cannot be read for certain, one of more
+than 4096 interfaces (all its ranges together), a list kept
 on the device (`interface range macro X`), and a VLAN interface in an
 `interface range` that the configuration does not have ("The interface range
 command only works with VLAN interfaces that have been configured with the
