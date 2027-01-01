@@ -82,7 +82,7 @@ async fn looks(lab: &Lab) -> Vec<(String, Value)> {
         .map(|entry| {
             (
                 entry["device_id"].as_str().unwrap_or_default().to_string(),
-                entry["detail"]["method"].clone(),
+                entry["body"]["method"].clone(),
             )
         })
         .collect()
@@ -114,7 +114,7 @@ async fn whatever_way_an_answer_leaves_its_secrets_stay_behind() {
         "{text}"
     );
     assert!(text.contains("snmp-server location Building 2"), "{text}");
-    assert_eq!(first[1]["output"], "walk refused for <secret:1>\n");
+    assert_eq!(first[1]["output"], "walk refused for <secret:1>");
 
     for (method, params) in [
         ("runner.get", json!({"device_id": lab.id("SW2")})),

@@ -107,6 +107,49 @@ async fn network() -> Network {
     Network { lab, devices }
 }
 
+/// A run of commands as the store holds it: the answers of every device with
+/// everything in them, which is how this version keeps them too. Each device
+/// says the whole corpus of its platform, once as its configuration and once
+/// quoted line by line, as the output of a command, of a step, in an error
+/// and in the log of the job.
+fn a_run_of_commands(network: &Network) -> String {
+    let store = network.lab.app.store();
+    let mut results = Vec::new();
+    let mut log = Vec::new();
+    for device in &network.devices {
+        let quoted: Vec<String> = device
+            .entries
+            .iter()
+            .filter_map(|entry| entry.at(Place::Log, &entry.text))
+            .collect();
+        let one = device.entries.iter().find(|entry| entry.is_one_line());
+        let error = one.map(|entry| format!("`{}`: % rejected", entry.text));
+        let outputs = json!([
+            {"command": "show running-config", "output": configuration(&device.entries, "NEW")},
+            {"command": "show logging", "output": quoted.join("\n"), "error": error},
+        ]);
+        log.extend(quoted.iter().map(
+            |line| json!({"ts": 1, "level": "error", "message": line, "device_id": device.id}),
+        ));
+        results.push(json!({
+            "device_id": device.id, "name": device.platform, "state": "failed",
+            "error": error, "outputs": outputs,
+            "steps": [{"name": "look", "state": "failed", "detail": error, "outputs": outputs}],
+        }));
+    }
+    let run = json!({"id": "run", "name": "show running-config", "job_id": "job",
+                     "commands": ["show running-config", "show logging"],
+                     "devices": results.len(), "started_at": 1, "finished_at": 2});
+    let job = json!({"id": "job", "kind": "automation.runner", "title": "show running-config",
+                     "state": "failed", "started_at": 1, "finished_at": 2, "log": log});
+    store.put("automation.runs", "run", &run).expect("the run");
+    store
+        .put("automation.run_results", "run", &results)
+        .expect("its results");
+    store.put("jobs", "job", &job).expect("its job");
+    "run".into()
+}
+
 /// Every string of an answer, one to a line.
 fn strings(value: &Value, out: &mut String) {
     match value {
@@ -267,6 +310,53 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
     }
 
     let all: Vec<Entry> = corpus();
+    let run = a_run_of_commands(&network);
+    for (method, params) in [
+        ("runner.get", json!({})),
+        ("playbooks.run_get", json!({})),
+        ("runner.compare", json!({"command": "show running-config"})),
+        ("runner.search", json!({"query": ".", "regex": true})),
+        ("runner.export", json!({"format": "text"})),
+        ("runner.export", json!({"format": "csv"})),
+        ("runner.export", json!({"format": "json"})),
+    ] {
+        let mut params = params;
+        params["run_id"] = json!(run);
+        judge.hides(method, &ask(app, method, params).await, &all);
+    }
+    for device in &network.devices {
+        let one = json!({"run_id": run, "device_id": device.id});
+        let answer = ask(app, "runner.get", one).await;
+        judge.hides(
+            &format!("runner.get of {}", device.platform),
+            &answer,
+            &device.entries,
+        );
+    }
+    judge.hides(
+        "jobs.get of a run",
+        &ask(app, "jobs.get", json!({"id": "job"})).await,
+        &all,
+    );
+    judge.shows_none(
+        "runner.runs",
+        &ask(app, "runner.runs", json!({})).await,
+        &all,
+    );
+    // As with the search of configurations: no value is confirmed.
+    let values: Vec<String> = all
+        .iter()
+        .flat_map(|entry| &entry.values)
+        .filter(|value| value.len() >= 8)
+        .filter(|value| value.chars().all(|ch| ch.is_ascii_alphanumeric()))
+        .cloned()
+        .collect();
+    for some in values.chunks(50) {
+        let query = json!({"run_id": run, "query": some.join("|"), "regex": true});
+        let found = ask(app, "runner.search", query).await;
+        assert_eq!(found, json!([]), "one of them was confirmed: {some:?}");
+    }
+
     let ids: Vec<&String> = network.devices.iter().map(|device| &device.id).collect();
     let pair = json!({"a": {"device_id": ids[0]}, "b": {"device_id": ids[1]}});
     judge.hides(
