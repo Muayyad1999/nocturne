@@ -1,0 +1,100 @@
+[
+ {
+  "name": "a refused cancel after its time still counts as armed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if matches!(still, StillArmed::Refused(_)) && armed.is_gone(guard) {",
+  "new": "if false && matches!(still, StillArmed::Refused(_)) && armed.is_gone(guard) {",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "the change planned before the switch was left is sent",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if left.armed.armed_at > plan.planned_at {",
+  "new": "if left.armed.armed_at > i64::MAX - plan.planned_at {",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "the earlier switch is forgotten when the new one is refused",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "Some(earlier) => db::guard_armed(app, device_id, earlier),",
+  "new": "Some(_) => db::guard_cancelled(app, device_id),",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "the prompt is not asked for after the checks",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "&& let Err(err) = cli.session().sync().await\n",
+  "new": "&& false\n                    && let Err(err) = cli.session().sync().await\n",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a change that is not saved says nothing",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "run.result.error = unsaved.map(|text| run.hide.text(&text));",
+  "new": "drop(unsaved);",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "nothing is written down before the device is changed",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "change.targets[self.place.index].result = Some(self.result.clone());\n        db::store(self.app, &mut change)",
+  "new": "change.targets[self.place.index].result = Some(self.result.clone());\n        Ok(())",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "the guard is kept only after the device took it",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "db::guard_armed(app, device_id, &on_record(now_ms()));",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "a store that refuses ends the apply",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "tracing::error!(%err, change_id, \"the result on a device could not be stored yet\");",
+  "new": "return Err(err);",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "one unreadable record stops the recovery",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "tracing::error!(%err, change_id = id, \"an interrupted change could not be closed\");",
+  "new": "let _ = id; return Err(err);",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "an interrupted device cannot be undone",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "TargetState::Failed => result.steps.iter().any(|step| step.name == \"apply\"),",
+  "new": "TargetState::Failed => false,",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "an untouched device is sent somebody",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "TargetState::Pending if result.started_at > 0 => {",
+  "new": "TargetState::Pending if result.started_at < 0 => {",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "a switch armed before a clock was set back is not named",
+  "file": "crates/nocturne-changes/src/db.rs",
+  "old": "(armed.armed_at >= result.started_at || armed.fires_at() > now_ms())",
+  "new": "(armed.armed_at >= result.started_at)",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "what the original asked for outlives the undo",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "kept.error = None;",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --test interrupted"
+ },
+ {
+  "name": "the switch is timed by the clock of the PC",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "let at = now_ms().saturating_sub(ran);",
+  "new": "let at = if ran < 0 { ran } else { self.at };",
+  "test": "cargo test -p nocturne-changes --test guard"
+ }
+]
