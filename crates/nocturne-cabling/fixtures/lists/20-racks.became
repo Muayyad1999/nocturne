@@ -1,0 +1,25 @@
+about racks | cells parted by semicolon | headings in row 1
+column "Rack" is name
+column "Location" is place
+column "Height" is units
+column "Type" is form
+column "Depth (mm)" is depth
+takes [form] What kind of rack are those of which the list does not say? (Cabinets | On the wall | Open, with four posts | Open, with two posts | Cabinets in the street | Brackets | Shelves | Mounting plates | DIN rails) rows [4] taken: cabinet
+rows: 2 new, 1 changed, 1 skipped
+makes rack "Rack 2" in "HQ / Building B" for 1 rows
+makes rack "Rack 3" in "HQ / Building B" for 1 rows
+
+1 skipped: The headings
+
+2 changed: Writes what is new
+    "Rack 1" is place:r1
+    "Closet 1A" is place:c1a
+  > place.save frame={"form":"cabinet","units":42,"from":"bottom","inches":19,"depth_mm":800} ref="place:r1"
+
+3 new: Makes a rack in Building B
+    "Building B" is place:b
+  > place.save frame={"form":"wall","units":12,"from":"bottom","inches":19,"depth_mm":450} ref="tmp:p1"
+
+4 new: Makes a rack in Building B
+    "Building B" is place:b
+  > place.save frame={"form":"cabinet","units":9,"from":"bottom","inches":19} ref="tmp:p2"

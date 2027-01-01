@@ -1,0 +1,3 @@
+SW-G1 -> Gate house
+SW-G2 -> Gate house
+SW-G3 -> Water tower

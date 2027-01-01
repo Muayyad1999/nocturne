@@ -1,0 +1,21 @@
+about things | cells parted by semicolon | headings in row 1
+column "Nom" is name
+column "Bâtiment" is building
+column "Étage" is floor
+column "Remarques" is notes
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [2, 3] taken: place:hq
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [2, 3] taken: kind:switch
+rows: 2 new, 1 skipped
+makes building "Bâtiment P" in "HQ" for 2 rows
+makes floor "RDC" in "HQ / Bâtiment P" for 1 rows
+makes floor "Étage 1" in "HQ / Bâtiment P" for 1 rows
+makes 2 x switch
+
+1 skipped: The headings
+
+2 new: New switch in RDC
+  > gear.save place="tmp:p2" tmp="g1" name="SW-P1" kind="switch" notes="près de l'entrée"
+
+3 new: New switch in Étage 1
+    "1" means "Étage 1"
+  > gear.save place="tmp:p3" tmp="g2" name="SW-P2" kind="switch"

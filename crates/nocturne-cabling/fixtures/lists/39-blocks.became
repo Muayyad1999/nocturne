@@ -1,0 +1,28 @@
+about things | cells parted by semicolon | headings in row 2
+column "Name" is name
+column "Ports" is ports
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [3, 4, 8, 9] taken: kind:switch
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [8, 9] taken: place:hq
+rows: 4 new, 4 skipped
+makes building "Building D" in "HQ" for 2 rows
+makes 4 x switch
+
+1 skipped: Says where the rows below are
+
+2 skipped: The headings
+
+3 new: New switch in Building B
+  > gear.save place="place:b" tmp="g1" name="SW-11" kind="switch" ports="8"
+
+4 new: New switch in Building B
+  > gear.save place="place:b" tmp="g2" name="SW-12" kind="switch" ports="8"
+
+6 skipped: Says where the rows below are
+
+7 skipped: The headings
+
+8 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g3" name="SW-13" kind="switch" ports="8"
+
+9 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g4" name="SW-14" kind="switch" ports="16"
