@@ -155,6 +155,30 @@ async fn what_the_agent_was_bought_with_is_not_what_the_device_is() {
 }
 
 #[tokio::test]
+async fn the_address_of_a_box_is_not_its_serial_number() {
+    // The kit in a dozen makers' switches has one row, with the text
+    // `System MAC: …` where a serial number belongs.
+    let mut mib = switch();
+    mib.part(1, 3, 0, ["hall-3", "", "System MAC: 00-1B-21-aa-bb-cc"])
+        .cell(oids::ENT_PHYSICAL_SOFTWARE_REV, &[1], "1.6");
+    let setup = known_by_snmp(&mib).await;
+    let facts = setup.facts().await;
+    assert_eq!(facts["serial"], "");
+    assert_eq!(facts["extra"]["base_mac"], "00:1b:21:aa:bb:cc");
+    assert_eq!(facts["os_version"], "1.6", "it is this box's own row still");
+    // There is no number on it that anybody could look a warranty up by.
+    let outcome = setup.collect(json!(["inventory"])).await;
+    assert_eq!(outcome["problems"][0]["code"], "unsupported", "{outcome}");
+
+    // A serial number that only looks a little like it is one.
+    for serial in ["MAC-00451", "001b21aabbcc", "MAC: 12"] {
+        mib.part(1, 3, 0, ["hall-3", "", serial]);
+        setup.host.show(&mib);
+        assert_eq!(setup.facts().await["serial"], serial);
+    }
+}
+
+#[tokio::test]
 async fn a_view_without_interfaces_is_enough_to_say_what_the_device_is() {
     let mut mib = with_parts();
     mib.without("1.3.6.1.2.1.2").without("1.3.6.1.2.1.31");

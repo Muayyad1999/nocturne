@@ -11,7 +11,7 @@ use std::net::IpAddr;
 use nocturne_drivers::model::Neighbor;
 use nocturne_snmp::{Value, oids};
 
-use super::ask::{Asked, Row};
+use super::ask::{Asked, Row, Trouble};
 use super::bridge::counted_ports;
 use super::{Answer, Reader, session, text};
 
@@ -103,13 +103,15 @@ impl Reader {
         if rows.is_empty() {
             return self.lldp_hears_nobody().await;
         }
-        let arcs = rows.iter().map(|row| row.index.len()).max().unwrap_or(3);
-        let addresses = self.management_addresses(arcs).await?;
-        let endpoints = self.endpoints(arcs).await?;
         let remotes: Vec<(Remote, &Row<8>)> = rows
             .iter()
             .filter_map(|row| Some((remote(&row.index, row.index.len())?.0, row)))
             .collect();
+        let unreadable = rows.len() - remotes.len();
+        let arcs = remotes.iter().map(|(_, row)| row.index.len()).max();
+        let arcs = arcs.unwrap_or(3);
+        let addresses = self.management_addresses(arcs).await?;
+        let endpoints = self.endpoints(arcs).await?;
         let heard_on = self
             .heard_on(remotes.iter().map(|(remote, _)| *remote).collect())
             .await?;
@@ -136,6 +138,16 @@ impl Reader {
                 None => nowhere += 1,
             }
             found.push(neighbour);
+        }
+        if unreadable > 0 && found.is_empty() && nameless == 0 {
+            return Err(Trouble::Bad(format!(
+                "the agent lists {unreadable} LLDP neighbours, and under numbers that LLDP-MIB does not have"
+            )));
+        }
+        if unreadable > 0 {
+            self.missing(format!(
+                "{unreadable} LLDP neighbours are left out, because the agent lists them under numbers that LLDP-MIB does not have"
+            ));
         }
         if nameless > 0 {
             self.missing(format!(

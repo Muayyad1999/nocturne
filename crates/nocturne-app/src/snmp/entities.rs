@@ -52,6 +52,9 @@ pub struct Part {
     description: String,
     model: String,
     serial: String,
+    /// The MAC address of the box, where an agent gives that for a serial
+    /// number.
+    mac: String,
     maker: String,
     software: String,
 }
@@ -59,13 +62,16 @@ pub struct Part {
 impl Part {
     fn of(row: &Row<8>) -> Part {
         let said = |column| said(row.text(column));
+        let serial = said(5);
+        let mac = labelled_mac(&serial);
         Part {
             class: row.number(0),
             within: row.number(1),
             name: said(2),
             description: said(3),
             model: said(4),
-            serial: said(5),
+            serial: if mac.is_some() { String::new() } else { serial },
+            mac: mac.unwrap_or_default(),
             maker: said(6),
             software: said(7),
         }
@@ -75,6 +81,22 @@ impl Part {
     fn is_numbered(&self) -> bool {
         !(self.model.is_empty() && self.serial.is_empty())
     }
+
+    /// Whether its maker has put something into it that is this box's own.
+    fn is_filled_in(&self) -> bool {
+        self.is_numbered() || !self.mac.is_empty()
+    }
+}
+
+/// The address in a text that says itself that it is one: `System MAC:
+/// 00-1b-21-aa-bb-cc`, which the kit in many makers' switches has for a
+/// serial number. Nobody can order a switch or look up a warranty by it.
+fn labelled_mac(text: &str) -> Option<String> {
+    let (label, address) = text.split_once(':')?;
+    label
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("mac"))
+        .then(|| text::mac_of(&Value::from(address.trim())))?
 }
 
 /// What an agent writes, without the words for having nothing to write.
@@ -96,21 +118,21 @@ fn said(text: Option<String>) -> String {
 /// The boxes the device is: one, or the members of a stack. Agents that call
 /// nothing a chassis have a stack, or whatever everything else is in.
 ///
-/// One with neither a model nor a serial number is none of them, whatever
-/// else it says. It is the row an agent's maker bought the agent with: a
+/// One with neither a model nor a number is none of them, whatever else it
+/// says. It is the row an agent's maker bought the agent with: a
 /// dozen makes of switches are of a company that has never made one, and run
 /// version 6.2.0.
 fn boxes(parts: &[Part]) -> Vec<&Part> {
-    let numbered = || parts.iter().filter(|part| part.is_numbered());
+    let filled_in = || parts.iter().filter(|part| part.is_filled_in());
     for class in [CHASSIS, STACK] {
-        let of_class: Vec<&Part> = numbered()
+        let of_class: Vec<&Part> = filled_in()
             .filter(|part| part.class == Some(class))
             .collect();
         if !of_class.is_empty() {
             return of_class;
         }
     }
-    numbered()
+    filled_in()
         .find(|part| matches!(part.within, None | Some(0)))
         .into_iter()
         .collect()
@@ -193,6 +215,10 @@ impl Reader {
                     .as_ref()
                     .and_then(Value::as_oid)
                     .map(ToString::to_string),
+            ),
+            (
+                "base_mac",
+                of_first(|part| &part.mac).filter(|mac| !mac.is_empty()),
             ),
             ("stack_models", every(|part| &part.model)),
             ("stack_serials", every(|part| &part.serial)),

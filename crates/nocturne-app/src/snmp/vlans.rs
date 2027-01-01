@@ -5,6 +5,7 @@
 //! Turned round it says what a port is for, which is what is asked about a
 //! port: whether one host is behind it, or a switch with many.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -115,7 +116,7 @@ impl Written {
     /// the bridge has.
     fn of(lists: &[&[u8]], known: &BTreeSet<u32>) -> Written {
         let fits = |written: Written| {
-            let used: BTreeSet<u32> = lists.iter().flat_map(|list| written.ports(list)).collect();
+            let used = written.used(lists);
             (used.intersection(known).count(), used.len())
         };
         let (found, of) = fits(Written::Bits);
@@ -137,38 +138,73 @@ impl Written {
         })
     }
 
-    /// The ports in a list, of which there is none with the number nought.
-    fn ports(self, list: &[u8]) -> BTreeSet<u32> {
+    /// A list as the MIB would have it.
+    fn ports(self, list: &[u8]) -> Ports<'_> {
         let text = || std::str::from_utf8(list).unwrap_or_default();
-        match self {
-            Written::Bits => bits(list),
-            Written::Numbers => text()
-                .split(',')
-                .filter_map(|number| number.parse().ok())
-                .filter(|port| *port != 0)
-                .collect(),
-            Written::Printed => {
-                let octets: Vec<u8> = text()
-                    .split_whitespace()
-                    .filter_map(|octet| u8::from_str_radix(octet, 16).ok())
-                    .collect();
-                bits(&octets)
+        let octets: Cow<'_, [u8]> = match self {
+            Written::Bits => list[..list.len().min(LONGEST_LIST)].into(),
+            Written::Numbers => {
+                let mut octets = Vec::new();
+                for port in text().split(',').filter_map(|number| number.parse().ok()) {
+                    if let Some((at, bit)) = bit_of(port).filter(|(at, _)| *at < LONGEST_LIST) {
+                        octets.resize(octets.len().max(at + 1), 0);
+                        octets[at] |= bit;
+                    }
+                }
+                octets.into()
+            }
+            Written::Printed => text()
+                .split_whitespace()
+                .filter_map(|octet| u8::from_str_radix(octet, 16).ok())
+                .take(LONGEST_LIST)
+                .collect::<Vec<u8>>()
+                .into(),
+        };
+        Ports(octets)
+    }
+
+    /// The ports in any of the lists.
+    ///
+    /// An agent may send a list for each of four thousand VLANs with sixteen
+    /// thousand ports in each, so they are laid over each other as they are.
+    /// Taken port by port, that is a hundred million ports.
+    fn used(self, lists: &[&[u8]]) -> BTreeSet<u32> {
+        let mut any: Vec<u8> = Vec::new();
+        for list in lists {
+            let Ports(octets) = self.ports(list);
+            any.resize(any.len().max(octets.len()), 0);
+            for (any, octet) in any.iter_mut().zip(octets.iter()) {
+                *any |= octet;
             }
         }
+        Ports(any.into()).iter().collect()
     }
 }
 
 /// `PortList`: the first bit of the first octet is port 1.
-fn bits(octets: &[u8]) -> BTreeSet<u32> {
-    (0u32..)
-        .step_by(8)
-        .zip(octets.iter().take(LONGEST_LIST))
-        .flat_map(|(before, octet)| {
-            (0..8)
-                .filter(move |bit| octet & (0x80 >> bit) != 0)
-                .map(move |bit| before + bit + 1)
-        })
-        .collect()
+struct Ports<'a>(Cow<'a, [u8]>);
+
+/// Which octet and which bit of it a port is. There is no port nought.
+fn bit_of(port: u32) -> Option<(usize, u8)> {
+    let before = port.checked_sub(1)?;
+    Some((usize::try_from(before / 8).ok()?, 0x80 >> (before % 8)))
+}
+
+impl Ports<'_> {
+    fn has(&self, port: u32) -> bool {
+        bit_of(port).is_some_and(|(at, bit)| self.0.get(at).is_some_and(|octet| octet & bit != 0))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = u32> {
+        (0u32..)
+            .step_by(8)
+            .zip(self.0.iter())
+            .flat_map(|(before, octet)| {
+                (0..8)
+                    .filter(move |bit| octet & (0x80 >> bit) != 0)
+                    .map(move |bit| before + bit + 1)
+            })
+    }
 }
 
 /// One VLAN as the agent lists it.
@@ -240,7 +276,7 @@ impl Reader {
             .flat_map(|vlan| [vlan.egress.as_slice(), vlan.untagged.as_slice()])
             .collect();
         let written = Written::of(&lists, &ports.base.keys().copied().collect());
-        let used: BTreeSet<u32> = lists.iter().flat_map(|list| written.ports(list)).collect();
+        let used = written.used(&lists);
         let tied = self.tie(&ports, &used).await?;
         // Tied by themselves: an agent may number the ports of this column
         // another way than those of its lists.
@@ -392,18 +428,14 @@ fn turned_round(
     let mut memberships = 0;
     for (id, vlan) in listed {
         let untagged = written.ports(&vlan.untagged);
-        let mut ports = written.ports(&vlan.egress);
-        ports.extend(&untagged);
+        let egress = written.ports(&vlan.egress);
         let mut inside = Vec::new();
-        for port in ports {
-            let Some(index) = tied.get(&port) else {
-                continue;
-            };
-            carried
-                .entry(*index)
-                .or_default()
-                .add(*id, !untagged.contains(&port));
-            inside.push(*index);
+        for (port, index) in tied {
+            let plain = untagged.has(*port);
+            if plain || egress.has(*port) {
+                carried.entry(*index).or_default().add(*id, !plain);
+                inside.push(*index);
+            }
         }
         memberships += inside.len();
         if memberships > MOST_MEMBERSHIPS {
@@ -455,14 +487,46 @@ mod tests {
         ] {
             assert_eq!(Written::of(&lists, known), expected, "{lists:?}");
         }
-        let ports = |written: Written, list: &[u8]| -> Vec<u32> {
-            written.ports(list).into_iter().collect()
-        };
+        let ports =
+            |written: Written, list: &[u8]| -> Vec<u32> { written.ports(list).iter().collect() };
         assert_eq!(ports(Written::Bits, &[0x81, 0x00, 0x40]), [1, 8, 18]);
         assert_eq!(ports(Written::Numbers, b"0,4434,3"), [3, 4_434]);
         assert_eq!(ports(Written::Printed, b"81 0 40"), [1, 8, 18]);
         // An agent may send as many as it likes.
-        assert_eq!(bits(&vec![0xff; 60_000]).len(), MOST_PORTS);
+        assert_eq!(ports(Written::Bits, &vec![0xff; 60_000]).len(), MOST_PORTS);
+        assert_eq!(ports(Written::Numbers, b"4294967295,0,16384"), [16_384]);
+    }
+
+    /// Every VLAN there can be, with every port there can be in it and none
+    /// of them one the switch has.
+    #[test]
+    fn a_hundred_million_ports_are_laid_over_each_other_and_not_counted_out() {
+        let all = vec![0xff; LONGEST_LIST];
+        let listed: BTreeMap<u32, Listed> = (1..=LAST_VLAN)
+            .map(|vlan| {
+                let (egress, untagged) = (all.clone(), all.clone());
+                let listed = Listed {
+                    egress,
+                    untagged,
+                    ..Listed::default()
+                };
+                (vlan, listed)
+            })
+            .collect();
+        let lists: Vec<&[u8]> = listed
+            .values()
+            .flat_map(|vlan| [vlan.egress.as_slice(), vlan.untagged.as_slice()])
+            .collect();
+        let started = std::time::Instant::now();
+        let written = Written::of(&lists, &(1..=24).collect());
+        assert_eq!(written.used(&lists).len(), MOST_PORTS);
+        let (carried, members) =
+            turned_round(&listed, written, &BTreeMap::new(), &BTreeMap::new()).unwrap();
+        assert!(carried.is_empty() && members.iter().all(Vec::is_empty));
+        // A second is a hundred times what it takes, and a tenth of what
+        // taking them one by one did.
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(4), "{took:?}");
     }
 
     #[test]

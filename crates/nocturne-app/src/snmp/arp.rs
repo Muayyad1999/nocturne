@@ -3,6 +3,7 @@
 use nocturne_drivers::model::ArpEntry;
 use nocturne_snmp::oids;
 
+use super::ask::Trouble;
 use super::{Answer, Reader, text};
 
 const MOST_NEIGHBOURS: usize = 65_536;
@@ -11,7 +12,7 @@ impl Reader {
     pub async fn arp(&mut self) -> Answer<Vec<ArpEntry>> {
         let mut entries = Vec::new();
         let mut unknown = 0;
-        let mut listed = 0;
+        let (mut listed, mut unreadable) = (0, 0);
         let mut any_v4 = false;
         // ipNetToPhysicalTable: ifIndex, the type of the address, the address.
         for row in self
@@ -27,10 +28,11 @@ impl Reader {
             .await?
         {
             listed += 1;
-            let Some((index, address)) = row.index.split_first() else {
-                continue;
-            };
-            let Some(ip) = text::last_ip(address) else {
+            let entry = row.index.split_first();
+            let Some((index, ip)) =
+                entry.and_then(|(index, address)| Some((index, text::last_ip(address)?)))
+            else {
+                unreadable += 1;
                 continue;
             };
             any_v4 |= ip.is_ipv4();
@@ -56,21 +58,33 @@ impl Reader {
                 .await?
             {
                 listed += 1;
-                let Some((index, address)) = row.index.split_first() else {
+                let ip = |address: &[u32]| text::ip(&text::octets(address)?);
+                let entry = row.index.split_first();
+                let Some((index, ip)) = entry
+                    .filter(|(_, address)| address.len() == 4)
+                    .and_then(|(index, address)| Some((index, ip(address)?)))
+                else {
+                    unreadable += 1;
                     continue;
                 };
-                let ip = (address.len() == 4)
-                    .then(|| text::octets(address))
-                    .flatten()
-                    .and_then(|octets| text::ip(&octets));
-                let Some(ip) = ip.filter(|_| row.number(1) != Some(2)) else {
+                if row.number(1) == Some(2) {
                     continue;
-                };
+                }
                 unknown += self.neighbour(&mut entries, *index, ip, row.cells[0].as_ref());
             }
         }
         if listed == 0 && !self.agent.has_any([oids::IP_FORWARDING]).await? {
             return Ok(None);
+        }
+        if unreadable > 0 && unreadable == listed {
+            return Err(Trouble::Bad(format!(
+                "the agent's table has {listed} entries, and no address can be read from any of them"
+            )));
+        }
+        if unreadable > 0 {
+            self.missing(format!(
+                "{unreadable} of {listed} entries are left out, because no address can be read from them"
+            ));
         }
         if unknown > 0 {
             self.missing(format!(
