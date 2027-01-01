@@ -34,7 +34,7 @@ export interface ConversationProps {
  * what a person learns in one is true in the other.
  */
 export function Conversation({ bootstrap, onAddProvider, variant }: ConversationProps) {
-  const { chatId, unavailable } = bootstrap;
+  const { chatId, starting, unavailable } = bootstrap;
   const status = useAiStatus();
   const chat = useLiveChat(chatId);
   const presets = useRpc<AiPreset[]>('ai.presets');
@@ -52,9 +52,15 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
     setRefused(null);
     setSending(false);
   }, [chatId]);
+  useEffect(() => {
+    if (starting) setSending(false);
+  }, [starting]);
 
   const configured = status.data?.configured ?? false;
-  const answering = isAnswering(chat.snapshot, chat.view?.chat.pending_turn);
+  // An answer that is still being written in the old conversation holds back
+  // nothing that is meant for the new one: Enter right after *New chat* would
+  // do nothing, and say nothing.
+  const answering = !starting && isAnswering(chat.snapshot, chat.view?.chat.pending_turn);
   const provider = providers.data?.find((entry) => entry.id === chat.view?.chat.provider_id);
 
   const send = (text: string): boolean | void => {

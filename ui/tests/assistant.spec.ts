@@ -1768,6 +1768,55 @@ test.describe('the customer ledger switch', () => {
 });
 
 test.describe('the chat history', () => {
+  test('a question right after New chat is asked there, and what was opened stays open, though the answer goes on', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc);
+    await seedDevice(rpc);
+    model.reply([thinking('The inventory has it. '), calls('list_devices', { site: 'HQ' })]);
+    // Long enough to open something while it is being written, and to see the
+    // stored answer take its place.
+    model.reply([text('One device '), text('at HQ.'), stopped()], 1_500);
+
+    await openApp(page, '/assistant', { backend });
+    await ask(page, 'what is at HQ?');
+    const step = log(page).getByRole('button', { name: /List devices/ });
+    const thought = log(page).getByRole('button', { name: 'Thinking' });
+    await expect(log(page).getByText('One device')).toBeVisible();
+    await thought.click();
+    await step.click();
+    await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+    await expect(log(page).getByText('One device at HQ.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 30_000 });
+    await expect(thought).toHaveAttribute('aria-expanded', 'true');
+    await expect(step).toHaveAttribute('aria-expanded', 'true');
+    await expect(step).toBeFocused();
+
+    // The old conversation is still being answered when the next question is
+    // typed: it is for the new one, and Enter sends it.
+    model.reply([text('It runs '), text('IOS 15.'), stopped()], 1_500);
+    model.reply([text('None is down.'), stopped()]);
+    await ask(page, 'and what does it run?');
+    await expect(log(page).getByText('It runs')).toBeVisible();
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await ask(page, 'is a port down?');
+    await expect(composer(page)).toHaveValue('');
+    await expect(log(page).getByText('None is down.')).toBeVisible({ timeout: 30_000 });
+    await expect(log(page).getByText('is a port down?', { exact: true })).toBeVisible();
+    await expect(log(page).getByText('It runs')).toHaveCount(0);
+
+    const rail = page.getByRole('complementary', { name: 'Conversations' });
+    await rail.getByRole('button', { name: /^what is at HQ/ }).click();
+    await expect(log(page).getByText('It runs IOS 15.')).toBeVisible({ timeout: 30_000 });
+    await expect(log(page).getByText('is a port down?')).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
   test('lists conversations, renames one and deletes one', async ({ page, request }) => {
     const console = watchConsole(page);
     const rpc = rpcFor(request, backend);

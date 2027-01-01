@@ -35,7 +35,7 @@ Usage.tsx        what the conversations cost, from ai.usage
 Backend: all 19 `ai.*` methods, the `ai.event` stream, and the two extra
 topics the crate added (`ai.chats.changed`, `ai.providers.changed`).
 
-Tests: `ui/tests/assistant.spec.ts` (29, against a real `nocturne-server` —
+Tests: `ui/tests/assistant.spec.ts` (30, against a real `nocturne-server` —
 the free edition, and the ISP edition for the ledger switch — and a real
 OpenAI-compatible endpoint served by the test process) and
 `ui/tests/assistant.shots.ts` (`pnpm shots`, 21 PNGs a theme into
@@ -119,6 +119,14 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   and `ensureChat` waits for a create in flight. Pressing Enter right after
   *New chat* must not drop the message in the old conversation, and the first
   message of a session must not open two.
+* **From *New chat* on, the next message is for the new one.** `starting` says
+  so until the engine has made it. An answer still being written in the old
+  one used to hold the composer back: Enter did nothing, the chat changed, and
+  the question stood in the field unsent.
+* **The running answer and the stored one are one element.** The stored copy
+  takes the other's place the moment the turn ends, under the same key and
+  with the same parts in the same places. As two elements, a step or a thought
+  somebody had just opened closed itself then, and the focus was gone.
 * **A deleted conversation is left.** For the newest one there is, and when it
   was the only one, for a new one. It used to stay open in that case, and
   every message written in it was refused.

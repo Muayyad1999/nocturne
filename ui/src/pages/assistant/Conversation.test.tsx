@@ -8,7 +8,7 @@
  * the card together, with the test in the engine's place.
  */
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,10 @@ const engine = vi.hoisted(() => ({
   chats: new Map<string, () => Promise<unknown>>(),
   /** `ai.send`: answered when the test says so. */
   sends: [] as ((answer: { turn_id: string }) => void)[],
+  /** `ai.chats.list`. */
+  list: [] as { id: string }[],
+  /** `ai.chats.create`: answered when the test says so. */
+  creates: [] as { answer: (chat: { id: string }) => void; refuse: (failure: Error) => void }[],
   handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
 }));
 
@@ -36,6 +40,10 @@ vi.mock('@/api/client', async () => ({
     if (method === 'ai.chats.get') return engine.chats.get(String(params.id))?.();
     if (method === 'ai.send') return new Promise((answer) => engine.sends.push(answer));
     if (method === 'ai.approve') return { answered: true };
+    if (method === 'ai.chats.list') return [...engine.list];
+    if (method === 'ai.chats.create') {
+      return new Promise((answer, refuse) => engine.creates.push({ answer, refuse }));
+    }
     if (method === 'ai.status') return { configured: true, redaction: true };
     return [];
   },
@@ -47,7 +55,9 @@ vi.mock('@/api/client', async () => ({
   useConnection: (await import('@/api/connection')).useConnection,
 }));
 
+const { useCurrentChat } = await import('./chat');
 const { Conversation } = await import('./Conversation');
+const { useChatBootstrap } = await import('./useChats');
 
 function chat(
   id: string,
@@ -96,10 +106,22 @@ let queries: ReturnType<typeof createQueryClient>;
 /** Lets what is on its way arrive, and React draw it. */
 const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 0)));
 
+function draw(conversation: ReactNode): Promise<void> {
+  act(() =>
+    root.render(
+      <QueryClientProvider client={queries}>
+        <MemoryRouter>{conversation}</MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  );
+  return settle();
+}
+
 async function show(chatId: string): Promise<void> {
   const bootstrap: ChatBootstrap = {
     chatId,
     chats: [],
+    starting: false,
     loading: false,
     unavailable: null,
     error: null,
@@ -107,16 +129,20 @@ async function show(chatId: string): Promise<void> {
     ensureChat: async () => chatId,
     select: () => undefined,
   };
-  act(() =>
-    root.render(
-      <QueryClientProvider client={queries}>
-        <MemoryRouter>
-          <Conversation bootstrap={bootstrap} onAddProvider={() => undefined} variant="dock" />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    ),
+  await draw(<Conversation bootstrap={bootstrap} onAddProvider={() => undefined} variant="dock" />);
+}
+
+/** The conversation as the screen has it, with the button that starts another. */
+function Screen() {
+  const bootstrap = useChatBootstrap();
+  return (
+    <>
+      <button type="button" onClick={() => void bootstrap.newChat()}>
+        New chat
+      </button>
+      <Conversation bootstrap={bootstrap} onAddProvider={() => undefined} variant="page" />
+    </>
   );
-  await settle();
 }
 
 async function tell(topic: string, payload: unknown): Promise<void> {
@@ -144,6 +170,9 @@ function type(text: string): void {
 beforeEach(() => {
   engine.calls = [];
   engine.sends = [];
+  engine.list = [];
+  engine.creates = [];
+  useCurrentChat.setState({ chatId: null, starting: false });
   engine.chats.clear();
   engine.handlers.clear();
   useConnection.setState({ state: 'online' });
@@ -221,6 +250,118 @@ describe('the conversation', () => {
     await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: 4, event: { type: 'done', stop: 'end' } });
     expect(transcript()).toContain('Gi0/3 is not up.');
     expect(transcript()).not.toContain('did not reach this window');
+  });
+
+  it('leaves open what was opened in an answer, and the focus where it was, when the turn ends', async () => {
+    const asks = said('a', 't1', 'what is at HQ?');
+    engine.chats.set('a', async () => chat('a', [asks], 0, 't1'));
+    await show('a');
+    const hear = (seq: number, event: unknown) => tell('ai.event', { chat_id: 'a', turn_id: 't1', seq, event });
+    await hear(1, { type: 'thinking', delta: 'The inventory has it.' });
+    await hear(2, { type: 'tool_start', call_id: 'c1', name: 'list_devices', title: 'List devices', input_summary: 'site: HQ' });
+    await hear(3, { type: 'tool_end', call_id: 'c1', status: 'ok', result_summary: '1 device' });
+    await hear(4, { type: 'text', delta: 'One device.' });
+    const opened = () =>
+      [...host.querySelectorAll<HTMLElement>('[role="log"] button[aria-expanded]')].map(
+        (header) => `${header.textContent} ${header.getAttribute('aria-expanded')}`,
+      );
+    act(() => button('Thinking')?.click());
+    const step = host.querySelectorAll<HTMLElement>('[role="log"] button[aria-expanded]')[1]!;
+    act(() => step.click());
+    step.focus();
+    const before = opened();
+    expect(before).toEqual(['Thinking true', expect.stringMatching(/^List devices.* true$/)]);
+
+    const answer: UiMessage = {
+      ...said('a', 't1', ''),
+      id: 'a-t1-answer',
+      role: 'assistant',
+      blocks: [
+        { type: 'thinking', summary: 'The inventory has it.' },
+        {
+          type: 'tool',
+          call_id: 'c1',
+          name: 'list_devices',
+          title: 'List devices',
+          status: 'ok',
+          input_summary: 'site: HQ',
+          result_summary: '1 device',
+        },
+        { type: 'text', text: 'One device, core-rtr1.' },
+      ],
+    };
+    engine.chats.set('a', async () => chat('a', [asks, answer], 5));
+    await hear(5, { type: 'done', stop: 'end' });
+    // The stored answer is what is shown now, and somebody is reading in it.
+    expect(transcript()).toContain('One device, core-rtr1.');
+    expect(opened()).toEqual(before);
+    expect(document.activeElement).toBe(step);
+  });
+
+  it('shows every message of a turn that has more than one, and what each says', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const again = (id: string, text: string): UiMessage => ({ ...said('a', 't1', text), id, role: 'assistant' });
+    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'hello'), again('1', 'Once.'), again('2', 'Twice.')], 0));
+    await show('a');
+    expect(transcript()).toMatch(/hello.*Once\..*Twice\./);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('takes a message for the new chat though the answer in the old one is not finished', async () => {
+    engine.list = [{ id: 'a' }];
+    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'the first question')], 0, 't1'));
+    engine.chats.set('b', async () => chat('b', [], 0));
+    await draw(<Screen />);
+    await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: 1, event: { type: 'text', delta: 'First answer.' } });
+    const field = () => host.querySelector('textarea')!;
+    // In the old one it is held back, and stays in the field.
+    type('too early');
+    expect(field().value).toBe('too early');
+
+    act(() => button('New chat')?.click());
+    type('the second question');
+    expect(field().value).toBe('');
+    // Held back again until that one is taken: Enter twice is one message.
+    type('and a third');
+    expect(field().value).toBe('and a third');
+
+    engine.list = [{ id: 'b' }, { id: 'a' }];
+    await act(async () => engine.creates[0]?.answer({ id: 'b' }));
+    await settle();
+    const sent = engine.calls.filter((call) => call.method === 'ai.send');
+    expect(sent.map((call) => [call.params.chat_id, call.params.text])).toEqual([['b', 'the second question']]);
+  });
+
+  it('takes a message for the new chat though the engine has not yet said that it has the last one', async () => {
+    engine.list = [{ id: 'a' }];
+    engine.chats.set('a', async () => chat('a', [], 0));
+    engine.chats.set('b', async () => chat('b', [], 0));
+    await draw(<Screen />);
+    type('the first question');
+    act(() => button('New chat')?.click());
+    type('the second question');
+    engine.list = [{ id: 'b' }, { id: 'a' }];
+    await act(async () => engine.creates[0]?.answer({ id: 'b' }));
+    await settle();
+    const sent = engine.calls.filter((call) => call.method === 'ai.send');
+    expect(sent.map((call) => [call.params.chat_id, call.params.text])).toEqual([
+      ['a', 'the first question'],
+      ['b', 'the second question'],
+    ]);
+  });
+
+  it('holds a message back again when the new chat could not be made', async () => {
+    engine.list = [{ id: 'a' }];
+    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'the first question')], 0, 't1'));
+    await draw(<Screen />);
+    act(() => button('New chat')?.click());
+    await act(async () => engine.creates[0]?.refuse(new RpcError('internal', 'the disk is full')));
+    await settle();
+    expect(host.textContent).toContain('the disk is full');
+    type('the second question');
+    expect(host.querySelector('textarea')!.value).toBe('the second question');
+    expect(engine.calls.some((call) => call.method === 'ai.send')).toBe(false);
   });
 
   it('says that a chat could not be read when there is nothing of it to show', async () => {

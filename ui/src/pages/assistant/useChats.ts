@@ -32,6 +32,11 @@ export interface ChatBootstrap {
   unavailable: RpcError | null;
   /** Any other failure of the list or the create. */
   error: RpcError | null;
+  /**
+   * A fresh conversation was asked for and is being made. The one on the
+   * screen is the old one still, and the next message is not for it.
+   */
+  starting: boolean;
   /** Starts a fresh conversation and selects it. */
   newChat: () => Promise<void>;
   /** Makes sure there is a chat to send into, creating one if need be. */
@@ -52,6 +57,7 @@ export function useChatBootstrap(): ChatBootstrap {
   const chats = useChats();
   const chatId = useCurrentChat((state) => state.chatId);
   const setChatId = useCurrentChat((state) => state.setChatId);
+  const starting = useCurrentChat((state) => state.starting);
   const [unavailable, setUnavailable] = useState<RpcError | null>(null);
   const [error, setError] = useState<RpcError | null>(null);
   // One automatic create per reason to try: a provider appearing is a new one.
@@ -120,15 +126,19 @@ export function useChatBootstrap(): ChatBootstrap {
   return {
     chatId,
     chats: known ?? [],
+    starting,
     loading: chats.isPending,
     unavailable,
     error: error ?? (chats.error as RpcError | null),
     newChat: async () => {
+      useCurrentChat.setState({ starting: true });
       try {
         await create();
       } catch (failure) {
         if (failure instanceof RpcError && failure.code === 'unavailable') setUnavailable(failure);
         else if (failure instanceof RpcError) setError(failure);
+      } finally {
+        useCurrentChat.setState({ starting: false });
       }
     },
     // A message belongs in the conversation that is being made, if one is:

@@ -18,11 +18,14 @@ import { ChatStream, type ChatSnapshot } from './stream';
 interface CurrentChatState {
   chatId: string | null;
   setChatId: (id: string | null) => void;
+  /** *New chat* was pressed, and the engine has not made it yet. */
+  starting: boolean;
 }
 
 export const useCurrentChat = create<CurrentChatState>((set) => ({
   chatId: null,
   setChatId: (chatId) => set({ chatId }),
+  starting: false,
 }));
 
 /** What is known of one chat. */
