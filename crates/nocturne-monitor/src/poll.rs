@@ -1030,11 +1030,14 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                         up += 1;
                         ctx.device(id, "info", format!("`{}` answered", poll.device));
                     }
+                    // Not down, and not a poll that worked either: nobody
+                    // knows more of the device than before. The line names
+                    // the locked vault, and so does the job.
                     Ok(poll) if poll.unknown => {
                         unknown += 1;
                         ctx.device(
                             id,
-                            "warn",
+                            "error",
                             format!(
                                 "it is not known whether `{}` answers: {}",
                                 poll.device,
