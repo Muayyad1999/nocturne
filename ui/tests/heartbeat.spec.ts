@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { openApp } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { startRelay, type Relay } from './support/relay';
@@ -135,15 +135,20 @@ test('what was missed is read over a connection that lives, and not over one the
   // A call under way when the wire is cut takes its connection with it when it
   // is given up. This is about the idle ones, which nobody gives up.
   await page.waitForTimeout(2_000);
+  const unanswered = new Set<Request>();
+  page.on('request', (request) => unanswered.add(request));
+  page.on('requestfinished', (request) => unanswered.delete(request));
+  page.on('requestfailed', (request) => unanswered.delete(request));
 
   relay.freeze();
   await raise('Uplink of AS4 is down');
   await expect(offline(page)).toBeVisible({ timeout: 20_000 });
   relay.forget();
   await expect(online(page)).toBeVisible({ timeout: 30_000 });
-  // Three seconds to find out which of the kept connections are dead; left to
-  // themselves they hold the page up for two or three times as long.
+  // Three seconds to find out which of the kept connections are dead. Which
+  // call would have been sent over a dead one is chance, so none may be stuck.
   await expect(page.getByText('Uplink of AS4 is down').first()).toBeVisible({ timeout: 6_000 });
+  await expect.poll(() => unanswered.size, { timeout: 6_000 }).toBe(0);
 });
 
 test('a wire that is cut for a moment goes unmentioned', async ({ page }) => {
