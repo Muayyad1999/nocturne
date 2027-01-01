@@ -1029,7 +1029,7 @@ how it is known.
   again without it; until then "not heard", never "gone".
 * The line is never cut before the port. Below a heading that names the switch
   or the building already, a row says only the rest (`where.under`: "port 3
-  (list, today)"); the whole line comes with pointing and for a screen reader.
+  (list, today)"); the whole line comes with pointing and behind the press.
 * A click on the line opens *How do we know*: hop by hop, with the age of each
   table.
 * A camera with two network ports, or one that carries its recorder's MAC, is
