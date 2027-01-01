@@ -1,0 +1,65 @@
+[
+ {
+  "name": "a change already agreed stays tied to terms that are over",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "if later.amends.as_ref() == Some(&ended.id) && later.started_at > from {",
+  "new": "if later.amends.as_ref() == Some(&ended.id) && later.started_at < from {",
+  "test": "cargo test -p nocturne-isp --test network"
+ },
+ {
+  "name": "only the terms right before are asked whether they went on",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "    if let Some(before) = terms_before(subscriptions, terms)\n        .into_iter()\n        .find(",
+  "new": "    if let Some(before) = terms_before(subscriptions, terms)\n        .into_iter()\n        .take(1)\n        .find(",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "days between two sets of terms are not given back",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "        && terms.days(business).end < *first\n",
+  "new": "        && terms.days(business).end > *first\n",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "a year moved to monthly is proposed whole",
+  "file": "crates/nocturne-isp/src/plans.rs",
+  "old": "if days.first > from && other.period != terms.period {",
+  "new": "if days.first > from && other.period == terms.period && from < 0 {",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "the summary counts a change to come as a plan",
+  "file": "crates/nocturne-isp/src/reports.rs",
+  "old": "    let active = db::sold(store, None)?;",
+  "new": "    let active = db::subscriptions(\n        store,\n        &db::SubscriptionQuery {\n            state: Some(\"active\".to_string()),\n            ..db::SubscriptionQuery::default()\n        },\n    )?;",
+  "test": "cargo test -p nocturne-isp --test network"
+ },
+ {
+  "name": "an amount in a sentence has no currency",
+  "file": "crates/nocturne-isp/src/money.rs",
+  "old": "        format!(\"{sign}{grouped}{fraction} {}\", self.currency)",
+  "new": "        format!(\"{sign}{grouped}{fraction}\")",
+  "test": "cargo test -p nocturne-isp --test words"
+ },
+ {
+  "name": "the assistant is told of a plan to come as if it had begun",
+  "file": "crates/nocturne-assistant/src/tools/ledger.rs",
+  "old": "format!(\"from {first}: \")",
+  "new": "{ let _ = first; String::new() }",
+  "test": "cargo test -p nocturne-assistant --test reach"
+ },
+ {
+  "name": "the assistant hears the plan to come first",
+  "file": "crates/nocturne-assistant/src/tools/ledger.rs",
+  "old": "            plans.sort_by_key(|plan| begins(plan));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-assistant --test reach"
+ },
+ {
+  "name": "a bill keeps quiet about the days before the quarter it charges",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "        if missing.is_none() {\n            // What was on paper",
+  "new": "        if missing.is_none() && !charged {\n            // What was on paper",
+  "test": "cargo test -p nocturne-isp --lib"
+ }
+]
