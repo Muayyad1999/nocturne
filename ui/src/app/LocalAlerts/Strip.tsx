@@ -155,7 +155,7 @@ function Line({ line, runtime, place, describedBy, instead, opening, onLeave }: 
           )}
           {alert?.lab && <LabPill />}
           {words && (
-            <span className={styles.status} title={words}>
+            <span className={styles.status} data-whole={instead ? '' : undefined} title={words}>
               {words}
             </span>
           )}

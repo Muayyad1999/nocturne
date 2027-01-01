@@ -158,6 +158,30 @@
   }
 }
 
+/*
+ * That nobody has looked at this since 14:02 is not a status to cut short: a
+ * line without its end leaves out the time. Where it does not fit beside the
+ * name it goes below. In a narrower window it always does, so that the button
+ * that turns sound on, as it goes, does not bring it up again and move the
+ * other buttons.
+ */
+.strip > .line .what:has(> .about > .status[data-whole]) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.status[data-whole] {
+  flex: 1 0 auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+@container alertstrip (max-width: 1240px) {
+  .status[data-whole] {
+    flex-basis: 100%;
+  }
+}
+
 /* The list of every alert ringing here. */
 .panel {
   width: min(760px, calc(100vw - var(--sp-32)));

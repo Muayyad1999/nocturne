@@ -506,8 +506,9 @@ switched on again decides.
 * **It is said wherever alerts are shown**: "Monitoring is switched off:
   nothing here has been looked at since 14:02", with the day when that is not
   today; "… nothing here is being looked at" where nothing ever was. On the
-  strip in the place of the status of an alert of a rule, and once above the
-  list; at the top of the bell's panel, which may be empty for that very
+  strip in the place of the status of an alert of a rule — never cut short,
+  since its end is the time: it goes below the name where the line is too
+  narrow — and once above the list; at the top of the bell's panel, which may be empty for that very
   reason; at the top of Monitoring, with the way to the switch. The sound item
   says "Sound on, monitoring off" instead of "Sound on", with the warning tone.
   The words come from one place (`monitoringOff.ts`).
