@@ -513,14 +513,16 @@ fn still_there(
     Ok(somebody.is_none().then_some(id))
 }
 
-/// Bring what is said to have happened later than now back to `latest`, in one
-/// table of one device or, without `of`, in all there are.
+/// Move what is said to have happened later than now back, so that the last of
+/// it was at `latest`: in one table of one device or, without `of`, in all
+/// there are.
 ///
 /// A computer whose clock was ahead for a while (an empty battery, a wrong
 /// date) writes readings of next year. Every true one would come before them
 /// and be passed over as an old one, and nobody would be seen to come or go
-/// until that year is here. All that is known of such a reading is that it was
-/// before the true one that followed it.
+/// until that year is here. How far the clock was ahead stands nowhere; known
+/// is that those readings were before the true one that followed, after the
+/// true one before, and as far apart as they say.
 pub fn settle_the_clock(
     store: &Store,
     of: Option<(&str, ObservationKind)>,
@@ -528,33 +530,46 @@ pub fn settle_the_clock(
     now: i64,
 ) -> AppResult<()> {
     let (device_id, kind) = of.map(|(id, kind)| (id, kind.as_str())).unzip();
-    let ahead: bool = store.with(|conn| {
+    let (newest, newest_true): (Option<i64>, Option<i64>) = store.with(|conn| {
         conn.prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM ipam_look
-              WHERE to_at > ?1 AND (?2 IS NULL OR device_id = ?2 AND kind = ?3))",
+            "SELECT MAX(to_at), MAX(CASE WHEN to_at <= ?1 THEN to_at END) FROM ipam_look
+              WHERE ?2 IS NULL OR device_id = ?2 AND kind = ?3",
         )?
-        .query_row(params![now, device_id, kind], |row| row.get(0))
+        .query_row(params![now, device_id, kind], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
     })?;
-    if !ahead {
+    let Some(newest) = newest.filter(|newest| *newest > now) else {
         return Ok(());
-    }
+    };
+    let (ahead, floor) = (newest - latest, newest_true.unwrap_or(0));
+    // A time that is not known stays unknown.
+    let settled = |column: &str| {
+        format!("{column} = CASE WHEN {column} > ?1 THEN MAX({column} - ?4, ?5) ELSE {column} END")
+    };
     store.transaction(|tx| {
         tx.execute(
-            "UPDATE ipam_look SET from_at = MIN(from_at, ?4), to_at = ?4
-              WHERE to_at > ?1 AND (?2 IS NULL OR device_id = ?2 AND kind = ?3)",
-            params![now, device_id, kind, latest],
+            &format!(
+                "UPDATE ipam_look SET {}, {}
+                  WHERE to_at > ?1 AND (?2 IS NULL OR device_id = ?2 AND kind = ?3)",
+                settled("from_at"),
+                settled("to_at")
+            ),
+            params![now, device_id, kind, ahead, floor],
         )?;
-        // A time that is not known stays unknown: the smaller of it and
-        // another is no time either.
         tx.execute(
-            "UPDATE ipam_holder
-                SET first_seen = MIN(first_seen, ?4), last_seen = MIN(last_seen, ?4),
-                    until = MIN(until, ?4), absent_at = MIN(absent_at, ?4)
-              WHERE MAX(first_seen, COALESCE(last_seen, 0), COALESCE(until, 0),
-                        COALESCE(absent_at, 0)) > ?1
-                AND watch IN (SELECT id FROM ipam_watch
-                               WHERE ?2 IS NULL OR device_id = ?2 AND kind = ?3)",
-            params![now, device_id, kind, latest],
+            &format!(
+                "UPDATE ipam_holder SET {}, {}, {}, {}
+                  WHERE MAX(first_seen, COALESCE(last_seen, 0), COALESCE(until, 0),
+                            COALESCE(absent_at, 0)) > ?1
+                    AND watch IN (SELECT id FROM ipam_watch
+                                   WHERE ?2 IS NULL OR device_id = ?2 AND kind = ?3)",
+                settled("first_seen"),
+                settled("last_seen"),
+                settled("until"),
+                settled("absent_at")
+            ),
+            params![now, device_id, kind, ahead, floor],
         )?;
         Ok(())
     })

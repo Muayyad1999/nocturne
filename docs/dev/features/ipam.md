@@ -163,9 +163,9 @@ that, or after somebody else, it is a second stay.
   nothing at the next reading. The readings of each router are kept as runs,
   so that a time without readings can be told from a time without hosts.
 * A reading from the future was written while the computer's clock was ahead.
-  It says who is there and not since when, and what is on record with such a
-  time is brought back to before the next true reading, or the history would
-  stand still until that day is here.
+  Such a table says who is there and not since when. What is on record with
+  such times is moved to before the next true reading, as far apart as it was,
+  or nobody would be seen to come or go until that day is here.
 * Kept for 400 days (setting). A made-up ("private") MAC that was there for
   less than a day is kept for two: a phone that changes its MAC every visit
   would otherwise fill the table with holders nobody can ever name. What a

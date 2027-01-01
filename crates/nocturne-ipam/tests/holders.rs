@@ -1044,6 +1044,31 @@ async fn a_conflict_that_has_waited_is_told_without_anybody_asking_again() {
 }
 
 #[tokio::test]
+async fn a_conflict_found_while_the_clock_was_ahead_does_not_wait_for_that_day() {
+    let neighbours = Neighbours::default();
+    let network = with_neighbours(&neighbours, 3_600_000).await;
+    the_quarrel(&network).await;
+    let store = network.app.store();
+    let told: Vec<Value> = store.list("ipam.told").expect("the store");
+    let mut told = told[0].clone();
+    told["since"] = json!(minutes_ago(0) + 365 * DAY);
+    let id = told["id"].as_str().expect("an id").to_string();
+    store.put("ipam.told", &id, &told).expect("the store");
+    network
+        .ok(
+            "settings.set",
+            json!({"section": "ipam", "value": {"alert_delay_ms": 100}}),
+        )
+        .await;
+    network.ok("ipam.sync", json!({})).await;
+    network
+        .until("the alert is raised", || async {
+            noted(&neighbours.raised).len() == 1
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn putting_a_conflict_aside_clears_its_alert_and_taking_it_up_raises_it() {
     let neighbours = Neighbours::default();
     let network = with_neighbours(&neighbours, 0).await;
@@ -1278,9 +1303,7 @@ async fn a_clock_that_was_a_year_ahead_does_not_stop_the_history() {
         };
         network.app.store().kv_set(mark, &value).expect("the store");
     }
-    network
-        .arp("DS1", next_year, &[(ADDRESS, READER, "0")])
-        .await;
+    network.write_arp("DS1", next_year, &[(ADDRESS, READER, "0")]);
 
     // The clock is right again, and somebody else has the address.
     network
@@ -1302,6 +1325,10 @@ async fn a_clock_that_was_a_year_ahead_does_not_stop_the_history() {
         "{history:#}"
     );
     assert_eq!((told[0].1, told[0].2), (minutes_ago(3), minutes_ago(3)));
+    // The reader came eight minutes after the laptop was last seen, and that
+    // is still so.
+    assert!(told[1].1 < told[0].1);
+    assert_eq!(told[1].1 - told[2].2, 8 * 60_000, "{history:#}");
     let now = nocturne_app::util::now_ms();
     for (mac, first, last, until, _) in &told {
         assert!(

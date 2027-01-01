@@ -89,6 +89,16 @@ pub async fn settle(app: &App, settings: &Settings) -> AppResult<()> {
     for (id, conflict) in open {
         let told = match known.get(id) {
             Some(told) if told.raised => continue,
+            // First seen on a day that is not here yet: the clock was ahead,
+            // and this would be told on that day.
+            Some(told) if told.since > now => {
+                let told = Told {
+                    since: now,
+                    ..told.clone()
+                };
+                store.put(TOLD, id, &told)?;
+                told
+            }
             Some(told) => told.clone(),
             None => {
                 let told = Told {
