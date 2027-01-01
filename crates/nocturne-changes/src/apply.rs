@@ -1768,7 +1768,7 @@ fn holds_what_was_predicted(plan: &Plan, before: &str, now: &str, syntax: Syntax
         return true;
     }
     let (predicted, _) = predict(before, &plan.commands, syntax);
-    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty()
+    compare::differences(&predicted, &ConfigTree::parse(now, syntax), syntax).is_empty()
 }
 
 /// A session that died before the change was over.

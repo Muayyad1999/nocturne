@@ -362,7 +362,7 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
         return;
     }
     let (predicted, _) = crate::plan::predict(&now, &plan.commands, syntax);
-    let short = compare::differences(&ConfigTree::parse(before, syntax), &predicted);
+    let short = compare::differences(&ConfigTree::parse(before, syntax), &predicted, syntax);
     if !short.is_empty() {
         let mut parts: Vec<String> = Vec::new();
         if !short.missing.is_empty() {

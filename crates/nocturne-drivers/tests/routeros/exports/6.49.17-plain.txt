@@ -1,0 +1,257 @@
+# jan/01/2027 07:07:24 by RouterOS 6.49.17
+# software id = 
+#
+#
+#
+/caps-man channel
+add frequency=2412 name=cch
+/caps-man configuration
+add name=ccfg
+/interface ovpn-client
+add connect-to=192.0.2.9 mac-address=FE:97:54:B7:B3:90 name=ovpn1 password=p user=l
+/interface bridge
+add name=b1
+add name=b2 vlan-filtering=yes
+add name=br1
+add name=lo0
+/interface pppoe-client
+add interface=b1 name=pp1 password=p user=u
+/interface l2tp-client
+add connect-to=192.0.2.9 name=l2tp1 password=p user=l
+/interface sstp-client
+add connect-to=192.0.2.9 name=sstp1 password=p user=l
+/interface pptp-client
+add connect-to=192.0.2.9 name=pptp1 password=p user=l
+/interface vrrp
+add interface=b1 name=vrrp1 vrid=5
+/interface ipip
+add name=ipip1 remote-address=192.0.2.6
+/interface eoip
+add mac-address=FE:99:3C:E4:4C:C0 name=eo1 remote-address=192.0.2.7 tunnel-id=7
+/interface gre
+add name=gre1 remote-address=192.0.2.8
+/interface vlan
+add comment="long comment with \\ backslash and \$dollar and \"quotes\" that goes on and on so that an export wraps it over several lines because it is very long  with two blanks" interface=b1 name=v1 vlan-id=11
+add comment="a b" interface=br1 name=v10 vlan-id=10
+/interface bonding
+add lacp-rate=1sec mode=802.3ad name=bond1 slaves=ether1 transmit-hash-policy=layer-2-and-3
+/caps-man datapath
+add bridge=b1 name=cdp
+/caps-man security
+add authentication-types=wpa2-psk name=csec passphrase=abcdefgh1
+/interface list
+add name=LAN
+/interface lte apn
+add apn=internet name=apn1
+/interface wireless security-profiles
+set [ find default=yes ] supplicant-identity=MikroTik
+add authentication-types=wpa2-psk mode=dynamic-keys name=ws1 supplicant-identity=MikroTik wpa2-pre-shared-key=abcdefgh1
+/ip dhcp-client option
+add code=12 name=dco1 value="'x'"
+/ip dhcp-server option
+add code=66 name=opt1 value="'x'"
+/ip dhcp-server option sets
+add name=set1 options=opt1
+/ip firewall layer7-protocol
+add name=l7 regexp=x
+/ip hotspot profile
+add name=hp1
+/ip hotspot
+add interface=b1 name=hs1 profile=hp1
+/ip hotspot user profile
+add name=hup1
+/ip ipsec mode-config
+add name=mc1
+/ip ipsec peer
+add address=192.0.2.10/32 name=ipeer1
+/ip ipsec policy group
+add name=ipg1
+/ip ipsec profile
+add name=ipp1
+/ip ipsec proposal
+add name=ippr1
+/ip kid-control
+add name=kid1
+/ip pool
+add name=p1 ranges=10.1.2.100-10.1.2.200
+add name=p2 next-pool=p1 ranges=10.2.0.10-10.2.0.20,10.2.0.30-10.2.0.40
+/ip dhcp-server
+add add-arp=yes address-pool=p1 authoritative=after-2sec-delay bootp-support=none interface=b1 lease-script=":log info x" lease-time=1h name=d1
+/ppp profile
+add name=ppr1
+add address-list=mgmt bridge=b1 change-tcp-mss=yes dns-server=1.1.1.1 idle-timeout=5m interface-list=LAN local-address=10.1.1.1 name=ppr2 only-one=yes rate-limit=10M/20M remote-address=p1 session-timeout=1h use-encryption=required
+/queue simple
+add name=q1 target=10.1.2.0/24
+/queue tree
+add name=qt packet-mark=m1 parent=global
+/queue type
+add kind=pcq name=qt1
+/queue simple
+add burst-limit=20M/30M burst-threshold=5M/6M burst-time=10s/12s limit-at=1M/2M max-limit=10M/20M name=q2 packet-marks=m1,pm1 parent=q1 priority=3/4 queue=pcq-upload-default/pcq-download-default target=10.1.3.0/24,10.1.4.0/24 time=8h-17h,sun
+/queue tree
+add burst-limit=20M burst-threshold=5M burst-time=5s limit-at=1M max-limit=10M name=qt3 packet-mark=pm1 parent=global priority=3 queue=qt1
+/routing ospf area
+add area-id=0.0.0.1 name=oa1
+/routing ospf instance
+add name=oi1 router-id=192.0.2.1
+/snmp community
+add addresses=10.0.0.0/8 name=com1
+add addresses=10.0.0.0/8,10.9.0.0/16 authentication-password=abcdefgh1 authentication-protocol=SHA1 encryption-password=abcdefgh2 encryption-protocol=AES name="c 2" security=private write-access=yes
+/system logging action
+add name=rem1 remote=192.0.2.60 target=remote
+/user group
+add name=ug1 policy=read,!local,!telnet,!ssh,!ftp,!reboot,!write,!policy,!test,!winbox,!password,!web,!sniff,!sensitive,!api,!romon,!dude,!tikapp
+/caps-man access-list
+add action=accept
+/caps-man provisioning
+add action=create-enabled
+/interface bridge filter
+add action=accept chain=forward
+/interface bridge msti
+add bridge=b2 identifier=1 vlan-mapping=10
+/interface bridge nat
+add action=accept chain=srcnat
+/interface bridge port
+add bridge=b2 interface=eo1
+/interface bridge vlan
+add bridge=b2 tagged=b2 vlan-ids=10
+/interface list member
+add interface=b1 list=LAN
+/interface pppoe-server server
+add interface=b1 service-name=s1
+/interface wireless access-list
+add mac-address=02:00:00:00:00:01
+/ip address
+add address=10.213.9.2/24 interface=ether1 network=10.213.9.0
+add address=10.1.1.1/24 interface=v10 network=10.1.1.0
+add address=10.255.0.1 interface=lo0 network=10.255.0.1
+add address=10.1.2.1/24 interface=b1 network=10.1.2.0
+add address=10.77.0.1 comment=ptp disabled=yes interface=b1 network=10.77.0.2
+/ip arp
+add address=10.1.2.9 interface=b1 mac-address=02:00:00:00:00:09
+/ip dhcp-client
+# DHCP client can not run on slave interface!
+add disabled=no interface=ether1
+add interface=v1
+/ip dhcp-relay
+add dhcp-server=10.2.2.2 interface=b1 name=rel1
+/ip dhcp-server lease
+add address=10.1.2.50 mac-address=02:00:00:00:00:01
+add address=10.1.1.51 address-lists=mgmt client-id=1:2:0:0:0:0:11 comment="cam 1" insert-queue-before=first lease-time=1h mac-address=02:00:00:00:00:11 rate-limit=10M/10M server=d1
+/ip dhcp-server network
+add address=10.1.2.0/24 gateway=10.1.2.1
+add address=10.2.0.0/24 boot-file-name=a dhcp-option=opt1 dns-server=1.1.1.1,8.8.8.8 domain=x.lan gateway=10.2.0.1 netmask=24 ntp-server=10.2.0.2,10.2.0.3
+/ip dns static
+add address=10.1.2.5 name=a.lan
+add cname=a.lan name=c.lan type=CNAME
+add address=10.1.1.6 regexp=".*\\.local\$" ttl=5m
+add mx-exchange=a.lan mx-preference=10 name=mx.lan type=MX
+/ip firewall address-list
+add address=10.0.0.0/8 list=mgmt
+add address=10.8.0.1 comment="c d" list=bad
+add address=10.8.0.5-10.8.0.9 list=bad
+/ip firewall filter
+# inactive time
+add action=accept chain=input connection-limit=100,32 dst-port=22,80,443 in-interface-list=LAN limit=10,5:packet protocol=tcp src-address-list=mgmt tcp-flags=syn,!ack time=8h-17h,sun,mon
+add action=jump chain=input jump-target=x1 packet-size=100-200 protocol=!udp src-address=!10.0.0.0/8 src-mac-address=02:00:00:00:00:05
+add action=reject chain=x1 connection-state=invalid,new content="abc def" dst-limit=1,5,dst-address/1m40s log=yes log-prefix="A B" protocol=tcp reject-with=tcp-reset
+add action=add-src-to-address-list address-list=bad address-list-timeout=1d2h3m chain=x1 connection-nat-state=!dstnat dst-address-type=!local fragment=yes hotspot="" icmp-options=8:0 protocol=icmp
+/ip firewall mangle
+add action=mark-connection chain=prerouting new-connection-mark=m1
+add action=change-mss chain=forward new-mss=1300 passthrough=yes protocol=tcp tcp-flags=syn
+add action=mark-packet chain=forward new-packet-mark=pm1 packet-mark=no-mark passthrough=no
+/ip firewall nat
+# in/out-interface matcher not possible when interface (ether1) is slave - use master instead (bond1)
+add action=dst-nat chain=dstnat comment="web; \"one\" \$x [y] \\  z" dst-address=192.0.2.1 dst-port=8080 in-interface=ether1 protocol=tcp to-addresses=10.1.1.5 to-ports=80
+add action=src-nat chain=srcnat ipsec-policy=out,none out-interface-list=LAN to-addresses=192.0.2.1-192.0.2.5
+/ip firewall raw
+add action=accept chain=prerouting
+/ip hotspot ip-binding
+add address=10.1.2.77 type=bypassed
+/ip hotspot user
+add name=hu1 password=x
+/ip hotspot walled-garden
+add dst-host=x.example
+/ip hotspot walled-garden ip
+add action=accept disabled=no dst-address=192.0.2.1
+/ip ipsec identity
+# Suggestion to use stronger pre-shared key or different authentication method
+add peer=ipeer1 secret=abc
+/ip ipsec policy
+add dst-address=10.3.3.0/24 peer=ipeer1 src-address=10.1.2.0/24 tunnel=yes
+add dst-address=10.3.3.0/24 dst-port=80 level=unique peer=ipeer1 proposal=ippr1 protocol=tcp src-address=10.1.2.0/24 tunnel=yes
+/ip proxy access
+add action=deny dst-host=x
+/ip route
+add check-gateway=ping comment=def distance=10 gateway=10.1.1.253
+add distance=1 dst-address=10.99.0.0/16 gateway=10.1.2.254
+/ip route rule
+add dst-address=10.99.0.0/16 table=main
+/ip route vrf
+add interfaces=vrrp1 route-distinguisher=1:1 routing-mark=vrf1
+/ip socks access
+add src-address=10.1.2.0/24
+/ip tftp
+add ip-addresses=10.1.2.0/24 real-filename=a req-filename=b
+/ip traffic-flow target
+add dst-address=192.0.2.40
+/ip upnp interfaces
+add interface=b1 type=internal
+/mpls interface
+add interface=b1
+/mpls ldp interface
+add interface=b1
+/ppp secret
+add name=u1 password=x
+add caller-id=1.2.3.4 comment="a, b" limit-bytes-in=100000 local-address=10.1.1.1 name="site 2" password="p q" profile=ppr1 remote-address=10.1.1.7 routes=10.4.0.0/16 service=l2tp
+/radius
+add address=192.0.2.50 secret=x service=ppp
+add address=192.0.2.60 comment=rr secret=y service=ppp,login,hotspot src-address=10.1.1.1 timeout=1s
+/routing bfd interface
+add interface=b1
+/routing bgp aggregate
+add instance=default prefix=10.6.0.0/16
+/routing bgp network
+add network=10.5.0.0/16
+/routing bgp peer
+add name=bp1 remote-address=192.0.2.2 remote-as=65002
+/routing filter
+add action=accept chain=c1
+/routing ospf interface
+add interface=b1
+/routing ospf nbma-neighbor
+add address=10.1.2.7
+/routing ospf network
+add area=backbone network=10.1.2.0/24
+/routing prefix-lists
+add chain=pl1 prefix=10.0.0.0/8
+/routing rip interface
+add interface=b1
+/routing rip network
+add network=10.1.2.0/24
+/snmp
+set enabled=yes
+/system logging
+add topics=info,!debug
+add action=rem1 topics=info
+/system scheduler
+add interval=1d name=sch1 on-event="/log info x" policy=ftp,reboot,read,write,policy,test,password,sniff,sensitive,romon start-date=jan/01/2027 start-time=07:00:05
+add disabled=yes interval=1m name=sch2 on-event=":log info \"a b\"\r\
+    \n:log info c" policy=read,write start-time=startup
+/system script
+add dont-require-permissions=no name=scr1 owner=admin policy=ftp,reboot,read,write,policy,test,password,sniff,sensitive,romon source="/log info x"
+add comment="multi line" dont-require-permissions=no name=scr2 owner=admin policy=read,write source=":foreach i in=[/ip address find] do={\r\
+    \n  :log info \"\$i  x\"\r\
+    \n}\r\
+    \n"
+/tool graphing interface
+add interface=b1
+/tool graphing queue
+add simple-queue=q1
+/tool graphing resource
+add
+/tool netwatch
+add host=192.0.2.77
+add comment=nw down-script="/log info \"down\"" host=192.0.2.78 interval=30s timeout=2s up-script="/log info up"
+/tool traffic-monitor
+add interface=b1 name=tm1 on-event="/log info y"

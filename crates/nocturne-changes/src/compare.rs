@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use nocturne_drivers::hier::{ConfigTree, Node, Syntax};
-use nocturne_drivers::ifname;
+use nocturne_drivers::{ifname, routeros};
 
 use crate::redact::Hider;
 use crate::sections;
@@ -121,7 +121,21 @@ impl Differences {
     }
 }
 
-pub fn differences(expected: &ConfigTree, actual: &ConfigTree) -> Differences {
+/// On RouterOS that is items, and not lines: a property said in another way, a
+/// default that is spelled out or one that the router filled in is the same,
+/// and a rule in another place, or there twice, is not.
+pub fn differences(expected: &ConfigTree, actual: &ConfigTree, syntax: Syntax) -> Differences {
+    if syntax == Syntax::Routeros {
+        let read = |tree: &ConfigTree| routeros::Config::read(&tree.render());
+        let routeros::Differences {
+            missing,
+            unexpected,
+        } = routeros::differences(&read(expected), &read(actual));
+        return Differences {
+            missing,
+            unexpected,
+        };
+    }
     let (wanted, found) = (lines_of(expected), lines_of(actual));
     let mut differences = Differences {
         missing: only_in(&wanted, &found),
@@ -185,6 +199,7 @@ pub fn differences_of(expected: &str, actual: &str, syntax: Syntax) -> Differenc
     differences(
         &ConfigTree::parse(expected, syntax),
         &ConfigTree::parse(actual, syntax),
+        syntax,
     )
 }
 

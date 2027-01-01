@@ -41,6 +41,12 @@ pub struct Differences {
     pub unexpected: Vec<String>,
 }
 
+impl Differences {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.unexpected.is_empty()
+    }
+}
+
 /// An item by what tells it from the others, for a person. Never a secret.
 pub fn label(menu: &Menu, item: &Item) -> String {
     let say = |name: &str| match item.is(menu, name) {

@@ -182,6 +182,19 @@ fn first_few(lines: &[String], limit: usize) -> String {
     }
 }
 
+/// What goes when a change is carried out, counted and by name.
+fn taken_away(device: &str, gone: &[String]) -> Option<String> {
+    let how_many = match gone.len() {
+        0 => return None,
+        1 => "1 item".to_string(),
+        many => format!("{many} items"),
+    };
+    Some(format!(
+        "This takes {how_many} off `{device}`: {}.",
+        first_few(gone, 20)
+    ))
+}
+
 /// The commands a change means on this device, and why they are or are not
 /// safe. The session is used to read; nothing is written.
 pub async fn plan_on(
@@ -263,7 +276,14 @@ pub async fn plan_on(
             if *exact && !platform.profile.config.lists_every_port {
                 config = names::with_the_ports_of(&tree, &config);
             }
-            let remediation = hier::remediate(&running, &config, syntax);
+            // A grammar that knows its items says itself what has to be added;
+            // of the others, what removes is taken out of the whole way.
+            let additions = (!*exact)
+                .then(|| hier::remediate_additions(&running, &config, syntax))
+                .flatten();
+            let itself = additions.is_some();
+            let mut remediation =
+                additions.unwrap_or_else(|| hier::remediate(&running, &config, syntax));
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
                     "Nocturne cannot work out the difference between two configurations on `{}` ({}). {} Give the exact commands to send instead.",
@@ -272,6 +292,8 @@ pub async fn plan_on(
                     remediation.warnings.join(" ")
                 ))));
             }
+            warnings.extend(taken_away(&device.name, &remediation.gone));
+            warnings.append(&mut remediation.notes);
             warnings.extend(remediation.warnings.into_iter().filter_map(|warning| {
                 if *exact {
                     return Some(warning);
@@ -288,7 +310,7 @@ pub async fn plan_on(
                     None => Some(warning),
                 }
             }));
-            let commands = if *exact {
+            let commands = if *exact || itself {
                 remediation.commands
             } else {
                 let mut commands = strip_removals(
@@ -507,7 +529,7 @@ pub async fn plan_on(
             );
         } else {
             let (restored, _) = predict(&predicted, &rollback, syntax);
-            let differences = compare::differences(&base, &restored);
+            let differences = compare::differences(&base, &restored, syntax);
             if differences.is_empty() {
                 rollback_ok = true;
             } else {
@@ -529,7 +551,7 @@ pub async fn plan_on(
                 ));
             }
         }
-        for warning in back.warnings {
+        for warning in back.warnings.into_iter().chain(back.notes) {
             warnings.push(format!("Undoing this change: {warning}"));
         }
     } else if !prediction_supported {

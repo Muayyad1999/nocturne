@@ -1636,7 +1636,8 @@ fn qos_hits(survey: &Survey, landing: &Landing, item: &Located, hits: &mut Vec<P
 }
 
 fn routeros_rules(survey: &Survey, item: &Located, hits: &mut Vec<ProtectedHit>) {
-    let line = &item.line;
+    // `chain="input"`, as a `find` has to write it, is the same chain.
+    let line = &item.line.replace('"', "");
     for (prefix, kind, what) in [
         (
             "/ip service",

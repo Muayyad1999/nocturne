@@ -27,6 +27,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ifname;
+use crate::routeros;
 
 /// Configuration grammar family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +72,12 @@ impl ConfigTree {
                 }
                 ConfigTree { roots }
             }
-            Syntax::Set | Syntax::Routeros | Syntax::Flat => ConfigTree {
+            // One item of a menu is one line, however it was printed; what
+            // could not be read stands there as it was.
+            Syntax::Routeros => ConfigTree {
+                roots: of_routeros(&routeros::Config::read(text)),
+            },
+            Syntax::Set | Syntax::Flat => ConfigTree {
                 roots: text
                     .lines()
                     .map(str::trim)
@@ -124,6 +130,17 @@ impl ConfigTree {
             .filter(|node| pattern.is_match(&node.text))
             .collect()
     }
+}
+
+fn of_routeros(config: &routeros::Config) -> Vec<Node> {
+    config
+        .lines()
+        .into_iter()
+        .map(|text| Node {
+            text,
+            children: Vec::new(),
+        })
+        .collect()
 }
 
 static BANNER: LazyLock<Regex> =
@@ -216,6 +233,13 @@ pub struct Remediation {
     pub warnings: Vec<String>,
     /// False when the grammar is unknown and no commands could be derived.
     pub supported: bool,
+    /// Worth knowing, and no difference that is left.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// What these commands take away, by name, where a grammar knows things
+    /// by name.
+    #[serde(default)]
+    pub gone: Vec<String>,
 }
 
 impl Remediation {
@@ -254,10 +278,12 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
             }
             diff_level(&running.roots, &intended.roots, &mut Vec::new(), &mut out);
             out.leave_to(0);
-            Remediation { commands: out.commands, warnings: out.warnings, supported: true }
+            Remediation { commands: out.commands, warnings: out.warnings, supported: true, ..Remediation::default() }
         }
         Syntax::Set => remediate_set(running, intended),
-        Syntax::Routeros => remediate_routeros(running, intended),
+        Syntax::Routeros => {
+            of_way(routeros::work_out(running, intended, routeros::Mode::Exact))
+        }
         Syntax::Flat => Remediation {
             commands: Vec::new(),
             warnings: vec![
@@ -265,8 +291,26 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
                  Provide the commands to send instead."
                     .into(),
             ],
-            supported: false,
+            ..Remediation::default()
         },
+    }
+}
+
+/// The commands after which everything `wanted` says is there, and nothing that
+/// it does not mention is gone. `None` where a grammar has no answer of its own
+/// to that, and [`remediate`]'s has to be gone through for what it removes.
+pub fn remediate_additions(running: &str, wanted: &str, syntax: Syntax) -> Option<Remediation> {
+    (syntax == Syntax::Routeros)
+        .then(|| of_way(routeros::work_out(running, wanted, routeros::Mode::Present)))
+}
+
+fn of_way(way: routeros::Way) -> Remediation {
+    Remediation {
+        commands: way.commands,
+        warnings: way.left,
+        supported: true,
+        notes: way.notes,
+        gone: way.gone,
     }
 }
 
@@ -970,63 +1014,8 @@ fn remediate_set(running: &str, intended: &str) -> Remediation {
     commands.extend(new.iter().filter(|line| !old.contains(line)).cloned());
     Remediation {
         commands,
-        warnings: Vec::new(),
         supported: true,
-    }
-}
-
-static ROS_ADD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(/\S.*?) add (.+)$").expect("routeros add pattern"));
-static ROS_PAIR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([A-Za-z0-9.\-]+)=("(?:[^"\\]|\\.)*"|\S+)"#).expect("routeros pair pattern")
-});
-
-fn remediate_routeros(running: &str, intended: &str) -> Remediation {
-    let lines = |text: &str| -> Vec<String> {
-        text.lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with('/'))
-            .map(str::to_string)
-            .collect()
-    };
-    let (old, new) = (lines(running), lines(intended));
-    let mut commands = Vec::new();
-    let mut warnings = Vec::new();
-
-    // Make before break, as for the indented grammars.
-    commands.extend(new.iter().filter(|line| !old.contains(line)).cloned());
-
-    for line in old.iter().filter(|line| !new.contains(line)) {
-        match ROS_ADD.captures(line) {
-            Some(caps) => {
-                // Identify the entry by its properties; secrets cannot be searched for.
-                let filter: Vec<String> = ROS_PAIR
-                    .captures_iter(&caps[2])
-                    .filter(|pair| !matches!(&pair[1], "password" | "secret" | "passphrase" | "comment" | "private-key"))
-                    .map(|pair| format!("{}={}", &pair[1], &pair[2]))
-                    .collect();
-                if filter.is_empty() {
-                    warnings.push(format!("could not derive a removal for `{line}`"));
-                } else {
-                    commands.push(format!("{} remove [find {}]", &caps[1], filter.join(" ")));
-                }
-            }
-            None => warnings.push(format!(
-                "`{line}` is no longer wanted, but a `set` cannot be undone without knowing the default value"
-            )),
-        }
-    }
-    if !commands.is_empty() {
-        warnings.push(
-            "RouterOS remediation is derived line by line: an entry whose properties changed is removed and re-added. \
-             Review the order if it touches the address or interface you manage the router through."
-                .into(),
-        );
-    }
-    Remediation {
-        commands,
-        warnings,
-        supported: true,
+        ..Remediation::default()
     }
 }
 
@@ -1281,6 +1270,9 @@ impl ConfigTree {
     /// Lines whose effect cannot be modelled are listed in the report rather
     /// than guessed at.
     pub fn apply(&mut self, commands: &[String], syntax: Syntax) -> ApplyReport {
+        if syntax == Syntax::Routeros {
+            return self.apply_routeros(commands);
+        }
         let mut report = ApplyReport {
             supported: matches!(syntax, Syntax::Ios | Syntax::Vrp),
             ..ApplyReport::default()
@@ -1298,6 +1290,23 @@ impl ConfigTree {
         for raw in each.as_deref().unwrap_or(commands) {
             self.apply_line(&mut path, raw, &grammar, &mut report);
         }
+        report
+    }
+
+    /// The same for a router: each line is carried out on its items.
+    fn apply_routeros(&mut self, commands: &[String]) -> ApplyReport {
+        let mut report = ApplyReport {
+            supported: true,
+            ..ApplyReport::default()
+        };
+        let mut config = routeros::Config::read(&self.render());
+        // Together, because a menu that is entered stays entered.
+        for line in routeros::read::read(&commands.join("\n")) {
+            if config.apply(&line).is_err() {
+                report.unmodelled.push(routeros::value::shown(&line.text));
+            }
+        }
+        self.roots = of_routeros(&config);
         report
     }
 
@@ -4698,27 +4707,6 @@ end
     }
 
     #[test]
-    fn routeros_adds_and_finds_entries_to_remove() {
-        let running = "/interface vlan add interface=bridge1 name=vlan20 vlan-id=20\n/ip address add address=10.0.20.1/24 interface=vlan20 comment=\"guest net\"\n/ip dns set servers=1.1.1.1\n";
-        let intended = "/interface vlan add interface=bridge1 name=vlan20 vlan-id=20\n/interface vlan add interface=bridge1 name=vlan30 vlan-id=30\n/ip dns set servers=9.9.9.9\n";
-        let result = remediate(running, intended, Syntax::Routeros);
-        assert_eq!(
-            result.commands,
-            vec![
-                "/interface vlan add interface=bridge1 name=vlan30 vlan-id=30",
-                "/ip dns set servers=9.9.9.9",
-                "/ip address remove [find address=10.0.20.1/24 interface=vlan20]",
-            ]
-        );
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|warning| warning.contains("cannot be undone"))
-        );
-    }
-
-    #[test]
     fn unknown_grammar_is_reported_not_guessed() {
         let result = remediate("a", "b", Syntax::Flat);
         assert!(!result.supported && result.commands.is_empty() && !result.warnings.is_empty());
@@ -5289,11 +5277,8 @@ end
         );
         assert_eq!(report.unmodelled, vec!["interface range Gi0/1 - 4"]);
 
-        let mut flat = ConfigTree::parse("/ip address add address=10.0.0.1/24", Syntax::Routeros);
-        let report = flat.apply(
-            &["/ip dns set servers=9.9.9.9".to_string()],
-            Syntax::Routeros,
-        );
+        let mut flat = ConfigTree::parse("system host-name r1", Syntax::Flat);
+        let report = flat.apply(&["system host-name r2".to_string()], Syntax::Flat);
         assert!(!report.supported && !report.warnings.is_empty());
         assert_eq!(flat.roots.len(), 1, "nothing is guessed at");
     }

@@ -56,13 +56,7 @@ impl Router {
             .0
             .get("mikrotik_routeros")
             .expect("the profile is part of the program");
-        let suffix = platform
-            .profile
-            .cli
-            .login
-            .username_suffix
-            .clone()
-            .unwrap_or_default();
+        let suffix = platform.profile.cli.login.username_suffix.clone();
         let params = SshParams {
             host: host.into(),
             username: format!("{user}{suffix}"),
