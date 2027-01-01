@@ -419,8 +419,11 @@ test.describe('next free', () => {
     await selectBlock(page, '10.10.30.0/24');
 
     const spoken = page.getByRole('region', { name: 'Spoken for without answering' });
-    await expect(spoken.getByRole('button', { name: '10.10.30.1', exact: true })).toBeVisible();
-    await expect(spoken.getByText('HSRP', { exact: false }).first()).toBeVisible();
+    // One line each: both switches of the group, and whoever hands it out.
+    await expect(spoken.getByRole('button', { name: '10.10.30.1', exact: true }).first()).toBeVisible();
+    for (const device of ['Campus/DS1', 'Campus/DS2']) {
+      await expect(spoken.getByText(`the shared HSRP address of group 30 on ${device}`, { exact: false })).toBeVisible();
+    }
 
     await page.getByRole('button', { name: 'Free space' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Free space in 10.10.30.0/24' });
@@ -754,8 +757,8 @@ test.describe('the devices, read again', () => {
     page,
   }) => {
     const console_ = watchConsole(page);
-    await typeInto('Printer1', '10.10.10.50');
-    await typeInto('Staff-Laptop', '10.10.10.50');
+    await typeInto('Staff-PC1', '10.10.10.60');
+    await typeInto('Staff-Laptop', '10.10.10.60');
     await openIpam(page, 'conflicts');
     await expect(page.getByText('reported, never resolved', { exact: false })).toBeVisible();
 
@@ -763,18 +766,18 @@ test.describe('the devices, read again', () => {
     const outcome = page.getByRole('region', { name: 'What came of reading the devices' });
     await expect(outcome.getByRole('status')).toContainText('answered', { timeout: 120_000 });
 
-    const clash = page.getByRole('article', { name: 'Two holders: 10.10.10.50' });
+    const clash = page.getByRole('article', { name: 'Two holders: 10.10.10.60' });
     await expect(clash).toBeVisible({ timeout: 20_000 });
-    for (const host of ['Campus/Printer1', 'Campus/Staff-Laptop']) {
+    for (const host of ['Campus/Staff-PC1', 'Campus/Staff-Laptop']) {
       await expect(clash.getByRole('link', { name: host })).toBeVisible();
     }
     // Where each is plugged in, as a link to that switch.
     await expect(clash.getByText('plugged into', { exact: false })).toHaveCount(2);
 
     // The search shows both as well, and opens the block that holds it.
-    await page.getByRole('searchbox', { name: /Search blocks/ }).fill('10.10.10.50');
+    await page.getByRole('searchbox', { name: /Search blocks/ }).fill('10.10.10.60');
     const found = page.getByRole('region', { name: 'Addresses that match' });
-    await expect(found.getByText('Campus/Printer1')).toBeVisible({ timeout: 20_000 });
+    await expect(found.getByText('Campus/Staff-PC1')).toBeVisible({ timeout: 20_000 });
     await expect(found.getByText('Campus/Staff-Laptop')).toBeVisible();
 
     expect(console_.messages).toEqual([]);
@@ -783,9 +786,9 @@ test.describe('the devices, read again', () => {
   test('a conflict is put aside with a name and a reason, and taken up again', async ({ page }) => {
     const console_ = watchConsole(page);
     await openIpam(page, 'conflicts');
-    const clash = page.getByRole('article', { name: 'Two holders: 10.10.10.50' });
+    const clash = page.getByRole('article', { name: 'Two holders: 10.10.10.60' });
     await clash.getByRole('button', { name: 'Put aside…' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Put 10.10.10.50 aside' });
+    const dialog = page.getByRole('dialog', { name: 'Put 10.10.10.60 aside' });
     await dialog.getByLabel('Why').fill('The printer moves on Friday');
     await dialog.getByLabel('Your name').fill('Mara');
     await dialog.getByRole('button', { name: 'Put it aside' }).click();

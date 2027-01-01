@@ -252,7 +252,7 @@ read. They stand in the stored configurations, and `ipam.next_address` and
 * NAT pools and the outside address of a fixed translation;
 * the gateway the plan names.
 
-`says` is one sentence — "the HSRP address of group 30 on DS1 (Vlan30)" — and
+`says` is one sentence — "the shared HSRP address of group 30 on DS1 (Vlan30)" — and
 `read_at` the age of the configuration it comes from. The grammar is what is
 read, never the maker: the platform's profile says which one its configurations
 have. A device of the block whose configuration is not stored, or cannot be

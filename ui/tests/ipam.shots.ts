@@ -80,11 +80,11 @@ async function seed(): Promise<void> {
   const lab = await rpc<{ id: string }>('labs.create', { name: 'Campus', example: 'demo' });
   await rpc('labs.start', { id: lab.id });
   const devices = await rpc<{ id: string; name: string }[]>('devices.list');
-  for (const node of ['Printer1', 'Staff-Laptop']) {
+  for (const node of ['Staff-PC1', 'Staff-Laptop']) {
     await rpc('labs.node.update', {
       lab_id: lab.id,
       node,
-      host: { dhcp: false, ip: '10.10.10.50', mask: '255.255.255.0', gateway: '10.10.10.1' },
+      host: { dhcp: false, ip: '10.10.10.60', mask: '255.255.255.0', gateway: '10.10.10.1' },
     });
     await rpc('labs.probe', { lab_id: lab.id, from: node, to: '10.10.10.2', kind: 'ping' });
   }
@@ -376,8 +376,8 @@ for (const theme of THEMES) {
     await block(page, labStaffCidr).click();
     await expect(page.getByRole('heading', { name: labStaffCidr })).toBeVisible();
     await shoot(page, theme, 'phone-block');
-    await page.locator('[role="gridcell"][data-ip="10.10.10.50"]').click();
-    await expect(page.getByRole('dialog', { name: '10.10.10.50' })).toBeVisible();
+    await page.locator('[role="gridcell"][data-ip="10.10.10.60"]').click();
+    await expect(page.getByRole('dialog', { name: '10.10.10.60' })).toBeVisible();
     await shoot(page, theme, 'phone-address');
     await page.keyboard.press('Escape');
     await openIpam(page, theme, 'conflicts');
