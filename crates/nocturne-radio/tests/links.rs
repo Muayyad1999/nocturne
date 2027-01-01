@@ -533,6 +533,8 @@ async fn what_an_unverified_device_type_read_says_so_everywhere() {
             source: "cli".into(),
             rows,
             unverified,
+            missing: Vec::new(),
+            kept: Vec::new(),
         };
         put_and_announce(&net, kind.as_str(), device, &json!(stored));
     };
