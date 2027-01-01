@@ -173,6 +173,12 @@ words:
   dns.reverse: "the name server calls it {v}"
   name.any: "one of its names is {v}"
 
+# The same text over another way: where no rule of its own field knows it, the rules of the field beside it are tried. What a device
+# writes about itself is one text for SNMP and for LLDP, and a telephone names itself in either line of its answer.
+reads_like:
+  lldp.system_descr: snmp.sys_descr
+  sip.server: sip.user_agent
+
 # One line a source: what a person calls it, the family it counts in, how strong its plain statements are (`login`: when it was asked
 # with one), and which of its fields answer a question as they stand. Every other field is read by rules only.
 from:

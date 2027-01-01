@@ -141,6 +141,19 @@ impl Index {
         self.makers.numbers.get(&number).copied()
     }
 
+    pub fn compile(&self) {
+        for field in self.layers.iter().flat_map(|layer| layer.values()) {
+            if field.set().is_none() {
+                for at in &field.patterns {
+                    field.rules[*at].test.compile();
+                }
+            }
+            for at in &field.others {
+                field.rules[*at].test.compile();
+            }
+        }
+    }
+
     /// The rules that match this text of a field, in the order of the packs.
     /// Of an imported collection only the first counts.
     pub fn matching(&self, field: &str, text: &str, off: &HashSet<String>) -> Vec<Found<'_>> {
@@ -204,10 +217,14 @@ fn could(parts: &Parts) -> HashSet<(Family, Question)> {
         }
     }
     for rule in &parts.rules {
-        let source = rule.see.split('.').next().unwrap_or_default();
-        if let Some(source) = parts.from.get(source) {
-            for give in &rule.gives {
-                add(source.family, give.question);
+        let like = parts.reads_like.iter();
+        let fields = like.filter(|(_, like)| **like == rule.see);
+        for field in fields.map(|(field, _)| field).chain([&rule.see]) {
+            let source = field.split('.').next().unwrap_or_default();
+            if let Some(source) = parts.from.get(source) {
+                for give in &rule.gives {
+                    add(source.family, give.question);
+                }
             }
         }
     }
@@ -311,5 +328,25 @@ impl FieldRules {
                     .ok()
             })
             .as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packs::Packs;
+
+    #[test]
+    fn what_was_compiled_ahead_is_not_compiled_when_the_first_thing_is_looked_at() {
+        let index = Index::new(Packs::built_in().parts());
+        let fields = || index.layers.iter().flat_map(|layer| layer.values());
+        let waits = || {
+            fields()
+                .filter(|field| field.patterns.len() >= 4 && field.set.get().is_none())
+                .count()
+        };
+        assert!(waits() > 3, "the large fields wait until they are needed");
+        index.compile();
+        assert_eq!(waits(), 0);
     }
 }

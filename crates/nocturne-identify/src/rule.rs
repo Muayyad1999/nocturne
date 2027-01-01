@@ -195,6 +195,20 @@ impl Pattern {
 }
 
 impl Test {
+    pub fn compile(&self) {
+        match self {
+            Test::Pattern(pattern) | Test::Line(pattern) => {
+                pattern.regex();
+            }
+            Test::PatternTable(rows) => {
+                for (pattern, _) in rows {
+                    pattern.regex();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Whether this one text passes, and what was found in it.
     pub fn on(&self, text: &str) -> Option<Hit> {
         let shown = |shown: &str| Hit {

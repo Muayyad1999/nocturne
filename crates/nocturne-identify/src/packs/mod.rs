@@ -119,6 +119,9 @@ impl fmt::Debug for Packs {
 pub(crate) struct Parts {
     /// Every field there is, and what it says in plain words.
     pub words: BTreeMap<String, String>,
+    /// Fields whose text is tried against the rules of another field when none
+    /// of their own knows it.
+    pub reads_like: BTreeMap<String, String>,
     pub from: HashMap<String, FieldSource>,
     /// Values that say nothing, by the question they do not answer.
     pub nothing: HashMap<Question, HashSet<String>>,
@@ -489,6 +492,14 @@ impl Packs {
         Ok(Packs { off, ..packs })
     }
 
+    /// Works every pattern out now, so that the first thing that is looked at
+    /// waits for none of them. For a thread of its own when the application
+    /// starts: it takes as long as the first few answers would, and who asks
+    /// for an answer meanwhile gets it.
+    pub fn compile(&self) {
+        self.index.compile();
+    }
+
     /// Changes when anything in the packs does.
     pub fn version(&self) -> &str {
         &self.version
@@ -593,7 +604,15 @@ impl Packs {
 
     /// The rules that match one text of a field, in the order of the packs.
     pub(crate) fn matching(&self, field: &str, text: &str) -> Vec<Found<'_>> {
-        self.index.matching(field, text, &self.off)
+        let mut found = self.index.matching(field, text, &self.off);
+        // Its own rules know better: a telephone exchange has the name of its
+        // maker's telephones and is none.
+        if found.is_empty()
+            && let Some(like) = self.parts.reads_like.get(field)
+        {
+            found = self.index.matching(like, text, &self.off);
+        }
+        found
     }
 }
 

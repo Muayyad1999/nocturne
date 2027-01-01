@@ -142,10 +142,17 @@ pub(crate) fn of_rule<'a>(
 /// Takes the newest of what one way said about one field, in an order that
 /// does not depend on the one they came in.
 fn sort_out<'a>(seen: &'a [Observation], all: &mut Claims<'a>) {
-    let mut seen: Vec<&Observation> = seen.iter().collect();
-    if seen.len() > SEEN_MAX {
-        seen.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| in_order(a, b)));
-        seen.truncate(SEEN_MAX);
+    // What a person said is counted by itself: a device that is seen a thousand
+    // times must not make anybody say it again.
+    let (by_person, others): (Vec<&Observation>, Vec<&Observation>) =
+        seen.iter().partition(|seen| seen.source() == "person");
+    let mut seen = Vec::new();
+    for mut some in [by_person, others] {
+        if some.len() > SEEN_MAX {
+            some.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| in_order(a, b)));
+            some.truncate(SEEN_MAX);
+        }
+        seen.append(&mut some);
     }
     seen.sort_by(|a, b| in_order(a, b));
     let same_way = |a: &&Observation, b: &&Observation| way(a) == way(b);

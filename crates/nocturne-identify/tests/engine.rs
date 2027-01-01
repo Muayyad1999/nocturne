@@ -958,3 +958,20 @@ fn a_name_that_two_kinds_of_things_show_tells_neither() {
         assert_eq!(said, kinds, "{field}: {value}");
     }
 }
+
+/// The text a switch gives over LLDP is the one it gives over SNMP, and a
+/// telephone writes its name into either line of its answer.
+#[test]
+fn what_a_device_writes_about_itself_is_understood_whichever_way_it_comes() {
+    let packs = Packs::built_in();
+    let aruba = "Aruba JL259A 2930F-24G-4SFP+ Switch, revision WC.16.10.0016, ROM WC.16.01.0008";
+    for field in ["snmp.sys_descr", "lldp.system_descr"] {
+        let identity = packs.identify(&[seen(field, aruba)], NOW);
+        assert_eq!(identity.model.value.as_deref(), Some("JL259A"), "{field}");
+        assert_eq!(identity.kind.value.as_deref(), Some("switch"), "{field}");
+    }
+    for field in ["sip.user_agent", "sip.server"] {
+        let identity = packs.identify(&[seen(field, "Yealink SIP-T46S 66.86.0.15")], NOW);
+        assert_eq!(identity.brand.value.as_deref(), Some("yealink"), "{field}");
+    }
+}

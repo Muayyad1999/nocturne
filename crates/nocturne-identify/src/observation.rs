@@ -18,7 +18,8 @@ pub const PAGE_MAX: usize = 64 * 1024;
 pub const LIST_MAX: usize = 1024;
 
 /// How many observations of one thing are looked at. Discovery keeps 64; this
-/// is only the point at which a caller's mistake stops costing time.
+/// is only the point at which a caller's mistake stops costing time. The words
+/// of persons are counted apart from it, so that no sighting pushes one out.
 pub const SEEN_MAX: usize = 1024;
 
 /// One thing seen or heard, with who said it, when and how.

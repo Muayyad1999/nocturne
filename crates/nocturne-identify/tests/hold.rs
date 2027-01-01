@@ -317,6 +317,22 @@ fn a_flood_of_evidence_is_cut() {
     );
 }
 
+#[test]
+fn a_persons_word_is_never_pushed_out_by_newer_sightings() {
+    let packs = Packs::built_in();
+    let mut word = seen("person.kind", "camera").told();
+    word.at = NOW - 400 * 24 * 3_600_000;
+    let mut all = vec![word];
+    all.extend((0..SEEN_MAX * 2).map(|at| {
+        let mut one = seen("http.title", format!("Login to {at}"));
+        one.via = format!("way {at}");
+        one
+    }));
+    let kind = packs.identify(&all, NOW).kind;
+    assert_eq!(kind.value.as_deref(), Some("camera"));
+    assert_eq!(kind.word, Word::Confirmed);
+}
+
 /// What nothing follows from is named under every question. A page of nonsense
 /// would stand there six times, in every list that is sent to a screen.
 #[test]

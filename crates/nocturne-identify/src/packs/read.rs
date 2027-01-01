@@ -100,7 +100,7 @@ fn is_pack(top: &Node<'_>, from: From<'_>) -> bool {
         "cases",
     ];
     match from {
-        From::Bundled => known.extend(["from", "words", "first_only"]),
+        From::Bundled => known.extend(["from", "words", "reads_like", "first_only"]),
         From::Own { .. } => known.push("off"),
     }
     if top.value.is_null() {
@@ -123,6 +123,17 @@ fn fields_and_sources(parts: &mut Parts, top: &Node<'_>, _: From<'_>) {
             if let Some(text) = node.text("what a field says") {
                 parts.words.insert(field, text);
             }
+        }
+    }
+    if let Some(list) = top.get("reads_like") {
+        for (field, node) in list.pairs("`reads_like`") {
+            let Some(like) = node.text("a field") else {
+                continue;
+            };
+            for field in [&field, &like] {
+                parts.is_field(&node, field);
+            }
+            parts.reads_like.insert(field, like);
         }
     }
     if let Some(list) = top.get("from") {
