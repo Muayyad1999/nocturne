@@ -8,13 +8,13 @@
 
 use nocturne_app::collect::{self, Stored};
 use nocturne_app::inventory::{self, DeviceFilter};
-use nocturne_app::model::DeviceRow;
+use nocturne_app::model::{Device, DeviceRow, Transport};
 use nocturne_app::{App, AppResult};
 use nocturne_drivers::model::{ArpEntry, Interface, Kind, Vlan as CollectedVlan};
 
 use crate::holders::{DAY_MS, HOUR_MS, MINUTE_MS};
 use crate::model::{Observation, ObservationKind};
-use crate::net;
+use crate::{labs, net};
 
 /// The device an observation came from, with the namespace its addresses live
 /// in. A lab device's addresses are kept apart from production.
@@ -29,18 +29,36 @@ pub struct DeviceInfo {
 
 impl DeviceInfo {
     fn of(row: &DeviceRow) -> DeviceInfo {
-        let lab = row.device.lab.clone();
+        let network = network_of(&row.device);
         DeviceInfo {
             id: row.device.id.clone(),
             name: row.device.name.clone(),
             site: row.device.site.clone(),
-            scope: match &lab {
-                Some(reference) => format!("lab:{}", reference.lab_id),
-                None => String::new(),
-            },
-            lab: lab.is_some(),
+            scope: scope_of(&row.device),
+            lab: network.is_some(),
         }
     }
+}
+
+/// Which network a device is in: `None` for the real one, else its lab.
+///
+/// The same answer as `Device::network()` of the core, which is the one place
+/// that should decide it: once it is there, this is `device.network()`.
+pub fn network_of(device: &Device) -> Option<String> {
+    match &device.lab {
+        Some(lab) => Some(lab.lab_id.clone()),
+        // A simulated device that names no lab is still not on the real
+        // network, and nobody knows with whom it would share one.
+        None if device.transport == Transport::Sim => Some(format!("sim:{}", device.id)),
+        None => None,
+    }
+}
+
+/// The namespace a device's addresses live in.
+pub fn scope_of(device: &Device) -> String {
+    network_of(device)
+        .map(|network| labs::scope_of(&network))
+        .unwrap_or_default()
 }
 
 /// What is known about one device's contribution — including when it is
@@ -413,6 +431,8 @@ pub fn vlan_sightings(app: &App) -> AppResult<Vec<VlanSighting>> {
 
 #[cfg(test)]
 mod tests {
+    use nocturne_app::model::LabRef;
+
     use super::*;
 
     fn device() -> DeviceInfo {
@@ -423,6 +443,27 @@ mod tests {
             scope: String::new(),
             lab: false,
         }
+    }
+
+    #[test]
+    fn a_simulated_device_is_never_in_the_real_network() {
+        let device = |id: &str, transport, lab: Option<&str>| Device {
+            id: id.into(),
+            transport,
+            lab: lab.map(|lab_id| LabRef {
+                lab_id: lab_id.into(),
+                ..LabRef::default()
+            }),
+            ..Device::default()
+        };
+        assert_eq!(scope_of(&device("d1", Transport::Ssh, None)), "");
+        let in_lab = device("d2", Transport::Sim, Some("campus"));
+        assert_eq!(scope_of(&in_lab), "lab:campus");
+        // Nobody knows its lab, so it shares its addresses with nobody: not
+        // with the real network, and not with the next one like it.
+        let stray = scope_of(&device("d3", Transport::Sim, None));
+        assert_eq!(stray, "lab:sim:d3");
+        assert_ne!(stray, scope_of(&device("d4", Transport::Sim, None)));
     }
 
     #[test]
