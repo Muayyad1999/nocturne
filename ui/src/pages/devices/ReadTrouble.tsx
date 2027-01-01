@@ -7,7 +7,7 @@
  * reader to guess whether anybody tried again.
  */
 
-import { TriangleAlert } from 'lucide-react';
+import { Info, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import { useRpc } from '@/api/hooks';
 import type { CollectFailure, CollectFailuresParams, Kind } from '@/api/types/core';
@@ -30,6 +30,17 @@ export function useFailures(deviceId: string): ReadonlyMap<Kind, CollectFailure>
   );
 }
 
+/**
+ * The one thing every one of these failures says, when it is one thing: a
+ * device that does not answer fails for ten kinds and for a single reason.
+ */
+export function oneReason(failures: readonly CollectFailure[]): CollectFailure | undefined {
+  const [first, ...rest] = failures;
+  const same = (other: CollectFailure) =>
+    other.message === first?.message && other.source === first.source;
+  return rest.every(same) ? first : undefined;
+}
+
 export interface ReadTroubleProps {
   failure: CollectFailure | undefined;
   /** As `collect.get` and `collect.status` have it. */
@@ -39,8 +50,8 @@ export interface ReadTroubleProps {
 export function ReadTrouble({ failure, missing = [] }: ReadTroubleProps) {
   if (!failure && missing.length === 0) return null;
   return (
-    <div className={styles.trouble}>
-      <Icon icon={TriangleAlert} size={14} className={styles.icon} />
+    <div className={styles.trouble} data-tone={failure ? 'warn' : 'note'}>
+      <Icon icon={failure ? TriangleAlert : Info} size={14} className={styles.icon} />
       <div className={styles.text}>
         {failure && (
           <>

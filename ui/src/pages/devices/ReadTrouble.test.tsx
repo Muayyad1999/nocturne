@@ -5,7 +5,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { CollectFailure } from '@/api/types/core';
-import { ReadTrouble } from './ReadTrouble';
+import { oneReason, ReadTrouble } from './ReadTrouble';
 
 let root: Root;
 let host: HTMLElement;
@@ -66,6 +66,13 @@ it('says how often it was tried and how old what is shown is', () => {
   expect(text).toContain('Tried 4 times, first 3h ago.');
   expect(text).toContain('What is here was read 5h ago.');
   expect(text).not.toContain('never');
+});
+
+it('gives one reason for ten kinds only when it is one', () => {
+  const silent = [failure(), failure({ kind: 'arp' })];
+  expect(oneReason(silent)?.message).toBe('the agent did not answer within 2 s');
+  expect(oneReason([...silent, failure({ kind: 'vlans', message: 'refused' })])).toBeUndefined();
+  expect(oneReason([])).toBeUndefined();
 });
 
 it('lists what the rows are without, in the words of the read', () => {

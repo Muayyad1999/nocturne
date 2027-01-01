@@ -16,6 +16,16 @@
   color: var(--warn);
 }
 
+/* What an agent does not serve it never will: worth saying, no alarm. */
+.trouble[data-tone='note'] {
+  border-color: var(--line);
+  background: none;
+}
+
+.trouble[data-tone='note'] .icon {
+  color: var(--text-3);
+}
+
 /* An agent's reason may hold an OID longer than the card is wide. */
 .text {
   min-width: 0;
@@ -29,6 +39,7 @@
 .text ul {
   margin: 0;
   padding-left: var(--sp-16);
+  list-style: disc;
 }
 
 .text .since {

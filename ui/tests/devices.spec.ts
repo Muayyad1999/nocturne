@@ -16,6 +16,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { openApp, pageLoaded, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { rpcFor, seedCredential, seedDevices } from './support/seed';
+import { startSnmpSwitch } from './support/snmp-switch';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -406,6 +407,84 @@ test.describe('one device', () => {
     const saved = await rpc<{ notes: string }>('devices.get', { id: 'detail-sw1' });
     expect(saved.notes).toContain('rack 4');
 
+    expect(console.messages, backend.log()).toEqual([]);
+  });
+
+  test('says what could not be read and why, and how old what is shown is', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const login = await rpc<{ id: string }>('credentials.create', {
+      name: 'Read by SNMP',
+      snmp_version: 'v2c',
+      snmp_community: 'not-public',
+    });
+    const device = await startSnmpSwitch({
+      community: 'not-public',
+      sysName: 'SW-GATE',
+      sysDescr: 'Synthetic switch',
+    });
+    try {
+      await rpc('devices.create', {
+        name: 'SW-GATE',
+        address: device.address,
+        transport: 'none',
+        monitor: {
+          enabled: false,
+          icmp: false,
+          snmp: true,
+          snmp_port: device.port,
+          snmp_credential_id: login.id,
+        },
+      });
+      await openApp(page, '/devices', { backend });
+      await page.getByRole('searchbox', { name: 'Search devices' }).fill('SW-GATE');
+      await page.getByRole('link', { name: 'SW-GATE' }).click();
+      await pageLoaded(page);
+      await page.getByRole('tab', { name: 'Data' }).click();
+      await page.getByRole('button', { name: 'Collect everything' }).click();
+
+      const card = (name: string) =>
+        page.getByRole('heading', { level: 3, name, exact: true }).locator('xpath=../..');
+      // What the agent has no word for is said beside what it does have.
+      await expect(card('Facts')).toContainText(/Read .* over SNMP/, { timeout: 60_000 });
+      await expect(card('Facts')).toContainText('Not everything is here.');
+      await expect(card('Facts')).toContainText('which model the device is');
+      // And a table it does not serve is none that nobody ever asked for.
+      await expect(card('Powered ports')).toContainText('The device was asked, and has none');
+      await expect(card('Interfaces')).toContainText('4 rows');
+
+      // Somebody changes the community on the switch: silence, as from a real
+      // agent. What was read stays, and the page says that it is old and why.
+      device.setCommunity('another-one');
+      await card('Interfaces').getByRole('button', { name: 'Collect again' }).click();
+      await expect(card('Interfaces')).toContainText('Interfaces could not be read', {
+        timeout: 60_000,
+      });
+      await expect(card('Interfaces')).toContainText('over SNMP: the agent did not answer');
+      await expect(card('Interfaces')).toContainText('What is here was read');
+      await expect(card('Interfaces')).toContainText('4 rows');
+      await expect(card('Facts'), 'nobody asked for it').not.toContainText('could not be read');
+
+      // From the summary, by keyboard, to the reason.
+      await page.getByRole('tab', { name: 'Summary' }).click();
+      const banner = page.getByText('The last read failed for:');
+      await expect(banner).toBeVisible();
+      await page.getByRole('button', { name: 'See why' }).press('Enter');
+      await expect(page.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true');
+      await card('Interfaces').getByRole('button', { name: 'Open' }).press('Enter');
+      await expect(page.getByRole('table', { name: 'Interfaces' })).toContainText('port1');
+      await expect(page.getByText('Interfaces could not be read')).toBeVisible();
+
+      // It answers again, and the page stops saying that it does not.
+      device.setCommunity('not-public');
+      await page.getByRole('button', { name: 'Collect this' }).click();
+      await expect(page.getByText('Interfaces could not be read')).toBeHidden({ timeout: 60_000 });
+    } finally {
+      await device.stop();
+    }
     expect(console.messages, backend.log()).toEqual([]);
   });
 

@@ -75,7 +75,7 @@ import {
 } from './device';
 import { DeviceDrawer } from './DeviceDrawer';
 import { InterfaceDrawer } from './InterfaceDrawer';
-import { ReadTrouble, useFailures } from './ReadTrouble';
+import { oneReason, ReadTrouble, useFailures } from './ReadTrouble';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
 import { lackingIn, useBackup, useCollect } from './useCollect';
@@ -220,6 +220,7 @@ export default function DeviceDetail({ id }: { id: string }) {
   const failureOf = (kind: Kind) =>
     knownType && !collectable.has(kind) ? undefined : failures.get(kind);
   const unread = KINDS.filter((kind) => failureOf(kind) !== undefined);
+  const reason = oneReason(unread.flatMap((kind) => failureOf(kind) ?? []));
 
   const state = deviceStatus(data);
   const facts = data.state.facts;
@@ -357,6 +358,13 @@ export default function DeviceDetail({ id }: { id: string }) {
           <span>
             <strong>The last read failed for:</strong>{' '}
             {unread.map((kind) => KIND_LABEL[kind]).join(', ')}.
+            {reason && (
+              <>
+                {' '}
+                Tried <TimeAgo at={reason.at} /> over{' '}
+                {SOURCE_LABEL[reason.source] ?? reason.source}: {reason.message}.
+              </>
+            )}
           </span>
           <Button size="sm" onClick={() => setTab('data')}>
             See why
@@ -896,34 +904,36 @@ function NeighboursPanel({
       {stored.isPending ? (
         <Skeleton height={120} shape="block" />
       ) : !stored.data ? (
-        <NeverCollected
-          kind="neighbors"
-          failure={failure}
-          collectable={collectable}
-          knownType={knownType}
-          onCollect={onCollect}
-        />
+        <div className={failure ? styles.inPanel : undefined}>
+          <NeverCollected
+            kind="neighbors"
+            failure={failure}
+            collectable={collectable}
+            knownType={knownType}
+            onCollect={onCollect}
+          />
+        </div>
       ) : (
         <>
-        {(failure || stored.data.missing) && (
-          <div className={styles.inPanel}>
-            <ReadTrouble failure={failure} missing={stored.data.missing} />
-          </div>
-        )}
-        <KindTable
-          kind="neighbors"
-          rows={stored.data.rows}
-          id="device-neighbors"
-          maxHeight={280}
-          empty={
-            <EmptyState
-              size="compact"
-              icon={Network}
-              title="No neighbours were reported"
-              description="The device answered, but it sees nothing on its ports over CDP or LLDP."
-            />
-          }
-        />
+          {(failure || stored.data.missing) && (
+            <div className={styles.inPanel}>
+              <ReadTrouble failure={failure} missing={stored.data.missing} />
+            </div>
+          )}
+          <KindTable
+            kind="neighbors"
+            rows={stored.data.rows}
+            id="device-neighbors"
+            maxHeight={280}
+            empty={
+              <EmptyState
+                size="compact"
+                icon={Network}
+                title="No neighbours were reported"
+                description="The device answered, but it sees nothing on its ports over CDP or LLDP."
+              />
+            }
+          />
         </>
       )}
     </Panel>
