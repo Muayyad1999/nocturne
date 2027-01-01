@@ -29,7 +29,7 @@ import {
   inSeconds,
   kindLabel,
   linkEffect,
-  noSteps,
+  missingSteps,
   noUndo,
   nowSentence,
   operationWords,
@@ -251,6 +251,7 @@ describe('the state of a radio change', () => {
   it('calls a device waiting only where no step of it was missed', () => {
     expect(deviceState('pending')).toEqual({ tone: 'idle', label: 'Waiting' });
     expect(deviceState('pending', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
+    expect(deviceState('applying', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
     expect(deviceState('pending', 'reading')).toBeUndefined();
     // Whatever it had reached, nobody is at it any more.
     expect(deviceState('pending', 'interrupted')?.label).toBe('Interrupted');
@@ -258,15 +259,36 @@ describe('the state of a radio change', () => {
     expect(deviceState('applying')?.label).toBe('Applying');
   });
 
-  it('says why no step is shown, and never that none was done', () => {
-    const texts = (
-      [{ status: 'reading' }, { status: 'unreadable', why: 'gone' }, { status: 'interrupted', why: 'gone' }] as const
-    ).map(noSteps);
-    expect(texts).toEqual([
+  it('says why no step is shown, or no further one, and never that none was done', () => {
+    const cases = [
+      { status: 'known' },
+      { status: 'reading' },
+      { status: 'unreadable', why: 'gone' },
+      { status: 'interrupted', why: 'gone' },
+    ] as const;
+    expect(cases.map((how) => missingSteps(how, false))).toEqual([
+      undefined,
       'Reading which steps have been done.',
       'Which steps have been done could not be read.',
       'Which steps had been done when it stopped is not on record.',
     ]);
+    // The change holds the steps from before the device was changed, and that is not all there was.
+    expect(cases.map((how) => missingSteps(how, true))).toEqual([
+      undefined,
+      'Reading what has been done since.',
+      'What has been done after these steps could not be read.',
+      'What was done after these steps, before it stopped, is not on record.',
+    ]);
+  });
+
+  it('never says that nothing was sent by a change Nocturne was closed in the middle of', () => {
+    const before = [{ name: 'backup', ok: true, detail: '', at: 1 }];
+    const unknown = { name: 'apply', ok: false, detail: 'nothing was written down after this began', at: 2 };
+    expect(anythingSent({ sent: [], steps: before, state: 'failed' })).toBe(false);
+    expect(anythingSent({ sent: [], steps: [...before, unknown], state: 'failed' })).toBe(true);
+    // One that had not begun on the device holds no step, and did not touch it.
+    expect(anythingSent({ sent: [], steps: [], state: 'skipped' })).toBe(false);
+    expect(anythingSent({ sent: [], steps: [], state: 'failed' })).toBeUndefined();
   });
 });
 

@@ -62,10 +62,13 @@ describe('stepper', () => {
         .map((row) => row.name);
     expect(added(['connect', false])).toEqual([]);
     expect(added(['connect', true], ['drift check', false])).toEqual([]);
+    expect(added(['backup', true], ['record', false])).toEqual([]);
     expect(added(['apply', true], ['verify', false], ['rollback', true])).toEqual([]);
-    // These stop nothing: the change goes on without them.
+    // A switch that will not be cancelled takes the change away again: nothing is saved then.
+    expect(added(['verify', true], ['disarm guard', false])).toEqual([]);
+    expect(added(['apply', false], ['reconnect', false], ['guard', true])).toEqual([]);
+    // This one stops nothing: the change goes on without it.
     expect(added(['drift check', true], ['snapshot', false])[0]).toBe('backup');
-    expect(added(['verify', true], ['disarm guard', false])).toEqual(['save', 'final backup']);
   });
 
   it('does not promise to save a change that does not save itself', () => {

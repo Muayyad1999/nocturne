@@ -394,6 +394,8 @@ export const STEP_LABEL: Record<string, string> = {
   'drift check': 'Drift check',
   snapshot: 'Snapshot',
   backup: 'Backup',
+  /** Only where it failed: that the device is being changed could not be written down, so it was not. */
+  record: 'Record',
   'arm guard': 'Arm dead-man switch',
   apply: 'Send',
   verify: 'Verify',
@@ -449,8 +451,16 @@ export function stepper(
   const names = steps.map((step) => step.name);
   const failed = (...at: string[]) => steps.some((step) => !step.ok && at.includes(step.name));
   // One of these fails before anything is sent: the device is left as it is,
-  // and nothing is still to come. Nor is it once the rollback has reported.
-  if (names.includes('rollback') || failed('connect', 'drift check', 'backup', 'arm guard')) return rows;
+  // and nothing is still to come. Nor is it once the rollback has reported, or
+  // the dead-man switch was left armed: that is the last thing said of it. What
+  // follows a switch that would not be cancelled depends on the device.
+  if (
+    names.includes('rollback') ||
+    names.includes('guard') ||
+    failed('connect', 'drift check', 'backup', 'record', 'arm guard', 'disarm guard')
+  ) {
+    return rows;
+  }
   // After a failure from there on the pipeline rolls back instead of carrying
   // on. No other step stops it: a snapshot with a gap costs the checks it was for.
   if (failed('apply', 'verify')) {

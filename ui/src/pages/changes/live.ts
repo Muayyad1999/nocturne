@@ -1,9 +1,11 @@
 /**
  * How far a change is while it is being applied.
  *
- * The engine writes what it did on a device into the change when it is done
- * with that device. Until then the record says `pending` and has no step
- * (`crates/nocturne-changes/src/apply.rs`). What has happened so far is in the
+ * The engine writes what it did on a device into the change twice: just before
+ * the device may be changed (`applying`, with the steps up to there, which is
+ * what is left to go by if Nocturne does not live to write more), and when it is
+ * done with it. Before the first the record says `pending` and has no step
+ * (`crates/nocturne-changes/src/apply.rs`). Everything in between is only in the
  * log of the job that applies the change, one line for each step, from the
  * first one on. So a page that is opened in the middle tells the same as one
  * that was open all the time, which `changes.progress` alone could not give:
@@ -23,10 +25,21 @@ function stepOf({ message, level, ts }: JobLine, device: string): Step | undefin
   return name === undefined ? undefined : { name, ok: level !== 'error', detail, at: ts };
 }
 
+/** What `all` has beyond `known`. Each of `known` stands for one of `all`: a step can be taken twice, and say the same. */
+function beyond(all: readonly Step[], known: readonly Step[]): Step[] {
+  const left = [...known];
+  return all.filter((step) => {
+    const at = left.findIndex((was) => was.name === step.name && was.detail === step.detail);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
 /**
  * `change` with the steps reported so far on every device that is being
- * worked on. What the engine has written down itself is left as it is, and a
- * device nothing was reported of still waits.
+ * worked on: those the engine has written down, and after them those only the
+ * log of the job has. A device that is done with is left as the engine wrote
+ * it, and one nothing was reported of still waits.
  */
 export function withSteps(
   change: ChangeView,
@@ -36,12 +49,15 @@ export function withSteps(
   if (change.state !== 'applying' || job === undefined || job.id !== change.job_id) return change;
   let found = false;
   const targets = change.targets.map((target) => {
-    if (target.result != null && target.result.state !== 'pending') return target;
-    const steps = job.log
+    const state = target.result?.state ?? 'pending';
+    if (state !== 'pending' && state !== 'applying') return target;
+    const written = target.result?.steps ?? [];
+    const logged = job.log
       .filter((line) => line.device_id === target.device_id)
       .map((line) => stepOf(line, names.get(target.device_id) ?? target.device_id))
       .filter((step) => step !== undefined);
-    const [first] = steps;
+    const more = beyond(logged, written);
+    const [first] = more;
     if (!first) return target;
     found = true;
     return {
@@ -52,8 +68,8 @@ export function withSteps(
         transcript: '',
         ...target.result,
         state: 'applying' as const,
-        started_at: first.at,
-        steps,
+        started_at: written.length > 0 ? (target.result?.started_at ?? first.at) : first.at,
+        steps: [...written, ...more],
       },
     };
   });
@@ -62,7 +78,7 @@ export function withSteps(
 
 /** How far a change has come, as far as it is known. */
 export type Underway =
-  /** The change holds every step that has been reported. */
+  /** Every step that has been reported is there. */
   | { status: 'known' }
   | { status: 'reading' }
   | { status: 'unreadable'; why: string }
@@ -81,8 +97,6 @@ export function underway(
   if (job?.state === 'failed') {
     return { status: 'interrupted', why: job.error ?? 'the job that was applying it has failed' };
   }
-  if (job || change.targets.some((target) => target.result?.state === 'applying')) {
-    return { status: 'known' };
-  }
+  if (job) return { status: 'known' };
   return read.error ? { status: 'unreadable', why: read.error.message } : { status: 'reading' };
 }

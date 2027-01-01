@@ -343,17 +343,25 @@ export function reachSentence(value: RadioReachValue, device: string, via: strin
 
 // -------------------------------------------------------------------- states
 
-/** The steps that send something to the device: once one was tried, a failure may have left a trace. */
-const SENDING = new Set(['arm', 'armed', 'set', 'survey', 'drill', 'guard_remove']);
+/**
+ * The steps that send something to the device: once one was tried, a failure
+ * may have left a trace. `apply` is what the engine writes, of any change, for
+ * what nobody lived to write down when Nocturne was closed (`db::interrupted`).
+ */
+const SENDING = new Set(['arm', 'armed', 'set', 'survey', 'drill', 'guard_remove', 'apply']);
 
 /**
  * Whether the record shows that anything was sent, or was tried; `undefined`
  * where there is no record. One without a single step is none: every change
- * that is tried has at least the step it stopped at.
+ * that is tried has at least the step it stopped at. A device that was
+ * skipped was not touched, and has none for that reason.
  */
-export function anythingSent(result: Pick<TargetResult, 'sent' | 'steps'> | undefined): boolean | undefined {
+export function anythingSent(
+  result: (Pick<TargetResult, 'sent' | 'steps'> & { state?: TargetState }) | undefined,
+): boolean | undefined {
   if (!result) return undefined;
   if (result.sent.length > 0) return true;
+  if (result.state === 'skipped') return false;
   return result.steps.length > 0 ? result.steps.some((step) => SENDING.has(step.name)) : undefined;
 }
 
@@ -429,10 +437,11 @@ export function deviceState(
 ): { tone: StatusTone; label: string } | undefined {
   const underWay = state === 'pending' || state === 'applying';
   if (underWay && how === 'interrupted') return { tone: 'warn', label: 'Interrupted' };
-  // Until the engine is done with a device its record says `pending`: that is
-  // "waiting" only where no step is known to have been reported.
+  // Until the engine is done with a device its record says `pending` or
+  // `applying`, and not which of its steps it is at: "waiting" is true only
+  // where no step is known to have been reported.
   if (state === 'pending' && how === 'reading') return undefined;
-  if (state === 'pending' && how === 'unreadable') return { tone: 'idle', label: 'Not known' };
+  if (underWay && how === 'unreadable') return { tone: 'idle', label: 'Not known' };
   const label =
     state === 'guard_fired'
       ? 'Put back by the device'
@@ -442,11 +451,20 @@ export function deviceState(
   return { tone: targetStateTone(state), label };
 }
 
-/** In place of the steps, where none can be shown. */
-export function noSteps({ status }: Underway): string {
-  if (status === 'interrupted') return 'Which steps had been done when it stopped is not on record.';
-  return status === 'reading'
-    ? 'Reading which steps have been done.'
+/**
+ * In place of the steps that cannot be shown, where not all are known. `some`:
+ * the change holds the first of them, from before the device was changed.
+ */
+export function missingSteps({ status }: Underway, some: boolean): string | undefined {
+  if (status === 'known') return undefined;
+  if (status === 'interrupted') {
+    return some
+      ? 'What was done after these steps, before it stopped, is not on record.'
+      : 'Which steps had been done when it stopped is not on record.';
+  }
+  if (status === 'reading') return some ? 'Reading what has been done since.' : 'Reading which steps have been done.';
+  return some
+    ? 'What has been done after these steps could not be read.'
     : 'Which steps have been done could not be read.';
 }
 

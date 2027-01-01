@@ -100,14 +100,15 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   the message and the source, not the body, so the page reads the `changes.`
   sources and filters on `body.change_id` in the browser.
 * **The steps of a running device come from the log of the job.** The engine
-  writes a device's result into the change when it is done with that device;
-  until then the record says `pending` and has no step. `changes.progress`
+  writes a device's result into the change just before the device may be changed
+  (`applying`, with the steps up to there: what is left to go by if Nocturne is
+  closed in the middle) and when it is done with it. `changes.progress`
   tells each step to a page that is open, and nothing to one that is opened
-  later or was reloaded. The job's log has them all, so `live.ts` puts them
-  into the change the page draws, and the steps look the same before and after
+  later or was reloaded. The job's log has them all, so `live.ts` puts those the
+  change does not hold into the change the page draws, and the steps look the same before and after
   the engine has written them down (`tests/changes.spec.ts` holds a real one in
-  the middle and compares). If the engine ever writes a result with every step,
-  that is used, and this is no longer needed. While a device is worked on, what
+  the middle and compares). A record that says `applying` is therefore never
+  taken for the whole of what was done. While a device is worked on, what
   each line answered is not known yet, and the card says so.
 * **`templates.*` is not in this build.** The source is offered disabled with
   that as its reason. `TemplatePicker` exists for builds that have the

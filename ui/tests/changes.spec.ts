@@ -488,6 +488,7 @@ test.describe('applying', () => {
       await expect(rows.nth(5)).toContainText('Verify');
       await expect(rows.nth(6)).toContainText('Backup afterwards');
       await expect(page.getByRole('region', { name: 'Applying' })).toBeVisible();
+      await expect(cards(page).first()).toContainText('answered is shown here once it is done with.');
       return (await said()).slice(0, 5);
     };
     const whileOpen = await inTheMiddle();

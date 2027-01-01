@@ -658,14 +658,17 @@ export interface Underway {
 
 /**
  * A change in the middle of being applied, as today's engine tells of it
- * (`crates/nocturne-changes/src/apply.rs`): its record says `pending`, and
- * what has happened so far is in the log of the job, one line for each step.
+ * (`crates/nocturne-changes/src/apply.rs`): its record says `pending` until the
+ * device may be changed, and then `applying` with the steps up to there. What
+ * has happened so far is in the log of the job, one line for each step.
  */
 export function underway(change: ChangeView, ...entries: StepEntry[]): Underway {
   const target = change.targets[0]!;
   const device_id = target.device_id;
   const done = steps(...entries);
   const last = done.at(-1);
+  const marked = done.findIndex((step) => step.name === 'arm');
+  const result = marked < 0 ? PENDING : resultOf({ steps: done.slice(0, marked) });
   const job = planningJob({
     id: 'apply2apply2appl',
     kind: 'changes.apply',
@@ -679,7 +682,7 @@ export function underway(change: ChangeView, ...entries: StepEntry[]): Underway 
     })),
   });
   return {
-    changes: [{ ...change, state: 'applying', job_id: job.id, targets: [{ ...target, result: PENDING }] }],
+    changes: [{ ...change, state: 'applying', job_id: job.id, targets: [{ ...target, result }] }],
     jobs: [job],
     said: last && { change_id: change.id, device_id, step: last.name, ok: last.ok, detail: last.detail },
   };

@@ -85,7 +85,28 @@ describe('a device that is being worked on', () => {
     expect(resultOf(withSteps(change(), job(log), new Map()))?.steps).toHaveLength(6);
   });
 
-  it('is left as the engine wrote it, once it did', () => {
+  it('goes on from the steps the engine wrote down before it changed the device', () => {
+    // `applying` with the steps up to the backup: what is left to go by if Nocturne is closed in the middle.
+    const stored = change();
+    const steps = RECORDED.slice(0, 4).map(({ message }, index) => {
+      const [name = '', detail = ''] = message.replace('Live/R1: ', '').split(' — ');
+      return { name, ok: true, detail, at: 900 + index };
+    });
+    stored.targets[0]!.result = { ...PENDING, state: 'applying', started_at: 890, before_version_id: 1, steps };
+    const result = resultOf(withSteps(stored, job(RECORDED), NAMES));
+    expect(result?.steps.map((step) => step.name)).toEqual(
+      ['connect', 'drift check', 'snapshot', 'backup', 'apply', 'verify'],
+    );
+    expect(result).toMatchObject({ state: 'applying', started_at: 890, before_version_id: 1 });
+    // A job that did much keeps the beginning and the end of its log; what was written down is not lost with the rest.
+    const cut = resultOf(withSteps(stored, job(RECORDED.slice(4)), NAMES));
+    expect(cut?.steps).toEqual(result?.steps);
+    // A step that is taken again and says the same has happened twice.
+    const again = job([...RECORDED, { ...RECORDED[3]!, ts: 2_000 }]);
+    expect(resultOf(withSteps(stored, again, NAMES))?.steps.map((step) => step.name).at(-1)).toBe('backup');
+  });
+
+  it('is left as the engine wrote it, once it is done with', () => {
     const own: TargetResult = { ...PENDING, state: 'applied', steps: [{ name: 'connect', ok: true, detail: '', at: 1 }] };
     const stored = change();
     stored.targets[0]!.result = own;
@@ -125,10 +146,13 @@ describe('what is known of a change that is being applied', () => {
     expect(underway(over, { data: undefined, error: new Error('gone') })).toEqual({ status: 'known' });
   });
 
-  it('is what the change itself holds, where the engine writes each step there', () => {
+  it('is not what the change itself holds: that ends where the device begins to be changed', () => {
     const stored = change();
     stored.targets[0]!.result = { ...PENDING, state: 'applying' };
-    expect(underway(stored, { data: undefined, error: new Error('gone') })).toEqual({ status: 'known' });
+    expect(underway(stored, { data: undefined, error: new Error('gone') })).toEqual({
+      status: 'unreadable',
+      why: 'gone',
+    });
   });
 
   it('is that nobody drives it any more, once its job has failed under it', () => {

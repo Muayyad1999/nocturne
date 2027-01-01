@@ -733,18 +733,11 @@ test.describe('while a radio change is being applied', () => {
     expect(console.messages).toEqual([]);
   });
 
-  test('is followed the same where the engine writes each step into the change', async ({ page }) => {
-    const stored = (...entries: radio.StepEntry[]) => {
-      const { changes: [change] } = applying(...entries);
-      const result = radio.resultOf({ steps: radio.steps(...entries), sent: radio.SENT_RETUNE.slice(0, 2) });
-      return { ...change, targets: change.targets.map((target) => ({ ...target, result })) };
-    };
-    await open(page, { changes: [stored(...before)], guards: [own()] });
-    await expect(banner(page)).toContainText('Now at “Peer registers”: in progress, up to 180 s (3m).');
-    await expect(page.getByRole('list', { name: 'Lines sent to TOWER-A' }).getByTestId('command-line')).toHaveCount(2);
-
-    await replaceChange(page, stored(...before, 'follow'));
-    await expect(banner(page)).toContainText('Now at “Far end answers”');
+  test('that cannot have been sent anything yet shows no step, and says why', async ({ page }) => {
+    const { changes } = applying('lock', 'hold');
+    await open(page, { changes, guards: [] });
+    await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    await expect(page.getByTestId('device-card')).toContainText('Which steps have been done could not be read.');
   });
 
   test('says that it cannot tell how far it is, instead of naming the first step', async ({ page }) => {
@@ -754,9 +747,11 @@ test.describe('while a radio change is being applied', () => {
       'How far it is could not be read: there is no job `apply2apply2appl`',
     );
     await expect(page.getByTestId('state-sentence')).toHaveText('Being applied now.');
-    await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    // What the change holds from before the device was changed is shown, and called no more than that.
+    const held = before.slice(0, before.indexOf('arm'));
+    expect(await attributes(page.getByTestId('apply-step'), 'data-status')).toEqual(held.map(() => 'done'));
     const card = page.getByTestId('device-card');
-    await expect(card).toContainText('Which steps have been done could not be read.');
+    await expect(card).toContainText('What has been done after these steps could not be read.');
     await expect(card.getByText('Not known', { exact: true })).toBeVisible();
     await expect(card.getByText('Waiting', { exact: true })).toHaveCount(0);
     await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'at work');
@@ -774,9 +769,10 @@ test.describe('while a radio change is being applied', () => {
       'Nocturne was closed while this was running. When Nocturne starts, it reads TOWER-A and TOWER-B again, waits until a dead-man that is still armed has run, and records here how the change ended.',
     );
     await expect(banner(page)).toHaveCount(0);
-    await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    const held = before.slice(0, before.indexOf('arm'));
+    expect(await attributes(page.getByTestId('apply-step'), 'data-status')).toEqual(held.map(() => 'done'));
     const card = page.getByTestId('device-card');
-    await expect(card).toContainText('Which steps had been done when it stopped is not on record.');
+    await expect(card).toContainText('What was done after these steps, before it stopped, is not on record.');
     for (const word of ['Applying', 'Waiting']) await expect(page.getByText(word, { exact: true })).toHaveCount(0);
     // Nobody is driving it, so there is nobody to stop.
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
@@ -898,6 +894,24 @@ test.describe('how a radio change ended', () => {
     await expect(page.getByTestId('device-card')).toContainText('Nothing was sent.');
     await banner.getByRole('button', { name: 'Plan again' }).click();
     await expect.poll(() => callsTo(page, 'changes.plan')).toEqual([{ id: radio.RETUNE }]);
+  });
+
+  test('one that Nocturne was closed in the middle of is not said to have sent nothing', async ({ page }) => {
+    // As the engine closes it at its next start (`db::interrupted`): the steps
+    // from before the device was changed, and one that stands for the rest.
+    const error = 'Nocturne was closed during the apply, while it was working on `TOWER-A`: check it';
+    const unknown: radio.StepEntry = ['apply', 'nothing was written down after this began', false];
+    const result = radio.resultOf({ state: 'failed', error, steps: radio.steps('lock', 'connect', 'backup', unknown) });
+    await open(page, { changes: [radio.retune({ state: 'failed', result })], guards: [own()] });
+    await expect(page.getByTestId('state-sentence')).toContainText('something may be left for a person to do');
+    await expect(page.getByTestId('stopped')).toHaveCount(0);
+    await expect(page.getByTestId('device-card')).not.toContainText('Nothing was sent');
+    await expect(page.getByTestId('device-card')).toContainText(error);
+
+    // Closed before it had come to the device: that one was not touched, and says so.
+    const spared = radio.resultOf({ state: 'skipped', error: 'Nocturne was closed during the apply, before anything was sent' });
+    await open(page, { changes: [radio.retune({ state: 'failed', result: spared })], guards: [] });
+    await expect(page.getByTestId('state-sentence')).toHaveText('It was stopped before anything was sent. Read below why.');
   });
 
   test('a record without a step is not read as one of nothing having been sent', async ({ page }) => {

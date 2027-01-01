@@ -56,7 +56,7 @@ import {
   inSeconds,
   kindLabel,
   linkEffect,
-  noSteps,
+  missingSteps,
   noUndo,
   operationWords,
   settingSentence,
@@ -574,15 +574,16 @@ function Outcome({
   const sent = result?.sent ?? [];
   // A plan without a line had none to send, whatever the record holds.
   const tried = facts.nothing ? false : anythingSent(result);
+  const missing = running ? missingSteps(how, rows.length > 0) : undefined;
   return (
     <Block title={!running ? 'How it went' : how.status === 'interrupted' ? 'How far it came' : 'How far it is'}>
-      {running && rows.length === 0 && <p className={styles.text}>{noSteps(how)}</p>}
       <ApplyStepper
         result={result}
         rows={rows}
         guard={facts.plan?.guard != null}
         label={`Pipeline on ${device}`}
       />
+      {missing && <p className={styles.text}>{missing}</p>}
       {result?.error && (
         <p className={card.callout} data-tone="crit" data-testid="target-error">
           <TriangleAlert size={14} aria-hidden /> {result.error}
