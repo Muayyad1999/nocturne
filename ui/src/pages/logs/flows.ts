@@ -290,14 +290,14 @@ export interface ExporterNote {
   address: string;
   /** The device's name, or the address when no device claims it. */
   name: string;
-  /** What is wrong with what it sends and was put right here, as one text. */
+  /** What was put right here in what it sends, and what in it is unusual, as one text. */
   text: string;
 }
 
 /**
- * What the collector had to put right in what an exporter sends, one entry
- * per exporter it is true of. The numbers beside it are right; the exporter
- * is what wants attention, and a table cell is no place for a sentence.
+ * What the collector had to put right in what an exporter sends, or finds
+ * unusual in it, one entry per exporter it is true of. The exporter is what
+ * wants attention, and a table cell is no place for a sentence.
  */
 export function exporterNotes(exporters: readonly FlowExporter[]): ExporterNote[] {
   return exporters

@@ -307,7 +307,8 @@ pub struct FlowExporter {
     pub sets_without_template: u64,
     /// The sampling rates it has said.
     pub sampling: Vec<u32>,
-    /// What is wrong with what it sends and was put right here, in words.
+    /// What was put right here in what it sends, and what in it is unusual,
+    /// in words.
     pub notes: Vec<String>,
 }
 

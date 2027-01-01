@@ -1045,7 +1045,7 @@ export interface FlowExporter {
   sets_without_template: number;
   /** The sampling rates it has said. */
   sampling: number[];
-  /** What is wrong with what it sends and was put right here, in sentences. */
+  /** What was put right here in what it sends, and what in it is unusual, in sentences. */
   notes: string[];
 }
 
