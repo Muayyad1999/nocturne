@@ -185,6 +185,9 @@ describe('a move', () => {
   it('back to where the link came from is always offered, whatever the slave’s list says', async () => {
     await open();
     await press('Move to another channel…');
+    // The slave's list has only 5745: it must not be said to look on the channel that was left.
+    expect(text(dialog())).toContain('Left last, or on the list of TOWER-B:');
+    expect(text(dialog())).not.toContain('TOWER-B looks on:');
     await press('5765 (left last)');
     expect(field('Control frequency, in MHz').value).toBe('5765');
     expect(plan().disabled).toBe(false);

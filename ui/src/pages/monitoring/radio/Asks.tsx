@@ -281,8 +281,11 @@ function MoveAsk({ to, detail, names, moves, onClose }: Common & { to: Channel |
         : null
       : whyNotThere(detail, names, chosen, home);
 
+  const walked = listOf(detail.ends[1].radio)?.numbers ?? [];
+  // A return needs nothing of the slave's list, so the list need not have it, and is not said to.
+  const beside = home !== null && !walked.includes(home.control_mhz);
   const picks = present
-    ? [...new Set([...(home ? [home.control_mhz] : []), ...(listOf(detail.ends[1].radio)?.numbers ?? [])])]
+    ? [...new Set([...(home ? [home.control_mhz] : []), ...walked])]
         .filter((mhz) => mhz !== present.control_mhz)
         .slice(0, 8)
     : [];
@@ -322,7 +325,7 @@ function MoveAsk({ to, detail, names, moves, onClose }: Common & { to: Channel |
           </Field>
           {picks.length > 0 && (
             <div className={styles.row}>
-              <span className={styles.quiet}>{names[1]} looks on:</span>
+              <span className={styles.quiet}>{beside ? `Left last, or on the list of ${names[1]}:` : `${names[1]} looks on:`}</span>
               {picks.map((mhz) => (
                 <Button key={mhz} size="sm" onClick={() => setText(String(mhz))}>
                   {mhz}
