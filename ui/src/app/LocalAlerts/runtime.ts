@@ -36,7 +36,7 @@ import {
   type ScreenContext,
 } from './decide';
 import type { Election } from './election';
-import type { Gate } from './gate';
+import { noSound, type Gate } from './gate';
 import {
   HEARD_KEY,
   lastingMemory,
@@ -81,7 +81,8 @@ export const RETRY_MAX_MS = 60_000;
 /** How many answered alerts are remembered (see `answered`). */
 const ANSWERED_KEPT = 5_000;
 
-const CLICK_FIRST = 'No sound yet: this browser plays sound only after you click on the page.';
+const clickFirst = (desktop: boolean) =>
+  desktop ? 'No sound yet: this window plays sound only after you click in it.' : 'No sound yet: this browser plays sound only after you click on the page.';
 
 export interface StripLine {
   /** The alert's id; `resolved:<id>` for a resolved line; `test:<channel id>` for a test. */
@@ -321,7 +322,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   /** Why an alert makes no sound and says nothing on this screen now, or null when nothing stops it. */
   const silentBecause = (severity: Severity, channel: ScreenChannel, sound: ScreenSound): string | null =>
-    apis.gate.snapshot().state === 'unavailable' ? 'No sound in this browser' : heldByChoice(severity, channel, sound);
+    apis.gate.snapshot().state === 'unavailable' ? noSound(apis.desktop) : heldByChoice(severity, channel, sound);
 
   const speaks = (channel: ScreenChannel) => channel.screen.speak && prefs.speech;
 
@@ -387,7 +388,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const statusOf = (alert: Alert, channel: ScreenChannel, now: number, heard: Heard | undefined, mark: SilenceMark | undefined) => {
     if (mark === 'silenced') return { status: 'Silenced here', held: false };
     const heldSlot = heldBack.get(alert.id);
-    if (heldSlot !== undefined && (heard?.slot ?? -1) < heldSlot && waits()) return { status: CLICK_FIRST, held: true };
+    if (heldSlot !== undefined && (heard?.slot ?? -1) < heldSlot && waits()) return { status: clickFirst(apis.desktop), held: true };
     const settings = channel.screen;
     const why = silentBecause(alert.severity, channel, soundFor(alert, settings));
     if (why) return { status: why, held: false };
@@ -410,7 +411,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   const testLine = ({ channel, owed: unplayed }: NonNullable<typeof test>): StripLine => {
     const owed = unplayed && waits();
-    const unavailable = apis.gate.snapshot().state === 'unavailable' ? 'No sound in this browser' : null;
+    const unavailable = apis.gate.snapshot().state === 'unavailable' ? noSound(apis.desktop) : null;
     const none = testSound(channel.screen) === 'none' ? `${channel.name} has no sound for any severity` : null;
     const silence = unavailable ?? screenSilent() ?? none;
     return {
@@ -418,7 +419,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       kind: 'test',
       alert: null,
       status: `Test of ${channel.name} — no device is in trouble`,
-      silence: silence ?? (owed ? CLICK_FIRST : null),
+      silence: silence ?? (owed ? clickFirst(apis.desktop) : null),
       heldBack: owed && silence === null,
       silenced: false,
     };
