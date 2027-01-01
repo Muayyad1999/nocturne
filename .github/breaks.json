@@ -1,0 +1,156 @@
+[
+ {
+  "name": "Windows asks a raw socket before its own call",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "&[Method::IcmpHelper, Method::IcmpRaw]",
+  "new": "&[Method::IcmpRaw, Method::IcmpHelper]",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a closed way ends the search for an open one",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "            Err(EchoError::Denied) => {}\n",
+  "new": "            Err(EchoError::Denied) => return Some(Err(ProbeError::Timeout)),\n",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a time to live of 0 is sent",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "if self.ttl == Some(0) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "0.0.0.0 is taken for a host",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "if self.target.is_unspecified() ||",
+  "new": "if false ||",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a source that is not ours is not noticed",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "        route::way_out(self.target, Some(source))\n",
+  "new": "        let _ = route::way_out(self.target, Some(source));\n        Ok(())\n",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the IPv6 reporter is read from the wrong place",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "head[6..22]",
+  "new": "head[8..24]",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a time to live is guessed from a structure nobody knows",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "(data != 0 && data.checked_add(data_len) == Some(options_data))",
+  "new": "(data != 0 || options_data == data_len)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the round trip is the longer of the two",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "measured.min(Duration",
+  "new": "measured.max(Duration",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "Windows is given no more time than the caller",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "timeout.saturating_add(MARGIN)",
+  "new": "timeout.saturating_add(MARGIN / 1000)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "nobody is named who reported a failure",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "    reported_by(&words, by)\n",
+  "new": "    reported_by(&words, by.filter(|_| false))\n",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "packet too big in IPv6 stays a bare number",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "GENERAL_FAILURE if family == Family::V6 && icmp::could_be_too_big_v6(payload)",
+  "new": "GENERAL_FAILURE if family == Family::V6 && icmp::could_be_too_big_v6(payload) && false",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a neighbour nobody has is called a filter",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "by.is_some_and(route::is_ours)",
+  "new": "by.is_some_and(|by| !route::is_ours(by))",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a time-out of Windows is a failure of this machine",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "        TIMED_OUT => ProbeError::Timeout,",
+  "new": "        TIMED_OUT => route::not_sendable(echo),",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the echo header is forgotten in what would pass",
+  "file": "crates/nocturne-netprobe/src/ping/icmp.rs",
+  "old": "(ip_header + ECHO_HEADER) as u32",
+  "new": "ip_header as u32",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "ping.exe names the target and it is believed",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": ".filter(|by: &IpAddr| by.is_ipv4() || *by != echo.target)",
+  "new": ".filter(|by: &IpAddr| by.is_ipv4() || *by == echo.target)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the first line with a source is taken for a report",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "lines.iter().filter(|line| !HEADER.is_match(line))",
+  "new": "lines.iter().filter(|line| !HEADER.is_match(line) || true)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "what Windows did not send is silence",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "            return Outcome::NotSent(match said.ends_with(\"General failure\") {\n                true => answer::GENERAL_FAILURE_WORDS.to_owned(),\n                false => said.to_owned(),\n            });",
+  "new": "            return match said.ends_with(\"General failure\") {\n                true => Outcome::NoReply,\n                false => Outcome::NotSent(said.to_owned()),\n            };",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the program is not told the time to live",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "        args.extend([ttl_option, ttl]);",
+  "new": "        let _ = (ttl_option, ttl);",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the program is not told the source",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "        args.extend([source_option, source]);",
+  "new": "        let _ = (source_option, source);",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "no way left is called a refused permission",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "    ProbeError::unsupported(format!(\n        \"this program may",
+  "new": "    ProbeError::Permission(format!(\n        \"this program may",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "Linux help for a person on Windows",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "    let help = match (system, last) {",
+  "new": "    let help = match (if system == \"windows\" { \"linux\" } else { system }, last) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the methods name of the toolbox is lost",
+  "file": "ui/src/pages/tools/facts.ts",
+  "old": "  icmp_helper: 'the echo call of Windows',\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/tools/facts.test.ts"
+ }
+]
