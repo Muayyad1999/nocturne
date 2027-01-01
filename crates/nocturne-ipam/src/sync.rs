@@ -322,9 +322,16 @@ fn work_in(
         holders::note_untimed(store, &device.device_id, kind, at, clock.ageing())?;
     }
     // The last table there is, of a time before one that was worked through:
-    // the clock went back in between, and it is not that old.
-    let later = worked_through.filter(|newest| *newest > at);
-    let counts_as = counts_as.or(later.map(|newest| newest.min(clock.present())));
+    // the clock went back in between, and it is not that old. Or of a time
+    // that is not here yet, and the reading of it was moved: it counts as that.
+    let of_then = match worked_through {
+        Some(newest) if newest > at => Some(newest),
+        worked_through if clock.doubt.is_none() && at > clock.now && worked_through != Some(at) => {
+            worked_through.or(Some(clock.now))
+        }
+        _ => None,
+    };
+    let counts_as = counts_as.or(of_then.map(|then| then.min(clock.present())));
     if let Some(counts_as) = counts_as {
         for observation in &mut fresh {
             observation.move_by(counts_as - at);

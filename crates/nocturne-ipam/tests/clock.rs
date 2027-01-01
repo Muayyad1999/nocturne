@@ -408,6 +408,40 @@ async fn a_year_ahead_deletes_nothing_and_is_moved_back_when_somebody_says_so() 
     assert_eq!(err.code, "conflict");
 }
 
+/// No router has been read since the clock was put right: the tables still
+/// carry the times of that year, and nobody was seen in a year from now.
+#[tokio::test]
+async fn nobody_was_seen_in_the_future_although_the_last_table_says_so() {
+    let network = Network::with(&["DS1", "DS2"]).await;
+    a_year_of_it(&network, minutes_ago(0)).await;
+    let year = 365 * DAY;
+    clock::be_wrong_by(&network.app, year);
+    for (router, mac) in [("DS1", LAPTOP), ("DS2", READER)] {
+        let entries = [(ADDRESS, mac, "0"), (NEW_ONE, THIRD, "0")];
+        network.arp(router, minutes_ago(50) + year, &entries).await;
+    }
+    clock::be_wrong_by(&network.app, 0);
+    network.ok("ipam.clock.confirm", json!({})).await;
+    // The test itself takes a moment.
+    let soon = minutes_ago(-2);
+    let mut rows = Vec::new();
+    for _ in 0..2 {
+        network.ok("ipam.sync", json!({})).await;
+        let row = network.address(NEW_ONE).await["address"].clone();
+        let seen = row["last_seen"].as_i64().expect("a time");
+        assert!((minutes_ago(125)..=soon).contains(&seen), "{row:#}");
+        let conflicts = network.ok("ipam.conflicts", json!({})).await;
+        let sides = conflicts[0]["involved"].as_array().expect("two holders");
+        for side in sides {
+            let read = side["collected_at"].as_i64();
+            let seen = side["holder"]["last_seen"].as_i64();
+            assert!(read <= Some(soon) && seen <= Some(soon), "{side:#}");
+        }
+        rows.push((row, conflicts));
+    }
+    assert_eq!(rows[0], rows[1], "and another sync does not move it on");
+}
+
 /// It was not right: it was a month behind, and every time it called wrong
 /// was true.
 #[tokio::test]

@@ -233,6 +233,8 @@ one. What is kept for some time is measured with that clock.
   for a week in which the clock runs on without another jump, and
   `ipam.clock.undo` puts it back to the letter; what was read in between had
   wrong times and goes. A clock earlier than this version cannot be confirmed.
+  A table of that year that nobody has read again since counts as its moved
+  reading: nobody is "seen in a year".
   Both are audited and neither is for the assistant.
 
 ## One address, two holders

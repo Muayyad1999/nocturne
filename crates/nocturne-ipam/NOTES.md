@@ -41,14 +41,14 @@ tests/rpc.rs         the surface and its failure modes (15)
 tests/arithmetic.rs  /31, /32, /30, /126, /127, /64, /0, splits, VLSM, next free (5)
 tests/reconcile.rs   reconciliation against genuinely configured devices (20)
 tests/holders.rs     hand-overs, quarrels, gaps, a wrong clock, who had it when, the alert, putting aside (32)
-tests/clock.rs       an empty battery, an hour back, a year ahead, confirmed and taken back (7)
+tests/clock.rs       an empty battery, an hour back, a year ahead, confirmed and taken back (8)
 tests/taken.rs       HSRP, shut interfaces, pools, translations, reserving several, all at once, gone labs (16)
 tests/reread.rs      devices that answer, that do not, and that are not asked (7)
 tests/performance.rs 50,000 addresses in 200 prefixes, and the holders of a year, timed (2)
 ui/src/api/types/ipam.ts
 ```
 
-88 unit tests and 104 through `App::rpc`; no `unsafe`.
+88 unit tests and 105 through `App::rpc`; no `unsafe`.
 
 ## The one distinction
 
