@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a changed host key is refused without its fingerprints",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "let mut err = verifier.explain(err.into());",
+  "new": "let mut err: AppError = err.into();",
+  "test": "cargo test -p nocturne-app --lib -- connect::"
+ },
+ {
+  "name": "a refused login no longer names what was sent, after the merge",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "if refused_here && let Some(platform) = driver {",
+  "new": "if false && refused_here && let Some(platform) = driver {",
+  "test": "cargo test -p nocturne-app --lib -- connect::"
+ }
+]
