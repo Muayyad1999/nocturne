@@ -1,0 +1,23 @@
+[
+ {
+  "name": "what held a request up counts after it arrived",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "                        state.worst.take_if(|old| old.why < Why::Fatal);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib -- sim::tests"
+ },
+ {
+  "name": "a copy lost after another arrived is the reason",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "if state.arrived.contains(&note.event.pdu) => {}",
+  "new": "if state.arrived.contains(&0) => {}",
+  "test": "cargo test -p nocturne-netsim --lib -- sim::tests"
+ },
+ {
+  "name": "any node says the version of the option",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "Some(version) if self.role() == Role::Radio => version",
+  "new": "Some(version) => version",
+  "test": "cargo test -p nocturne-netsim --test radio_guard"
+ }
+]
