@@ -243,7 +243,6 @@ impl CliSession {
         Ok(session)
     }
 
-    /// Enter privileged mode and run the profile's `cli.init` commands, as far as `options` ask.
     /// What a login does after the first prompt: privileged mode and the
     /// commands of `cli.init`, as far as `options` asks for them. For a caller
     /// that looked at the login screen before it let the type send anything.

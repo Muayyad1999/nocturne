@@ -266,7 +266,7 @@ policy:
     quotes: {'"': ''}
     escape: '\'
     # What an event policy types when its event happens.
-    scripts: ['^set\s+event-options\s(?:.*\s)?commands\s+']
+    scripts: ['^set\s+ev\S*\s(?:.*\s)?com\w*\s+']
     short_filters: true
     # From configuration mode, a command of the operational mode.
     lead: 'run'

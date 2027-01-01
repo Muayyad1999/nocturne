@@ -230,7 +230,16 @@ export function DeviceTypes() {
           <ul className={styles.kinds}>
             {list.data?.problems.map((problem) => (
               <li key={problem.id}>
-                <code className="mono">{problem.id}</code>: {problem.problems.join('; ')}
+                <code className="mono">{problem.id}</code>: {problem.problems.join('; ')}{' '}
+                {problem.origin === 'user' && (
+                  <Button
+                    size="sm"
+                    icon={FileCode}
+                    onClick={() => setOpen({ id: problem.id, yaml: '' })}
+                  >
+                    Open {problem.id}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -392,7 +401,9 @@ function ProfileEditor({
     return () => clearTimeout(timer);
   }, [yaml]);
 
-  const touchedYaml = touched || id === null;
+  // One that does not load is checked at once: what is wrong with it is what
+  // it was opened for.
+  const touchedYaml = touched || id === null || detail.data?.resolved === null;
   const check = useRpc<ProfileValidation>(
     'profiles.validate',
     { yaml: debounced },
@@ -423,7 +434,7 @@ function ProfileEditor({
       { yaml },
       {
         onSuccess: (saved) => {
-          toast.success(`Saved “${saved.resolved.name}”`);
+          toast.success(`Saved “${saved.resolved?.name ?? saved.id}”`);
           onClose();
         },
       },

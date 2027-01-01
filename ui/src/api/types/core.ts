@@ -1133,8 +1133,8 @@ export interface ProfileDetail {
   origin: Origin;
   /** The YAML as written, before `extends` is applied. */
   yaml: string;
-  /** The profile with inheritance applied. */
-  resolved: Profile;
+  /** The profile with inheritance applied; `null` when it does not load. */
+  resolved: Profile | null;
   /** When the user profile was last saved; absent for a built-in. */
   updated_at?: number | null;
 }

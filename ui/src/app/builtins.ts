@@ -11,7 +11,7 @@ import { useRpc } from '@/api/hooks';
 import type { ConnectionState, TransportKind } from '@/api/transport';
 import type { ProfileList } from '@/api/types/core';
 import { useTheme } from '@/design/theme';
-import { plural } from '@/lib/format';
+import { formatCount, plural } from '@/lib/format';
 import { registerCommand } from './CommandPalette/commands';
 import { visibleDestinations } from './destinations';
 import { useLayout } from './layout';
@@ -125,8 +125,8 @@ export function useShellStatusItems(): void {
 }
 
 /**
- * Device types of a person that are older than the rules for what runs without
- * an approval. It stands here from the first start on, because nobody opens
+ * Device types of a person that do not load any more, or are older than the
+ * rules for what runs without an approval. It stands here from the first start on, because nobody opens
  * Settings to look for it.
  */
 function useOlderTypes(): StatusItem | null {
@@ -134,7 +134,8 @@ function useOlderTypes(): StatusItem | null {
   const types = useRpc<ProfileList>('profiles.list', undefined, {
     invalidateOn: ['profiles.changed'],
   });
-  const count = types.data?.outdated.length ?? 0;
+  const broken = types.data?.problems.filter((problem) => problem.origin === 'user').length ?? 0;
+  const count = broken + (types.data?.outdated.length ?? 0);
   if (count === 0) return null;
   return {
     id: 'older-types',
@@ -142,7 +143,9 @@ function useOlderTypes(): StatusItem | null {
     tone: 'warn',
     label: `${plural(count, 'device type')} to check`,
     detail:
-      'Written by you, before the rules for what may run without an approval were repaired. Opens Settings.',
+      broken > 0
+        ? `Written by you; ${formatCount(broken)} of them cannot be used until repaired. Opens Settings.`
+        : 'Written by you, before the rules for what may run without an approval were repaired. Opens Settings.',
     onSelect: () => navigate('/settings/device-types'),
   };
 }

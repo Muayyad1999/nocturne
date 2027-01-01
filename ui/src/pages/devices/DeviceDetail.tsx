@@ -23,7 +23,7 @@ import {
   Trash,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   ConnectionTest,
@@ -135,6 +135,8 @@ export default function DeviceDetail({ id }: { id: string }) {
    * could collect is then unknown, not impossible — and the page says which.
    */
   const missingProfile = profileId !== undefined && profiles.data !== undefined && !profile;
+  /** Its type is there, written by a person, and could not be loaded. */
+  const brokenProfile = profiles.data?.problems.find((problem) => problem.id === profileId);
   const knownType = profile !== undefined;
   const profileName = (value: string) =>
     profiles.data?.profiles.find((row) => row.id === value)?.name ?? value;
@@ -333,6 +335,19 @@ export default function DeviceDetail({ id }: { id: string }) {
         </p>
       )}
 
+      {brokenProfile && (
+        <p className={styles.error}>
+          <strong>
+            {missingProfile
+              ? 'Nothing can be read from it or changed on it:'
+              : 'The built-in device type is used in place of yours:'}
+          </strong>{' '}
+          the device type <span className="mono">{brokenProfile.id}</span> could not be loaded.{' '}
+          {brokenProfile.problems.join('; ')}.{' '}
+          <Link to="/settings/device-types">Repair it under Settings, Device types</Link>
+        </p>
+      )}
+
       <CollectBanner collection={collect} />
 
       <Tabs
@@ -433,7 +448,7 @@ export default function DeviceDetail({ id }: { id: string }) {
                       : `${formatCount(collectable.size)} of the ${KINDS.length} kinds`
                   }.`
                 : missingProfile
-                  ? ` Its device type “${profileId}” is not installed, so what it can read is unknown.`
+                  ? ` Its device type “${profileId}” ${brokenProfile ? 'could not be loaded' : 'is not installed'}, so what it can read is unknown.`
                   : ' Its device type has not been worked out yet.'}
             </span>
             <ToolbarSpacer />

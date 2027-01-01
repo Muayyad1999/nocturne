@@ -457,7 +457,7 @@ and the type is not used.
 | `read_only` | Patterns for commands that only display things. Everything else is a change. Each begins with `^`, and none may match a command that changes something: a fixed list of those is tried when the type is loaded. |
 | `change` | What looks like a read and is none, tested before `read_only`: `match`, and `says`, which is shown after the command, so that a person knows what to write instead. `unless` is a pattern for the commands that `match` too and are not meant. With `into` (for `shell: true`) it counts only where the output goes on, behind a `|`, into a command that matches. |
 | `disruptive` | Patterns for commands that change no configuration but interrupt service while they run: a radio survey, which takes the radio off the air. |
-| `dangerous` | Patterns for commands that can take the device, its configuration or its software away: `reload`, `erase`, `format`, `delete`, `write erase`, `/system reset-configuration`, a factory reset. |
+| `dangerous` | Patterns for commands that can take the device, its configuration or its software away: `reload`, `erase`, `format`, `delete`, `write erase`, `/system reset-configuration`, a factory reset; and for what nothing afterwards can check or undo, such as `/tool fetch`. Where a console runs a command by its first letters, a pattern begins with the fewest that are enough. |
 | `runs` | Patterns for what may stand in front of another command and runs it: `^do\s+`, `^sudo\s+`. What follows is tried on `dangerous` and `disruptive` too. |
 | `line` | How this CLI takes a line apart: what a `|`, a `;`, a quotation mark or a bracket means. Below. |
 | `shell` | `true` when the CLI is a POSIX shell. The shell's own rules then take the place of `line`. |
@@ -606,6 +606,9 @@ a change; give it the `line` of the built-in type it was made from. And what was
 repaired in that built-in type is not in your copy. **Settings → Device types**
 lists such copies with the commands each of them still lets through and the ones
 it no longer does. Saving yours once, changed or not, takes it off the list.
+One that does not load any more stands there as well, and on the pages of its
+devices, with the place, the line and what to write instead; **Open** shows it
+as you wrote it.
 
 ### `collect`
 

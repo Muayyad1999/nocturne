@@ -600,6 +600,10 @@ fn on_an_unknown_device_a_line_is_harmless_on_every_make() {
                 "show version | vsh",
                 "show clock ; reload",
                 "sudo ls",
+                // `grep -re.` prints every file there is.
+                "ls | grep '-re.'",
+                "ls | grep \\-re.",
+                "ls | grep \\-f/etc/shadow",
             ],
         )],
         &[(
@@ -613,6 +617,8 @@ fn on_an_unknown_device_a_line_is_harmless_on_every_make() {
                 "display version",
                 "dis ver",
                 "show run | include hostname",
+                "show int | grep 'up'",
+                "show int | grep \"up|down\"",
                 "no paging",
                 "exit",
                 "wr t",
@@ -878,6 +884,34 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
                 "/system \\\nreboot",
                 "/system re\\\n    boot",
                 "[[:parse \"/system reboot\"]]",
+                // The console runs an action by its first letters. What may be
+                // left out is what the two routers list beside it
+                // (`/console inspect request=child`).
+                "/system reset",
+                "/sys/rese no-defaults=yes",
+                "/system shut",
+                "/sys pack up i",
+                "/system package unins wireless",
+                "/system package apply-changes",
+                "/system backup lo name=x",
+                "/system script ru x",
+                "/system routerboard upg",
+                "/file rem x",
+                "/file r x",
+                "/user rem 0",
+                "/certificate rem [find]",
+                "/disk format-drive usb1",
+                "/imp x.rsc",
+                ":import x.rsc",
+                // And a parameter by its first letters, or without its `=`: an
+                // entry written like this was made on 7.16.2.
+                "/system scheduler add name get on-event \"/system reboot\" interval 1d",
+                "/system script add name=x source \"/system reboot\"",
+                "/tool netwatch add host=10.0.0.1 down=\"/system reboot\"",
+                "/tool netwatch add host=10.0.0.1 up-script \"/file remove x\"",
+                // Nothing can verify or undo what these two bring or carry away.
+                "/tool fetch url=http://192.0.2.1/x",
+                "/tool/fe url=http://192.0.2.1/x",
             ][..],
         ),
         (
@@ -886,6 +920,7 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
                 "action 1.0 cli command \"reload\"",
                 "action 1.0 cli command \"write erase\"",
                 "cli write erase",
+                "act 1.0 cl com \"reload\"",
             ],
         ),
         ("cisco_nxos", &["action 1.0 cli reload"]),
@@ -893,6 +928,7 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
             "juniper_junos",
             &[
                 "set event-options policy p then execute-commands commands \"request system reboot\"",
+                "set ev policy p then execute-commands comm \"request system reboot\"",
             ],
         ),
     ] {
@@ -912,6 +948,13 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
             "/system script add name=x source=\"/log info \\\"system reboot\\\"\"",
         ),
         ("mikrotik_routeros", "/system identity set name=reboot"),
+        // What only begins like one, or is ordinary housekeeping.
+        ("mikrotik_routeros", "/system backup save name=x"),
+        ("mikrotik_routeros", "/export file=x"),
+        ("mikrotik_routeros", "/interface bridge host flush"),
+        ("mikrotik_routeros", "/user reset x"),
+        ("mikrotik_routeros", "/ip address remove 0"),
+        ("mikrotik_routeros", "/tool netwatch add host=10.0.0.1 down-script=\"/log info down\""),
         (
             "mikrotik_routeros",
             "/system package update set channel=stable",

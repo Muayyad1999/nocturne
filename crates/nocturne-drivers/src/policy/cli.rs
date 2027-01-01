@@ -52,9 +52,10 @@ const SEARCH: &str = r#"[^|]*|"[^"|]*(?:[^"|\s\x{2423}]\|[^"|\s\x{2423}][^"|]*)*
 
 /// What `grep` may be given where nothing says what it is: one pattern, and no
 /// file. `-f` shows the whole block around a find on FortiOS, and names a file
-/// of patterns on Linux.
+/// of patterns on Linux. A shell takes `'-re.'` and `\-re.` for the option
+/// they hold, which prints every file there is, so neither begins a pattern.
 const GREP: &str = concat!(
-    r#"(?:-[cinvw]+\s+)*(?:[^\s\-"|][^\s|]*"#,
+    r#"(?:-[cinvw]+\s+)*(?:'?[^\s\-"'\\|][^\s|]*"#,
     r#"|"[^"|\-][^"|]*(?:[^"|\s\x{2423}]\|[^"|\s\x{2423}][^"|]*)*"|-f\s+[\w.\-]+)"#,
 );
 

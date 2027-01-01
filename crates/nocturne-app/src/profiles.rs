@@ -336,19 +336,34 @@ pub struct ProfileDetail {
     pub origin: Origin,
     /// The YAML as written (before `extends` is applied).
     pub yaml: String,
-    /// The profile with inheritance applied.
-    pub resolved: Profile,
+    /// The profile with inheritance applied; `null` when it does not load.
+    pub resolved: Option<Profile>,
     pub updated_at: Option<i64>,
 }
 
 pub fn get(app: &App, id: &str) -> AppResult<ProfileDetail> {
-    let platform = platform(app, id)?;
     let stored: Option<StoredProfile> = app.store().get(COLLECTION, id)?;
+    let refused = problems(app)
+        .iter()
+        .any(|problem| problem.origin == Origin::User && problem.id == id);
+    // One that does not load is opened as it was written: nobody can repair
+    // what he is not shown. Nor may the built-in type of the same id, which is
+    // used meanwhile, stand in its place.
+    if let Some(stored) = stored.as_ref().filter(|_| refused) {
+        return Ok(ProfileDetail {
+            id: stored.id.clone(),
+            origin: Origin::User,
+            yaml: stored.yaml.clone(),
+            resolved: None,
+            updated_at: Some(stored.updated_at),
+        });
+    }
+    let platform = platform(app, id)?;
     Ok(ProfileDetail {
         id: id.to_string(),
         origin: platform.origin,
         yaml: platform.source.clone(),
-        resolved: platform.profile.clone(),
+        resolved: Some(platform.profile.clone()),
         updated_at: stored.map(|stored| stored.updated_at),
     })
 }
@@ -772,6 +787,68 @@ mod tests {
             }
         }
         assert_eq!(changes, ["created", "created", "deleted", "deleted"]);
+    }
+
+    /// Whoever wrote a type that an upgrade no longer takes has to be told what
+    /// to write instead, and to be given his text back to write it in. Until he
+    /// has, a built-in type of the same name must not be shown as his.
+    #[tokio::test]
+    async fn a_type_that_does_not_load_any_more_is_named_opened_as_written_and_repaired() {
+        let broken = |id: &str| {
+            testing::LAB_IOS
+                .replace("id: test_ios", &format!("id: {id}"))
+                .replace(
+                    "['terminal length 0']",
+                    "['terminal length 0', 'write erase']",
+                )
+        };
+        let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
+        for id in ["my_switch", "cisco_ios"] {
+            builder
+                .store()
+                .put(
+                    COLLECTION,
+                    id,
+                    &json!({"id": id, "yaml": broken(id), "updated_at": 7}),
+                )
+                .unwrap();
+        }
+        crate::credentials::init(&mut builder);
+        crate::inventory::init(&mut builder);
+        init(&mut builder);
+        let app = builder.build();
+
+        let list = app.rpc("profiles.list", Value::Null).await.unwrap();
+        let problems = list["problems"].as_array().unwrap();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        for problem in problems {
+            assert_eq!(problem["origin"], "user");
+            let said = problem["problems"][0].as_str().unwrap();
+            assert!(said.contains("cli.init[1]: `write erase`"), "{said}");
+        }
+        let why = platform(&app, "my_switch").unwrap_err();
+        assert!(why.message.contains("`write erase`"), "{why:?}");
+
+        for id in ["my_switch", "cisco_ios"] {
+            let opened = app.rpc("profiles.get", json!({"id": id})).await.unwrap();
+            assert_eq!(opened["yaml"], broken(id));
+            assert_eq!(opened["origin"], "user");
+            assert_eq!(opened["resolved"], Value::Null);
+            assert_eq!(opened["updated_at"], 7);
+        }
+
+        let repaired = broken("my_switch").replace(", 'write erase'", "");
+        let saved = app
+            .rpc("profiles.save", json!({"yaml": repaired}))
+            .await
+            .unwrap();
+        assert_eq!(saved["resolved"]["id"], "my_switch");
+        app.rpc("profiles.delete", json!({"id": "cisco_ios"}))
+            .await
+            .unwrap();
+        let list = app.rpc("profiles.list", Value::Null).await.unwrap();
+        assert_eq!(list["problems"], json!([]));
+        assert!(platform(&app, "my_switch").is_ok());
     }
 
     #[tokio::test]

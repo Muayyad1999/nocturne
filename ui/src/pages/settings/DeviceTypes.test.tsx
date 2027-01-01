@@ -13,7 +13,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
-import type { OutdatedProfile } from '@/api/types/core';
+import type { OutdatedProfile, ProfileProblem } from '@/api/types/core';
 import { useShellStatusItems } from '@/app/builtins';
 import { useStatusItems } from '@/app/StatusBar/statusItems';
 import { DeviceTypes } from './DeviceTypes';
@@ -44,9 +44,18 @@ function Shell() {
   return null;
 }
 
-async function render(outdated: OutdatedProfile[]): Promise<void> {
+async function render(
+  outdated: OutdatedProfile[],
+  problems: ProfileProblem[] = [],
+): Promise<void> {
   backend.rpc.mockImplementation(async (method) => {
-    if (method === 'profiles.list') return { profiles: [], problems: [], outdated };
+    if (method === 'profiles.list') return { profiles: [], problems, outdated };
+    if (method === 'profiles.get') {
+      return { id: 'my_switch', origin: 'user', yaml: BROKEN, resolved: null, updated_at: 7 };
+    }
+    if (method === 'profiles.validate') {
+      return { ok: false, id: 'my_switch', problems: [WHY], resolved: null };
+    }
     throw new RpcError('unknown_method', `${method} is not in this test`);
   });
   await act(async () => {
@@ -102,5 +111,31 @@ describe('a device type older than the repair of the built-in one', () => {
     await render([]);
     expect(host?.textContent).not.toContain('older than the repair');
     expect(useStatusItems.getState().items['older-types']).toBeUndefined();
+  });
+});
+
+const BROKEN = "id: my_switch\ncli:\n  init: ['write erase']\n";
+const WHY = 'cli.init[0]: `write erase` is sent at every login without anybody seeing it first.';
+
+describe('a device type that does not load any more', () => {
+  it('is named with the reason, and opened as it was written with what is wrong beside it', async () => {
+    await render([], [{ id: 'my_switch', origin: 'user', problems: [WHY] }]);
+    expect(host?.textContent).toContain('1 device type could not be loaded');
+    expect(host?.textContent).toContain(WHY);
+    expect(useStatusItems.getState().items['older-types']?.label).toBe('1 device type to check');
+
+    const open = [...(host?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Open my_switch',
+    );
+    act(() => open?.click());
+    // First the file, then the check, which waits until nobody types any more.
+    for (let step = 0; step < 4; step += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+    }
+    expect(host?.querySelector('textarea')?.value).toBe(BROKEN);
+    expect(host?.textContent).toContain(WHY);
+    expect(host?.textContent).toContain('1 problem');
   });
 });

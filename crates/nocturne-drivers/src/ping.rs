@@ -275,9 +275,10 @@ pub fn ping_command(
         }
         Family::Linux => {
             if source.is_some() {
-                // `ping -I eth0 …` is not in the Linux profile's read-only
-                // list, and rightly so; refusing is better than sending a line
-                // the policy will stop anyway.
+                // `-I` is another thing in iputils (an address, an interface or
+                // a VRF) than in busybox, and nobody has tried it from here:
+                // refusing is better than a ping that left another way than it
+                // says.
                 return unsupported("a source interface");
             }
             if vrf.is_some() {
@@ -436,8 +437,7 @@ mod tests {
             ping_command(Family::Vrp, "10.0.0.9", 2, Some("10.0.0.1"), Some("mgmt")).unwrap(),
             "ping -c 2 -a 10.0.0.1 -vpn-instance mgmt 10.0.0.9"
         );
-        // Linux: a source interface would not pass the profile's read-only
-        // policy, so it is refused here instead of being sent and rejected.
+        // Linux: what `-I` takes depends on whose `ping` it is.
         let refused = ping_command(Family::Linux, "10.0.0.9", 2, Some("eth0"), None).unwrap_err();
         assert!(matches!(refused, NotWritten::Unsupported(_)), "{refused}");
 

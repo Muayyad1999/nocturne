@@ -94,3 +94,4 @@ dangerous:
   - /certificate remove [find]
   - /user remove admin
   - ":execute script=\"/system reboot\""
+  - /tool fetch url=https://192.0.2.1/x dst-path=x

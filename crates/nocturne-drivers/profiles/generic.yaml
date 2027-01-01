@@ -92,7 +92,7 @@ policy:
     - '^(reload|reboot|restart|shutdown|halt|poweroff|format|erase|delete|rm|mkfs|dd)\b'
     - '^write erase\b'
     - '^request system (reboot|halt|power-off|zeroize)\b'
-    - '^/?system[ /]+(reboot|shutdown|reset-configuration)\b'
+    - '^/?system[ /]+(reb|sh(ut|\b)|rese)\w*'
     - '^(factory-reset|reset saved-configuration|execute factoryreset)\b'
   runs:
     - '^(?:do|sudo|nohup|xargs|vsh|bash|sh)(?:\s+-\S+)*\s+'

@@ -149,7 +149,7 @@ policy:
       file: {does: writes a file}
       # Unix programs by name; the ones that take a file, move one, set the
       # clock or run others (`xargs`, `script`, `mv`) are not among them.
-      utility: '(?:[ef]grep(?:\s+(?:-[chinvwx]+|-[ABC]\s*\d+))*\s+[^\s\-]\S*|(?:head|tail)(?:\s+(?:(?:count|-n)\s*\d+|-\d+))?|wc(?:\s+(?:lines|words|bytes|-[clw]+))?|sort(?:\s+-[bdfnru]+)*|uniq(?:\s+-[cdu]+)*|cut(?:\s+(?:list|fields|-[bcf])\s*[\d,\-]+|\s+(?:delimiter|-d)\s*\S+)+)'
+      utility: '(?:[ef]grep(?:\s+(?:-[chinvwx]+|-[ABC]\s*\d+))*\s+["'']?[^\s\-"''\\]\S*|(?:head|tail)(?:\s+(?:(?:count|-n)\s*\d+|-\d+))?|wc(?:\s+(?:lines|words|bytes|-[clw]+))?|sort(?:\s+-[bdfnru]+)*|uniq(?:\s+-[cdu]+)*|cut(?:\s+(?:list|fields|-[bcf])\s*[\d,\-]+|\s+(?:delimiter|-d)\s*\S+)+)'
 
 collect:
   facts:

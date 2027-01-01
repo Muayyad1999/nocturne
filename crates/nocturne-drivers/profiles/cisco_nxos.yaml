@@ -114,9 +114,10 @@ policy:
       exclude: {to_end: false}
       include: {to_end: false}
       section: {to_end: false}
+      # A quotation mark or a `\` in front of a `-` may leave an option behind.
       cut: '(?:-d\s*\S+\s+)?-[bcf]\s*[\d,\-]+(?:\s+-d\s*\S+)?'
-      egrep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwxE]+|-[ABCab]\s*\d+)\s+)*[^\s\-]\S*'
-      grep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwxE]+|-[ABCab]\s*\d+)\s+)*[^\s\-]\S*'
+      egrep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwxE]+|-[ABCab]\s*\d+)\s+)*["'']?[^\s\-"''\\]\S*'
+      grep: '(?:(?:ignore-case|invert-match|line-exp|line-number|word-exp|count|(?:next|prev)\s+\d+|-[civnwxE]+|-[ABCab]\s*\d+)\s+)*["'']?[^\s\-"''\\]\S*'
       head: '(?:(?:lines|bytes|-n|-c)\s*\d+|-?\d+)?'
       human: ''
       json: ''
