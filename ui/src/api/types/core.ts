@@ -811,6 +811,24 @@ export interface ProfileProblem {
 export interface ProfileList {
   profiles: ProfileRow[];
   problems: ProfileProblem[];
+  /** Your types that were written before policies were read as they are now. */
+  outdated: OutdatedProfile[];
+}
+
+/**
+ * A type made out of a built-in one before that one was repaired. Saving it
+ * again, changed or not, takes it off the list.
+ */
+export interface OutdatedProfile {
+  id: string;
+  /** The built-in type it was made from. */
+  builtin: string;
+  /** It has the id of that type, so that one is not used at all. */
+  replaces: boolean;
+  /** Commands it lets run as a read and the built-in type does not. */
+  reads_more: string[];
+  /** Commands the built-in type lets run as a read and it does not. */
+  reads_less: string[];
 }
 
 /** `profiles.list` (no params) → {@link ProfileList} */

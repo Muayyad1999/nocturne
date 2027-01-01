@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use nocturne_drivers::expr::Expressions;
+use nocturne_drivers::own_lines::{self, ReadsApart};
 use nocturne_drivers::profile::{Origin, Platform, Profile, ProfileSummary, Registry};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,13 @@ struct StoredProfile {
     id: String,
     yaml: String,
     updated_at: i64,
+    /// Which [`GATE`] the person had before them when they saved it.
+    gate: u32,
 }
+
+/// Counts up when what a policy calls a read changes for a type that stays as
+/// it is, so that whoever wrote one earlier is told.
+const GATE: u32 = 1;
 
 /// A profile that could not be loaded, and why.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,6 +189,100 @@ fn shipped(app: &App) -> Registry {
 pub struct ProfileList {
     pub profiles: Vec<ProfileRow>,
     pub problems: Vec<ProfileProblem>,
+    /// Types of a person that were written before the policies were read the way
+    /// they are now.
+    pub outdated: Vec<OutdatedProfile>,
+}
+
+/// A type that somebody made out of a built-in one, before that one was
+/// repaired: the repair is not in the copy.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OutdatedProfile {
+    pub id: String,
+    /// The built-in type it takes the place of, or was made from.
+    pub builtin: String,
+    /// It has the id of that type, so that one is not used at all.
+    pub replaces: bool,
+    #[serde(flatten)]
+    pub apart: ReadsApart,
+}
+
+/// What [`ProfileList::outdated`] is made of. Saving a type again, changed or
+/// not, takes it off the list: somebody has looked at it.
+pub fn outdated(app: &App) -> AppResult<Vec<OutdatedProfile>> {
+    let stored: Vec<StoredProfile> = app.store().list(COLLECTION)?;
+    let stored: Vec<StoredProfile> = stored
+        .into_iter()
+        .filter(|stored| stored.gate < GATE)
+        .collect();
+    if stored.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(find_outdated(&stored, &registry(app), &shipped(app)))
+}
+
+fn find_outdated(
+    stored: &[StoredProfile],
+    current: &Registry,
+    shipped: &Registry,
+) -> Vec<OutdatedProfile> {
+    let mut found: Vec<OutdatedProfile> = stored
+        .iter()
+        .filter_map(|stored| {
+            let mine = current.get(&stored.id)?;
+            let model = made_from(&mine, shipped)?;
+            let apart = own_lines::reads_apart(mine.policy(), model.policy());
+            // One that only extends a built-in type got the repair with it.
+            (apart != ReadsApart::default()).then(|| OutdatedProfile {
+                id: stored.id.clone(),
+                replaces: shipped.get(&stored.id).is_some(),
+                builtin: model.id().to_string(),
+                apart,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found
+}
+
+/// The built-in type a person's own was made from: the one whose id it has, the
+/// one it extends, or the one for the same operating system.
+fn made_from(mine: &Platform, shipped: &Registry) -> Option<Arc<Platform>> {
+    let extends = mine.profile.extends.as_deref().unwrap_or_default();
+    shipped
+        .get(mine.id())
+        .or_else(|| shipped.get(extends).filter(|parent| !parent.is_abstract()))
+        .or_else(|| {
+            let os = mine.profile.os.trim();
+            shipped
+                .platforms()
+                .filter(|other| !other.is_abstract() && !os.is_empty())
+                .find(|other| other.profile.os.eq_ignore_ascii_case(os))
+                .cloned()
+        })
+}
+
+/// Said in the log at every start, until somebody has looked.
+fn warn_of_outdated(store: &Store, current: &Registry) {
+    let Ok(stored) = store.list::<StoredProfile>(COLLECTION) else {
+        return;
+    };
+    let stored: Vec<StoredProfile> = stored
+        .into_iter()
+        .filter(|stored| stored.gate < GATE)
+        .collect();
+    if stored.is_empty() {
+        return;
+    }
+    for one in find_outdated(&stored, current, &Registry::builtin().0) {
+        tracing::warn!(
+            profile = %one.id,
+            builtin = %one.builtin,
+            still_read = ?one.apart.reads_more,
+            no_longer_read = ?one.apart.reads_less,
+            "a device type of yours was written before its built-in type was repaired; compare the two under Settings, Device types, and save yours once"
+        );
+    }
 }
 
 #[derive(Serialize)]
@@ -213,6 +314,7 @@ pub fn list(app: &App) -> AppResult<ProfileList> {
     Ok(ProfileList {
         profiles,
         problems: problems(app),
+        outdated: outdated(app)?,
     })
 }
 
@@ -304,6 +406,7 @@ pub fn save(app: &App, yaml: &str) -> AppResult<ProfileDetail> {
         id: checked.id.clone(),
         yaml: yaml.to_string(),
         updated_at: now_ms(),
+        gate: GATE,
     };
     app.store().put(COLLECTION, &stored.id, &stored)?;
     rebuild(app)?;
@@ -405,6 +508,7 @@ pub fn init(builder: &mut AppBuilder) {
     for problem in &problems {
         tracing::warn!(profile = %problem.id, problems = ?problem.problems, "device type could not be loaded");
     }
+    warn_of_outdated(builder.store(), &registry);
     builder.state(ProfilesState {
         registry: RwLock::new(Arc::new(registry)),
         problems: RwLock::new(problems),

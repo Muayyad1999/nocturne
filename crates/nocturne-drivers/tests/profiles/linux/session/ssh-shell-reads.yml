@@ -1,12 +1,14 @@
 description: >-
   A shell over SSH. The transport authenticated, so the device opens with the
   message of the day and the prompt; the driver must read the hostname out of
-  `user@host:~$` and send nothing of its own afterwards (`cli.init` is empty:
-  this profile does not change the shell's environment). A program the host
+  `user@host:~$` and send one line of its own, which takes the
+  pager away from systemctl and journalctl. A program the host
   does not have is a rejected command, not output. Scripted, not recorded.
 credentials: {username: nocturne, password: secret}
 greeting: "Welcome to Ubuntu 24.04.5 LTS (GNU/Linux 6.8.0-45-generic x86_64)\r\n\r\n  System load:  0.08               Processes:             123\r\n\r\nLast login: Thu Mar  6 09:12:44 2025 from 10.0.0.5\r\nnocturne@core-fw:~$ "
 dialogue:
+  - recv: export SYSTEMD_PAGER=cat PAGER=cat
+    send: "export SYSTEMD_PAGER=cat PAGER=cat\r\nnocturne@core-fw:~$ "
   - recv: uname -snrvm
     send: "uname -snrvm\r\nLinux core-fw 6.8.0-45-generic #45-Ubuntu SMP PREEMPT_DYNAMIC Fri Aug 30 12:02:04 UTC 2024 x86_64\r\nnocturne@core-fw:~$ "
   - recv: cat /proc/uptime

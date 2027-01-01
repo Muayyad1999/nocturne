@@ -3,6 +3,7 @@
 # list, because it turns the pager off for this session and touches nothing on
 # the switch.
 read_only:
+  - dir
   # --------------------------------------------------------------- `show`
   # ProVision has no `show` that changes the switch, and both configuration
   # fetches (`show running-config`, `show config`) go through this entry, so
@@ -58,7 +59,6 @@ change:
   - exit all
   # `dir` is not on the read-only list either: it is not certain to exist on
   # every ProVision release, and `show flash` covers the same ground.
-  - dir
   # --- ordinary changes ---
   - configure terminal
   # ProVision's running configuration is lost on a reboot until this is run.

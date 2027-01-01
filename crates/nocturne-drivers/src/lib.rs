@@ -26,7 +26,7 @@ pub mod expr;
 pub mod hier;
 pub mod ifname;
 pub mod model;
-mod own_lines;
+pub mod own_lines;
 pub mod parse;
 pub mod ping;
 pub mod policy;

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use indexmap::IndexMap;
 use regex::{Regex, RegexBuilder};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::policy::{CommandClass, Policy};
 use crate::profile::Profile;
@@ -19,11 +19,13 @@ use crate::profile::Profile;
 struct Written {
     places: IndexMap<String, Vec<String>>,
     harmful: Vec<String>,
+    compared: Vec<String>,
 }
 
 struct Lines {
     places: IndexMap<String, Vec<Regex>>,
     harmful: Vec<String>,
+    compared: Vec<String>,
 }
 
 fn lines() -> &'static Lines {
@@ -44,8 +46,30 @@ fn lines() -> &'static Lines {
                 .map(|(place, patterns)| (place, patterns.iter().map(compile).collect()))
                 .collect(),
             harmful: written.harmful,
+            compared: written.compared,
         }
     })
+}
+
+/// How two policies read the same lines: the lines that `mine` calls a read and
+/// `other` does not, and the other way round.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ReadsApart {
+    pub reads_more: Vec<String>,
+    pub reads_less: Vec<String>,
+}
+
+pub fn reads_apart(mine: &Policy, other: &Policy) -> ReadsApart {
+    let mut apart = ReadsApart::default();
+    for line in &lines().compared {
+        let reads = |policy: &Policy| policy.classify(line).class == CommandClass::ReadOnly;
+        match (reads(mine), reads(other)) {
+            (true, false) => apart.reads_more.push(line.clone()),
+            (false, true) => apart.reads_less.push(line.clone()),
+            _ => {}
+        }
+    }
+    apart
 }
 
 /// Everything a type sends that it should not, and every read-only pattern that

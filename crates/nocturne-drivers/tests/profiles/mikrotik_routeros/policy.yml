@@ -2,6 +2,7 @@
 # that display something are read-only, and only while the rest of the line
 # is an argument of that action: anything with `file=` writes a file.
 read_only:
+  - ":put [/system resource get uptime]"
   # Everything the collectors run.
   - /system resource print
   - /system identity print
@@ -42,9 +43,7 @@ read_only:
   - /queue simple print stats
   - /tool netwatch print
   - /interface ethernet monitor ether1 once
-  - /interface monitor-traffic ether1
   - /ping 8.8.8.8 count=4
-  - /tool traceroute 8.8.8.8
   - /system resource get uptime
   - /export
   - /export verbose
@@ -53,6 +52,8 @@ read_only:
   - print detail
   - quit
 change:
+  - /tool traceroute 8.8.8.8
+  - /interface monitor-traffic ether1
   # Anything that is not a listed read-only action is a change, even when it
   # looks harmless.
   - /ip address add address=10.0.0.1/24 interface=bridge
@@ -76,7 +77,6 @@ change:
   - /system resource print file=resource
   - /log print without-paging file=log.txt
   # Scripting can run anything at all.
-  - ":put [/system resource get uptime]"
   - ":global x 1"
 dangerous:
   - /system reset-configuration

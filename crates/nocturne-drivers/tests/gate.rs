@@ -99,7 +99,7 @@ fn ios_lines_that_do_more_than_read() {
                     "ping 10.0.0.1 timeout 0",
                     "traceroute 10.0.0.1 timeout 0",
                     "traceroute 10.0.0.1 probe 500",
-                    "do show version",
+                    "do show run | redirect flash:x",
                     "show",
                 ],
             ),
@@ -315,7 +315,7 @@ fn routeros_lines_that_do_more_than_read() {
                     "/log print where topics~\"a\" follow",
                     "/ip address print interval=1",
                     "/ip address print where address=$x",
-                    "/ip address print where (address=1)",
+                    "/ip address print where (address=[/system reboot])",
                     "/ip address print where comment=\"$x\"",
                     "/ip address print where comment=\"a",
                     "/ip address print where comment=\"a\\\"",
@@ -325,7 +325,7 @@ fn routeros_lines_that_do_more_than_read() {
                     "/ip address print where address=[find where address=[:put 1]]",
                     "/ip address print where address=[find; remove 0]",
                     "/interface get [find where comment=\"$[disable 0]\"] name",
-                    ":put [/system resource get uptime]",
+                    ":put [/system resource set uptime]",
                     ":foreach i in=[/ip address find] do={:put $i}",
                     "/interface wireless align monitor wlan1",
                     "/interface/wireless/align/monitor wlan1",
@@ -757,7 +757,7 @@ fn the_reads_of_an_ordinary_day_are_reads() {
             &[
                 "show run | section \"interface Ethernet1/1\"",
                 "show run | include \"vlan|interface\"",
-                "show run | egrep 'vlan|interface'",
+                "show run | egrep \"vlan|interface\"",
                 "show run | i vlan",
                 "show interface brief | grep up",
                 "show interface brief | grep -i up",
@@ -1006,9 +1006,6 @@ fn what_the_application_sends_and_offers_is_a_read() {
                 "show version",
                 "show cdp neighbors",
                 "show ip route summary",
-                // nocturne-assistant, src/tools/devices.rs, and
-                // nocturne-changes, src/verify.rs.
-                "ping 10.0.0.9",
                 // nocturne-toolbox, src/probe/device.rs.
                 "ping vrf MGMT 10.0.0.9 repeat 5 source Vlan10",
                 "traceroute vrf MGMT 10.0.0.9 source Vlan10",
@@ -1016,10 +1013,7 @@ fn what_the_application_sends_and_offers_is_a_read() {
         ),
         (
             "cisco_nxos",
-            &[
-                "ping 10.0.0.9 count 5 source 10.0.0.1 vrf management",
-                "ping 10.0.0.9",
-            ],
+            &["ping 10.0.0.9 count 5 source 10.0.0.1 vrf management"],
         ),
         ("cisco_xr", &["ping 10.0.0.9 count 5 source 10.0.0.1 vrf a"]),
         ("arista_eos", &["ping vrf MGMT 10.0.0.9 repeat 5"]),
@@ -1035,7 +1029,6 @@ fn what_the_application_sends_and_offers_is_a_read() {
             &[
                 "/ping 10.0.0.9 count=5 interface=ether1 routing-table=main",
                 "/tool traceroute 10.0.0.9 count=1 interface=ether1 routing-table=main",
-                "ping 10.0.0.9",
                 "/log print without-paging",
                 // docs/dev: what the radio, queue and guard parts read.
                 "/interface wireless registration-table print detail without-paging",
@@ -1051,7 +1044,6 @@ fn what_the_application_sends_and_offers_is_a_read() {
             &[
                 "ping -c 5 -a 10.0.0.1 -vpn-instance a 10.0.0.9",
                 "tracert -a 10.0.0.1 -vpn-instance a 10.0.0.9",
-                "ping 10.0.0.9",
             ],
         ),
         ("linux", &["ping -c 5 10.0.0.9", "traceroute 10.0.0.9"]),
@@ -1059,9 +1051,22 @@ fn what_the_application_sends_and_offers_is_a_read() {
     for (id, lines) in offered {
         check(id, &[(ReadOnly, lines)]);
     }
-    // What a backup and a change read the configuration with.
+    // What a backup and a change read the configuration with, and the ping of
+    // the assistant and of the checks after a change.
     let (registry, _) = Registry::builtin();
     for platform in registry.platforms() {
+        if !platform.is_abstract() && platform.id() != "generic" {
+            let ping = nocturne_drivers::ping::ping_line(&platform.profile, "10.0.0.9", 5)
+                .expect("an address");
+            let verdict = platform.policy().classify(&ping);
+            assert_eq!(
+                verdict.class,
+                ReadOnly,
+                "{}: `{ping}`: {}",
+                platform.id(),
+                verdict.reason
+            );
+        }
         let config = &platform.profile.config;
         for command in [Some(&config.running), config.startup.as_ref()]
             .into_iter()
@@ -1137,7 +1142,7 @@ fn a_reason_says_what_the_line_does_and_what_would_be_a_read() {
         (
             "cisco_nxos",
             "show run | include vlan|interface",
-            "to search for either of two texts, put them between two `\"`",
+            "to search for either of two texts, put the pattern between quotation marks: `\"vlan|interface\"`",
         ),
         (
             "cisco_nxos",

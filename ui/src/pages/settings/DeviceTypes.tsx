@@ -237,6 +237,36 @@ export function DeviceTypes() {
         </div>
       )}
 
+      {(list.data?.outdated ?? []).map((mine) => (
+        <div key={mine.id} className={styles.note} data-tone="warn">
+          <strong>
+            Your device type <code className="mono">{mine.id}</code>{' '}
+            {mine.replaces
+              ? 'takes the place of a built-in one'
+              : `was made from the built-in ${mine.builtin}`}{' '}
+            and is older than the repair of what may run without your approval.
+          </strong>
+          {mine.reads_more.length > 0 && (
+            <p>
+              It still lets these run, which the built-in type refuses:{' '}
+              <Commands lines={mine.reads_more} />
+            </p>
+          )}
+          {mine.reads_less.length > 0 && (
+            <p>
+              It refuses these, which the built-in type lets run: <Commands lines={mine.reads_less} />
+            </p>
+          )}
+          <p>
+            Compare the <code className="mono">policy</code> of the two, then save yours once, changed
+            or not, and this note goes away.
+          </p>
+          <Button size="sm" icon={FileCode} onClick={() => setOpen({ id: mine.id, yaml: '' })}>
+            Open {mine.id}
+          </Button>
+        </div>
+      ))}
+
       <Group
         title="Device types"
         description="A device type says how to recognise a platform, how to log in to it, what to run to read it, and how its configuration is written."
@@ -312,6 +342,15 @@ export function DeviceTypes() {
 
     </div>
   );
+}
+
+function Commands({ lines }: { lines: string[] }) {
+  return lines.map((line, index) => (
+    <span key={line}>
+      {index > 0 && ', '}
+      <code className="mono">{line}</code>
+    </span>
+  ));
 }
 
 /** `kv`, or the single key of `{ntc: …}` / `{regex: …}` / `{json: …}`. */

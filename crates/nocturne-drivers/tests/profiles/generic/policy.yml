@@ -7,8 +7,8 @@ read_only:
   - /interface print detail
   - print
   - uname -a
-  - ping 10.0.0.1
 change:
+  - ping 10.0.0.1
   - configure terminal
   - system-view
   - commit confirmed 5

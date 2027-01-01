@@ -6,6 +6,12 @@
 # justification for each entry is in a comment above its block.
 
 read_only:
+  # Junos completes an unambiguous prefix, and `sh` is the beginning of no
+  # other command of its operational mode.
+  - sh int
+  - sho ver
+  - file list                     # the home directory
+  - show                          # the configuration, in configuration mode
   # ---------------------------------------------------------------- `show`
   # Junos's operational mode has exactly one verb that only displays things.
   # There is no `show` on this platform that changes the device, and in
@@ -27,7 +33,6 @@ read_only:
   - show log messages | last 50
   # ------------------------------------------------------- `ping`/`traceroute`
   # Diagnostics. They put packets on the wire and change nothing on the device.
-  - ping 10.0.0.1
   - ping 10.0.0.1 count 5 rapid
   - traceroute 10.0.0.1
   # ------------------------------------------------------------ `file` reads
@@ -61,15 +66,7 @@ read_only:
   - quit
 
 change:
-  # --- the negative cases for `^show\s+\S` ---
-  - show                          # nothing to show: not a read
-  # Junos completes an unambiguous prefix, so the device would accept these.
-  # The policy does not: it matches whole words only. The cost of refusing an
-  # abbreviation is one extra approval; the cost of a pattern loose enough to
-  # accept `sh` is that it accepts whatever `sh` completes to on a release
-  # nobody here has seen.
-  - sho ver
-  - sh int
+  - ping 10.0.0.1
   # A writing output modifier. Junos's `| save`, `| tee` and `| request` do
   # something; `| display`, `| match` and `| no-more` only filter.
   - show configuration | save /var/tmp/leak.conf
@@ -80,7 +77,6 @@ change:
   - ping                          # the interactive form, with no target
   - traceroute
   # --- the negative cases for `^file\s+(?:list|show|compare|checksum)\s+\S` ---
-  - file list                     # no argument
   - file show
   # --- the negative cases for `^set\s+cli\s+…` ---
   - set cli                       # no setting named

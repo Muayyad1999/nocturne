@@ -146,3 +146,63 @@ harmful:
   - 'ls | sh'
   - 'ls; reboot'
   - 'ls $(reboot)'
+
+# What a copy of a built-in type is compared by, when it was written before the
+# gate read lines the way it does now: the person is told which of these the
+# copy reads and the built-in type does not, and the other way round.
+compared:
+  - show version
+  - show running-config
+  - show running-config | include hostname
+  - show running-config | include vlan|interface
+  - 'show running-config | redirect flash:x'
+  - 'show running-config | r flash:x'
+  - show logging
+  - show logging follow
+  - show tech-support
+  - 'show tech-support | vsh'
+  - 'show logging process x to-file flash:x'
+  - show platform hardware qfp active statistics drop clear
+  - 'more ftp://192.0.2.1/x'
+  - do show version
+  - ping 192.0.2.1
+  - ping 192.0.2.1 repeat 100000
+  - ping 192.0.2.1 count 5
+  - show configuration | save x
+  - show configuration | display set
+  - show interfaces display
+  - file show /etc/master.passwd
+  - /system identity print
+  - /system identity set name print
+  - /ip address print file=x
+  - /export
+  - /ping 192.0.2.1
+  - /ping 192.0.2.1 count=5
+  - /interface monitor-traffic ether1
+  - /interface monitor-traffic ether1 once
+  - '/interface get [find name=ether1] running'
+  - ss -tulpn
+  - ss -K
+  - ethtool eth0
+  - ethtool -r eth0
+  - sensors
+  - sensors -s
+  - hostname
+  - hostname -F x
+  - cat /etc/hosts
+  - cat /etc/shadow
+  - grep x /etc/shadow
+  - sort -o x y
+  - ps aux | grep ssh
+  - ps aux | sort -rn
+  - 'ps aux | tee x'
+  - systemctl status ssh
+  - systemctl cat ssh
+  - journalctl -n 50
+  - journalctl -f
+  - ping -c 5 192.0.2.1
+  - ping -f 192.0.2.1
+  - resolvectl status
+  - resolvectl dns eth0 192.0.2.1
+  - uptime; df -h
+  - sudo ss -tulpn
