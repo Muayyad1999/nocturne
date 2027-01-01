@@ -141,6 +141,7 @@ pub fn finish<F: Storage>(file: &mut F) -> Result<Made, Error> {
     let mut index = Index::read(file, length)?;
     if free.kind != *b"free" || free.end - free.start != 16 {
         // A finished one has its data there, and its index behind that.
+        index.readable()?;
         return Ok(made(&index, length, 0));
     }
     while let Some(&(start, _)) = index.pieces.last() {
@@ -156,6 +157,8 @@ pub fn finish<F: Storage>(file: &mut F) -> Result<Made, Error> {
         .last()
         .map(|&(_, end)| end)
         .ok_or(Error::Empty)?;
+    // A film without a picture, or whose head is spoilt, is left as it is.
+    index.readable()?;
     file.cut(end)?;
     let moov = index.write();
     file.seek(SeekFrom::Start(end))?;

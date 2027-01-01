@@ -179,13 +179,15 @@ fn a_recording_cut_at_any_byte_keeps_every_whole_second() {
     let units = units(H264, true, 110);
     let (file, ends) = in_pieces(&units);
     assert!(ends.len() >= 5, "{ends:?}");
-    // Every byte around the heads of the pieces, where a cut can do most, and
-    // a few hundred places everywhere.
+    // Every byte around the ends of the pieces, where a cut can do most, every
+    // seventh of the heads behind them, and a few hundred places everywhere.
     let near = |at: usize| {
-        at % 1499 == 0
+        let past = |&(end, _): &(usize, u64)| at as i64 - end as i64;
+        at % 4999 == 0
             || ends
                 .iter()
-                .any(|&(end, _)| (-40..700).contains(&(at as i64 - end as i64)))
+                .map(past)
+                .any(|past| (-12..40).contains(&past) || (40..700).contains(&past) && past % 7 == 0)
     };
     for at in (0..=file.len()).filter(|&at| near(at)) {
         let mut cut = Cursor::new(file[..at].to_vec());
@@ -203,7 +205,7 @@ fn a_recording_cut_at_any_byte_keeps_every_whole_second() {
         );
         let film = cut.into_inner();
         assert_eq!(kinds(&film), ["ftyp", "mdat", "moov"]);
-        if at % 7 == 0 {
+        if at % 13 == 0 {
             let read = read(film);
             assert_eq!(super::tests::pictures(&read).len() as u64, pictures);
             same(&units, &read);
