@@ -1,0 +1,32 @@
+[
+ {
+  "name": "a question that writes may go out",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "Class::Read => read && !writes(rendered),",
+  "new": "Class::Read => read,",
+  "test": "cargo test -p nocturne-drivers --lib -- a_question_that_becomes_an_order"
+ },
+ {
+  "name": "a field that was not in the answer is written",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests::behaviour::a_field_the_device",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/web/setting.rs",
+    "Put::One(path, value) => tree.put(path, value.clone()),",
+    "Put::One(path, value) => tree.put(path, value.clone()) || tree.add(path, value.clone()) || true,"
+   ],
+   [
+    "crates/nocturne-drivers/src/web/field.rs",
+    "let old = spot.root.text_at(&path).ok_or(NOT_THERE)?;\n        let new = write_one",
+    "let old = spot.root.text_at(&path).unwrap_or_else(|| Value::from(\"0\"));\n        let new = write_one"
+   ]
+  ]
+ },
+ {
+  "name": "the next way is tried after a refusal",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "            if !matches!(\n                heard.outcome,\n                Outcome::Done | Outcome::Absent | Outcome::NotAsked\n            ) {",
+  "new": "            if false {",
+  "test": "cargo test -p nocturne-drivers --lib -- the_next_way_is_tried"
+ }
+]
