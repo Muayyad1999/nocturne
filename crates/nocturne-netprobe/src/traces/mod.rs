@@ -131,6 +131,7 @@ pub struct Told {
     pub then: Vec<Trace>,
     /// `None` when it answered.
     pub(crate) end: Option<End>,
+    pub(crate) knocked: Knocked,
 }
 
 /// Why there was no answer, as far as it decides whether to go on asking.
@@ -211,6 +212,7 @@ impl Fail {
             seen: vec![Observation::nothing(field, self.state, at, via).because(&self.why)],
             then: Vec::new(),
             end: Some(self.end),
+            knocked: Knocked::default(),
         }
     }
 }
@@ -221,6 +223,7 @@ impl Told {
             seen,
             then: Vec::new(),
             end: None,
+            knocked: Knocked::default(),
         }
     }
 }
@@ -469,61 +472,87 @@ async fn knock(dial: &dyn Dial, limits: &Limits, ports: &[u16], at: i64) -> Told
         .buffered(manners::AT_ONCE)
         .collect()
         .await;
-    let of = |wanted: &dyn Fn(&Result<(), Fail>) -> bool| -> Vec<u16> {
-        found
-            .iter()
-            .filter(|(_, result)| wanted(result))
-            .map(|(port, _)| *port)
-            .collect()
-    };
-    let open = of(&|result| result.is_ok());
-    let closed = of(&|result| matches!(result, Err(fail) if fail.state == State::Closed));
-    let left = of(&|result| matches!(result, Err(fail) if fail.state == State::NotAsked));
-    let silent = of(
-        &|result| matches!(result, Err(fail) if !matches!(fail.state, State::Closed | State::NotAsked)),
-    );
-    // "None of these is open" and "nothing came back at all" are two different things.
-    let note = [
-        ("closed", &closed),
-        ("no answer", &silent),
-        ("not asked", &left),
-    ]
-    .into_iter()
-    .filter(|(_, ports)| !ports.is_empty())
-    .map(|(word, ports)| format!("{word}: {}", list(ports)))
-    .collect::<Vec<_>>()
-    .join("; ");
-    let observation = |field: &str| {
-        let seen = if !open.is_empty() {
-            Observation::value(
-                field,
-                open.iter().copied().map(Value::from).collect::<Vec<_>>(),
-                at,
-                &via,
-            )
-        } else if !closed.is_empty() {
-            Observation::nothing(field, State::Empty, at, &via)
-        } else if !silent.is_empty() {
-            Observation::nothing(field, State::Timeout, at, &via)
-        } else {
-            Observation::nothing(field, State::NotAsked, at, &via)
-        };
-        if note.is_empty() {
-            seen
-        } else {
-            seen.because(&note)
+    let mut knocked = Knocked::default();
+    for (port, result) in found {
+        match result {
+            Ok(()) => knocked.open.push(port),
+            Err(fail) => match fail.state {
+                State::Closed => knocked.closed.push(port),
+                State::NotAsked => knocked.left.push(port),
+                _ => knocked.silent.push(port),
+            },
         }
-    };
-    // `ports.any` is where ports of every protocol are looked for that say "leave it alone".
-    let seen = vec![observation("ports.tcp"), observation("ports.any")];
+    }
+    let end = knocked.nobody_answered().then_some(End::Silent);
     Told {
-        seen,
+        seen: knocked.seen(at, &via),
         then: Vec::new(),
-        end: if open.is_empty() && closed.is_empty() {
-            Some(End::Silent)
-        } else {
-            None
-        },
+        end,
+        knocked,
+    }
+}
+
+/// What knocking at ports brought.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Knocked {
+    pub open: Vec<u16>,
+    closed: Vec<u16>,
+    silent: Vec<u16>,
+    left: Vec<u16>,
+}
+
+impl Knocked {
+    fn nobody_answered(&self) -> bool {
+        self.open.is_empty() && self.closed.is_empty()
+    }
+
+    /// Takes in what was found at other ports of the same device.
+    pub fn join(&mut self, more: Knocked) {
+        self.open.extend(more.open);
+        self.closed.extend(more.closed);
+        self.silent.extend(more.silent);
+        self.left.extend(more.left);
+    }
+
+    /// "None of these is open" and "nothing came back at all" are two different things.
+    pub fn seen(&self, at: i64, via: &str) -> Vec<Observation> {
+        if *self == Knocked::default() {
+            return Vec::new();
+        }
+        let note = [
+            ("closed", &self.closed),
+            ("no answer", &self.silent),
+            ("not asked", &self.left),
+        ]
+        .into_iter()
+        .filter(|(_, ports)| !ports.is_empty())
+        .map(|(word, ports)| format!("{word}: {}", list(ports)))
+        .collect::<Vec<_>>()
+        .join("; ");
+        // `ports.any` is where ports of every protocol are looked for that say "leave it alone".
+        ["ports.tcp", "ports.any"]
+            .into_iter()
+            .map(|field| {
+                let seen = if !self.open.is_empty() {
+                    let open: Vec<Value> = self.open.iter().copied().map(Value::from).collect();
+                    Observation::value(field, open, at, via)
+                } else {
+                    let state = if !self.closed.is_empty() {
+                        State::Empty
+                    } else if !self.silent.is_empty() {
+                        State::Timeout
+                    } else {
+                        State::NotAsked
+                    };
+                    Observation::nothing(field, state, at, via)
+                };
+                if note.is_empty() {
+                    seen
+                } else {
+                    seen.because(&note)
+                }
+            })
+            .collect()
     }
 }
 

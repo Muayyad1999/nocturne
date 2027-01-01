@@ -299,9 +299,8 @@ pub(super) async fn page(
         .into_iter()
         .collect();
     Ok(Told {
-        seen,
         then,
-        end: None,
+        ..Told::answered(seen)
     })
 }
 

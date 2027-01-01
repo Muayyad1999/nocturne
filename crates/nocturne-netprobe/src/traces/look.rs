@@ -25,7 +25,7 @@ use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::Instant;
 
-use super::{Dial, Duplex, End, Limits, Told, Trace, ask};
+use super::{Dial, Duplex, End, Knocked, Limits, Told, Trace, ask};
 use crate::manners::{self, Pace};
 use crate::util;
 
@@ -133,6 +133,7 @@ pub async fn first_look(dial: &dyn Dial, look: &Look<'_>) -> Looked {
         look,
         dial: &watched,
         seen: Mutex::new(Vec::new()),
+        ports: Mutex::default(),
         gave_up: Mutex::new(HashMap::new()),
     };
     let whole = tokio::time::timeout(Duration::from_millis(look.within_ms), round.all()).await;
@@ -193,6 +194,7 @@ struct Round<'a> {
     look: &'a Look<'a>,
     dial: &'a Watched<'a>,
     seen: Mutex<Vec<Observation>>,
+    ports: Mutex<Knocked>,
     gave_up: Mutex<HashMap<Family, u32>>,
 }
 
@@ -216,7 +218,6 @@ impl Round<'_> {
             .filter(|port| !CAREFUL_PORTS.contains(port))
             .collect();
         self.run(vec![Trace::Ports(ports)]).await;
-        self.join_ports();
         if self.is_careful() {
             return Some(Left::Careful);
         }
@@ -364,15 +365,28 @@ impl Round<'_> {
             let Some((family, told)) = under_way.next().await else {
                 return;
             };
-            let Told { seen, then, end } = told;
+            let Told {
+                seen,
+                then,
+                end,
+                knocked,
+            } = told;
             if matches!(end, Some(End::Closed | End::Silent | End::Reset)) {
                 let mut gave_up = self.gave_up.lock().unwrap_or_else(PoisonError::into_inner);
                 *gave_up.entry(family).or_default() += 1;
             }
-            self.seen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend(seen);
+            let mut known = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            if knocked == Knocked::default() {
+                known.extend(seen);
+            } else {
+                // Knocked at in several goes, and one observation.
+                known.retain(|seen| !seen.field.starts_with("ports."));
+                let via = self.dial.address().to_string();
+                let mut ports = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
+                ports.join(knocked);
+                known.extend(ports.seen(util::now_ms(), &via));
+            }
+            drop(known);
             waiting.extend(then);
         }
     }
@@ -419,40 +433,8 @@ impl Round<'_> {
     }
 
     fn open_ports(&self) -> Vec<u16> {
-        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.iter()
-            .filter(|seen| seen.field == "ports.tcp")
-            .filter_map(|seen| seen.value.as_array())
-            .flatten()
-            .filter_map(|port| u16::try_from(port.as_u64()?).ok())
-            .collect()
-    }
-
-    /// The ports were knocked at in several goes; they are one observation.
-    fn join_ports(&self) {
-        let open = self.open_ports();
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        for field in ["ports.tcp", "ports.any"] {
-            let (of, mut others): (Vec<Observation>, Vec<Observation>) =
-                seen.drain(..).partition(|seen| seen.field == field);
-            let notes: Vec<&str> = of.iter().filter_map(|seen| seen.note.as_deref()).collect();
-            let notes = notes.join("; ");
-            // "Empty" is the strongest of the words without a value: something did answer.
-            let best = of
-                .iter()
-                .find(|seen| seen.state == State::Value)
-                .or_else(|| of.iter().find(|seen| seen.state == State::Empty))
-                .or(of.last());
-            if let Some(best) = best {
-                let mut one = best.clone();
-                if one.state == State::Value {
-                    one.value = open.clone().into();
-                }
-                one.note = (!notes.is_empty()).then_some(notes);
-                others.insert(0, one);
-            }
-            *seen = others;
-        }
+        let ports = self.ports.lock().unwrap_or_else(PoisonError::into_inner);
+        ports.open.clone()
     }
 }
 
