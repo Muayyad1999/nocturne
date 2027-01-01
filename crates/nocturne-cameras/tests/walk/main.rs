@@ -177,8 +177,7 @@ async fn no_method_event_log_or_file_carries_a_secret() {
     }
     assert!(heard > 0);
     common::no_secret("the log", &log.text());
-    for file in common::files(folder.path()) {
-        let bytes = std::fs::read(&file).unwrap();
+    for (file, bytes) in common::files(folder.path()) {
         assert!(
             !bytes
                 .windows(common::PASSWORD.len())

@@ -143,9 +143,13 @@ test('the password of a list stands on no screen, in no log and in no file', asy
     }
   }
   expect(world.backend.log()).not.toContain(MARKED.password);
-  const files = await readdir(world.backend.dataDir, { recursive: true, withFileTypes: true });
-  for (const file of files.filter((one) => one.isFile())) {
-    const bytes = await readFile(join(file.parentPath, file.name)).catch(() => Buffer.alloc(0));
+  const files = (await readdir(world.backend.dataDir, { recursive: true, withFileTypes: true }))
+    // `-shm` holds locks and numbers of pages, never a page, and Windows does
+    // not let it be read while the program runs.
+    .filter((file) => file.isFile() && !file.name.endsWith('-shm'));
+  expect(files.some((file) => file.name.endsWith('-wal'))).toBe(true);
+  for (const file of files) {
+    const bytes = await readFile(join(file.parentPath, file.name));
     expect(bytes.includes(MARKED.password), file.name).toBe(false);
   }
 });

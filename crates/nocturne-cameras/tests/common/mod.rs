@@ -266,18 +266,42 @@ pub fn no_secret(where_it_stands: &str, text: &str) {
     }
 }
 
-pub fn files(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
-    std::fs::read_dir(folder)
-        .unwrap()
-        .flat_map(|entry| {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                files(&path)
-            } else {
-                vec![path]
-            }
+/// Every file under the folder a running program keeps, with what is in it.
+///
+/// One is left out: the `-shm` beside a database. It holds the numbers of
+/// pages and the locks on them, never a page, and Windows refuses to read the
+/// locked part while the program runs. What was written is in the database
+/// and in its `-wal`, and both are read.
+pub fn files(folder: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn all(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .flat_map(|entry| {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    all(&path)
+                } else {
+                    vec![path]
+                }
+            })
+            .collect()
+    }
+    let read: Vec<_> = all(folder)
+        .into_iter()
+        .filter(|path| !path.to_string_lossy().ends_with("-shm"))
+        .map(|path| {
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|err| panic!("{} cannot be read: {err}", path.display()));
+            (path, bytes)
         })
-        .collect()
+        .collect();
+    assert!(
+        read.iter()
+            .any(|(path, bytes)| { path.to_string_lossy().ends_with("-wal") && !bytes.is_empty() }),
+        "what the program wrote last is not among {read:?}",
+        read = read.iter().map(|(path, _)| path).collect::<Vec<_>>()
+    );
+    read
 }
 
 /// Everything this program logs from here on, at every level.

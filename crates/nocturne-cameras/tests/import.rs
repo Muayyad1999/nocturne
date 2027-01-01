@@ -177,8 +177,7 @@ async fn a_list_is_gone_from_the_disk_once_it_was_read() {
     net.add(json!({"rows": whole["rows"], "how": "import", "logins": whole["logins"]}))
         .await;
     let mut looked_at = 0;
-    for entry in files(folder.path()) {
-        let bytes = std::fs::read(&entry).unwrap();
+    for (entry, bytes) in files(folder.path()) {
         looked_at += 1;
         assert!(
             !bytes
