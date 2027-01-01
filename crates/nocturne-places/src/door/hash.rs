@@ -89,10 +89,8 @@ pub fn is_what_was_shown(app: &App, shown: &str, prepared: &Prepared) -> AppResu
         let on = row
             .at
             .map_or_else(String::new, |at| format!(" on {}", super::day(at)));
-        return Err(
-            AppError::conflict(format!("{why} {by} was quicker{on}."))
-                .with_details(json!({ "rows": [row] })),
-        );
+        return Err(AppError::conflict(format!("{why} {by} was quicker{on}."))
+            .with_details(json!({ "rows": [row] })));
     }
     let why = match prepared.answer.first_stop() {
         Some(stop) => format!("since you looked: {}", stop.text),

@@ -61,8 +61,14 @@ async fn follow(app: App, mut events: tokio::sync::broadcast::Receiver<nocturne_
 }
 
 async fn clear_up(app: &App) {
-    said("what belongs to a deleted lab", labs_that_are_gone(app).await);
-    said("the codes of a deleted device", secrets_of_the_gone(app).await);
+    said(
+        "what belongs to a deleted lab",
+        labs_that_are_gone(app).await,
+    );
+    said(
+        "the codes of a deleted device",
+        secrets_of_the_gone(app).await,
+    );
 }
 
 fn said(what: &str, done: AppResult<()>) {

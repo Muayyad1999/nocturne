@@ -57,14 +57,24 @@ pub fn site_text(view: &View<'_>, place: &Ref) -> Option<String> {
     })
 }
 
+/// Whether a Site that is empty gets one.
+pub struct Fill<'a> {
+    /// As somebody said for this list.
+    pub asked: Option<bool>,
+    /// As the settings have it beforehand.
+    pub ticked: bool,
+    /// Devices the list put somewhere. They count as moved when somebody
+    /// asked, also where they stood there already.
+    pub named: &'a [Ref],
+}
+
 /// Look at every device this list moves, or moves the place of, and write
 /// into the draft what its record will remember.
 pub async fn plan(
     app: &App,
     before: &Picture,
     draft: &mut Draft,
-    asked: Option<bool>,
-    ticked: bool,
+    fill: Fill<'_>,
 ) -> AppResult<Sites> {
     let mut sites = Sites::default();
     let mut texts: HashMap<Ref, Option<String>> = HashMap::new();
@@ -72,6 +82,9 @@ pub async fn plan(
     // moved with them in it.
     let mut moved: BTreeSet<Ref> = BTreeSet::new();
     let mut along: BTreeSet<Ref> = BTreeSet::new();
+    if fill.asked == Some(true) {
+        moved.extend(fill.named.iter().cloned());
+    }
     for change in draft.changes() {
         match change.row().map(|row| &row.body) {
             Some(Body::Gear(_)) => {
@@ -166,7 +179,7 @@ pub async fn plan(
     let selects = who_selects(app, empty.keys().chain(follow.keys().map(|(from, _)| from))).await;
     for (text, devices) in empty {
         let others = selects.get(&text).cloned().unwrap_or_default();
-        let fill = asked.unwrap_or(ticked && others.is_empty());
+        let fill = fill.asked.unwrap_or(fill.ticked && others.is_empty());
         for other in &others {
             sites.touches.push(format!("{other} by Site {text}"));
         }
@@ -291,11 +304,8 @@ pub async fn into_the_inventory(app: &App, writes: &[SiteWrite]) -> AppResult<()
             .push(&write.device_id);
     }
     for (text, ids) in by_text {
-        app.rpc(
-            "devices.bulk_update",
-            json!({"ids": ids, "site": text}),
-        )
-        .await?;
+        app.rpc("devices.bulk_update", json!({"ids": ids, "site": text}))
+            .await?;
     }
     Ok(())
 }

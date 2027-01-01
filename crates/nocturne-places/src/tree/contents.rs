@@ -237,10 +237,7 @@ pub fn contents(app: &App, params: &ContentsParams) -> AppResult<Rows<ThingRow>>
     let (rows, next) = page.cut(&all, Ref::to_string);
     let now = now_ms();
     Ok(Rows {
-        rows: rows
-            .iter()
-            .map(|of| ThingRow::of(&view, of, now))
-            .collect(),
+        rows: rows.iter().map(|of| ThingRow::of(&view, of, now)).collect(),
         next,
         total: all.len(),
     })
@@ -263,13 +260,13 @@ fn in_tray(view: &View<'_>, tray: Tray) -> Vec<Ref> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    use serde_json::json;
 
     #[test]
     fn units_are_said_as_they_stand_on_the_rails() {
-        let up = Frame {
-            units: 42,
-            ..Frame::default()
-        };
+        // As a rack of 42 units is sent, and no more.
+        let up: Frame =
+            serde_json::from_value(json!({"form": "cabinet", "units": 42})).expect("a frame");
         let down = Frame {
             from: CountedFrom::Top,
             ..up.clone()

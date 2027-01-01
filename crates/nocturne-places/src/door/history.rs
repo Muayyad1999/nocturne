@@ -4,8 +4,8 @@ use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Ref, RefKind};
 use nocturne_cabling::model::{Who, WhoKind};
 use nocturne_cabling::op::Said;
-use rusqlite::types::Value as Sql;
 use rusqlite::params_from_iter;
+use rusqlite::types::Value as Sql;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -121,7 +121,10 @@ pub fn history(app: &App, params: HistoryParams) -> AppResult<HistoryPage> {
     // The next page begins after the last step of this one, so that a step
     // written meanwhile does not push one out of sight.
     if let Some(before) = page.after() {
-        add("id < ?", Sql::Integer(i64::try_from(before).unwrap_or(i64::MAX)));
+        add(
+            "id < ?",
+            Sql::Integer(i64::try_from(before).unwrap_or(i64::MAX)),
+        );
     }
     if let Some(said) = &params.of {
         let of = whose(app, said)?;
@@ -139,9 +142,8 @@ pub fn history(app: &App, params: HistoryParams) -> AppResult<HistoryPage> {
     if !params.kinds.is_empty() {
         let mut any = Vec::new();
         for word in &params.kinds {
-            let kind = RefKind::from_word(word).ok_or_else(|| {
-                AppError::invalid(format!("`{word}` is not a kind of record"))
-            })?;
+            let kind = RefKind::from_word(word)
+                .ok_or_else(|| AppError::invalid(format!("`{word}` is not a kind of record")))?;
             values.push(Sql::Text(format!("{}:%", kind.word())));
             any.push(format!("ref LIKE ?{}", values.len()));
         }
@@ -213,16 +215,16 @@ fn one(app: &App, step: i64) -> AppResult<HistoryPage> {
 
 fn change(row: StepRow, names: &std::collections::BTreeMap<Ref, String>) -> HistoryChange {
     let read = |value: &Option<Value>| row.read(value.as_ref()).ok().flatten();
-    let fields = fields_that_differ(
-        read(&row.before).as_ref(),
-        read(&row.after).as_ref(),
-    );
+    let fields = fields_that_differ(read(&row.before).as_ref(), read(&row.after).as_ref());
     // As every record is answered: with its `ref` and the step that wrote it.
     let whole = |value: Option<Value>| {
         value.map(|value| {
             let mut whole = Map::new();
             whole.insert("ref".into(), Value::String(row.of.to_string()));
-            let rev = value.pointer("/src/step").cloned().unwrap_or(Value::from(0));
+            let rev = value
+                .pointer("/src/step")
+                .cloned()
+                .unwrap_or(Value::from(0));
             whole.insert("rev".into(), rev);
             if let Value::Object(fields) = value {
                 whole.extend(fields);

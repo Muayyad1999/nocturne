@@ -68,7 +68,8 @@ impl Doing<'_> {
         let wanted = Wanted::of(kinds)
             .near(from.near.as_ref())
             .in_lab(from.lab.as_deref());
-        match ident::find(&view, &text, wanted) {
+        let found = or_real(wanted, |wanted| ident::find(&view, &text, wanted));
+        match found {
             Ok(found) => {
                 let others = others(&view, &found);
                 self.said.extend(others);
@@ -98,7 +99,8 @@ impl Doing<'_> {
         let wanted = Wanted::of(&kinds)
             .near(from.near.as_ref())
             .in_lab(from.lab.as_deref());
-        match ident::find_ports(&view, &text, wanted) {
+        let found = or_real(wanted, |wanted| ident::find_ports(&view, &text, wanted));
+        match found {
             Ok(all) => {
                 let others: Vec<Problem> = all
                     .iter()
@@ -109,6 +111,21 @@ impl Doing<'_> {
             }
             Err(miss) => Err(missed(&view, miss, &kinds, wanted)),
         }
+    }
+}
+
+/// What is asked from within a lab and is not there may be real. Then it is
+/// that one which is meant, and at the end of the list somebody is told that
+/// the two do not go together, and not that there is no such thing.
+fn or_real<'w, T>(
+    wanted: Wanted<'w>,
+    find: impl Fn(Wanted<'w>) -> Result<T, Miss>,
+) -> Result<T, Miss> {
+    match find(wanted) {
+        Err(miss @ Miss::Nothing { .. }) if wanted.lab.is_some() => {
+            find(wanted.in_lab(None)).map_err(|_| miss)
+        }
+        found => found,
     }
 }
 

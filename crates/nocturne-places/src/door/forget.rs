@@ -249,7 +249,17 @@ async fn prepare(
     if let Some(wrong) = ops::at_the_end(&draft, &base, &moment).into_iter().next() {
         return Err(AppError::invalid(wrong.problem.text));
     }
-    let sites = sites::plan(app, &base, &mut draft, Some(false), false).await?;
+    let sites = sites::plan(
+        app,
+        &base,
+        &mut draft,
+        sites::Fill {
+            asked: Some(false),
+            ticked: false,
+            named: &[],
+        },
+    )
+    .await?;
     // The words of an import are kept with everything that was made of a row.
     let rows = base
         .records
@@ -636,7 +646,10 @@ impl Erase {
     }
 
     fn is_in(&self, text: &str) -> bool {
-        self.stood.texts.iter().any(|one| found_in(text, one).is_some())
+        self.stood
+            .texts
+            .iter()
+            .any(|one| found_in(text, one).is_some())
     }
 
     /// A sentence without any of them.

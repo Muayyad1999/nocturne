@@ -1,7 +1,7 @@
 //! Things: made, changed, put somewhere, taken out of service, removed.
 
 use nocturne_app::util::new_id;
-use nocturne_cabling::ident::{Names, Ref, Sockets, same_name};
+use nocturne_cabling::ident::{self, Names, Ref, Sockets, same_name};
 use nocturne_cabling::model::{At, Body, End, Gear, GearState, MAX_UNITS, PlaceKind};
 use nocturne_cabling::op::{Cables, GearOp, Op, PutGear, RemoveGear, RetireGear, SaveGear};
 use nocturne_cabling::rules::{Code, Problem};
@@ -254,7 +254,7 @@ impl Doing<'_> {
                     .place
                     .as_ref()
                     .and_then(|place| self.view().place(place)?.frame.as_ref())
-                    .map_or(MAX_UNITS, |frame| u32::from(frame.units));
+                    .map_or(MAX_UNITS, |frame| frame.units);
                 if *h == 0 || u.saturating_add(*h) > units * 2 {
                     return Err(stop(
                         Code::WrongValue,
@@ -371,6 +371,7 @@ impl Doing<'_> {
             }
             Some(Cables::TakeOut) => {
                 for cable in &cables {
+                    self.unname(cable, None);
                     self.draft.remove(cable);
                 }
                 if !cables.is_empty() {

@@ -255,11 +255,7 @@ fn may_be_written(app: &App, request: &Request, prepared: &Prepared) -> AppResul
 }
 
 /// `conflict`, with what, who and when.
-pub(crate) fn changed_since(
-    app: &App,
-    moved: &[Ref],
-    prepared: &Prepared,
-) -> AppResult<AppError> {
+pub(crate) fn changed_since(app: &App, moved: &[Ref], prepared: &Prepared) -> AppResult<AppError> {
     let rows = moved
         .iter()
         .map(|of| moved_row(app, of, prepared))

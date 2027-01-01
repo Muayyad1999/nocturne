@@ -7,18 +7,18 @@ use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Names, Ref, RefKind};
 use nocturne_cabling::model::{How, Who};
-use nocturne_cabling::op::{MAX_OPS, Op, PlaceOp};
+use nocturne_cabling::op::{GearOp, MAX_OPS, Op, PlaceOp};
 use nocturne_cabling::rules::{Code, Level, clean_name, clean_note};
 use serde_json::{Map, Value, json};
 
 use super::forget::Forgetting;
-use super::sites::{self, Sites};
+use super::sites::{self, Fill, Sites};
 use super::step::{self, Sent, Why};
 use super::types::{Applied, AppliedOp, Request, Status, day};
 use super::{Make, hash, too_many};
 use crate::ops::{self, Moment, Outcome, Ran, SecretMove};
 use crate::out::Caller;
-use crate::picture::{Change, Draft, Picture};
+use crate::picture::{Change, Draft, Picture, View};
 use crate::secret::Text;
 use crate::settings::{self, PlacesSettings};
 
@@ -130,18 +130,24 @@ impl Request {
         }
         let line = |what: &str, text: &mut Option<String>| -> AppResult<()> {
             if let Some(text) = text {
-                *text = clean_name(what, text).map_err(|problem| AppError::invalid(problem.text))?;
+                *text =
+                    clean_name(what, text).map_err(|problem| AppError::invalid(problem.text))?;
             }
             Ok(())
         };
         line("the title", &mut self.title)?;
         line("the ticket", &mut self.ticket)?;
         line("the run", &mut self.run)?;
-        if self.once.as_ref().is_some_and(|once| once.trim().is_empty() || once.len() > 200) {
+        if self
+            .once
+            .as_ref()
+            .is_some_and(|once| once.trim().is_empty() || once.len() > 200)
+        {
             return Err(AppError::invalid("`once` has 1 to 200 characters"));
         }
         for why in self.whys.values_mut() {
-            *why = clean_note("the reason", why).map_err(|problem| AppError::invalid(problem.text))?;
+            *why =
+                clean_note("the reason", why).map_err(|problem| AppError::invalid(problem.text))?;
         }
         if self.at.is_some_and(|at| at <= 0) || self.clock.is_some_and(|clock| clock <= 0) {
             return Err(AppError::invalid(
@@ -162,11 +168,7 @@ impl Request {
 
 /// Work it out somewhere else than where everybody's questions are answered,
 /// if it is long.
-async fn work(
-    base: &Picture,
-    request: &Arc<Request>,
-    moment: &Moment,
-) -> AppResult<Ran> {
+async fn work(base: &Picture, request: &Arc<Request>, moment: &Moment) -> AppResult<Ran> {
     if request.items.len() < 50 {
         return Ok(ops::run(base, &request.items, &request.whys, moment));
     }
@@ -204,8 +206,11 @@ pub(super) async fn list(
         app,
         &base,
         &mut draft,
-        request.fill_site,
-        settings.fill_site,
+        Fill {
+            asked: request.fill_site,
+            ticked: settings.fill_site,
+            named: &put_somewhere(request, &outcomes),
+        },
     )
     .await?;
     let mut prepared = Prepared::of(base, draft, caller.who.clone(), moment.at);
@@ -219,6 +224,13 @@ pub(super) async fn list(
             prepared.draft.view(),
         ),
     };
+    if prepared.title.is_empty() && !sites.writes.is_empty() {
+        prepared.title = format!(
+            "Filled the Site of {}",
+            ops::counted(sites.writes.len(), "device")
+        );
+    }
+    only_filled(&sites, prepared.draft.view(), &mut outcomes);
     prepared.how = request.how;
     prepared.sent = request.at.map(|at| Sent {
         at,
@@ -265,6 +277,47 @@ pub(super) async fn list(
     Ok(prepared)
 }
 
+/// The devices that were put where they are now, whether or not they were
+/// there before: whoever ticks *fill the Site* afterwards means those, too.
+fn put_somewhere(request: &Request, outcomes: &[Outcome]) -> Vec<Ref> {
+    request
+        .items
+        .iter()
+        .zip(outcomes)
+        .filter(|(item, outcome)| {
+            outcome.status != Status::Stopped
+                && match &item.op {
+                    Op::Gear(GearOp::Put(_)) => true,
+                    Op::Gear(GearOp::Save(op)) => op.set.get("place").is_some(),
+                    _ => false,
+                }
+        })
+        .flat_map(|(_, outcome)| outcome.of.iter().cloned())
+        .collect()
+}
+
+/// Nothing that is written here is different, and the inventory is: that is
+/// not *the same*, unless another operation of the list did it already.
+fn only_filled(sites: &Sites, view: View<'_>, outcomes: &mut [Outcome]) {
+    let mut filled: HashSet<Ref> = sites
+        .writes
+        .iter()
+        .map(|write| view.thing_of(&write.device_id))
+        .collect();
+    for outcome in outcomes.iter() {
+        if outcome.status != Status::Same {
+            for of in &outcome.of {
+                filled.remove(of);
+            }
+        }
+    }
+    for outcome in outcomes {
+        if outcome.status == Status::Same && outcome.of.iter().any(|of| filled.remove(of)) {
+            outcome.status = Status::Changed;
+        }
+    }
+}
+
 fn whys(given: &BTreeMap<usize, String>, outcomes: &[Outcome]) -> Vec<Why> {
     given
         .iter()
@@ -286,11 +339,7 @@ fn whys(given: &BTreeMap<usize, String>, outcomes: &[Outcome]) -> Vec<Why> {
 
 /// A `Ref` that leads nowhere was something once, and the history knows what
 /// and who took it away.
-fn explain_what_is_gone(
-    app: &App,
-    request: &Request,
-    outcomes: &mut [Outcome],
-) -> AppResult<()> {
+fn explain_what_is_gone(app: &App, request: &Request, outcomes: &mut [Outcome]) -> AppResult<()> {
     let mut looked_up = 0;
     for outcome in outcomes.iter_mut() {
         for problem in &mut outcome.problems {
@@ -314,7 +363,10 @@ fn explain_what_is_gone(
                 .refs
                 .iter()
                 .find(|named| named.of == of)
-                .map_or_else(|| format!("That {}", of.kind().spoken()), |named| named.name.clone());
+                .map_or_else(
+                    || format!("That {}", of.kind().spoken()),
+                    |named| named.name.clone(),
+                );
             problem.text = format!(
                 "{name} is not there any more: {} on {} ({}).",
                 line.by,

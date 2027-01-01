@@ -28,6 +28,8 @@ pub struct Contradiction {
 
 struct Looking<'a> {
     view: View<'a>,
+    /// Every row of the list: each is looked at by itself.
+    changed: HashSet<&'a Ref>,
     moment: &'a Moment,
     found: Vec<Contradiction>,
 }
@@ -38,6 +40,7 @@ pub fn at_the_end(draft: &Draft, before: &Picture, moment: &Moment) -> Vec<Contr
     let changes = draft.changes();
     let mut looking = Looking {
         view: draft.view(),
+        changed: changes.iter().map(|change| &change.of).collect(),
         moment,
         found: Vec::new(),
     };
@@ -142,7 +145,9 @@ impl Looking<'_> {
         self.lab_and_real(of, place.parent.as_ref());
     }
 
-    /// How many levels there are below it.
+    /// How many levels there are below it, of places that only came along.
+    /// One that is in the list itself is the one to be told, and not each of
+    /// the twenty above it.
     fn height(&self, of: &Ref, depth: usize) -> usize {
         if depth > MAX_LEVELS {
             return 0;
@@ -151,6 +156,7 @@ impl Looking<'_> {
             .records
             .children(Some(of))
             .iter()
+            .filter(|child| !self.changed.contains(child))
             .map(|child| 1 + self.height(child, depth + 1))
             .max()
             .unwrap_or(0)

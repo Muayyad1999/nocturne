@@ -33,13 +33,11 @@ impl Doing<'_> {
                 .row(of)
                 .and_then(|row| row.port().cloned())
                 .unwrap_or_default();
-            let mut port = self.onto(&set, &before)?;
+            let port = self.onto(&set, &before)?;
             if port.vlan.is_some_and(|vlan| !(1..=4094).contains(&vlan)) {
                 return Err(stop(Code::WrongValue, "A VLAN is a number from 1 to 4094."));
             }
-            if set.get("fields").is_some() {
-                self.own_fields(&mut port.fields)?;
-            }
+            self.own_fields(&port.fields, &set)?;
             // A row for a port of which nothing is written is not a record.
             let mut bare = port.clone();
             bare.src = Src::default();
