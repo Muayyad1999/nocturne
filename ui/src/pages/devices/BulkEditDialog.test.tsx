@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { Credential, CredentialInput, DeviceRow } from '@/api/types/core';
+import { useToasts } from '@/design/Toast';
 import { BulkEditDialog } from './BulkEditDialog';
 import { COMMUNITY, deviceRow, login } from './fixtures';
 import { button, choose, field, flip, key, press, said, settle, type } from './testing';
@@ -140,6 +141,17 @@ it('says by name which devices would be switched on with nothing to ask them wit
   await flip('SNMP login');
   await choose('SNMP login', 'Campus');
   expect(text()).not.toContain('would be switched on for SNMP');
+});
+
+it('says that simulated devices keep how they are monitored', async () => {
+  useToasts.setState({ toasts: [], history: [], unread: 0 });
+  change = () => ({ count: 2, without_snmp: 1 });
+  await show();
+  await flip('SNMP');
+  await press('Apply to 2 devices');
+  expect(useToasts.getState().toasts.map(({ description }) => description)).toEqual([
+    'The SNMP settings of 1 simulated device stay as they are.',
+  ]);
 });
 
 it('keeps what was ticked when the engine refuses, and closes the box alone on Escape', async () => {

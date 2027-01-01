@@ -279,8 +279,7 @@ async fn silence_is_told_as_silence_and_does_not_spoil_the_login() {
     assert!(said.contains("version 1 only"), "an old switch: {said}");
     assert_eq!(answer["error"], answer["snmp"]["error"]);
 
-    // Version 3 refuses a user it does not know, so without privacy silence
-    // cannot be about the login.
+    // Version 3 does refuse a login, so there silence cannot be about one.
     let v3 = credential(
         app,
         json!({"name": "v3", "snmp_version": "v3", "snmp_user": "nocturne"}),
@@ -702,22 +701,18 @@ async fn net_snmps_agent_is_understood_in_every_version() {
             "it serves this machine's ports"
         );
     }
-    // It cannot read a question made with another privacy passphrase, and says
-    // so to nobody: a person has to be told that this can be behind silence.
-    let silent = answers.pop().unwrap();
-    assert_eq!(silent["error"]["code"], "timeout", "{silent}");
-    assert!(
-        message(&silent["error"]).contains("another privacy method or passphrase"),
-        "{silent}"
-    );
-    for (answer, why) in answers[3..].iter().zip(["unknown user", "wrong digest"]) {
+    // To a question made with another privacy passphrase it says nothing at
+    // all, which must not be told as a switch that does not answer.
+    let refusals = ["unknown user", "wrong digest", "privacy passphrase"];
+    assert_eq!(answers[3..].len(), refusals.len());
+    for (answer, why) in answers[3..].iter().zip(refusals) {
         assert_eq!(answer["error"]["code"], "unauthorized", "{answer}");
         assert_eq!(
             answer["error"]["details"]["field"],
             "monitor.snmp_credential_id"
         );
         assert!(message(&answer["error"]).contains(why), "{answer}");
-        for secret in ["auth-passphras", "priv-passphrase"] {
+        for secret in ["auth-passphras", "priv-passphras"] {
             assert!(!answer.to_string().contains(secret), "{answer}");
         }
     }

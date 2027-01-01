@@ -403,6 +403,42 @@ describe('an open form', () => {
     });
   });
 
+  it('asks SNMP with the login that was taken off, when that is what it was asked with', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const device = deviceRow({
+      transport: 'none',
+      credential_id: 'campus',
+      monitor: { enabled: true, icmp: true, snmp: true, interval_s: 60 },
+    });
+    await show({ device, devices: [device] });
+    await press('Take it off');
+    expect(field('SNMP login').value).toBe('Campus');
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({
+      credential_id: '',
+      monitor: { snmp: true, snmp_credential_id: 'campus' },
+    });
+  });
+
+  it('says how many other devices a login that is changed here belongs to', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const snmp = (over: object) => ({ enabled: true, icmp: true, snmp: true, interval_s: 60, ...over });
+    const device = deviceRow({ transport: 'none', monitor: snmp({ snmp_credential_id: 'campus' }) });
+    await show({
+      device,
+      devices: [
+        device,
+        deviceRow({ id: 'own', monitor: snmp({ snmp_credential_id: 'campus' }) }),
+        // Asked with the login of its command line, which is the same one.
+        deviceRow({ id: 'shared', credential_id: 'campus', monitor: snmp({}) }),
+        deviceRow({ id: 'other', credential_id: 'campus', monitor: snmp({ snmp_credential_id: 'plain' }) }),
+        deviceRow({ id: 'off', credential_id: 'campus', monitor: snmp({ snmp: false }) }),
+      ],
+    });
+    await press('Change “Campus”…');
+    expect(document.body.textContent).toContain('2 other devices use this login');
+  });
+
   it('says a refusal at the end when the field it is about is not there', async () => {
     // Whoever may not read the logins cannot take one off this way either.
     answers['credentials.list'] = () => {
