@@ -116,6 +116,21 @@ test('the list, a camera and what can be done', async ({ page }) => {
     await page.goto(`${page.url()}?edit=1`);
     await shoot(page, theme, 'edit');
   });
+  // Written from right to left, with a name and a building nobody made short.
+  const long = await rpc<{ rows: { device_id: string; rev: number }[] }>('cameras.list', { q: 'Attic 3' });
+  await rpc('cameras.save', {
+    rows: [
+      {
+        device_id: long.rows[0]?.device_id,
+        rev: long.rows[0]?.rev,
+        set: { name: 'الكاميرا فوق المدخل الشمالي للمبنى الإداري القديم بجانب موقف السيارات', looks_at: 'البوابة ٣' },
+      },
+    ],
+  });
+  await both(page, '/cameras', async (theme) => {
+    await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
+    await shoot(page, theme, 'rtl');
+  });
   await both(page, '/cameras/first', async (theme) => {
     await shoot(page, theme, 'first-later');
   });

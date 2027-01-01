@@ -369,6 +369,7 @@
 .card {
   display: flex;
   min-width: 0;
+  align-items: flex-start;
   gap: var(--sp-12);
   padding: var(--sp-12);
   border: 1px solid var(--line);
