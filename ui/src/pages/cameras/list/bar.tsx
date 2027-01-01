@@ -17,27 +17,18 @@ import { cellOf, type SheetValues } from '../sheet/sheet';
 import { ADD } from '../words/add';
 import { COLUMN, NAMES, SELECTION, TAG } from '../words/list';
 import { EDIT, FACT } from '../words/one';
+import { MOST_NUMBER, wholeNumber } from './numbers';
 import styles from './List.module.css';
 
 /** The cell a refusal is about, where the engine named it. */
-export function refusedCell(error: RpcError): { device_id: string; field: string } | null {
+function refusedCell(error: RpcError): { device_id: string; field: string } | null {
   const details = error.details as { device_id?: unknown; field?: unknown } | undefined;
   return typeof details?.device_id === 'string' && typeof details.field === 'string'
     ? { device_id: details.device_id, field: details.field }
     : null;
 }
 
-export const namesOf = (rows: readonly CameraRow[]) => new Map(rows.map((row) => [row.device_id, row.name]));
-
-/** What a person typed as a number: null for nothing, undefined for no number. */
-export function wholeNumber(text: string, most: number): number | null | undefined {
-  const trimmed = text.trim();
-  if (trimmed === '') return null;
-  const number = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
-  return number >= 1 && number <= most ? number : undefined;
-}
-
-export const MOST_NUMBER = 999_999;
+const namesOf = (rows: readonly CameraRow[]) => new Map(rows.map((row) => [row.device_id, row.name]));
 
 function NamesDialog({ rows, onClose }: BarDialogProps) {
   const before = useMemo<SheetValues>(

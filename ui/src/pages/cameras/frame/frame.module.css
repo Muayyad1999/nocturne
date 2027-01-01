@@ -117,4 +117,19 @@
 
 .tabs {
   flex: none;
+  padding: 0 var(--sp-20);
+}
+
+.frame {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.framePanel {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
 }

@@ -103,7 +103,8 @@ export const GROUP = {
   network: (prefix: string) => `${prefix}…`,
 };
 
-function portName(name: string, port: string | undefined): string {
+/** `SW-B2 Gi1/0/7`; a bare number says that it is a port. */
+export function portName(name: string, port: string | undefined): string {
   if (!port) return name;
   return /^\d+$/.test(port) ? `${name} port ${port}` : `${name} ${port}`;
 }

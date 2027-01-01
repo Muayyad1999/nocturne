@@ -4,7 +4,7 @@ mod common;
 
 use base64::Engine;
 use common::*;
-use nocturne_app::AppConfig;
+use nocturne_app::{AppConfig, credentials};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -371,11 +371,11 @@ async fn a_login_that_only_stands_in_an_address_can_go_into_the_vault_too() {
         .await;
     assert_eq!(outcome["logins"], 1);
     let kept = net.rpc("credentials.list", json!({})).await;
-    let shown = net
-        .rpc("credentials.reveal", json!({"id": kept[0]["id"]}))
-        .await;
-    assert!(
-        shown.to_string().contains(&format!("{MARKED}!")),
+    let login = credentials::resolve(&net.app, kept[0]["id"].as_str().unwrap()).unwrap();
+    assert_eq!(login.username, "viewer");
+    assert_eq!(
+        login.password.as_deref().map(String::as_str),
+        Some(format!("{MARKED}!").as_str()),
         "as the camera wants it, not as an address has to write it"
     );
 }

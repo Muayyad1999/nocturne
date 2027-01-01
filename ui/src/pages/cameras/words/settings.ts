@@ -1,6 +1,7 @@
 /** Words of the settings of cameras. */
 
 export const SETTINGS = {
+  loadFailed: 'These settings could not be read',
   names: 'Names',
   namesHelp: 'For cameras that come without one.',
   pattern: 'Name pattern',

@@ -54,7 +54,8 @@ export interface OneTab extends Placed {
 
 export interface FirstStep extends Placed {
   title: string;
-  Body: ComponentType<{ onDone: () => void }>;
+  /** `onAdd` opens the dialog that adds cameras; the page owns it. */
+  Body: ComponentType<{ onAdd: () => void }>;
 }
 
 function ordered<T extends Pick<Placed, 'order'>>(found: readonly T[]): readonly T[] {

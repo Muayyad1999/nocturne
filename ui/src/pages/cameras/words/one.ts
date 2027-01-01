@@ -121,6 +121,10 @@ export const EDIT = {
   badDays: 'A whole number of days, 1 to 3,650',
   badFigure: 'A number, such as 3.5',
   noName: 'It needs a name.',
+  step: (name: string) => `Edit of ${name}`,
+  leave: 'Leave without saving?',
+  leaveWhy: 'What you changed here is lost.',
+  leaveRun: 'Leave it',
 };
 
 export const NEW_TAB = 'opens in a new tab';

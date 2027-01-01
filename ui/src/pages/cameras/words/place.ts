@@ -36,6 +36,7 @@ export function markOf(where: Where): Mark | null {
 }
 
 export const PLACE = {
+  title: 'Where it is',
   notKnown: 'Not known',
   buildingNotWritten: 'No building is written',
   hangsOn: 'Where it hangs',

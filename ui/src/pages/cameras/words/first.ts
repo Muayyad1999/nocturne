@@ -6,13 +6,12 @@ export const FIRST = {
   title: 'First steps',
   intro: 'Where every camera hangs follows from the switches. No camera has to be asked for it.',
   skip: 'Leave it out',
-  skipped: 'Left out',
+  skipOne: (title: string) => `Leave out: ${title}`,
+  skipped: 'Left out. It can be done at any time.',
   unskip: 'Do it after all',
-  done: 'Done',
-  open: 'Open',
   toList: 'To the list',
   end: 'So far',
-  step: (at: number, title: string) => `${at}. ${title}`,
+  steps: 'The steps',
 };
 
 export const SWITCHES = {
@@ -32,17 +31,24 @@ export const SWITCHES = {
   readNever: 'Not read yet',
   noLogin: 'Needs a login',
   table: 'Switches and their buildings',
-  buildingOf: (name: string) => `Building of ${name}`,
   buildingHint: 'A column can be pasted',
   save: (count: number) => (count === 0 ? 'Save' : `Save ${plural(count, 'building')}`),
   saved: (count: number) => `${plural(count, 'building')} written`,
-  saveFailed: 'The building was not written',
+  savedWhy: 'Every camera on them is in it.',
+  takenBack: 'The buildings are as they were',
+  notSaved: (count: number) =>
+    count === 1 ? 'One building was not written' : `${formatCount(count)} buildings were not written`,
   read: 'Read them',
   readOnes: (count: number) => `Read ${plural(count, 'switch', 'switches')}`,
   login: 'Login for those without one',
   loginChoose: 'Choose one of the vault',
+  loginHelp: (count: number) =>
+    `${plural(count, 'switch', 'switches')} cannot be read without one. It is tried on two of them before the others get it.`,
   loginNone: 'The vault holds no login yet.',
   loginMake: 'Make one',
+  loadFailed: 'The switches could not be read',
+  unread: (count: number) =>
+    count === 1 ? 'One switch has not been read yet.' : `${formatCount(count)} switches have not been read yet.`,
   loginTry: (count: number) => `Try it on ${count === 1 ? 'it' : 'two first'}`,
   loginTrying: (name: string) => `Trying ${name} …`,
   loginTook: (took: number, all: number) => `${formatCount(took)} of ${formatCount(all)} took the login and are being read`,

@@ -18,7 +18,15 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useRpc } from '@/api/hooks';
 import type { CameraRow } from '@/api/types/cameras/list';
@@ -263,20 +271,28 @@ export default function CameraListPage() {
     </>
   );
 
+  // The dialogs stand beside the screen and not in it: taking in the first
+  // list turns the first steps into the list, and its result must survive that.
+  const withDialogs = (screen: ReactNode) => (
+    <>
+      {screen}
+      {dialogs}
+    </>
+  );
+
   if (list.isError && !list.data) {
-    return (
+    return withDialogs(
       <Page>
         <ErrorState title={LIST.loadFailed} error={list.error} onRetry={() => void list.refetch()} />
-      </Page>
+      </Page>,
     );
   }
 
   if (everything === 0 && !isFiltered(filter) && !list.isPlaceholderData) {
-    return (
+    return withDialogs(
       <Page>
         <FirstSteps onAdd={() => setDialog('add')} />
-        {dialogs}
-      </Page>
+      </Page>,
     );
   }
 
@@ -304,7 +320,7 @@ export default function CameraListPage() {
     />
   );
 
-  return (
+  return withDialogs(
     <Page className={styles.page}>
       <Toolbar>
         <SearchInput
@@ -448,7 +464,6 @@ export default function CameraListPage() {
           />
         )}
       </div>
-      {dialogs}
-    </Page>
+    </Page>,
   );
 }

@@ -1,0 +1,464 @@
+/* The list of cameras. */
+
+.page {
+  /* The table scrolls in itself; on a low window the page does. */
+  min-height: 0;
+}
+
+.search {
+  width: 280px;
+  min-width: 0;
+  flex: 0 1 280px;
+}
+
+.count {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------- what is not known */
+
+.counting {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.countingText {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.countingText strong {
+  color: var(--text-1);
+  font-weight: var(--fw-medium);
+}
+
+.reading {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-8);
+}
+
+.reading > span + span::before,
+.reading > button::before {
+  margin-inline-end: var(--sp-8);
+  color: var(--text-3);
+  content: '·';
+}
+
+.textButton {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.textButton:hover {
+  text-decoration: underline;
+}
+
+.groups {
+  display: flex;
+  max-height: 126px;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.group {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+}
+
+.group[data-active] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.groupText {
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-8);
+  border: 0;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  cursor: pointer;
+}
+
+.groupText:hover {
+  color: var(--accent-strong);
+}
+
+.notRead {
+  max-width: 340px;
+}
+
+.notRead p {
+  margin: 0 0 var(--sp-8);
+}
+
+.notRead ul {
+  display: flex;
+  max-height: 260px;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.notRead li {
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------- filters and selection */
+
+.parts,
+.bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.part {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 320px;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-2) var(--sp-8);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.part:hover {
+  background: var(--bg-3);
+}
+
+.part[aria-pressed='true'] {
+  border-color: var(--crit);
+  color: var(--crit);
+  text-decoration: line-through;
+}
+
+.bar {
+  padding: var(--sp-6) var(--sp-8);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+}
+
+.barCount {
+  font-weight: var(--fw-medium);
+  margin-inline-end: var(--sp-8);
+}
+
+/* ------------------------------------------------------------ tree and rows */
+
+.body {
+  display: flex;
+  min-height: 280px;
+  flex: 1;
+  gap: var(--sp-16);
+}
+
+/* Older rows while the new ones are asked: there, and not to be relied on. */
+.body[data-stale] > :last-child {
+  opacity: 0.7;
+}
+
+.side {
+  display: flex;
+  width: 230px;
+  min-height: 0;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.tree {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+.treeCount {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.kept {
+  max-height: 40%;
+  flex: none;
+  overflow: auto;
+}
+
+.keptTitle {
+  margin: 0 0 var(--sp-4);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.kept ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kept li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.keptName {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-4) var(--sp-6);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.keptName:hover {
+  background: var(--bg-2);
+}
+
+.table {
+  min-width: 0;
+  flex: 1;
+}
+
+.heading {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sp-8);
+}
+
+.headingTitle {
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+}
+
+.headingLine {
+  color: var(--text-2);
+  font-weight: var(--fw-regular);
+}
+
+.name,
+.state {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.link {
+  flex: 0 1 auto;
+  min-width: 48px;
+  overflow: hidden;
+  color: var(--text-1);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  text-overflow: ellipsis;
+}
+
+.link:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.looksAt {
+  flex: 1 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+}
+
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+/* What only a list says, and the camera itself never did. */
+.fromList {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+.tags {
+  display: inline-flex;
+  gap: var(--sp-4);
+}
+
+/* -------------------------------------------------------- narrow: one card */
+
+.cards {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.cardsTitle {
+  margin: 0 0 var(--sp-6);
+  font-size: var(--fs-13);
+}
+
+.cards ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  min-width: 0;
+  gap: var(--sp-12);
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-1);
+  /* A thousand of them: only those in sight are laid out. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+}
+
+.cardBody {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-6);
+}
+
+.cardName {
+  display: flex;
+  max-width: 100%;
+  min-height: 24px;
+  align-items: center;
+  gap: var(--sp-8);
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+}
+
+.cardNumber {
+  flex: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- dialogs */
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.failed {
+  margin: 0 0 var(--sp-12);
+  color: var(--crit);
+}
+
+.tagList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tagList legend {
+  margin-bottom: var(--sp-6);
+  padding: 0;
+  color: var(--text-2);
+}
+
+.left {
+  margin-top: var(--sp-12);
+}
+
+.left p {
+  margin: 0 0 var(--sp-6);
+  color: var(--warn);
+}
+
+.left ul {
+  max-height: 160px;
+  margin: 0;
+  padding-inline-start: var(--sp-16);
+  overflow: auto;
+}
+
+@media (max-width: 760px) {
+  .search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .body {
+    min-height: 0;
+    flex: none;
+  }
+
+  .groups {
+    max-height: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .body > :last-child {
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+}

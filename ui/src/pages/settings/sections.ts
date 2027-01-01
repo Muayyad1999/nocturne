@@ -12,6 +12,7 @@ import {
   Bot,
   Bell,
   Cable,
+  Cctv,
   Cpu,
   Info,
   KeyRound,
@@ -76,6 +77,13 @@ export const SECTIONS: readonly SettingsSection[] = [
     description: 'How often devices are polled and what is kept.',
     icon: Bell,
     requires: ['monitor.settings'],
+  },
+  {
+    id: 'cameras',
+    label: 'Cameras',
+    description: 'How cameras are named, and what is done for them.',
+    icon: Cctv,
+    requires: ['cameras.list', 'settings.get'],
   },
   {
     id: 'logs',
