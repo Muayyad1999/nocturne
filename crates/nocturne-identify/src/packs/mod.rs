@@ -92,13 +92,26 @@ const LICENCES: &[(&str, &str)] = &[
 ];
 
 /// Packs that were read, checked and are ready for use.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Packs {
     parts: Parts,
     index: Index,
     /// Names of rules a person switched off.
     off: HashSet<String>,
     version: String,
+}
+
+/// Which packs these are, and not what stands in them: that is eight megabytes
+/// of text in the message of a failed test, or in a log.
+impl fmt::Debug for Packs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Packs")
+            .field("version", &self.version)
+            .field("makers", &self.parts.makers.len())
+            .field("rules", &self.parts.rules.len())
+            .field("off", &self.off)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Everything that stands in the packs.

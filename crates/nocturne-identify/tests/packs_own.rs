@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use common::{NOW, seen};
-use nocturne_identify::packs::{self, Own, Refused};
+use nocturne_identify::packs::{self, Own};
 use nocturne_identify::{Packs, Shelf, Word};
 
 fn own(text: &str) -> Own {
@@ -19,7 +19,9 @@ fn own(text: &str) -> Own {
 
 /// What is wrong with a pack, each with its line.
 fn mistakes(text: &str) -> Vec<String> {
-    let refused: Refused = Packs::built_in().lay_over(&own(text)).unwrap_err();
+    let Err(refused) = Packs::built_in().lay_over(&own(text)) else {
+        panic!("nothing was found wrong with it:\n{text}");
+    };
     refused.mistakes.iter().map(ToString::to_string).collect()
 }
 
@@ -106,6 +108,22 @@ rules:
     }
     assert!(text.contains("did you mean `http.title`"), "{text}");
     assert_eq!(told.len(), 6, "nothing is told twice:\n{text}");
+}
+
+/// A page that looks like a model's is no word of the device on its model.
+#[test]
+fn a_rule_that_only_guesses_gives_no_model_and_no_number() {
+    for question in ["model", "serial", "firmware"] {
+        let told = mistakes(&format!(
+            "rules:\n  - {{id: guess, see: http.title, has: GW, gives: {{{question}: GW-20}}, strength: C, \
+             from: idea, match: [GW], reject: [y]}}"
+        ));
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains("line 2") && told[0].contains(question),
+            "{told:?}"
+        );
+    }
 }
 
 /// Every device known today has to come out the same with the new pack.
