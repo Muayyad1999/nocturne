@@ -1,26 +1,42 @@
 // @vitest-environment happy-dom
 /**
- * The channel drawer of a channel saved before a rule existed: nothing is
- * sent to it, and the drawer says so, and why, where the box that answers it
- * is — before anybody has tried it and lost an alert. The engine cannot be
- * made to hold such a channel through its methods (a save refuses one), so
- * this is the only place the words are seen on a screen; they are the
- * engine's own, as `notify.channels.list` gives them.
+ * The channel drawer. Two things are seen nowhere else:
+ *
+ * A channel saved before a rule existed is sent nothing, and the drawer says
+ * so, and why, where the box that answers it is — before anybody has tried it
+ * and lost an alert. The engine cannot be made to hold such a channel through
+ * its methods (a save refuses one), so this is the only place the words are
+ * seen on a screen; they are the engine's own, as `notify.channels.list`
+ * gives them.
+ *
+ * And a screen channel, which has no secret: what the drawer asks of the
+ * others must not stand in its way.
  */
 
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createQueryClient } from '@/api/queryClient';
-import type { ChannelRow } from '@/api/types/monitor';
+import { RpcError } from '@/api/errors';
+import type { ChannelRow, ScreenSound } from '@/api/types/monitor';
+import { screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { ChannelDrawer } from './ChannelDrawer';
+import { engine } from './engine.fixture';
+import { box, button, dialog, input, key, list, page, press, put, settle, words } from './pageKit.fixture';
 
-// Nothing here is sent: the drawer is only looked at.
-vi.mock('@/api/client', () => ({
-  rpc: vi.fn(() => new Promise(() => {})),
-  subscribe: () => () => {},
+vi.mock('@/api/client', async (original) => {
+  const { engine } = await import('./engine.fixture');
+  return { ...(await original<object>()), rpc: engine.rpc, subscribe: engine.subscribe };
+});
+
+const samples = vi.hoisted(() => [] as string[]);
+vi.mock('@/app/LocalAlerts', async (original) => ({
+  ...(await original<object>()),
+  // The sound itself is the shell's, and tested there.
+  playSample: (sound: ScreenSound) => {
+    samples.push(sound);
+    return Promise.resolve('played');
+  },
 }));
+
+vi.setConfig({ testTimeout: 60_000 });
 
 /** What `notify.channels.list` answers for an `http://` webhook nobody marked. */
 const URL_IN_CLEAR =
@@ -47,46 +63,246 @@ function row(patch: Partial<ChannelRow> = {}): ChannelRow {
   };
 }
 
-let root: Root | null = null;
-let host: HTMLElement | null = null;
+const closed = vi.fn();
+const show = (channel: ChannelRow | null) => page.open(<ChannelDrawer channel={channel} onClose={closed} />);
+const builtin = () => screenChannel('builtin.screens');
 
-function show(channel: ChannelRow): void {
-  act(() =>
-    root?.render(
-      <QueryClientProvider client={createQueryClient()}>
-        <ChannelDrawer channel={channel} onClose={() => {}} />
-      </QueryClientProvider>,
-    ),
-  );
-}
-
-const statuses = () => [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent ?? '');
+const statuses = () => [...document.querySelectorAll('[role="status"]')].map(words);
+const text = () => words(dialog());
+/** What the example says and shows. */
+const example = () => [...document.querySelectorAll('[aria-label="Example"] dd')].map(words);
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = document.createElement('div');
-  document.body.append(host);
-  root = createRoot(host);
+  closed.mockReset();
+  samples.length = 0;
+  engine.answers['notify.channels.save'] = (params: object) => params;
+  engine.answers['notify.channels.test'] = { sent: true, attempts: 1 };
 });
-
-afterEach(() => {
-  act(() => root?.unmount());
-  host?.remove();
-  root = null;
-});
+afterEach(() => page.close());
 
 describe('a channel nothing is sent to', () => {
-  it('says so, and what to change, before anything is tried', () => {
-    show(row({ refused: URL_IN_CLEAR }));
+  it('says so, and what to change, before anything is tried', async () => {
+    await show(row({ refused: URL_IN_CLEAR }));
     expect(statuses()).toContain(`Nothing is sent to this channel as it is saved: ${URL_IN_CLEAR}.`);
-    const box = [...document.querySelectorAll('label')].find((label) =>
-      label.textContent?.includes('The receiver is on my own network'),
-    );
-    expect(box, 'the box that answers it is in the same drawer').toBeDefined();
+    expect(box('The receiver is on my own network'), 'the box that answers it is in the same drawer').toBeDefined();
   });
 
-  it('says nothing of the kind about a channel that is sent to', () => {
-    show(row());
-    expect(statuses().some((text) => text.startsWith('Nothing is sent'))).toBe(false);
+  it('says nothing of the kind about a channel that is sent to', async () => {
+    await show(row());
+    expect(statuses().some((words) => words.startsWith('Nothing is sent'))).toBe(false);
+  });
+
+  it('a mail server that asks for no log-in is not said to need a password', async () => {
+    const email = { host: 'smtp.example.net', port: 25, starttls: 'auto', username: '', from: 'a@example.net', to: ['b@example.net'] };
+    await show(row({ kind: 'email', has_secret: false, email }));
+    expect(text()).not.toContain('cannot send anything');
+    expect(button('Send a test message')?.disabled).toBe(false);
+  });
+});
+
+describe('a screen channel', () => {
+  it('is saved and tested without a secret', async () => {
+    await show(builtin());
+    expect(text()).toContain('Built in');
+    expect(text()).not.toMatch(/Webhook URL|my own network|secret|cannot be saved|Password/);
+
+    await put(input('Name'), 'Operations room');
+    expect(button('Save')?.disabled).toBe(false);
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')).toEqual([
+      {
+        id: 'builtin.screens',
+        name: 'Operations room',
+        kind: 'screen',
+        enabled: true,
+        min_severity: 'high',
+        screen: builtin().screen,
+      },
+    ]);
+    expect(closed).toHaveBeenCalledOnce();
+
+    await press(button('Test on every open screen…'));
+    await press(button('Play the test'));
+    expect(engine.asked('notify.channels.test')).toEqual([{ id: 'builtin.screens' }]);
+  });
+
+  it('testing it asks first, naming the channel, and says what the test is of', async () => {
+    await show(builtin());
+    await press(button('Test on every open screen…'));
+    const question = words(dialog());
+    expect(question).toContain('Play a test on every open screen?');
+    expect(question).toContain('Every screen listening to Nocturne screens will play a test now.');
+    expect(question).not.toContain('last saved');
+    await press(button('Cancel'));
+    expect(engine.asked('notify.channels.test')).toEqual([]);
+
+    // What was changed and not saved is not what will be heard.
+    await put(list('Sound for critical alerts'), 'chime');
+    await press(button('Test on every open screen…'));
+    expect(words(dialog())).toContain('The test uses the channel as it was last saved');
+    await press(button('Play the test'));
+    expect(engine.asked('notify.channels.test')).toHaveLength(1);
+    expect(statuses().join()).toContain('A test went to every open screen listening to Nocturne screens. On this one,');
+  });
+
+  it('after a test, a screen that does not listen to it says so, and a failed one says why', async () => {
+    window.localStorage.setItem('nocturne.screen', JSON.stringify({ v: 1 }));
+    const { useThisScreen } = await import('@/app/LocalAlerts');
+    let choose: ReturnType<typeof useThisScreen>[1] | undefined;
+    function Chooser() {
+      [, choose] = useThisScreen();
+      return null;
+    }
+    await page.open(
+      <>
+        <Chooser />
+        <ChannelDrawer channel={builtin()} onClose={closed} />
+      </>,
+    );
+    choose?.({ listen: ['another'] });
+    await settle();
+    await press(button('Test on every open screen…'));
+    await press(button('Play the test'));
+    expect(statuses().join()).toContain('This one does not listen to it (Settings → This screen).');
+
+    engine.answers['notify.channels.test'] = new RpcError('not_found', 'channel `builtin.screens` not found');
+    await press(button('Test on every open screen…'));
+    await press(button('Play the test'));
+    expect(words(document.querySelector('[role="alert"]'))).toBe('channel `builtin.screens` not found');
+    expect(statuses().join()).not.toContain('A test went');
+    choose?.({ listen: 'all' });
+  });
+
+  it('the line it will say, and the notification, follow the include switches', async () => {
+    await show(builtin());
+    expect(example()).toEqual(['Nothing: Speak is off', 'Critical alertDevice down']);
+
+    await press(box('Speak: say each alert once, with its first sound'));
+    expect(example()[0]).toBe('“Critical alert: Device down.”“Resolved: Device down.” once it is over');
+    await press(box('Include the device’s name'));
+    expect(example()).toEqual([
+      '“Critical alert on CORE-SW1: Device down.”“Resolved on CORE-SW1: Device down.” once it is over',
+      'Critical alert on CORE-SW1Device down',
+    ]);
+    await press(box('Include the alert’s title'));
+    expect(example()).toEqual([
+      '“Critical alert on CORE-SW1: Device down CORE-SW1.”“Resolved on CORE-SW1: Device down CORE-SW1.” once it is over',
+      'Critical alert on CORE-SW1Device down CORE-SW1',
+    ]);
+
+    // A line is said with its sound: none, and nothing is said.
+    await put(list('Sound for critical alerts'), 'none');
+    await put(list('Sound for resolved alerts'), 'none');
+    expect(example()[0]).toBe('Nothing: a line is said with its sound, and that is None');
+    await put(list('System notification'), 'never');
+    expect(example()[1]).toBe('No system notification');
+  });
+
+  it('each sound can be heard before it is chosen for everybody, and None cannot', async () => {
+    await show(builtin());
+    await press(button('Play the sound for critical alerts'));
+    await put(list('Sound for critical alerts'), 'double');
+    await press(button('Play the sound for critical alerts'));
+    await press(button('Play the sound for resolved alerts'));
+    expect(samples).toEqual(['siren', 'double', 'chime']);
+    expect(text()).toContain('Played at 70%, this screen’s volume.');
+    expect(button('Play the sound for info alerts')?.disabled).toBe(true);
+    expect(engine.calls, 'a sample is this screen’s own business').toEqual([]);
+  });
+
+  it('says what the repeats come to, for the alerts that reach the channel', async () => {
+    await show(builtin());
+    const rhythm = () => /(An alert from \w+ up|A critical alert|Every alert)[^.;]*rings[^;.]*/.exec(text())?.[0];
+    expect(rhythm()).toBe('A critical alert nobody acknowledges rings 10 times over 9m, then falls silent');
+    // High is the channel's floor: what is below it never comes, whatever the repeats are for.
+    await put(list('Repeats are for'), 'info');
+    expect(rhythm()).toBe('An alert from high up nobody acknowledges rings 10 times over 9m, then falls silent');
+    await put(input('Rings in all'), '1');
+    expect(text()).toContain('rings once: one time in all leaves nothing to repeat.');
+    await put(input('Rings in all'), 'x');
+    expect(rhythm()).toBeUndefined();
+  });
+
+  it('a new one starts from what is worth a noise, unless somebody has chosen already', async () => {
+    await show(null);
+    expect(list('Only from')?.value).toBe('info');
+    await put(list('Kind'), 'screen');
+    expect(list('Only from')?.value).toBe('high');
+    await put(input('Name'), 'Workshop');
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')[0]).toMatchObject({ kind: 'screen', min_severity: 'high' });
+
+    await put(list('Only from'), 'low');
+    await put(list('Kind'), 'slack');
+    await put(list('Kind'), 'screen');
+    expect(list('Only from')?.value).toBe('low');
+  });
+
+  it('a number the engine could not read is caught here, beside its box, and nothing is sent', async () => {
+    await show(builtin());
+    await put(input('Seconds between rings'), '60.5');
+    expect(text(), 'nobody is told off while typing').not.toContain('A whole number');
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')).toEqual([]);
+    const every = input('Seconds between rings');
+    expect(document.activeElement).toBe(every);
+    expect(words(document.getElementById(every?.getAttribute('aria-describedby') ?? ''))).toBe(
+      'A whole number of seconds from 30 to 3600 (an hour).',
+    );
+    await put(every, '90');
+    expect(text()).not.toContain('A whole number');
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')).toMatchObject([{ screen: { repeat_every_s: 90 } }]);
+  });
+
+  it('a refusal about quiet hours is shown at them, and goes once they are changed', async () => {
+    const words_ = 'quiet hours need a start and an end that differ, as HH:MM, and at least one day';
+    engine.answers['notify.channels.save'] = new RpcError('invalid', words_, { field: 'quiet' });
+    await show(builtin());
+    await press(box('Make no sound and say nothing at certain hours'));
+    await press(button('Save'));
+    expect(document.activeElement).toBe(input('Quiet from'));
+    const group = input('Quiet from')?.closest('section');
+    expect(words(group?.querySelector('[role="alert"]'))).toBe(words_);
+    expect(dialog()?.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    await put(input('Quiet from'), '21:00');
+    expect(text()).not.toContain(words_);
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it('quiet hours without a day go to the days, and a night says when it ends', async () => {
+    await show(builtin());
+    await press(box('Make no sound and say nothing at certain hours'));
+    expect(text()).toContain('ticked on Friday, it is quiet until 07:00 on Saturday');
+    // A critical alert is not silenced by whoever only wanted a quiet night.
+    expect(box('Critical alerts sound and speak all the same')?.checked).toBe(true);
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) await press(box(day));
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')).toEqual([]);
+    expect(text()).toContain('Tick at least one day.');
+    expect(document.activeElement).toBe(box('Monday'));
+    await press(box('Friday'));
+    await press(button('Save'));
+    expect(engine.asked('notify.channels.save')).toMatchObject([
+      { screen: { quiet: { from: '22:00', to: '07:00', days: ['fri'], keep: 'critical' } } },
+    ]);
+  });
+
+  it('a dozen choices are not thrown away by a slip on Escape', async () => {
+    await show(builtin());
+    await press(box('Include the device’s name'));
+    await key('Escape');
+    expect(closed).not.toHaveBeenCalled();
+    await press(button('Go on editing'));
+    expect(box('Include the device’s name')?.checked).toBe(true);
+    await key('Escape');
+    await press(button('Close without saving'));
+    expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it('closes at once when nothing was changed', async () => {
+    await show(builtin());
+    await key('Escape');
+    expect(closed).toHaveBeenCalledOnce();
   });
 });

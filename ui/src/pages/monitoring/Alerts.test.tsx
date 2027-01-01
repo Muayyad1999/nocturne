@@ -1,0 +1,99 @@
+// @vitest-environment happy-dom
+/**
+ * An alert opened by its address: what the strip's Open, a click on a browser
+ * notification and a link somebody sent all do.
+ */
+
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
+import type { Alert } from '@/api/types/monitor';
+import { firing } from '@/app/LocalAlerts/harness.fixture';
+import { AlertsTab } from './Alerts';
+import { engine } from './engine.fixture';
+import { button, dialog, emit, key, page, press, words } from './pageKit.fixture';
+
+vi.mock('@/api/client', async (original) => {
+  const { engine } = await import('./engine.fixture');
+  return { ...(await original<object>()), rpc: engine.rpc, subscribe: engine.subscribe };
+});
+vi.setConfig({ testTimeout: 60_000 });
+
+let alerts: Alert[];
+const open = (query = '') => page.open(<AlertsTab />, `/monitoring/alerts${query}`);
+const change = async (id: string, patch: Partial<Alert>) => {
+  alerts = alerts.map((alert) => (alert.id === id ? { ...alert, ...patch } : alert));
+  await emit('alerts.changed', {});
+};
+
+beforeEach(() => {
+  alerts = [
+    firing({ id: 'a1', title: 'The cooling has stopped' }),
+    firing({ id: 'a2', title: 'SW2 is not answering' }),
+    firing({ id: 'old', title: 'Long over', state: 'resolved', resolved_at: Date.now() }),
+  ];
+  engine.answers['alerts.list'] = () => alerts.filter((alert) => alert.state !== 'resolved');
+  engine.answers['alerts.get'] = ({ id }: { id: string }) =>
+    alerts.find((alert) => alert.id === id) ?? new RpcError('not_found', `alert \`${id}\` not found`);
+  engine.answers['alerts.rules.list'] = [];
+  engine.answers['notify.channels.list'] = [];
+});
+afterEach(() => page.close());
+
+it('an alert in the address is open, and closing it takes it out of the address', async () => {
+  await open('?alert=a2');
+  expect(words(dialog('SW2 is not answering'))).toContain('Firing');
+  await key('Escape');
+  expect(dialog()).toBeUndefined();
+  expect(page.address()).toBe('/monitoring/alerts');
+});
+
+it('one that is not among the rows is fetched', async () => {
+  await open('?alert=old');
+  expect(words(dialog('Long over'))).toContain('Resolved');
+  expect(engine.asked('alerts.get')).toEqual([{ id: 'old' }]);
+});
+
+it('one that is not kept any more is said to be gone', async () => {
+  await open('?alert=nothing');
+  expect(words(dialog('Alert'))).toContain('This alert is not kept any more');
+  expect(button('Try again'), 'asking again finds the same').toBeUndefined();
+});
+
+it('one that could not be read can be asked for again', async () => {
+  const answer = engine.answers['alerts.get'];
+  engine.answers['alerts.get'] = new RpcError('internal', 'disk full');
+  await open('?alert=old');
+  expect(words(dialog('Alert'))).toContain('The alert could not be read');
+  expect(words(dialog('Alert'))).toContain('disk full');
+  engine.answers['alerts.get'] = answer;
+  await press(button('Try again'));
+  expect(dialog('Long over')).toBeDefined();
+});
+
+it('opens also where the list could not be read', async () => {
+  engine.answers['alerts.list'] = new RpcError('internal', 'disk full');
+  await open('?alert=a1');
+  expect(document.body.textContent).toContain('The alerts could not be loaded');
+  expect(dialog('The cooling has stopped')).toBeDefined();
+});
+
+it('an open alert follows what others do with it, and stays open when it leaves the table', async () => {
+  await open('?alert=a1');
+  expect(button('Acknowledge')).toBeDefined();
+  await change('a1', { state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' });
+  expect(words(dialog('The cooling has stopped'))).toContain('on my way');
+  expect(button('Acknowledge')).toBeUndefined();
+  await change('a1', { state: 'resolved', resolved_at: Date.now() });
+  expect(words(dialog('The cooling has stopped'))).toContain('Resolved');
+  expect(button('Resolve…'), 'nothing is left to do').toBeUndefined();
+});
+
+it('a row that is opened puts its alert in the address, for a link to somebody else', async () => {
+  await open();
+  const row = [...document.querySelectorAll<HTMLElement>('tbody tr')].find((tr) => words(tr).includes('The cooling'));
+  expect(row, 'the row is on the page').toBeDefined();
+  const { act } = await import('react');
+  act(() => void row?.querySelector('td')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(dialog('The cooling has stopped')).toBeDefined();
+  expect(page.address()).toBe('/monitoring/alerts?alert=a1');
+});
