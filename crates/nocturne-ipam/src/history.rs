@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use serde::Serialize;
 use serde_json::json;
@@ -18,7 +17,7 @@ use crate::labs::Labs;
 use crate::model::{Holder, LabName, ObservationKind, SeenBy, Settings};
 use crate::net::Addr;
 use crate::prefixes::{self, Entry};
-use crate::{db, identity, sync};
+use crate::{clock, db, identity, sync};
 
 /// Holders an answer lists when it is not told how many.
 pub const LIMIT: usize = 50;
@@ -117,7 +116,7 @@ pub fn of(
     limit: usize,
 ) -> AppResult<History> {
     let store = app.store();
-    let now = now_ms();
+    let now = clock::look(app)?.present();
     if let Some(at) = at
         && at > now
     {

@@ -7,13 +7,13 @@ use nocturne_app::{App, AppError, AppResult};
 use nocturne_tools::{subnet, vlsm};
 use serde::{Deserialize, Serialize};
 
-use crate::db;
 use crate::labs::{self, Labs};
 use crate::model::{
     DhcpRange, FreeRange, LabName, Prefix, PrefixDevice, PrefixRow, Settings, Source,
 };
 use crate::net::{self, Addr, Net};
 use crate::taken::{self, Claims};
+use crate::{clock, db};
 
 /// How many interfaces a prefix row lists. The count is not capped; the list
 /// is, because nobody reads ten thousand of them.
@@ -189,7 +189,7 @@ impl Bulk {
         entries: &[&Entry],
         all: &[Entry],
     ) -> AppResult<Bulk> {
-        let floor = arp_floor(settings, now_ms());
+        let floor = arp_floor(settings, clock::ageing(app)?);
         let mut scopes: std::collections::BTreeMap<String, Scope> =
             std::collections::BTreeMap::new();
         for entry in entries {
@@ -331,10 +331,10 @@ pub fn row(
         app.store(),
         &entry.scope,
         &entry.net,
-        arp_floor(settings, now_ms()),
+        arp_floor(settings, clock::ageing(app)?),
     )?;
     let interfaces = db::interfaces_in(app.store(), &entry.scope, &entry.net, DEVICES_PER_ROW)?;
-    let floor = arp_floor(settings, now_ms());
+    let floor = arp_floor(settings, clock::ageing(app)?);
     let claims =
         Claims::in_block(app.store(), &entry.scope, &entry.net)?.planned(inside(entries, entry));
     let runs = taken::inside(&claims.joined(entry.net.family), &entry.net);

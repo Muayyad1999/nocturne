@@ -95,6 +95,22 @@ CREATE TABLE IF NOT EXISTS ipam_look (
     readings  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ipam_look_device ON ipam_look (device_id, kind, to_at);
+CREATE INDEX IF NOT EXISTS ipam_look_newest ON ipam_look (to_at);
+
+-- The newest table of a device that was read while the clock was wrong. When
+-- that was nobody knows; `counts_as` is a time it was certainly not before.
+CREATE TABLE IF NOT EXISTS ipam_untimed (
+    device_id TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    at        INTEGER NOT NULL,
+    counts_as INTEGER NOT NULL,
+    PRIMARY KEY (device_id, kind)
+) WITHOUT ROWID;
+
+-- What was there before times were moved, for as long as that can be undone.
+CREATE TABLE IF NOT EXISTS ipam_holder_undo AS SELECT * FROM ipam_holder WHERE 0;
+CREATE TABLE IF NOT EXISTS ipam_look_undo AS SELECT * FROM ipam_look WHERE 0;
+CREATE TABLE IF NOT EXISTS ipam_observation_undo (scope TEXT NOT NULL, body TEXT NOT NULL);
 ";
 
 /// The tables, and once in the life of a database what an older version kept.
@@ -523,10 +539,13 @@ fn still_there(
 /// it was at `latest`: in one table of one device or, without `of`, in all
 /// there are.
 ///
-/// A computer whose clock was ahead for a while (an empty battery, a wrong
-/// date) writes readings of next year. Every true one would come before them
-/// and be passed over as an old one, and nobody would be seen to come or go
-/// until that year is here. How far the clock was ahead stands nowhere; known
+/// Only for [`crate::clock::confirm`]: a clock that is behind leaves the same
+/// rows, and then every one of these times is true.
+///
+/// A computer whose clock was ahead for a while (a wrong date) writes readings
+/// of next year. Every true one would come before them and be passed over as
+/// an old one, and nobody would be seen to come or go until that year is here.
+/// How far the clock was ahead stands nowhere; known
 /// is that those readings were before the true one that followed, after the
 /// true one before, and as far apart as they say. What an older version kept
 /// without a name ([`BEFORE`]) came from the ARP table and moves with it.
@@ -583,11 +602,159 @@ pub fn settle_the_clock(
     })
 }
 
+/// The rows that change as soon as anything is read again: those still open,
+/// those that may be taken up again, and those of a later time.
+const MAY_CHANGE: &str = "last_seen IS NULL
+    OR MAX(first_seen, last_seen, COALESCE(until, 0), COALESCE(absent_at, 0)) > ?1";
+
+/// Keep what [`settle_the_clock`] is about to move, and everything a reading
+/// made from now on can change. Answers with the newest stay there is.
+pub fn keep_a_way_back(store: &Store, now: i64) -> AppResult<i64> {
+    store.transaction(|tx| {
+        forget_way_back(tx)?;
+        tx.execute(
+            &format!("INSERT INTO ipam_holder_undo SELECT * FROM ipam_holder WHERE {MAY_CHANGE}"),
+            params![now - REMEMBERED_MS],
+        )?;
+        tx.execute("INSERT INTO ipam_look_undo SELECT * FROM ipam_look", [])?;
+        tx.execute(
+            "INSERT INTO ipam_observation_undo
+             SELECT scope, body FROM ipam_observation WHERE last_seen > ?1",
+            params![now],
+        )?;
+        tx.query_row("SELECT COALESCE(MAX(id), 0) FROM ipam_holder", [], |row| {
+            row.get(0)
+        })
+    })
+}
+
+/// Put back what [`keep_a_way_back`] kept, and drop what was written since.
+pub fn go_back(store: &Store, newest_holder: i64) -> AppResult<()> {
+    store.transaction(|tx| {
+        tx.execute(
+            "DELETE FROM ipam_holder WHERE id > ?1",
+            params![newest_holder],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO ipam_holder SELECT * FROM ipam_holder_undo",
+            [],
+        )?;
+        tx.execute("DELETE FROM ipam_look", [])?;
+        tx.execute("INSERT INTO ipam_look SELECT * FROM ipam_look_undo", [])?;
+        let sightings: Vec<Observation> = {
+            let mut statement = tx.prepare("SELECT body FROM ipam_observation_undo")?;
+            let rows = statement.query_map([], db::observation_of)?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for sighting in &sightings {
+            db::write_observation(tx, sighting)?;
+        }
+        forget_way_back(tx)
+    })
+}
+
+/// It can no longer be undone.
+pub fn forget_the_way_back(store: &Store) -> AppResult<()> {
+    store.transaction(|tx| forget_way_back(tx))
+}
+
+fn forget_way_back(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "DELETE FROM ipam_holder_undo;
+         DELETE FROM ipam_look_undo;
+         DELETE FROM ipam_observation_undo;",
+    )
+}
+
+/// How many stays and how many runs of readings reach into the time after
+/// `now`.
+pub fn later_than(store: &Store, now: i64) -> AppResult<(u64, u64)> {
+    let count = |sql: &str| -> AppResult<u64> {
+        let found: i64 = store.with(|conn| conn.query_row(sql, params![now], |row| row.get(0)))?;
+        Ok(found.max(0) as u64)
+    };
+    Ok((
+        count(
+            "SELECT COUNT(*) FROM ipam_holder
+              WHERE MAX(first_seen, COALESCE(last_seen, 0), COALESCE(until, 0),
+                        COALESCE(absent_at, 0)) > ?1",
+        )?,
+        count("SELECT COUNT(*) FROM ipam_look WHERE to_at > ?1")?,
+    ))
+}
+
+/// The devices whose tables are open: read, and expected to be read again.
+pub fn read_from(store: &Store) -> AppResult<Vec<String>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT w.device_id FROM ipam_watch w
+               JOIN ipam_holder h ON h.watch = w.id AND h.last_seen IS NULL",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect()
+    })
+}
+
+// -------------------------------------------- tables of an unknown time
+
+/// The time a table that was read at `at`, by a clock that was wrong, counts
+/// as. `None` when its time is its own.
+pub fn untimed(
+    store: &Store,
+    device_id: &str,
+    kind: ObservationKind,
+    at: i64,
+) -> AppResult<Option<i64>> {
+    store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT counts_as FROM ipam_untimed WHERE device_id = ?1 AND kind = ?2 AND at = ?3",
+        )?
+        .query_row(params![device_id, kind.as_str(), at], |row| row.get(0))
+        .optional()
+    })
+}
+
+pub fn note_untimed(
+    store: &Store,
+    device_id: &str,
+    kind: ObservationKind,
+    at: i64,
+    counts_as: i64,
+) -> AppResult<()> {
+    store.with(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO ipam_untimed (device_id, kind, at, counts_as)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![device_id, kind.as_str(), at, counts_as],
+        )
+    })?;
+    Ok(())
+}
+
+/// Nobody doubts the tables read up to `now` any more.
+pub fn forget_untimed(store: &Store, now: i64) -> AppResult<()> {
+    store.with(|conn| conn.execute("DELETE FROM ipam_untimed WHERE at <= ?1", params![now]))?;
+    Ok(())
+}
+
+/// A table of this device was read by a clock that is right.
+pub fn is_timed(store: &Store, device_id: &str, kind: ObservationKind) -> AppResult<()> {
+    store.with(|conn| {
+        conn.prepare_cached("DELETE FROM ipam_untimed WHERE device_id = ?1 AND kind = ?2")?
+            .execute(params![device_id, kind.as_str()])
+    })?;
+    Ok(())
+}
+
 /// A device has left the inventory: nobody reads its tables any more. What
 /// they said stays, with the time they were last read and no word on when it
 /// ended.
 pub fn nobody_looks(store: &Store, device_id: &str) -> AppResult<usize> {
     store.with(|conn| {
+        conn.execute(
+            "DELETE FROM ipam_untimed WHERE device_id = ?1",
+            params![device_id],
+        )?;
         conn.execute(
             "UPDATE ipam_holder SET last_seen = MAX(first_seen, COALESCE(
                  (SELECT MAX(l.to_at) FROM ipam_look l JOIN ipam_watch w
@@ -604,6 +771,17 @@ pub fn nobody_looks(store: &Store, device_id: &str) -> AppResult<usize> {
 /// deleted is nobody's past.
 pub fn forget_scope(store: &Store, scope: &str) -> AppResult<usize> {
     store.transaction(|tx| {
+        tx.execute(
+            "DELETE FROM ipam_holder_undo
+              WHERE watch IN (SELECT id FROM ipam_watch WHERE scope = ?1)",
+            params![scope],
+        )?;
+        for table in ["ipam_look_undo", "ipam_observation_undo"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE scope = ?1"),
+                params![scope],
+            )?;
+        }
         let removed = tx.execute(
             "DELETE FROM ipam_holder WHERE watch IN (SELECT id FROM ipam_watch WHERE scope = ?1)",
             params![scope],

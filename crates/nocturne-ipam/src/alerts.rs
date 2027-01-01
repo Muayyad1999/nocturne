@@ -15,13 +15,12 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppResult, inventory};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{Conflict, Holder, ObservationKind, Settings};
-use crate::{conflicts, db, identity, prefixes};
+use crate::{clock, conflicts, db, identity, prefixes};
 
 /// What was said about which conflict, as a document a conflict. It outlives
 /// a restart, or every start would tell everything again.
@@ -50,7 +49,13 @@ pub async fn settle(app: &App, settings: &Settings) -> AppResult<()> {
     let state = app.state::<Alerts>();
     let _one_at_a_time = state.settling.lock().await;
     let store = app.store();
-    let now = now_ms();
+    let clock = clock::look(app)?;
+    if clock.doubt.is_some() {
+        // What is old and what has lasted is not known. What is open stays
+        // open, and nothing is said that may not be so.
+        return Ok(());
+    }
+    let now = clock.now;
     let entries = prefixes::load(app)?;
     let all = conflicts::duplicates(app, settings, &entries)?;
     let open: BTreeMap<&str, &Conflict> = all
@@ -157,7 +162,7 @@ fn look_later(app: &App, at: i64) {
     }
     let later = app.clone();
     app.spawn("ipam.alerts", async move {
-        let wait = u64::try_from(at - now_ms()).unwrap_or(0) + 1;
+        let wait = u64::try_from(at - clock::now(&later)).unwrap_or(0) + 1;
         tokio::time::sleep(Duration::from_millis(wait)).await;
         {
             let state = later.state::<Alerts>();

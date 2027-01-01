@@ -21,7 +21,7 @@ use crate::model::{
 use crate::net::{self, Addr, Net};
 use crate::prefixes::{self, Entry};
 use crate::taken::{self, Claims, Missing};
-use crate::{conflicts, db};
+use crate::{clock, conflicts, db};
 
 /// The most we will hand out in one `ipam.next_address` call.
 const MAX_NEXT: usize = 1024;
@@ -251,7 +251,7 @@ pub fn rows_of(
     let store = app.store();
     let records = db::records_of(store, keys)?;
     let mut observations = db::observations_of(store, keys)?;
-    let floor = prefixes::arp_floor(settings, now_ms());
+    let floor = prefixes::arp_floor(settings, clock::ageing(app)?);
     let mut rows = Vec::with_capacity(keys.len());
     for key in keys {
         let (scope, ip) = key;
@@ -314,7 +314,7 @@ pub fn in_prefix(
     let records = db::records_in(store, scope, &entry.net)?;
     let observations = db::observations_in(store, scope, &entry.net)?;
     let disputes = conflicts::disputes(app, settings, Span::Block(scope, &entry.net))?;
-    let floor = prefixes::arp_floor(settings, now_ms());
+    let floor = prefixes::arp_floor(settings, clock::ageing(app)?);
     // The prefixes inside this one, so that a row's DHCP range and prefix id
     // come from the most specific block without walking the whole tree per
     // address: a /16 grid would otherwise be a quarter of a million compares.
@@ -404,7 +404,7 @@ pub fn occupied_values(
     scope: &str,
     block: &Net,
 ) -> AppResult<Vec<u128>> {
-    let floor = prefixes::arp_floor(settings, now_ms());
+    let floor = prefixes::arp_floor(settings, clock::ageing(app)?);
     let mut values = Vec::new();
     for record in db::records_in(app.store(), scope, block)? {
         values.push(net::addr(&record.ip)?.value);
@@ -522,7 +522,7 @@ pub fn next_free(
     wanted: Wanted,
 ) -> AppResult<NextAddresses> {
     let count = wanted.count.clamp(1, MAX_NEXT);
-    let floor = prefixes::arp_floor(settings, now_ms());
+    let floor = prefixes::arp_floor(settings, clock::ageing(app)?);
     let store = app.store();
     let scope = entry.scope.as_str();
     let block = &entry.net;
@@ -1041,7 +1041,7 @@ fn refuse_when_spoken_for(
         .with_details(json!({"kind": "duplicate_ip", "ip": address.text, "field": "ip"})));
     }
     let observations = db::observations_of_ip(store, &entry.scope, &address.text)?;
-    let floor = prefixes::arp_floor(settings, now_ms());
+    let floor = prefixes::arp_floor(settings, clock::ageing(app)?);
     if let Some(holder) = observations
         .iter()
         .find(|observation| !is_too_old(observation, floor) && !observation.is_silent())

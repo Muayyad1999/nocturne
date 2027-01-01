@@ -69,6 +69,16 @@ pub struct DeviceCoverage {
     pub reason: Option<String>,
 }
 
+impl DeviceCoverage {
+    /// The two tables with addresses in them, and when each was read.
+    pub fn tables(&self) -> [(ObservationKind, Option<i64>); 2] {
+        [
+            (ObservationKind::Interface, self.interfaces_at),
+            (ObservationKind::Arp, self.arp_at),
+        ]
+    }
+}
+
 /// Everything read out of collected data in one pass.
 #[derive(Debug, Default)]
 pub struct Harvest {

@@ -9,10 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_app::store::Store;
-use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::holders::{self, DAY_MS, MINUTE_MS, Owner, REMEMBERED_MS, Span, Stay};
 use crate::identity::{self, Nameplate};
@@ -23,7 +22,7 @@ use crate::model::{
 };
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry};
-use crate::{db, taken};
+use crate::{clock, db, taken};
 
 /// The redundancy protocol a well-known virtual MAC belongs to, or
 /// [`CLUSTER`], if any.
@@ -617,7 +616,7 @@ pub fn disputes(app: &App, settings: &Settings, span: Span<'_>) -> AppResult<Dis
         return Ok(found);
     };
     let since = newest - RARE_MS;
-    let floor = prefixes::arp_floor(settings, now_ms());
+    let floor = prefixes::arp_floor(settings, clock::ageing(app)?);
     for (scope, address) in holders::shared_since(store, span, since)? {
         let mut sightings = db::observations_of_ip(store, &scope, &address.text)?;
         sightings.retain(|sighting| {
@@ -1045,7 +1044,7 @@ fn finish(app: &App, conflicts: &mut [Conflict]) -> AppResult<()> {
         return Ok(());
     }
     let labs = Labs::load(app)?;
-    let aside = put_aside(app.store(), now_ms())?;
+    let aside = put_aside(app.store(), clock::ageing(app)?)?;
     for conflict in conflicts {
         conflict.lab = labs.of(&conflict.scope);
         conflict.dismissed = aside
@@ -1185,7 +1184,7 @@ pub fn dismiss(
                 "this conflict is over: there is nothing left to put aside",
             )
         })?;
-    let now = now_ms();
+    let now = clock::look(app)?.present();
     let dismissed = Dismissed {
         at: now,
         until: days.map(|days| now + i64::from(days) * DAY_MS),
@@ -1207,6 +1206,36 @@ pub fn dismiss(
     )?;
     conflict.dismissed = Some(dismissed);
     Ok(conflict)
+}
+
+/// What was put aside on a day that is not here yet is put aside today, for as
+/// long as it was. Answers with what it was before.
+pub fn settle_put_aside(store: &Store, now: i64) -> AppResult<Vec<Value>> {
+    let mut before = Vec::new();
+    for mut aside in store.list::<PutAside>(DISMISSED)? {
+        if aside.dismissed.at > now {
+            before.push(serde_json::to_value(&aside)?);
+            let days = aside
+                .dismissed
+                .until
+                .map(|until| until - aside.dismissed.at);
+            aside.dismissed.at = now;
+            aside.dismissed.until = days.map(|days| now + days);
+            store.put(DISMISSED, &aside.id, &aside)?;
+        }
+    }
+    Ok(before)
+}
+
+/// Undo [`settle_put_aside`], for what is still put aside.
+pub fn unsettle_put_aside(store: &Store, before: &[Value]) -> AppResult<()> {
+    for aside in before {
+        let aside: PutAside = serde_json::from_value(aside.clone())?;
+        if store.get::<PutAside>(DISMISSED, &aside.id)?.is_some() {
+            store.put(DISMISSED, &aside.id, &aside)?;
+        }
+    }
+    Ok(())
 }
 
 /// Take a conflict up again. `false` when it was not put aside.

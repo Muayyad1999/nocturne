@@ -26,6 +26,7 @@
 pub mod addresses;
 pub mod alerts;
 pub mod api;
+pub mod clock;
 pub mod collected;
 pub mod conflicts;
 pub mod db;

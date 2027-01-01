@@ -320,6 +320,16 @@ pub struct Observation {
     pub current: bool,
 }
 
+impl Observation {
+    /// Let all of it have happened later by so much, as far apart as it was.
+    pub fn move_by(&mut self, ms: i64) {
+        self.first_seen += ms;
+        self.last_seen += ms;
+        self.collected_at += ms;
+        self.answered_at = self.answered_at.map(|at| at + ms);
+    }
+}
+
 /// Where a MAC is plugged in, from the MAC tables of the switches.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Port {
