@@ -944,6 +944,7 @@ menus:
     client-id: '', dhcp-option-set: none, lease-time: '0', rate-limit: '', routes: '', use-src-mac: 'no'}
 - menu: /ip dhcp-server network
   key: [address]
+  stays: [next-server]
   unfindable: [dns-server]
   defaults: {caps-manager: '', dhcp-option: '', dns-server: '', next-server: ~, ntp-server: '',
     wins-server: '', boot-file-name: '', dhcp-option-set: none, dns-none: 'no', domain: '', netmask: '0'}
@@ -1126,7 +1127,9 @@ menus:
 - menu: /ip route
   key: [dst-address, gateway, routing-table, routing-mark]
   clears: true
-  stays: [routing-table, suppress-hw-offload]
+  stays: [bgp-as-path, bgp-atomic-aggregate, bgp-communities, bgp-local-pref, bgp-med, bgp-origin,
+    bgp-prepend, gateway, route-tag, routing-mark, routing-table, scope, suppress-hw-offload, target-scope,
+    vrf-interface]
   one_version: [routing-table]
   defaults: {bgp-as-path: ~, bgp-atomic-aggregate: ~, bgp-communities: ~, bgp-local-pref: ~, bgp-med: ~,
     bgp-origin: ~, bgp-prepend: ~, check-gateway: ~, disabled: 'no', route-tag: ~, routing-mark: ~,
@@ -1136,6 +1139,7 @@ menus:
   within: [action]
   ordered: true
   clears: true
+  stays: [table]
   defaults: {action: lookup, disabled: 'no', interface: ~, routing-mark: ~, src-address: ~}
 - menu: /ip route vrf
   seen_on: '6'
