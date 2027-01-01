@@ -1280,6 +1280,30 @@ test.describe('a session from the map', () => {
       await rpc('labs.node.update', { lab_id: lab.id, node: 'AS3', powered: true });
     }
   });
+
+  test('a collection that one device did not answer is a warning that says how many', async ({
+    page,
+  }) => {
+    const console_ = watchConsole(page);
+    const lab = (await rpc<{ id: string; name: string }[]>('labs.list')).find(
+      (entry) => entry.name === 'Campus',
+    );
+    if (!lab) throw new Error('the campus lab is gone');
+
+    await rpc('labs.node.update', { lab_id: lab.id, node: 'AS3', powered: false });
+    try {
+      await openTopology(page);
+      await page.getByRole('button', { name: 'Refresh data' }).click();
+      const said = page
+        .getByRole('region', { name: 'Notifications' })
+        .getByRole('alert')
+        .filter({ hasText: 'Neighbour data collected' });
+      await expect(said).toContainText(/1 of \d+ failed/, { timeout: 60_000 });
+      expect(console_.messages, backend.log()).toEqual([]);
+    } finally {
+      await rpc('labs.node.update', { lab_id: lab.id, node: 'AS3', powered: true });
+    }
+  });
 });
 
 /**

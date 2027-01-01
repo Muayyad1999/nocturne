@@ -584,7 +584,7 @@ async fn an_earlier_run_that_ends_later_does_not_overwrite_how_the_last_one_went
     eventually(10, || last_ok() == json!(true)).await;
 
     let job = common::finished(&lab.app, &first).await;
-    assert_eq!(job.state, nocturne_app::jobs::JobState::Succeeded);
+    assert_eq!(job.state, nocturne_app::jobs::JobState::Failed);
     let first_run = results(&lab.app, first["run_id"].as_str().expect("a run id")).await;
     assert_eq!(
         state_of(&first_run, "SW1"),
