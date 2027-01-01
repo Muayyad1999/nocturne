@@ -27,7 +27,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::db::collections;
-use crate::model::{DeviceHealth, DeviceRecord, IfStatus, QosStatus, SourceStatus, Sources};
+use crate::model::{
+    Answered, DeviceHealth, DeviceRecord, IfStatus, QosStatus, SourceStatus, Sources,
+};
 use crate::qos::{self, QosReading};
 use crate::rates::{self, Interval, TimeBase};
 use crate::read::{self, QosRead, Reading};
@@ -139,11 +141,6 @@ impl Plan {
     pub fn reads_cli(&self) -> bool {
         self.cli && (self.lab || !self.snmp)
     }
-
-    /// Whether a login is the only way to find out that the device is there.
-    fn only_cli(&self) -> bool {
-        self.cli && !self.icmp && !self.snmp && !self.lab
-    }
 }
 
 /// The TCP port a device is managed on, for the reachability fallback.
@@ -170,13 +167,30 @@ fn behind_the_vault(error: &str) -> bool {
 }
 
 /// Whether silence to echoes, and on the management port, is news about this
-/// device: it answered them at its last poll, or it was failing already.
+/// device: it answered them when it was last seen.
 ///
 /// The other kind of device drops both by design and is only ever proved by
 /// SNMP. It is silent here at every poll, so while SNMP cannot be asked its
-/// silence means nothing.
+/// silence means nothing, also when it was failing, or down, before the vault
+/// was locked.
 fn echoes_would_tell(plan: &Plan, record: &DeviceRecord) -> bool {
-    plan.icmp && (record.sources.icmp.ok == Some(true) || record.failures > 0 || record.down)
+    plan.icmp
+        && match record.answered {
+            Some(answered) => answered.echoes,
+            // Not written down before there was such a field, and never seen
+            // at all: the last poll is what there is to go by.
+            None => record.sources.icmp.ok == Some(true) || record.failures > 0 || record.down,
+        }
+}
+
+/// Whether a login is the only way to find out that the device is there:
+/// nothing else is asked of it, or only an agent that was as silent when a
+/// login last proved that it is.
+fn only_a_login_tells(plan: &Plan, record: &DeviceRecord) -> bool {
+    plan.cli
+        && !plan.icmp
+        && !plan.lab
+        && (!plan.snmp || record.answered.is_some_and(|answered| !answered.snmp))
 }
 
 /// Poll one device once, in its turn.
@@ -287,13 +301,16 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
 
     // ------------------------------------------------------------- the read
     // Whether something was left unasked because the vault is locked.
+    let mut snmp_locked = false;
     let mut locked_out = false;
+    let mut snmp_answered = false;
     let mut reading: Option<(Reading, CounterSource)> = None;
     poll.sources.snmp.enabled = plan.snmp;
     if plan.snmp {
         poll.sources.snmp.at = Some(at);
         match read::over_snmp(app, &device, &state.snmp, &state.sessions).await {
             Ok(read) => {
+                snmp_answered = true;
                 poll.sources.snmp.ok = Some(true);
                 // The agent answered, so the source is fine; what it said
                 // that a health figure could not be made of is said on the
@@ -310,7 +327,8 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
                 reading = Some((read, CounterSource::Snmp));
             }
             Err(error) => {
-                locked_out |= behind_the_vault(&error);
+                snmp_locked = behind_the_vault(&error);
+                locked_out |= snmp_locked;
                 poll.sources.snmp.ok = Some(false);
                 poll.sources.snmp.error = Some(error.clone());
                 if poll.error.is_none() && !poll.ok {
@@ -320,8 +338,11 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
         }
     }
 
+    // As the last poll left it, to decide what is asked.
+    let known = record_of(app, &device.id)?;
+    let only_a_login = reading.is_none() && only_a_login_tells(&plan, &known);
     let cli_due = cli_due(&state, &device, &plan, &settings, reading.is_some(), tick)
-        || (plan.only_cli() && (on_request || in_doubt(app, &device.id)?));
+        || (only_a_login && (on_request || in_doubt(&known)));
     poll.sources.cli.enabled = plan.reads_cli();
     // QoS is read over the command line whatever the interfaces are read
     // over, on its own cadence, from devices whose profile has the read.
@@ -409,20 +430,14 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
     }
 
     // ------------------------------------------------- is this a verdict?
-    let mut record: DeviceRecord = app
-        .store()
-        .get(collections::DEVICES, &device.id)?
-        .unwrap_or_else(|| DeviceRecord {
-            device_id: device.id.clone(),
-            ..DeviceRecord::default()
-        });
-    // Between two logins to a device that has only a command line nobody is
-    // asked at all: the poll comes round every minute, the login every five.
-    // What the last one found stands until the next, whichever it was: up,
-    // or down. In between it is never open for long, because a login that
-    // failed is tried again at once ([`in_doubt`]).
-    let asked = poll.sources.icmp.enabled || plan.snmp || want.interfaces || want.qos;
-    poll.unknown = !poll.ok && (!asked || (locked_out && !echoes_would_tell(&plan, &record)));
+    let mut record = record_of(app, &device.id)?;
+    // Between two logins to a device that only a login can prove nobody is
+    // asked who would answer: the poll comes round every minute, the login
+    // every five. What the last one found stands until the next, whichever
+    // it was: up, or down. In between it is never open for long, because a
+    // login that failed is tried again at once ([`in_doubt`]).
+    let between_logins = !poll.ok && only_a_login && !want.interfaces && !want.qos;
+    poll.unknown = between_logins || (!poll.ok && locked_out && !echoes_would_tell(&plan, &record));
     if poll.unknown && locked_out {
         // Not "no reply to ICMP echo", which this device never sends one of.
         poll.error = Some(AppError::vault_locked().message);
@@ -581,6 +596,13 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
         record.failures = 0;
         record.down = false;
         record.last_ok_at = Some(at);
+        record.answered = Some(Answered {
+            echoes: poll.sources.icmp.ok == Some(true),
+            // Not asked, because the vault is locked, it has not fallen
+            // silent: what was known of it stands.
+            snmp: snmp_answered
+                || (snmp_locked && record.answered.is_some_and(|before| before.snmp)),
+        });
     } else if !poll.unknown {
         record.failures = record.failures.saturating_add(1);
         if record.failures >= settings.down_after {
@@ -618,7 +640,7 @@ async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Po
     }
     store_collected(app, &state, &device, &reading, &settings, tick)?;
 
-    if asked {
+    if !between_logins {
         inventory::update_state(app, &device.id, |device_state| {
             device_state.reachable = match (poll.unknown, record.down) {
                 // It answered when it could last be asked. Whether it does
@@ -731,11 +753,19 @@ fn cli_due(
 /// either, since nobody asks in them. So it is asked again at the very next
 /// poll, until the damping has its answer. After that the ordinary cadence
 /// holds: every try is a login on somebody's device.
-fn in_doubt(app: &App, device_id: &str) -> AppResult<bool> {
+fn in_doubt(record: &DeviceRecord) -> bool {
+    record.failures > 0 && !record.down
+}
+
+/// What the polls so far have left of a device.
+fn record_of(app: &App, device_id: &str) -> AppResult<DeviceRecord> {
     Ok(app
         .store()
-        .get::<DeviceRecord>(collections::DEVICES, device_id)?
-        .is_some_and(|record| record.failures > 0 && !record.down))
+        .get(collections::DEVICES, device_id)?
+        .unwrap_or_else(|| DeviceRecord {
+            device_id: device_id.to_string(),
+            ..DeviceRecord::default()
+        }))
 }
 
 /// The rates of one interface, next to the status row they belong to.

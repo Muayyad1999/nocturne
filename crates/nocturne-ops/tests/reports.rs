@@ -240,6 +240,37 @@ async fn a_device_that_is_only_logged_in_to_is_measured_against_its_logins() {
     assert_eq!(thin[0]["device"], "ACCESS2");
 }
 
+/// Logged in to by the first poll that finds the login due: every 300 s is
+/// every 480 for a switch that is polled every 240.
+#[tokio::test]
+async fn a_login_waits_for_its_poll_and_the_report_expects_no_more_of_it() {
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 96 * 60_000;
+    let device = rpc(
+        app,
+        "devices.create",
+        json!({"name": "ACCESS1", "address": "10.0.0.1", "transport": "ssh",
+               "monitor": {"enabled": true, "icmp": false, "snmp": false, "interval_s": 240}}),
+    )
+    .await;
+    let id = device["id"].as_str().unwrap();
+    backdate(app, id, since - 60_000);
+    reachability(app, id, since, &"1.......".repeat(12));
+
+    let report = generate(
+        app,
+        "availability",
+        "json",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let measured = rows(report["content"].as_str().unwrap(), "Measured devices");
+    assert_eq!(measured.len(), 1, "{measured:#?}");
+    assert_eq!(measured[0]["coverage_pct"], 100.0, "nobody missed a login");
+}
+
 #[tokio::test]
 async fn hostile_text_comes_out_inert_in_every_format() {
     let lab = lab(&["SW1"], With::all()).await;

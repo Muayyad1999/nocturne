@@ -468,8 +468,11 @@ pub(crate) async fn run(
             // that is locked no attempt can succeed, and three of them would
             // throw the batch away. It is held instead, with what queues up
             // behind it, for as long as it takes: after a start that may be
-            // until somebody comes to work.
-            if outlet.is_none() && needs_the_vault(forwarder) && app.vault().is_locked() {
+            // until somebody comes to work. One that was sending when the
+            // vault was locked lets go of the URL and the token it had read:
+            // locked means that they are not used.
+            if needs_the_vault(forwarder) && app.vault().is_locked() {
+                outlet = None;
                 mark(&app, &counters, Err(BEHIND_THE_LOCK.to_string()));
                 tokio::select! {
                     _ = running.stop.cancelled() => {
