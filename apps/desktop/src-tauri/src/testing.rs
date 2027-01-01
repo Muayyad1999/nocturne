@@ -7,7 +7,7 @@
 //! never sent.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nocturne_suite::{App, AppBuilder, AppConfig};
 use parking_lot::Mutex;
@@ -59,8 +59,8 @@ impl FakeWindow {
     }
 
     /// The number of alerts that need attention was read.
-    pub fn count(&self, firing: u64) {
-        self.attention.count(self, firing);
+    pub fn count(&self, firing: u64, read_at: Instant) {
+        self.attention.count(self, firing, read_at);
     }
 
     /// The notifications shown since the last call, as (title, body).
@@ -129,6 +129,14 @@ pub fn without_monitoring() -> App {
     let mut builder = AppBuilder::new(AppConfig::in_memory()).expect("an engine to build");
     nocturne_app::init(&mut builder);
     builder.build()
+}
+
+/// More events at once than the engine keeps for a reader that is behind: for
+/// the shell, whatever was published before them is missed.
+pub fn flood(app: &App) {
+    for _ in 0..2_000 {
+        app.publish("logs.received", &json!({}));
+    }
 }
 
 /// On paused time, a sleep ends once nothing else can run: when this returns,

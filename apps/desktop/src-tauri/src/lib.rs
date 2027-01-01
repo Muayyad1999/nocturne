@@ -268,8 +268,8 @@ fn start(
         move |on| tray::keep_in_tray(&tray_handle, &signs, on),
     ));
     let (count_handle, signs) = (handle.clone(), state.signs.clone());
-    tauri::async_runtime::spawn(tray::count_alerts(&state.app, move |firing| {
-        tray::show_count(&count_handle, &signs, firing);
+    tauri::async_runtime::spawn(tray::count_alerts(&state.app, move |firing, read_at| {
+        tray::show_count(&count_handle, &signs, firing, read_at);
     }));
     if let Err(err) = open_main_window(handle, &state) {
         tracing::error!(%err, "the window could not be created");

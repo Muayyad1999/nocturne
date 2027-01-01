@@ -48,10 +48,11 @@ explains the three ways to do that.
 * A new alert raises a system notification when a screen channel hears it
   (Monitoring → Rules → Notification channels) and as that channel says: while
   the window is not in front, always, or never. At most one every ten seconds;
-  what comes in between is summed up in the next. It names the device and the
-  alert's title only where the channel includes them. Clicking it brings the
-  window back, on Windows as long as it is on the screen: one that has gone by
-  does nothing in the notification centre.
+  what comes in between is summed up in the next, unless it is worse than what
+  was shown. It names the device and the alert's title only where the channel
+  includes them. Clicking it brings the window back, on Windows as long as it
+  is on the screen: one that has gone by does nothing in the notification
+  centre.
 * Such an alert also asks for attention while the window is not in front: the
   taskbar button flashes, the Dock icon bounces, a Linux window manager points
   at the window. For as long as any is firing, the tray icon carries a dot and

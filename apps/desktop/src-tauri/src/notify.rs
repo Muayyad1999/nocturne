@@ -33,9 +33,10 @@ use tokio::time::Instant;
 
 use crate::attention::urgency;
 
-/// The quietest gap between two notifications about alerts, and between two
+/// The shortest gap between two notifications about alerts, and between two
 /// about tests. An operations tool that interrupts its user for everything
-/// is one whose notifications get turned off.
+/// is one whose notifications get turned off. Only an alert worse than every
+/// one shown by itself does not wait for its end.
 pub const MIN_GAP: Duration = Duration::from_secs(10);
 
 /// How long a channel list that could not be read is not asked for again: a
@@ -104,6 +105,16 @@ fn severity_word(severity: &str) -> &'static str {
         "info" => "Info",
         _ => "Unknown",
     }
+}
+
+/// 0 for critical, 4 for info; a severity this build does not know comes
+/// after every one it does, as in the page.
+fn rank(severity: &str) -> usize {
+    const WORST_FIRST: [&str; 5] = ["critical", "high", "medium", "low", "info"];
+    WORST_FIRST
+        .iter()
+        .position(|known| *known == severity)
+        .unwrap_or(WORST_FIRST.len())
 }
 
 /// "1 alert needs attention"; with `more`, "3 more alerts need attention".
@@ -327,14 +338,21 @@ struct Alert {
     screens: Vec<String>,
 }
 
+/// The time after a notification in which alerts are counted instead of shown.
+#[derive(Clone, Copy)]
+struct Gap {
+    ends: Instant,
+    /// The worst `rank` shown by itself since alerts began to come.
+    worst: usize,
+}
+
 /// Turns what the engine announces into notifications and attention.
 struct Notices<W> {
     channels: Channels,
     window: W,
     /// What the summary is titled with: the edition's own name.
     product: String,
-    /// Until when an alert is counted instead of shown.
-    gap_ends: Option<Instant>,
+    gap: Option<Gap>,
     /// The alerts counted since the last notification that nobody has dealt
     /// with yet, each with the screen channels it came on.
     waiting: Vec<(String, Vec<String>)>,
@@ -348,7 +366,7 @@ impl<W: Window> Notices<W> {
             channels: Channels::new(app),
             window,
             product,
-            gap_ends: None,
+            gap: None,
             waiting: Vec::new(),
             tested: None,
         }
@@ -393,18 +411,34 @@ impl<W: Window> Notices<W> {
         if !screen.shows(self.window.focused()) {
             return;
         }
-        if self.gap_ends.is_some_and(|end| Instant::now() < end) {
-            if !self.waiting.iter().any(|(id, _)| *id == alert.id) {
-                self.waiting.push((alert.id, alert.screens));
+        let rank = rank(&alert.severity);
+        let now = Instant::now();
+        let ends = match self.gap {
+            Some(Gap { ends, worst }) if now < ends => {
+                // One worse than all of them is told by itself, as in the
+                // browser: after an access point the core switch must not
+                // be "1 more alert", ten seconds later. The count of the
+                // others is due when it was, so a gap has one notification
+                // for each severity at most.
+                if rank >= worst {
+                    if !self.waiting.iter().any(|(id, _)| *id == alert.id) {
+                        self.waiting.push((alert.id, alert.screens));
+                    }
+                    return;
+                }
+                ends
             }
-            return;
-        }
-        self.show(alert_words(&alert, screen));
+            _ => now + MIN_GAP,
+        };
+        self.window.show(alert_words(&alert, screen));
+        self.gap = Some(Gap { ends, worst: rank });
     }
 
     /// The gap is over: one notification for everything it held back.
     async fn gap_over(&mut self) {
-        self.gap_ends = None;
+        let Some(Gap { worst, .. }) = self.gap.take() else {
+            return;
+        };
         let mut count = 0;
         for (_, screens) in std::mem::take(&mut self.waiting) {
             // Asked again rather than remembered: ten seconds are enough to
@@ -415,16 +449,17 @@ impl<W: Window> Notices<W> {
             }
         }
         if count > 0 {
-            self.show(Notification {
+            self.window.show(Notification {
                 title: self.product.clone(),
                 body: need_attention(count, true),
             });
+            // It names no severity, so what was shown by itself before it is
+            // still what one has to be worse than.
+            self.gap = Some(Gap {
+                ends: Instant::now() + MIN_GAP,
+                worst,
+            });
         }
-    }
-
-    fn show(&mut self, notification: Notification) {
-        self.window.show(notification);
-        self.gap_ends = Some(Instant::now() + MIN_GAP);
     }
 
     /// Somebody pressed Test on a screen channel. Shown with the window in
@@ -487,7 +522,7 @@ pub fn watch(
             return;
         }
         loop {
-            let gap_ends = notices.gap_ends;
+            let gap_ends = notices.gap.map(|gap| gap.ends);
             let received = tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => return,
@@ -839,6 +874,64 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_alert_worse_than_every_one_shown_by_itself_does_not_wait_for_the_gap() {
+        let desktop = Desktop::start().await;
+        desktop.builtin(json!({"min_severity": "info"})).await;
+        let second = Duration::from_secs(1);
+        let shown_by = async |severity: &str| {
+            desktop.raise(severity, json!({})).await;
+            desktop.shown()
+        };
+        let of = |severity: &str| [words(&format!("{severity} alert"), "Device down")];
+
+        // An access point, two more, and then what they all hang on.
+        assert_eq!(shown_by("medium").await, of("Medium"));
+        tokio::time::sleep(second).await;
+        assert_eq!(shown_by("medium").await, [], "no worse: counted");
+        assert_eq!(shown_by("low").await, []);
+        assert_eq!(shown_by("critical").await, of("Critical"));
+        // Worse than the first, and not than the worst.
+        assert_eq!(shown_by("high").await, []);
+        assert_eq!(shown_by("critical").await, []);
+
+        // The others are counted without it, and when they were due: ten
+        // seconds after the first.
+        tokio::time::sleep(second * 8).await;
+        assert_eq!(desktop.shown(), []);
+        tokio::time::sleep(second).await;
+        assert_eq!(
+            desktop.shown(),
+            [words("Nocturne", "4 more alerts need attention")]
+        );
+        // And the storm goes on: the critical one has been told.
+        assert_eq!(shown_by("critical").await, []);
+        tokio::time::sleep(MIN_GAP).await;
+        assert_eq!(desktop.shown().len(), 1);
+
+        // Nothing came for a gap. The next is the first again, whatever it
+        // is, and one worse than it is told at once.
+        tokio::time::sleep(MIN_GAP).await;
+        assert_eq!(shown_by("low").await, of("Low"));
+        assert_eq!(shown_by("high").await, of("High"));
+
+        // A count names no severity: after one, worse is still told at once.
+        assert_eq!(shown_by("high").await, []);
+        tokio::time::sleep(MIN_GAP).await;
+        assert_eq!(
+            desktop.shown(),
+            [words("Nocturne", "1 more alert needs attention")]
+        );
+        assert_eq!(shown_by("critical").await, of("Critical"));
+    }
+
+    /// A severity of an engine newer than this build is not the worst of all.
+    #[test]
+    fn severities_rank_as_the_page_ranks_them() {
+        let ranks = ["critical", "high", "medium", "low", "info", "dire"].map(rank);
+        assert_eq!(ranks, [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn what_was_dealt_with_inside_the_gap_is_not_in_its_summary() {
         let desktop = Desktop::start().await;
         desktop.raise("critical", json!({})).await;
@@ -996,6 +1089,22 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_edit_of_a_channel_among_events_the_shell_missed_holds_for_the_next_alert() {
+        let desktop = Desktop::start().await;
+        // Changed in the store alone: what the shell hears of it is that it
+        // has missed something.
+        let store = desktop.app.store();
+        let id = crate::testing::BUILTIN;
+        let mut channel: Value = store.require("monitor_screens", id, "channel").unwrap();
+        channel["screen"]["system_notification"] = json!("never");
+        store.put("monitor_screens", id, &channel).unwrap();
+        crate::testing::flood(&desktop.app);
+        settle().await;
+        desktop.raise("critical", json!({})).await;
+        assert_eq!(desktop.shown(), []);
+    }
+
     /// A list that cannot be read is not a list without channels: an outage
     /// the engine announced on a screen must not be kept from the person
     /// because of a broken record next to it.
@@ -1036,9 +1145,13 @@ mod tests {
         assert_eq!(window.shown(), down);
         assert_eq!(window.asked().len(), 2);
 
-        // Once it can be read, what the channel says counts again.
+        // Once it can be read, what the channel says counts again — but a
+        // store in trouble is not asked once for every alert of a burst.
         app.store().delete("monitor_channels", "broken").unwrap();
         save_builtin(&app, json!({"screen": {"system_notification": "never"}})).await;
+        raise(&app, "critical", json!({})).await;
+        hear_all(&mut notices, &mut events).await;
+        assert!(notices.channels.failed.is_some(), "asked again at once");
         tokio::time::sleep(MIN_GAP).await;
         raise(&app, "critical", json!({})).await;
         hear_all(&mut notices, &mut events).await;

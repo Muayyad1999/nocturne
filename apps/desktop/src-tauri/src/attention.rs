@@ -23,6 +23,7 @@
 //! with. The marked tray icon is its sign (`tray.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use parking_lot::Mutex;
 use tauri::UserAttentionType;
@@ -72,7 +73,15 @@ pub fn urgency(severity: &str) -> UserAttentionType {
 #[derive(Debug, Default)]
 pub struct Attention {
     focused: AtomicBool,
-    standing: Mutex<Option<UserAttentionType>>,
+    standing: Mutex<Option<Standing>>,
+}
+
+/// A request that has not been taken back.
+#[derive(Clone, Copy, Debug)]
+struct Standing {
+    wanted: UserAttentionType,
+    /// When an alert last asked, whether or not it changed the request.
+    asked_at: Instant,
 }
 
 impl Attention {
@@ -89,12 +98,18 @@ impl Attention {
         // On Windows a request replaces the one before it: the few flashes
         // of a medium alert would end the flashing a critical one asked for,
         // which is to go on until somebody comes.
-        if *self.standing.lock() == Some(UserAttentionType::Critical)
-            && wanted == UserAttentionType::Informational
+        let asked_at = Instant::now();
         {
-            return;
+            let mut standing = self.standing.lock();
+            if let Some(stands) = standing.as_mut()
+                && stands.wanted == UserAttentionType::Critical
+                && wanted == UserAttentionType::Informational
+            {
+                stands.asked_at = asked_at;
+                return;
+            }
+            *standing = Some(Standing { wanted, asked_at });
         }
-        *self.standing.lock() = Some(wanted);
         taskbar.request_user_attention(Some(wanted));
     }
 
@@ -106,9 +121,19 @@ impl Attention {
         }
     }
 
-    /// How many alerts need attention now: with none, nobody has to come.
-    pub fn count(&self, taskbar: &impl Taskbar, firing: u64) {
-        if firing == 0 {
+    /// How many alerts needed attention at `read_at`: with none, nobody has
+    /// to come.
+    ///
+    /// Not for an alert that asked after that moment. One incident can end as
+    /// the next begins, and the zero between them, read before the second was
+    /// there, may arrive after it has asked. Its own event has the number
+    /// read again.
+    pub fn count(&self, taskbar: &impl Taskbar, firing: u64, read_at: Instant) {
+        let asked_since = self
+            .standing
+            .lock()
+            .is_some_and(|stands| stands.asked_at >= read_at);
+        if firing == 0 && !asked_since {
             self.take_back(taskbar);
         }
     }
@@ -170,9 +195,8 @@ mod tests {
     async fn the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over() {
         let desktop = Desktop::start().await;
         let window = desktop.window.clone();
-        tokio::spawn(crate::tray::count_alerts(&desktop.app, move |firing| {
-            window.count(firing);
-        }));
+        let counted = move |firing, read_at| window.count(firing, read_at);
+        tokio::spawn(crate::tray::count_alerts(&desktop.app, counted));
         // The number is read at most once a second.
         let a_while = Duration::from_secs(2);
 
@@ -253,6 +277,27 @@ mod tests {
         assert_eq!(taskbar.since(), [None]);
         attention.ask(&taskbar, urgency("high"));
         assert_eq!(taskbar.since(), [INFORMATIONAL]);
+    }
+
+    #[test]
+    fn a_count_read_before_an_alert_came_does_not_take_its_request_back() {
+        let (attention, taskbar) = (Attention::default(), Asked::default());
+        // An interface's alert ends as its device's begins: none was firing
+        // when the number was read, and one is by the time it arrives.
+        let read_at = Instant::now();
+        attention.ask(&taskbar, urgency("critical"));
+        attention.count(&taskbar, 0, read_at);
+        assert_eq!(taskbar.since(), [CRITICAL]);
+        // A lesser one changes nothing on the taskbar, and still asks.
+        let read_at = Instant::now();
+        attention.ask(&taskbar, urgency("high"));
+        attention.count(&taskbar, 0, read_at);
+        assert_eq!(taskbar.since(), []);
+
+        // Read after both, zero is zero.
+        std::thread::sleep(Duration::from_millis(2));
+        attention.count(&taskbar, 0, Instant::now());
+        assert_eq!(taskbar.since(), [None]);
     }
 
     #[test]

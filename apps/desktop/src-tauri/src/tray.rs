@@ -139,13 +139,14 @@ const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Follow how many alerts need attention until the engine stops: `apply` is
 /// given the number at the start, and again after everything that can change
+/// it, with the moment before it was read: what happened after that is not in
 /// it.
 ///
 /// A number that cannot be read is not zero. `apply` is then not called, what
 /// is shown stays, and the engine is asked again a little later.
 pub fn count_alerts(
     app: &App,
-    apply: impl Fn(u64) + Send + 'static,
+    apply: impl Fn(u64, std::time::Instant) + Send + 'static,
 ) -> impl Future<Output = ()> + Send + 'static {
     let mut events = app.subscribe();
     let shutdown = app.shutdown_token();
@@ -164,10 +165,11 @@ pub fn count_alerts(
                 // handled, the number still has to move.
                 _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
                     due = None;
+                    let before = std::time::Instant::now();
                     match firing_on_screens(&app).await {
                         Ok(firing) => {
                             failing = false;
-                            apply(firing);
+                            apply(firing, before);
                         }
                         // A build without monitoring has no alerts.
                         Err(err) if err.code == "unknown_method" => return,
@@ -502,14 +504,19 @@ impl Places for Toolkit<'_> {
 }
 
 /// The number, from the engine to the main thread, where it is shown.
-pub fn show_count(handle: &AppHandle, signs: &Arc<Signs>, firing: u64) {
+pub fn show_count(
+    handle: &AppHandle,
+    signs: &Arc<Signs>,
+    firing: u64,
+    read_at: std::time::Instant,
+) {
     let (main, signs) = (handle.clone(), signs.clone());
     let _ = handle.run_on_main_thread(move || {
         signs.said.count(&signs.toolkit(&main), firing);
         let window = main.get_webview_window(crate::MAIN_WINDOW);
         let state = main.try_state::<Arc<crate::State>>();
         if let (Some(window), Some(state)) = (window, state) {
-            state.attention.count(&window, firing);
+            state.attention.count(&window, firing, read_at);
         }
     });
 }
@@ -686,7 +693,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
-    use crate::testing::{raise, rpc, save_builtin, without_monitoring};
+    use crate::testing::{flood, raise, rpc, save_builtin, without_monitoring};
     use nocturne_suite::AppConfig;
     use tokio::sync::mpsc;
 
@@ -763,7 +770,9 @@ mod tests {
     fn counted(app: &App) -> Arc<Mutex<Vec<u64>>> {
         let counts = Arc::new(Mutex::new(Vec::new()));
         let heard = counts.clone();
-        tokio::spawn(count_alerts(app, move |firing| heard.lock().push(firing)));
+        tokio::spawn(count_alerts(app, move |firing, _| {
+            heard.lock().push(firing)
+        }));
         counts
     }
 
@@ -829,6 +838,44 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn events_the_shell_missed_have_the_number_read_again() {
+        let app = nocturne_suite::start(AppConfig::in_memory()).unwrap();
+        let counts = counted(&app);
+        tokio::time::sleep(READ_EVERY * 2).await;
+        assert_eq!(*counts.lock(), [0]);
+        // None of these can change the number. What was missed might have.
+        flood(&app);
+        tokio::time::sleep(READ_EVERY * 2).await;
+        assert_eq!(*counts.lock(), [0, 0]);
+    }
+
+    #[tokio::test]
+    async fn the_number_comes_with_a_moment_from_before_it_was_read() {
+        let mut builder = nocturne_app::AppBuilder::new(AppConfig::in_memory()).unwrap();
+        let asked = Arc::new(Mutex::new(None));
+        let noted = asked.clone();
+        // An engine that says when it was asked.
+        builder.router.add(
+            "alerts.summary",
+            move |_: App, _: nocturne_app::NoParams| {
+                let noted = noted.clone();
+                async move {
+                    *noted.lock() = Some(std::time::Instant::now());
+                    Ok(json!({"on_screens": {"firing": 0, "worst": null}}))
+                }
+            },
+        );
+        let app = builder.build();
+        let (said, mut heard) = mpsc::unbounded_channel();
+        tokio::spawn(count_alerts(&app, move |_, read_at| {
+            let _ = said.send(read_at);
+        }));
+        let read_at = tokio::time::timeout(Duration::from_secs(5), heard.recv()).await;
+        let read_at = read_at.expect("it is read at the start").unwrap();
+        assert!(read_at <= asked.lock().expect("the engine was asked"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_number_that_cannot_be_read_is_not_shown_as_zero() {
         let app = nocturne_suite::start(AppConfig::in_memory()).unwrap();
         raise(&app, "critical", json!({})).await;
@@ -858,7 +905,7 @@ mod tests {
         let app = without_monitoring();
         tokio::time::timeout(
             Duration::from_secs(5),
-            count_alerts(&app, move |firing| {
+            count_alerts(&app, move |firing, _| {
                 let _ = said.send(firing);
             }),
         )
@@ -1216,7 +1263,7 @@ mod tests {
         let tray = include_str!("tray.rs");
         let shown = &tray[tray.find("\npub fn show_count(").expect("it is shown")..];
         let shown = &shown[..shown.find("\n}").expect("a function ends")];
-        for needed in ["said.count(", "attention.count(&window, firing)"] {
+        for needed in ["said.count(", "attention.count(&window, firing, read_at)"] {
             assert!(shown.contains(needed), "`{needed}`:\n{shown}");
         }
     }

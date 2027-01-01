@@ -814,7 +814,12 @@ the same things: the alert's `screens` and the channels.
   "3 more alerts need attention", with a gap of its own after it. What was
   acknowledged, snoozed or resolved by then is not counted, and the others
   are asked about again: none is when the window is in front by then, or
-  when the channel has been told to be quiet.
+  when the channel has been told to be quiet. An alert worse than all that
+  were shown by themselves does not wait, as in a browser: it is shown at
+  once, in its own words, and is not in the count, which comes when it was
+  due. After an access point the core switch must not be "1 more alert" ten
+  seconds later. What was shown counts for this until a gap ends with
+  nothing to sum up.
   `notify.screen_tested` shows the test notification unless the
   channel says `never` — with the window in front too, since the person who
   pressed Test is usually looking at it — at most one every ten seconds,
@@ -835,11 +840,13 @@ the same things: the alert's `screens` and the channels.
   the few flashes of any other would go on in front of the person who has
   just clicked the notification. It is taken back too when the count below
   reads zero: what somebody else has acknowledged, or what is over, is
-  nothing to come for. While a critical alert's request stands, a
-  lesser alert makes none: on Windows a request replaces the one before it,
-  and its few flashes would end the flashing that was to go on until somebody
-  comes. A window hidden in the tray has no taskbar button and is asked for
-  nothing (on macOS it is: the Dock icon stays); the tray is its sign.
+  nothing to come for — unless an alert has asked since that number was
+  read: it is not in it, and has it read again. While a critical alert's
+  request stands, a lesser alert makes none: on Windows a request replaces
+  the one before it, and its few flashes would end the flashing that was to
+  go on until somebody comes. A window hidden in the tray has no taskbar
+  button and is asked for nothing (on macOS it is: the Dock icon stays); the
+  tray is its sign.
 * **Tray and badge**: at start, and after every `alerts.changed` and
   `monitor.status_changed {what: "channel"}`, at most once a second, the
   shell reads `alerts.summary`. While `on_screens.firing` is above zero the
@@ -1191,11 +1198,13 @@ the window behind a small trait, as `src/events.rs` puts the windows:
 * `a_channel_set_to_never_shows_nothing_and_always_shows_while_focused`
 * `the_notification_names_the_device_and_the_title_only_where_the_channel_includes_them`
 * `notices_inside_the_gap_become_one_summary_after_it` (tokio's paused time)
+* `an_alert_worse_than_every_one_shown_by_itself_does_not_wait_for_the_gap`
 * `a_screen_channel_test_shows_a_notification_that_says_it_is_a_test_even_in_front`
 * `an_alert_on_a_channel_the_shell_has_not_read_yet_is_decided_after_reading_the_channels`
 * `the_window_asks_for_attention_while_away_and_takes_it_back_when_focused`
 * `a_request_is_taken_back_before_the_program_brings_the_window_forward`
 * `the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over`
+* `a_count_read_before_an_alert_came_does_not_take_its_request_back`
 * `a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing`
 * `the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels`
 * `the_marked_icons_differ_from_the_plain_ones_only_in_their_mark`
@@ -1550,18 +1559,17 @@ And what this review settled:
     alert inside the application it launches. The desktop's display
     behaviour is checked by hand, under `xvfb-run` and on a Windows desktop,
     and recorded, and its decisions are unit tests.
+24. **A click in Windows' notification centre does nothing** (settled on
+    1 January 2027). A notification is on the screen for six seconds; after
+    that it waits in the notification centre, where a click on it does not
+    reach Nocturne (`docs/dev/spec-desktop.md`, "Notifications"). Tried by
+    hand on 25 December 2026, with notifications made for it: one that opens
+    an address (`activationType="protocol"`, the scheme registered for the
+    user) brings the window forward from there too, and starts Nocturne when
+    it is not running. But that address is a door from outside, which any
+    page in a browser may knock at, and it is not made for a click that the
+    taskbar button, the tray icon and starting Nocturne again answer as well.
 
 ## Open
 
-* **A click in Windows' notification centre** (delivery 5). A notification is
-  on the screen for six seconds; clicked in the notification centre after
-  that, it does nothing (`docs/dev/spec-desktop.md`, "Notifications"). Tried
-  by hand on 25 December 2026, with notifications made for it: one that opens
-  an address (`activationType="protocol"`, the scheme registered for the
-  user) brings the window forward from there too, and starts Nocturne when it
-  is not running; and one with a tag takes the place of the one before it at
-  once, on the screen and in the centre. It would take notifications of our
-  own on Windows — the `windows` crate that is in the program already, and
-  only calls that are safe — and a scheme that both installers register. That
-  is a door from outside, which any page in a browser may knock at, so it is
-  the owner's to decide.
+None.

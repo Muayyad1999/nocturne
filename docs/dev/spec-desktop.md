@@ -228,9 +228,10 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   hold what a device wrote, only where the channel includes them, because
   the system keeps what it shows and may show it on a locked screen. At most
   one per 10 s: what comes in between is counted, and one notification at
-  the end says "3 more alerts need attention". Testing a screen channel shows
-  a notification that says it is a test, with the window in front too. Each
-  alert announced on a channel also asks the window system for attention
+  the end says "3 more alerts need attention". Only an alert worse than all
+  that were shown by themselves is shown at once in between, in its own
+  words. Testing a screen channel shows a notification that says it is a
+  test, with the window in front too. Each alert announced on a channel also asks the window system for attention
   while the window is not focused (`src/attention.rs`: the taskbar button
   flashes, the Dock icon bounces, a Linux window manager gets the urgency
   hint), and takes it back when it is — and before the shell itself brings
@@ -255,7 +256,8 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   by waits in the notification centre, and a click on it there does nothing:
   Windows then calls a COM class named in the program's Start menu entry, or
   opens an address whose scheme an installer registered, and the plugin and
-  the installers make neither (`docs/dev/spec-local-alerts.md`, "Open"). The
+  the installers make neither, on purpose
+  (`docs/dev/spec-local-alerts.md`, Decision 24). The
   taskbar button, the tray icon and starting Nocturne again are the ways back
   from there. The shell does not decide what is new: the monitor says on which
   one event an alert's firing notice went to the channels
