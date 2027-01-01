@@ -2267,7 +2267,8 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
         let reordered = out.commands;
 
         // It has to lead to the same place, on a way without what was wrong
-        // with the one given.
+        // with the one given. (No line that is moved or left out changes the
+        // order of the classes; what goes to a device is held to it anyway.)
         let mut reached = start.clone();
         reached.apply(&reordered, Syntax::Ios);
         let same = same_lines(&reached.roots, &end.roots)
@@ -5657,6 +5658,61 @@ interface GigabitEthernet0/1
     }
 
     #[test]
+    fn a_percentage_given_up_for_kbit_s_goes_first_when_nothing_else_makes_the_room() {
+        let running = shares(60, 20, 10, 5);
+        let typed = strings(&[
+            "policy-map WAN-EDGE",
+            "class VIDEO",
+            "bandwidth percent 70",
+            "class VOICE",
+            "priority 5000",
+        ]);
+        let order = qos_room_first(&running, &typed).expect("145 percent on the way");
+        assert_eq!(
+            order.moved,
+            strings(&["policy-map WAN-EDGE / class VOICE / priority 5000"])
+        );
+        assert_eq!(qos_refusal(&running, &order.commands), None);
+        assert_eq!(peak(&running, &order.commands, "WAN-EDGE"), 95);
+    }
+
+    #[test]
+    fn lines_that_another_order_does_not_help_are_left_as_they_are() {
+        // A goes to 9000 before it comes down to 3000: B gives up 1000 for it,
+        // first or last, and 10 000 has no room for it either way.
+        let running = policy_of(
+            &[("A", "bandwidth 2000"), ("B", "bandwidth 6000")],
+            " bandwidth 10000\n",
+        );
+        let typed = strings(&[
+            "policy-map P",
+            "class A",
+            "bandwidth 9000",
+            "bandwidth 3000",
+            "class B",
+            "bandwidth 5000",
+        ]);
+        assert_eq!(qos_room_first(&running, &typed), None);
+
+        // Put in order, these would still be refused for the class map that is
+        // in use. They are refused as they were typed, so that the line the
+        // refusal points at is where the person typed it.
+        let typed = strings(&[
+            "policy-map WAN-EDGE",
+            "class VOICE",
+            "priority percent 50",
+            "class CRITICAL",
+            "bandwidth percent 20",
+            "no class-map match-any VIDEO",
+        ]);
+        let running = shares(10, 20, 60, 5);
+        assert_eq!(qos_room_first(&running, &typed), None);
+        let refused = qos_refusal(&running, &typed).expect("135 percent at voice");
+        assert_eq!(refused.index, 2, "{}", refused.message);
+        assert!(qos_room_first(&running, &typed[..5]).is_some());
+    }
+
+    #[test]
     fn typed_shares_in_kbit_s_make_room_first_where_the_rate_is_too_small_or_not_known() {
         let on = |port: &str| policy_of(&[("A", "bandwidth 2000"), ("B", "bandwidth 6000")], port);
         let typed = strings(&[
@@ -5767,6 +5823,16 @@ interface GigabitEthernet0/1
             order.why
         );
         assert_eq!(qos_refusal(&running, &order.commands), None);
+        // A share of what the others leave is not a second unit: whether it is
+        // taken beside one differs between releases, and the device says so.
+        for bandwidth in [
+            "bandwidth remaining percent 20",
+            "bandwidth remaining ratio 4",
+        ] {
+            let rest = strings(&["policy-map WAN-EDGE", "class OTHER", bandwidth]);
+            assert_eq!(qos_refusal(&running, &rest), None, "{bandwidth}");
+            assert_eq!(qos_room_first(&running, &rest), None, "{bandwidth}");
+        }
         // A device that holds a policy with both takes it.
         let both = running.replace("bandwidth percent 20", "bandwidth 2000");
         assert_eq!(qos_refusal(&both, &typed(&["VIDEO"])), None);
