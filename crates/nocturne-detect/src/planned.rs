@@ -232,6 +232,7 @@ mod tests {
             ("applied", true),
             ("guard_fired", true),
             ("rollback_failed", true),
+            ("left_as_is", true),
         ] {
             let mut ran = change("c1", "partially_applied", NOON);
             ran.devices[0].state = Some(state.into());

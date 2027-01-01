@@ -448,6 +448,41 @@ async fn a_fix_goes_to_the_change_pipeline_and_is_never_applied_here() {
 }
 
 #[tokio::test]
+async fn a_fix_is_not_prepared_for_a_type_that_takes_no_lines_of_the_programs_own() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let (app, id) = (&lab.app, lab.id("SW1"));
+    config(
+        app.store(),
+        &id,
+        "running",
+        "hostname SW1\nline vty 0 4\n transport input telnet\n",
+    );
+    scan(app, json!({})).await;
+    let insight = app
+        .rpc("insights.list", json!({"check": "telnet_enabled"}))
+        .await
+        .unwrap()["insights"][0]["id"]
+        .clone();
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "mikrotik_routeros"}),
+    )
+    .await
+    .unwrap();
+    let refused = app
+        .rpc("insights.fix", json!({"id": insight}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "unsupported");
+    assert!(
+        refused.message.contains("Type the lines you want"),
+        "{}",
+        refused.message
+    );
+    assert!(app.state::<common::Recorder>().changes.lock().is_empty());
+}
+
+#[tokio::test]
 async fn without_the_change_pipeline_a_fix_is_unavailable_not_applied() {
     let lab = lab(&["SW1"], With::default()).await;
     let (app, id) = (&lab.app, lab.id("SW1"));

@@ -13,7 +13,8 @@ use regex::Regex;
 
 use super::cli::QUOTED_BLANK;
 use super::spec::LineSpec;
-use super::{Classification, Part, Rules, change, compile, shown, spaced_once};
+use super::{Classification, Part, Rules, change, compile, spaced_once};
+use crate::typed::visible;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Shell {
@@ -138,7 +139,7 @@ impl Shell {
             return Err(refused);
         };
         let may_have = takes.is_match(given.trim());
-        let written = shown(command.written);
+        let written = visible(command.written);
         match (command.piped, may_have) {
             (true, true) => Ok(()),
             (true, false) => Err(change(format!(
@@ -160,7 +161,7 @@ impl Shell {
                     Some(file) => format!(
                         "`{written}`: `{}` is not on this platform's list of files that are known \
                          to hold no keys or passwords",
-                        shown(file)
+                        visible(file)
                     ),
                     None => format!(
                         "`{written}`: what `{name}` is given here is not on this platform's list; \
@@ -368,7 +369,7 @@ fn quoted(ch: char) -> char {
 /// what one of them would do with it.
 fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
     let chars: Vec<(usize, char)> = line.char_indices().collect();
-    let refuse = |what: &str| Err(format!("`{}`: {what}", shown(line)));
+    let refuse = |what: &str| Err(format!("`{}`: {what}", visible(line)));
     let mut commands: Vec<Simple> = Vec::new();
     let mut start = 0;
     let mut view = String::new();
@@ -391,7 +392,7 @@ fn simple_commands(line: &str) -> Result<Vec<Simple<'_>>, String> {
             }
             '\'' | '"' => {
                 index = quotation(&chars, index, ch, &mut view)
-                    .map_err(|what| format!("`{}`: {what}", shown(line)))?;
+                    .map_err(|what| format!("`{}`: {what}", visible(line)))?;
             }
             '\\' => match next {
                 None => {

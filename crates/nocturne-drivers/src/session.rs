@@ -150,6 +150,14 @@ impl ConfigResult {
 }
 
 impl DriverError {
+    /// Why one command was not typed.
+    pub fn untypable(problem: Box<Untypable>) -> Self {
+        DriverError::Untypable {
+            index: None,
+            problem,
+        }
+    }
+
     /// Whether nothing can be sent in the session any more.
     pub fn ends_session(&self) -> bool {
         matches!(
@@ -1172,13 +1180,10 @@ impl CliSession {
     /// console is left with exactly `text`, or nothing is sent. `config`: in
     /// configuration mode, where a banner may have several lines.
     async fn send_line(&mut self, text: &str, config: bool) -> Result<(), DriverError> {
-        let keys =
-            self.platform
-                .keys_for(text, config)
-                .map_err(|problem| DriverError::Untypable {
-                    index: None,
-                    problem,
-                })?;
+        let keys = self
+            .platform
+            .keys_for(text, config)
+            .map_err(DriverError::untypable)?;
         self.note_sent(text);
         self.last_sent = text.to_string();
         self.last_keys.clone_from(&keys);

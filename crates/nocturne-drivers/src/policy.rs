@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use spec::{FilterSpec, LineSpec, Menus, Remark};
 
 use crate::profile::PolicySpec;
+use crate::typed::{self, visible};
 
 /// What a command does, from harmless to worst. The order is what
 /// [`Policy::classify`] goes by: a line is as bad as its worst part.
@@ -292,7 +293,13 @@ impl Policy {
 
     /// One line. When it is no read, every part of it that a device could run
     /// is tried on the two lists, so that its class is the true one.
+    ///
+    /// Read only with what this crate knows a console by ([`typed`]): a tab is
+    /// the blank that was meant, and every other control character a key press.
+    /// What is judged a read here the session still refuses to type where the
+    /// console would not take it as text.
     fn judge(&self, line: &str) -> Classification {
+        let line = &*typed::without_tabs(line);
         let mut worst = match self.reads(line) {
             Ok(()) => {
                 return Classification {
@@ -304,9 +311,9 @@ impl Policy {
         };
         // Either side of a key press can be all that runs, and so can both as
         // one: Ctrl+L only draws the line again, and `re^Lload` is a reload.
-        let without_keys = line.replace(is_key_press, "");
+        let without_keys = line.replace(char::is_control, "");
         let whole = (without_keys.len() < line.len()).then_some(without_keys.as_str());
-        let sides = line.split(is_key_press).chain(whole);
+        let sides = line.split(char::is_control).chain(whole);
         for typed in sides {
             let parts = match &self.grammar {
                 Grammar::Cli(cli) => cli.parts(typed),
@@ -329,11 +336,11 @@ impl Policy {
         // `show version^Ureload` reads as a `show` and runs as a reload. Even
         // when both sides only read, what the device makes of them together (a
         // backspace, a recalled line) is not known.
-        if let Some(key) = line.chars().find(|ch| is_key_press(*ch)) {
+        if let Some(key) = line.chars().find(|ch| ch.is_control()) {
             return Err(change(format!(
                 "`{}` holds a control character (U+{:04X}), which is a key press to the device, \
                  so what it runs is not what is written here",
-                shown(line),
+                visible(line),
                 key as u32
             )));
         }
@@ -344,7 +351,7 @@ impl Policy {
             return Err(change(format!(
                 "`{}` holds a character that is not ASCII ({}), which a device can take for other \
                  characters or a key press; to search for it, write `.*` in its place",
-                shown(line),
+                visible(line),
                 match other.is_alphanumeric() {
                     true => format!("`{other}`"),
                     false => format!("U+{:04X}", other as u32),
@@ -409,14 +416,14 @@ impl Rules {
                 class: CommandClass::Dangerous,
                 reason: format!(
                     "`{}` can take the device, its configuration or its software away",
-                    shown(written)
+                    visible(written)
                 ),
             });
         }
         if on(&self.disruptive) {
             return Some(Classification {
                 class: CommandClass::Disruptive,
-                reason: format!("`{}` {DISRUPTIVE_REFUSAL}", shown(written)),
+                reason: format!("`{}` {DISRUPTIVE_REFUSAL}", visible(written)),
             });
         }
         None
@@ -428,7 +435,7 @@ impl Rules {
             .iter()
             .filter(|refused| refused.into.is_none())
             .find(|refused| readings.iter().any(|reading| refused.is_meant(reading)))
-            .map(|refused| change(format!("`{}` {}", shown(written), refused.says)))
+            .map(|refused| change(format!("`{}` {}", visible(written), refused.says)))
     }
 
     /// What the profile says of a command whose output goes on into another.
@@ -439,7 +446,7 @@ impl Rules {
                 let next = refused.into.as_ref();
                 next.is_some_and(|next| next.is_match(into)) && refused.is_meant(from)
             })
-            .map(|refused| change(format!("`{}` {}", shown(written), refused.says)))
+            .map(|refused| change(format!("`{}` {}", visible(written), refused.says)))
     }
 
     /// Whether one command, in any of its equal readings, is on the read-only
@@ -469,7 +476,7 @@ fn change(reason: String) -> Classification {
 fn not_listed(written: &str) -> Classification {
     change(format!(
         "`{}` is not on this platform's read-only list",
-        shown(written)
+        visible(written)
     ))
 }
 
@@ -496,27 +503,6 @@ fn spaced_once(command: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Whether a device acts on this character instead of taking it as text. A tab
-/// is left out: it completes the word before it, and takes back nothing.
-fn is_key_press(ch: char) -> bool {
-    ch.is_control() && ch != '\t'
-}
-
-/// The command with its control characters as a terminal shows them (`^U`),
-/// since a person cannot see the characters themselves.
-fn shown(command: &str) -> String {
-    let mut shown = String::with_capacity(command.len());
-    for ch in command.chars() {
-        if ch.is_ascii() && is_key_press(ch) {
-            shown.push('^');
-            shown.push(char::from(ch as u8 ^ 0x40));
-        } else {
-            shown.push(ch);
-        }
-    }
-    shown
 }
 
 #[cfg(test)]

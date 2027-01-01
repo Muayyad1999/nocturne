@@ -16,6 +16,15 @@ exec:
     # A value the device will not take.
     - "invalid value for argument address\n"
     - "input does not match any value of interface\n"
+    # Printed by RouterOS 7.16.2 and 6.49.17 in a virtual machine. A line
+    # refused in words nobody knows would be counted as accepted.
+    - "value of vlan-id out of range (1..4094)\n"
+    - "value of vlan-id out of range (1..4095)\n"
+    - "expected value of download-max-limit (line 1 column 58)\n"
+    - "expected closing brace (line 1 column 35)\n"
+    - "invalid or unexpected argument base\n"
+    - output: "Script Error: missing value(s) of argument(s) address\n"
+      error: "Script Error: missing value(s) of argument(s) address"
     # The command parsed, the device refused to do it.
     - output: "failure: already have such address\n"
       error: "failure: already have such address"

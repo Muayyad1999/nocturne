@@ -17,7 +17,7 @@
 //! for.** The families below are the ones whose ping syntax is known.
 
 use crate::hier::Syntax;
-use crate::profile::Profile;
+use crate::profile::{Platform, Profile};
 
 /// Why no command was written.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -67,15 +67,39 @@ pub fn host_name(host: &str) -> Result<String, NotWritten> {
     Ok(text.to_string())
 }
 
-/// The ping of one device type: with a number of packets where its family is
-/// known. Where it is not, the bare command, which the policy lets through only
-/// on the platforms where it ends by itself.
-pub fn ping_line(profile: &Profile, target: &str, count: u32) -> Result<String, NotWritten> {
+/// The ping of one device type, in a form that ends by itself: `count` packets
+/// where the type can be told how many. Everybody who has a device ping asks
+/// here.
+///
+/// The type's own word (`cli.ping`) goes first, because a device type is data;
+/// its family is what Nocturne knows without it. Where neither says anything,
+/// the bare command is written only if the policy lets it through, which it
+/// does only on platforms where that ends.
+pub fn ping_line(platform: &Platform, target: &str, count: u32) -> Result<String, NotWritten> {
     let target = host_name(target)?;
-    match family_of_profile(profile) {
-        Some(family) => ping_command(family, &target, count, None, None),
-        None => Ok(format!("ping {target}")),
+    let profile = &platform.profile;
+    if let Some(own) = &profile.cli.ping {
+        return Ok(own_words(own, &target, count));
     }
+    if let Some(family) = family_of_profile(profile) {
+        return ping_command(family, &target, count, None, None);
+    }
+    let bare = format!("ping {target}");
+    if platform.policy.is_read_only(&bare) {
+        return Ok(bare);
+    }
+    Err(NotWritten::Unsupported(format!(
+        "Nocturne does not know how `{}` ({}) is asked for a ping that ends by itself. `cli.ping` in its device type says it, such as `ping {{address}} count {{count}}`.",
+        profile.id, profile.name
+    )))
+}
+
+/// `cli.ping` of a device type with its placeholders filled in.
+pub(crate) fn own_words(written: &str, target: &str, count: u32) -> String {
+    written
+        .trim()
+        .replace("{count}", &count.to_string())
+        .replace("{address}", target)
 }
 
 /// The platform families whose probe commands are known.
@@ -357,6 +381,47 @@ pub fn trace_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::{Origin, Registry};
+
+    #[test]
+    fn a_type_has_its_own_word_for_a_ping_before_its_family_has_one() {
+        let line = |said: &str| {
+            let mut registry = Registry::builtin().0;
+            let yaml = format!("id: acme_x\nname: Acme\n{said}");
+            registry
+                .add(&yaml, Origin::User)
+                .map_err(|err| err.to_string())?;
+            let platform = registry.get("acme_x").expect("just added");
+            ping_line(&platform, "192.0.2.7", 3).map_err(|err| err.to_string())
+        };
+        let reads = "policy:\n  read_only: ['^ping\\s+\\S', '^echo\\b']\n";
+        // Its own word, with and without a number in it, and what it has from
+        // the type it is built on.
+        let own =
+            format!("extends: cisco_ios\ncli:\n  ping: ping {{address}} times {{count}}\n{reads}");
+        assert_eq!(line(&own).unwrap(), "ping 192.0.2.7 times 3");
+        let once = format!("cli:\n  ping: echo {{address}} once\n{reads}");
+        assert_eq!(line(&once).unwrap(), "echo 192.0.2.7 once");
+        assert_eq!(
+            line("extends: mikrotik_routeros\n").unwrap(),
+            "/ping 192.0.2.7 count=3"
+        );
+        // Its family's.
+        assert_eq!(
+            line("extends: cisco_ios\n").unwrap(),
+            "ping 192.0.2.7 repeat 3"
+        );
+        // Nobody knows one: bare where the policy says that this is a read,
+        // and not at all where it does not.
+        assert_eq!(line(reads).unwrap(), "ping 192.0.2.7");
+        let refused = line("").unwrap_err();
+        assert!(refused.contains("`cli.ping`"), "{refused}");
+        // A type that would have a device do something else for a ping is none.
+        for wrong in ["ping {address}; reload", "reload {address}"] {
+            let refused = line(&format!("cli:\n  ping: '{wrong}'\n{reads}")).unwrap_err();
+            assert!(refused.contains("cli.ping: `"), "{refused}");
+        }
+    }
 
     /// Each alone, without a blank beside it: a name refused for its blank says
     /// nothing about the sign that was meant.

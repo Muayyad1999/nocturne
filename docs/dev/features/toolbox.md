@@ -132,10 +132,12 @@ it ran (`from: "this computer" | "the Nocturne server"`).
 
 `probe.device.ping {device_id, target, count?, source?, vrf?}` and
 `probe.device.traceroute {device_id, target, …}` → `{command, output,
-summary?: {sent, received, loss_pct, min_ms?, avg_ms?, max_ms?}}` — builds
-the platform's own ping/traceroute command for the device's profile (only
-for platform families you can build it correctly for: IOS-like, RouterOS,
-Junos, Linux, EOS/NX-OS, VRP/Comware; others → `unsupported`), validates the
+summary?: {sent, received, loss_pct, min_ms?, avg_ms?, max_ms?}}` — asks
+`nocturne_drivers::ping`, as the assistant and the change engine do: for a
+plain ping the device type's own word (`cli.ping`), or else the command of its
+family; for a traceroute, a source or a VRF always the family's (IOS-like,
+RouterOS, Junos, Linux, EOS/NX-OS, VRP/Comware). A type that neither says
+anything about is `unsupported`. It validates the
 target (address or hostname characters only — this text goes into a device
 command line), runs it through `connect::exec` (so the platform policy still
 decides whether it is read-only) and parses the summary when the format is

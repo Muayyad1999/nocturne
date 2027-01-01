@@ -443,9 +443,9 @@ export interface ConfigDriftParams {
 export interface Drift {
   device_id: string;
   name: string;
-  /** False when the device type's grammar is not modelled: the difference is shown, the commands cannot be derived. */
+  /** False when no commands are worked out for this device type: the difference is shown, and `warnings` says why. */
   supported: boolean;
-  /** Nothing would have to be sent and nothing is left unexplained. */
+  /** Nothing would have to be sent, nothing is left unexplained, and lists whose order matters are in the intended order. */
   in_sync: boolean;
   exact: boolean;
   /** Configuration-mode lines that would make the device match, in order. */

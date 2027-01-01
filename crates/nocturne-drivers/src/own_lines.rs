@@ -12,6 +12,7 @@ use indexmap::IndexMap;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
+use crate::ping;
 use crate::policy::{CommandClass, Policy};
 use crate::profile::{Answer, Profile};
 
@@ -162,6 +163,17 @@ pub(crate) fn check<'a>(profile: &'a Profile, policy: &Policy, problems: &mut Ve
             problems.push(format!(
                 "{place}: every backup sends `{}`, so it has to be a read, and {}; {advice}",
                 command.trim(),
+                verdict.reason
+            ));
+        }
+    }
+    if let Some(written) = &cli.ping {
+        let command = ping::own_words(written, "192.0.2.1", 5);
+        let verdict = policy.classify(&command);
+        if verdict.class != CommandClass::ReadOnly {
+            problems.push(format!(
+                "cli.ping: `{command}` is what a device would be sent for a ping, so it has to be a \
+                 read, and {}; write one `ping` command that ends by itself",
                 verdict.reason
             ));
         }

@@ -8,11 +8,15 @@ pipeline is the same: **plan** (exact commands, predicted diff, risk),
 send, verify), and **roll back** when verification fails.
 
 This is why Nocturne is allowed to touch production: nothing reaches a
-device that a human has not seen in its final form, every change can be
-undone, and a change that cuts off its own management access undoes itself.
+device that a human has not seen in its final form, a change can be undone,
+and one that cuts off its own management access undoes itself. Where a device
+type cannot give the last two, the plan says so before it is approved and the
+record afterwards — see [Device types nothing is worked out
+for](#device-types-nothing-is-worked-out-for).
 Correctness here matters more than anywhere else in the product.
 
-Engines: `nocturne-drivers` (`hier::{remediate, ConfigTree, text_diff}`,
+Engines: `nocturne-drivers` (`ConfigSpec::remediate` — the only way to have
+commands worked out, `hier::{ConfigTree, text_diff}`,
 `policy`, `session::CliSession::{configure, save, fetch_config, exec}`,
 profile `config.guard` and `config.secrets`), `nocturne-ai` (`Redactor`),
 core `connect::cli` (+ `Cli::session()` — this is the only crate allowed to
@@ -68,6 +72,7 @@ struct Plan {
     base_sha256: String,
     apart: Option<String>,               // what the device keeps apart from the configuration it prints, where the change is about it (Planning)
     guard: Option<GuardPlan>,            // the dead-man switch that will be armed, if any
+    no_way_back: String,                 // why nothing is sent to undo this change, whatever goes wrong (the device type's reason; "" = a way back is worked out)
     plan_hash: String,                   // sha256 over device, commands, rollback, base_sha256, apart, options
     planned_at,
     predicted_sha256: String,            // sha256 of the predicted configuration ("" = it could not be predicted)
@@ -75,6 +80,7 @@ struct Plan {
 }
 struct Risk { level: low|medium|high|critical, reasons: Vec<String> }
 struct ProtectedHit { kind: String, subject: String, command: String, why: String }
+                                     // kind `no_dead_man_switch` is not a protected resource but asks for the same typed name (below)
 struct GuardPlan { name, minutes, arm: Vec<String>, disarm: Vec<String>, effect }
 
 struct Options {                                     // #[serde(default)]
@@ -97,12 +103,15 @@ struct Verify {                                      // #[serde(default)]
 struct Approval { by, at, plan_hashes: Vec<String>, note, confirmed_devices: Vec<String> }
 
 struct TargetResult {                                 // nothing in here holds a secret value: `<hidden>` stands where one was
-    state: pending|applying|applied|failed|rolled_back|rollback_failed|skipped|guard_fired, // guard_fired: the dead-man switch will fire and take the change away
+    state: pending|applying|applied|failed|rolled_back|rollback_failed|skipped|guard_fired|left_as_is,
+                                                      // guard_fired: the dead-man switch will fire and take the change away
+                                                      // left_as_is: it went wrong, and nothing was sent to undo it, because nothing is worked out for this device type
     started_at, finished_at,
-    steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback, reconnect, guard, disarm guard, save, final backup; `record` where it could not be written down that the device is being changed
+    steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback (or `way back`, ok: false: why none was sent), reconnect, guard, disarm guard, save, final backup; `record` where it could not be written down that the device is being changed
     sent: Vec<CommandOutput>,                         // every configuration line that was sent with the device's answer, values hidden (the planned lines are whole in the plan)
     failed_line: Option<usize>, error: Option<String>,
     before_version_id: Option<i64>, after_version_id: Option<i64>,
+    difference: Option<TextDiff>,                     // the configuration read before the change and after it, compared (values hidden); None where nothing could be read afterwards, or where the plan predicted it and it came out so
     verification: Vec<Check { name, ok, detail, not_run }>, // not_run: the check could not be made (ok is then true and means only "did not stop the change")
     transcript: String,                               // session transcript, values hidden
     redacted: bool,                                   // written down with its values hidden: `true` for every result recorded since the engine hides them, and always `true` in an answer
@@ -256,10 +265,11 @@ For each target, over one CLI session:
      header before it is an error, not a guess). They are sent in the order
      given, with one exception, which a warning names: QoS lines whose order
      is all that is wrong with them ([Quality of service](#quality-of-service)).
-   * `Intended`: `hier::remediate(running, intended, syntax)`; for
+   * `Intended`: `ConfigSpec::remediate(running, intended)`; for
      `exact: false` drop the removals.
-   On platforms where `remediate` reports `supported: false`, `Intended` is
-   refused with the reason; `Lines` still works.
+   On platforms where it reports `supported: false`, and on device types that
+   refuse computed commands, `Intended` is refused with the reason; `Lines`
+   still works.
    * The commands are held to what the device's console takes as text
      ([What can be typed](#what-can-be-typed-contract)).
 3. Predict the result by applying the commands to the tree (`ConfigTree`
@@ -487,6 +497,15 @@ approval, whatever the autonomy setting):
   management-path kind: critical) or of an uplink (`qos_on_uplink`: high) —
   see [Quality of service](#quality-of-service).
 
+A device type without a dead-man switch (`config.guard`) asks for the same
+typed confirmation for **every** change made of typed lines, as a hit of kind
+`no_dead_man_switch`: a line that cuts Nocturne off there cannot be taken back
+from here, and the rules above do not know every line that does. The hit is
+added after the risk was worked out and does not raise it; a summary's
+`protected_hits` does not count it, and the refusal of an approval without the
+name gives its own reason, not "protected resources". The plan's first warning
+says the same before anybody approves.
+
 Risk level = the worst of: protected hits (→ high; management path or
 access → critical); number of sections touched (> 20 → medium); removal of
 whole sections (→ medium); cannot compute rollback (+1); platform profile
@@ -512,6 +531,9 @@ Per device (in `options.parallel` lanes, in target order):
 2. Snapshot what verification needs (`collect::run_on` for neighbors /
    interfaces / routes as requested) — best effort: a kind the platform
    cannot collect disables that check with a note, it does not fail the change.
+   After these reads the device has to come back to its prompt before
+   anything else is typed; where it does not, the target ends `failed` and
+   nothing was sent (a line typed at a pager is half taken for keys).
 3. Store the pre-change running-config (`before_version_id`), pin it. Then
    write into the change itself that this device is being worked on (target
    `applying`, with the steps so far and the version to get back to): from
@@ -538,6 +560,9 @@ Per device (in `options.parallel` lanes, in target order):
    sent, and taken back (or the earlier one put back) when the device refuses
    it: a crash in between must not leave a timer running that is written down
    nowhere.
+   Where somebody asked for one (`options.guard_minutes` > 0) and the
+   platform has none, the change is not planned (`unsupported`): whoever asks
+   for a dead-man switch counts on it.
 
    Where a guard could not be armed nothing is sent, but the device may have
    taken the command all the same: the session died before its answer was
@@ -558,18 +583,34 @@ Per device (in `options.parallel` lanes, in target order):
    class that matches it (``missing from the device: `policy-map WAN /
    classes in the order VOICE, VIDEO` ``). The same comparison decides
    whether a rollback put the device back. Then run the neighbour / interface
-   / route comparisons and the pings.
+   / route comparisons and the pings (`cli.ping` of the device type: a
+   command that ends by itself). A check that gets no answer ends its session
+   and is `not_run` with the reason; the ones behind it are made in one new
+   session, before anything is decided. Where that one hangs too, the rest is
+   not made and says so. A ping somebody asked for and that was not made fails
+   the change, since it was to prove something.
    Any failed check → rollback. Where the result could not be predicted (a
    grammar the engine cannot apply commands to: RouterOS, Junos `set`), the
-   configuration check fails — unless the intent is an exact intended
-   configuration (a restore, an undo), which says what the device must be
-   afterwards: then the device is compared with that configuration instead.
+   configuration check depends on what was asked for. An exact intended
+   configuration (a restore, an undo) says what the device must be
+   afterwards, so the device is compared with that, the order of the lists the
+   device type names in `config.ordered` included. Typed lines and additive
+   ones say no such thing: the device took them line by line, and nobody
+   knows more, so the check is `not_run` with "not checked against a
+   prediction" — no pass, and no reason to undo anything — and `difference`
+   shows what the configuration was before and is now.
    When the plan attaches, takes off or changes a QoS policy, the `qos`
    check asks the device where its policies sit ([Quality of
    service](#quality-of-service)). A check that cannot be made says
    `not_run: true` (and `ok: true`: it did not stop the change); the verify
    step counts only the checks made as passed and names the others: `3 checks
    passed; not run: qos`.
+   An interface that was up and is now **switched off** (admin down) was
+   switched off by the change where the change could not be predicted, and the
+   check names it instead of failing; where the plan could be predicted, the
+   plan says which interfaces that may be. One that is down and still switched
+   on fails the check either way. A neighbour that was heard on an interface
+   switched off like this is named too, and is not one that was lost.
 7. **Rollback** = send the plan's `rollback` commands, re-read, and require
    the running-config to equal the pre-change version; if the stored rollback
    is not enough, compute `remediate(now, before)` and apply that. Report
@@ -597,11 +638,13 @@ Per device (in `options.parallel` lanes, in target order):
    armed"; that one may hold the change, and can be undone on demand (below)
    once it answers.
 8. Disarm the guard — after a verified change, or a rollback that put the
-   device back; save if `options.save` (a verified change only); store the
-   post-change version (`after_version_id`); done. A verified change that
-   could not be saved is `applied`, and `error` says that the device loses it
-   when it restarts, why it was not saved, and how to save it by hand (or that
-   the session was lost over the save, and whether it is saved is not known).
+   device back; save if `options.save` (a verified change only; a device type
+   with `config.saves_itself` has nothing to save, and the step says that the
+   device keeps what it accepted by itself); store the post-change version
+   (`after_version_id`); done. A verified change that could not be saved is
+   `applied`, and `error` says that the device loses it when it restarts, why
+   it was not saved, and how to save it by hand (or that the session was lost
+   over the save, and whether it is saved is not known).
 
    **A rollback that leaves the device different keeps the guard armed.**
    The guard exists for the device the pipeline cannot put back, and its
@@ -665,12 +708,59 @@ Per device (in `options.parallel` lanes, in target order):
    armed:`.
 
 Change state afterwards: all applied → `applied`; all rolled back →
-`rolled_back`; a mix → `partially_applied`; nothing changed and something
-failed → `failed`. `stop_on_failure` marks the remaining targets `skipped`.
+`rolled_back`; a mix, or any device `left_as_is` → `partially_applied`;
+nothing changed and something failed → `failed`. `stop_on_failure` marks the
+remaining targets `skipped`.
 `failed` alone does not say that nothing was left on a device: one that is
 `rollback_failed` or `guard_fired`, or `failed` with a step `apply`, may hold
 the change. The screen says "nothing was left changed" only where there is none
 of these, and "what was sent" only over lines the device answered.
+
+### Device types nothing is worked out for
+
+Commands worked out from two configurations are only as good as the engine's
+grasp of the platform's grammar. Where that was never proven, a wrong one does
+more harm than none, so the **device type** says whether any are sent
+(`config.computed` and `config.computed_why`, [profiles](../../profiles.md)).
+RouterOS says no. `ConfigSpec::remediate` is the one place that decides, and
+there is no other way to have commands worked out. What follows from a no:
+
+* **Refused, with the device type's own sentence** and nothing left behind:
+  planning an `Intended` change (and with it a template, a compliance fix or
+  an assistant's draft that carries one), `changes.preview`,
+  `changes.rollback` (`invalid`; an undo over several makes leaves these
+  devices out and its description names them), and in `nocturne-config`
+  `config.restore` and `config.drift.fix` (`unsupported`), the fix of a finding
+  (`insights.fix`, `unsupported`), and the export of a computed change as an
+  Ansible playbook (`invalid`). `config.drift` still shows the difference, with
+  no commands and the sentence as a warning.
+  A plan worked out before the device type said no is refused when it is
+  applied, before anything is sent. One of typed lines from that time goes
+  through like any other, without the name being asked for again; the way back
+  it had worked out is not sent.
+* **Typed lines go through.** The plan carries `no_way_back`, no `rollback`,
+  the warning about the missing dead-man switch and the typed confirmation.
+* **No way back is sent**, after no failure: not after a refused line, a
+  failed check or a lost session. The step `way back` (`ok: false`) says why.
+  The target ends `left_as_is` and its `error` says which lines the device
+  accepted, which one it refused and which were not sent; `difference` shows
+  what is different, read from the device; `after_version_id` is the
+  configuration it was left with. On a type with a `commit`, lines that were
+  never committed are said to have had no effect, and not to be on the
+  device. Only when no line was accepted and the configuration reads the same
+  as before does the target end `failed`. After a
+  lost session the device is reached again and only read; one that is not
+  reached again is `left_as_is` too, with "may be half-changed" and no
+  `difference`: what it holds is not known.
+* A `left_as_is` device counts as changed: it is not planned again over the
+  lines that are in, and it is offered for an undo like an `applied` one (and
+  refused, while the device type says no).
+* A dead-man switch such a device type has all the same stays armed when the
+  target is `left_as_is`, as it does after a rollback that failed: it is then
+  the one way back there is, and `error` says when it fires.
+* An apply that Nocturne did not live to finish is `left_as_is` there, not
+  `failed`, and its `error` names the backup to compare with instead of
+  offering to work out the way back.
 
 Nothing is ever applied "blind": no bulk paste, no partial plan, no retry
 that re-sends lines without re-reading the device.
@@ -743,15 +833,16 @@ like any change's.
 Decisions:
 
 * **Which devices.** A device the original change left changed or may have —
-  `applied`, `rollback_failed`, `guard_fired`, or `failed` once sending had
-  begun (its steps have `apply`: the session was lost for good with no guard
-  armed, or Nocturne was closed) — and whose configuration from before was
-  backed up. `device_ids` narrows it to those named (by id, name or address).
-  A device named that cannot be undone is refused with the reason (`invalid`):
-  not one of the change's devices; not left changed (it was skipped, rolled
-  back, failed before anything was sent, or never reached); no backup of what it had before was kept;
-  that backup can no longer be read. When nobody named it, a device of the
-  last two kinds is left out and the undo's description says why; one never
+  `applied`, `rollback_failed`, `left_as_is`, `guard_fired`, or `failed` once
+  sending had begun (its steps have `apply`: the session was lost for good with
+  no guard armed, or Nocturne was closed) — and whose configuration from before
+  was backed up. `device_ids` narrows it to those named (by id, name or
+  address). A device named that cannot be undone is refused with the reason
+  (`invalid`): not one of the change's devices; not left changed (it was
+  skipped, rolled back, failed before anything was sent, or never reached); no
+  backup of what it had before was kept; that backup can no longer be read; its
+  device type refuses computed commands. When nobody named it, a device of the
+  last three kinds is left out and the undo's description says why; one never
   changed is simply not offered. Nothing to undo at all is `invalid`. A change
   applied to some devices and not others (`partially_applied`, or rolled
   back on some) is undone on the devices it left changed only.
@@ -1153,7 +1244,8 @@ settings section (declared by this crate if absent:
   review the change in the Changes screen;
 * `lab`: only when every target is a lab device;
 * `low_risk`: lab devices, or real devices when every plan is `low` risk with
-  no protected hits and the device is not `protected`.
+  no protected hits and the device is not `protected`. A typed change on a
+  device type without a dead-man switch is refused to it by the same hit.
 
 Whatever the mode, protected hits, protected devices, high/critical risk and
 profiles that are not `verified` always need the human. An auto-applied
@@ -1205,8 +1297,17 @@ reachable again; guard armed and disarmed around a clean apply and never
 saved while armed; a guard with no command to cancel it never armed and
 nothing sent; `stop_on_failure` over three devices; parallel lanes;
 cancel mid-apply; restart recovery of `applying`; an exact intended
-configuration on a grammar nothing predicts (a RouterOS-styled fake) checked
-against itself, reached and not reached. Approval: wrong or missing hash,
+configuration on a grammar nothing predicts (a Junos-styled fake) checked
+against itself, reached and not reached. Device types nothing is worked out
+for (`tests/by_hand.rs`, a fake with the shipped RouterOS type's own
+settings): `Intended` refused by plan and preview; the warning, the hit and
+the typed name for any line; accepted lines kept, the configuration check not
+run, the difference shown, nothing to save; a line refused first, in the
+middle, and a first one on a device that is different all the same; a failed
+ping, a port switched off by a line and one that lost its link; a session
+lost for a moment and for good — each time exactly the typed lines sent and
+no other; the undo refused, and over two makes made for the one it can be; a
+computed plan approved earlier not sent; the assistant refused. Approval: wrong or missing hash,
 missing typed confirmation, re-plan invalidation. Autonomy: each mode ×
 lab/real × risk/protected matrix; an approved change refused to the
 assistant under `draft` and still applied by the person; under the most
@@ -1462,8 +1563,8 @@ answer; a record written before values were hidden is read without them.
 The same sweep for a RouterOS export, a Junos `set` listing and a file of
 `key=value`, each hidden with the patterns of the device type that ships for
 it and holding values with a ` / ` in them, through the rollback the engine
-derives from the device when a change to an unmodelled grammar cannot be
-checked. What the device is typed in configuration mode is the planned lines
+derives from the device when a check fails after a change to an unmodelled
+grammar, or through the difference where no rollback is sent. What the device is typed in configuration mode is the planned lines
 byte for byte (captured from the session); a plan is hashed as it was before
 values were hidden (a pinned hash), and an approval stored before then still
 applies.

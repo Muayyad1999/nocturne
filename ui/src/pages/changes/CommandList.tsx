@@ -8,7 +8,7 @@
  * is the whole reason the change is safe.
  *
  * Once a device has answered, the same list carries its answers, and the line
- * it rejected is marked.
+ * it rejected is marked, as are the ones after it, which were never sent.
  */
 
 import type { CommandOutput } from '@/api/types/changes';
@@ -19,6 +19,8 @@ export interface CommandListProps {
   commands: readonly string[];
   /** The device's answer per line, once it has been sent. */
   sent?: readonly CommandOutput[];
+  /** What an empty list means here. */
+  nothing?: string;
   /** Index into `commands` of the line the device rejected. */
   failedLine?: number;
   label: string;
@@ -38,7 +40,16 @@ function ordering(command: string): string | undefined {
   return undefined;
 }
 
-export function CommandList({ commands, sent, failedLine, label, className }: CommandListProps) {
+export function CommandList({
+  commands,
+  sent,
+  failedLine,
+  label,
+  nothing = 'This plan sends nothing: the device already has what the change asks for.',
+  className,
+}: CommandListProps) {
+  // The engine stops at the first line a device rejects.
+  const stopped = sent?.some((answer) => (answer.error ?? '') !== '') ?? false;
   return (
     <div className={cx(styles.wrap, className)}>
       <ol className={styles.list} aria-label={label}>
@@ -63,6 +74,7 @@ export function CommandList({ commands, sent, failedLine, label, className }: Co
                 </span>
               )}
               {failed && <span className={styles.note} data-kind="bad">rejected</span>}
+              {stopped && !answer && <span className={styles.note}>not sent</span>}
               {answer && (answer.output.trim() !== '' || answer.error) && (
                 <pre className={styles.answer}>{answer.error ?? answer.output.trim()}</pre>
               )}
@@ -72,7 +84,7 @@ export function CommandList({ commands, sent, failedLine, label, className }: Co
       </ol>
       {commands.length === 0 && (
         <p className={styles.empty}>
-          This plan sends nothing: the device already has what the change asks for.
+          {nothing}
         </p>
       )}
     </div>

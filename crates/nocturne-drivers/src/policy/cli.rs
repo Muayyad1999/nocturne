@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use regex::Regex;
 
 use super::spec::{LineSpec, Menus};
-use super::{Classification, Part, Rules, change, compile, shown, spaced_once};
+use super::{Classification, Part, Rules, change, compile, spaced_once};
+use crate::typed::visible;
 
 /// What some CLI somewhere acts on: these start another command, filter or
 /// redirect what a command prints, work out a part of the line, or recall an
@@ -288,7 +289,7 @@ impl Cli {
             if scan.text(head).is_empty() {
                 return Err(change(format!(
                     "`{}` has no command before its `|`",
-                    shown(scan.text(cells))
+                    visible(scan.text(cells))
                 )));
             }
             self.read_command(rules, &scan, head)?;
@@ -297,19 +298,19 @@ impl Cli {
             }
         }
         if commands == 0 {
-            return Err(change(format!("`{}` holds no command", shown(line))));
+            return Err(change(format!("`{}` holds no command", visible(line))));
         }
         if let Some(open) = scan.open {
             return Err(change(format!(
                 "`{}` opens a `{open}` that is never closed, so the device would take the next \
                  command for a part of this one",
-                shown(line)
+                visible(line)
             )));
         }
         if line.ends_with('\\') {
             return Err(change(format!(
                 "`{}` ends in a `\\`, which makes the next command a part of this one",
-                shown(line)
+                visible(line)
             )));
         }
         Ok(())
@@ -421,7 +422,7 @@ impl Cli {
                         return Err(change(format!(
                             "`[{}]` is a command the device runs before the rest of the line, and \
                              it is none that a read may hold",
-                            shown(written)
+                            visible(written)
                         )));
                     }
                     view.push_str("[]");
@@ -466,7 +467,7 @@ impl Cli {
                     Some(cell) if cell.ch != '|' => {
                         self.acts_on(cell.ch, &format!("| {written}"), true)
                     }
-                    _ => change(format!("nothing follows a `|` in `{}`", shown(scan.line))),
+                    _ => change(format!("nothing follows a `|` in `{}`", visible(scan.line))),
                 });
             }
             let name = scan.text(&named[..end]);
@@ -503,7 +504,7 @@ impl Cli {
                 };
                 return Err(change(format!(
                     "`| {}` gives `{name}` something it may not have in a read{instead}",
-                    shown(written)
+                    visible(written)
                 )));
             }
             match next {
@@ -538,7 +539,7 @@ impl Cli {
             if after.iter().all(Cell::is_blank) {
                 return Err(change(format!(
                     "nothing follows a `|` in `{}`",
-                    shown(scan.line)
+                    visible(scan.line)
                 )));
             }
             if bar == 0 || cells[bar - 1].is_blank() {
@@ -559,7 +560,7 @@ impl Cli {
                 return Err(change(format!(
                     "a device could take `|{}` for the filter `{full}`, which {does}; write `.` \
                      for the blank in it if it is text to search for",
-                    shown(piece)
+                    visible(piece)
                 )));
             }
         }
@@ -585,7 +586,7 @@ impl Cli {
                     "`| {name}` looks like short for `| {full}`, but whether this device type \
                      takes short forms is not known: write it out"
                 )),
-                (Some(does), true) => refuse(format!("`| {}` {does}", shown(written))),
+                (Some(does), true) => refuse(format!("`| {}` {does}", visible(written))),
                 (Some(does), false) if self.short_filters => refuse(format!(
                     "`| {name}` is short for `| {full}` on this device, which {does}"
                 )),
@@ -603,12 +604,12 @@ impl Cli {
                 let mut why = match reading.is_empty() {
                     true => format!(
                         "`| {}` is not a read: this device type has no filters after a `|`",
-                        shown(written)
+                        visible(written)
                     ),
                     false => format!(
                         "`| {}` is not one of the filters that may stand in a read on this \
                          device type ({})",
-                        shown(written),
+                        visible(written),
                         reading.join(", ")
                     ),
                 };
@@ -684,7 +685,7 @@ impl Cli {
             }
             None => String::new(),
         };
-        change(format!("`{}`: {what}{instead}", shown(text)))
+        change(format!("`{}`: {what}{instead}", visible(text)))
     }
 
     /// The other ways to write the same command: with one blank where there

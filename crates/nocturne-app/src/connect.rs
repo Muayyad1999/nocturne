@@ -495,6 +495,11 @@ impl Cli {
                 "one command at a time: the command contains a line break",
             ));
         }
+        // What this console would take for a key is no command, a changing one
+        // neither, and it is told which letter of it and why.
+        self.platform
+            .keys_for(command, false)
+            .map_err(DriverError::untypable)?;
         let verdict = self.classify(command);
         if verdict.class == CommandClass::ReadOnly {
             return Ok(self.session.exec(command).await?);

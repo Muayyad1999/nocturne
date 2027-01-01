@@ -9,15 +9,16 @@
 //!
 //! What a platform calls a ping, and what may stand on such a line, is
 //! [`nocturne_drivers::ping`]: the assistant and the change engine ask the same
-//! question. Anything else than a family it knows is `unsupported`, naming the
-//! profile. Guessing at a command for an unknown platform is how a tool ends up
+//! question. Anything that neither the device type nor its family says is
+//! `unsupported`, naming the profile. Guessing at a command for an unknown platform is how a tool ends up
 //! typing something unintended into a router.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppError, AppResult, Router, connect, inventory, profiles};
 use nocturne_drivers::ping::{self, Family, NotWritten};
+use nocturne_drivers::profile::{Platform, Profile};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -49,7 +50,7 @@ pub struct DeviceProbeResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<Summary>,
     /// The platform family the command was built for.
-    pub family: &'static str,
+    pub family: String,
     /// Where it ran: the device itself.
     pub from: String,
     pub device_id: String,
@@ -149,8 +150,8 @@ pub(crate) fn not_written(reason: NotWritten) -> AppError {
     }
 }
 
-/// The family of a device, or the refusal that names its profile.
-fn family_for(app: &App, device: &Device) -> AppResult<Family> {
+/// The device type of a device.
+fn platform_for(app: &App, device: &Device) -> AppResult<Arc<Platform>> {
     let profile_id = if device.profile.trim().is_empty() {
         // An undetected device has no profile yet, and the detected one is
         // kept in its state record.
@@ -169,13 +170,17 @@ fn family_for(app: &App, device: &Device) -> AppResult<Family> {
             ),
         ));
     }
-    let platform = profiles::platform(app, &profile_id)?;
-    let profile = &platform.profile;
+    profiles::platform(app, &profile_id)
+}
+
+/// The family of a device type, or the refusal that names it: only the family
+/// tells how a source or a VRF is named, and how a path is traced.
+fn family_for(profile: &Profile, what: &str) -> AppResult<Family> {
     ping::family_of_profile(profile).ok_or_else(|| {
         AppError::new(
             "unsupported",
             format!(
-                "Nocturne does not know how to build a ping command for `{}` ({}). It can for IOS and IOS-XE, NX-OS and IOS-XR, EOS, Junos, RouterOS, Huawei VRP, H3C Comware and Linux.",
+                "Nocturne does not know how to build a {what} for `{}` ({}). It can for IOS and IOS-XE, NX-OS and IOS-XR, EOS, Junos, RouterOS, Huawei VRP, H3C Comware and Linux.",
                 profile.id, profile.name
             ),
         )
@@ -184,7 +189,7 @@ fn family_for(app: &App, device: &Device) -> AppResult<Family> {
 
 async fn run(app: &App, params: DeviceProbeParams, trace: bool) -> AppResult<DeviceProbeResult> {
     let device = inventory::find(app, &params.device_id)?;
-    let family = family_for(app, &device)?;
+    let platform = platform_for(app, &device)?;
     // Validated before it is anywhere near a command line.
     let target = known::host_name(&params.target)?;
     let source = params
@@ -205,8 +210,12 @@ async fn run(app: &App, params: DeviceProbeParams, trace: bool) -> AppResult<Dev
         .map_err(not_written)?;
     let count = params.count.unwrap_or(5).clamp(1, 100);
     let command = if trace {
+        let family = family_for(&platform.profile, "traceroute command")?;
         ping::trace_command(family, &target, source.as_deref(), vrf.as_deref())
+    } else if source.is_none() && vrf.is_none() {
+        ping::ping_line(&platform, &target, count)
     } else {
+        let family = family_for(&platform.profile, "ping command from a source or in a VRF")?;
         ping::ping_command(family, &target, count, source.as_deref(), vrf.as_deref())
     }
     .map_err(not_written)?;
@@ -254,7 +263,8 @@ async fn run(app: &App, params: DeviceProbeParams, trace: bool) -> AppResult<Dev
             let result = DeviceProbeResult {
                 command: output.command,
                 summary,
-                family: family.name(),
+                family: ping::family_of_profile(&platform.profile)
+                    .map_or(platform.profile.name.clone(), |family| family.name().into()),
                 from: from.clone(),
                 device_id: device.id.clone(),
                 device_name: device.name.clone(),

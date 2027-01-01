@@ -6,6 +6,7 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::now_ms;
 use nocturne_drivers::ping;
 use nocturne_drivers::policy::CommandClass;
+use nocturne_drivers::session::DriverError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -477,6 +478,11 @@ async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppR
     // never opens a session at all.
     if !profile.is_empty() {
         for command in commands {
+            if let Some(platform) = ctx.platform(&profile) {
+                platform
+                    .keys_for(command.trim(), false)
+                    .map_err(DriverError::untypable)?;
+            }
             if let Some(verdict) = ctx.classify(&profile, command)
                 && verdict.class != CommandClass::ReadOnly
             {
@@ -607,7 +613,7 @@ async fn ping_for(ctx: &ToolCtx, reference: &str, target: &str) -> AppResult<(St
         .map_err(|err| unknown_device(reference, err))?;
     let known = device_type(&row);
     let command = match ctx.platform(&known) {
-        Some(platform) => ping::ping_line(&platform.profile, target, 5)
+        Some(platform) => ping::ping_line(&platform, target, 5)
             .map_err(|reason| AppError::invalid(reason.to_string()))?,
         None => format!("ping {target}"),
     };

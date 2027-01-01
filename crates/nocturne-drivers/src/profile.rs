@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value as Yaml;
 
 use crate::expr::Expressions;
-use crate::hier::Syntax;
+use crate::hier::{self, Remediation, Syntax};
 use crate::model::Kind;
 use crate::parse;
 use crate::policy::{LineSpec, Policy, Remark};
@@ -198,6 +198,11 @@ pub struct Cli {
     /// What "Enter" is on this platform.
     pub newline: String,
     pub exit: String,
+    /// How the device itself is asked to ping `{address}`, in a form that
+    /// ends by itself; `{count}` is how many packets. The bare command of some
+    /// platforms goes on until somebody stops it, and whoever waits for its
+    /// end waits for ever. Left out, [`crate::ping`] goes by the family.
+    pub ping: Option<String>,
     /// Output patterns that mean an exec command was rejected.
     pub errors: Vec<String>,
     /// Interactive questions to answer automatically in exec mode.
@@ -228,6 +233,7 @@ impl Default for Cli {
             pager: None,
             newline: "\n".into(),
             exit: "exit".into(),
+            ping: None,
             errors: Vec::new(),
             answers: Vec::new(),
             unsolicited: Vec::new(),
@@ -310,6 +316,30 @@ pub struct ConfigSpec {
     pub abort: Vec<String>,
     /// Commands that persist the running configuration.
     pub save: Vec<String>,
+    /// The device keeps every configuration line (or every commit) by itself:
+    /// there is nothing to save, and nothing that was accepted is lost when it
+    /// restarts. An empty `save` without this says that nobody has written
+    /// down how to save, which is something else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saves_itself: bool,
+    /// Whether commands Nocturne works out itself (to reach an intended
+    /// configuration, to restore one, to undo a change) may be sent to this
+    /// device type. Not said: as far as its grammar was ever proven, see
+    /// [`ConfigSpec::why_not_computed`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computed: Option<bool>,
+    /// With `computed: false`: why, in a sentence shown to the person who
+    /// asked, which also says what they can do instead.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub computed_why: String,
+    /// Patterns for the start of the lines whose order decides what they do
+    /// (the rules of a firewall). Lines for which a pattern matches the same
+    /// text are in one list, and the same lines in another order are another
+    /// configuration. Where an entry takes several lines (a term of a Junos
+    /// filter), a pattern holds its name in a group: then the list is what
+    /// stands before the name, and the order of the names is what counts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ordered: Vec<String>,
     /// Command that prints the running configuration.
     pub running: String,
     pub startup: Option<String>,
@@ -339,6 +369,10 @@ impl Default for ConfigSpec {
             commit: Vec::new(),
             abort: Vec::new(),
             save: Vec::new(),
+            saves_itself: false,
+            computed: None,
+            computed_why: String::new(),
+            ordered: Vec::new(),
             running: String::new(),
             startup: None,
             no_startup: Vec::new(),
@@ -349,6 +383,110 @@ impl Default for ConfigSpec {
             apart: None,
             secrets: Vec::new(),
         }
+    }
+}
+
+/// Said where a device type gives no reason of its own.
+const NOT_COMPUTED: &str = "Nocturne cannot yet work out by itself how to bring this type of device to a given configuration. Type the lines you want, or compare the two versions and do it by hand.";
+
+impl ConfigSpec {
+    /// The device keeps what it accepted without being told to. A command in
+    /// `save` outweighs `saves_itself`: whoever wrote it down meant it.
+    pub fn nothing_to_save(&self) -> bool {
+        self.saves_itself && self.save.is_empty()
+    }
+
+    /// Why no command that Nocturne works out itself is sent to this device
+    /// type, or `None` where that is allowed.
+    ///
+    /// A type of the RouterOS grammar that does not say is refused as well:
+    /// what is worked out for that grammar takes lines away that nobody asked
+    /// to lose, and a copy of the built-in type saved before the question
+    /// existed must not go on doing it.
+    pub fn why_not_computed(&self) -> Option<&str> {
+        if self.computed.unwrap_or(self.syntax != Syntax::Routeros) {
+            return None;
+        }
+        Some(match self.computed_why.trim() {
+            "" => NOT_COMPUTED,
+            why => why,
+        })
+    }
+
+    /// The commands that transform `running` into `intended` on this device
+    /// type.
+    ///
+    /// The one way to have commands worked out. The grammar's engine is not
+    /// reachable from outside this crate, so that no planner, drift page or
+    /// way back can pass by what the device type says about it.
+    pub fn remediate(&self, running: &str, intended: &str) -> Remediation {
+        match self.why_not_computed() {
+            Some(why) => Remediation {
+                commands: Vec::new(),
+                warnings: vec![why.to_string()],
+                supported: false,
+            },
+            None => hier::remediate(running, intended, self.syntax),
+        }
+    }
+
+    /// Where `wanted` and `found` hold the same lines of an ordered list (see
+    /// `ordered`) in another order: the start of the lines of each such list.
+    /// Lines only one of them has are a difference of another kind and do not
+    /// count here.
+    pub fn order_differs(&self, wanted: &str, found: &str) -> Vec<String> {
+        let patterns: Vec<Regex> = self
+            .ordered
+            .iter()
+            .filter_map(|pattern| Regex::new(pattern).ok())
+            .collect();
+        let lists = |text: &str| -> IndexMap<String, Vec<String>> {
+            let mut lists: IndexMap<String, Vec<String>> = IndexMap::new();
+            for line in text.lines().map(str::trim) {
+                let Some(found) = patterns.iter().find_map(|pattern| pattern.captures(line)) else {
+                    continue;
+                };
+                match found.get(1) {
+                    Some(name) => {
+                        let list = lists
+                            .entry(line[..name.start()].trim().to_string())
+                            .or_default();
+                        if !list.iter().any(|known| known == name.as_str()) {
+                            list.push(name.as_str().to_string());
+                        }
+                    }
+                    None => lists
+                        .entry(found[0].trim().to_string())
+                        .or_default()
+                        .push(line.to_string()),
+                }
+            }
+            lists
+        };
+        // The lines of `one` that `other` has too, as often as both have them.
+        let common = |one: &[String], other: &[String]| -> Vec<String> {
+            let mut left = other.to_vec();
+            one.iter()
+                .filter(|line| match left.iter().position(|kept| kept == *line) {
+                    Some(at) => {
+                        left.swap_remove(at);
+                        true
+                    }
+                    None => false,
+                })
+                .cloned()
+                .collect()
+        };
+        let (wanted, found) = (lists(wanted), lists(found));
+        wanted
+            .iter()
+            .filter(|(start, lines)| {
+                found
+                    .get(*start)
+                    .is_some_and(|others| common(lines, others) != common(others, lines))
+            })
+            .map(|(start, _)| start.clone())
+            .collect()
     }
 }
 
@@ -1446,6 +1584,7 @@ impl Platform {
         let exec_errors = compile_list(&mut problems, "cli.errors", &cli.errors);
         let config_errors = compile_list(&mut problems, "config.errors", &profile.config.errors);
         let config_ignore = compile_list(&mut problems, "config.ignore", &profile.config.ignore);
+        compile_list(&mut problems, "config.ordered", &profile.config.ordered);
         let no_startup = compile_list(
             &mut problems,
             "config.no_startup",
@@ -1511,8 +1650,16 @@ impl Platform {
         }
         problems.extend(profile.cli.typing.problems());
         check_typed(&mut problems, &profile);
+        if let Some(ping) = &profile.cli.ping
+            && !ping.contains("{address}")
+        {
+            problems.push("cli.ping: needs `{address}` where the address goes".into());
+        }
         if !profile.config.enter.is_empty() && profile.cli.config_prompt.is_none() {
             problems.push("cli.config_prompt: required when config.enter is set, so the driver can tell it is in configuration mode".into());
+        }
+        if profile.config.computed == Some(false) && profile.config.computed_why.trim().is_empty() {
+            problems.push("config.computed_why: required when `config.computed` is false: it is what the person is told, with what they can do instead".into());
         }
         for (index, probe) in profile.detect.probes.iter().enumerate() {
             let command = probe.command.trim();
@@ -2456,6 +2603,178 @@ cli:
             profile.cli.init,
             vec!["terminal length 0", "terminal width 511"]
         );
+    }
+
+    #[test]
+    fn a_device_type_that_refuses_computed_commands_gets_none_and_says_why() {
+        let platform = Registry::builtin().0.get("mikrotik_routeros").unwrap();
+        let config = &platform.profile.config;
+        let why = config.why_not_computed().expect("refused").to_string();
+        assert!(why.contains("Type the lines you want"), "{why}");
+
+        let answer = config.remediate(
+            "/ip dns set servers=10.0.0.1\n",
+            "/ip dns set servers=10.0.0.2\n",
+        );
+        assert!(answer.commands.is_empty(), "{:?}", answer.commands);
+        assert!(!answer.supported);
+        assert_eq!(answer.warnings, vec![why]);
+
+        // The same grammar in a type that says nothing about it: a copy made
+        // before the question existed. Every other grammar goes on.
+        let silent = ConfigSpec {
+            syntax: Syntax::Routeros,
+            ..ConfigSpec::default()
+        };
+        assert!(silent.why_not_computed().unwrap().contains("by hand"));
+        for id in ["cisco_ios", "arista_eos", "juniper_junos"] {
+            let platform = Registry::builtin().0.get(id).unwrap();
+            assert_eq!(platform.profile.config.why_not_computed(), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn what_a_type_says_about_saving_and_computing_has_to_fit_together() {
+        let mut registry = Registry::empty();
+        let refused = |registry: &mut Registry, config: &str| {
+            registry
+                .add(
+                    &format!("id: acme_x\nname: Acme\nconfig:\n{config}"),
+                    Origin::User,
+                )
+                .unwrap_err()
+                .to_string()
+        };
+        let err = refused(&mut registry, "  computed: false\n");
+        assert!(err.contains("config.computed_why"), "{err}");
+        let err = refused(&mut registry, "  ordered: ['(']\n");
+        assert!(err.contains("config.ordered"), "{err}");
+        let err = refused(&mut registry, "  save: []\ncli:\n  ping: ping\n");
+        assert!(err.contains("cli.ping"), "{err}");
+
+        // A person's own type that saves with a command, built on one that
+        // needs none, goes on working: the command is what counts.
+        registry
+            .add(
+                "id: acme_y\nname: Acme\nconfig:\n  saves_itself: true\n",
+                Origin::User,
+            )
+            .unwrap();
+        registry
+            .add(
+                "id: acme_z\nname: Acme\nextends: acme_y\nconfig:\n  save: [write]\n",
+                Origin::User,
+            )
+            .unwrap();
+        let keeps = |id: &str| registry.get(id).unwrap().profile.config.nothing_to_save();
+        assert!(keeps("acme_y") && !keeps("acme_z"));
+    }
+
+    #[test]
+    fn every_type_asks_for_a_ping_that_it_may_send_and_that_ends() {
+        let registry = Registry::builtin().0;
+        let ping = |id: &str| {
+            let platform = registry.get(id).unwrap();
+            let command = crate::ping::ping_line(&platform, "192.0.2.7", 4).unwrap();
+            assert!(platform.policy.is_read_only(&command), "{id}: {command}");
+            command
+        };
+        // A bare `/ping` of RouterOS goes on until somebody stops it.
+        assert_eq!(ping("mikrotik_routeros"), "/ping 192.0.2.7 count=4");
+        assert_eq!(ping("juniper_junos"), "ping 192.0.2.7 count 4");
+        assert_eq!(ping("linux"), "ping -c 4 192.0.2.7");
+        assert_eq!(ping("cisco_ios"), "ping 192.0.2.7 repeat 4");
+    }
+
+    #[test]
+    fn the_same_firewall_rules_in_another_order_are_a_difference() {
+        let platform = Registry::builtin().0.get("mikrotik_routeros").unwrap();
+        let config = &platform.profile.config;
+        let accept = "/ip firewall filter add action=accept chain=input src-address=10.0.0.0/8";
+        let drop = "/ip firewall filter add action=drop chain=input";
+        let nat = "/ip firewall nat add action=masquerade chain=srcnat";
+        let address = "/ip address add address=10.0.0.1/24 interface=ether1";
+        let join = |lines: &[&str]| lines.join("\n");
+
+        let wanted = join(&[address, accept, drop, nat]);
+        assert!(
+            config
+                .order_differs(&wanted, &join(&[address, drop, accept, nat]))
+                .iter()
+                .eq(["/ip firewall filter add"])
+        );
+        // The list a line is in decides, not where the lists stand; and a rule
+        // that only one of them has is not a matter of order.
+        for same in [
+            join(&[nat, accept, drop, address]),
+            join(&[accept, nat]),
+            join(&[
+                accept,
+                "/ip firewall filter add action=log chain=input",
+                drop,
+            ]),
+        ] {
+            assert!(config.order_differs(&wanted, &same).is_empty(), "{same}");
+        }
+        // The same rule twice, and the order around it.
+        assert!(
+            !config
+                .order_differs(
+                    &join(&[accept, drop, accept]),
+                    &join(&[accept, accept, drop])
+                )
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_entry_of_several_lines_is_placed_by_its_name() {
+        let platform = Registry::builtin().0.get("juniper_junos").unwrap();
+        let config = &platform.profile.config;
+        let term = |name: &str, lines: &[&str]| -> String {
+            lines
+                .iter()
+                .map(|line| format!("set firewall family inet filter EDGE term {name} {line}\n"))
+                .collect()
+        };
+        let ssh = term("SSH", &["from protocol tcp", "then accept"]);
+        let rest = term("REST", &["then discard"]);
+        let address = "set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24\n";
+        let wanted = format!("{address}{ssh}{rest}");
+        assert_eq!(
+            config.order_differs(&wanted, &format!("{rest}{ssh}{address}")),
+            vec!["set firewall family inet filter EDGE term"]
+        );
+        // What stands inside a term is in no order, nor is one filter against
+        // another.
+        let other = ssh.replace("EDGE", "CORE");
+        let same = format!(
+            "{other}{}{rest}{address}",
+            term("SSH", &["then accept", "from protocol tcp"])
+        );
+        assert!(
+            config
+                .order_differs(&format!("{wanted}{other}"), &same)
+                .is_empty()
+        );
+        for (first, second) in [
+            (
+                "set policy-options policy-statement OUT term A then accept",
+                "set policy-options policy-statement OUT term \"B 2\" then reject",
+            ),
+            (
+                "set security nat source rule-set OUT rule A then source-nat off",
+                "set security nat source rule-set OUT rule B then source-nat interface",
+            ),
+            (
+                "set security policies from-zone a to-zone b policy A then permit",
+                "set security policies from-zone a to-zone b policy B then deny",
+            ),
+        ] {
+            let found =
+                config.order_differs(&format!("{first}\n{second}"), &format!("{second}\n{first}"));
+            assert_eq!(found.len(), 1, "{first}");
+        }
     }
 
     /// A platform prints a value with quotes or without, and its profile has a

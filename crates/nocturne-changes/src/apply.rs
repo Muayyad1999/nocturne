@@ -39,8 +39,8 @@ use crate::apart;
 use crate::compare;
 use crate::db;
 use crate::model::{
-    Change, ChangeState, ChangeSummary, Check, GuardPlan, Options, Plan, Step, TargetResult,
-    TargetState,
+    Change, ChangeState, ChangeSummary, Check, GuardPlan, Intent, Options, Plan, Step,
+    TargetResult, TargetState,
 };
 use crate::redact::Hider;
 use crate::settings::Settings;
@@ -50,23 +50,25 @@ use crate::verify;
 /// Apply every target of a change, in order, `options.parallel` at a time.
 pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
     let mut change = db::get(&app, &change_id)?;
-    let options = change.options.clone();
+    let mut options = change.options.clone();
+    if change.undoes.is_some() {
+        // An undo says it puts a device back, so it is always held to that,
+        // whatever the change it undoes was asked to check. (An undo made
+        // before `undo_of` saw to it can have the check switched off.)
+        options.verify.config = true;
+    }
     let settings = Settings::read(&app);
     let parallel = (options.parallel.max(1) as usize).min(settings.parallel_limit.max(1) as usize);
 
-    let planned: Vec<(usize, String, Plan, Option<String>)> = change
+    let planned: Vec<(usize, String, Plan, Intent)> = change
         .targets
         .iter()
         .enumerate()
         .filter_map(|(index, target)| {
-            target.plan.clone().map(|plan| {
-                (
-                    index,
-                    target.device_id.clone(),
-                    plan,
-                    verify::exact_configuration(&target.intent),
-                )
-            })
+            target
+                .plan
+                .clone()
+                .map(|plan| (index, target.device_id.clone(), plan, target.intent.clone()))
         })
         .collect();
     if planned.len() != change.targets.len() {
@@ -102,7 +104,7 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
                 stop = true;
                 break;
             }
-            let (index, device_id, plan, exact) = planned[next].clone();
+            let (index, device_id, plan, intent) = planned[next].clone();
             next += 1;
             let app = app.clone();
             let ctx = ctx.clone();
@@ -119,7 +121,7 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
                     Place { record, index },
                     &device_id,
                     &plan,
-                    exact.as_deref(),
+                    &intent,
                     &options,
                     &settings,
                 );
@@ -325,7 +327,10 @@ pub(crate) fn outcome(change: &Change) -> ChangeState {
     if applied == states.len() {
         return ChangeState::Applied;
     }
-    if applied > 0 {
+    // A device that kept lines of a change that did not go through has part
+    // of it. Called failed, the change could be planned again, and that would
+    // throw away the only record of which lines those are.
+    if applied > 0 || states.contains(&TargetState::LeftAsIs) {
         return ChangeState::PartiallyApplied;
     }
     if undone
@@ -358,6 +363,10 @@ struct Run<'a> {
     device_name: String,
     result: TargetResult,
     hide: Hider,
+    /// How many of the plan's lines the device took, once that is known.
+    accepted: Option<usize>,
+    /// The lines were waiting for a commit that did not come about.
+    uncommitted: bool,
 }
 
 /// Where a device's result goes: its target in the change that is applied.
@@ -434,6 +443,21 @@ impl Run<'_> {
         self.result.sent.extend(hidden);
     }
 
+    /// Keep what the device shows of itself before and after, line by line and
+    /// with the values hidden. Returns whether anything is different.
+    ///
+    /// Worked out on the real lines: two that differ in nothing but a value
+    /// are a difference, and once hidden they look the same.
+    fn difference(&mut self, before: &str, after: &str) -> bool {
+        let mut diff = hier::text_diff(before, after, Some(3));
+        for line in &mut diff.lines {
+            line.text = self.hide.line(&line.text);
+        }
+        let changed = diff.added + diff.removed > 0;
+        self.result.difference = Some(diff);
+        changed
+    }
+
     fn done(&mut self, state: TargetState) {
         self.result.state = state;
         self.result.finished_at = Some(now_ms());
@@ -457,7 +481,7 @@ async fn apply_device(
     place: Place<'_>,
     device_id: &str,
     plan: &Plan,
-    exact: Option<&str>,
+    intent: &Intent,
     options: &Options,
     settings: &Settings,
 ) -> TargetResult {
@@ -490,6 +514,8 @@ async fn apply_device(
         },
         // Until the session says what the device really is.
         hide: Hider::for_profiles(app, std::slice::from_ref(&device.profile)),
+        accepted: None,
+        uncommitted: false,
     };
 
     // 1. Connect.
@@ -518,9 +544,24 @@ async fn apply_device(
         }
     };
     let syntax = cli.platform.profile.config.syntax;
+    let no_way_back = cli
+        .platform
+        .profile
+        .config
+        .why_not_computed()
+        .map(str::to_string);
     run.hide = Hider::for_platform(&cli.platform);
     run.hide.learn_lines(&plan.commands);
     run.hide.learn_lines(&plan.rollback);
+    // A plan made and approved before its device type said that nothing
+    // worked out is sent to it. The approval was for lines Nocturne no longer
+    // stands behind. Not a step `apply`: that one means that the device may
+    // hold some of the change.
+    if let (Intent::Intended { .. }, Some(why)) = (intent, &no_way_back) {
+        run.fail(TargetState::Failed, format!("nothing was sent: {why}"));
+        finish(&mut run, cli, settings).await;
+        return run.result;
+    }
 
     // 2. Drift check: the plan is only valid for the configuration it was made against.
     let about_apart = apart::planned(&cli.platform, plan);
@@ -642,6 +683,20 @@ async fn apply_device(
             TargetState::Failed,
             format!("nothing was sent: a read before the change ended the session ({why})"),
         );
+        finish(&mut run, cli, settings).await;
+        return run.result;
+    }
+    // A read that was given up on may still be waiting for something: a key at
+    // a pager, an answer. The next line would be taken for that, and what is
+    // left of it for a command. So nothing is sent before the prompt is back.
+    // Asked after every snapshot, because a read the device type calls
+    // optional fails without a note.
+    if wanted && let Err(err) = cli.session().sync().await {
+        let message = format!(
+            "nothing was sent: after what was read from it, `{}` did not come back to its prompt ({err}), and a line sent now could be taken for something else",
+            device.name
+        );
+        run.fail(TargetState::Failed, message);
         finish(&mut run, cli, settings).await;
         return run.result;
     }
@@ -773,6 +828,15 @@ async fn apply_device(
     let rejected = match sent {
         Ok(result) => {
             run.sent(&result.lines);
+            // Where lines wait for a commit, none of them took effect without
+            // it, whatever the device said to each.
+            let waits = !cli.platform.profile.config.commit.is_empty();
+            run.uncommitted = waits && !result.ok();
+            run.accepted = Some(match result.failed_at {
+                _ if run.uncommitted => 0,
+                Some(at) => at,
+                None => result.lines.len(),
+            });
             match (result.failed_at, result.commit_error.clone()) {
                 (None, None) => {
                     run.step(
@@ -829,19 +893,9 @@ async fn apply_device(
                 // What the device holds now may be somebody else's doing,
                 // and is as secret as what it held before.
                 run.hide.learn(&after);
-                let (mut checks, mut behind) = verify::run_checks(
-                    app,
-                    &mut cli,
-                    plan,
-                    exact,
-                    verify::looks(&options.verify),
-                    &baseline,
-                    &before,
-                    &after,
-                    syntax,
-                    &run.hide,
-                )
-                .await;
+                let mut looked =
+                    verify::Checks::new(&options.verify, plan, intent, &baseline, &before, &after);
+                looked.make(app, &mut cli, &run.hide).await;
                 // A check that got no answer ended its session. The change
                 // itself went through, so what follows (the checks behind
                 // that one, then undoing it, or disarming and saving) is done
@@ -852,31 +906,30 @@ async fn apply_device(
                 while cli.session().hung_up()
                     && let Some(why) = cli.session().ended().map(str::to_string)
                 {
+                    let by_hand = cli.platform.profile.config.why_not_computed().is_some();
                     cli = match reconnect(&mut run, cli, &undo).await {
                         Some(fresh) => fresh,
                         None => {
-                            checks.extend(verify::not_made(&behind, &why, &run.hide));
-                            run.result.verification = checks;
+                            looked.give_up(&why);
+                            run.result.verification = looked.found(syntax, &run.hide);
                             let story = format!(
                                 "the session was lost while the change was being checked ({why})"
                             );
-                            return out_of_reach(run, &undo, &story, None);
+                            return out_of_reach(run, &undo, &story, None, by_hand);
                         }
                     };
                     // One more session for the checks, and no more: a device
                     // that hangs again would be kept waiting for each of them.
-                    if caught_up || behind.is_empty() {
-                        checks.extend(verify::not_made(&behind, &why, &run.hide));
+                    if caught_up || looked.is_done() {
+                        looked.give_up(&why);
                         break;
                     }
                     caught_up = true;
-                    let (more, left) = verify::run_checks(
-                        app, &mut cli, plan, exact, behind, &baseline, &before, &after, syntax,
-                        &run.hide,
-                    )
-                    .await;
-                    checks.extend(more);
-                    behind = left;
+                    looked.make(app, &mut cli, &run.hide).await;
+                }
+                let checks = looked.found(syntax, &run.hide);
+                if plan.predicted_sha256.is_empty() {
+                    run.difference(&before, &after);
                 }
                 let bad: Vec<String> = checks
                     .iter()
@@ -919,6 +972,9 @@ async fn apply_device(
 
     // 8. Anything wrong: undo it.
     if let Some(message) = failure {
+        if let Some(why) = no_way_back {
+            return leave_as_is(run, cli, &undo, &why, &message).await;
+        }
         return match roll_back(&mut run, &mut cli, &undo, true).await {
             Ok(()) => conclude(run, cli, &undo, message, Ok(())).await,
             Err(Unfinished::Left(left)) => conclude(run, cli, &undo, message, Err(left)).await,
@@ -964,7 +1020,13 @@ async fn apply_device(
         }
     }
     let mut unsaved = None;
-    if options.save {
+    if options.save && cli.platform.profile.config.nothing_to_save() {
+        run.step(
+            "save",
+            true,
+            "nothing to save: this device type keeps what it accepted by itself",
+        );
+    } else if options.save {
         let refused = match cli.session().save().await {
             Ok(outputs) => outputs
                 .iter()
@@ -1023,16 +1085,24 @@ fn by_hand(platform: &Platform) -> String {
 /// were made.
 fn verified(checks: &[Check]) -> String {
     let passed = checks.iter().filter(|check| !check.not_run).count();
-    let not_run: Vec<&str> = checks
+    // That the configuration was not held against a prediction is said in
+    // full: it is the one check people take for granted.
+    let (unpredicted, not_run): (Vec<&Check>, Vec<&Check>) = checks
         .iter()
         .filter(|check| check.not_run)
-        .map(|check| check.name.as_str())
-        .collect();
-    if not_run.is_empty() {
-        format!("{passed} checks passed")
-    } else {
-        format!("{passed} checks passed; not run: {}", not_run.join(", "))
+        .partition(|check| check.name == verify::CONFIGURATION);
+    let mut said = match passed {
+        1 => "1 check passed".to_string(),
+        _ => format!("{passed} checks passed"),
+    };
+    if !not_run.is_empty() {
+        let names: Vec<&str> = not_run.iter().map(|check| check.name.as_str()).collect();
+        said.push_str(&format!("; not run: {}", names.join(", ")));
     }
+    if !unpredicted.is_empty() {
+        said.push_str("; the configuration was not checked against a prediction");
+    }
+    said
 }
 
 /// Keep the configuration as it is after a verified change.
@@ -1743,7 +1813,7 @@ async fn roll_back(
             )));
         }
         // Second try: ask the engine for the difference from here.
-        let second = hier::remediate(&now, before, syntax);
+        let second = cli.platform.profile.config.remediate(&now, before);
         run.hide.learn_lines(&second.commands);
         // One line that cannot be typed is no reason to leave the others
         // undone. What is missing is found when the device is read once more.
@@ -1786,6 +1856,131 @@ async fn roll_back(
     Err(Unfinished::Left(format!(
         "`{device}` is still not what it was before the change"
     )))
+}
+
+/// Nothing is sent to undo a change on this device type (`why`). Read what is
+/// on the device now, and say it: which lines are in, which are not, what is
+/// different. `failure` is what went wrong.
+///
+/// A dead-man switch that was armed is the one way back there is, so it stays
+/// armed as it does after a rollback that failed.
+async fn leave_as_is(
+    mut run: Run<'_>,
+    mut cli: Cli,
+    undo: &Undo<'_>,
+    why: &str,
+    failure: &str,
+) -> TargetResult {
+    // Read again even when verification has just done so: a check that failed
+    // is often a device still busy with what it was told.
+    let changed = match apart::read(run.app, &mut cli, undo.about_apart).await {
+        Ok(found) => {
+            let now = found.whole();
+            run.hide.learn(&now);
+            run.result.after_version_id =
+                store_after(run.app, &run.device_id, &found.printed, run.change_id);
+            Ok(run.difference(undo.before, &now))
+        }
+        Err(err) => Err(err.to_string()),
+    };
+    let on_it = what_is_in(
+        undo.plan.commands.len(),
+        run.accepted,
+        run.uncommitted,
+        run.result.failed_line,
+    );
+    // It may end in the device's own words, full stop and all.
+    let failure = failure.trim_end_matches('.');
+    if run.accepted == Some(0) && changed == Ok(false) {
+        let said =
+            format!("{failure}. {on_it} The configuration reads the same as before the change.");
+        if undo.guarded().is_some() {
+            return conclude(run, cli, undo, said, Ok(())).await;
+        }
+        run.fail(TargetState::Failed, said);
+        finish(&mut run, cli, undo.settings).await;
+        return run.result;
+    }
+    let read = match changed {
+        Ok(true) => "What is different in its configuration is shown with this record.".to_string(),
+        Ok(false) => "Its configuration reads the same as before, which does not prove that nothing changed: a device leaves some values (passwords, for one) out of what it prints.".to_string(),
+        Err(err) => format!(
+            "Its configuration could not be read afterwards ({err}), so what is different on it is not known: look at it."
+        ),
+    };
+    run.step(
+        "way back",
+        false,
+        format!("nothing was sent to undo the change. {on_it} {read} {why}"),
+    );
+    let switch = match (undo.still_guarded(), undo.guarded(), undo.other) {
+        (Some((armed, guard)), ..) => {
+            let words = still_the_way_back(&run, guard, armed);
+            run.step("guard", true, format!("left armed: it {words}"));
+            format!(" Its {} is left armed and {words}", guard.name)
+        }
+        (None, Some((armed, guard)), _) => {
+            db::guard_cancelled(run.app, &run.device_id);
+            format!(
+                " Its {} {}. The device has answered since, so that is over.",
+                guard.name,
+                fires(&run.device_name, guard, armed)
+            )
+        }
+        (None, None, Some(other)) => format!(" {}", left_by_another(&run.device_name, other)),
+        (None, None, None) => String::new(),
+    };
+    run.fail(
+        TargetState::LeftAsIs,
+        format!("{failure}. {on_it} Nothing was sent to undo the change. {read}{switch}"),
+    );
+    finish(&mut run, cli, undo.settings).await;
+    run.result
+}
+
+/// Which of the `total` lines the device has, as sentences.
+fn what_is_in(
+    total: usize,
+    accepted: Option<usize>,
+    uncommitted: bool,
+    refused: Option<usize>,
+) -> String {
+    let lines = |from: usize, to: usize| {
+        if from == to {
+            format!("line {from}")
+        } else {
+            format!("lines {from} to {to}")
+        }
+    };
+    let Some(accepted) = accepted else {
+        return "How many of the lines reached the device is not known.".into();
+    };
+    let mut said = match accepted {
+        _ if uncommitted => {
+            "The lines were never committed, so none of them took effect.".to_string()
+        }
+        0 => "None of the lines was accepted.".to_string(),
+        1 if total == 1 => "The line was accepted and is on the device.".to_string(),
+        all if all == total => format!("All {total} lines were accepted and are on the device."),
+        some => format!(
+            "The device accepted {} of {total} and has {}.",
+            lines(1, some),
+            if some == 1 { "it" } else { "them" }
+        ),
+    };
+    if let Some(at) = refused {
+        said.push_str(&format!(" It refused line {}.", at + 1));
+        if at + 1 < total {
+            let rest = lines(at + 2, total);
+            let (first, tail) = rest.split_at(1);
+            said.push_str(&format!(
+                " {}{tail} {} not sent.",
+                first.to_uppercase(),
+                if at + 2 == total { "was" } else { "were" }
+            ));
+        }
+    }
+    said
 }
 
 /// A session that died before the change was over.
@@ -1892,6 +2087,7 @@ fn out_of_reach(
     undo: &Undo<'_>,
     story: &str,
     or_else: Option<String>,
+    by_hand: bool,
 ) -> TargetResult {
     let device = run.device_name.clone();
     match undo.guarded() {
@@ -1909,6 +2105,17 @@ fn out_of_reach(
                 ),
             );
         }
+        // No way back is offered, and a device that keeps every line by itself
+        // does not lose these when it restarts.
+        None if by_hand => run.fail(
+            TargetState::LeftAsIs,
+            format!(
+                "{story}, `{device}` is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed.{}",
+                undo.other
+                    .map(|other| format!(" {}", left_by_another(&device, other)))
+                    .unwrap_or_default()
+            ),
+        ),
         None => run.fail(
             TargetState::Failed,
             format!(
@@ -1939,9 +2146,19 @@ async fn lost(mut run: Run<'_>, cli: Cli, undo: &Undo<'_>, loss: Loss) -> Target
         ),
         None => format!("the session was lost {when} ({err})"),
     };
+    let no_way_back = cli
+        .platform
+        .profile
+        .config
+        .why_not_computed()
+        .map(str::to_string);
     let Some(mut cli) = reconnect(&mut run, cli, undo).await else {
-        return out_of_reach(run, undo, &story, or_else);
+        return out_of_reach(run, undo, &story, or_else, no_way_back.is_some());
     };
+    if let Some(why) = no_way_back {
+        let story = format!("{story}; `{device}` was reached again");
+        return leave_as_is(run, cli, undo, &why, &story).await;
+    }
     let restored = match roll_back(&mut run, &mut cli, undo, failure.is_none()).await {
         Ok(()) => Ok(()),
         Err(Unfinished::Left(left)) => Err(left),

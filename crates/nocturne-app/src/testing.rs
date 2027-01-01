@@ -107,6 +107,9 @@ pub struct FakeState {
     pub reject: Vec<String>,
     /// Receiving this configuration line cuts the connection (a change that locks you out).
     pub drop_on: Option<String>,
+    /// After this command the device no longer comes back to its prompt: it
+    /// still takes lines (they are in `seen`), and answers none of them.
+    pub hang_on: Option<String>,
     /// Addresses `ping` cannot reach.
     pub unreachable: Vec<String>,
     /// Every command received, in order, across all sessions.
@@ -603,6 +606,7 @@ impl FakeDevice {
         let mut config = false;
         let mut awaiting_secret = false;
         let mut section: Option<usize> = None;
+        let mut hung = false;
         let mut line = String::new();
         let output = backend.output.clone();
         let send = |text: String| {
@@ -667,6 +671,9 @@ impl FakeDevice {
                 }
                 let command = std::mem::take(&mut line).trim().to_string();
                 send("\n".into()).await;
+                if hung && command.is_empty() {
+                    continue;
+                }
 
                 if awaiting_secret {
                     awaiting_secret = false;
@@ -677,6 +684,10 @@ impl FakeDevice {
                     }
                 } else if !command.is_empty() {
                     self.state.lock().seen.push(command.clone());
+                    hung |= self.state.lock().hang_on.as_deref() == Some(command.as_str());
+                    if hung {
+                        continue;
+                    }
                     if config {
                         if self.state.lock().drop_on.as_deref() == Some(command.as_str()) {
                             let _ = backend.output.send(Output::Closed { reason: None }).await;

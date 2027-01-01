@@ -24,11 +24,15 @@ import { CommandList } from './CommandList';
 import { plural } from '@/lib/format';
 import {
   hitKindLabel,
+  notPredicted,
+  noWayBack,
   RISK_LABEL,
   riskTone,
   sendingWords,
   TARGET_STATE_LABEL,
   targetStateTone,
+  touchedHits,
+  withoutSwitch,
 } from './change';
 import { PlanDiff } from './PlanDiff';
 import styles from './DeviceCard.module.css';
@@ -60,8 +64,9 @@ export function DeviceCard({
   const [transcript, setTranscript] = useState(false);
   const plan = target.plan ?? undefined;
   const result = target.result ?? undefined;
-  const hits = plan?.protected_hits ?? [];
-  const sending = sendingWords(result);
+  const hits = touchedHits(plan);
+  const byHand = noWayBack(plan);
+  const sending = sendingWords(result, byHand !== undefined);
 
   /** The plan this card has reported as read. */
   const seen = useRef<string | null>(null);
@@ -117,6 +122,7 @@ export function DeviceCard({
                   {plural(hits.length, 'protected resource')}
                 </Badge>
               )}
+              {withoutSwitch(plan) && !result && <Badge tone="crit">No dead-man switch</Badge>}
               {plan.maturity !== 'verified' && (
                 <Tooltip
                   content={`The \`${plan.profile}\` device type is ${plan.maturity}: it has not been checked against real hardware.`}
@@ -152,6 +158,7 @@ export function DeviceCard({
                   <ApplyStepper
                     result={result}
                     guard={plan.guard != null}
+                    noWayBack={byHand !== undefined}
                     label={`Pipeline on ${name}`}
                   />
                   {result?.error && (
@@ -180,6 +187,24 @@ export function DeviceCard({
                       and what to do until then, is said above.
                     </p>
                   )}
+                  {result?.state === 'left_as_is' && (
+                    <p className={styles.callout} data-tone="crit" data-testid="left-as-is">
+                      <TriangleAlert size={14} aria-hidden /> Nothing was sent to undo this.{' '}
+                      {byHand}
+                    </p>
+                  )}
+                  {result?.difference && (
+                    <>
+                      <h5 className={styles.subTitle}>
+                        What is different in the configuration of {name}
+                      </h5>
+                      <PlanDiff
+                        diff={result.difference}
+                        title={`${name}: before → after, as the device showed it`}
+                        nothing="The configuration reads the same before and after. A device leaves some values (passwords, for one) out of what it prints, so this does not prove that nothing changed."
+                      />
+                    </>
+                  )}
                   {result && result.verification.length > 0 && (
                     <>
                       <h5 className={styles.subTitle}>Checks after the change</h5>
@@ -187,6 +212,13 @@ export function DeviceCard({
                     </>
                   )}
                 </div>
+              )}
+
+              {withoutSwitch(plan) && !result && (
+                <p className={styles.callout} data-tone="crit" data-testid="no-dead-man-switch">
+                  <TriangleAlert size={14} aria-hidden /> There is no dead-man switch on this device
+                  type: a line that cuts Nocturne off from {name} cannot be taken back from here.
+                </p>
               )}
 
               {plan.warnings.length > 0 && (
@@ -213,12 +245,22 @@ export function DeviceCard({
 
               <div className={styles.block}>
                 <h4 className={styles.blockTitle}>Predicted configuration</h4>
-                <p className={styles.caption}>
-                  What the running configuration becomes, against version {plan.base_version_id} of
-                  it as it was read at {formatDateTime(plan.planned_at)}. This prediction is what
-                  verification compares the device against afterwards.
-                </p>
-                <PlanDiff diff={plan.diff} title={`${name}: now → predicted`} />
+                {notPredicted(plan) ? (
+                  <p className={styles.callout} data-tone="warn" data-testid="not-predicted">
+                    <TriangleAlert size={14} aria-hidden /> Nocturne cannot predict what these lines
+                    do on this device type. The configuration is read again afterwards, and what is
+                    different is shown here next to them.
+                  </p>
+                ) : (
+                  <>
+                    <p className={styles.caption}>
+                      What the running configuration becomes, against version {plan.base_version_id}{' '}
+                      of it as it was read at {formatDateTime(plan.planned_at)}. This prediction is
+                      what verification compares the device against afterwards.
+                    </p>
+                    <PlanDiff diff={plan.diff} title={`${name}: now → predicted`} />
+                  </>
+                )}
               </div>
 
               <div className={styles.block}>
@@ -287,9 +329,10 @@ export function DeviceCard({
                   <p className={styles.callout} data-tone="warn">
                     <TriangleAlert size={14} aria-hidden /> None will be armed for this change: if
                     it cuts Nocturne off, {name} keeps the new configuration until somebody reaches
-                    it another way. Nocturne arms one when the risk is high or when the change asks
-                    for it — and when a device type has none at all, or the device has nothing saved
-                    to come back with, the plan says so above.
+                    it another way.{' '}
+                    {withoutSwitch(plan)
+                      ? 'This device type has none.'
+                      : 'Nocturne arms one when the risk is high or when the change asks for it — and when a device type has none at all, or the device has nothing saved to come back with, the plan says so above.'}
                   </p>
                 )}
               </div>
@@ -298,6 +341,11 @@ export function DeviceCard({
                 <h4 className={styles.blockTitle}>If it has to be undone</h4>
                 {plan.rollback.length > 0 ? (
                   <CommandList commands={plan.rollback} label={`Rollback commands for ${name}`} />
+                ) : byHand ? (
+                  <p className={styles.callout} data-tone="crit">
+                    <TriangleAlert size={14} aria-hidden /> Nothing will be sent to undo this by
+                    itself. {byHand}
+                  </p>
                 ) : (
                   <p className={styles.callout} data-tone="crit">
                     <TriangleAlert size={14} aria-hidden /> Nocturne could not work out how to undo

@@ -410,14 +410,14 @@ interface GigabitEthernet0/2
  description till 4
 ntp server 192.0.2.1
 ";
-        let commands = hier::remediate(now, before, Syntax::Ios).commands;
+        let commands = platform.profile.config.remediate(now, before).commands;
         let (kept, lost) = way_back(commands.clone(), &platform, &hide);
         let without = before
             .replace("class-map match-any caf\u{e9}\n match dscp ef\n", "")
             .replace(" class caf\u{e9}\n  bandwidth percent 10\n", "");
         assert_eq!(
             kept,
-            hier::remediate(now, &without, Syntax::Ios).commands,
+            platform.profile.config.remediate(now, &without).commands,
             "of {commands:#?}"
         );
         assert_eq!(lost.len(), 2, "{lost:?}");
