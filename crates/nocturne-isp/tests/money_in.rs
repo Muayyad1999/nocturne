@@ -335,6 +335,50 @@ async fn money_on_account_is_set_against_a_bill_and_taken_back() {
 }
 
 #[tokio::test]
+async fn a_bill_its_money_was_taken_off_says_so_and_can_be_voided() {
+    let isp = Isp::start(false, &[]).await;
+    let kawa = isp.customer("Kawa Market", "IQD", json!({})).await;
+    let wrong = bill(&isp, &kawa, iqd(25_000), 1).await;
+    let paid = isp
+        .ok(
+            "isp.payment.record",
+            json!({"customer_id": kawa, "method": "cash", "invoice_id": wrong,
+                   "amount": iqd(25_000)}),
+        )
+        .await;
+    isp.ok(
+        "isp.payment.take_back",
+        json!({"id": paid["payment"]["id"], "reason": "the bill is wrong"}),
+    )
+    .await;
+
+    let after = isp.ok("isp.invoice.get", json!({"id": wrong})).await;
+    assert_eq!(after["paid"], iqd(0));
+    assert_eq!(after["outstanding"], iqd(25_000));
+    let history = list(&after["payments"]);
+    assert_eq!(history.len(), 1, "what it was paid by is still to be read");
+    let part = &history[0]["settles"][0];
+    assert_eq!(
+        (&part["invoice_id"], &part["state"], &part["reason"]),
+        (
+            &json!(wrong),
+            &json!("taken_back"),
+            &json!("the bill is wrong")
+        )
+    );
+
+    // History is no reason to keep a bill that nothing pays any more.
+    let voided = isp
+        .ok(
+            "isp.invoice.void",
+            json!({"id": wrong, "reason": "the bill is wrong"}),
+        )
+        .await;
+    assert_eq!(voided["state"], json!("void"));
+    assert_eq!(on_account(&isp, &kawa).await, [iqd(25_000)]);
+}
+
+#[tokio::test]
 async fn voiding_a_receipt_takes_back_all_it_settled() {
     let isp = Isp::start(false, &[]).await;
     let kawa = isp.customer("Kawa Market", "IQD", json!({})).await;

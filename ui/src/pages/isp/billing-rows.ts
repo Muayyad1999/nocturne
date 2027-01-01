@@ -259,7 +259,7 @@ export interface InvoiceActions {
  * payment that was taken off it again is still in its history and pays
  * nothing of it.
  */
-function standing(invoice: Pick<InvoiceView, 'id' | 'payments' | 'credits'>) {
+export function standing(invoice: Pick<InvoiceView, 'id' | 'payments' | 'credits'>) {
   return {
     payments: invoice.payments.filter(
       (payment) =>

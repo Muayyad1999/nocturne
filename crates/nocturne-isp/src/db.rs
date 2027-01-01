@@ -1423,8 +1423,13 @@ pub fn with_money_left(db: &impl Sql, customer_id: &str) -> AppResult<Vec<Paymen
 #[serde(default)]
 pub struct PaymentQuery {
     pub customer_id: Option<String>,
-    /// Payments that settle any of this invoice.
+    /// Payments that settle any of this invoice, or did before it was taken
+    /// off again: that is the invoice's history, and it says why.
     pub invoice_id: Option<String>,
+    /// Of those, only the ones that settle it now. For the engine's own
+    /// questions; a caller reads it off each payment's `settles`.
+    #[serde(skip)]
+    pub standing: bool,
     /// Payments taken at or after this moment.
     pub since: Option<i64>,
     pub until: Option<i64>,
@@ -1451,10 +1456,12 @@ fn payment_clauses(
         values.push(customer_id.clone().into());
     }
     if let Some(invoice_id) = &query.invoice_id {
-        clauses.push(
+        clauses.push(if query.standing {
             "id IN (SELECT payment_id FROM isp_settlement
-                     WHERE invoice_id = ? AND state = 'standing')",
-        );
+                     WHERE invoice_id = ? AND state = 'standing')"
+        } else {
+            "id IN (SELECT payment_id FROM isp_settlement WHERE invoice_id = ?)"
+        });
         values.push(invoice_id.clone().into());
     }
     if let Some(since) = query.since {

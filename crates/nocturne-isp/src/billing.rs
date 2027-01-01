@@ -1328,6 +1328,7 @@ fn void_on(conn: &Connection, id: &str, reason: &str) -> AppResult<Invoice> {
         &db::PaymentQuery {
             invoice_id: Some(invoice.id.clone()),
             state: Some("recorded".to_string()),
+            standing: true,
             ..db::PaymentQuery::default()
         },
     )?;

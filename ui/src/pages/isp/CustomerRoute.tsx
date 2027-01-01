@@ -53,7 +53,7 @@ import { Page } from '@/app/Page';
 import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
 import { Arrears } from './Arrears';
-import { dueText, invoiceName, invoicePeriod, statusWords } from './billing-rows';
+import { dueText, invoiceName, invoicePeriod, standing, statusWords } from './billing-rows';
 import { dayText, dayTimeText } from './calendar';
 import { billedText, comesBack, runningWords, sentence } from './closing';
 import {
@@ -639,7 +639,7 @@ function Customer({ id }: { id: string }) {
                       </button>
                       <span className={styles.lineSubtitle}>
                         {plural(invoice.lines.length, 'line')} ·{' '}
-                        {plural(invoice.payments.length, 'payment')}
+                        {plural(standing(invoice).payments.length, 'payment')}
                         {invoice.credits.length > 0 &&
                           ` · ${plural(invoice.credits.length, 'credit note')}`}
                       </span>

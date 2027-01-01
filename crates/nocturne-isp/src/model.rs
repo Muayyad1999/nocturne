@@ -898,8 +898,9 @@ pub struct InvoiceView {
     /// Whole days past its due day, when it is overdue: `1` throughout the
     /// day after it fell due. The arrears report counts the same way.
     pub days_overdue: Option<i64>,
-    /// The payments that stand against it, newest first. One can be against
-    /// other bills as well: what it settles here is in its `settles`.
+    /// The payments that stand against it or ever did, newest first. One can
+    /// be against other bills as well: what it settles here, and whether it
+    /// still does, is in its `settles`.
     pub payments: Vec<Payment>,
     /// The credit notes against it, newest first.
     pub credits: Vec<CreditNote>,
