@@ -1,0 +1,100 @@
+[
+ {
+  "name": "the test line is left to the platform's default voice, which can be an online one",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "    line.voice = voice;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "a deleted channel's id is kept with the next tick",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "(channels ?? []).map(({ id }) => id).filter(keep)",
+  "new": "(listen === 'all' ? (channels ?? []).map(({ id }) => id) : [...new Set([...listen, ...(channels ?? []).map(({ id }) => id)])]).filter(keep)",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "the same file chosen twice is no change",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "              event.target.value = '';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "a sound is removed without the question's answer",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (sure) await attempt(removeOwnSound());",
+  "new": "if (sure !== undefined) await attempt(removeOwnSound());",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "another file forgets the ticks",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "own?.severities ?? OWN_SOUND_FOR",
+  "new": "OWN_SOUND_FOR",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "the desktop's own voice text names a browser",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "const here = desktop ? 'This computer’s web view' : 'This browser';",
+  "new": "const here = 'This browser';",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "the section stands before General",
+  "file": "ui/src/pages/settings/sections.ts",
+  "old": "    id: 'screen',\n    label: 'This screen',",
+  "new": "    id: 'screen',\n    label: 'This display',",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "the section is offered by a build that can only save channels",
+  "file": "ui/src/pages/settings/sections.ts",
+  "old": "requires: ['notify.channels.list'],",
+  "new": "requires: ['notify.channels.save'],",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "another section's body stands at this address",
+  "file": "ui/src/pages/settings/index.tsx",
+  "old": "  screen: Screen,\n",
+  "new": "  screen: General,\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "every Saved goes unseen: a row never shows it",
+  "file": "ui/src/pages/settings/parts.tsx",
+  "old": "          {saved && (",
+  "new": "          {saved && help === undefined && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "a refused value shows its help instead of why",
+  "file": "ui/src/pages/settings/parts.tsx",
+  "old": "            {error ?? help}",
+  "new": "            {help ?? error}",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "quiet days are not said",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "const on = quiet.days.length < 7 ?",
+  "new": "const on = quiet.days.length < 1 ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "the card speaks for channels this screen does not listen to",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "  const ringing = mine.filter((channel) => channel.enabled);\n  switch",
+  "new": "  const ringing = channels.filter((channel) => channel.enabled);\n  switch",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "a voice that left is chosen again in silence",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "const gone = voice !== null && prefs.voice !== null && voice.voiceURI !== prefs.voice;",
+  "new": "const gone = false as boolean;",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ }
+]
