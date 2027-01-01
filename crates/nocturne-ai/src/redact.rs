@@ -13,6 +13,7 @@
 //! placeholder costs nothing, a leaked credential cannot be taken back.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{LazyLock, Mutex, OnceLock};
 
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
@@ -231,11 +232,11 @@ impl Redactor {
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         for made in TOKEN.find_iter(text) {
-            out.push_str(&text[last..made.start()].replace(value, &token));
+            put_in_place(text, last..made.start(), value, &token, &mut out);
             out.push_str(made.as_str());
             last = made.end();
         }
-        out.push_str(&text[last..].replace(value, &token));
+        put_in_place(text, last..text.len(), value, &token, &mut out);
         out
     }
 
@@ -331,6 +332,45 @@ fn per_line(pattern: &str) -> Result<Regex, regex::Error> {
         .multi_line(true)
         .crlf(true)
         .build()
+}
+
+/// `part` of the text with `token` wherever `value` stands, except in the name
+/// of a property.
+///
+/// `public` is the community of half the devices there are, and was hidden in
+/// `public-key=` as well. Only there, and not wherever it is part of a longer
+/// word: `-pletmein` is a program's way to be told a password.
+fn put_in_place(text: &str, part: Range<usize>, value: &str, token: &str, out: &mut String) {
+    let a_word = value.bytes().all(|byte| byte.is_ascii_lowercase());
+    let mut last = part.start;
+    for (at, _) in text[part.clone()].match_indices(value) {
+        let (start, end) = (part.start + at, part.start + at + value.len());
+        if a_word && in_a_name(text, start, end) {
+            continue;
+        }
+        out.push_str(&text[last..start]);
+        out.push_str(token);
+        last = end;
+    }
+    out.push_str(&text[last..part.end]);
+}
+
+/// Whether the word stands between the hyphens of a name that is followed by
+/// `=`, or that ends in `-key`.
+fn in_a_name(text: &str, start: usize, end: usize) -> bool {
+    let of_a_name = |ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-';
+    let before = &text[..start];
+    let begins = before.trim_end_matches(of_a_name).len();
+    let after = &text[end..];
+    let rest = after.trim_start_matches(of_a_name);
+    let name = &text[begins..text.len() - rest.len()];
+    name.split('-')
+        .any(|piece| piece.len() == end - start && *piece == text[start..end])
+        && (begins == start || before.ends_with('-'))
+        && (after.starts_with('-') || after.starts_with('='))
+        && name.contains('-')
+        && !name.starts_with('-')
+        && (rest.starts_with('=') || name.ends_with("-key"))
 }
 
 #[cfg(test)]
@@ -677,6 +717,30 @@ mod idempotence {
         assert_eq!(
             redactor.restore(&shown).text,
             "enable secret Tr0ub4dor, and the login is secret"
+        );
+    }
+
+    #[test]
+    fn a_known_value_is_left_alone_in_the_name_of_a_property_and_nowhere_else() {
+        let redactor = Redactor::new();
+        for (text, want) in [
+            (
+                "add name=public public-key=\"AbC=\"",
+                "add name=<secret:1:weak> public-key=\"AbC=\"",
+            ),
+            ("set is-public=yes", "set is-public=yes"),
+            ("the public-key of p1", "the public-key of p1"),
+            // What may be a secret is hidden, glued to something or not.
+            ("mysql -ppublic -h db", "mysql -p<secret:1:weak> -h db"),
+            ("tool --public=1", "tool --<secret:1:weak>=1"),
+            ("site-public, rw", "site-<secret:1:weak>, rw"),
+            ("public=1", "<secret:1:weak>=1"),
+        ] {
+            assert_eq!(redactor.redact_value(text, "public"), want);
+        }
+        assert_eq!(
+            redactor.redact_value("a-Zk4mTr0ub-key=1", "Zk4mTr0ub"),
+            "a-<secret:2>-key=1"
         );
     }
 

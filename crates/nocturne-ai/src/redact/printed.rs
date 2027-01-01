@@ -94,6 +94,9 @@ const COLUMNS: &[&str] = &[
     "TCP-MD5-KEY",
     "TRAP-COMMUNITY",
     "CAK",
+    "KEY",
+    "PIN",
+    "PSK",
     "WPA-PRE-SHARED-KEY",
     "WPA2-PRE-SHARED-KEY",
 ];

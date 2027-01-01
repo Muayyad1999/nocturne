@@ -298,6 +298,19 @@ fn a_value_whose_first_line_is_hidden_already_is_hidden_to_its_end() {
     });
 }
 
+/// `print` writes a table by its columns, and only the title says what is
+/// below it. Made up, in the form the two recorded routers wrote others in.
+#[test]
+fn a_column_of_keys_or_pins_is_hidden_and_its_neighbours_are_not() {
+    let shown = Redactor::new().redact(
+        "# NAME  PIN   KEY        PUBLIC-KEY\n0 lte1  7744  qzkeycc25  YFAnbWzJ\n1 lte2  8855  no         QFAnbWzJ\n",
+    );
+    assert_eq!(
+        shown,
+        "# NAME  PIN   KEY        PUBLIC-KEY\n0 lte1  <secret:1>  <secret:2>  YFAnbWzJ\n1 lte2  <secret:3>  no         QFAnbWzJ\n"
+    );
+}
+
 /// What no recording has in it yet: each was worked out from the way the
 /// recorded answers are written.
 #[test]
