@@ -1,0 +1,51 @@
+[
+ {
+  "name": "a leftover is removed from a device that is gone",
+  "file": "ui/src/pages/monitoring/radio/Asks.tsx",
+  "old": "detail.ends[side].end.device_id ?? entry.device_id;",
+  "new": "entry.device_id;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/Asks.test.tsx"
+ },
+ {
+  "name": "older moves cannot be reached",
+  "file": "ui/src/pages/monitoring/radio/History.tsx",
+  "old": "          {older && (",
+  "new": "          {older && error && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/nulls.test.tsx"
+ },
+ {
+  "name": "a failed re-read of the history is not told",
+  "file": "ui/src/pages/monitoring/radio/History.tsx",
+  "old": "error ? `The history could not be read again (${error.message}).` : older",
+  "new": "error ? null : older",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx src/pages/monitoring/radio/nulls.test.tsx"
+ },
+ {
+  "name": "the tab is there without the feature",
+  "file": "ui/src/pages/monitoring/index.tsx",
+  "old": "(entry.id !== 'radio' || hasRadio !== false)",
+  "new": "(entry.id !== 'radio' || hasRadio !== null)",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'offers no tab'"
+ },
+ {
+  "name": "what a radio is set to can hide signs",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": "return airText([frequency, width].filter(Boolean).join(', '));",
+  "new": "return [frequency, width].filter(Boolean).join(', ');",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a power nobody read is zero",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": "radio.tx_power_dbm == null ? 'Not read' : dbm(radio.tx_power_dbm)",
+  "new": "dbm(radio.tx_power_dbm ?? 0)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a survey is marked at the other end of the strip",
+  "file": "ui/src/pages/monitoring/radio/WeekStrip.tsx",
+  "old": "survey.end === (side === 0 ? 'master' : 'slave')",
+  "new": "survey.end === (side === 1 ? 'master' : 'slave')",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off"
+ }
+]
