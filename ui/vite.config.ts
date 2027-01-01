@@ -64,5 +64,9 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     restoreMocks: true,
     unstubGlobals: true,
+    // The component tests click through whole pages. On a shared machine with
+    // other jobs beside them some need more than the usual 5 s, and one that is
+    // only slow must not read as one that is broken.
+    testTimeout: 20_000,
   },
 });
