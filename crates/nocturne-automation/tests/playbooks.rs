@@ -521,6 +521,42 @@ steps:
 }
 
 #[tokio::test]
+async fn a_playbook_whose_change_could_not_be_made_has_failed() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    lab.app
+        .rpc(
+            "templates.save",
+            json!({"id": "dns", "name": "DNS", "kind": "config",
+                   "body": "ip name-server 9.9.9.9"}),
+        )
+        .await
+        .expect("templates.save");
+    let started = lab
+        .app
+        .rpc(
+            "playbooks.run",
+            json!({"yaml": "name: Refused\nsteps:\n  - name: DNS\n    template:\n      id: dns\n",
+                   "filter": {}}),
+        )
+        .await
+        .expect("playbooks.run");
+    // Every device got through its steps, and nothing came of any of them.
+    let job = common::finished(&lab.app, &started).await;
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (nocturne_app::jobs::JobState::Failed, Some("all 2 failed"))
+    );
+    assert!(
+        job.log.iter().any(|line| line.level == "error"
+            && line
+                .message
+                .contains("SW1 failed: the change could not be created")),
+        "{:?}",
+        job.log
+    );
+}
+
+#[tokio::test]
 async fn a_device_that_failed_half_way_keeps_its_lines_out_of_the_change() {
     let lab = lab(&["SW1", "SW2"]).await;
     lab.app
