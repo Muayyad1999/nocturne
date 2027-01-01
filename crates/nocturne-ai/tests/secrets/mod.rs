@@ -431,6 +431,7 @@ pub fn hides_what_routeros_prints(name: &str, mut redact: impl FnMut(&str) -> St
         "#x",
         "comment\"",
         "no way",
+        "x \"y",
     ];
     let mut wrong = Vec::new();
     let mut all = String::new();
