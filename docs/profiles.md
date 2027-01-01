@@ -898,7 +898,9 @@ leaves a mark, which is the only proof that it ran. The joined body goes through
 the other, and into `arm`. Its four reads (`clock`, `check`, `mark_read`,
 `leftover`) have patterns of their own, whose first group is the value. Every
 guard's name begins with `nocturne-guard-`, and `leftover.name` and `line` must
-hold that, or they would find somebody else's entries. A date
+hold that, or they would find somebody else's entries. The first group of
+`leftover.name` takes the whole name, with the `-1` or `-2` some end in: an
+entry is removed by it. A date
 format is written with `%Y %m %d %e %b %a %H %M %S` and literal text, and
 gives a whole date and time; one of `armed.formats` may leave out the year or
 the whole date, and then means the next such moment from the device's clock on.
@@ -933,6 +935,8 @@ The loader refuses, among other things:
   the device runs it with nobody watching;
 * a `{name}` with no pattern under `values`, and a command that does not name
   its radio;
+* a pattern under `values` that lets more than the value into a command, the
+  command of a `per: row` step among them;
 * a `layout` whose centre no 20 MHz piece of the channel can have (80 MHz wide
   and 20 from the control frequency);
 * a `map` with a field the rows do not have, or without the one that makes it a

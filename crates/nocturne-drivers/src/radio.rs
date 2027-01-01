@@ -390,6 +390,11 @@ pub(crate) fn check_step(
             ),
         );
     }
+    if let Some(spec) = profile.radio.stacks.get(stack) {
+        for text in check::more_than_a_value(&step.command, &spec.values) {
+            problem("command", text);
+        }
+    }
     if profile
         .radio
         .stacks
