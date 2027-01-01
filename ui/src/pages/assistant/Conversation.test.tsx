@@ -316,6 +316,17 @@ describe('the conversation', () => {
     error.mockRestore();
   });
 
+  it('puts a new question below what was said before, and the answer below the question', async () => {
+    const before: UiMessage = { ...said('a', 't1', 'Gi0/3 is up.'), id: 'a-t1-answer', role: 'assistant' };
+    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'is Gi0/3 up?'), before], 2));
+    await show('a');
+    type('and Gi0/4?');
+    await settle();
+    await act(async () => engine.sends[0]?.({ turn_id: 't2' }));
+    await tell('ai.event', { chat_id: 'a', turn_id: 't2', seq: 3, event: { type: 'text', delta: 'It is down.' } });
+    expect(transcript()).toMatch(/is Gi0\/3 up\?.*Gi0\/3 is up\..*and Gi0\/4\?.*It is down\./);
+  });
+
   it('takes a message for the new chat though the answer in the old one is not finished', async () => {
     engine.list = [{ id: 'a' }];
     engine.chats.set('a', async () => chat('a', [said('a', 't1', 'the first question')], 0, 't1'));

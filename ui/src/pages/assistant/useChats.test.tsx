@@ -120,6 +120,16 @@ describe('the conversation that is open', () => {
     expect(engine.made).toBe(3);
   });
 
+  it('is none after the only one was deleted, when another cannot be made', async () => {
+    await start(2);
+    engine.broken = new RpcError('internal', 'the disk is full');
+    await remove('chat 1');
+    // Not the one that is gone: its words would stay on the screen, and the
+    // next message would be refused.
+    expect(open).toEqual([null, null]);
+    expect(wrong).toEqual(['the disk is full', 'the disk is full']);
+  });
+
   it('is there for both when one of them has got hold of it, after neither could', async () => {
     engine.broken = new RpcError('internal', 'the disk is full');
     await start(2);

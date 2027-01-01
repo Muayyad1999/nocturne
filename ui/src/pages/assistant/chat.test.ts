@@ -834,6 +834,10 @@ describe('a window that has missed something', () => {
     expect(window.reads).toHaveLength(3);
     await window.reads[2]?.answer(asRead({ answers: ['Gi0/3 is down.'], seq: 60 }));
     expect(window.reads).toHaveLength(3);
+
+    // It has caught up, so the numbers count again: a hole is asked about at once.
+    window.hear('t2', 62, { type: 'text', delta: 'is down.' });
+    expect(window.reads).toHaveLength(4);
   });
 
   it('knows that it came late to a turn that began among what was left out, though an older read is answered first', async () => {
