@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a skip goes past the secret that stands there",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": ".filter(|far| self.spelled[*far].said.len() > alike)",
+  "new": ".filter(|far| self.spelled[*far].said.len() > 0)",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "the walk stops at the first secret though it leaves its key",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if one.stays == 0 {",
+  "new": "if one.stays < usize::MAX {",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "what is alike is taken one byte too long",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if one.said.len() > alike {",
+  "new": "if one.said.len() > alike + 1 {",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ }
+]
