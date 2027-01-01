@@ -4,7 +4,7 @@
 //! second one sees what the first one did, and what is shown is what is
 //! written. It is thrown away, or it becomes the picture.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use nocturne_cabling::ident::Ref;
@@ -120,10 +120,11 @@ impl Draft {
 
     /// The rows that were put since then, the first one first, each once.
     pub fn since(&self, mark: Mark) -> Vec<Ref> {
+        let mut seen = HashSet::new();
         let mut since: Vec<Ref> = Vec::new();
         for undo in &self.log[mark.0..] {
             if let Undo::Row(of, _) = undo
-                && !since.contains(of)
+                && seen.insert(of)
             {
                 since.push(of.clone());
             }
@@ -134,14 +135,13 @@ impl Draft {
     /// The rows that say something else than they did then, and whether each was
     /// there.
     pub fn differs_since(&self, mark: Mark) -> Vec<(Ref, bool)> {
-        let mut seen: Vec<&Ref> = Vec::new();
+        let mut seen = HashSet::new();
         let mut differ = Vec::new();
         for undo in &self.log[mark.0..] {
             let Undo::Row(of, was) = undo else { continue };
-            if seen.contains(&of) {
+            if !seen.insert(of) {
                 continue;
             }
-            seen.push(of);
             let same = match (was, self.records.row(of)) {
                 (Some(was), Some(now)) => was.body.says_the_same(&now.body),
                 (None, None) => true,
