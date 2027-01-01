@@ -103,6 +103,12 @@ cli:
   answers: []
   timeout_s: 30
 
+operations:
+  # A server has one key of each kind, and which of them a client is shown is
+  # agreed between the two; so all of them. The public halves can be read by
+  # everybody.
+  host_key: for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done
+
 config:
   # A Linux host has no single "running configuration": it is a file system
   # and a service manager. `config.running` is empty on purpose — Nocturne

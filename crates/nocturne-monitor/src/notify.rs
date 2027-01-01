@@ -36,6 +36,7 @@ use crate::db::{
     collections::{CHANNELS, RULES, SCREENS},
     record_delivery,
 };
+use crate::held;
 use crate::model::{
     Alert, AlertRule, AlertState, Channel, ChannelKind, EmailSettings, ScreenSettings, Severity,
 };
@@ -521,6 +522,11 @@ pub async fn deliver_with_retries(
             Err(refused @ Undelivered::Refused(_)) => return Err(refused),
             Err(failed) => last = failed,
         }
+        if held::behind_the_lock(app, channel).unwrap_or(false) {
+            // Locked in the meantime. The next attempts could only find the
+            // same, and the notice is kept for when it is opened.
+            break;
+        }
     }
     Err(last)
 }
@@ -688,19 +694,23 @@ pub fn send(app: &App, alert: &Alert, stage: Stage, audience: &Audience) {
         }
     };
     for channel in channels {
-        if alert.severity < channel.min_severity {
+        if alert.severity < channel.min_severity || held::hold(app, &channel, alert, stage) {
             continue;
         }
         let app = app.clone();
         let alert = alert.clone();
         app.clone().spawn("monitor.notify", async move {
             let outcome = deliver_with_retries(&app, &channel, &alert, stage).await;
+            // Locked between the look above and the attempt.
+            if outcome.is_err() && held::hold(&app, &channel, &alert, stage) {
+                return;
+            }
             record(&app, &channel, &alert, stage, outcome);
         });
     }
 }
 
-fn record(
+pub(crate) fn record(
     app: &App,
     channel: &Channel,
     alert: &Alert,
@@ -803,25 +813,38 @@ struct Listed {
     /// test gives after `nothing was sent:` — or because the vault does not
     /// give its secret, or `None`. Worked out for each answer, never stored.
     refused: Option<String>,
+    /// Nothing is sent to it until the vault is opened, because its URL or
+    /// its password is in there. `refused` is then `None` for a webhook
+    /// whatever its URL is like: it cannot be looked at.
+    locked: bool,
+    /// How many notices wait for that ([`crate::held`]).
+    held: usize,
 }
 
-/// A channel, and why nothing is sent to it as far as can be told.
+/// A channel with what stands in its way right now, as far as can be told.
 ///
-/// No secret can be read after a restart until the master password has been
-/// entered. That is said of each channel that has one, and is not a failure
-/// of the list: the screens take their sounds from the same list, and an
-/// alarm that needs no secret must not fall silent over a webhook that does.
-fn listed(app: &App, channel: Channel) -> Listed {
-    let readable = if channel.kind == ChannelKind::Screen {
+/// A secret that cannot be read is said of the channel that has it, and is
+/// not a failure of the list: one that failed while the vault is locked would
+/// hide the very channels that are waiting for it, and the screens take their
+/// sounds from the same list, whose alarm needs no secret.
+fn listed(app: &App, channel: Channel, held: usize) -> AppResult<Listed> {
+    let locked = held::behind_the_lock(app, &channel)?;
+    let readable = if locked || channel.kind == ChannelKind::Screen {
         Ok(())
     } else {
         secret(app, &channel).map(drop)
     };
-    let refused = readable
-        .and_then(|()| refusal(app, &channel))
-        .map(|why| why.map(str::to_string))
-        .unwrap_or_else(|err| Some(err.message));
-    Listed { channel, refused }
+    let refused = match readable.and_then(|()| refusal(app, &channel)) {
+        Ok(why) => why.map(str::to_string),
+        Err(err) if err.is_vault_locked() => None,
+        Err(err) => Some(err.message),
+    };
+    Ok(Listed {
+        refused,
+        locked,
+        held,
+        channel,
+    })
 }
 
 /// A refusal of `notify.channels.save`, with the field of the form it is
@@ -1244,10 +1267,14 @@ pub fn register(router: &mut Router) {
         |app: App, _: nocturne_app::NoParams| async move {
             let mut channels = every_channel(&app)?;
             channels.sort_by_key(|channel| channel.name.to_lowercase());
-            Ok(channels
+            let waiting = held::waiting(&app, &channels)?;
+            channels
                 .into_iter()
-                .map(|channel| listed(&app, channel))
-                .collect::<Vec<_>>())
+                .map(|channel| {
+                    let held = waiting.get(&channel.id).copied().unwrap_or(0);
+                    listed(&app, channel, held)
+                })
+                .collect::<AppResult<Vec<_>>>()
         },
     );
     router.add(
@@ -1296,6 +1323,12 @@ pub fn register(router: &mut Router) {
             let channel = require_channel(&app, &params.id)?;
             if channel.kind == ChannelKind::Screen {
                 return Ok(test_screens(&app, &channel));
+            }
+            if held::behind_the_lock(&app, &channel)? {
+                // Said at once and as what it is. Three attempts would end
+                // in "could not be reached", written down against a channel
+                // nobody tried to reach.
+                return Err(AppError::vault_locked());
             }
             let now = app.state::<MonitorState>().now();
             let alert = test_alert(now);

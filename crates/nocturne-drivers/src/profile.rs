@@ -64,11 +64,32 @@ pub struct Profile {
     pub cli: Cli,
     pub config: ConfigSpec,
     pub policy: PolicySpec,
+    #[serde(skip_serializing_if = "Operations::is_empty")]
+    pub operations: Operations,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
     /// What is particular to the platform's radios, per radio stack.
     #[serde(skip_serializing_if = "RadioSpec::is_empty")]
     pub radio: RadioSpec,
     pub snmp: SnmpSpec,
+}
+
+/// What a person does on the device itself: text to be shown, never sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Operations {
+    /// The command that prints the device's own SSH host key or its
+    /// fingerprint, for whoever has to decide whether a key Nocturne was
+    /// shown is really the device's. It is only worth something typed where
+    /// nobody can be in between — at the console, at the machine — so
+    /// Nocturne never runs it over the connection that is in doubt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<String>,
+}
+
+impl Operations {
+    fn is_empty(&self) -> bool {
+        *self == Operations::default()
+    }
 }
 
 impl Profile {
@@ -301,6 +322,10 @@ pub struct ConfigSpec {
     /// Command that prints the running configuration.
     pub running: String,
     pub startup: Option<String>,
+    /// What `startup` answers when nothing was ever saved: known to be empty,
+    /// which is not a read that failed. A guard that goes back to the saved
+    /// configuration would leave such a device without any.
+    pub no_startup: Vec<String>,
     /// Lines to drop from a fetched configuration (timestamps, byte counts)
     /// so that two fetches of an unchanged device compare equal.
     pub ignore: Vec<String>,
@@ -311,6 +336,8 @@ pub struct ConfigSpec {
     pub errors: Vec<String>,
     pub answers: Vec<Answer>,
     pub guard: Option<Guard>,
+    /// What the device keeps apart from the configuration it prints.
+    pub apart: Option<Apart>,
     /// Extra secret patterns for redaction (named group `secret`).
     pub secrets: Vec<String>,
 }
@@ -326,11 +353,13 @@ impl Default for ConfigSpec {
             save: Vec::new(),
             running: String::new(),
             startup: None,
+            no_startup: Vec::new(),
             ignore: Vec::new(),
             grouped: None,
             errors: Vec::new(),
             answers: Vec::new(),
             guard: None,
+            apart: None,
             secrets: Vec::new(),
         }
     }
@@ -351,6 +380,45 @@ pub struct Grouped {
     pub remark: String,
     /// Matches a command that belongs to the menu above it.
     pub command: String,
+}
+
+/// Configuration the device keeps apart from the one it prints: a Cisco switch
+/// has its VLANs in a file of their own, and says nothing of them in its
+/// running configuration unless it is in VTP transparent mode.
+///
+/// The running configuration cannot check or undo a change that is about it.
+/// So a collector reads it, and it is written here the way the configuration
+/// would have it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Apart {
+    /// What it is, as it is called in a sentence: `VLANs`.
+    pub what: String,
+    /// Patterns for the first line of each of its sections. A running
+    /// configuration with such a line has it after all.
+    pub lines: Vec<String>,
+    /// Patterns for other lines that decide whether the running configuration
+    /// has it.
+    pub moved_by: Vec<String>,
+    /// Patterns for the first line of the sections every such device has and
+    /// none of its configurations speaks of: what a change does to one could
+    /// be neither checked nor undone.
+    pub fixed: Vec<String>,
+    /// The collector that reads it.
+    pub collect: Option<Kind>,
+    /// What the collector's rows always have: expressions, each of which is
+    /// true for one row at least. An answer without that (nothing at all, a
+    /// table that broke off) is no answer, and never "the device has none".
+    pub always: Vec<String>,
+    /// Which of the collector's rows a configuration would speak of: an
+    /// expression over a row, as in a collector.
+    pub when: Option<String>,
+    /// The lines it would have for a row, each an expression that gives the
+    /// line, or nothing.
+    pub write: Vec<String>,
+    /// Patterns for the lines of a section that the rows say something about.
+    /// Whether any other is there is not known, before a change or after it.
+    pub shows: Vec<String>,
 }
 
 /// A dead-man switch: something the device will do by itself unless told
@@ -1179,6 +1247,11 @@ pub struct Platform {
     pub(crate) config_ignore: Vec<Regex>,
     /// `config.grouped`: the menu, the remark, the command.
     pub(crate) config_grouped: Option<[Regex; 3]>,
+    pub(crate) no_startup: Vec<Regex>,
+    pub(crate) apart_lines: Vec<Regex>,
+    pub(crate) apart_moved_by: Vec<Regex>,
+    pub(crate) apart_fixed: Vec<Regex>,
+    pub(crate) apart_shows: Vec<Regex>,
     pub(crate) unsolicited: Vec<Regex>,
     pub(crate) banner: Vec<Regex>,
     pub(crate) sysdescr: Vec<Regex>,
@@ -1256,6 +1329,99 @@ impl Platform {
             .lines()
             .find(|line| patterns.iter().any(|pattern| pattern.is_match(line)))
             .map(str::trim)
+    }
+
+    /// Whether what `config.startup` answered says that nothing is saved.
+    pub fn nothing_saved(&self, answer: &str) -> bool {
+        answer
+            .lines()
+            .any(|line| self.no_startup.iter().any(|pattern| pattern.is_match(line)))
+    }
+
+    /// Whether a running configuration has what the device otherwise keeps
+    /// apart (`config.apart`).
+    pub fn prints_apart(&self, running: &str) -> bool {
+        running.lines().any(|line| {
+            self.apart_lines
+                .iter()
+                .any(|pattern| pattern.is_match(line))
+        })
+    }
+
+    /// Whether a top-level configuration line, typed or taken back, is about
+    /// what the device keeps apart.
+    pub fn is_apart(&self, line: &str) -> bool {
+        let line = single_spaced(line);
+        let line = positive(&line);
+        self.apart_lines
+            .iter()
+            .chain(&self.apart_moved_by)
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// Whether a top-level line of a configuration is one that decides whether
+    /// the configuration has what the device otherwise keeps apart.
+    pub fn moves_apart(&self, line: &str) -> bool {
+        self.apart_moved_by
+            .iter()
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// Whether a top-level line, typed or taken back, is about something every
+    /// such device has and none of its configurations speaks of.
+    pub fn is_fixed(&self, line: &str) -> bool {
+        let line = single_spaced(line);
+        let line = positive(&line);
+        self.apart_fixed
+            .iter()
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// Whether what is read of a section the device keeps apart says if this
+    /// line of it, typed or taken back, is there.
+    pub fn shows_apart(&self, line: &str) -> bool {
+        let line = positive(line);
+        self.apart_shows
+            .iter()
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// What the device keeps apart, the way its configuration would have it,
+    /// from the rows its collector read.
+    pub fn write_apart(
+        &self,
+        rows: &[serde_json::Value],
+        expressions: &Expressions,
+    ) -> Result<String, String> {
+        let mut out = String::new();
+        let Some(apart) = &self.profile.config.apart else {
+            return Ok(out);
+        };
+        for condition in &apart.always {
+            let mut found = false;
+            for row in rows {
+                found = found || expressions.truthy(condition, row)?;
+            }
+            if !found {
+                return Err(format!(
+                    "the answer is not the whole list: a row that every such device has is not in it (`{condition}`)"
+                ));
+            }
+        }
+        for row in rows {
+            if let Some(condition) = &apart.when
+                && !expressions.truthy(condition, row)?
+            {
+                continue;
+            }
+            for line in &apart.write {
+                if let serde_json::Value::String(line) = expressions.eval(line, row)? {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// The secrets `config.secrets` finds in a device's text, in order. Of a
@@ -1356,6 +1522,15 @@ impl Platform {
             .pager
             .as_ref()
             .and_then(|pager| compile_one(&mut problems, "cli.pager.pattern", &pager.pattern));
+        // Shown to be copied and pasted at a prompt, so a second line would
+        // be run too.
+        if let Some(command) = &profile.operations.host_key
+            && (command.trim().is_empty() || command.contains(['\n', '\r']))
+        {
+            problems.push(
+                "operations.host_key: must be one line with the command, or be left out".into(),
+            );
+        }
         let exec_errors = compile_list(&mut problems, "cli.errors", &cli.errors);
         let config_errors = compile_list(&mut problems, "config.errors", &profile.config.errors);
         let config_ignore = compile_list(&mut problems, "config.ignore", &profile.config.ignore);
@@ -1365,6 +1540,16 @@ impl Platform {
             let command = compile_one(&mut problems, "config.grouped.command", &grouped.command);
             Some([menu?, remark?, command?])
         });
+        let no_startup = compile_list(
+            &mut problems,
+            "config.no_startup",
+            &profile.config.no_startup,
+        );
+        let apart = profile.config.apart.clone().unwrap_or_default();
+        let apart_lines = compile_list(&mut problems, "config.apart.lines", &apart.lines);
+        let apart_moved_by = compile_list(&mut problems, "config.apart.moved_by", &apart.moved_by);
+        let apart_fixed = compile_list(&mut problems, "config.apart.fixed", &apart.fixed);
+        let apart_shows = compile_list(&mut problems, "config.apart.shows", &apart.shows);
         let unsolicited = compile_list(&mut problems, "cli.unsolicited", &cli.unsolicited);
         let banner = compile_list(&mut problems, "detect.banner", &profile.detect.banner);
         let sysdescr = compile_list(&mut problems, "detect.sysdescr", &profile.detect.sysdescr);
@@ -1496,6 +1681,9 @@ impl Platform {
                 );
             }
         }
+        if let Some(apart) = &profile.config.apart {
+            check_apart(&mut problems, apart, expressions);
+        }
         radio::check_section(&mut problems, &profile.radio);
         check_snmp(&mut problems, &profile.snmp);
 
@@ -1523,6 +1711,11 @@ impl Platform {
             config_answers,
             config_ignore,
             config_grouped,
+            no_startup,
+            apart_lines,
+            apart_moved_by,
+            apart_fixed,
+            apart_shows,
             unsolicited,
             banner,
             sysdescr,
@@ -1538,6 +1731,60 @@ impl Platform {
 /// What can be wrong with a command of a collector, which stands at `at`.
 /// `judged` is how the policy takes it.
 fn check_command(
+/// A configuration line without the word that takes it back, or back to what
+/// it was when the device was new.
+fn positive(line: &str) -> &str {
+    line.strip_prefix("no ")
+        .or_else(|| line.strip_prefix("undo "))
+        .or_else(|| line.strip_prefix("default "))
+        .unwrap_or(line)
+}
+
+/// A top-level line as a device reads it: to a device `no vlan  30` is
+/// `no vlan 30`. One that is indented stays so, and is none.
+fn single_spaced(line: &str) -> Cow<'_, str> {
+    if !line.starts_with(char::is_whitespace) && (line.contains("  ") || line.contains('\t')) {
+        Cow::Owned(line.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        Cow::Borrowed(line)
+    }
+}
+
+/// What can be wrong with `config.apart` without a device to try it on. That
+/// the device type has the collector it names is not asked here: a profile
+/// that replaces another's collectors is a good one all the same, and a change
+/// that needs them says that it cannot be planned.
+fn check_apart(problems: &mut Vec<String>, apart: &Apart, expressions: &Expressions) {
+    let at = "config.apart";
+    for (field, missing) in [
+        ("what", apart.what.trim().is_empty()),
+        ("lines", apart.lines.is_empty()),
+        ("collect", apart.collect.is_none()),
+        ("write", apart.write.is_empty()),
+    ] {
+        if missing {
+            problems.push(format!("{at}.{field}: must not be empty"));
+        }
+    }
+    for (index, line) in apart.write.iter().enumerate() {
+        if let Err(err) = expressions.check(line) {
+            problems.push(format!("{at}.write[{index}]: {err}"));
+        }
+    }
+    for (index, condition) in apart.always.iter().enumerate() {
+        if let Err(err) = expressions.check(condition) {
+            problems.push(format!("{at}.always[{index}]: {err}"));
+        }
+    }
+    if let Some(condition) = &apart.when
+        && let Err(err) = expressions.check(condition)
+    {
+        problems.push(format!("{at}.when: {err}"));
+    }
+}
+
+/// Everything about one collection step that can be wrong without a device to try it on.
+fn check_step(
     problems: &mut Vec<String>,
     at: &str,
     command: &str,
@@ -2245,6 +2492,8 @@ fn ungroup(text: &str, [menu, remark, command]: &[Regex; 3]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
 
     #[test]
@@ -2481,6 +2730,195 @@ config:
         assert_eq!(listed.len(), 1, "abstract bases are not selectable");
         assert_eq!(listed[0].collects, vec![Kind::Vlans, Kind::Facts]);
         assert!(listed[0].can_configure);
+    }
+
+    /// A dead-man switch that reloads the device is armed or not on this
+    /// answer: "nothing is saved" must not be read into a refusal, nor missed.
+    #[test]
+    fn an_ios_device_that_has_nothing_saved_is_told_from_one_that_does_not_show_it() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        for nothing in [
+            "startup-config is not present",
+            // The next two are what users of older releases report.
+            "%% Non-volatile configuration memory is not present",
+            "%% Non-volatile configuration memory invalid or not present",
+        ] {
+            assert!(ios.nothing_saved(nothing), "{nothing}");
+            assert!(ios.nothing_saved(&format!("\n{nothing}\n")), "{nothing}");
+        }
+        for other in [
+            "",
+            "% Authorization failed.",
+            "Command authorization failed.",
+            "% Invalid input detected at '^' marker.",
+            "%Error opening nvram:/startup-config (Device or resource busy)",
+            "Using 1234 out of 65536 bytes\n!\nversion 15.2\nhostname SW1\nend\n",
+        ] {
+            assert!(!ios.nothing_saved(other), "{other}");
+        }
+    }
+
+    /// A switch that takes its VLANs from another one refuses them in a sentence
+    /// without the percent sign that every other refusal starts with.
+    #[test]
+    fn a_vtp_client_that_refuses_a_vlan_is_heard() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        for said in [
+            "VTP VLAN configuration not allowed when device is in CLIENT mode.",
+            "VTP VLAN configuration not allowed when device is in client mode.",
+        ] {
+            assert_eq!(ios.find_error(said, true), Some(said));
+        }
+        let fine = "Setting device to VTP CLIENT mode.";
+        assert_eq!(ios.find_error(fine, true), None);
+    }
+
+    /// What a Catalyst in VTP server mode does not print in its running
+    /// configuration is written the way one in transparent mode prints it.
+    #[test]
+    fn the_vlans_an_ios_switch_does_not_print_are_written_as_its_configuration_would_have_them() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        for line in [
+            "vlan 30",
+            "no vlan 30,40",
+            "vtp mode transparent",
+            "no vtp mode",
+            // As the switch reads them.
+            "no vlan  30",
+            "vlan\t30",
+            "default vlan 30",
+        ] {
+            assert!(ios.is_apart(line), "{line}");
+        }
+        for line in [
+            "vlan internal allocation policy ascending",
+            "vlan configuration 30",
+            "switchport access vlan 30",
+            "interface Vlan30",
+            "spanning-tree vlan 30 priority 4096",
+            "vtp domain LAB",
+            "  vlan 30",
+        ] {
+            assert!(!ios.is_apart(line), "{line}");
+        }
+        for line in ["vlan 1", "no vlan  1", "vlan 1002", "default vlan 1005"] {
+            assert!(ios.is_fixed(line), "{line}");
+        }
+        for line in ["vlan 10", "vlan 1001", "vlan 1006", "interface Vlan1"] {
+            assert!(!ios.is_fixed(line), "{line}");
+        }
+        for line in ["name printers", "no name", "state suspend", "no shutdown"] {
+            assert!(ios.shows_apart(line), "{line}");
+        }
+        for line in ["remote-span", "no remote-span", "private-vlan primary"] {
+            assert!(!ios.shows_apart(line), "`show vlan` lists no {line}");
+        }
+        assert!(ios.prints_apart("vtp mode transparent\n!\nvlan 30\n name printers\n"));
+        assert!(!ios.prints_apart("vtp mode transparent\ninterface Vlan30\n no ip address\n"));
+
+        let rows = serde_json::json!([
+            {"id": 1, "name": "default", "status": "active"},
+            {"id": 10, "name": "Staff", "status": "active"},
+            {"id": 20, "name": "VLAN0020", "status": "active"},
+            {"id": 21, "name": "VLAN0020", "status": "suspended"},
+            {"id": 22, "name": "VLAN22", "status": "active"},
+            {"id": 30, "name": "printers", "status": "act/lshut"},
+            {"id": 1002, "name": "fddi-default", "status": "act/unsup"},
+            {"id": 1005, "name": "trnet-default", "status": "act/unsup"},
+            {"id": 2001, "name": "VLAN2001", "status": "sus/lshut"},
+        ]);
+        assert_eq!(
+            ios.write_apart(rows.as_array().expect("rows"), &registry.expressions())
+                .expect("the configuration"),
+            "vlan 10\n name Staff\nvlan 20\nvlan 21\n name VLAN0020\n state suspend\nvlan 22\n name VLAN22\nvlan 30\n name printers\n shutdown\nvlan 2001\n state suspend\n shutdown\n"
+        );
+    }
+
+    /// VLAN 1 and VLAN 1005 are on every switch. A list without one of them
+    /// was not all printed, or is the answer to something else.
+    #[test]
+    fn a_list_of_vlans_without_the_ones_every_switch_has_is_not_written_as_none() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        let (first, last) = (
+            serde_json::json!({"id": 1, "name": "default", "status": "active"}),
+            serde_json::json!({"id": 1005, "name": "trnet-default", "status": "act/unsup"}),
+        );
+        let written = |rows: &[serde_json::Value]| ios.write_apart(rows, &registry.expressions());
+        for part in [&[][..], slice::from_ref(&first), slice::from_ref(&last)] {
+            let err = written(part).expect_err("not the whole list");
+            assert!(err.contains("not the whole list"), "{err}");
+        }
+        assert_eq!(written(&[first, last]).as_deref(), Ok(""));
+    }
+
+    #[test]
+    fn what_a_profile_says_a_device_keeps_apart_is_checked_when_it_is_loaded() {
+        let mut registry = Registry::empty();
+        let err = registry
+            .add(
+                "id: broken\nname: Broken\nconfig: {apart: {lines: ['^vlan ('], fixed: ['^vlan ('], always: ['id | nosuchtest'], write: ['id | nosuchfilter']}}\n",
+                Origin::User,
+            )
+            .expect_err("nothing in it can be used")
+            .to_string();
+        for says in [
+            "config.apart.what: must not be empty",
+            "config.apart.collect: must not be empty",
+            "config.apart.lines",
+            "config.apart.fixed",
+            "config.apart.always[0]",
+            "config.apart.write[0]",
+        ] {
+            assert!(err.contains(says), "`{says}` is not in: {err}");
+        }
+    }
+
+    #[test]
+    fn the_command_that_prints_a_host_key_is_shown_as_written_and_is_one_line() {
+        let mut registry = Registry::empty();
+        registry.add(BASE, Origin::Builtin).unwrap();
+        registry
+            .add(
+                "id: keyed\nextends: _switch_base\noperations: {host_key: show ip ssh}\n",
+                Origin::User,
+            )
+            .unwrap();
+        let child = registry
+            .add("id: keyed_child\nextends: keyed\n", Origin::User)
+            .unwrap();
+        assert_eq!(
+            child.profile.operations.host_key.as_deref(),
+            Some("show ip ssh"),
+            "a child is the same kind of device"
+        );
+        assert_eq!(
+            serde_json::to_value(&child.profile).unwrap()["operations"],
+            serde_json::json!({"host_key": "show ip ssh"})
+        );
+
+        // A type that does not name one says nothing, rather than an empty
+        // command somebody would copy.
+        let silent = registry.add(CHILD, Origin::User).unwrap();
+        let silent = serde_json::to_value(&silent.profile).unwrap();
+        assert!(silent.get("operations").is_none(), "{silent}");
+
+        // What follows a line end would be run as well where it is pasted.
+        for host_key in ["''", "'  '", "\"show ip ssh\\nreload\""] {
+            let refused = registry
+                .add(
+                    &format!(
+                        "id: bad\nextends: _switch_base\noperations: {{host_key: {host_key}}}\n"
+                    ),
+                    Origin::User,
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("operations.host_key"), "{refused}");
+        }
     }
 
     #[test]

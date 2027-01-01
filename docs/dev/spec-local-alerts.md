@@ -1065,8 +1065,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   built-in rules), and the row's test action as "Test on every open screen…"
   with the same question. A list of channels that could not be read says so
   instead of "No channels", keeps the rows it had with the time they are
-  from, and is read again on `vault.changed`, since a locked vault is a reason
-  the engine gives for a channel that sends nothing. The rule editor's channel
+  from, and is read again on `vault.changed`, since a channel whose secret is in
+  a locked vault waits for it (`locked`, `held`). The rule editor's channel
   picker lists screen channels like any other, and says so when the channels
   could not be read. The alert drawer
   gains a line "Rang on: Nocturne screens" (from `alert.screens` and the
