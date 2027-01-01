@@ -1,0 +1,9 @@
+[
+ {
+  "name": "V10 a host with a piece of a password is taken",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "host.is_empty() || !is_port || escaped || path.contains",
+  "new": "host.is_empty() || escaped || path.contains",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ }
+]
