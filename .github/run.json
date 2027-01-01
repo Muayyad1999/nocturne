@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo clippy -p nocturne-ops -p nocturne-monitor -p nocturne-assistant --all-targets -- -D warnings", "cargo test -p nocturne-ops", "cargo test -p nocturne-monitor --lib -- the_trail_of_a_window"], "tests": [], "keep": []}

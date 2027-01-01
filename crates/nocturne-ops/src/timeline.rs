@@ -251,7 +251,7 @@ pub fn change_entries(change: &ChangeDetail, devices: &Devices, now: i64) -> Vec
                     result.error.as_deref().unwrap_or("no reason recorded")
                 ),
                 "guard_fired" => format!(
-                    "The dead-man guard fired on {name} during `{}`",
+                    "`{}` was left to the dead-man switch of {name}, which takes it back",
                     change.title
                 ),
                 "failed" => format!(

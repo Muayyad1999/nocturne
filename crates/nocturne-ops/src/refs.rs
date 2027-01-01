@@ -298,6 +298,17 @@ pub struct JobRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub device_ids: Vec<String>,
+    /// Those of them it did not work for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+}
+
+impl JobRef {
+    /// Whether it did its work for some of its devices and not for the
+    /// others. It did end well, and the others are still without it.
+    pub fn failed_for_some(job: &Job) -> bool {
+        job.state == JobState::Succeeded && !job.failed.is_empty()
+    }
 }
 
 impl From<&Job> for JobRef {
@@ -315,6 +326,7 @@ impl From<&Job> for JobRef {
             finished_at: job.finished_at,
             error: job.error.clone(),
             device_ids: job.device_ids.clone(),
+            failed: job.failed.clone(),
         }
     }
 }

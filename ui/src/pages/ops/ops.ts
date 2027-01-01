@@ -294,11 +294,11 @@ export function whoseDoing(
 ): Doing {
   if (change.first) return { text: 'the first backup, nothing changed', byHand: false };
   if (change.made_by) {
-    const fate = change.made_by.undone
-      ? ', which was taken back since'
-      : change.made_by.guard_armed
-        ? ', whose dead-man switch was left armed and takes it back'
-        : '';
+    const { undone, guard_armed: armed, put_back: putBack } = change.made_by;
+    let fate = '';
+    if (putBack) fate = ', whose dead-man switch put back what was there before';
+    else if (undone) fate = ', which was taken back since';
+    else if (armed) fate = ', and its dead-man switch takes it back';
     return { text: `made by the change “${change.made_by.title}”${fate}`, byHand: false };
   }
   if (change.why) {

@@ -3,17 +3,18 @@ import type { DeviceRow } from '@/api/types/core';
 import type { Overview } from '@/api/types/ops';
 import {
   ACTIVITY_WORD,
-  sitesLine,
+  REASON_HEADLINE,
+  STALE_AFTER_MS,
   activityLink,
   coveragePct,
+  failedJobs,
   floorText,
   freshness,
   jobProgress,
   needsAttention,
   readPart,
-  REASON_HEADLINE,
   severityRank,
-  STALE_AFTER_MS,
+  sitesLine,
   tiles,
   worstSeverity,
 } from './overview';
@@ -634,5 +635,14 @@ describe('freshness', () => {
 
   it('turns stale when two refetches have been missed', () => {
     expect(freshness(1_000_000, 1_000_000 + STALE_AFTER_MS + 1)).toBe('stale');
+  });
+});
+
+describe('the jobs of the last day', () => {
+  it('tells those that did nothing from those that left some devices out', () => {
+    expect(failedJobs(0, 0)).toBe('none failed in 24 h');
+    expect(failedJobs(1, 0)).toBe('1 job failed in 24 h');
+    expect(failedJobs(0, 2)).toBe('2 jobs failed for some devices in 24 h');
+    expect(failedJobs(1, 2)).toBe('1 job failed, 2 more failed for some devices in 24 h');
   });
 });

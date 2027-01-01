@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use nocturne_app::jobs::JobState;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -413,7 +414,8 @@ pub fn compose(data: &Value, period: Period, last_is_there: bool) -> Sheet {
     };
     sheet.changes(read(data, "changes"), read(data, "config_changes"), &cut);
     sheet.devices(devices, &happened);
-    sheet.failed(read(data, "backups"), read(data, "jobs_failed"));
+    let kept_from: Option<i64> = read(data, "jobs_kept_from").here().copied();
+    sheet.failed(read(data, "backups"), read(data, "jobs_failed"), kept_from);
     sheet.evidence(read(data, "evidence"));
     sheet.closing(read(data, "last"));
     Sheet {
@@ -1846,7 +1848,14 @@ impl Composer {
 
     // --------------------------------------------------------- what failed
 
-    fn failed(&mut self, backups: Read<Backups>, jobs: Read<Vec<Told<JobRef>>>) {
+    /// `kept_from` is when the oldest job that is kept ended, if that was
+    /// after the shift began.
+    fn failed(
+        &mut self,
+        backups: Read<Backups>,
+        jobs: Read<Vec<Told<JobRef>>>,
+        kept_from: Option<i64>,
+    ) {
         let mut lines = Vec::new();
         let mut missing: Vec<(&str, Missing)> = Vec::new();
         match backups {
@@ -1899,22 +1908,38 @@ impl Composer {
         }
         match jobs {
             Read::Here(jobs) => {
-                if jobs.is_empty() {
+                if jobs.is_empty() && kept_from.is_none() {
                     self.nothing.push("failed jobs");
                 }
-                for told in &jobs {
+                // First those that did nothing at all.
+                let (all, some): (Vec<_>, Vec<_>) = jobs
+                    .iter()
+                    .partition(|told| told.item.state == JobState::Failed);
+                for told in all.into_iter().chain(some) {
                     let job = &told.item;
-                    let mut say = Say::default()
-                        .link(&job.title, Target::new("job", &job.id))
-                        .words(" failed");
-                    if let Some(error) = job.error.as_deref().filter(|error| !error.is_empty()) {
-                        say = say.words(format!(": {}", text::cut(error, WORDS)));
+                    let for_all = job.state == JobState::Failed;
+                    let mut say = Say::default().link(&job.title, Target::new("job", &job.id));
+                    if for_all {
+                        say = say.words(" failed");
+                        if let Some(error) = job.error.as_deref().filter(|error| !error.is_empty())
+                        {
+                            say = say.words(format!(": {}", text::cut(error, WORDS)));
+                        }
+                    } else {
+                        // In its own words: "6 of 40 failed".
+                        say = say.words(match job.message.trim() {
+                            "" => format!(
+                                " failed for {}",
+                                counted(job.failed.len(), "device", "devices")
+                            ),
+                            said => format!(": {}", text::cut(said, WORDS)),
+                        });
                     }
                     let line = Line {
                         when: job.finished_at.and_then(|at| self.at(at)),
                         ..say.line()
                     }
-                    .toned(Tone::Bad);
+                    .toned(if for_all { Tone::Bad } else { Tone::Warn });
                     if told.known {
                         self.fold(1, "failed job", "failed jobs", vec![line]);
                     } else {
@@ -1924,6 +1949,16 @@ impl Composer {
             }
             Read::Missing(why) => missing.push(("Jobs", why)),
             Read::Never => {}
+        }
+        if let Some(from) = kept_from {
+            lines.push(
+                Say::default()
+                    .words("The oldest job that is still kept ended at ")
+                    .moment(self.moment(from))
+                    .words(": whether one that ended before it failed is not known")
+                    .line()
+                    .toned(Tone::Warn),
+            );
         }
         if !lines.is_empty() {
             self.section("failed", "What failed", lines);
