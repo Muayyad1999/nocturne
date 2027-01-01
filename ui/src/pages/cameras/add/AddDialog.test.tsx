@@ -5,7 +5,7 @@ import type { CameraAddParams } from '@/api/types/cameras/add';
 import { RpcError } from '@/api/errors';
 import { mount, press, settled, text, type, unmount, until } from '../mounted';
 
-const engine = vi.hoisted(() => ({ held: false, asked: [] as unknown[], reads: 0, added: [] as unknown[], fails: 0, dry: {}, hangs: '' }));
+const engine = vi.hoisted(() => ({ held: false, asked: [] as unknown[], reads: 0, added: [] as unknown[], fails: 0, dry: {}, hangs: '', ended: 'succeeded' }));
 vi.mock('@/api/client', () => ({
   rpc: async (method: string, params?: unknown) => {
     switch (method) {
@@ -49,7 +49,7 @@ vi.mock('@/api/client', () => ({
       case 'jobs.get':
         return {
           id: 'j1',
-          state: 'succeeded',
+          state: engine.ended,
           result: { added: [{ row: 1, name: 'Gate', device_id: 'gate' }], joined: [], refused: [], remarks: [], boxes: [], logins: 1 },
         };
       default:
@@ -62,7 +62,7 @@ vi.mock('@/api/client', () => ({
 const { AddDialog } = await import('./AddDialog');
 
 beforeEach(async () => {
-  Object.assign(engine, { held: false, asked: [], reads: 0, added: [], fails: 0, dry: {}, hangs: '' });
+  Object.assign(engine, { held: false, asked: [], reads: 0, added: [], fails: 0, dry: {}, hangs: '', ended: 'succeeded' });
   await mount(<AddDialog onClose={() => undefined} />);
   await type('The list', 'Gate\tadmin\tsecret');
   await until('Add 1 camera');
@@ -90,6 +90,12 @@ it('a second try after a failure brings the passwords again', async () => {
   while (engine.reads < 2) await settled(50);
   await press('Add 1 camera');
   expect(engine.added.map((one) => (one as CameraAddParams).logins)).toEqual(['ticket-1', 'ticket-2']);
+});
+
+it('a list stopped half way still says which cameras were taken in', async () => {
+  engine.ended = 'cancelled';
+  await press('Add 1 camera');
+  await until('1 new');
 });
 
 it('a switch that is being written down is not called missing as well', async () => {

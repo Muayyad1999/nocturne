@@ -108,14 +108,21 @@ it('a small switch is one press in the row that offers it, and in no other', asy
     },
   ];
   const line = 'SW-B2 Gi1/0/7, alone there · Building B';
+  const other = [{ label: 'Find its port', does: { go: '/cameras?box=attic' } }];
+  const yard = rowOf('Yard', { where: whereOf({ offers: other }) });
   const gate = rowOf('Gate', { where: whereOf({ exact: false, line, under: 'Gi1/0/7, alone there', offers }) });
-  engine.answers.set('cameras.list', () => listOf([gate, ROWS[1]!]));
+  engine.answers.set('cameras.list', () => listOf([gate, yard]));
   await mount(<CameraListPage />, '/cameras?place=Building+B');
   // The heading above it has the switch and the building.
   const cell = document.querySelector('[title="SW-B2 Gi1/0/7, alone there · Building B"]');
   expect(cell?.textContent).toBe('~Gi1/0/7, alone there');
-  const all = [...document.querySelectorAll<HTMLElement>('table button')].filter((one) => one.textContent === 'Small switch');
-  expect(all.map((one) => one.getAttribute('aria-label'))).toEqual(['A small switch stands between: name it, Gate']);
+  // One that says for which camera it is; every other offer waits behind the line.
+  const all = [...document.querySelectorAll<HTMLElement>('table button')].filter((one) =>
+    /, (Gate|Yard)$/.test(one.getAttribute('aria-label') ?? ''),
+  );
+  expect(all.map((one) => [one.getAttribute('aria-label'), one.textContent])).toEqual([
+    ['A small switch stands between: name it, Gate', 'Small switch'],
+  ]);
   expect(all[0]?.tabIndex).toBe(0);
   await press('A small switch stands between: name it, Gate');
   expect(addressNow()).toBe('/cameras?place=Building+B&box=sw-b2&port=Gi1%2F0%2F7');

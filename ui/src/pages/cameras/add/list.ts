@@ -109,11 +109,14 @@ export interface ToAdd {
   how?: 'typed' | 'import';
 }
 
-/** Takes them in and waits until they are. */
+/**
+ * Takes them in and waits until they are. What came of a job that was stopped
+ * half way counts as well: some of the cameras are there, with their undo.
+ */
 export async function takeIn(what: ToAdd, onProgress?: (job: Job) => void): Promise<CameraAdded> {
   const started = await rpc<JobStarted>('cameras.add', what);
   const job = await finished(started, onProgress);
-  if (job.state !== 'succeeded' || !job.result) throw new Error(job.error ?? job.message);
+  if (!job.result) throw new Error(job.error ?? job.message);
   return job.result as CameraAdded;
 }
 
