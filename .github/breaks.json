@@ -1,0 +1,23 @@
+[
+ {
+  "name": "the button goes on asking when nothing is left",
+  "file": "apps/desktop/src-tauri/src/attention.rs",
+  "old": "if firing == 0 {",
+  "new": "if firing == u64::MAX {",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- attention:: tray::tests::the_shell_follows"
+ },
+ {
+  "name": "the request is taken back while one alert still needs somebody",
+  "file": "apps/desktop/src-tauri/src/attention.rs",
+  "old": "if firing == 0 {",
+  "new": "if firing <= 1 {",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- attention:: tray::tests::the_shell_follows"
+ },
+ {
+  "name": "the number never reaches the request for attention",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "            state.attention.count(&window, firing);",
+  "new": "            let _ = (&window, &state);",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- attention:: tray::tests::the_shell_follows"
+ }
+]
