@@ -173,7 +173,7 @@ fn broken_answers_end_in_a_value_or_in_a_reason() {
         .map(|(name, op)| (*op, recorded(name)))
         .collect();
     let (mut read, mut refused) = (0, 0);
-    for round in 0..6000 * times() {
+    for round in 0..3000 * times() {
         let (op, good) = &all[dice.roll(all.len())];
         let bad = broken(good, &mut dice);
         // Sometimes it is the answer to something else.

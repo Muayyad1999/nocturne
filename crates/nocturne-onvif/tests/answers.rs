@@ -422,3 +422,33 @@ fn a_secret_in_what_a_device_says_is_starred_out() {
     );
     assert!(!ours.are_in("Schloss"));
 }
+
+/// A setting goes back to its device whole, so whatever is read has to be
+/// something that can be written: a name that is none would make the whole
+/// request unreadable.
+#[test]
+fn what_is_read_can_be_written_again() {
+    for wrong in [
+        "<a b;c=\"1\"/>",
+        "<a 1b=\"1\" c=\"2\"/>",
+        "<a xmlns:=\"urn:x\" type=\":word\"/>",
+        "<a xmlns:p=\"urn:x\" p:b:c=\"1\" type=\"p:word\"/>",
+    ] {
+        let read = xml::read(wrong.as_bytes()).unwrap_or_else(|why| panic!("{wrong}: {why}"));
+        let written = xml::write(&read);
+        let again = xml::read(written.as_bytes())
+            .unwrap_or_else(|why| panic!("{wrong} became {written}: {why}"));
+        assert_eq!(xml::write(&again), written);
+        assert!(
+            !written.contains("xmlns:=") && !written.contains("b;c") && !written.contains("1b="),
+            "{written}"
+        );
+    }
+    for wrong in ["<a<b/>", "<1a/>", "<a:/>", "<:a/>"] {
+        assert_eq!(
+            xml::read(wrong.as_bytes()).unwrap_err(),
+            Unreadable::NotXml,
+            "{wrong}"
+        );
+    }
+}
