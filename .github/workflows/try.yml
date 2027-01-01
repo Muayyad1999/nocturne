@@ -1,38 +1,38 @@
 name: Try
 
-# Part of the tests, by hand, on the branch it is started on: the crates and
-# the browser tests somebody is working on, a few minutes instead of all of
-# CI. It never stands in for CI: what goes onto main has been through every
-# job of ci.yml.
-#
-#   gh workflow run try.yml --ref my-branch \
-#     -f rust="nocturne-monitor nocturne-suite; nocturne-app" -f specs="monitoring"
-#
-# Start it on the branch it is about, never on main: GitHub files a run, and
-# its red marks, under the branch it was started on.
+# The tests somebody at work asks for, on as few machines as they need: twenty
+# jobs run at once for the whole account. This file stands in for try.yml on a
+# branch that only a tool writes (try/<track>); it is never on main.
 run-name: try ${{ inputs.label || github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
-      rust:
-        description: Crates to lint and test; a semicolon starts another job
+      crates:
+        description: Crates to format and lint, separated by spaces
         type: string
         default: ""
-      os:
-        description: Where, separated by spaces (ubuntu-24.04 windows-latest macos-latest)
+      groups:
+        description: Crates to test on Windows, a JSON list, one machine an entry
         type: string
-        default: ubuntu-24.04
+        default: "[]"
       ui:
         description: Typecheck, unit tests and build of the interface
+        type: boolean
+        default: false
+      desktop:
+        description: Lint and tests of the desktop shell, on Windows
         type: boolean
         default: false
       specs:
         description: Browser tests, names from ui/tests without .spec.ts, or "all"
         type: string
         default: ""
+      shards:
+        description: A JSON list of the parts of the browser tests
+        type: string
+        default: "[]"
       label:
-        description: Shown in the list of runs
         type: string
         default: ""
 
@@ -43,98 +43,69 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
-# The job names of ci.yml are kept (rust, rust-portability, e2e) because the
-# build cache is found by them, and nothing here writes a cache: a branch's
-# own would push main's out of the space there is.
-#
-# Every job that tests may fail without failing the run (`continue-on-error`).
-# A test that fails here is the answer to a question somebody asked about work
-# in progress: the job is red, and nobody is mailed about a broken build.
+# The names of the jobs are part of the names of the build caches that ci.yml
+# writes on main: lint, e2e, desktop.
 jobs:
-  plan:
-    name: What to run
-    runs-on: ubuntu-24.04
-    outputs:
-      linux: ${{ steps.plan.outputs.linux }}
-      elsewhere: ${{ steps.plan.outputs.elsewhere }}
-      shards: ${{ steps.plan.outputs.shards }}
-    steps:
-      - id: plan
-        env:
-          CRATES: ${{ inputs.rust }}
-          SYSTEMS: ${{ inputs.os }}
-          SPECS: ${{ inputs.specs }}
-        run: |
-          jobs=$(jq -cn --arg crates "$CRATES" --arg systems "$SYSTEMS" '
-            [ ($systems | splits(" +") | select(. != "")) as $os
-            | ($crates | splits(";") | gsub("^ +| +$"; "") | select(. != "")) as $c
-            | {os: $os, crates: $c} ]')
-          {
-            echo "linux=$(jq -c '[.[] | select(.os | startswith("ubuntu"))]' <<<"$jobs")"
-            echo "elsewhere=$(jq -c '[.[] | select(.os | startswith("ubuntu") | not)]' <<<"$jobs")"
-            case "$SPECS" in
-              '') echo 'shards=[]' ;;
-              all) echo 'shards=["1/4","2/4","3/4","4/4"]' ;;
-              *) echo 'shards=["1/1"]' ;;
-            esac
-          } | tee -a "$GITHUB_OUTPUT"
-
-  rust:
-    name: ${{ matrix.crates }} (Linux)
+  lint:
+    name: ${{ inputs.crates == '' && 'Interface' || inputs.ui && 'Format, lint, interface' || 'Format, lint' }}
     continue-on-error: true
-    needs: plan
-    if: needs.plan.outputs.linux != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.linux) }}
-    runs-on: ${{ matrix.os }}
+    if: inputs.crates != '' || inputs.ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
+        if: inputs.crates != ''
       - uses: Swatinem/rust-cache@v2
+        if: inputs.crates != ''
         with:
           save-if: false
-      - name: Install net-snmp, OpenSSH server and telnetd for interop tests
-        # As in ci.yml: without them those tests skip and say so.
-        continue-on-error: true
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            snmpd snmp openssh-server sshpass inetutils-telnetd telnet
       - name: Format and lint
+        if: inputs.crates != ''
         env:
-          WANTED: ${{ matrix.crates }}
+          WANTED: ${{ inputs.crates }}
         run: |
           packages=()
           for crate in $WANTED; do packages+=(-p "$crate"); done
-          cargo fmt "${packages[@]}" -- --check
-          cargo clippy "${packages[@]}" --all-targets -- -D warnings
-      - name: Test
-        # Also when the lint failed: one run should say everything it knows.
-        if: ${{ !cancelled() }}
-        env:
-          WANTED: ${{ matrix.crates }}
-        run: |
-          packages=()
-          for crate in $WANTED; do packages+=(-p "$crate"); done
-          cargo test "${packages[@]}" --no-fail-fast
+          failed=0
+          cargo fmt "${packages[@]}" -- --check || failed=1
+          cargo clippy "${packages[@]}" --all-targets -- -D warnings || failed=1
+          exit $failed
+      - run: ./scripts/check-case-collisions.sh
+        if: ${{ inputs.ui && !cancelled() }}
+      - uses: pnpm/action-setup@v4
+        if: ${{ inputs.ui && !cancelled() }}
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.ui && !cancelled() }}
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm --dir ui install --frozen-lockfile
+        if: ${{ inputs.ui && !cancelled() }}
+      - run: pnpm --dir ui test
+        if: ${{ inputs.ui && !cancelled() }}
+      - run: pnpm --dir ui build
+        if: ${{ inputs.ui && !cancelled() }}
 
-  rust-portability:
-    name: ${{ matrix.crates }} (${{ matrix.os }})
+  rust:
+    name: ${{ matrix.crates }} (windows-latest)
     continue-on-error: true
-    needs: plan
-    if: needs.plan.outputs.elsewhere != '[]'
+    if: inputs.groups != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.elsewhere) }}
-    runs-on: ${{ matrix.os }}
+        crates: ${{ fromJSON(inputs.groups) }}
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: tests-rest
           save-if: false
       - name: Test
         shell: bash
@@ -145,37 +116,34 @@ jobs:
           for crate in $WANTED; do packages+=(-p "$crate"); done
           cargo test "${packages[@]}" --no-fail-fast
 
-  ui:
-    name: Interface
+  desktop:
+    name: Desktop shell (windows-latest)
     continue-on-error: true
-    if: inputs.ui
-    runs-on: ubuntu-24.04
+    if: inputs.desktop
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: ./scripts/check-case-collisions.sh
-      - uses: pnpm/action-setup@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
         with:
-          package_json_file: ui/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
-      - run: pnpm --dir ui install --frozen-lockfile
-      - run: pnpm --dir ui test
-      - run: pnpm --dir ui build
+          save-if: false
+      - run: cargo clippy -p nocturne-desktop --all-targets -- -D warnings
+      - run: cargo test -p nocturne-desktop
+        if: ${{ !cancelled() }}
+      - run: cargo clippy -p nocturne-desktop --features isp --all-targets -- -D warnings
         if: ${{ !cancelled() }}
 
   e2e:
     name: Browser tests ${{ matrix.shard }}
     continue-on-error: true
-    needs: plan
-    if: needs.plan.outputs.shards != '[]'
+    if: inputs.shards != '[]'
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -193,7 +161,25 @@ jobs:
       - run: pnpm --dir ui install --frozen-lockfile
       - run: pnpm --dir ui exec playwright install --with-deps chromium
       - run: pnpm --dir ui build
-      - run: cargo build -p nocturne-server
+      - name: Build the server
+        env:
+          SPECS: ${{ inputs.specs }}
+        run: |
+          # Without this the tests that start it with `cargo run` compile all of
+          # it a second time, in a folder of their own.
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          case " $SPECS " in
+            *" all "*|*" isp "*|*" assistant "*)
+              cargo build -p nocturne-server --features isp
+              cp target/debug/nocturne-server target/debug/nocturne-server-isp ;;
+          esac
+          cargo build -p nocturne-server
+          # A checkout whose tests know a name for each edition gets both, and
+          # no test waits for a build.
+          if grep -q NOCTURNE_ISP_SERVER_BIN ui/tests/support/backend.ts; then
+            echo "NOCTURNE_SERVER_BIN=$GITHUB_WORKSPACE/target/debug/nocturne-server" >> "$GITHUB_ENV"
+            [ ! -e target/debug/nocturne-server-isp ] || echo "NOCTURNE_ISP_SERVER_BIN=$GITHUB_WORKSPACE/target/debug/nocturne-server-isp" >> "$GITHUB_ENV"
+          fi
       - name: Browser tests
         env:
           SPECS: ${{ inputs.specs }}
@@ -204,9 +190,3 @@ jobs:
             for spec in $SPECS; do files+=("tests/${spec%.spec.ts}.spec.ts"); done
           fi
           pnpm --dir ui exec playwright test "${files[@]}" --project=e2e --trace off --shard="$SHARD"
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-report-${{ strategy.job-index }}
-          path: ui/test-results
-          retention-days: 3
