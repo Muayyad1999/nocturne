@@ -102,10 +102,11 @@ pub const ACKNOWLEDGE_ALERT: Tool = Tool {
     description: "Acknowledge an alert with a note: it records that somebody has seen it and \
                   what is being done. The alert stays open until it resolves. This writes a \
                   record, so the user is always asked first and shown the alert and your note \
-                  exactly; if they say no, nothing is written and that is their answer. Use it \
-                  only when the user asked for an alert to be acknowledged — never to make an \
-                  alert quiet. The note is what you would tell a colleague: what you found and \
-                  what happens next.",
+                  exactly; if they say no, nothing is written and that is their answer. An alert \
+                  somebody has acknowledged already is theirs: you are told whose, and nothing is \
+                  written. Use it only when the user asked for an alert to be acknowledged — \
+                  never to make an alert quiet. The note is what you would tell a colleague: \
+                  what you found and what happens next.",
     brief: "Acknowledge an alert with a note. The user is always asked first.",
     required: &[boundary::ALERTS_ACK],
     optional: &[boundary::ALERTS_GET],
@@ -130,6 +131,33 @@ struct AckParams {
     note: String,
 }
 
+/// The name under an acknowledgement the assistant wrote. Nobody signs in to
+/// Nocturne, so there is no person to name beside it.
+const ASSISTANT: &str = "Nocturne's assistant";
+
+/// Said instead of acknowledging what somebody has already: `{by, at, note}`,
+/// as the alert has it or as the engine's refusal gives it. Whether another
+/// goes on top of a person's is for a person to decide, on a screen that shows
+/// them whose it is.
+fn taken_already(stands: &Value) -> AppError {
+    let by = match shown(&shape::text_of(stands, "by"), 80) {
+        by if by.is_empty() => "Somebody".to_string(),
+        by => by,
+    };
+    let since = stands["at"]
+        .as_i64()
+        .map(|at| format!(" since {}", shape::iso(at)))
+        .unwrap_or_default();
+    let note = match shown(&shape::text_of(stands, "note"), 200) {
+        note if note.is_empty() => String::new(),
+        note => format!(": \"{note}\""),
+    };
+    AppError::conflict(format!(
+        "{by} has had this{since}{note}. Theirs stands and nothing was written. Tell the user \
+         whose it is; only a person can put theirs on top, in Monitoring"
+    ))
+}
+
 async fn acknowledge_alert(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     let input: AckParams = params(input)?;
     // The id is shown in the question too, so it is held to one short line
@@ -150,11 +178,16 @@ async fn acknowledge_alert(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
                 shown(&shape::text_of(&alert, "title"), 200)
             )));
         }
-        // A title, a device's name and an earlier note are what a device or
-        // somebody else wrote: each is flattened and cut, so none of them
-        // can add a line to the question or pass for the note below.
+        if alert["state"] == json!("acknowledged") {
+            return Err(taken_already(&json!({
+                "by": alert["acked_by"], "at": alert["acked_at"], "note": alert["ack_note"],
+            })));
+        }
+        // A title and a device's name are what a device or somebody else
+        // wrote: each is flattened and cut, so none of them can add a line
+        // to the question or pass for the note below.
         format!(
-            "  [{}] {}{}\n  alert {alert_id}, {} since {}{}",
+            "  [{}] {}{}\n  alert {alert_id}, {} since {}",
             shown(&shape::text_of(&alert, "severity"), 20),
             shown(&shape::text_of(&alert, "title"), 200),
             match shown(&shape::text_of(&alert, "device"), 80) {
@@ -166,13 +199,6 @@ async fn acknowledge_alert(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
                 .as_i64()
                 .map(shape::iso)
                 .unwrap_or_else(|| "an unknown time".into()),
-            match shown(&shape::text_of(&alert, "ack_note"), 200) {
-                earlier if earlier.is_empty() => String::new(),
-                earlier => format!(
-                    "\n  It is already acknowledged with the note \"{earlier}\", which this \
-                     replaces."
-                ),
-            },
         )
     } else {
         format!("  alert {alert_id} (its details cannot be read in this build)")
@@ -191,9 +217,20 @@ async fn acknowledge_alert(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         }
     }
 
+    // `seen: null`: the question spoke of an alert nobody had. Somebody can
+    // have taken it while the person was reading.
     let alert = ctx
-        .rpc(boundary::ALERTS_ACK, json!({"id": alert_id, "note": note}))
-        .await?;
+        .rpc(
+            boundary::ALERTS_ACK,
+            json!({"id": alert_id, "note": note, "author": ASSISTANT, "seen": null}),
+        )
+        .await
+        .map_err(|error| match &error.details {
+            Some(stands) if error.code == "conflict" && stands["at"].is_i64() => {
+                taken_already(stands)
+            }
+            _ => error,
+        })?;
     let title = shown(&shape::text_of(&alert, "title"), 200);
     ctx.audit(
         "assistant.alert.ack",

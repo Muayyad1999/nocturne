@@ -254,12 +254,17 @@ The first stays until somebody who has read it puts theirs on top.
   one as `seen`, theirs goes on top. It is decided inside the transaction that
   writes, so of two that arrive together one is told about the other. `{}` is
   `invalid`, not "nothing seen".
-* Left out — a script, the assistant — nobody was looking, and the latest word
-  stands, as it always did.
+* Left out — a script — nobody was looking, and the latest word stands, as it
+  always did. The assistant does say what it saw: it sends `seen: null` under
+  the name `Nocturne's assistant`, so it never puts itself on top of a person,
+  and is told whose the alert is instead (`features/assistant.md`).
 * `acked_at` is later each time, by at least a millisecond, also when the
   clock was set back: it says which acknowledgement stands, as well as when.
 * `author` is free text, like an incident's: Nocturne has no accounts yet. Not
   given or blank, `acked_by` is `null`, also where the one before had a name.
+* `author` holds at most 64 characters and `note` 2,000, as does the note of
+  `alerts.resolve`; a longer one is `invalid`, with the field in
+  `details.field`, and nothing of it is kept.
 * A resolved alert is refused as before: `conflict`, without `details`.
 * Audited either way: `alert.ack` with `{alert_id, note, author}` and, when it
   took the place of another, `instead_of: {by, at, note}` — nothing else keeps

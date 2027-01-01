@@ -85,7 +85,7 @@ async fn the_last_look_is_a_service_checks_run_where_that_came_later_and_unknown
     // about when, and the screens would speak of tomorrow.
     let later = harness.device("SW2", "10.0.0.2", json!({})).await;
     harness.poll(&later).await;
-    harness
+    let changed = harness
         .app
         .store()
         .with(|conn| {
@@ -94,8 +94,8 @@ async fn the_last_look_is_a_service_checks_run_where_that_came_later_and_unknown
              WHERE collection = ?2 AND id = ?3",
                 rusqlite::params![ran + 86_400_000, crate::db::collections::DEVICES, later],
             )
-            .map(drop)
         })
         .unwrap();
+    assert_eq!(changed, 1);
     assert_eq!(off(&harness).await, json!({"last_look_at": ran}));
 }

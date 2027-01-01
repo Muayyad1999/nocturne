@@ -15,6 +15,7 @@ import { Link } from 'react-router';
 import { useRpc } from '@/api/hooks';
 import type { RpcError } from '@/api/errors';
 import type { Alert, AlertRule, ChannelRow } from '@/api/types/monitor';
+import { AUTHOR_MAX, NOTE_MAX } from '@/app/LocalAlerts';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Drawer } from '@/design/Drawer';
@@ -160,11 +161,12 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
                 aria-label="Note"
                 placeholder="What you found"
                 value={note}
+                maxLength={NOTE_MAX}
                 onChange={(event) => setNote(event.target.value)}
               />
             </Field>
             <Field label="Your name" hint="Says who has it once you acknowledge it. Remembered on this screen.">
-              <Input size="sm" value={author} onChange={(event) => setAuthor(event.target.value)} />
+              <Input size="sm" value={author} maxLength={AUTHOR_MAX} onChange={(event) => setAuthor(event.target.value)} />
             </Field>
           </>
         )}

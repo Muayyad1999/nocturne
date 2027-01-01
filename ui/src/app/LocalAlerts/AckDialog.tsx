@@ -30,7 +30,7 @@ import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { storedAuthor, useAuthor } from '@/pages/ops/author';
-import { acknowledgementOf, Stands, standsFirst } from './answered';
+import { acknowledgementOf, AUTHOR_MAX, NOTE_MAX, Stands, standsFirst } from './answered';
 import { useStrip, type Runtime } from './runtime';
 import { SeverityMark } from './SeverityMark';
 import styles from './Strip.module.css';
@@ -199,12 +199,13 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
             <>
               <Field label="Note" hint="Optional. Kept with the alert and in the audit trail.">
                 {/* The focus starts here, so this is where a screen reader hears which alert it is. */}
-                <Textarea data-autofocus aria-describedby={alertId} value={note} rows={3} onChange={(event) => setNote(event.target.value)} />
+                <Textarea data-autofocus aria-describedby={alertId} value={note} maxLength={NOTE_MAX} rows={3} onChange={(event) => setNote(event.target.value)} />
               </Field>
               <Field label="Your name" hint="Optional. Says who has it. Remembered on this screen.">
                 <Input
                   size="sm"
                   value={author}
+                  maxLength={AUTHOR_MAX}
                   onChange={(event) => {
                     setName(event.target.value);
                     remember(event.target.value);

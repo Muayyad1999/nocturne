@@ -1146,6 +1146,23 @@ pub struct NoteParams {
     pub note: Option<String>,
 }
 
+/// What a name and a note may hold, in characters. Both stay with the alert
+/// and in the audit trail, and are read on a strip a line high.
+const AUTHOR_MAX: usize = 64;
+const NOTE_MAX: usize = 2_000;
+
+/// Refuse a text that is too long, naming the field it was typed into.
+fn within(field: &str, text: Option<&str>, max: usize) -> AppResult<()> {
+    let length = text.map_or(0, |text| text.trim().chars().count());
+    if length <= max {
+        return Ok(());
+    }
+    Err(AppError::invalid(format!(
+        "`{field}` is {length} characters; at most {max} fit"
+    ))
+    .with_details(json!({"field": field})))
+}
+
 /// An acknowledgement: that somebody has the alert in hand.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -1232,6 +1249,8 @@ impl Default for RaiseParams {
 /// Decided inside the transaction that writes: two that arrive together are
 /// told apart there and nowhere else.
 fn acknowledge(app: &App, params: AckParams) -> AppResult<Alert> {
+    within("author", params.author.as_deref(), AUTHOR_MAX)?;
+    within("note", params.note.as_deref(), NOTE_MAX)?;
     let now = app.state::<MonitorState>().now();
     let author = params
         .author
@@ -1325,6 +1344,7 @@ pub fn register(router: &mut nocturne_app::Router) {
     router.add(
         "alerts.resolve",
         |app: App, params: NoteParams| async move {
+            within("note", params.note.as_deref(), NOTE_MAX)?;
             let now = app.state::<MonitorState>().now();
             let alert = get(&app, &params.id)?;
             if alert.state == AlertState::Resolved {

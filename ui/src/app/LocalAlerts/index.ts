@@ -7,7 +7,7 @@
 
 export { LocalAlerts } from './LocalAlerts';
 export { useElectionMode, type ElectionMode } from './election';
-export { acknowledgeAsSeen, standsFirst } from './answered';
+export { acknowledgeAsSeen, AUTHOR_MAX, NOTE_MAX, standsFirst } from './answered';
 export type { GateSnapshot, GateState, WaitReason } from './gate';
 export { monitoringOffWords, useMonitoringOff } from './monitoringOff';
 export {

@@ -12,6 +12,10 @@ import { formatDate, formatTime } from '@/lib/time';
 import { useNow } from '@/lib/useNow';
 import { onThisClock, readFiringAgain } from './reach';
 
+/** What `alerts.ack` takes of a name and of a note, in characters. */
+export const AUTHOR_MAX = 64;
+export const NOTE_MAX = 2_000;
+
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
 /** Whose acknowledgement an error says stands, or null for any other error. A refusal that does not say when is none. */

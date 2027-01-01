@@ -1547,24 +1547,26 @@ Option<u32>` (15 to 10,080), kept as `acked_until`: "I have it, but ask me
 again tomorrow" — it takes itself back when the time is up and the alert is
 still open.
 
-**Somebody has it already.** Today a second *Acknowledge* writes over the time
-and the note of a colleague without a word (seen). `alerts.ack` on an alert
-that is acknowledged is a `conflict` that says since when and with which note,
-unless `take_over: true` comes with it: "Sara has it since 14:02, “on my
-way”. [Take it over]". `alerts.note {id, note}` adds a note without changing
+**Somebody has it already.** Built (`spec-local-alerts.md`, "Two people who
+acknowledge one alert"): a screen sends with `alerts.ack` what it showed of the
+alert (`seen: {at} | null`), and when somebody else's acknowledgement stands by
+then the answer is a `conflict` with `details: {by, at, note}`. Every screen
+says "Sara acknowledged this 3 seconds ago: “on my way”" and offers *Put mine
+on top*, which sends that one as `seen`. Not a `take_over: true`: with `seen` a
+third person who comes in between is named as well. A call that says nothing of
+what it saw is a script's, and the latest word stands. `alerts.note {id, note}` adds a note without changing
 who has it. The drawer lists all that was done to an alert, notes and times,
 from the audit trail, which keeps them (`audit.search {reference: {type:
 "alert", id}}`), and follows its record: today it goes on saying *Firing*
-after somebody took it, also after one took it oneself (seen). The dialog of
-the strip that rings (`LocalAlerts/AckDialog.tsx`) meets the same conflict in
-the same words.
+after somebody took it, also after one took it oneself (seen).
 
 *Who* is a name the browser already has: the one Operations remembers for
-incidents and notes (`ops/author.ts`, moved to `lib/author.ts`). It goes with
-`alerts.ack`, `.note`, `.snooze` and `.resolve` as `by`, 64 characters at most,
-is asked for once where there is none, and stands under the title: "Sara,
-04:42: the cable is being changed". Where people sign in (`spec-people.md`)
-their own name takes its place.
+incidents and notes (`ops/author.ts`, moved to `lib/author.ts`, from where
+`app/LocalAlerts` reads it too). It goes with `alerts.ack` as `author` already,
+64 characters at most, and the alert keeps it as `acked_by`; `.note`, `.snooze`
+and `.resolve` take it under the same name. It is asked for once where there is
+none, and stands under the title: "Sara, 04:42: the cable is being changed".
+Where people sign in (`spec-people.md`) their own name takes its place.
 
 **Was this here before?** The question of every night, and nothing answers it
 (seen). `alerts.list` gains `dedup_key`. The drawer has *Before*: "3 times in
@@ -5774,7 +5776,7 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `alerts.list` | `dedup_key`, `query`, and in `state` also `untaken`, `taken`, `snoozed`, `muted`; `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about`; `acked_until`, `flaps` | `who-has-it`; `parents`; the last two `notices` |
 | `alerts.summary` | `worst`, `untaken`, `taken`, `snoozed`, `muted`; an outage counts once; `behind` | `who-has-it`; the last two `parents` |
 | `alerts.raise` | `about: {kind, id}`; `ends_after_s` and `news`; `with_outage` | `base`; `who-has-it`; `parents` |
-| `alerts.ack`, `.snooze`, `.resolve` | `by`; `alerts.ack` refuses what somebody has unless `take_over`; `ids` in place of `id`, and `alerts.ack` also `for_min` | `who-has-it`; the last two `notices` |
+| `alerts.ack`, `.snooze`, `.resolve` | `author` (`alerts.ack` has it, and `seen`, already); `ids` in place of `id`, and `alerts.ack` also `for_min` | `who-has-it`; the last two `notices` |
 | `alerts.rules.save` | `exceptions` that were not sent stay; `threshold` takes `eq` and `ne`; `check_id`; the condition `not_readable`; a scope that is not sent stays; `what_to_do` | `who-has-it`; `base`; `monitor-says`; `base`; `parents` |
 | `insights.dismiss` | `ids` in place of `id` | `follow-ups-2` |
 | `maintenance.save` | changes only what it is given, and keeps `agreed_ends_at`; four more ways to come again | `planned-work`; `base` |

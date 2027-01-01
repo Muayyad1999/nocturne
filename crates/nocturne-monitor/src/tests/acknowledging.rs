@@ -190,3 +190,28 @@ async fn a_script_that_does_not_say_what_it_saw_acknowledges_as_it_always_did() 
     let error = refused(&harness, json!({"id": id, "seen": null})).await;
     assert_eq!((error.code, error.details), ("conflict", None));
 }
+
+#[tokio::test]
+async fn a_name_or_a_note_that_is_too_long_is_refused_by_its_field_and_nothing_is_kept_of_it() {
+    let harness = Harness::new().await;
+    for (method, field, max) in [
+        ("alerts.ack", "author", 64),
+        ("alerts.ack", "note", 2_000),
+        ("alerts.resolve", "note", 2_000),
+    ] {
+        let id = raised(&harness, &format!("{method}:{field}")).await;
+        // Characters, not bytes: a name in Arabic is as long as it looks.
+        let mut params = json!({"id": id});
+        params[field] = json!("\u{639}".repeat(max + 1));
+        let error = harness.app.rpc(method, params.clone()).await.unwrap_err();
+        assert_eq!(
+            (error.code, error.details),
+            ("invalid", Some(json!({"field": field}))),
+            "{method}"
+        );
+        let alert = harness.rpc("alerts.get", json!({"id": id})).await;
+        assert_eq!(alert["state"], "firing", "{method} {field}");
+        params[field] = json!("\u{639}".repeat(max));
+        harness.rpc(method, params).await;
+    }
+}

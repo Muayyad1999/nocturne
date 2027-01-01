@@ -1256,19 +1256,24 @@ fn automation(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
 
 // ----------------------------------------------------- records that are written
 
+/// 2026-12-05 14:02 UTC: when Sara took the alert, in the tests where she did.
+const SARA_AT: i64 = 1_796_479_320_000;
+
 fn records(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
     /// Shape: `Alert` in `crates/nocturne-monitor/src/model.rs`.
     fn alert(app: &App, id: &str) -> AppResult<Value> {
         let device = inventory::find(app, "SW1")?;
         let now = now_ms();
         let resolved = id == "alert-resolved";
+        let taken = flagged(app, "taken by Sara");
         if !["alert1", "alert-resolved"].contains(&id) {
             return Err(AppError::not_found(format!("alert `{id}`")));
         }
         Ok(json!({
             "id": id, "rule_id": "rule-1", "rule_name": "uplink down",
             "device_id": device.id, "device": device.name, "instance": "GigabitEthernet0/3",
-            "severity": "high", "state": if resolved { "resolved" } else { "firing" },
+            "severity": "high",
+            "state": if resolved { "resolved" } else if taken { "acknowledged" } else { "firing" },
             // An interface description is where an alert's title comes from,
             // and whoever configures the far end writes it.
             "title": if flagged(app, "hostile titles") {
@@ -1279,7 +1284,10 @@ fn records(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
             "detail": "admin up, line protocol down. Login failed with password R4diusKey!2026",
             "value": null, "started_at": now - 600_000, "last_seen_at": now,
             "resolved_at": if resolved { json!(now - 60_000) } else { Value::Null },
-            "acked_at": null, "ack_note": null, "snoozed_until": null, "count": 3,
+            "acked_at": if taken { json!(SARA_AT) } else { Value::Null },
+            "acked_by": if taken { json!("Sara") } else { Value::Null },
+            "ack_note": if taken { json!("on my way") } else { Value::Null },
+            "snoozed_until": null, "count": 3,
             "muted_by_maintenance": false, "notified_at": now - 600_000, "lab": true,
             "dedup_key": "rule:rule-1:gi0/3",
         }))
@@ -1297,8 +1305,9 @@ fn records(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
         );
     }
 
-    // `alerts.ack {id, note?}` → the `Alert` as it now stands; refused with
-    // `conflict` once resolved. Handler: `crates/nocturne-monitor/src/
+    // `alerts.ack {id, note?, author?, seen?}` → the `Alert` as it now stands;
+    // refused with `conflict` once resolved, and with whose stands when that
+    // is not the one in `seen`. Handler: `crates/nocturne-monitor/src/
     // alerts.rs`, which also writes the `alert.ack` audit entry.
     if on("alerts.ack") {
         stand_in(
@@ -1312,6 +1321,19 @@ fn records(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
                     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                 }
                 let mut alert = alert(&app, params["id"].as_str().unwrap_or_default())?;
+                if flagged(&app, "taken by Sara while asked")
+                    && params["seen"].is_null()
+                    && params
+                        .as_object()
+                        .is_some_and(|params| params.contains_key("seen"))
+                {
+                    return Err(
+                        AppError::conflict("Sara has already acknowledged that alert")
+                            .with_details(
+                                json!({"by": "Sara", "at": SARA_AT, "note": "on my way"}),
+                            ),
+                    );
+                }
                 if alert["state"] == json!("resolved") {
                     return Err(AppError::conflict(
                         "that alert has already resolved; there is nothing to acknowledge",
@@ -1319,6 +1341,7 @@ fn records(builder: &mut AppBuilder, on: &dyn Fn(&str) -> bool) {
                 }
                 alert["state"] = json!("acknowledged");
                 alert["acked_at"] = json!(now_ms());
+                alert["acked_by"] = params["author"].clone();
                 alert["ack_note"] = params["note"].clone();
                 app.audit(
                     "alert.ack",

@@ -213,7 +213,8 @@ async fn a_tool_that_writes_a_record_asks_first_and_writes_exactly_what_it_showe
     assert_eq!(
         reach.calls_to("alerts.ack"),
         vec![json!({"id": "alert1",
-                    "note": "Cable reseated at the patch panel; watching for an hour."})]
+                    "note": "Cable reseated at the patch panel; watching for an hour.",
+                    "author": "Nocturne's assistant", "seen": null})]
     );
     assert_eq!(
         reach.calls_to("ipam.address.reserve"),
@@ -506,6 +507,38 @@ async fn confirm_reads_does_not_ask_twice_for_a_tool_that_asks_for_itself() {
         asked[0].1
     );
     assert_eq!(reach(&harness).calls_to("discovery.scan").len(), 1);
+}
+
+#[tokio::test]
+async fn the_assistant_never_puts_itself_on_top_of_somebody_who_has_an_alert_and_says_who_it_is() {
+    for (flag, asked, sent) in [
+        // Known before anybody is asked: there is nothing to ask.
+        ("taken by Sara", 0, 0),
+        // Sara was quicker while the person read the question.
+        ("taken by Sara while asked", 1, 1),
+    ] {
+        let harness = Harness::with(Options {
+            devices: vec!["SW1"],
+            ..Options::default()
+        })
+        .await;
+        reach(&harness).flag(flag);
+        harness.script(vec![acknowledge(), Step::text("Sara has it.")]);
+        let turn = harness
+            .send_answering("acknowledge that", &[Some(true)])
+            .await;
+        assert_eq!(turn.stop(), "end", "{flag}: {:#?}", turn.kinds());
+        assert_eq!(questions(&turn).len(), asked, "{flag}");
+        assert_eq!(reach(&harness).calls_to("alerts.ack").len(), sent, "{flag}");
+        let results = harness.results_sent_to_model();
+        assert!(
+            results[0].1
+                && results[0]
+                    .0
+                    .contains("Sara has had this since 2026-12-05 14:02:00Z: \"on my way\""),
+            "{flag}: {results:?}"
+        );
+    }
 }
 
 /// Someone who says yes to everything, to show that even then the gate
