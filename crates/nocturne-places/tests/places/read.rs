@@ -504,6 +504,32 @@ async fn the_same_list_in_two_windows_is_written_once() {
     world.get("UM-3").await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_list_written_at_the_same_moment_is_written_once() {
+    let world = World::new();
+    world.campus().await;
+    let list = "UM-1;Building B\nUM-2;Annex\n";
+    let mut sent = Vec::new();
+    for _ in 0..6 {
+        let reading = world.read(list, json!({})).await;
+        let app = world.app.clone();
+        let write = json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]});
+        sent.push(tokio::spawn(
+            async move { app.rpc("places.apply", write).await },
+        ));
+    }
+    let mut written = 0;
+    for one in sent {
+        match one.await.unwrap() {
+            Ok(_) => written += 1,
+            Err(err) => assert_eq!(err.code, "conflict", "{err}"),
+        }
+    }
+    assert_eq!(written, 1);
+    let all = world.ask("places.contents", json!({})).await;
+    assert_eq!(all["total"], 2);
+}
+
 #[tokio::test]
 async fn what_was_said_of_a_column_holds_for_the_next_list_with_that_heading() {
     let world = World::new();
