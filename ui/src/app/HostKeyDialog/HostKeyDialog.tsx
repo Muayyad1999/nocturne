@@ -15,7 +15,13 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { rpc } from '@/api/client';
 import { rpcQueryKey, useEvent, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
-import type { HostKeyEvent, HostKeyTrustParams, KnownHost, RefusedHostKey } from '@/api/types/core';
+import type {
+  HostKeyEvent,
+  HostKeysChangedEvent,
+  HostKeyTrustParams,
+  KnownHost,
+  RefusedHostKey,
+} from '@/api/types/core';
 import { useGate } from '@/app/VaultGate';
 import { Button, IconButton } from '@/design/Button';
 import { CodeBlock } from '@/design/CodeBlock';
@@ -71,7 +77,7 @@ function HostKeyQuestions() {
   const keys = refused.data;
   useEffect(() => {
     for (const key of keys ?? []) {
-      if (key.known && !isLeft(key, key.presented.fingerprint)) askAboutHostKey(key);
+      if (key.known && !isLeft(key)) askAboutHostKey(key);
     }
   }, [keys]);
 
@@ -85,9 +91,8 @@ function HostKeyQuestions() {
   // Under the strict policy every new device does this, so it is a toast, and
   // one for all that come at once: a discovery can bring fifty.
   useEvent<HostKeyEvent>('connect.host_key_unknown', (event) => {
-    const { fingerprint } = event.presented;
-    const key = `${hostKeyId(event)} ${fingerprint}`;
-    if (isLeft(event, fingerprint) || announced.keys.has(key)) return;
+    const key = `${hostKeyId(event)} ${event.presented.fingerprint}`;
+    if (isLeft(event) || announced.keys.has(key)) return;
     announced.keys.add(key);
     announced.gathering.push(event);
     if (announced.gathering.length > 1) return;
@@ -101,6 +106,13 @@ function HostKeyQuestions() {
         .catch((): RefusedHostKey[] => [])
         .then((rows) => announce(events, rows));
     }, GATHER_MS);
+  });
+
+  // Decided, or over. The same key is news again when it turns up after that.
+  useEvent<HostKeysChangedEvent>('hostkeys.changed', (host) => {
+    for (const key of announced.keys) {
+      if (key.startsWith(`${hostKeyId(host)} `)) announced.keys.delete(key);
+    }
   });
 
   const announce = (events: readonly HostKeyEvent[], rows: readonly RefusedHostKey[]) => {
@@ -134,7 +146,12 @@ function HostKeyQuestions() {
   const row = keys?.find((entry) => hostKeyId(entry) === current);
   const { refetch } = refused;
   useEffect(() => {
-    if (current === undefined || row) return;
+    if (current === undefined) return;
+    const { sought } = useHostKeyQuestions.getState();
+    if (row) {
+      if (sought) useHostKeyQuestions.setState({ sought: null });
+      return;
+    }
     // Not in the list as this window has it. It may be newer than the list,
     // or over: asked once more before the question is dropped.
     let left = false;
@@ -143,7 +160,16 @@ function HostKeyQuestions() {
       if (answer.isError) {
         toast.error('The refused host keys could not be read', { description: answer.error.message });
       }
-      if (!answer.data?.some((entry) => hostKeyId(entry) === current)) hostKeySettled(current);
+      if (answer.data?.some((entry) => hostKeyId(entry) === current)) return;
+      hostKeySettled(current);
+      // Somebody pressed a button for it, beside a failure that is older than
+      // what was decided since. One that does nothing would look broken.
+      if (sought && hostKeyId(sought) === current) {
+        useHostKeyQuestions.setState({ sought: null });
+        if (!answer.isError) {
+          toast.info(`No key of ${addressOf(sought)} is refused any more`, { description: 'Connect to it again.' });
+        }
+      }
     });
     return () => {
       left = true;

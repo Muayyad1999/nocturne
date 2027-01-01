@@ -14,7 +14,8 @@ import { RpcError } from '@/api/errors';
 import { INVALIDATION_WINDOW_MS } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
 import type { HostKeyEvent, RefusedHostKey, VaultStatus } from '@/api/types/core';
-import { openVaultGate, VaultGate } from '@/app/VaultGate';
+import { VaultGate } from '@/app/VaultGate';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { useToasts } from '@/design/Toast';
 import { HostKeyDialog, lookAtHostKey } from '.';
 import { useHostKeyQuestions } from './asked';
@@ -150,8 +151,8 @@ beforeEach(() => {
     },
   };
   useToasts.setState({ toasts: [], history: [], unread: 0 });
-  useHostKeyQuestions.setState({ asked: [], kept: {} });
-  openVaultGate();
+  useHostKeyQuestions.setState({ asked: [], kept: {}, sought: null });
+  useVaultGate.setState({ carriedOn: null, sought: false });
 });
 
 afterEach(() => {
@@ -231,6 +232,34 @@ describe('a host key that changed', () => {
     expect(title()).toBe('EDGE-1 shows another key than before');
   });
 
+  it('is asked about again when another key was trusted since: what was refused then is as wrong now', async () => {
+    await open();
+    await meet(key('EDGE-1', '11'));
+    press('Keep refusing');
+    await meet(key('EDGE-1', '22'));
+    type(name(), 'EDGE-1');
+    press('Trust the new key');
+    await settle();
+    expect(dialog()).toBeNull();
+
+    await meet(key('EDGE-1', '11', { known: { algorithm: 'ssh-ed25519', fingerprint: sha('22'), first_seen: 4_000 } }));
+    expect(title()).toBe('EDGE-1 shows another key than before');
+  });
+
+  it('is not behind a button that does nothing once it is settled', async () => {
+    await open();
+    await meet(key('EDGE-1', '11'));
+    press('Keep refusing');
+    refused = [];
+    await publish('hostkeys.changed', { host: 'edge-1.example.net', port: 22 });
+    expect(toasts()).toEqual([]);
+    // Beside the result of a test that was made before.
+    act(() => lookAtHostKey({ host: 'edge-1.example.net', port: 22 }));
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(toasts()).toEqual(['No key of edge-1.example.net is refused any more']);
+  });
+
   it('is asked about by a window that is opened after it was refused, unless it was left there', async () => {
     refused = [key('EDGE-1', '11'), key('SW-7', '77', { known: undefined })];
     await open();
@@ -242,7 +271,7 @@ describe('a host key that changed', () => {
     // The same window, loaded anew: what a reload finds is what is left of it.
     act(() => root?.unmount());
     const kept = JSON.parse(sessionStorage.getItem('nocturne.hostkeys.kept') ?? '{}') as Record<string, string>;
-    expect(kept).toEqual({ 'edge-1.example.net 22': sha('11') });
+    expect(kept).toEqual({ 'edge-1.example.net 22': `${sha('11')} instead of ${sha('00')}` });
     useHostKeyQuestions.setState({ asked: [], kept });
     await open();
     expect(dialog()).toBeNull();
@@ -357,6 +386,20 @@ describe('a key nobody has confirmed', () => {
     expect(toasts()).toHaveLength(1);
     act(() => useToasts.getState().toasts[0]?.action?.onSelect());
     expect(path).toBe('/settings/security');
+  });
+});
+
+describe('a key that was settled, and turns up again', () => {
+  it('is said again under strict, after it was trusted and forgotten', async () => {
+    await open();
+    await meet(key('SW-7', '77', { known: undefined }));
+    await settle(GATHER_MS);
+    expect(toasts()).toHaveLength(1);
+    refused = [];
+    await publish('hostkeys.changed', { host: 'sw-7.example.net', port: 22 });
+    await meet(key('SW-7', '77', { known: undefined }));
+    await settle(GATHER_MS);
+    expect(toasts()).toHaveLength(2);
   });
 });
 

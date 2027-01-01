@@ -8,13 +8,25 @@
  */
 
 import { create } from 'zustand';
-import type { HostKeyRef } from '@/api/types/core';
+import type { HostKeyEvent, HostKeyRef } from '@/api/types/core';
 import { storageKey } from '@/lib/storage';
 import { hostKeyId } from './words';
 
 const KEY = storageKey('hostkeys.kept');
 
 type Kept = Record<string, string>;
+
+/** A key that was met, and the one it was compared with. */
+export type MetHostKey = Pick<HostKeyEvent, 'host' | 'port' | 'known' | 'presented'>;
+
+/**
+ * What an answer is about: this key in the place of that one. Of a key alone
+ * it would outlive what was decided since: one that was refused, and turns up
+ * again after another was trusted for the host, would be met in silence.
+ */
+function caseOf({ known, presented }: MetHostKey): string {
+  return `${presented.fingerprint} instead of ${known?.fingerprint ?? 'none'}`;
+}
 
 function isKept(value: unknown): value is Kept {
   return (
@@ -37,19 +49,24 @@ interface HostKeyQuestions {
   asked: string[];
   /** The key somebody keeps refusing, by host. */
   kept: Kept;
+  /** The host somebody has just asked to look at, until it is on the screen. */
+  sought: HostKeyRef | null;
 }
 
-export const useHostKeyQuestions = create<HostKeyQuestions>(() => ({ asked: [], kept: remembered() }));
+export const useHostKeyQuestions = create<HostKeyQuestions>(() => ({ asked: [], kept: remembered(), sought: null }));
 
 /** Brings up the question about this host, whatever was answered before: what every "Look at it…" does. */
 export function lookAtHostKey(host: HostKeyRef): void {
   const id = hostKeyId(host);
-  useHostKeyQuestions.setState(({ asked }) => ({ asked: [id, ...asked.filter((entry) => entry !== id)] }));
+  useHostKeyQuestions.setState(({ asked }) => ({
+    asked: [id, ...asked.filter((entry) => entry !== id)],
+    sought: host,
+  }));
 }
 
 /** Was this very key of this host left refused in this window? */
-export function isLeft(host: HostKeyRef, fingerprint: string): boolean {
-  return useHostKeyQuestions.getState().kept[hostKeyId(host)] === fingerprint;
+export function isLeft(key: MetHostKey): boolean {
+  return useHostKeyQuestions.getState().kept[hostKeyId(key)] === caseOf(key);
 }
 
 /** Asks about this host after the questions that are already waiting. */
@@ -64,8 +81,8 @@ export function hostKeySettled(id: string): void {
 }
 
 /** Leaves these keys refused, and does not ask about them again in this window. */
-export function keepRefusing(keys: readonly (HostKeyRef & { presented: { fingerprint: string } })[]): void {
-  const answered = Object.fromEntries(keys.map((key) => [hostKeyId(key), key.presented.fingerprint]));
+export function keepRefusing(keys: readonly MetHostKey[]): void {
+  const answered = Object.fromEntries(keys.map((key) => [hostKeyId(key), caseOf(key)]));
   useHostKeyQuestions.setState(({ asked, kept }) => ({
     asked: asked.filter((id) => !(id in answered)),
     kept: { ...kept, ...answered },

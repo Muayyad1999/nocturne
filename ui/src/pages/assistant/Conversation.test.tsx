@@ -17,6 +17,7 @@ import { RpcError } from '@/api/errors';
 import type { AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
 import type { AiChatView, AiQuestion, UiMessage } from '@/api/types/ai';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import type { ChatBootstrap } from './useChats';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +29,7 @@ const engine = vi.hoisted(() => ({
   /** `ai.send`: answered when the test says so. */
   sends: [] as ((answer: { turn_id: string }) => void)[],
   handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
+  vault: 'open' as string,
 }));
 
 vi.mock('@/api/client', async () => ({
@@ -36,6 +38,7 @@ vi.mock('@/api/client', async () => ({
     if (method === 'ai.chats.get') return engine.chats.get(String(params.id))?.();
     if (method === 'ai.send') return new Promise((answer) => engine.sends.push(answer));
     if (method === 'ai.approve') return { answered: true };
+    if (method === 'vault.state') return { state: engine.vault, since: 1 };
     if (method === 'ai.status') return { configured: true, redaction: true };
     return [];
   },
@@ -146,6 +149,8 @@ beforeEach(() => {
   engine.sends = [];
   engine.chats.clear();
   engine.handlers.clear();
+  engine.vault = 'open';
+  useVaultGate.setState({ carriedOn: null, sought: false });
   useConnection.setState({ state: 'online' });
   queries = createQueryClient();
   host = document.createElement('div');
@@ -261,5 +266,28 @@ describe('the conversation', () => {
     expect(transcript()).not.toContain('is Gi0/3 up?');
     // Nor does the second chat wait for an answer nobody asked it for.
     expect(host.querySelector('button[aria-label="Stop"]')).toBeNull();
+  });
+
+  it('keeps a message in its field while the vault is locked, says why, and asks for the password', async () => {
+    engine.chats.set('a', async () => chat('a', [], 0));
+    engine.vault = 'locked';
+    useVaultGate.setState({ carriedOn: 1 });
+    await show('a');
+    type('why is Gi0/3 down?');
+    await settle();
+    expect(engine.calls.map(({ method }) => method)).not.toContain('ai.send');
+    expect(host.querySelector('textarea')?.value).toBe('why is Gi0/3 down?');
+    expect(transcript()).toContain('Your message was not sent');
+    expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+
+    // Unlocked, nothing says so any more, and the same message goes out.
+    engine.vault = 'unlocked';
+    await tell('vault.changed', { state: 'unlocked', since: 2 });
+    await act(() => new Promise<void>((done) => setTimeout(done, 70)));
+    await settle();
+    expect(transcript()).not.toContain('Your message was not sent');
+    type('why is Gi0/3 down?');
+    await settle();
+    expect(engine.calls.find((call) => call.method === 'ai.send')?.params).toMatchObject({ text: 'why is Gi0/3 down?' });
   });
 });

@@ -205,9 +205,12 @@ export function Security() {
                 Unlock…
               </Button>
             ) : (
-              <Button icon={KeyRound} onClick={() => setChanging(true)}>
-                {state === 'unlocked' ? 'Change master password' : 'Set a master password'}
-              </Button>
+              // While it is not known whether there is one, neither is offered.
+              state !== undefined && (
+                <Button icon={KeyRound} onClick={() => setChanging(true)}>
+                  {state === 'unlocked' ? 'Change master password' : 'Set a master password'}
+                </Button>
+              )
             )}
             {state === 'unlocked' && (
               <Button icon={Lock} loading={lock.isPending} onClick={() => lock.mutate(undefined)}>

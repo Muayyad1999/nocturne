@@ -11,8 +11,12 @@ import { Icon } from '@/design/Icon';
 import { openVaultGate, useGate, useStandstill } from './gate';
 import styles from './VaultGate.module.css';
 
+/**
+ * There behind the question as well: its button opens the question, and is
+ * where the focus goes back to when that is closed again.
+ */
 export function VaultBand() {
-  return useGate()?.state === 'passed' ? <Band /> : null;
+  return useGate() ? <Band /> : null;
 }
 
 function Band() {

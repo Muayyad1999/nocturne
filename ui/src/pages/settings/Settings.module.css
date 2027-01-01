@@ -122,6 +122,19 @@
   flex: 0 1 auto;
   flex-wrap: wrap;
   gap: var(--sp-8);
+  min-width: 0;
+}
+
+/* A card narrower than its longest button: the words go on two lines, not out of the card. */
+@container (max-width: 240px) {
+  .groupActions button {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--control-md);
+    padding-block: var(--sp-4);
+    line-height: var(--lh);
+    white-space: normal;
+  }
 }
 
 .groupBody {

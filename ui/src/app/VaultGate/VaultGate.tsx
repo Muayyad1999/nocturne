@@ -18,9 +18,10 @@ import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
 import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
+import { toast } from '@/design/Toast';
 import { useNow } from '@/lib/useNow';
 import { Firing } from './Firing';
-import { carryOnWithout, openVaultGate, useGate, useStandstill } from './gate';
+import { carryOnWithout, openVaultGate, useGate, useStandstill, useVault, useVaultGate } from './gate';
 import styles from './VaultGate.module.css';
 
 export function VaultGate() {
@@ -36,6 +37,16 @@ export function VaultGate() {
   // The desktop shell's: no window was on the screen, the system said that
   // the vault is locked, and somebody clicked on that (`src/locked.rs`).
   useEvent('shell.ask_for_password', openVaultGate);
+
+  // The result of a test, or a row, can be older than the vault's state: its
+  // button to the password must not be one that does nothing.
+  const sought = useVaultGate((state) => state.sought);
+  const state = useVault().data?.state;
+  useEffect(() => {
+    if (!sought || state === undefined) return;
+    useVaultGate.setState({ sought: false });
+    if (state !== 'locked') toast.info('The vault is unlocked already', { description: 'Try it again.' });
+  }, [sought, state]);
 
   const passed = gate?.state === 'passed';
   useEffect(() => {

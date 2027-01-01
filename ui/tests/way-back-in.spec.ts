@@ -232,6 +232,15 @@ test('a changed key is refused until it is trusted by name', async ({ page, cont
   await page.keyboard.press('Enter');
   await expect(question).toBeHidden();
 
+  // Somebody who wants a terminal on it is asked again, and by the question
+  // alone: an error that stays would lie on its buttons.
+  await goTo(page, '/terminal');
+  await page.getByTitle(/^EDGE-1 — /).click();
+  await expect(question).toBeVisible();
+  await expect(page.getByText('Could not connect')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(question).toBeHidden();
+
   // A window that is opened afterwards asks as well: it may be somebody else's.
   const other = await context.newPage();
   await openApp(other, '/devices', { backend });
