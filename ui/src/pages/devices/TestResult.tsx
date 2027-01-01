@@ -5,15 +5,23 @@
  * so the answer is read like a sentence and not like JSON: how far it got,
  * what answered, what Nocturne decided the device is, and anything that
  * deserves a second look (legacy SSH algorithms, an unknown host key).
+ *
+ * A device has two ways to answer, a command line and SNMP, and one says
+ * nothing about the other: a login that fails must not hide that the counters
+ * can be read. So each has a box of its own, and only the ones that were asked
+ * are there.
  */
 
 import { CircleCheck, CircleX, TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
+import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
 import { formatDuration } from '@/lib/format';
-import type { ConnectionTest, TestStage } from '@/api/types/core';
+import { Quoted } from '@/pages/config/Quoted';
+import type { ConnectionTest, SnmpAnswer, TestStage } from '@/api/types/core';
+import { NamedButton } from './NamedButton';
 import styles from './TestResult.module.css';
 
 /** The stages a test goes through, in order. */
@@ -42,14 +50,63 @@ const STAGE_HINT: Record<TestStage, string> = {
 
 export interface TestResultProps {
   result: ConnectionTest;
+  /**
+   * Whether the device is one that is logged in to. For one that is only
+   * monitored SNMP is the whole test, and nothing is said about a login.
+   */
+  login?: boolean;
   /** How the device type is spelled for a person (`cisco_ios` → "Cisco IOS"). */
   profileName?: (id: string) => string;
+  /** The device type as it is set; `''` when it is to be worked out. */
+  profile?: string;
+  /** Offers the type a device was recognised as over SNMP. */
+  onUseProfile?: (id: string) => void;
+  /** Offers what the device calls itself as its name, when that is worth it. */
+  onUseName?: (name: string) => void;
+  /** Offers a ping to a device that is silent over SNMP: is it there at all? */
+  onPing?: () => void;
 }
 
 /** The outcome of one `devices.test` call. */
-export function TestResult({ result, profileName }: TestResultProps) {
+export function TestResult({ result, login = true, ...rest }: TestResultProps) {
+  return (
+    <div className={styles.results} role="status">
+      {login && <LoginResult result={result} profileName={rest.profileName} />}
+      {result.snmp && (
+        <SnmpResult snmp={result.snmp} loggedIn={login && result.ok} {...rest} />
+      )}
+      {!login && !result.snmp && <NothingTested result={result} />}
+    </div>
+  );
+}
+
+/** A device that is only monitored and has nothing switched on that could be asked. */
+function NothingTested({ result }: { result: ConnectionTest }) {
+  return (
+    <div className={styles.result}>
+      <div className={styles.head}>
+        <h4 className={styles.headline}>There is nothing to test</h4>
+      </div>
+      {result.error && (
+        <p className={styles.message}>
+          <Quoted text={result.error.message} />
+        </p>
+      )}
+    </div>
+  );
+}
+
+function LoginResult({
+  result,
+  profileName,
+}: {
+  result: ConnectionTest;
+  profileName?: (id: string) => string;
+}) {
   const info = result.info;
   const type = result.profile ? (profileName?.(result.profile) ?? result.profile) : null;
+  const stopped =
+    result.failed_at === 'connect' || result.failed_at === 'login' ? result.failed_at : null;
 
   const facts: KeyValueItem[] = [];
   if (result.hostname) facts.push({ label: 'Calls itself', value: result.hostname, mono: true });
@@ -78,7 +135,7 @@ export function TestResult({ result, profileName }: TestResultProps) {
   const hasCrypto = crypto.some((item) => item.value != null);
 
   return (
-    <div className={styles.result} data-tone={result.ok ? 'ok' : 'crit'} role="status">
+    <div className={styles.result} data-tone={result.ok ? 'ok' : 'crit'}>
       <div className={styles.head}>
         <Icon icon={result.ok ? CircleCheck : CircleX} size={16} className={styles.verdictIcon} />
         <h4 className={styles.headline}>
@@ -104,8 +161,10 @@ export function TestResult({ result, profileName }: TestResultProps) {
 
       {!result.ok && result.error && (
         <>
-          <p className={styles.message}>{result.error.message}</p>
-          {result.failed_at && <p className={styles.hint}>{STAGE_HINT[result.failed_at]}</p>}
+          <p className={styles.message}>
+            <Quoted text={result.error.message} />
+          </p>
+          {stopped && <p className={styles.hint}>{STAGE_HINT[stopped]}</p>}
         </>
       )}
 
@@ -114,7 +173,9 @@ export function TestResult({ result, profileName }: TestResultProps) {
           {result.warnings.map((warning) => (
             <li key={warning} className={styles.warning}>
               <Icon icon={TriangleAlert} size={14} className={styles.warningIcon} />
-              <span>{warning}</span>
+              <span>
+                <Quoted text={warning} />
+              </span>
             </li>
           ))}
         </ul>
@@ -136,6 +197,145 @@ export function TestResult({ result, profileName }: TestResultProps) {
             <KeyValue items={crypto} />
           </div>
         </details>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Whether the device itself refused the login, which only version 3 does. A
+ * locked vault has the same code and names no setting: nothing was asked.
+ */
+function refusedByDevice({ error }: SnmpAnswer): boolean {
+  const { field } = (error?.details ?? {}) as { field?: unknown };
+  return error?.code === 'unauthorized' && field !== undefined;
+}
+
+/** The line above an answer over SNMP, or above what stood in its place. */
+function snmpHeadline(snmp: SnmpAnswer) {
+  if (snmp.ok) {
+    return snmp.sys_name ? (
+      <>
+        SNMP answers: it calls itself <span className="mono">{snmp.sys_name}</span>
+      </>
+    ) : (
+      'SNMP answers. The device has no name of its own'
+    );
+  }
+  switch (snmp.error?.code) {
+    case 'timeout':
+      return 'SNMP does not answer';
+    case 'unauthorized':
+      return refusedByDevice(snmp) ? 'SNMP refuses this login' : 'SNMP cannot be asked';
+    case 'invalid':
+      return 'SNMP cannot be asked';
+    default:
+      return 'SNMP did not work';
+  }
+}
+
+interface SnmpResultProps extends Omit<TestResultProps, 'result' | 'login'> {
+  snmp: SnmpAnswer;
+  /** The command line has already said what kind of device it is. */
+  loggedIn: boolean;
+}
+
+/** What came of asking it over SNMP with the login it is monitored with. */
+function SnmpResult({
+  snmp,
+  loggedIn,
+  profile,
+  profileName,
+  onUseProfile,
+  onUseName,
+  onPing,
+}: SnmpResultProps) {
+  const silent = snmp.error?.code === 'timeout';
+  const type = loggedIn ? null : (snmp.detection?.profile_id ?? null);
+  const typeName = type ? (profileName?.(type) ?? type) : null;
+  const tone = snmp.ok ? (snmp.warnings.length > 0 ? 'warn' : 'ok') : 'crit';
+
+  return (
+    <div className={styles.result} data-tone={tone}>
+      <div className={styles.head}>
+        <Icon
+          icon={tone === 'ok' ? CircleCheck : tone === 'warn' ? TriangleAlert : CircleX}
+          size={16}
+          className={styles.verdictIcon}
+        />
+        <h4 className={styles.headline}>{snmpHeadline(snmp)}</h4>
+        {/* No time where nothing was asked. A switch next door answers in less
+            than a whole one. */}
+        {(snmp.ok || snmp.elapsed_ms > 0) && (
+          <span className={styles.elapsed}>
+            {snmp.elapsed_ms > 0 ? formatDuration(snmp.elapsed_ms) : 'under 1\u00a0ms'}
+          </span>
+        )}
+      </div>
+
+      {snmp.error && (
+        <p className={styles.message}>
+          <Quoted text={snmp.error.message} />
+        </p>
+      )}
+      {silent && (
+        <p className={styles.hint}>
+          Look at the SNMP page of the device itself: is SNMP switched on, and which community may
+          read?
+        </p>
+      )}
+
+      {snmp.warnings.length > 0 && (
+        <ul className={styles.warnings}>
+          {snmp.warnings.map((warning) => (
+            <li key={warning} className={styles.warning}>
+              <Icon icon={TriangleAlert} size={14} className={styles.warningIcon} />
+              <span>
+                <Quoted text={warning} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {snmp.sys_descr && (
+        <div>
+          <p className={styles.hint}>Describes itself as</p>
+          <p className={styles.description}>{snmp.sys_descr.trim()}</p>
+        </div>
+      )}
+
+      {typeName && (
+        <div className={styles.offer}>
+          <p className={styles.hint}>
+            {profile === type
+              ? `That is ${typeName}, the device type chosen for it.`
+              : `Nocturne knows this description: it is that of ${typeName}.`}
+          </p>
+          {type && profile !== type && onUseProfile && (
+            <Button size="sm" onClick={() => onUseProfile(type)}>
+              Use this device type
+            </Button>
+          )}
+        </div>
+      )}
+
+      {snmp.sys_name && onUseName && (
+        <div className={styles.offer}>
+          <p className={styles.hint}>It is listed under its address here.</p>
+          <NamedButton size="sm" onClick={() => onUseName(snmp.sys_name ?? '')}>
+            Call it “{snmp.sys_name}”
+          </NamedButton>
+        </div>
+      )}
+
+      {silent && onPing && (
+        <div className={styles.offer}>
+          <Button size="sm" onClick={onPing}>
+            Ping it
+          </Button>
+          <p className={styles.hint}>That says whether the device is there at all.</p>
+        </div>
       )}
     </div>
   );

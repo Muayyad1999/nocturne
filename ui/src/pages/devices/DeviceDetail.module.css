@@ -52,17 +52,18 @@
   margin-left: auto;
 }
 
+/* Two beside each other where there is room for them, which the assistant's
+   dock takes away as much as a small window does. Never so narrow that a value
+   is written letter under letter: on a phone with the menu open the page is
+   moved sideways instead. */
 .panels {
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(max(240px, min(100%, max(300px, calc(50% - var(--sp-12))))), 1fr)
+  );
   gap: var(--sp-12);
   align-items: start;
-}
-
-@media (max-width: 1100px) {
-  .panels {
-    grid-template-columns: 1fr;
-  }
 }
 
 .wide {
@@ -198,4 +199,12 @@
 
 .testSlot {
   max-width: 760px;
+}
+
+/* Something that is missing, with the way to put it right beside it. */
+.lacking {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
 }

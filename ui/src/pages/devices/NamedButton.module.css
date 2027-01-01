@@ -1,0 +1,15 @@
+.button {
+  max-width: 100%;
+}
+
+/* The box a button puts around its icon and its label. */
+.button > span {
+  min-width: 0;
+}
+
+/* A line as high as its letters would lose their tails to the cut. */
+.label {
+  overflow: hidden;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+}

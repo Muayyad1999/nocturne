@@ -41,7 +41,7 @@ export const TRANSPORT_OPTIONS: readonly { value: Transport; label: string; hint
   { value: 'ssh', label: 'SSH', hint: 'The usual way. Port 22 unless you say otherwise.' },
   { value: 'telnet', label: 'Telnet', hint: 'Unencrypted. Port 23 unless you say otherwise.' },
   { value: 'serial', label: 'Serial console', hint: 'The address is the port name (COM3, /dev/ttyUSB0); the port field is the baud rate.' },
-  { value: 'none', label: 'Monitor only', hint: 'No CLI access: Nocturne only checks that it answers.' },
+  { value: 'none', label: 'Monitor only', hint: 'Nocturne never logs in to it. It pings it and, switched on below, reads it over SNMP.' },
 ];
 
 /** The default TCP port of a transport, for the port field's placeholder. */
