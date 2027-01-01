@@ -251,7 +251,7 @@ export default function ChangePage({ id }: ChangePageProps) {
         toast.warning(`${plural(failed.length, 'device')} could not be planned`);
       } else if (job.state !== 'succeeded') {
         // Stopped before it wrote anything down: the plans are the ones from before.
-        toast.warning('Planning was stopped', { description: 'The plan below is the one from before.' });
+        toast.warning('Planning was stopped', { description: 'Nothing was worked out: what is shown is from before.' });
       } else {
         toast.success('Planned', {
           description: `Read the ${radio ? 'plan' : 'commands'} below before approving.`,
