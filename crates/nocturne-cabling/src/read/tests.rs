@@ -239,6 +239,12 @@ fn a_secret_in_the_line_that_says_where_makes_no_building() {
         "a closet on a floor that was not read waits for no answer: {}",
         row(&tree, 3).say
     );
+    let gone = "Building A\n  place:gone\n    Closet 1Z\n  Floor 2\n    Closet 2A\n";
+    let gone = read_list(gone, json!({}));
+    assert_eq!(
+        counts(&gone),
+        is(&[("new", 2), ("same", 1), ("stopped", 2)])
+    );
 }
 
 /// `admin` beside every password is who logs in, and no building of that name.

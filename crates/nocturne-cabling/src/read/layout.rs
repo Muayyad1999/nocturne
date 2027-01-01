@@ -177,10 +177,12 @@ impl Layout {
         {
             for (at, skip) in &mut self.skipped {
                 if lines[*at].n == above.n {
+                    if *skip == Skip::Title {
+                        self.titles.pop();
+                    }
                     *skip = Skip::Section;
                 }
             }
-            self.titles.pop();
             self.sections.push(above);
             section = Some(0);
         }
@@ -373,8 +375,8 @@ pub(super) fn could_be_a_heading(cell: &str) -> bool {
     if says(cell) != Says::Something || macs(cell) != Mac::No {
         return false;
     }
-    // `Building B` is a building; `Building name` is a heading. And so is
-    // `SW-CORE Building B` no heading.
+    // `Building B` is a building; `Building name` is a heading. What ends in a
+    // building, `SW-CORE Building B`, is one of the rows.
     let is_which = |text: &str| {
         place_name(text).is_some_and(|name| {
             name.core.chars().count() == 1 || name.core.chars().any(|ch| ch.is_ascii_digit())
