@@ -46,6 +46,8 @@ This document is the map. Each box below has its own specification under
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
 │  design    requirements → complete network design, proven in the simulator       │
+│  onvif     the open standard of cameras: writes its questions, reads its answers,│
+│            over any pipe handed in; opens no socket and keeps no login           │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │
 │            secret redaction                                                      │
 └─────────────────────────────────────────────────────────────────────────────────┘

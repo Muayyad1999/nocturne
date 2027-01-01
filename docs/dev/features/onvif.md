@@ -59,7 +59,9 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
    fetched by name at that moment, never before), signs when `Request::sign` says
    `Http`, sends once, and puts the secrets that went out into `Reply::secrets`, so
    that a device that repeats them cannot make us print them. A 401 comes back as
-   an answer. `tests/http.rs` holds a whole one in forty lines, with the digest
+   an answer. How long it waits is its own affair, with one rule: a device holds
+   `PullMessages` for up to ten seconds, so there it has to wait longer than
+   that. `tests/http.rs` holds a whole one in forty lines, with the digest
    of `nocturne-transport`.
 2. `Device::meet`. It costs five or six questions without a login. Keep the
    `Contact`; `Device::known` takes it up again later.
@@ -157,4 +159,4 @@ hostile` goes on for longer and begins elsewhere).
 | `session.rs`, `http.rs` | clock, login, refusals; the whole way through a pair of pipes |
 | `setup.rs` | all 22 properties written and read back, whole objects, the order of an address |
 | `events.rs`, `looking.rs`, `steering.rs` | pull points and dialects; streams and film; dome and focus |
-| `hostile.rs` | broken answers, over and over |
+| `hostile.rs` | broken answers, over and over; a flood of names |
