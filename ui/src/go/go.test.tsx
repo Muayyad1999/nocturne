@@ -134,7 +134,7 @@ describe('Nocturne in one hand', () => {
     const answer = backend.rpc.getMockImplementation();
     const state = (word: string, n: number) => ({ ref: `gear:${word}${n}`, name: `${word}-${n}`, kind: 'switch', place: closet, state: { word }, keep_off: false, basis });
     backend.rpc.mockImplementation(async (method, params) => {
-      if (method === 'places.list') return { places: campus().map((row) => (row.id === 'c' ? { ...row, worst: 'unknown' } : row)), without_place: 0, nowhere: 0 };
+      if (method === 'places.list') return { places: campus().map((row) => (row.id === 'c1a' ? { ...row, worst: 'unknown' } : row)), without_place: 0, nowhere: 0 };
       if (method === 'places.contents') {
         const rows = [state('unknown', 1), state('unknown', 2), state('not_asked', 1), state('answers', 1)];
         return { rows, total: rows.length };
@@ -142,7 +142,9 @@ describe('Nocturne in one hand', () => {
       return answer?.(method, params);
     });
     await open('/go/find?q=Closet');
-    const marked = [...document.querySelectorAll('[aria-label="Found"] li')].filter((one) => one.querySelector('[aria-label*="silent" i], [aria-label*="not known" i]'));
+    const found = [...document.querySelectorAll('[aria-label="Found"] li')];
+    expect(found.some((one) => one.textContent?.includes('Closet 1'))).toBe(true);
+    const marked = found.filter((one) => one.querySelector('[role="img"], [aria-label]'));
     expect(marked.map((one) => one.textContent)).toEqual([expect.stringContaining('Closet 2A')]);
     expect(text()).not.toContain('not known');
     unmount();
