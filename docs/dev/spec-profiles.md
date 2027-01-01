@@ -384,7 +384,10 @@ be typed.
 A sign that makes a command of a part of the line is `command`: in a change
 the `cli.typing.separator` (NX-OS runs what follows a `;`, in a description
 too), and everywhere the `cli.typing.evaluates` between double quotation marks
-without a backslash before it (RouterOS runs `"$[/system reboot]"`). Whoever
+without a backslash before it (RouterOS runs `"$[/system reboot]"`) and the
+`cli.typing.recalls` (a shell runs what `!?reboot?` finds in its history, in a
+line that looks like a read). Of a banner the first line is a command line, so
+there a separator counts; the lines after it are text. Whoever
 approves a text does not expect it to run. Outside quotation marks a RouterOS
 line is a command to whoever reads it, and stays one.
 
@@ -420,8 +423,8 @@ would be a key nobody approved.
 On Junos a blank is a key as well, which completes the word before it. That is
 turned off at login, by the first of the profile's `init` commands.
 
-Not covered: what a shell makes of a line once it has it (`!` recalls history
-in bash, an open quotation mark or a `\` at the end joins the next line), and
+Not covered: what a shell or RouterOS makes of a line that is not finished (an
+open quotation mark or a `\` at the end joins the next line), and
 `exec-character-bits 8` in an IOS configuration, which is not followed: a
 device told to take eight bits is still typed plain letters only, until its
 owner says `characters: utf8` in a profile.

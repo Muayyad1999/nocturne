@@ -236,6 +236,15 @@ async fn a_text_with_a_command_in_it_is_not_typed() {
             r#"/interface set ether1 comment="$[/system reboot]""#,
             r#"/interface set ether1 comment="\$[/system reboot]""#,
         ),
+        (
+            "linux",
+            Habits {
+                prompts: ["ops@srv:~$ "; 2],
+                ..Habits::utf8()
+            },
+            "grep !?reboot? /etc/hosts",
+            "grep reboot /etc/hosts",
+        ),
         // The console completes the word, and what follows is a text to it.
         ("cisco_ios", Habits::ios(), "bann motd #", "bandwidth 1000"),
         ("arista_eos", Habits::ios(), "bann motd", "bandwidth 1000"),

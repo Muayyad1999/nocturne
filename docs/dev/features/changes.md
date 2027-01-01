@@ -309,7 +309,7 @@ take it for the Enter key. Write the description in Latin letters. The line:
 
 | Field | Meaning |
 |---|---|
-| `reason` | `key`, `tab`, `break`, `letter`, `hidden`, `help`, `command` (a sign that makes a command of what follows it: `;` on NX-OS, `$` between quotation marks on RouterOS), `long`, `banner` |
+| `reason` | `key`, `tab`, `break`, `letter`, `hidden`, `help`, `command` (a sign that makes a command of what follows it: `;` on NX-OS, `$` between quotation marks on RouterOS, `!` in a shell), `long`, `banner` |
 | `index` | The line, from 0, in the lines (or the configuration) as given. Absent when the line was worked out. |
 | `letter` | Where in the line, from 1, blanks in front not counted. For `long`, the first letter that would be lost. |
 | `character`, `code` | `^U` and `U+0015`; the letter itself and its number. Empty for `long`. |
