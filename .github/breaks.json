@@ -1,0 +1,135 @@
+[
+ {
+  "name": "the place in the count is not written before the request leaves",
+  "file": "crates/nocturne-app/src/logins/mod.rs",
+  "old": "                    ledger.store.put(LOGINS, &device.id, &book)?;\n                }\n                books.insert",
+  "new": "                    let _ = &book;\n                }\n                books.insert",
+  "test": "cargo test -p nocturne-app --lib -- logins::"
+ },
+ {
+  "name": "the last try before the lock is sent",
+  "file": "crates/nocturne-app/src/logins/book.rs",
+  "old": "let needs = if another_works { 2 } else { 1 };",
+  "new": "let needs = if another_works { 1 } else { 0 };",
+  "test": "cargo test -p nocturne-app --lib -- logins::"
+ },
+ {
+  "name": "a refusal stops nothing",
+  "file": "crates/nocturne-app/src/logins/book.rs",
+  "old": "        login.stopped = true;",
+  "new": "        login.stopped = false;",
+  "test": "cargo test -p nocturne-app --lib -- logins:: stream::"
+ },
+ {
+  "name": "forgetting wipes the count",
+  "file": "crates/nocturne-app/src/logins/rpc.rs",
+  "old": "            if params.unlocked {\n                book.tries",
+  "new": "            if true {\n                book.tries",
+  "test": "cargo test -p nocturne-app --lib -- logins::"
+ },
+ {
+  "name": "a try without an answer is given back",
+  "file": "crates/nocturne-app/src/logins/mod.rs",
+  "old": "                        t.went = Went::Unsure;\n                    }\n                });\n            }\n        }\n    }\n}",
+  "new": "                        t.went = Went::Unsure;\n                    }\n                    book.tries.retain(|t| t.id != id);\n                });\n            }\n        }\n    }\n}",
+  "test": "cargo test -p nocturne-app --lib -- logins:: stream::"
+ },
+ {
+  "name": "another certificate is let through",
+  "file": "crates/nocturne-app/src/certificates/mod.rs",
+  "old": "    if known.sha256 == presented.sha256 {",
+  "new": "    if known.sha256 == presented.sha256 || true {",
+  "test": "cargo test -p nocturne-app --lib -- certificates::"
+ },
+ {
+  "name": "any certificate is trusted, not the one that was looked at",
+  "file": "crates/nocturne-app/src/certificates/mod.rs",
+  "old": "    if waiting.presented.sha256 != params.sha256 {",
+  "new": "    if false && waiting.presented.sha256 != params.sha256 {",
+  "test": "cargo test -p nocturne-app --lib -- certificates::"
+ },
+ {
+  "name": "a refused certificate leaves the ways in clear open",
+  "file": "crates/nocturne-app/src/stream/mod.rs",
+  "old": "        certificates::undecided(app, device, port)?;",
+  "new": "        let _ = certificates::undecided(app, device, port);",
+  "test": "cargo test -p nocturne-app --lib -- certificates:: stream::"
+ },
+ {
+  "name": "who shows a certificate need not have its key",
+  "file": "crates/nocturne-app/src/stream/tls.rs",
+  "old": "        Err(wrong(key))",
+  "new": "        Ok(HandshakeSignatureValid::assertion())",
+  "test": "cargo test -p nocturne-app --lib -- stream::tls"
+ },
+ {
+  "name": "something else at the address is signed in to",
+  "file": "crates/nocturne-app/src/logins/address.rs",
+  "old": "        Here::Other(_) => refuse(\"other_device\", other_device(device)),",
+  "new": "        Here::Other(_) => Ok(()),",
+  "test": "cargo test -p nocturne-app --lib -- logins::"
+ },
+ {
+  "name": "the program signs in first",
+  "file": "crates/nocturne-app/src/logins/address.rs",
+  "old": "        Here::New if by == By::Hand => Ok(()),",
+  "new": "        Here::New => Ok(()),",
+  "test": "cargo test -p nocturne-app --lib -- logins:: stream::"
+ },
+ {
+  "name": "the password itself is sent without a yes",
+  "file": "crates/nocturne-app/src/stream/http.rs",
+  "old": "    let basic = if before.basic {",
+  "new": "    let basic = if before.basic || true {",
+  "test": "cargo test -p nocturne-app --lib -- stream::"
+ },
+ {
+  "name": "what a device repeats of us is kept",
+  "file": "crates/nocturne-app/src/stream/http.rs",
+  "old": "        if secrets.are_in(&text) {",
+  "new": "        if false && secrets.are_in(&text) {",
+  "test": "cargo test -p nocturne-app --lib -- stream::"
+ },
+ {
+  "name": "a second caller gets the change key",
+  "file": "crates/nocturne-app/src/change_key.rs",
+  "old": "!std::mem::replace(&mut self.change_key_given, true)",
+  "new": "!std::mem::replace(&mut self.change_key_given, false)",
+  "test": "cargo test -p nocturne-app --lib -- change_key"
+ },
+ {
+  "name": "a stop waits behind a question",
+  "file": "crates/nocturne-app/src/stream/lanes.rs",
+  "old": "            Lane::Now => return Ok(None),\n            Lane::Question => {",
+  "new": "            Lane::Now | Lane::Question => {",
+  "test": "cargo test -p nocturne-app --lib -- stream::"
+ },
+ {
+  "name": "a login in use is deleted",
+  "file": "crates/nocturne-app/src/credentials.rs",
+  "old": "    if !users.is_empty() {\n        let names",
+  "new": "    if false && !users.is_empty() {\n        let names",
+  "test": "cargo test -p nocturne-app --lib -- credentials::"
+ },
+ {
+  "name": "a clock that is set keeps the old times",
+  "file": "crates/nocturne-app/src/logins/mod.rs",
+  "old": "        if by.abs() > SET {",
+  "new": "        if false && by.abs() > SET {",
+  "test": "cargo test -p nocturne-app --lib -- logins::"
+ },
+ {
+  "name": "a login is offered to another realm",
+  "file": "crates/nocturne-transport/src/digest/login.rs",
+  "old": "self.only_for.as_deref().is_none_or(|only| only == realm)",
+  "new": "self.only_for.as_deref().is_none_or(|only| only == realm || true)",
+  "test": "cargo test -p nocturne-transport --lib -- digest && cargo test -p nocturne-video --lib -- not_given_to_another"
+ },
+ {
+  "name": "nobody said whether a model may see the logins",
+  "file": "crates/nocturne-assistant/src/tools/boundary.rs",
+  "old": "            \"logins.state\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-suite --test assistant_tools"
+ }
+]
