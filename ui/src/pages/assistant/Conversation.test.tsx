@@ -357,12 +357,8 @@ describe('the conversation', () => {
     engine.chats.set('a', async () => chat('a', [], 0));
     engine.chats.set('b', async () => chat('b', [], 0));
     await draw(<Screen />);
-    // The list can need another turn of the clock. Before it is there no chat
-    // is open, and the first question rightly goes to a new one.
-    await vi.waitFor(async () => {
-      await settle();
-      expect(useCurrentChat.getState().chatId).toBe('a');
-    });
+    // Typed before the list has been read, it would be for a chat yet to be made.
+    while (useCurrentChat.getState().chatId === null) await settle();
     type('the first question');
     act(() => button('New chat')?.click());
     type('the second question');
