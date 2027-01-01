@@ -733,7 +733,7 @@ fn features(builder: &mut AppBuilder) {
     fn camera() -> Value {
         json!({
             "device_id": "cam-14", "rev": 1, "name": "Gate 3", "number": 14, "kind": "camera",
-            "state": "in_service", "serial": "EX-0001", "written": ["serial"],
+            "state": "in_use", "serial": "EX-0001", "written": ["serial"],
             "address": "192.0.2.14", "tags": [], "word": "silent", "since": 1, "at": 2,
             "says": "Silent, last answer 17:42", "tone": "bad",
             "sentence": "Camera 14, Gate 3 is silent, last answer 17:42. Behind SW1 Gi0/8.",
