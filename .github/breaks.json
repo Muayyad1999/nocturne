@@ -1,0 +1,1 @@
+[{"name": "a refusal loses its way on", "file": "ui/src/pages/isp/drafting.ts", "old": "'reason' in details", "new": "'reasons' in details", "test": "pnpm --dir ui exec vitest run src/pages/isp/drafting.test.ts"}]
