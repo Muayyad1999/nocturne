@@ -18,6 +18,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
 import type { Asked } from './Asks';
 import { homeOf, toPrepare, whyNoChoice, whyNoMove, whyNoPrepare, whyNotThere, type Names } from './can';
+import { usePlansChanges } from './data';
 import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
 import {
@@ -60,6 +61,7 @@ export interface RecommendationProps {
 
 export function RecommendationPanel({ detail, names, moves, ledger, settings, onAsk }: RecommendationProps) {
   const canEvaluate = useHasMethod('radio.evaluate') === true;
+  const plans = usePlansChanges();
   const evaluate = useRpcMutation<Evaluation, { link_id: string }>('radio.evaluate', {
     invalidates: ['radio.'],
     errorToast: 'The link could not be evaluated',
@@ -90,7 +92,8 @@ export function RecommendationPanel({ detail, names, moves, ledger, settings, on
           <NoEvaluation evaluated={link.policy.evaluate} canEvaluate={canEvaluate} settings={settings} />
         )}
         <Requests detail={detail} names={names} moves={moves} ledger={ledger} onAsk={onAsk} />
-        <p className={styles.quiet}>{BY_ITSELF}</p>
+        {/* Where no change of a link can be planned, none is ever there to approve. */}
+        {plans && <p className={styles.quiet}>{BY_ITSELF}</p>}
       </div>
     </Panel>
   );

@@ -743,6 +743,7 @@ describe('a build that plans nothing', () => {
     }
     await open();
     expect(text()).toContain('It has no way to plan a change of one');
+    expect(text()).not.toContain('every change is a plan you approve');
     for (const name of ['Survey this end…', 'Test the revert…', 'Add to the slave’s list…', 'Move to another channel…']) {
       expect(controls(name)).toEqual([]);
     }
