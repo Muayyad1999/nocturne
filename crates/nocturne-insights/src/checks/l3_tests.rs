@@ -397,6 +397,76 @@ fn one_device_entered_twice_is_one_holder_and_a_finding_of_its_own() {
     assert!(twin.findings.is_empty());
 }
 
+/// What RouterOS 7.16.2 in a virtual machine was read as (`/interface print
+/// detail`, `/ip address print detail`, `/system resource print`, 1 January
+/// 2027): no serial number, and a VRRP interface under a name of its owner's
+/// choosing.
+fn virtual_router(id: &str, name: &str, hostname: &str, mac: &str) -> DeviceData {
+    let port = |name: &str, kind: &str, mac: &str, cidrs: &[&str]| Interface {
+        name: name.into(),
+        kind: kind.into(),
+        mac: mac.into(),
+        oper_up: Some(true),
+        ipv4: cidrs.iter().map(ToString::to_string).collect(),
+        ..Interface::default()
+    };
+    device(id, name)
+        .interfaces(vec![
+            port("ether1", "ether", mac, &["10.213.3.2/24", "10.9.0.2/24"]),
+            port("gw-office", "vrrp", "00:00:5e:00:01:14", &["10.9.0.1/32"]),
+            port("l2tp-in1", "l2tp-in", "", &[]),
+            port("lo", "loopback", "00:00:00:00:00:00", &[]),
+        ])
+        .facts(Facts {
+            hostname: hostname.into(),
+            serial: String::new(),
+            vendor: "MikroTik".into(),
+            ..facts("CHR", "7.16.2", 143)
+        })
+        .syntax(Syntax::Routeros)
+}
+
+#[test]
+fn a_virtual_router_entered_twice_is_known_by_its_name_and_hardware_address() {
+    let checked = |a: (&str, &str), b: (&str, &str)| {
+        run(
+            "duplicate_ip",
+            &world(vec![
+                virtual_router("a", "ROS-A", a.0, a.1),
+                virtual_router("b", "ROS-B", b.0, b.1),
+            ]),
+        )
+    };
+    let mac = "52:54:00:d5:03:02";
+
+    // Two critical findings used to say that one of the two should be
+    // renumbered, and there is only one.
+    let twice = checked(("MikroTik", mac), ("MikroTik", mac));
+    assert_eq!(subjects(&twice), [format!("a:MAC address {mac}")]);
+    let finding = &twice.findings[0];
+    assert_eq!(
+        finding.title,
+        format!("Two entries are one device: ROS-A and ROS-B, MAC address {mac}")
+    );
+    assert_eq!(finding.severity, Some(Severity::Low));
+    assert!(finding.detail.contains("host name"), "{}", finding.detail);
+
+    // The factory's host name on two routers makes them no one device, and
+    // neither does one address that two with names of their own were given.
+    // The VRRP address is on purpose in every case.
+    for (a, b) in [
+        (("MikroTik", mac), ("MikroTik", "52:54:00:d5:04:02")),
+        (("edge-1", mac), ("edge-2", mac)),
+        (("", mac), ("", mac)),
+    ] {
+        assert_eq!(
+            subjects(&checked(a, b)),
+            ["a:10.213.3.2", "a:10.9.0.2"],
+            "{a:?} {b:?}"
+        );
+    }
+}
+
 #[test]
 fn duplicate_ip_in_arp_tables_table() {
     let seen_by = |a_mac: &str, b_mac: &str, apart_minutes: i64| {

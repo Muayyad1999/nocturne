@@ -54,6 +54,7 @@ fn addresses(data: &DeviceData) -> Vec<(&Interface, Cidr)> {
 /// * **The same address in two different subnets, or two VRFs.** Two isolated
 ///   networks reusing 10.0.0.1 are not in conflict.
 /// * **One device entered twice.** Two entries that report one serial number
+///   (or, a virtual router having none, one host name and hardware address)
 ///   and share an address are one holder. That is its own, low finding.
 /// * **A lab.** A twin has the addresses of the real devices because it is
 ///   their twin, and two labs may be built from one plan; only devices of one
@@ -121,31 +122,64 @@ fn serial(data: &DeviceData) -> Option<&str> {
     telling.then_some(serial)
 }
 
-/// Entries of one network that are one device: they report one serial number
-/// and share an address. Each group is a finding, and the answer says which
-/// group a device belongs to, by the id of its first entry.
+/// What tells a device from every other, in the words a finding calls it by.
 ///
-/// Both halves are needed. A cloned virtual machine has the serial number of
-/// its original and an address of its own; a clash is two devices with one
-/// address.
+/// A virtual router has no serial number (RouterOS' CHR reports none). What
+/// its entries have in common then is the host name together with the lowest
+/// hardware address. Either alone says too little: a host name is often the
+/// factory's, and the leaves of a fabric are given one MAC address between
+/// them, but names of their own.
+fn identity(data: &DeviceData) -> Option<(String, String)> {
+    if let Some(serial) = serial(data) {
+        return Some((format!("serial {serial}"), String::new()));
+    }
+    let hostname = data.facts.as_ref()?.one()?.hostname.trim().to_lowercase();
+    // Written one way: one entry may be read over SNMP and the other not.
+    let mac = data
+        .interface_rows()
+        .iter()
+        .filter(|port| net::virtual_mac(&port.mac).is_none())
+        .filter_map(|port| net::normalise_mac(&port.mac))
+        .filter(|mac| mac.chars().any(|digit| digit != '0'))
+        .min()?;
+    let mac: Vec<String> = mac
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| String::from_utf8_lossy(pair).into_owned())
+        .collect();
+    let mac = mac.join(":");
+    (!hostname.is_empty()).then(|| (format!("MAC address {mac}"), hostname))
+}
+
+/// Entries of one network that are one device: they report one serial number
+/// — or, without one, one host name and hardware address — and share an
+/// address. Each group is a finding, and the answer says which group a device
+/// belongs to, by the id of its first entry.
+///
+/// The shared address is needed as well. A cloned virtual machine has the
+/// serial number of its original and an address of its own; a clash is two
+/// devices with one address.
 fn entered_twice(
     world: &World,
     devices: &[&DeviceData],
     stale_hours: u32,
     report: &mut CheckReport,
 ) -> BTreeMap<String, String> {
-    let mut by_serial: BTreeMap<&str, Vec<(&DeviceData, BTreeSet<Ipv4Addr>)>> = BTreeMap::new();
+    let mut alike: BTreeMap<(String, String), Vec<(&DeviceData, BTreeSet<Ipv4Addr>)>> =
+        BTreeMap::new();
     for data in devices.iter().copied() {
-        let Some(serial) = serial(data) else { continue };
+        let Some(identity) = identity(data) else {
+            continue;
+        };
         let held: BTreeSet<Ipv4Addr> = addresses(data)
             .into_iter()
             .map(|(_, cidr)| cidr.address)
             .collect();
-        by_serial.entry(serial).or_default().push((data, held));
+        alike.entry(identity).or_default().push((data, held));
     }
 
     let mut same = BTreeMap::new();
-    for (serial, mut entries) in by_serial {
+    for ((known_by, hostname), mut entries) in alike {
         if entries.len() < 2 {
             continue;
         }
@@ -155,7 +189,7 @@ fn entered_twice(
                 .iter()
                 .any(|(other, theirs)| other.id() != data.id() && !held.is_disjoint(theirs))
         });
-        let subject = format!("serial {serial}");
+        let subject = known_by.clone();
         // An entry nobody has read for days may have been the same device
         // then, and says nothing of now; nor does one without addresses.
         let unread =
@@ -191,7 +225,7 @@ fn entered_twice(
             first.id(),
             subject,
             format!(
-                "{} entries are one device: {}, serial {serial}",
+                "{} entries are one device: {}, {known_by}",
                 match names.len() {
                     2 => "Two".to_string(),
                     3 => "Three".to_string(),
@@ -201,16 +235,21 @@ fn entered_twice(
             ),
         )
         .severity(Severity::Low)
-        .detail(
-            "The entries report the same serial number and the same addresses, so there is one \
-             device behind them. It is polled, backed up and reported on once for each, every \
-             count of devices is too high, and what one entry knows the other does not.",
-        );
+        .detail(format!(
+            "The entries report the same {} and the same addresses, so there is one device behind \
+             them. It is polled, backed up and reported on once for each, every count of devices \
+             is too high, and what one entry knows the other does not.",
+            if hostname.is_empty() {
+                "serial number"
+            } else {
+                "host name, the same hardware address"
+            }
+        ));
         for (data, _) in &shared {
             finding = finding.evidence(
                 data.name(),
                 format!(
-                    "serial {serial}, reached at {}",
+                    "{known_by}, reached at {}",
                     if data.device.address.is_empty() {
                         "no address of its own"
                     } else {
@@ -221,7 +260,7 @@ fn entered_twice(
         }
         finding = finding.evidence("Addresses both report", in_common.join(", "));
         for (data, _) in shared.iter().skip(1) {
-            finding = finding.related(data.id(), data.name(), format!("serial {serial}"));
+            finding = finding.related(data.id(), data.name(), known_by.as_str());
         }
         report.found(finding.suggest(Suggestion::text(
             "Open both, keep the one with the credentials, the group and the history you want, \
