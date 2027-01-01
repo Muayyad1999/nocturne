@@ -25,7 +25,18 @@ import { toast } from '@/design/Toast';
 import { formatBytes, plural } from '@/lib/format';
 import { useDiff, usePin, useRestore, useUnpin } from './data';
 import type { HistoryPlace } from './place';
-import { againstSentence, cameSentence, madeBy, minute, neededBy, noLongerKept } from './wording';
+import { PinVersion } from './PinVersion';
+import {
+  againstSentence,
+  cameSentence,
+  changeName,
+  heldFor,
+  madeBy,
+  minute,
+  neededBy,
+  noLongerKept,
+  ownReasons,
+} from './wording';
 import styles from './History.module.css';
 import { RedactedNote } from './Redacted';
 import { askToReveal } from './reveal';
@@ -229,24 +240,48 @@ function VersionActions({
   const pin = usePin();
   const unpin = useUnpin();
   const restore = useRestore();
+  const [pinning, setPinning] = useState(false);
 
-  const togglePin = async () => {
-    if (!version.pinned) {
-      pin.mutate({ version_id: version.id, reason: 'Kept by hand from the Configuration screen' });
-      return;
+  const own = ownReasons(version);
+  const held = heldFor(version);
+
+  /** Somebody's own reason comes off at once, and can be put back: the words would be lost. */
+  const letGo = async () => {
+    try {
+      for (const reason of own) await unpin.mutateAsync({ version_id: version.id, reason });
+    } catch {
+      return; // The hook has said what went wrong, and the button still says what is so.
     }
-    // Another feature may rely on this version: a change needs it for its way back.
-    const needed = neededBy(version).length > 0;
-    const ok =
-      !needed ||
-      (await confirm({
-        title: `Unpin version ${version.number}?`,
-        description:
-          'A change of yours keeps this version so that it can be rolled back. Without the pin it is deleted once it is old enough, and the change can no longer be undone.',
-        confirmLabel: 'Unpin',
-        tone: 'danger',
-      }));
-    if (ok) unpin.mutate({ version_id: version.id });
+    toast.success(`Version ${version.number} is no longer pinned`, {
+      description:
+        held.length > 0
+          ? 'It stays all the same: a change needs it for its way back.'
+          : 'It can be deleted, and goes by itself once it is old enough.',
+      action: {
+        label: 'Pin it again',
+        onSelect: () => {
+          for (const reason of own) pin.mutate({ version_id: version.id, reason });
+        },
+      },
+    });
+  };
+
+  /** A change relies on its pin, so taking that one off is asked about first. */
+  const letGoOfChange = async () => {
+    const ok = await confirm({
+      title: `Unpin version ${version.number} from ${held.length === 1 ? 'its change' : 'its changes'}?`,
+      description: `${held.map(({ change }) => changeName(change)).join(', ')} ${
+        held.length === 1 ? 'keeps' : 'keep'
+      } this version for the way back. Without the pin it is deleted once it is old enough, and then the change can no longer be undone.`,
+      confirmLabel: 'Unpin',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      for (const { reason } of held) await unpin.mutateAsync({ version_id: version.id, reason });
+    } catch {
+      // Said by the hook.
+    }
   };
 
   const onRestore = async () => {
@@ -271,6 +306,15 @@ function VersionActions({
 
   const stays = version.pinned ? 'it is pinned' : newest ? 'it is the newest' : null;
   const more: MenuEntry[] = [
+    ...(held.length > 0
+      ? [
+          {
+            label: held.length === 1 ? 'Unpin it from its change…' : 'Unpin it from its changes…',
+            icon: PinOff,
+            onSelect: () => void letGoOfChange(),
+          },
+        ]
+      : []),
     {
       label: stays ? `Delete this version (stays: ${stays})` : 'Delete this version…',
       tone: 'danger',
@@ -284,11 +328,11 @@ function VersionActions({
       <Button
         size="sm"
         variant="ghost"
-        icon={version.pinned ? PinOff : Pin}
+        icon={own.length > 0 ? PinOff : Pin}
         loading={pin.isPending || unpin.isPending}
-        onClick={() => void togglePin()}
+        onClick={() => (own.length > 0 ? void letGo() : setPinning(true))}
       >
-        {version.pinned ? 'Unpin' : 'Pin'}
+        {own.length > 0 ? 'Unpin' : 'Pin…'}
       </Button>
       {canRestore && (
         <Button
@@ -307,6 +351,7 @@ function VersionActions({
         placement="bottom-end"
         trigger={<IconButton icon={Ellipsis} size="sm" aria-label="More for this version" />}
       />
+      {pinning && <PinVersion version={version} onClose={() => setPinning(false)} />}
     </>
   );
 }
@@ -322,7 +367,10 @@ function VersionFacts({
   before: ConfigVersion | undefined;
 }) {
   const change = madeBy(version);
-  const needed = neededBy(version);
+  const own = ownReasons(version);
+  const held = heldFor(version);
+  // Taken for a change that no longer keeps it: worth knowing, and nothing holds it.
+  const taken = neededBy(version).filter((entry) => !held.some(({ change }) => change.id === entry.id));
   return (
     <dl className={styles.meta} data-testid="version-meta">
       <div>
@@ -358,22 +406,31 @@ function VersionFacts({
           </code>
         </dd>
       </div>
-      {needed.length > 0 ? (
+      {own.length > 0 && (
+        <div>
+          <dt>Pinned</dt>
+          <dd data-testid="pin-reason">{own.join('; ')}</dd>
+        </div>
+      )}
+      {held.length > 0 && (
         <div>
           <dt>Kept for</dt>
           <dd>
-            {needed.map((entry) => (
+            {held.map(({ change: entry }) => (
               <ChangeNote key={entry.id} change={entry} className={styles.needed} />
             ))}
           </dd>
         </div>
-      ) : (
-        version.pinned && (
-          <div>
-            <dt>Pinned</dt>
-            <dd>{version.pin_reasons?.join('; ') ?? 'never deleted'}</dd>
-          </div>
-        )
+      )}
+      {taken.length > 0 && (
+        <div>
+          <dt>Taken</dt>
+          <dd>
+            {taken.map((entry) => (
+              <ChangeNote key={entry.id} change={entry} className={styles.needed} />
+            ))}
+          </dd>
+        </div>
       )}
     </dl>
   );

@@ -9,7 +9,10 @@ import {
   goneWords,
   loadedWords,
   madeBy,
+  heldFor,
   neededBy,
+  ownReasons,
+  whyKept,
   noLongerKept,
   numberList,
 } from './wording';
@@ -78,6 +81,28 @@ describe('whose doing a version was', () => {
   it('is said by name, and by id where nobody knows the name', () => {
     expect(changeName(saved)).toBe('“New uplink”');
     expect(changeName(before)).toBe('c2');
+  });
+});
+
+describe('why a version is kept', () => {
+  const one = version({
+    pinned: true,
+    pin_reasons: ['before the core swap', 'needed to roll back change c2'],
+    changes: [{ id: 'c2', role: 'before', title: 'Guest VLAN' }],
+  });
+
+  it('tells the words of a person from the pin of a change, and names the change', () => {
+    expect(ownReasons(one)).toEqual(['before the core swap']);
+    expect(heldFor(one).map(({ change }) => change.title)).toEqual(['Guest VLAN']);
+    expect(whyKept(one)).toBe('before the core swap; for the way back of “Guest VLAN”');
+  });
+
+  it('is said of a change nobody can name, and of one whose record is gone', () => {
+    const held = { pinned: true, pin_reasons: ['needed to roll back change c9'] };
+    expect(whyKept(version(held))).toBe('for the way back of c9');
+    expect(whyKept(version({ ...held, changes: [{ id: 'c9', role: 'before', gone: true }] }))).toBe(
+      'for a change that has been deleted since',
+    );
   });
 });
 

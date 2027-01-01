@@ -351,7 +351,10 @@ test('old versions go once they have been named, and a pinned one stays', async 
   await openApp(page, `/config/history?device=${device}`, { backend });
   await expect(rows(page)).toHaveCount(4);
   await page.getByRole('button', { name: /^Version 2/ }).click();
-  await page.getByRole('button', { name: 'Pin', exact: true }).click();
+  await page.getByRole('button', { name: 'Pin…', exact: true }).click();
+  await page.getByLabel('Why it is kept').fill('before the core swap');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('pin-reason')).toHaveText('before the core swap');
   await expect(page.getByRole('button', { name: 'Unpin' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Actions for these versions' }).click();
@@ -383,7 +386,7 @@ test('old versions go once they have been named, and a pinned one stays', async 
   // Everything can go as well, once nothing is pinned. That there was a history is still known.
   await page.getByRole('button', { name: /^Version 2/ }).click();
   await page.getByRole('button', { name: 'Unpin' }).click();
-  await expect(page.getByRole('button', { name: 'Pin', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pin…', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Actions for these versions' }).click();
   await page.getByRole('menuitem', { name: 'Delete old versions…' }).click();
   // By its words: the drawn dot lies over the control itself.

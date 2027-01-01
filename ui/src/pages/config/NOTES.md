@@ -96,6 +96,10 @@ below.
   `config.delete` with `dry_run` answers, and then deletes exactly those ids:
   a version that came or was pinned while the dialog stood open is not taken
   along. It is reached from a menu, away from *Restore*.
+* **A pin says why, in the words of whoever set it.** *Pin…* asks for one line;
+  *Unpin* takes off only the reasons people gave and can put them back. The pin
+  of a change is another one: shown as the change's name, and taken off from
+  the menu, after a question, because the change could not be undone after that.
 * **The words about secrets speak for what is on screen.** A comparison
   without a placeholder in it says that there are none *in the lines shown
   here*: the configuration they are from may well have some, and saying "this

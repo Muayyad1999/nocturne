@@ -273,8 +273,9 @@ export function usePin() {
   });
 }
 
+/** Takes the pin with this reason off; the pins of others stay. */
 export function useUnpin() {
-  return useRpcMutation<ConfigVersion, { version_id: number }>('config.unpin', {
+  return useRpcMutation<ConfigVersion, { version_id: number; reason: string }>('config.unpin', {
     invalidates: ['config.'],
   });
 }

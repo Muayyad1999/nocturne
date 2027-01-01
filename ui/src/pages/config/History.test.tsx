@@ -326,7 +326,7 @@ describe('restoring a version', () => {
     canRestore = false;
     await open('/config/history?device=d1&version=200');
     expect(button(/^Restore this version…$/)).toBeUndefined();
-    expect(button(/^Pin$/)).toBeDefined();
+    expect(button(/^Pin…$/)).toBeDefined();
   });
 });
 

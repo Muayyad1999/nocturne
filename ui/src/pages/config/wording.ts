@@ -39,6 +39,33 @@ export function neededBy(version: ConfigVersion): VersionChange[] {
   return version.changes?.filter((change) => change.role === 'before') ?? [];
 }
 
+/** How the change engine says why it pins a version: this, and the change's id. */
+const FOR_CHANGE = 'needed to roll back change ';
+
+/** The changes that have a version pinned, each with the reason its pin is known by. */
+export function heldFor(version: ConfigVersion): { change: VersionChange; reason: string }[] {
+  return (version.pin_reasons ?? [])
+    .filter((reason) => reason.startsWith(FOR_CHANGE))
+    .map((reason) => {
+      const id = reason.slice(FOR_CHANGE.length).trim();
+      const known = version.changes?.find((change) => change.id === id);
+      return { change: { ...(known ?? { id }), role: 'before' }, reason };
+    });
+}
+
+/** Why people pinned it, in their own words. */
+export function ownReasons(version: ConfigVersion): string[] {
+  return (version.pin_reasons ?? []).filter((reason) => !reason.startsWith(FOR_CHANGE));
+}
+
+/** Everything that keeps a version from being deleted, in one line. */
+export function whyKept(version: ConfigVersion): string {
+  const held = heldFor(version).map(({ change }) =>
+    change.gone ? 'for a change that has been deleted since' : `for the way back of ${changeName(change)}`,
+  );
+  return [...ownReasons(version), ...held].join('; ') || 'never deleted';
+}
+
 /** What a change is called; its id where nobody knows its name. */
 export function changeName(change: VersionChange): string {
   return change.title ? `“${change.title}”` : change.id;

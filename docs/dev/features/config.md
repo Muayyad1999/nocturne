@@ -88,6 +88,12 @@ count: a change that saves is one new version in each.
   the role stays `after`. `title` and `state` come from `changes.get`, asked by
   name; without the change feature the id is all there is, and a change whose
   record has been deleted is `gone`.
+* **Pinning.** `config.pin {version_id, reason}` keeps a version, and the reason
+  is not optional: it is shown beside the version and stands in the audit trail.
+  A person writes it in their own words ("before the core swap"); the change
+  engine writes "needed to roll back change <id>", which the screen shows as the
+  change's name. Each reason is a pin of its own: `config.unpin {version_id,
+  reason?}` takes one off, or all of them, and the version stays as long as one is left.
 * **Deleting.** `config.delete` never takes a pinned version, not even one that
   was pinned while the deletion was under way, and takes the newest one only
   when a whole history is deleted: the next backup is compared with it. With
@@ -208,7 +214,8 @@ Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
 fails; a monitor-only device skipped; a device type whose own read is not a
 read, a radio survey among them; cancellation mid-job; concurrency bound); the history (numbers, dates, lines added and removed, the copy a change
-saved, unsaved lines, deletion, what stays and what is said of what is gone);
+saved, unsaved lines, pins and their reasons, deletion, what stays and what is
+said of what is gone);
 retention incl. pinned versions; search (plain, regex, section path, context
 lines, redaction of secrets in results, invalid regex); diff sections; compare,
 with and without the devices' own names; export/refusal; every `Check` variant

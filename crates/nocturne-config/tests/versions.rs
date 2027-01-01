@@ -895,6 +895,54 @@ async fn a_device_compared_with_its_own_past_has_no_names_to_hide() {
 // --------------------------------------------------------------- deleting
 
 #[tokio::test]
+async fn a_pinned_version_says_why() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    let first = store(&lab.app, &device, "running", "hostname SW1\n");
+    store(&lab.app, &device, "running", "hostname SW1\nvlan 10\n");
+
+    // A pin without a word about why is one nobody dares to take off later.
+    let refused = lab
+        .app
+        .rpc("config.pin", json!({"version_id": first, "reason": "  "}))
+        .await
+        .expect_err("a pin needs its reason");
+    assert_eq!(refused.code, "invalid");
+
+    for reason in ["before the core\n swap", "the audit asks for it"] {
+        rpc(
+            &lab.app,
+            "config.pin",
+            json!({"version_id": first, "reason": reason}),
+        )
+        .await;
+    }
+    let pinned = &history(&lab.app, &device, "running").await[1];
+    assert_eq!(pinned["pinned"], true);
+    assert_eq!(
+        pinned["pin_reasons"],
+        json!(["before the core swap", "the audit asks for it"])
+    );
+    assert!(
+        audits(&lab.app, "config.pin")
+            .iter()
+            .any(|entry| entry.message.ends_with("before the core swap"))
+    );
+
+    // Each reason is its own pin: whoever takes theirs off leaves the other's.
+    let left = rpc(
+        &lab.app,
+        "config.unpin",
+        json!({"version_id": first, "reason": "before the core swap"}),
+    )
+    .await;
+    assert_eq!(left["pinned"], true);
+    assert_eq!(left["pin_reasons"], json!(["the audit asks for it"]));
+    let deletion = rpc(&lab.app, "config.delete", json!({"version_ids": [first]})).await;
+    assert_eq!(deletion["kept_pinned"], json!([first]));
+}
+
+#[tokio::test]
 async fn old_versions_can_go_and_the_pinned_and_the_newest_stay() {
     let lab = lab(&["SW1", "SW2"]).await;
     let device = lab.id("SW1");

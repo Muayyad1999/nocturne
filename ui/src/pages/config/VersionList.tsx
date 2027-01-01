@@ -21,7 +21,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
-import { changeName, loadedWords, madeBy, noLongerKept } from './wording';
+import { changeName, loadedWords, madeBy, noLongerKept, whyKept } from './wording';
 import styles from './History.module.css';
 import { originLabel } from './vocab';
 
@@ -125,7 +125,7 @@ export function VersionList({
                       <span className={styles.versionNumber}>Version {version.number}</span>
                       {index === 0 && <Badge tone="accent">Newest</Badge>}
                       {version.pinned && (
-                        <Tooltip content={version.pin_reasons?.join('; ') ?? 'Pinned: never deleted'}>
+                        <Tooltip content={`Pinned: ${whyKept(version)}`}>
                           <span className={styles.pin}>
                             <Icon icon={Pin} size={11} label="Pinned" />
                           </span>
