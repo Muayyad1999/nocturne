@@ -1,0 +1,37 @@
+.trouble {
+  display: flex;
+  gap: var(--sp-8);
+  align-items: flex-start;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+/* An agent's reason may hold an OID longer than the card is wide. */
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.text p {
+  margin: 0;
+}
+
+.text ul {
+  margin: 0;
+  padding-left: var(--sp-16);
+}
+
+.text .since {
+  margin-top: var(--sp-4);
+  color: var(--text-2);
+}

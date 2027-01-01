@@ -52,6 +52,14 @@ pub struct Sighting {
     pub why: String,
 }
 
+impl Sighting {
+    /// How many other addresses share the port, where it is not known to lead
+    /// to another network device.
+    pub fn together_with(&self) -> Option<usize> {
+        (self.kind <= PortKind::Crowded && self.macs_on_port > 1).then(|| self.macs_on_port - 1)
+    }
+}
+
 /// Decide what a port is, from the neighbours seen on it, its configured mode
 /// and how many MACs it has learnt.
 pub fn classify(

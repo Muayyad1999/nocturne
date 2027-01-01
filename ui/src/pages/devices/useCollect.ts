@@ -40,6 +40,9 @@ export interface DeviceJob {
   cancel: () => void;
 }
 
+const kindsOf = (problems: readonly { kind: Kind }[]): string =>
+  [...new Set(problems.map((problem) => KIND_LABEL[problem.kind]))].join(', ');
+
 /** The outcome of a finished collection, in one sentence. */
 export function describeOutcome(job: Job): { title: string; detail?: string; failed: boolean } {
   const result = job.result as CollectRunResult | undefined;
@@ -48,7 +51,8 @@ export function describeOutcome(job: Job): { title: string; detail?: string; fai
   const problems = devices.flatMap((device) =>
     device.problems.map((problem) => ({ device: device.name, ...problem })),
   );
-  const unreadable = problems.filter((problem) => problem.code !== 'unsupported');
+  const unreadable = problems.filter((problem) => problem.code === 'failed');
+  const incomplete = problems.filter((problem) => problem.code === 'partial');
 
   if (devices.length === 0) {
     return { title: job.error ?? 'Nothing was collected', failed: true };
@@ -65,10 +69,25 @@ export function describeOutcome(job: Job): { title: string; detail?: string; fai
   const notes: string[] = [];
   if (failed > 0) notes.push(`${formatCount(failed)} could not be reached`);
   if (unreadable.length > 0) {
-    const kinds = [...new Set(unreadable.map((problem) => KIND_LABEL[problem.kind]))];
-    notes.push(`${kinds.join(', ')} could not be read`);
+    notes.push(`${kindsOf(unreadable)} could not be read`);
+  }
+  if (incomplete.length > 0) {
+    notes.push(`read, but not complete: ${kindsOf(incomplete)}`);
   }
   return { title, detail: notes.join('; ') || undefined, failed: failed > 0 };
+}
+
+/**
+ * Why a device that was asked for a kind has none, from the collection that
+ * asked. It is not a failure, so nothing else keeps it.
+ */
+export function lackingIn(job: Job | undefined, deviceId: string, kind: Kind): string | undefined {
+  const result = job?.result as CollectRunResult | undefined;
+  const device = result?.devices.find((row) => row.device_id === deviceId);
+  const said = device?.problems
+    .filter((problem) => problem.kind === kind && problem.code === 'unsupported')
+    .map((problem) => problem.message.replace(/\.$/, ''));
+  return said?.length ? said.join('; ') : undefined;
 }
 
 /**

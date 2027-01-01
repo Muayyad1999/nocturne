@@ -458,12 +458,17 @@ export interface Location {
   device: string;
   interface: string;
   vlan?: number;
-  /** What kind of port it is; only `access` is where something is plugged in. */
+  /** What kind of port it is; only `access` is where something is plugged in, or a port with {@link together_with}. */
   kind: 'access' | 'trunk' | 'uplink';
   /** When the MAC table it came from was collected. */
   seen_at: number;
   /** How many MACs that port has learnt. */
   macs_on_port: number;
+  /**
+   * How many others are on the port with it, where the port is not known to
+   * lead to another network device: something that is not read stands between.
+   */
+  together_with?: number;
   /** `dynamic`, `static`, … as the device labelled the entry. */
   entry_kind: string;
   why: string;

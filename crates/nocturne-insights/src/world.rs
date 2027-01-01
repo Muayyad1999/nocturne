@@ -138,10 +138,13 @@ impl DeviceData {
         self.device.lab.is_some()
     }
 
-    /// One interface by any spelling of its name.
+    /// One interface by any spelling of its name. Its own spelling goes before
+    /// any other: a device may have an `eth0` and an `Ethernet0`, which are
+    /// written alike in the normal form and are two ports.
     pub fn interface(&self, name: &str) -> Option<&Interface> {
-        let index = *self.interface_index.get(&canonical(name))?;
-        self.interfaces.as_ref()?.rows.get(index)
+        let rows = &self.interfaces.as_ref()?.rows;
+        let found = rows.get(*self.interface_index.get(&canonical(name))?)?;
+        Some(named_exactly(rows, found, name))
     }
 
     pub fn interface_rows(&self) -> &[Interface] {
@@ -153,11 +156,11 @@ impl DeviceData {
 
     pub fn previous_interface(&self, name: &str) -> Option<&Interface> {
         let wanted = canonical(name);
-        self.previous_interfaces
-            .as_ref()?
-            .rows
+        let rows = &self.previous_interfaces.as_ref()?.rows;
+        let found = rows
             .iter()
-            .find(|interface| canonical(&interface.name) == wanted)
+            .find(|interface| canonical(&interface.name) == wanted)?;
+        Some(named_exactly(rows, found, name))
     }
 
     /// Interfaces that have a neighbour in the latest collection.
@@ -279,6 +282,17 @@ impl World {
 /// Canonical form of an interface name for joining data from different commands.
 pub fn canonical(name: &str) -> String {
     ifname::long(name).to_ascii_lowercase()
+}
+
+/// The row that is called just `name`, or `found`, which is called so in the
+/// normal form.
+fn named_exactly<'a>(rows: &'a [Interface], found: &'a Interface, name: &str) -> &'a Interface {
+    if found.name == name {
+        return found;
+    }
+    rows.iter()
+        .find(|interface| interface.name == name)
+        .unwrap_or(found)
 }
 
 /// What parsing a stored configuration yields, shared between scans.

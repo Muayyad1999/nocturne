@@ -63,6 +63,19 @@ Building rules:
   `confidence: inferred`. Only a network device makes an uplink: a camera, a
   telephone or a server that announces itself is what is plugged in there,
   and its port stays the port it is found on.
+* **Names of ports** are compared in the normal form (`Gi0/1` is
+  `GigabitEthernet0/1`) and said as the device's own list of interfaces has
+  them: an `eth0` is `eth0` on the map, in `locate.host`, in a path and in an
+  export. Two ports of one device that are written alike in the normal form
+  (SONiC's `eth0` and `Ethernet0`) stay two.
+* **Who a neighbour is**: its chassis id first, when it is an address of one
+  device's own; then its name and address. Neighbours that nobody manages and
+  that share a name are as many as the boxes they say they are.
+* **One cable, two reports**: what a switch says its port is called counts
+  only where its own list of interfaces has that name (many announce a number
+  or a MAC address). Otherwise the other side's report names the end, and with
+  several cables between the same two devices and no name to go by, the
+  reports stay `one_sided`.
 * Stale data is flagged, not hidden: a device whose neighbour data is older
   than 24 h (setting) contributes links marked in `warnings`/`stale_devices`.
 * Manual links and annotations fill what discovery cannot see (unmanaged
@@ -111,7 +124,7 @@ neighbours without moving pinned ones.
 | `topology.neighbors` | `{device_id}` → `{device_id, device, rows: [{link_id, local_interface?, local_ip?, peer: Node, peer_interface?, peer_ip?, kind, confidence, status, speed_bps?, util_pct?, util_at?, vlans?, aggregate?, label?, protocols, members}], warnings, generated_at}` — the device's links with both ends resolved (the device page's "connected to" table); `warnings` are the graph's that name the device, and those about every device (a feature that could not answer); `generated_at` is the server's clock when the graph was built, which a row's `util_at` is aged against |
 | `topology.rates` | `{ports: [{device_id, interface}]}` → `{at, monitoring: bool, ports: [{device_id, interface, name, in_bps?, out_bps?, speed_bps?, at?}]}` — what monitoring last measured on the ports asked about (the map asks about the ports its links end on, and draws the link load from the answer). One entry per port monitoring has a row for, under the `interface` spelling it was **asked with**; `name` is monitoring's own. The join is made here, with `ifname` on both names: a link end is always canonical (`TenGigabitEthernet0/0/0/1`) while monitoring keeps the device's spelling for profiles with `interface_names: verbatim` (`TenGigE0/0/0/1`), so a caller comparing the two as text loses the port. The canonical form finds a port spelled differently; it does not merge two: a port is looked up by the name monitoring keeps first, and by canonical form only when exactly one of the device's ports has it, so `Ethernet0` on a device that also has `eth0` is answered with its own row, and a spelling that could mean either is not answered. A rate that could not be measured is absent, never `0`. Top-level `at` is the server's clock when it answered: a reading's age is its own `at` taken from that, never from the caller's clock. `monitoring: false` means the monitor feature is not in the build (no rates to be had), which is not the same as nothing having been measured (`monitoring: true`, `ports: []`); any other refusal by the monitor is this method's error |
 | `topology.path` | `{from, to}` (device ids, names or IP addresses) → `{hops: [{node, device_id?, in_interface?, out_interface?, via: route|arp|mac|connected, detail}], complete: bool, stopped_because?}` — walks collected routing tables (longest prefix match), then ARP and MAC tables for the last hop; stops honestly ("no route data collected for R3") instead of guessing |
-| `locate.host` | `{query}` (IP, MAC, or hostname) → `{mac?, ip?, vendor?, locations: [{device_id, device, interface, vlan?, kind: access|trunk|uplink, seen_at}], best?: index, how: [..]}` — "which switch port is this plugged into": resolve IP→MAC through collected ARP tables, find the MAC in MAC tables, prefer the port with no network neighbour (the edge), report the trunk sightings as the path |
+| `locate.host` | `{query}` (IP, MAC, or hostname) → `{mac?, ip?, vendor?, locations: [{device_id, device, interface, vlan?, kind: access|trunk|uplink, seen_at, macs_on_port, together_with?, entry_kind, why}], best?: index, how: [..]}` — "which switch port is this plugged into": resolve IP→MAC through collected ARP tables, find the MAC in MAC tables, prefer the port with no network neighbour (the edge), report the trunk sightings as the path. `interface` is the name the switch gives the port. `together_with` is how many other addresses are on a port that leads to no known network device: something that is not read stands between, and `how` says so. Two ports that fit equally well are both named, and neither is called the answer |
 | `topology.changes` | `{since}` → links and nodes that appeared/disappeared between stored snapshots (a snapshot of the physical graph is stored whenever it changes after a collect) |
 | `topology.export` | `{view?, format: svg|drawio|mermaid|dot|json}` → `{text}` — SVG is a clean standalone drawing (icons as simple shapes, labels, a legend, lab/unmanaged styling); draw.io XML opens in diagrams.net with editable shapes |
 

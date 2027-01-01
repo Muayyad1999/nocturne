@@ -39,6 +39,11 @@ pub struct Location {
     pub seen_at: i64,
     /// How many MACs that port has learnt.
     pub macs_on_port: usize,
+    /// How many others are on the port with it, where the port is not known to
+    /// lead to another network device: then something that is not read stands
+    /// in between.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub together_with: Option<usize>,
     /// `dynamic`, `static`, … as the device labelled the entry.
     pub entry_kind: String,
     pub why: String,
@@ -252,11 +257,31 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
                 timestamp(chosen.seen_at)
             ));
         }
-        if matches!(chosen.kind, PortKind::Access | PortKind::Crowded) && chosen.macs_on_port > 1 {
-            how.push(together(&collected, chosen));
+        if let Some(others) = chosen.together_with() {
+            how.push(together(&collected, chosen, others));
+        }
+        let behind: Vec<String> = others()
+            .filter(|sighting| !fits_as_well(sighting) && sighting.kind <= PortKind::Crowded)
+            .map(|sighting| {
+                format!(
+                    "{} with {} MAC addresses, read {}",
+                    port(sighting),
+                    sighting.macs_on_port,
+                    timestamp(sighting.seen_at)
+                )
+            })
+            .collect();
+        if !behind.is_empty() {
+            how.push(format!(
+                "it is also learnt on {}: with more addresses behind it, that is most likely the \
+                 way to the port above, which was read {}. No neighbour was read there that would \
+                 prove it",
+                behind.join(", "),
+                timestamp(chosen.seen_at)
+            ));
         }
         let elsewhere: Vec<String> = others()
-            .filter(|sighting| !fits_as_well(sighting))
+            .filter(|sighting| !fits_as_well(sighting) && sighting.kind > PortKind::Crowded)
             .map(port)
             .collect();
         if !elsewhere.is_empty() {
@@ -286,6 +311,7 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
             kind: sighting.kind.as_str().to_string(),
             seen_at: sighting.seen_at,
             macs_on_port: sighting.macs_on_port,
+            together_with: sighting.together_with(),
             entry_kind: sighting.entry_kind.clone(),
             why: sighting.why.clone(),
         })
@@ -303,8 +329,7 @@ pub fn locate(app: &App, params: &Params) -> AppResult<Located> {
 
 /// The port is known and what is on it is more than one thing: what Nocturne
 /// can say of where in there it is, which is nothing.
-pub(crate) fn together(collected: &Collected, chosen: &Sighting) -> String {
-    let others = chosen.macs_on_port - 1;
+pub(crate) fn together(collected: &Collected, chosen: &Sighting, others: usize) -> String {
     let device = collected.name_of(&chosen.device_id);
     let mut said = format!(
         "it is on this port together with {others} other MAC address{}: something that Nocturne \

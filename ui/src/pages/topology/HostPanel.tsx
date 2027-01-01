@@ -4,9 +4,10 @@
  *
  * The backend resolves an address to a MAC through the collected ARP tables,
  * finds that MAC in the collected MAC tables, and prefers the port that no
- * neighbour protocol sees anything on: the edge. Every other sighting is the
- * path frames take to get there, not where the thing is, and the backend says
- * so in `how`. This panel prints `how` in full, marks the port it decided on,
+ * neighbour protocol sees anything on: the edge. A sighting on a trunk or an
+ * uplink is the path frames take to get there, not where the thing is, and the
+ * backend says so in `how`. One on another edge port is a port it can be on,
+ * and is never called the path. This panel prints `how` in full, marks the port it decided on,
  * and keeps the dismissed sightings visible underneath — a guess that hides
  * its workings is worse than no answer.
  */
@@ -80,6 +81,10 @@ function Answer({
 }) {
   const best = located.best === undefined ? undefined : located.locations[located.best];
   const others = located.locations.filter((_location, index) => index !== located.best);
+  const isEdge = (location: Location) =>
+    location.kind === 'access' || location.together_with !== undefined;
+  const ports = others.filter(isEdge);
+  const path = others.filter((location) => !isEdge(location));
 
   return (
     <div className={styles.answer}>
@@ -125,6 +130,13 @@ function Answer({
             </span>
           </div>
           <p className={styles.why}>{best.why}</p>
+          {best.together_with !== undefined && (
+            <p className={styles.together}>
+              On this port together with {plural(best.together_with, 'other address', 'other addresses')}
+              : something Nocturne does not read stands between, such as a switch without
+              management, an access point or a telephone.
+            </p>
+          )}
         </section>
       ) : (
         <section className={styles.best} data-unsure="">
@@ -136,30 +148,16 @@ function Answer({
         </section>
       )}
 
-      {others.length > 0 && (
-        <section className={styles.others}>
-          <h3>
-            {plural(others.length, 'other sighting')} — the path frames take, not where it is
-            plugged in
-          </h3>
-          <ul>
-            {others.map((location) => (
-              <li key={`${location.device_id}-${location.interface}`}>
-                <button
-                  type="button"
-                  className={styles.port}
-                  onClick={() => onSelectDevice(location.device_id)}
-                >
-                  <b>{location.device}</b>
-                  <span className="mono">{location.interface}</span>
-                </button>
-                <span className={styles.kind}>{KIND_WORD[location.kind]}</span>
-                <span className={styles.why}>{location.why}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <Sightings
+        title={`${plural(ports.length, 'other port')} it was learnt on with nothing that says it leads on`}
+        locations={ports}
+        onSelectDevice={onSelectDevice}
+      />
+      <Sightings
+        title={`${plural(path.length, 'other sighting')} — the path frames take, not where it is plugged in`}
+        locations={path}
+        onSelectDevice={onSelectDevice}
+      />
 
       {/* The reasoning, step by step, in the backend's own words. */}
       {located.how.length > 0 && (
@@ -173,5 +171,42 @@ function Answer({
         </section>
       )}
     </div>
+  );
+}
+
+/** The sightings that were not decided on, under what they are. */
+function Sightings({
+  title,
+  locations,
+  onSelectDevice,
+}: {
+  title: string;
+  locations: readonly Location[];
+  onSelectDevice: (deviceId: string) => void;
+}) {
+  if (locations.length === 0) return null;
+  return (
+    <section className={styles.others}>
+      <h3>{title}</h3>
+      <ul>
+        {locations.map((location) => (
+          <li key={`${location.device_id}-${location.interface}`}>
+            <button
+              type="button"
+              className={styles.port}
+              onClick={() => onSelectDevice(location.device_id)}
+            >
+              <b>{location.device}</b>
+              <span className="mono">{location.interface}</span>
+            </button>
+            <span className={styles.kind}>{KIND_WORD[location.kind]}</span>
+            <span className={styles.why}>{location.why}</span>
+            <span className={styles.seen}>
+              read <TimeAgo at={location.seen_at} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

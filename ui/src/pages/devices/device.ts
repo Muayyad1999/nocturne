@@ -80,6 +80,13 @@ export const KIND_LABEL: Record<Kind, string> = {
   poe_budget: 'Power budget',
 };
 
+/** What a kind was read over, as `source` has it. */
+export const SOURCE_LABEL: Readonly<Record<string, string>> = {
+  cli: 'the command line',
+  snmp: 'SNMP',
+  lab: 'the command line of the lab',
+};
+
 /** Whether the kind's name takes a plural verb: "facts have", "health has". */
 export const KIND_PLURAL: Record<Kind, boolean> = {
   facts: true,

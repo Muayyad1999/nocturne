@@ -470,8 +470,8 @@ fn last_hop(
                 ),
             });
             trace.complete = true;
-            if sighting.kind <= PortKind::Crowded && sighting.macs_on_port > 1 {
-                let together = crate::locate::together(collected, sighting);
+            if let Some(others) = sighting.together_with() {
+                let together = crate::locate::together(collected, sighting, others);
                 trace.notes.push(format!("{destination}: {together}"));
             }
             if sighting.kind > PortKind::Crowded {

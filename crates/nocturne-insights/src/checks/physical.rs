@@ -718,7 +718,9 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
             let name = data
                 .interface(&instance)
                 .map(|port| port.name.clone())
-                .unwrap_or_else(|| nocturne_drivers::ifname::long(&instance));
+                // Monitoring names a port as its device does, and a log entry
+                // has been written out where it was read.
+                .unwrap_or_else(|| instance.clone());
             report.found(
                 Finding::new(
                     "interface_flapping",

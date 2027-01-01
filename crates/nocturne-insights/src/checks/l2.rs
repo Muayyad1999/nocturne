@@ -606,6 +606,28 @@ pub fn vlan_name_inconsistent(world: &World, _settings: &Settings, report: &mut 
                         subject: format!("VLAN {id}"),
                     })
                     .collect();
+                // What to type is known only of a device whose command line
+                // has been read: of one that is known by its SNMP agent alone
+                // it is not.
+                let by_line = data.config.is_some()
+                    || data
+                        .vlans
+                        .as_ref()
+                        .is_some_and(|read| read.source != "snmp");
+                let mut suggestion = Suggestion::text(format!(
+                    "Pick one name. Renaming a VLAN changes nothing about how it forwards, so \
+                     this is safe to correct{}",
+                    if by_line {
+                        format!(": `vlan {id}` then `name {majority_spelling}`.")
+                    } else {
+                        ".".to_string()
+                    }
+                ));
+                if by_line {
+                    suggestion = suggestion
+                        .lines([format!("vlan {id}"), format!("name {majority_spelling}")])
+                        .commands(vec!["show vlan brief".to_string()]);
+                }
                 let mut finding = Finding::new(
                     "vlan_name_inconsistent",
                     data.id(),
@@ -622,14 +644,7 @@ pub fn vlan_name_inconsistent(world: &World, _settings: &Settings, report: &mut 
                 )
                 .evidence(format!("On {}", data.name()), spelling.clone())
                 .evidence("Elsewhere", majority_spelling.clone())
-                .suggest(
-                    Suggestion::text(format!(
-                        "Pick one name. Renaming a VLAN changes nothing about how it forwards, so \
-                         this is safe to correct: `vlan {id}` then `name {majority_spelling}`.",
-                    ))
-                    .lines([format!("vlan {id}"), format!("name {majority_spelling}")])
-                    .commands(vec!["show vlan brief".to_string()]),
-                );
+                .suggest(suggestion);
                 for related in others {
                     finding = finding.related(&related.device_id, &related.device, related.subject);
                 }
@@ -653,6 +668,9 @@ pub fn vlan_name_inconsistent(world: &World, _settings: &Settings, report: &mut 
 ///   spanning-tree reconvergence moves every address from one uplink to the
 ///   other, by design. Only moves between two ordinary access ports are
 ///   reported.
+/// * **Ports of which nothing says what is behind them.** Where the neighbours
+///   were not read and the port is not known to be an access port, it may be
+///   an uplink, and the check says nothing.
 /// * **Static entries**, which do not move.
 pub fn mac_flapping(world: &World, settings: &Settings, report: &mut CheckReport) {
     let minimum = settings.thresholds.mac_flap_min_macs.max(2);
@@ -702,6 +720,19 @@ pub fn mac_flapping(world: &World, settings: &Settings, report: &mut CheckReport
                 continue;
             }
             if !is_edge_port(data, &from) || !is_edge_port(data, &to) {
+                continue;
+            }
+            if data.neighbors.is_none()
+                && [&from, &to].into_iter().any(|name| {
+                    data.interface(name)
+                        .is_some_and(|port| norm::mode(data, port).is_none())
+                })
+            {
+                report.skip(
+                    data.id(),
+                    "addresses moved between two ports, and nothing says whether another switch \
+                     is behind them: neither their VLANs nor the neighbours are known",
+                );
                 continue;
             }
             let from_name = port_name(data, &from);

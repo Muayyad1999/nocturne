@@ -1,0 +1,76 @@
+// @vitest-environment happy-dom
+/** What the device page says of a read that failed, and of rows that are not all there are. */
+
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import type { CollectFailure } from '@/api/types/core';
+import { ReadTrouble } from './ReadTrouble';
+
+let root: Root;
+let host: HTMLElement;
+
+const NOW = Date.now();
+const failure = (over: Partial<CollectFailure> = {}): CollectFailure => ({
+  device_id: 'a',
+  kind: 'mac_table',
+  source: 'snmp',
+  at: NOW - 60_000,
+  since: NOW - 60_000,
+  attempts: 1,
+  message: 'the agent did not answer within 2 s',
+  last_good_at: null,
+  ...over,
+});
+
+function shown(node: ReactNode): string {
+  act(() => root.render(node));
+  return host.textContent ?? '';
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+it('is not there when nothing is wrong', () => {
+  expect(shown(<ReadTrouble failure={undefined} />)).toBe('');
+  expect(shown(<ReadTrouble failure={undefined} missing={[]} />)).toBe('');
+});
+
+it('says what failed, over what, why, and that there is nothing older', () => {
+  const text = shown(<ReadTrouble failure={failure()} />);
+  expect(text).toContain('MAC table could not be read');
+  expect(text).toContain('over SNMP: the agent did not answer within 2 s');
+  expect(text).toContain('It has never been read.');
+  expect(text, 'one attempt is not a series').not.toContain('Tried');
+});
+
+it('says how often it was tried and how old what is shown is', () => {
+  const text = shown(
+    <ReadTrouble
+      failure={failure({
+        attempts: 4,
+        since: NOW - 3.5 * 3_600_000,
+        last_good_at: NOW - 5.5 * 3_600_000,
+      })}
+    />,
+  );
+  expect(text).toContain('Tried 4 times, first 3h ago.');
+  expect(text).toContain('What is here was read 5h ago.');
+  expect(text).not.toContain('never');
+});
+
+it('lists what the rows are without, in the words of the read', () => {
+  const sentence = 'the addresses of VLAN 7: the agent stopped answering';
+  const text = shown(<ReadTrouble failure={undefined} missing={[sentence]} />);
+  expect(text).toContain('Not everything is here.');
+  expect(text).toContain(sentence);
+});

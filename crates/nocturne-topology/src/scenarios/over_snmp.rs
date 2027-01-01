@@ -463,10 +463,7 @@ async fn a_port_is_called_what_its_switch_calls_it() {
         .rpc("topology.neighbors", json!({"device_id": shed}))
         .await
         .unwrap();
-    assert_eq!(
-        table["rows"][0]["local_interface"], "Port 5",
-        "{table}"
-    );
+    assert_eq!(table["rows"][0]["local_interface"], "Port 5", "{table}");
 
     // The same in a drawing for somebody who has no Nocturne.
     let file = app
@@ -589,11 +586,10 @@ async fn a_switch_read_by_line_and_one_read_over_snmp_share_one_cable_with_two_n
     let mut mib = Mib::named("Switch", "Synthetic 8-port switch");
     for port in 1..=8u32 {
         mib.port(100 + port, &format!("Port {port}"), &format!("Port {port}"));
-        mib.cell(
-            nocturne_snmp::oids::IF_PHYS_ADDRESS,
-            &[100 + port],
-            nocturne_snmp::Value::OctetString(vec![2, 0, 0, 0, 2, port as u8 - 1]),
-        );
+        // ifPhysAddress: 02:00:00:00:02:00 and the seven after it. The
+        // first is the chassis id this switch has in LLDP.
+        let address = format!("\u{2}\0\0\0\u{2}{}", char::from(port as u8 - 1));
+        mib.cell("1.3.6.1.2.1.2.2.1.6", &[100 + port], address.as_str());
     }
     let uplink = |port: &'static str| Announces {
         mac: CORE,
@@ -723,6 +719,7 @@ async fn a_camera_behind_a_switch_nobody_manages_is_on_the_port_together_with_ot
         let how = said(&found);
         let together = format!("on this port together with {others} other MAC address");
         assert!(how.contains(&together), "{how}");
+        assert_eq!(found["locations"][0]["together_with"], others, "{found}");
         assert!(how.contains("no table says which"), "{how}");
         // It is the port, however many there are, and there is nothing that
         // somebody could collect to find a better one.
@@ -733,14 +730,18 @@ async fn a_camera_behind_a_switch_nobody_manages_is_on_the_port_together_with_ot
     // Alone on its port, nothing stands between.
     site.gate.1.show(&gate(100));
     site.collect().await;
-    assert!(!said(&site.locate(CAMERA).await).contains("together"));
+    let found = site.locate(CAMERA).await;
+    assert!(!said(&found).contains("together"));
+    assert_eq!(found["locations"][0]["together_with"], Value::Null);
 }
 
 #[tokio::test]
 async fn of_two_ports_that_fit_equally_well_neither_is_called_the_answer() {
     let app = app();
+    let mut ids = Vec::new();
     for (name, address) in [("SW-A", "10.0.0.5"), ("SW-B", "10.0.0.6")] {
         let id = device(&app, name, address, "access", "HQ");
+        ids.push(id.clone());
         store(
             &app,
             &id,
@@ -758,5 +759,26 @@ async fn of_two_ports_that_fit_equally_well_neither_is_called_the_answer() {
         how.contains("no table says which of them is nearer"),
         "{how}"
     );
+    assert!(!how.contains("that is the path"), "{how}");
+
+    // One with more behind it is the likelier way to the other, and no more.
+    store(
+        &app,
+        &ids[1],
+        vec![(
+            Kind::MacTable,
+            vec![
+                mac_entry(CAMERA, "port3", 30),
+                mac_entry(PHONE, "port3", 30),
+            ],
+        )],
+    );
+    let found = app
+        .rpc("locate.host", json!({"query": CAMERA}))
+        .await
+        .unwrap();
+    let how = said(&found);
+    assert_eq!(answer(&found).0, "SW-A");
+    assert!(how.contains("most likely the way"), "{how}");
     assert!(!how.contains("that is the path"), "{how}");
 }
