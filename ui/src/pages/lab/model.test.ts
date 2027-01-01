@@ -237,6 +237,10 @@ describe('clockNow', () => {
     expect(clockNow(lab, 1000, { simTime: 61 * second, at: 990 })).toBe(61 * second);
   });
 
+  it('does not turn back to a tick that was told before the lab was read', () => {
+    expect(clockNow(lab, 1000, { simTime: 59 * second, at: 990 })).toBe(60 * second);
+  });
+
   it('begins again when the lab was reset after the last tick', () => {
     const reset = { sim_time: 12 * second, speed: 1 };
     expect(clockNow(reset, 5000, { simTime: 900 * second, at: 4900 })).toBe(12 * second);
