@@ -1,0 +1,37 @@
+[
+ {
+  "name": "a device's own name gives a step",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "if (own ? found.index > 0 : !isKnown(name)) continue;",
+  "new": "if (own && found.index > 0) continue;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a gap in the log is passed over",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "|| job.log_dropped === 0) return how;",
+  "new": "|| job.log_dropped >= 0) return how;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a step is announced after steps that may not be all",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "if (!running || !known) return rows;",
+  "new": "if (!running) return rows;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/ApplyStepper.test.tsx"
+ },
+ {
+  "name": "the card of an ordinary change is not told of it",
+  "file": "ui/src/pages/changes/ChangePage.tsx",
+  "old": "how={underwayOn(how, applyJob.data, target.device_id)}",
+  "new": "how={underwayOn({ status: 'known' }, undefined, target.device_id)}",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"ordinary change is at either\""
+ },
+ {
+  "name": "the card does not say that steps are missing",
+  "file": "ui/src/pages/changes/DeviceCard.tsx",
+  "old": "known={missing === undefined}",
+  "new": "known",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"ordinary change is at either\""
+ }
+]
