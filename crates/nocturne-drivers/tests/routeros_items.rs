@@ -421,6 +421,29 @@ fn what_cannot_be_read_is_kept_and_named_and_its_menu_is_left_alone() {
 }
 
 #[test]
+fn an_export_that_is_broken_off_or_damaged_anywhere_is_still_read_and_kept() {
+    for text in [PLAIN_7, TERSE_6] {
+        for (at, letter) in text.char_indices().step_by(397) {
+            let mut damaged = text.to_string();
+            damaged.replace_range(at..at + letter.len_utf8(), "\"");
+            for odd in [&text[at..], damaged.as_str()] {
+                let words = odd.split_whitespace().count();
+                let config = Config::read(odd);
+                assert!(
+                    (words == 0) == config.lines().is_empty() || odd.starts_with('#'),
+                    "at {at}: {odd}"
+                );
+                work_out(text, odd, Mode::Exact);
+            }
+            // What was broken off says what it says as far as it goes.
+            let once = Config::read(&text[..at]).lines();
+            let again = Config::read(&once.join("\n")).lines();
+            assert_eq!(once, again, "at {at}");
+        }
+    }
+}
+
+#[test]
 fn text_reaches_both_versions_as_it_was_written() {
     // Version 6 takes a `?` for a question even in quotes and throws away
     // letters that are not ASCII; `$` and `[` are code on both.

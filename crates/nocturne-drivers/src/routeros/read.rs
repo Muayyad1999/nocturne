@@ -314,9 +314,10 @@ pub fn read(text: &str) -> Vec<Line> {
             lines.push(unread(&path, &statement, OPEN));
             continue;
         }
-        if path == menu || path.starts_with(&menu) {
+        if path.starts_with(&menu) {
             entered = None;
         }
+        lines.extend(entered.take());
         // A menu that is entered with a command stays entered only for it.
         let verb = words[at].rsplit('/').next().unwrap_or_default().to_string();
         let name = menu_name(&path);
