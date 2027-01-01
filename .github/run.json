@@ -1,0 +1,1 @@
+{"server": "isp", "commands": ["cargo test -p nocturne-isp --no-fail-fast", "cargo test -p nocturne-assistant --no-fail-fast"], "tests": [], "keep": []}
