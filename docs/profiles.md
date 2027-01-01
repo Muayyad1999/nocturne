@@ -440,7 +440,7 @@ go on showing that name.
   it is. When the answer is a type with a suffix, Nocturne signs out and in
   again with it before it reads anything else, because without the options a
   listing may be cut to the width of a terminal. That happens once; from then
-  on the type is known. (Not on a serial line, which the session that is ending
+  on the type is known, until the device is given another address. (Not on a serial line, which the session that is ending
   may still hold: what is read in the very session that identified the device
   can have its rows broken there. Set the type of such a device yourself.)
 * When a login is refused, the error names both the name that was sent

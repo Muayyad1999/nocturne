@@ -728,7 +728,11 @@ async fn cli_staged(
             .await
             .map_err(|err| logging_in(login_error(&device, err)))?;
             let platform = session.platform().clone();
-            if is_identified(&detection) {
+            // Somebody may have given the device another address meanwhile (or
+            // deleted it): then this is the type of what stood at the old one.
+            let still_there =
+                inventory::get(app, &device.id).is_ok_and(|now| now.address == device.address);
+            if is_identified(&detection) && still_there {
                 let id = platform.profile.id.clone();
                 inventory::update_state(app, &device.id, |state| state.detected_profile = Some(id))
                     .map_err(logging_in)?;
@@ -741,10 +745,8 @@ async fn cli_staged(
             // again, once, with the credential it has just accepted. Not on a
             // serial line: the port may still be held by the session that is
             // ending, and could not be opened again.
-            let login = &platform.profile.cli.login;
             if is_identified(&detection)
-                && matches!(device.transport, Transport::Ssh | Transport::Telnet)
-                && login.login_name(&credential.username) != credential.username
+                && signs_in_again(device.transport, &platform, &credential.username)
             {
                 session.close_and_wait(SIGN_OUT_WAIT).await;
                 let (session, info) = sign_in(platform).await?;
@@ -774,6 +776,14 @@ async fn cli_staged(
 /// How long a device gets to end the session that identified it, before it is
 /// signed in to again.
 const SIGN_OUT_WAIT: Duration = Duration::from_secs(3);
+
+/// Whether a device that has just said what it is has to be signed in to once
+/// more: its type takes options behind the user name, and the line can be
+/// opened a second time.
+fn signs_in_again(transport: Transport, platform: &Platform, username: &str) -> bool {
+    matches!(transport, Transport::Ssh | Transport::Telnet)
+        && platform.profile.cli.login.login_name(username) != username
+}
 
 /// Whether probing found out what the device is, rather than that nothing fits.
 fn is_identified(detection: &Detection) -> bool {

@@ -36,6 +36,9 @@ struct Router {
     inside: Arc<Mutex<bool>>,
     /// Somebody locks the vault of this app while a session is being ended.
     locks: Option<App>,
+    /// Somebody gives every device of this app another address while it is
+    /// being asked what it is.
+    moves: Option<App>,
 }
 
 impl Router {
@@ -142,6 +145,15 @@ impl Router {
                     *self.inside.lock() = false;
                     let _ = backend.output.send(Output::Closed { reason: None }).await;
                     return;
+                }
+                if let Some(app) = &self.moves
+                    && command == "/system resource print"
+                {
+                    let devices = app.rpc("devices.list", json!({})).await.unwrap();
+                    let id = &devices.as_array().unwrap()[0]["id"];
+                    app.rpc("devices.update", json!({"id": id, "address": "localhost"}))
+                        .await
+                        .unwrap();
                 }
                 let answer = self.answer(command.trim());
                 let mut text = format!("{command}\r\n").into_bytes();
@@ -291,6 +303,55 @@ async fn a_device_is_identified_with_the_plain_name_and_read_with_the_options() 
         session.close().await;
         assert_eq!(router.signed_in(), names);
     }
+}
+
+/// The type Nocturne found for the device by itself, as a screen is told.
+async fn found_type(app: &App, id: &str) -> Value {
+    let device = app.rpc("devices.get", json!({"id": id})).await.unwrap();
+    device["state"]["detected_profile"].clone()
+}
+
+#[tokio::test]
+async fn a_device_at_another_address_is_asked_again_what_it_is() {
+    let router = Router::default();
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let tested = app.rpc("devices.test", json!({"id": id})).await.unwrap();
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(found_type(&app, &id).await, "mikrotik_routeros");
+
+    // Another name, and the same address sent along by the form: nothing moved.
+    let named = json!({"id": id, "name": "core", "address": "127.0.0.1"});
+    app.rpc("devices.update", named).await.unwrap();
+    assert_eq!(found_type(&app, &id).await, "mikrotik_routeros");
+
+    let moved = json!({"id": id, "address": "localhost"});
+    let answer = app.rpc("devices.update", moved).await.unwrap();
+    assert_eq!(answer["state"]["detected_profile"], Value::Null);
+    assert_eq!(found_type(&app, &id).await, Value::Null);
+
+    // What a person set is not Nocturne's to take back.
+    let set = json!({"id": id, "profile": "mikrotik_routeros"});
+    app.rpc("devices.update", set).await.unwrap();
+    let back = json!({"id": id, "address": "127.0.0.1"});
+    let answer = app.rpc("devices.update", back).await.unwrap();
+    assert_eq!(answer["profile"], "mikrotik_routeros");
+}
+
+#[tokio::test]
+async fn what_stood_at_the_old_address_is_not_remembered_for_the_new_one() {
+    let (app, credential) = app_as("admin").await;
+    let router = Router {
+        moves: Some(app.clone()),
+        ..Router::default()
+    };
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    assert!(session.detected);
+    session.close().await;
+    assert_eq!(found_type(&app, &id).await, Value::Null);
 }
 
 #[tokio::test]
@@ -498,6 +559,85 @@ async fn a_login_refused_over_telnet_says_which_name_was_typed() {
     }
     assert!(!err.message.contains(".."), "{}", err.message);
     assert!(!err.message.contains(PASSWORD), "{}", err.message);
+}
+
+#[tokio::test]
+async fn only_a_line_that_can_be_opened_twice_is_signed_in_to_again() {
+    let app = builder().build();
+    let type_of = |id: &str| profiles::platform(&app, id).unwrap();
+    let router = type_of("mikrotik_routeros");
+    for (transport, again) in [
+        (Transport::Ssh, true),
+        (Transport::Telnet, true),
+        // The port is held until the far end lets go of it.
+        (Transport::Serial, false),
+        // A lab console is as wide as whoever opens it says, options or not.
+        (Transport::Sim, false),
+    ] {
+        assert_eq!(
+            signs_in_again(transport, &router, "admin"),
+            again,
+            "{transport:?}"
+        );
+    }
+    assert!(!signs_in_again(
+        Transport::Ssh,
+        &type_of("cisco_ios"),
+        "admin"
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_that_hangs_at_the_console_is_not_explained_as_a_refused_name() {
+    // It takes the name and the password and then says nothing more.
+    let (app, credential) = app_as("admin").await;
+    let id = app
+        .rpc(
+            "devices.create",
+            json!({
+                "name": "mute", "address": "127.0.0.1", "transport": "sim",
+                "credential_id": credential, "profile": "mikrotik_routeros",
+                "lab": {"lab_id": "l", "node": "mute"},
+            }),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    app.state::<ConnectState>()
+        .set_sim_connector(Arc::new(Mute));
+    let err = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert!(
+        err.message.contains("check that the device type is right"),
+        "{}",
+        err.message
+    );
+    assert!(
+        !err.message.contains("The name Nocturne gave"),
+        "{}",
+        err.message
+    );
+}
+
+/// A console that asks who is there and has nothing to say to the answer.
+struct Mute;
+
+#[async_trait]
+impl SimConnector for Mute {
+    async fn open(&self, _: &App, _: &LabRef, _: u16, _: u16) -> AppResult<Connection> {
+        let (connection, mut backend) = Connection::pair(ConnectionInfo::default(), 64);
+        tokio::spawn(async move {
+            let data = Output::Data(b"\r\nLogin: ".to_vec().into());
+            let _ = backend.output.send(data).await;
+            while let Some(input) = backend.input.recv().await {
+                if matches!(input, Input::Close) {
+                    return;
+                }
+            }
+        });
+        Ok(connection)
+    }
 }
 
 #[tokio::test]
