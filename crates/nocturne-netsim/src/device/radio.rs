@@ -222,6 +222,71 @@ impl RadioSettings {
         Ok(())
     }
 
+    /// Give a property another value than it has, and always the same one for
+    /// the same settings: what a radio changes that nobody asked it to
+    /// (`Fault::SetAlsoChanges`). It may be one the radio cannot work with.
+    pub(crate) fn drift(&mut self, property: &str) {
+        let other_word = |word: &str| match word.strip_suffix('x') {
+            Some(rest) if !rest.is_empty() => rest.to_string(),
+            _ if word.len() >= 32 => "x".to_string(),
+            _ => format!("{word}x"),
+        };
+        match property {
+            "role" => {
+                self.role = match self.role {
+                    RadioRole::Root => RadioRole::NonRoot,
+                    RadioRole::NonRoot => RadioRole::Off,
+                    RadioRole::Off => RadioRole::Root,
+                }
+            }
+            "ssid" => self.ssid = other_word(&self.ssid),
+            "key" => self.key = other_word(&self.key),
+            "channel" => {
+                let rows: Vec<u32> = self.table().iter().map(|row| row.mhz).collect();
+                let here = match self.channel {
+                    Channel::Mhz(mhz) => rows.iter().position(|row| *row == mhz),
+                    Channel::Auto => None,
+                };
+                let next = here.map_or(0, |at| at + 1);
+                self.channel = rows
+                    .get(next)
+                    .or(rows.first())
+                    .map_or(Channel::Auto, |mhz| Channel::Mhz(*mhz));
+            }
+            "width" => self.width = if self.width == 20 { 40 } else { 20 },
+            "offset" => self.offset = if self.offset == 10 { 0 } else { 10 },
+            "scan-list" => {
+                if self.scan_list.len() > 1 {
+                    self.scan_list.pop();
+                } else if self.scan_list == [ScanEntry::Default] {
+                    let first = self.table().first().map(|row| ScanEntry::Mhz(row.mhz));
+                    self.scan_list = first.into_iter().collect();
+                } else {
+                    self.scan_list = vec![ScanEntry::Default];
+                }
+            }
+            "country" => {
+                let here = COUNTRIES.iter().position(|c| c.code == self.country);
+                let next = here.map_or(0, |at| at + 1) % COUNTRIES.len();
+                self.country = COUNTRIES[next].code;
+            }
+            "regulatory" => {
+                self.regulatory = match self.regulatory {
+                    Regulatory::Normal => Regulatory::Test,
+                    Regulatory::Test => Regulatory::Normal,
+                }
+            }
+            "max-stations" => self.max_stations = self.max_stations % 2007 + 1,
+            "tx-power" => {
+                self.tx_power = match self.tx_power {
+                    0 => CARD_MAX_POWER_DBM as i32,
+                    power => power - 1,
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A property's value as the export line prints it.
     pub(crate) fn value(&self, property: &str) -> String {
         match property {
@@ -491,7 +556,7 @@ impl Mark {
         }
     }
 
-    fn wait_s(self) -> u64 {
+    pub(crate) fn wait_s(self) -> u64 {
         match self {
             Mark::None | Mark::Indoor => 0,
             Mark::Radar => 60,
@@ -606,6 +671,25 @@ mod tests {
             RadioSettings::factory().with_pairs(pairs).unwrap(),
             settings
         );
+    }
+
+    #[test]
+    fn a_property_that_drifts_takes_another_value_that_types_back() {
+        for property in PROPERTIES {
+            let mut settings = RadioSettings::factory();
+            for _ in 0..70 {
+                let before = settings.clone();
+                settings.drift(property);
+                let value = settings.value(property);
+                assert_ne!(value, before.value(property), "{property}");
+                for other in PROPERTIES.iter().filter(|p| **p != property) {
+                    assert_eq!(settings.value(other), before.value(other), "{property}");
+                }
+                let mut typed = before;
+                assert_eq!(typed.set(property, &value), Ok(()), "{property} {value}");
+                assert_eq!(typed, settings);
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,24 @@
+source: LAPI for cameras and recorders, ImageEnhanceInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Image/Enhance",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Brightness": 128,
+   "Contrast": 128,
+   "Saturation": 130,
+   "Sharpness": 153,
+   "ImageRotation": 3,
+   "2DNoiseReduce": 128,
+   "3DNoiseReduce": 128
+  }
+ }
+}

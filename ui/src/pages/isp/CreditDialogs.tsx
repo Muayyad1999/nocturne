@@ -31,6 +31,7 @@ import { toast } from '@/design/Toast';
 import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
 import { dayStart, dayText, offsetName } from './calendar';
+import { sentences } from './closing';
 import {
   allocationChoices,
   CREDIT_NOTE_MEANING,
@@ -49,14 +50,27 @@ import {
 } from './data';
 import { digitsOf, formatMoney, parseAmount } from './money';
 import { useOnOpen } from './opening';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 /** How many customers the picker holds. Beyond this, use the customer's own page. */
 const PICKER = 500;
 
+/** What a credit note would say, when whoever opens the dialog knows it. */
+export interface CreditSuggestion {
+  invoiceId: string;
+  /** The amount as it is typed, in the invoice's currency. */
+  amount: string;
+  reason: string;
+}
+
 export interface CreditDialogProps {
   open: boolean;
   onClose: () => void;
+  /** Filled in when the dialog opens, and still theirs to change. */
+  suggest?: CreditSuggestion | null;
+  /** Told of the note once it is written. */
+  onIssued?: (credit: CreditNote) => void;
   /** Fixed when the dialog is opened from a customer or an invoice. */
   customerId?: string;
   /** The customer's currency, when it is known without asking. */
@@ -66,7 +80,15 @@ export interface CreditDialogProps {
 }
 
 /** Issue a credit note: against an invoice, or on the account. */
-export function CreditDialog({ open, onClose, customerId, currency, invoice }: CreditDialogProps) {
+export function CreditDialog({
+  open,
+  onClose,
+  customerId,
+  currency,
+  invoice,
+  suggest = null,
+  onIssued,
+}: CreditDialogProps) {
   const currencies = useCurrencies();
   const calendar = useCalendar();
   const issue = useIssueCredit();
@@ -91,9 +113,9 @@ export function CreditDialog({ open, onClose, customerId, currency, invoice }: C
   // before the answer does.
   useOnOpen(open, () => {
     setCustomer(customerId ?? null);
-    setInvoiceId(invoice?.id ?? '');
-    setAmount('');
-    setReason('');
+    setInvoiceId(invoice?.id ?? suggest?.invoiceId ?? '');
+    setAmount(suggest?.amount ?? '');
+    setReason(suggest?.reason ?? '');
     setNote('');
     setAt('');
     reset();
@@ -148,12 +170,13 @@ export function CreditDialog({ open, onClose, customerId, currency, invoice }: C
           {
             description:
               issued.warnings.length > 0
-                ? issued.warnings.join(' ')
+                ? sentences(issued.warnings)
                 : issued.invoice
                   ? `${formatMoney(issued.invoice.outstanding)} is outstanding on that invoice now.`
                   : undefined,
           },
         );
+        onIssued?.(issued.credit);
         onClose();
       },
     });
@@ -178,7 +201,7 @@ export function CreditDialog({ open, onClose, customerId, currency, invoice }: C
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
+        <Refused error={issue.error} />
 
         {customerId === undefined && (
           <Field
@@ -358,7 +381,7 @@ export function VoidCreditDialog({
       }
     >
       <div className={styles.form}>
-        {voidIt.error && <p className={styles.error}>{voidIt.error.message}</p>}
+        <Refused error={voidIt.error} />
         <Field
           label="Reason"
           required
@@ -430,7 +453,7 @@ export function AllocateCreditDialog({
                       {
                         description:
                           allocated.warnings.length > 0
-                            ? allocated.warnings.join(' ')
+                            ? sentences(allocated.warnings)
                             : allocated.invoice
                               ? `${formatMoney(allocated.invoice.outstanding)} is outstanding on it now.`
                               : undefined,
@@ -448,7 +471,7 @@ export function AllocateCreditDialog({
       }
     >
       <div className={styles.form}>
-        {allocate.error && <p className={styles.error}>{allocate.error.message}</p>}
+        <Refused error={allocate.error} />
         <Field
           label="Invoice"
           required

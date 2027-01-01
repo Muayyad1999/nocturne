@@ -1,0 +1,17 @@
+source: HTTP API 3.35, 5.4.1, its table of fields
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoInWhiteBalance[0][0].Mode=Auto
+table.VideoInWhiteBalance[0][0].GainRed=50
+table.VideoInWhiteBalance[0][0].GainBlue=50
+table.VideoInWhiteBalance[0][0].GainGreen=50
+table.VideoInWhiteBalance[0][1].Mode=Auto
+table.VideoInWhiteBalance[0][1].GainRed=50
+table.VideoInWhiteBalance[0][1].GainBlue=50
+table.VideoInWhiteBalance[0][1].GainGreen=50
+table.VideoInWhiteBalance[0][2].Mode=Auto
+table.VideoInWhiteBalance[0][2].GainRed=50
+table.VideoInWhiteBalance[0][2].GainBlue=50
+table.VideoInWhiteBalance[0][2].GainGreen=50

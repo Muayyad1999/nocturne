@@ -266,7 +266,8 @@ impl Isp {
     /// Put a customer on a tariff. `started_at` defaults to over a year ago,
     /// so the subscription is in force for any period a test invoices — a
     /// subscription that starts now covers none of last month, which is
-    /// correct and useless as a fixture.
+    /// correct and useless as a fixture. A test that names the month it bills
+    /// passes [`START_OF_2025`].
     pub async fn subscribe(
         &self,
         customer_id: &str,
@@ -340,6 +341,12 @@ impl Isp {
 }
 
 pub const DAY_MS: i64 = 86_400_000;
+
+/// 2025-01-01T00:00:00Z: since when a customer has a plan whom a test bills
+/// for a month it names. [`Isp::subscribe`]'s default moves with the clock,
+/// and a month that is written down does not: such a test passes for 400
+/// days and then never again.
+pub const START_OF_2025: i64 = 1_735_689_600_000;
 
 /// A 31-day window ending now, which is one monthly billing period.
 pub fn last_month() -> (i64, i64) {

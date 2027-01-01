@@ -2,9 +2,34 @@
 
 use crate::api::{Fault, FaultId, LabError, LinkId, NodeId, SimTime};
 use crate::catalog::Role;
-use crate::device::radio::{CARD_HIGH_MHZ, CARD_LOW_MHZ};
+use crate::device::radio::{CARD_HIGH_MHZ, CARD_LOW_MHZ, PROPERTIES};
 use crate::ifname::IfId;
 use crate::sim::{Event, World};
+
+/// As far as a fault moves a clock, either way: ten years. Dates stay dates.
+const LARGEST_CLOCK_STEP_S: u64 = 315_360_000;
+
+/// What the faults that stand on a node make of it, kept on the node because
+/// its commands see nothing beyond it (`World::refresh_node_faults`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NodeFaults {
+    /// How its schedule goes wrong.
+    pub(crate) runs_at_once: bool,
+    pub(crate) runs_late_s: u32,
+    pub(crate) due_early: bool,
+    pub(crate) no_next_run: bool,
+    pub(crate) keeps_entry: bool,
+    pub(crate) remove_keeps_entry: bool,
+    pub(crate) stops_after_remove: bool,
+    /// Properties of its radio that are not stored, and that change unasked.
+    pub(crate) not_taken: Vec<&'static str>,
+    pub(crate) also_changes: Vec<&'static str>,
+    pub(crate) clock_ahead_s: i64,
+}
+
+fn property_named(word: &str) -> Option<&'static str> {
+    PROPERTIES.iter().find(|p| **p == word).copied()
+}
 
 impl World {
     pub(crate) fn inject(&mut self, fault: Fault) -> Result<FaultId, LabError> {
@@ -47,7 +72,31 @@ impl World {
                     )));
                 }
             }
-            Fault::ScanNeverEnds { node } => self.radio_node(*node)?,
+            Fault::ScanNeverEnds { node }
+            | Fault::GuardRunsAtOnce { node }
+            | Fault::GuardRunsLate { node, .. }
+            | Fault::GuardDueEarly { node }
+            | Fault::GuardNoNextRun { node }
+            | Fault::GuardKeepsEntry { node }
+            | Fault::GuardRemoveKeepsEntry { node }
+            | Fault::GuardStopsAfterRemove { node } => self.radio_node(*node)?,
+            Fault::SettingNotTaken { node, property }
+            | Fault::SetAlsoChanges { node, property } => {
+                self.radio_node(*node)?;
+                if property_named(property).is_none() {
+                    return Err(LabError::Unsupported(format!(
+                        "a lab radio has no property \"{property}\""
+                    )));
+                }
+            }
+            Fault::ClockStep { node, by_s } => {
+                self.radio_node(*node)?;
+                if by_s.unsigned_abs() > LARGEST_CLOCK_STEP_S {
+                    return Err(LabError::Unsupported(format!(
+                        "a clock is stepped by ten years at most ({LARGEST_CLOCK_STEP_S} s), not by {by_s} s"
+                    )));
+                }
+            }
             Fault::Interferer { source } => self.check_interferer(source)?,
         }
         let id = self.next_fault;
@@ -74,6 +123,16 @@ impl World {
             // A scan looks for it when its last round is done.
             Fault::ScanNeverEnds { .. } => {}
             Fault::Interferer { .. } => self.refresh_air(),
+            Fault::GuardRunsAtOnce { node }
+            | Fault::GuardRunsLate { node, .. }
+            | Fault::GuardDueEarly { node }
+            | Fault::GuardNoNextRun { node }
+            | Fault::GuardKeepsEntry { node }
+            | Fault::GuardRemoveKeepsEntry { node }
+            | Fault::GuardStopsAfterRemove { node }
+            | Fault::SettingNotTaken { node, .. }
+            | Fault::SetAlsoChanges { node, .. }
+            | Fault::ClockStep { node, .. } => self.refresh_node_faults(node),
         }
         self.touch();
         self.reconcile();
@@ -112,9 +171,56 @@ impl World {
             Fault::HighCpu { node, .. } => self.refresh_cpu_fault(node),
             Fault::InterfaceErrors { .. } | Fault::Radar { .. } | Fault::ScanNeverEnds { .. } => {}
             Fault::Interferer { .. } => self.refresh_air(),
+            Fault::GuardRunsAtOnce { node }
+            | Fault::GuardRunsLate { node, .. }
+            | Fault::GuardDueEarly { node }
+            | Fault::GuardNoNextRun { node }
+            | Fault::GuardKeepsEntry { node }
+            | Fault::GuardRemoveKeepsEntry { node }
+            | Fault::GuardStopsAfterRemove { node }
+            | Fault::SettingNotTaken { node, .. }
+            | Fault::SetAlsoChanges { node, .. }
+            | Fault::ClockStep { node, .. } => self.refresh_node_faults(node),
         }
         self.touch();
         self.reconcile();
+    }
+
+    /// Work out again what the faults that stand on a node make of it. Two of
+    /// one kind do not undo each other: the longer wait counts, and clock steps
+    /// add up.
+    fn refresh_node_faults(&mut self, id: NodeId) {
+        let mut all = NodeFaults::default();
+        for fault in self.faults.values() {
+            match fault {
+                Fault::GuardRunsAtOnce { node } if *node == id => all.runs_at_once = true,
+                Fault::GuardRunsLate { node, by_s } if *node == id => {
+                    all.runs_late_s = all.runs_late_s.max(*by_s);
+                }
+                Fault::GuardDueEarly { node } if *node == id => all.due_early = true,
+                Fault::GuardNoNextRun { node } if *node == id => all.no_next_run = true,
+                Fault::GuardKeepsEntry { node } if *node == id => all.keeps_entry = true,
+                Fault::GuardRemoveKeepsEntry { node } if *node == id => {
+                    all.remove_keeps_entry = true;
+                }
+                Fault::GuardStopsAfterRemove { node } if *node == id => {
+                    all.stops_after_remove = true;
+                }
+                Fault::SettingNotTaken { node, property } if *node == id => {
+                    all.not_taken.extend(property_named(property));
+                }
+                Fault::SetAlsoChanges { node, property } if *node == id => {
+                    all.also_changes.extend(property_named(property));
+                }
+                Fault::ClockStep { node, by_s } if *node == id => {
+                    all.clock_ahead_s = all.clock_ahead_s.saturating_add(*by_s);
+                }
+                _ => {}
+            }
+        }
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.faulty = all;
+        }
     }
 
     /// The strongest active `HighCpu` fault on a node decides its extra load.
