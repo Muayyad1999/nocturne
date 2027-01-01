@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a PIN in the line above the rows becomes a building",
+  "file": "crates/nocturne-cabling/src/read/layout.rs",
+  "old": "let secret = looks_like_a_secret(text);",
+  "new": "let secret = looks_like_a_secret(text).filter(|_| text.is_empty());",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "the second block throws the first away",
+  "file": "crates/nocturne-cabling/src/read/layout.rs",
+  "old": " && !are_the_same(&lines[before], line)",
+  "new": " && (before == at || !line.cells.is_empty())",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "the comma behind SW-1 is in a number",
+  "file": "crates/nocturne-cabling/src/read/grid.rs",
+  "old": "                && ends_in_a_number(before);",
+  "new": "                && (before.is_empty() || ends_in_a_number(before) || before.ends_with(|ch: char| ch.is_ascii_digit()));",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "admin beside a password is a building",
+  "file": "crates/nocturne-cabling/src/read/columns.rs",
+  "old": "let plain = if self.is_who_logs_in(index) {",
+  "new": "let plain = if self.is_who_logs_in(index) && profile.filled == 0 {",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "four numbers in front say how deep",
+  "file": "crates/nocturne-cabling/src/read/outline.rs",
+  "old": "        && !lines.clone().all(begins_with_an_address);",
+  "new": "        && (lines.clone().count() > 1 || !lines.clone().all(begins_with_an_address));",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "POE-01 says how many ports",
+  "file": "crates/nocturne-cabling/src/read/profile.rs",
+  "old": "    if is_called_so {\n        return false;",
+  "new": "    if is_called_so && text.is_empty() {\n        return false;",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "what hangs on a row with a question is stopped and not waiting",
+  "file": "crates/nocturne-cabling/src/read/whole.rs",
+  "old": ".find(|n| status.get(n) == Some(&RowStatus::Ask))",
+  "new": ".find(|n| status.get(n) == Some(&RowStatus::Same))",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "a held cell leaves with the CSV of the rest",
+  "file": "crates/nocturne-cabling/src/read/whole.rs",
+  "old": "if of_column().any(|cell| cell.held) {",
+  "new": "if of_column().any(|cell| cell.held && cell.text.is_some()) {",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "one table of another version stops every list",
+  "file": "crates/nocturne-places/src/read/remember.rs",
+  "old": "    let all: BTreeMap<String, Vec<Value>> = app.store().kv_get(KEPT_IN)?.unwrap_or_default();\n",
+  "new": "    let all: BTreeMap<String, Vec<Value>> = app.store().kv_get(KEPT_IN)?.unwrap_or_default();\n    app.store().kv_get::<Everybody>(KEPT_IN)?;\n",
+  "test": "cargo test -p nocturne-places --lib --test places read"
+ },
+ {
+  "name": "a password in the row of the headings is remembered",
+  "file": "crates/nocturne-cabling/src/read/whole.rs",
+  "old": "        if is_secret {\n            return String::new();",
+  "new": "        if is_secret && cell.is_empty() {\n            return String::new();",
+  "test": "cargo test -p nocturne-places --lib --test places read"
+ },
+ {
+  "name": "null takes nothing back",
+  "file": "crates/nocturne-places/src/read/paper.rs",
+  "old": "                    if value.is_null() {\n                        there.remove(&key);",
+  "new": "                    if value.is_null() {\n                        there.contains_key(&key);",
+  "test": "cargo test -p nocturne-places --lib --test places read"
+ }
+]
