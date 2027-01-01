@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl">
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetImagingSettingsResponse xmlns="http://www.onvif.org/ver20/imaging/wsdl">
+      <ImagingSettings xmlns="http://www.onvif.org/ver20/imaging/wsdl">
+        <BacklightCompensation xmlns="http://www.onvif.org/ver10/schema">
+          <Mode xmlns="http://www.onvif.org/ver10/schema">OFF</Mode>
+        </BacklightCompensation>
+        <Brightness xmlns="http://www.onvif.org/ver10/schema">128.00</Brightness>
+        <ColorSaturation xmlns="http://www.onvif.org/ver10/schema">128.00</ColorSaturation>
+        <Contrast xmlns="http://www.onvif.org/ver10/schema">128.00</Contrast>
+        <Focus xmlns="http://www.onvif.org/ver10/schema">
+          <AutoFocusMode xmlns="http://www.onvif.org/ver10/schema">AUTO</AutoFocusMode>
+          <DefaultSpeed xmlns="http://www.onvif.org/ver10/schema">4.00</DefaultSpeed>
+        </Focus>
+      </ImagingSettings>
+    </GetImagingSettingsResponse>
+  </Body>
+</Envelope>

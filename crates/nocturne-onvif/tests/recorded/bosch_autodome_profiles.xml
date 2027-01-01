@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:trt="http://www.onvif.org/ver10/media/wsdl" _xmlns:tns1="http://www.onvif.org/ver10/topics" _xmlns:wstop="http://docs.oasis-open.org/wsn/t-1" _xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" _xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl" _xmlns:axt="http://www.onvif.org/ver20/analytics">
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetProfilesResponse xmlns="http://www.onvif.org/ver10/media/wsdl">
+      <Profiles xmlns="http://www.onvif.org/ver10/media/wsdl" token="0" fixed="false">
+        <Name xmlns="http://www.onvif.org/ver10/schema">H26x_L1S1</Name>
+        <VideoSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">Camera_1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">1</SourceToken>
+          <Bounds xmlns="http://www.onvif.org/ver10/schema" x="0" y="0" width="1920" height="1080"></Bounds>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <Rotate xmlns="http://www.onvif.org/ver10/schema">
+              <Mode xmlns="http://www.onvif.org/ver10/schema">OFF</Mode>
+            </Rotate>
+          </Extension>
+        </VideoSourceConfiguration>
+        <AudioSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">AudioSource 1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">1</SourceToken>
+        </AudioSourceConfiguration>
+        <VideoEncoderConfiguration xmlns="http://www.onvif.org/ver10/schema" token="H26x_L1S1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">SD Balanced</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">1</UseCount>
+          <Encoding xmlns="http://www.onvif.org/ver10/schema">H264</Encoding>
+          <Resolution xmlns="http://www.onvif.org/ver10/schema">
+            <Width xmlns="http://www.onvif.org/ver10/schema">1536</Width>
+            <Height xmlns="http://www.onvif.org/ver10/schema">864</Height>
+          </Resolution>
+          <Quality xmlns="http://www.onvif.org/ver10/schema">50.00</Quality>
+          <RateControl xmlns="http://www.onvif.org/ver10/schema">
+            <FrameRateLimit xmlns="http://www.onvif.org/ver10/schema">30</FrameRateLimit>
+            <EncodingInterval xmlns="http://www.onvif.org/ver10/schema">1</EncodingInterval>
+            <BitrateLimit xmlns="http://www.onvif.org/ver10/schema">1400</BitrateLimit>
+          </RateControl>
+          <H264 xmlns="http://www.onvif.org/ver10/schema">
+            <GovLength xmlns="http://www.onvif.org/ver10/schema">60</GovLength>
+            <H264Profile xmlns="http://www.onvif.org/ver10/schema">Main</H264Profile>
+          </H264>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">60010</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">64</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </VideoEncoderConfiguration>
+        <PTZConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">PTZConfig_1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <NodeToken xmlns="http://www.onvif.org/ver10/schema">1</NodeToken>
+          <DefaultAbsolutePantTiltPositionSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</DefaultAbsolutePantTiltPositionSpace>
+          <DefaultAbsoluteZoomPositionSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</DefaultAbsoluteZoomPositionSpace>
+          <DefaultRelativePanTiltTranslationSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/TranslationGenericSpace</DefaultRelativePanTiltTranslationSpace>
+          <DefaultRelativeZoomTranslationSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/TranslationGenericSpace</DefaultRelativeZoomTranslationSpace>
+          <DefaultContinuousPanTiltVelocitySpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</DefaultContinuousPanTiltVelocitySpace>
+          <DefaultContinuousZoomVelocitySpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace</DefaultContinuousZoomVelocitySpace>
+          <DefaultPTZSpeed xmlns="http://www.onvif.org/ver10/schema">
+            <PanTilt xmlns="http://www.onvif.org/ver10/schema" x="1.00" y="1.00" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/GenericSpeedSpace"></PanTilt>
+          </DefaultPTZSpeed>
+          <DefaultPTZTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</DefaultPTZTimeout>
+          <PanTiltLimits xmlns="http://www.onvif.org/ver10/schema">
+            <Range xmlns="http://www.onvif.org/ver10/schema">
+              <URI xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</URI>
+              <XRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">-1.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </XRange>
+              <YRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">-1.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </YRange>
+            </Range>
+          </PanTiltLimits>
+          <ZoomLimits xmlns="http://www.onvif.org/ver10/schema">
+            <Range xmlns="http://www.onvif.org/ver10/schema">
+              <URI xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</URI>
+              <XRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">0.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </XRange>
+            </Range>
+          </ZoomLimits>
+        </PTZConfiguration>
+        <MetadataConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1" CompressionType="None" GeoLocation="true" ShapePolygon="true">
+          <Name xmlns="http://www.onvif.org/ver10/schema">MetadataConfig 1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">0</UseCount>
+          <PTZStatus xmlns="http://www.onvif.org/ver10/schema">
+            <Status xmlns="http://www.onvif.org/ver10/schema">false</Status>
+            <Position xmlns="http://www.onvif.org/ver10/schema">false</Position>
+          </PTZStatus>
+          <Events xmlns="http://www.onvif.org/ver10/schema"></Events>
+          <Analytics xmlns="http://www.onvif.org/ver10/schema">true</Analytics>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">60000</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">64</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </MetadataConfiguration>
+      </Profiles>
+      <Profiles xmlns="http://www.onvif.org/ver10/media/wsdl" token="1" fixed="false">
+        <Name xmlns="http://www.onvif.org/ver10/schema">H26x_L1S2</Name>
+        <VideoSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">Camera_1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">1</SourceToken>
+          <Bounds xmlns="http://www.onvif.org/ver10/schema" x="0" y="0" width="1920" height="1080"></Bounds>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <Rotate xmlns="http://www.onvif.org/ver10/schema">
+              <Mode xmlns="http://www.onvif.org/ver10/schema">OFF</Mode>
+            </Rotate>
+          </Extension>
+        </VideoSourceConfiguration>
+        <AudioSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">AudioSource 1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">1</SourceToken>
+        </AudioSourceConfiguration>
+        <VideoEncoderConfiguration xmlns="http://www.onvif.org/ver10/schema" token="H26x_L1S2">
+          <Name xmlns="http://www.onvif.org/ver10/schema">SD Balanced</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">1</UseCount>
+          <Encoding xmlns="http://www.onvif.org/ver10/schema">H264</Encoding>
+          <Resolution xmlns="http://www.onvif.org/ver10/schema">
+            <Width xmlns="http://www.onvif.org/ver10/schema">1536</Width>
+            <Height xmlns="http://www.onvif.org/ver10/schema">864</Height>
+          </Resolution>
+          <Quality xmlns="http://www.onvif.org/ver10/schema">50.00</Quality>
+          <RateControl xmlns="http://www.onvif.org/ver10/schema">
+            <FrameRateLimit xmlns="http://www.onvif.org/ver10/schema">30</FrameRateLimit>
+            <EncodingInterval xmlns="http://www.onvif.org/ver10/schema">1</EncodingInterval>
+            <BitrateLimit xmlns="http://www.onvif.org/ver10/schema">1400</BitrateLimit>
+          </RateControl>
+          <H264 xmlns="http://www.onvif.org/ver10/schema">
+            <GovLength xmlns="http://www.onvif.org/ver10/schema">60</GovLength>
+            <H264Profile xmlns="http://www.onvif.org/ver10/schema">Main</H264Profile>
+          </H264>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">60020</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">64</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </VideoEncoderConfiguration>
+        <PTZConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">PTZConfig_1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <NodeToken xmlns="http://www.onvif.org/ver10/schema">1</NodeToken>
+          <DefaultAbsolutePantTiltPositionSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</DefaultAbsolutePantTiltPositionSpace>
+          <DefaultAbsoluteZoomPositionSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</DefaultAbsoluteZoomPositionSpace>
+          <DefaultRelativePanTiltTranslationSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/TranslationGenericSpace</DefaultRelativePanTiltTranslationSpace>
+          <DefaultRelativeZoomTranslationSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/TranslationGenericSpace</DefaultRelativeZoomTranslationSpace>
+          <DefaultContinuousPanTiltVelocitySpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</DefaultContinuousPanTiltVelocitySpace>
+          <DefaultContinuousZoomVelocitySpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace</DefaultContinuousZoomVelocitySpace>
+          <DefaultPTZSpeed xmlns="http://www.onvif.org/ver10/schema">
+            <PanTilt xmlns="http://www.onvif.org/ver10/schema" x="1.00" y="1.00" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/GenericSpeedSpace"></PanTilt>
+          </DefaultPTZSpeed>
+          <DefaultPTZTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</DefaultPTZTimeout>
+          <PanTiltLimits xmlns="http://www.onvif.org/ver10/schema">
+            <Range xmlns="http://www.onvif.org/ver10/schema">
+              <URI xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</URI>
+              <XRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">-1.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </XRange>
+              <YRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">-1.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </YRange>
+            </Range>
+          </PanTiltLimits>
+          <ZoomLimits xmlns="http://www.onvif.org/ver10/schema">
+            <Range xmlns="http://www.onvif.org/ver10/schema">
+              <URI xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</URI>
+              <XRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">0.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </XRange>
+            </Range>
+          </ZoomLimits>
+        </PTZConfiguration>
+      </Profiles>
+      <Profiles xmlns="http://www.onvif.org/ver10/media/wsdl" token="2" fixed="false">
+        <Name xmlns="http://www.onvif.org/ver10/schema">JPEG_L1S3</Name>
+        <VideoSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">Camera_1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">1</SourceToken>
+          <Bounds xmlns="http://www.onvif.org/ver10/schema" x="0" y="0" width="1920" height="1080"></Bounds>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <Rotate xmlns="http://www.onvif.org/ver10/schema">
+              <Mode xmlns="http://www.onvif.org/ver10/schema">OFF</Mode>
+            </Rotate>
+          </Extension>
+        </VideoSourceConfiguration>
+        <AudioSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">AudioSource 1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">1</SourceToken>
+        </AudioSourceConfiguration>
+        <VideoEncoderConfiguration xmlns="http://www.onvif.org/ver10/schema" token="JPEG_L1S3">
+          <Name xmlns="http://www.onvif.org/ver10/schema">HD Image Optimized</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">1</UseCount>
+          <Encoding xmlns="http://www.onvif.org/ver10/schema">JPEG</Encoding>
+          <Resolution xmlns="http://www.onvif.org/ver10/schema">
+            <Width xmlns="http://www.onvif.org/ver10/schema">1536</Width>
+            <Height xmlns="http://www.onvif.org/ver10/schema">864</Height>
+          </Resolution>
+          <Quality xmlns="http://www.onvif.org/ver10/schema">70.00</Quality>
+          <RateControl xmlns="http://www.onvif.org/ver10/schema">
+            <FrameRateLimit xmlns="http://www.onvif.org/ver10/schema">1</FrameRateLimit>
+            <EncodingInterval xmlns="http://www.onvif.org/ver10/schema">1</EncodingInterval>
+            <BitrateLimit xmlns="http://www.onvif.org/ver10/schema">6000</BitrateLimit>
+          </RateControl>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">60030</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">64</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </VideoEncoderConfiguration>
+        <PTZConfiguration xmlns="http://www.onvif.org/ver10/schema" token="1">
+          <Name xmlns="http://www.onvif.org/ver10/schema">PTZConfig_1</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <NodeToken xmlns="http://www.onvif.org/ver10/schema">1</NodeToken>
+          <DefaultAbsolutePantTiltPositionSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</DefaultAbsolutePantTiltPositionSpace>
+          <DefaultAbsoluteZoomPositionSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</DefaultAbsoluteZoomPositionSpace>
+          <DefaultRelativePanTiltTranslationSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/TranslationGenericSpace</DefaultRelativePanTiltTranslationSpace>
+          <DefaultRelativeZoomTranslationSpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/TranslationGenericSpace</DefaultRelativeZoomTranslationSpace>
+          <DefaultContinuousPanTiltVelocitySpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace</DefaultContinuousPanTiltVelocitySpace>
+          <DefaultContinuousZoomVelocitySpace xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace</DefaultContinuousZoomVelocitySpace>
+          <DefaultPTZSpeed xmlns="http://www.onvif.org/ver10/schema">
+            <PanTilt xmlns="http://www.onvif.org/ver10/schema" x="1.00" y="1.00" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/GenericSpeedSpace"></PanTilt>
+          </DefaultPTZSpeed>
+          <DefaultPTZTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</DefaultPTZTimeout>
+          <PanTiltLimits xmlns="http://www.onvif.org/ver10/schema">
+            <Range xmlns="http://www.onvif.org/ver10/schema">
+              <URI xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace</URI>
+              <XRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">-1.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </XRange>
+              <YRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">-1.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </YRange>
+            </Range>
+          </PanTiltLimits>
+          <ZoomLimits xmlns="http://www.onvif.org/ver10/schema">
+            <Range xmlns="http://www.onvif.org/ver10/schema">
+              <URI xmlns="http://www.onvif.org/ver10/schema">http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace</URI>
+              <XRange xmlns="http://www.onvif.org/ver10/schema">
+                <Min xmlns="http://www.onvif.org/ver10/schema">0.00</Min>
+                <Max xmlns="http://www.onvif.org/ver10/schema">1.00</Max>
+              </XRange>
+            </Range>
+          </ZoomLimits>
+        </PTZConfiguration>
+      </Profiles>
+    </GetProfilesResponse>
+  </Body>
+</Envelope>
