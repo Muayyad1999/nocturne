@@ -3078,7 +3078,7 @@ collect:
             ("wlan1", "show_radio_interface_status@wlan1"),
             ("0/1", "show_radio_interface_status@0%2F1"),
             ("0_1", "show_radio_interface_status@0_1"),
-            ("Türm A", "show_radio_interface_status@T%C3%BCrm%20A"),
+            ("Turm A", "show_radio_interface_status@Turm%20A"),
         ] {
             assert_eq!(row_slug(status, interface), name);
             assert_eq!(
@@ -3086,6 +3086,11 @@ collect:
                 Ok(format!("show radio {interface} status"))
             );
         }
+        // A name that is asked for on no device is spelled out all the same.
+        assert_eq!(
+            row_slug(status, "Türm"),
+            "show_radio_interface_status@T%C3%BCrm"
+        );
         assert_eq!(
             recorded_command(&platform, "show_radio_brief"),
             Ok("show radio brief".to_string())
@@ -3106,6 +3111,10 @@ collect:
             ),
             ("show_radio_interface_status@", "never asks for this radio"),
             ("show_radio_interface_status@0%2", "two hexadecimal digits"),
+            (
+                "show_radio_interface_status@T%C3%BCrm",
+                "letters beyond ASCII",
+            ),
         ] {
             let error = recorded_command(&platform, name).unwrap_err();
             assert!(error.contains(reason), "{name}: {error}");
