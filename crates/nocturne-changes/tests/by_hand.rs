@@ -170,7 +170,11 @@ async fn before_approval_the_plan_says_that_nothing_takes_a_line_back_and_the_na
     )
     .await
     .unwrap();
-    load(&lab, "R1", BASE_CONFIG);
+    load(
+        &lab,
+        "R1",
+        &BASE_CONFIG.replace("hostname SW1", "hostname R1"),
+    );
     let other = planned(
         app,
         &lab.id("R1"),
@@ -319,10 +323,20 @@ async fn an_interface_the_lines_switch_off_is_meant_to_be_down() {
     let lab = routers(&["R1"], config).await;
     let app = &lab.app;
     let checked = json!({"verify": {"neighbors": false, "interfaces": true}});
+    // The fake does not know RouterOS's own words for it, so what they do is
+    // done to it while the change runs.
+    let fake = lab.fake("R1").clone();
+    when_step(app, "apply", move || {
+        fake.with(|state| {
+            state
+                .apply(&["interface GigabitEthernet0/2", "shutdown"])
+                .expect("switched off")
+        });
+    });
     let change = planned(
         app,
         &lab.id("R1"),
-        lines(&["interface GigabitEthernet0/2", "shutdown"]),
+        lines(&["/interface disable [find name=\"GigabitEthernet0/2\"]"]),
         checked.clone(),
     )
     .await;
@@ -351,7 +365,7 @@ async fn a_lost_session_is_followed_by_a_look_and_not_by_commands() {
     let app = &lab.app;
     impatient(app).await;
     lab.fake("R1")
-        .with(|state| state.drop_on = Some("ntp client".into()));
+        .with(|state| state.drop_on = Some(NTP.into()));
     let change = planned(app, &lab.id("R1"), lines(&[DNS, NTP, QUEUE]), plain()).await;
     let applied = apply(app, &change).await;
     assert_eq!(target_state(&applied), "left_as_is", "{applied:#}");

@@ -945,7 +945,10 @@ mod tests {
         // pass it; but the device would now give video the first look at
         // every packet, and voice what is left.
         let hide = Hider::for_patterns(&[]);
-        let ios = ConfigSpec::default();
+        let ios = ConfigSpec {
+            syntax: Syntax::Ios,
+            ..ConfigSpec::default()
+        };
         let before = "hostname R1\nclass-map match-any VOICE\n match dscp ef\nclass-map match-any VIDEO\n match dscp af41\n";
         let commands: Vec<String> = [
             "policy-map WAN",
