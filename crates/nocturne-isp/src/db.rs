@@ -705,15 +705,29 @@ pub fn subscriptions(db: &impl Sql, query: &SubscriptionQuery) -> AppResult<Vec<
 /// The whole chain is followed, because what stands between the two may be
 /// terms that were taken back. A plan that is sold and has yet to begin
 /// replaces nothing, and is not among these.
-fn amendments_to_come(db: &impl Sql, now: i64) -> AppResult<HashSet<String>> {
+fn amendments_to_come(
+    db: &impl Sql,
+    customer_id: Option<&str>,
+    now: i64,
+) -> AppResult<HashSet<String>> {
     let active = still_active("s");
+    let mut values: Vec<rusqlite::types::Value> = vec![now.into()];
+    // The usage report asks for one customer after another.
+    let theirs = match customer_id {
+        Some(id) => {
+            values.push(id.to_string().into());
+            " AND s.customer_id = ?"
+        }
+        None => "",
+    };
+    values.push(now.into());
     db.with(|conn| {
         // UNION and not UNION ALL: terms that point at each other end the
         // walk instead of keeping it going.
         let mut statement = conn.prepare(&format!(
             "WITH RECURSIVE before(id, amends) AS (
                  SELECT s.id, json_extract(s.body, '$.amends')
-                 FROM isp_subscription s WHERE s.started_at > ?
+                 FROM isp_subscription s WHERE s.started_at > ?{theirs}
                  UNION
                  SELECT b.id, json_extract(s.body, '$.amends')
                  FROM before b JOIN isp_subscription s ON s.id = b.amends
@@ -723,7 +737,7 @@ fn amendments_to_come(db: &impl Sql, now: i64) -> AppResult<HashSet<String>> {
              WHERE b.id <> s.id AND {active}"
         ))?;
         statement
-            .query_map(params![now, now], |row| row.get(0))?
+            .query_map(params_from_iter(values.iter()), |row| row.get(0))?
             .collect()
     })
 }
@@ -732,7 +746,7 @@ fn amendments_to_come(db: &impl Sql, now: i64) -> AppResult<HashSet<String>> {
 /// active, without the terms that have yet to take the place of others
 /// ([`amendments_to_come`]). Every figure of what is sold is made from these.
 pub fn sold(db: &impl Sql, customer_id: Option<&str>) -> AppResult<Vec<Subscription>> {
-    let to_come = amendments_to_come(db, util::now_ms())?;
+    let to_come = amendments_to_come(db, customer_id, util::now_ms())?;
     let mut rows = subscriptions(
         db,
         &SubscriptionQuery {
@@ -783,7 +797,7 @@ pub fn served(db: &impl Sql, tower: Option<&str>) -> AppResult<Vec<Served>> {
         }
         None => "",
     };
-    let to_come = amendments_to_come(db, now)?;
+    let to_come = amendments_to_come(db, None, now)?;
     let active = still_active("s");
     let mut rows: Vec<Served> = db.with(|conn| {
         let mut statement = conn.prepare(&format!(
