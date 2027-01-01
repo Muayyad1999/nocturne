@@ -85,11 +85,15 @@ pub struct SyncResult {
 /// was never the intention. The second waits, then finds the prefixes the
 /// first wrote and refreshes their evidence instead of duplicating them. A
 /// block somebody documents, splits or learns at that moment is the same read
-/// and the same insert, so those wait as well.
+/// and the same insert, and so is the first free address somebody is given, so
+/// those wait as well.
 #[derive(Default)]
 pub struct SyncState {
     running: std::sync::Mutex<()>,
     so_far: std::sync::Mutex<Totals>,
+    /// Held from looking for a running re-read until the new one is listed,
+    /// so that two presses at one moment cannot both find none.
+    pub starting: std::sync::Mutex<()>,
 }
 
 /// What all syncs together have changed since the application started.
@@ -371,6 +375,8 @@ fn work_in(
 /// Until when the changing private MACs were gone through, and when all of
 /// them were last.
 const PRIVATE_PASS: &str = "ipam.holders.private_pass";
+/// Until when everybody was struck off.
+const ALL_FORGOTTEN: &str = "ipam.holders.forgotten";
 
 /// Forget who had an address when it is too long ago to be worth keeping.
 /// `goes_on_from` is the oldest reading the tables of this sync followed.
@@ -403,9 +409,24 @@ fn forget_old_holders(
         now,
     )?;
     store.kv_set(
+        ALL_FORGOTTEN,
+        &days(settings.keep_holders_days).max(forgotten_before(app)?.unwrap_or(0)),
+    )?;
+    // Who was struck off does not come back when somebody has them kept for
+    // longer from today on, so the mark only ever moves forward.
+    store.kv_set(
         PRIVATE_PASS,
-        &(private_floor, if everything { now } else { all_at }),
+        &(
+            private_floor.max(since),
+            if everything { now } else { all_at },
+        ),
     )
+}
+
+/// The moment before which whoever had an address and left is no longer on
+/// record. How often a router was read then may still be.
+pub fn forgotten_before(app: &App) -> AppResult<Option<i64>> {
+    app.store().kv_get(ALL_FORGOTTEN)
 }
 
 /// The moment before which a private MAC that came and went is no longer on

@@ -11,7 +11,7 @@
 import { Camera } from 'lucide-react';
 import { Link } from 'react-router';
 import { useHasMethod } from '@/api/hooks';
-import type { NotRead as Unread } from '@/api/types/ipam';
+import type { DhcpServed, NotRead as Unread } from '@/api/types/ipam';
 import { Button } from '@/design/Button';
 import { formatCount } from '@/lib/format';
 import { useBackup } from '@/pages/config/data';
@@ -47,6 +47,29 @@ export function NotRead({ rows, title }: NotReadProps) {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * That a router hands out addresses here, and nobody has read to whom. The
+ * lease of a laptop that is switched off is in no table, and its address looks
+ * free. There is no button, because nothing in this application reads leases.
+ */
+export function DhcpNotRead({ rows }: { rows: readonly DhcpServed[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className={styles.waiting} role="note">
+      <p>DHCP was not read. An address that looks free here may be leased or reserved on</p>
+      <ul>
+        {rows.slice(0, NAMED).map((row) => (
+          <li key={`${row.device_id} ${row.cidr} ${row.pool ?? ''}`}>
+            <Link to={devicePath(row.device_id)}>{row.device}</Link>, which serves {row.cidr}
+            {row.pool !== undefined && row.pool !== row.cidr && ` (${row.pool})`}
+          </li>
+        ))}
+        {rows.length > NAMED && <li>and {formatCount(rows.length - NAMED)} more</li>}
+      </ul>
+    </div>
   );
 }
 

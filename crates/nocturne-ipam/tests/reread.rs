@@ -123,7 +123,12 @@ async fn the_devices_are_really_read_and_the_answer_says_who_was_silent() {
 
     // The job tells it line by line, device by device.
     let log = job["log"].to_string();
-    for told in ["DS1 answered", "AS9 did not answer", "UPS was not asked"] {
+    for told in [
+        "DS1 answered",
+        "EDGE answered, without its VLANs: ",
+        "AS9 did not answer",
+        "UPS was not asked",
+    ] {
         assert!(log.contains(told), "{told} in {log}");
     }
     assert!(log.contains("2 of 3 devices answered; not AS9"), "{log}");
@@ -216,6 +221,31 @@ async fn a_second_press_while_it_is_reading_gets_the_same_job() {
     network
         .ok("jobs.cancel", json!({"id": third["job_id"]}))
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn presses_at_the_very_same_moment_get_one_job_as_well() {
+    let network = Network::with(&[]).await;
+    let _listener = a_silent_device(&network).await;
+    for _ in 0..10 {
+        let together = std::sync::Arc::new(tokio::sync::Barrier::new(8));
+        let presses: Vec<_> = (0..8)
+            .map(|_| {
+                let (app, together) = (network.app.clone(), together.clone());
+                tokio::spawn(async move {
+                    together.wait().await;
+                    ok(&app, "ipam.reread", json!({})).await["job_id"].clone()
+                })
+            })
+            .collect();
+        let mut jobs = Vec::new();
+        for press in presses {
+            jobs.push(press.await.expect("a press"));
+        }
+        assert!(jobs.iter().all(|job| *job == jobs[0]), "{jobs:?}");
+        network.ok("jobs.cancel", json!({"id": jobs[0]})).await;
+        finished(&network.app, &json!({"job_id": jobs[0]})).await;
+    }
 }
 
 #[tokio::test]

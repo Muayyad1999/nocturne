@@ -189,6 +189,45 @@ async fn who_had_it_at_that_moment_has_five_different_answers() {
 }
 
 #[tokio::test]
+async fn one_who_came_between_two_readings_may_have_been_there_already() {
+    let network = Network::with(&["DS1"]).await;
+    network.arp("DS1", minutes_ago(90), &[]).await;
+    network.arp("DS1", minutes_ago(60), &[]).await;
+    for at in [30, 10] {
+        network
+            .arp("DS1", minutes_ago(at), &[(ADDRESS, LAPTOP, "0")])
+            .await;
+    }
+    let asked = async |at: i64| {
+        network
+            .ok(
+                "ipam.address.history",
+                json!({"address": ADDRESS, "at": at}),
+            )
+            .await["at"]
+            .clone()
+    };
+    // The table of an hour ago was without the laptop, the one of half an hour
+    // ago had it. In between it is anybody's guess, and not "nobody".
+    let moment = asked(minutes_ago(45)).await;
+    assert_eq!(moment["state"], "changing", "{moment:#}");
+    assert_eq!(
+        moment["holders"],
+        json!([]),
+        "the reading before had nobody"
+    );
+    assert_eq!(moment["after"]["mac"], LAPTOP);
+    let detail = moment["detail"].as_str().expect("a sentence");
+    assert!(
+        detail.contains("nobody in the one before") && detail.contains(LAPTOP),
+        "{detail}"
+    );
+    // Two readings that both showed nobody say that nobody had it.
+    assert_eq!(asked(minutes_ago(75)).await["state"], "nobody");
+    assert_eq!(asked(minutes_ago(20)).await["state"], "held");
+}
+
+#[tokio::test]
 async fn a_night_without_a_reading_is_nobody_looking_and_not_nobody_there() {
     let network = Network::with(&["DS1", "DS2"]).await;
     // DS1 has the address in its table; DS2 stands in the same block and has
@@ -334,6 +373,27 @@ async fn a_device_that_leaves_the_inventory_leaves_what_it_knew() {
         "nobody can say that it still has it"
     );
     assert_eq!(last["until"], Value::Null, "and nobody has seen it leave");
+}
+
+#[tokio::test]
+async fn a_holder_that_was_deleted_keeps_its_name_and_loses_its_page() {
+    let network = Network::with(&["DS1"]).await;
+    network
+        .configured("DS1", minutes_ago(20), &[("Vlan10", "10.10.10.2/24")])
+        .await;
+    let holder = || async {
+        network
+            .ok("ipam.address.history", json!({"address": "10.10.10.2"}))
+            .await["holders"][0]
+            .clone()
+    };
+    assert_eq!(holder().await["device_id"], network.id("DS1"));
+    network
+        .ok("devices.delete", json!({"ids": [network.id("DS1")]}))
+        .await;
+    let after = holder().await;
+    assert_eq!(after["name"], "DS1", "it was still that one: {after:#}");
+    assert_eq!(after["device_id"], Value::Null, "there is no page to open");
 }
 
 // ----------------------------------------------------------- two at one time
@@ -779,7 +839,7 @@ async fn a_device_that_was_entered_twice_is_said_to_be_one_and_raises_no_alert()
     let mut network = with_neighbours(&neighbours, 0).await;
     network.add("DS1 by its other address", None).await;
     for name in ["DS1", "DS1 by its other address"] {
-        network.serial(name, "FOC1234X5YZ");
+        network.facts(name, ("FOC1234X5YZ", "", "X-24", "ds1"));
         network
             .configured(
                 name,
@@ -822,7 +882,7 @@ async fn a_device_that_was_entered_twice_is_said_to_be_one_and_raises_no_alert()
     // A switch that only got the same address is another matter, and the one
     // that was entered twice is one of two in it.
     network.add("AS9", None).await;
-    network.serial("AS9", "FOC9999X9YZ");
+    network.facts("AS9", ("FOC9999X9YZ", "", "X-24", "as9"));
     network
         .configured("AS9", minutes_ago(9), &[("Vlan10", "10.10.10.2/24")])
         .await;
@@ -835,6 +895,106 @@ async fn a_device_that_was_entered_twice_is_said_to_be_one_and_raises_no_alert()
         .expect("a conflict");
     assert_eq!(clash["involved"].as_array().map(Vec::len), Some(2));
     assert_eq!(noted(&neighbours.raised).len(), 1);
+}
+
+/// Virtual routers and cheap switches come with one made-up serial number for
+/// all of them. Taking two of those for one device would hide that they fight
+/// over an address.
+#[tokio::test]
+async fn two_boxes_with_one_made_up_serial_number_stay_a_conflict() {
+    let same = "0011.2233.4455";
+    for (why, one, other, kind) in [
+        (
+            "another base MAC",
+            ("123456789", same, "X-24", "sw"),
+            ("123456789", "0011.2233.4466", "X-24", "sw"),
+            "duplicate_ip",
+        ),
+        (
+            "no base MAC and another name",
+            ("123456789", "", "X-24", "sw1"),
+            ("123456789", "", "X-24", "sw2"),
+            "duplicate_ip",
+        ),
+        (
+            "neither a base MAC nor a model",
+            ("123456789", "", "", "sw1"),
+            ("123456789", same, "", "sw1"),
+            "duplicate_ip",
+        ),
+        (
+            "the same box by its base MAC, renamed since",
+            ("123456789", same, "X-24", "sw1"),
+            ("123456789", "00:11:22:33:44:55", "X-24", "sw-new"),
+            "entered_twice",
+        ),
+    ] {
+        let neighbours = Neighbours::default();
+        let mut network = with_neighbours(&neighbours, 0).await;
+        network.add("AS9", None).await;
+        network.facts("DS1", one);
+        network.facts("AS9", other);
+        for name in ["DS1", "AS9"] {
+            network
+                .configured(name, minutes_ago(10), &[("Vlan10", "10.10.10.2/24")])
+                .await;
+        }
+        let found = network.ok("ipam.conflicts", json!({})).await;
+        let kinds: Vec<&Value> = found
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|row| &row["kind"])
+            .collect();
+        assert_eq!(kinds, [&json!(kind)], "{why}: {found:#?}");
+        assert_eq!(
+            noted(&neighbours.raised).len(),
+            usize::from(kind == "duplicate_ip"),
+            "{why}"
+        );
+    }
+}
+
+/// A firewall answers for the machines behind it (proxy ARP), and nobody has
+/// entered it. Its MAC stands for a whole network in one router's table, while
+/// the other router hears from the machines themselves.
+#[tokio::test]
+async fn a_firewall_that_answers_for_a_whole_network_is_no_second_holder() {
+    let neighbours = Neighbours::default();
+    let mut network = with_neighbours(&neighbours, 0).await;
+    network.add("DS2", None).await;
+    let firewall = "00:1b:21:0f:01:fe";
+    let addresses: Vec<String> = (100..120).map(|last| format!("10.10.10.{last}")).collect();
+    let own: Vec<String> = (100..120)
+        .map(|n| format!("00:1b:21:06:01:{n:02x}"))
+        .collect();
+    let for_all: Vec<(&str, &str, &str)> = addresses
+        .iter()
+        .map(|ip| (ip.as_str(), firewall, "0"))
+        .collect();
+    let themselves: Vec<(&str, &str, &str)> = addresses
+        .iter()
+        .zip(&own)
+        .map(|(ip, mac)| (ip.as_str(), mac.as_str(), "0"))
+        .collect();
+    for at in [30, 20, 10] {
+        network.arp("DS1", minutes_ago(at), &themselves).await;
+        network.arp("DS2", minutes_ago(at), &for_all).await;
+    }
+    assert_eq!(network.conflict_count().await, 0);
+    assert!(noted(&neighbours.raised).is_empty());
+
+    // One machine with the address of another is one still: the same tables,
+    // and a MAC that answers for two.
+    network
+        .arp(
+            "DS2",
+            minutes_ago(5),
+            &[(ADDRESS, READER, "0"), ("10.10.10.119", READER, "0")],
+        )
+        .await;
+    network.arp("DS1", minutes_ago(4), &themselves).await;
+    assert!(network.conflict_count().await > 0);
 }
 
 #[tokio::test]
@@ -908,8 +1068,11 @@ async fn putting_a_conflict_aside_clears_its_alert_and_taking_it_up_raises_it() 
             json!({"section": "ipam", "value": {"alert_on_duplicates": false}}),
         )
         .await;
-    network.ok("ipam.sync", json!({})).await;
-    assert_eq!(noted(&neighbours.cleared).len(), 2);
+    network
+        .until("the open alert ends with the switch", || async {
+            noted(&neighbours.cleared).len() == 2
+        })
+        .await;
     assert_eq!(
         network.conflict_count().await,
         1,
@@ -976,29 +1139,98 @@ async fn the_made_up_mac_of_a_day_is_forgotten_and_a_bought_one_is_not() {
     assert_eq!(who(ADDRESS).await, 0, "a phone of one day names nobody");
 }
 
+/// "Whose phone was that, on the third?" is asked weeks later, and the MAC the
+/// phone had made up for that day is struck off by then. "Nobody" would send
+/// somebody away with a wrong answer.
 #[tokio::test]
-async fn an_answer_that_may_lack_a_forgotten_phone_says_so() {
+async fn a_phone_that_was_struck_off_is_never_told_as_nobody() {
     let network = Network::with(&["DS1"]).await;
     let days_ago = |days: i64| nocturne_app::util::now_ms() - days * DAY;
+    let asked = days_ago(5) + HOUR / 2;
+    let ask = async |address: &str, at: i64| {
+        network
+            .ok(
+                "ipam.address.history",
+                json!({"address": address, "at": at}),
+            )
+            .await
+    };
     network
         .configured("DS1", days_ago(5), &[("Vlan10", "10.10.10.2/24")])
         .await;
-    network.arp("DS1", days_ago(5), &[]).await;
-    network.arp("DS1", days_ago(5) + HOUR, &[]).await;
+    for at in [days_ago(5), days_ago(5) + HOUR] {
+        network
+            .arp("DS1", at, &[(ADDRESS, "da:a1:19:00:00:07", "0")])
+            .await;
+    }
+    for at in [days_ago(5) + 2 * HOUR, days_ago(5) + 3 * HOUR] {
+        network.arp("DS1", at, &[]).await;
+    }
+
+    let answer = ask(ADDRESS, asked).await;
+    assert_eq!(answer["holders"], json!([]), "struck off: {answer:#}");
+    let moment = &answer["at"];
+    assert_eq!(moment["state"], "not_kept", "{moment:#}");
+    let detail = moment["detail"].as_str().expect("a sentence");
+    assert!(
+        detail.contains("2 days") && detail.contains("keep_private_days"),
+        "how long, and where to change it: {detail}"
+    );
+    assert_eq!(answer["keep_private_days"], 2);
+    let since = answer["private_kept_since"].as_i64().expect("a moment");
+    assert!(asked < since && since < days_ago(1), "{answer:#}");
+
+    // Keeping them for longer from today on brings nobody back.
+    network
+        .ok(
+            "settings.set",
+            json!({"section": "ipam", "value": {"keep_private_days": 30}}),
+        )
+        .await;
     network.ok("ipam.sync", json!({})).await;
-    let moment = network
+    assert_eq!(ask(ADDRESS, asked).await["at"]["state"], "not_kept");
+
+    // Nor does writing the address down now. It keeps those from now on.
+    network
+        .ok(
+            "ipam.address.save",
+            json!({"ip": ADDRESS, "hostname": "kiosk"}),
+        )
+        .await;
+    assert_eq!(ask(ADDRESS, asked).await["at"]["state"], "not_kept");
+}
+
+/// How often a router was read is one line for a year of readings. Who it
+/// showed is not kept as long, and the line alone says "nobody".
+#[tokio::test]
+async fn before_anybody_is_kept_is_not_a_time_when_nobody_had_it() {
+    let network = Network::with(&["DS1"]).await;
+    let days_ago = |days: i64| nocturne_app::util::now_ms() - days * DAY;
+    network
+        .configured("DS1", days_ago(20), &[("Vlan10", "10.10.10.2/24")])
+        .await;
+    network
+        .ok(
+            "settings.set",
+            json!({"section": "ipam", "value": {"keep_holders_days": 19}}),
+        )
+        .await;
+    // One line of readings over two days, and the day it is kept from in the
+    // middle of it.
+    for reading in 0..24 {
+        let here = [(ADDRESS, READER, "0")];
+        let entries: &[_] = if reading < 3 { &here } else { &[] };
+        network
+            .arp("DS1", days_ago(20) + reading * 2 * HOUR, entries)
+            .await;
+    }
+    let asked = days_ago(20) + 3 * HOUR;
+    let answer = network
         .ok(
             "ipam.address.history",
-            json!({"address": ADDRESS, "at": days_ago(5) + HOUR / 2}),
+            json!({"address": ADDRESS, "at": asked}),
         )
-        .await["at"]
-        .clone();
-    assert_eq!(moment["state"], "nobody", "{moment:#}");
-    assert!(
-        moment["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("made-up MAC"),
-        "{moment:#}"
-    );
+        .await;
+    assert_eq!(answer["holders"], json!([]), "{answer:#}");
+    assert_eq!(answer["at"]["state"], "not_kept", "{answer:#}");
 }

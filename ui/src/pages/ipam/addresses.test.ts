@@ -402,6 +402,7 @@ describe('a next-free answer', () => {
       taken: [],
       widest: null,
       not_read: [],
+      dhcp_not_read: [],
       basis: '16 sightings in this prefix',
       seen_until: null,
       ...over,

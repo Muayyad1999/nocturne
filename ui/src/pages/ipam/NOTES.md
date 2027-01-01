@@ -27,7 +27,9 @@ AddressDetail.tsx    one address: conflicts, who has it, why it is spoken for,
 AddressHistory.tsx   those before, and "who had it then?"
 HolderCard.tsx       one holder: name, MAC, maker, port, from and until
 RereadStrip.tsx      reading the devices: progress, then who answered and who did not
-NotRead.tsx          the devices whose configuration could not be asked
+KeepDialog.tsx       for how many days that is kept, where an answer was not
+NotRead.tsx          the devices whose configuration could not be asked, and the
+                     networks whose DHCP leases nobody read
 PingIt.tsx           one ping, from here or from a router
 Conflicts.tsx        findings with their evidence, those put aside, and no resolve button
 Reconcile.tsx        coverage first, then the refusals, then what was found
@@ -69,6 +71,11 @@ console) and `ui/tests/ipam.shots.ts` (both themes, at 1440×900, 1280×720 and
   of the palette and is called what it is.
 * **Never call one hand-over a conflict, or one device two.** Both rules are the
   engine's (`conflicts.rs`); the screen has no opinion of its own.
+* **Never say "nobody" of somebody who was struck off.** A phone with a made-up
+  MAC is kept for two days; an answer about an earlier day is "That is not
+  kept", with the button that changes for how long beside it.
+* **Never offer an address of a network with DHCP as if the leases were known.**
+  "DHCP was not read" stands beside the free addresses, with the router.
 * **Never show the id of a lab.** A lab whose name nobody knows is "a lab".
 
 ## Deliberately not called

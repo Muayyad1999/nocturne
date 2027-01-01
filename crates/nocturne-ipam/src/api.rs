@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::addresses::{Reservation, Wanted};
-use crate::model::{Address, Conflict, PrefixRow, Settings, Source, Taken, VlanRow};
+use crate::model::{Address, Conflict, DhcpServed, PrefixRow, Settings, Source, Taken, VlanRow};
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry, PrefixInput, SplitRequest};
 use crate::sync::SyncResult;
@@ -269,6 +269,9 @@ struct PrefixDetail {
     /// The devices of this block whose configuration could not be asked what
     /// else is.
     not_read: Vec<Missing>,
+    /// The networks in here a router hands out addresses in, whose leases are
+    /// not read.
+    dhcp_not_read: Vec<DhcpServed>,
     /// The devices that could have seen anything in this block, and when they
     /// were last read.
     coverage: Vec<collected::DeviceCoverage>,
@@ -564,6 +567,7 @@ pub fn init(builder: &mut AppBuilder) {
                 },
                 taken: claims.list(),
                 not_read: taken::missing(&app, &addresses::devices_in(&app, entry)?)?,
+                dhcp_not_read: taken::dhcp_served(app.store(), &entry.scope, &entry.net)?,
                 coverage,
             })
         },
@@ -711,7 +715,7 @@ pub fn init(builder: &mut AppBuilder) {
         "ipam.address.save",
         |app: App, params: addresses::AddressInput| async move {
             let settings = config(&app)?;
-            let saved = addresses::save(&app, &settings, params)?;
+            let saved = sync::alone(&app, || addresses::save(&app, &settings, params))?;
             app.audit(
                 "ipam.address.save",
                 saved.address.device_id.as_deref(),
@@ -730,7 +734,7 @@ pub fn init(builder: &mut AppBuilder) {
     router.add(
         "ipam.address.delete",
         |app: App, params: AddressKeyParams| async move {
-            let deleted = addresses::delete(&app, &params.scope, &params.ip)?;
+            let deleted = sync::alone(&app, || addresses::delete(&app, &params.scope, &params.ip))?;
             if deleted.deleted {
                 app.audit(
                     "ipam.address.delete",
@@ -748,17 +752,16 @@ pub fn init(builder: &mut AppBuilder) {
         "ipam.address.reserve",
         |app: App, params: ReserveParams| async move {
             let settings = config(&app)?;
-            let saved = addresses::reserve(
-                &app,
-                &settings,
-                &Reservation {
-                    prefix_id: params.prefix_id.clone(),
-                    ip: params.ip,
-                    count: params.count,
-                    hostname: params.hostname.clone(),
-                    description: params.description,
-                },
-            )?;
+            let wish = Reservation {
+                prefix_id: params.prefix_id.clone(),
+                ip: params.ip,
+                count: params.count,
+                hostname: params.hostname.clone(),
+                description: params.description,
+            };
+            // Two people who ask at one moment would both be given the first
+            // free address, and the second would write over the first.
+            let saved = sync::alone(&app, || addresses::reserve(&app, &settings, &wish))?;
             let ips: Vec<&str> = saved.addresses.iter().map(|row| row.ip.as_str()).collect();
             app.audit(
                 "ipam.address.reserve",
@@ -1202,6 +1205,9 @@ impl Pending {
                 self.labs_gone.extend(text("lab_id"));
             }
             "labs.changed" => self.labs = true,
+            // Whether anybody wants alerts is asked each time they are
+            // settled, which happens whatever else there is to do.
+            "settings.changed" if event.payload["section"] == SETTINGS_SECTION => {}
             _ => return false,
         }
         true
