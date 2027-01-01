@@ -362,7 +362,7 @@ async fn changes_found_applying_after_a_restart_are_failed_with_the_devices_to_c
     );
     assert!(
         error.contains(
-            "The reload timer of `SW1` was armed before the change was sent, and Nocturne has not cancelled it: it was due at about 1970-01-01 00:11:00 UTC by Nocturne's clock (the device reloads). Unless somebody cancelled it there, that has happened by now: look at what the device holds before you do anything else."
+            "The reload timer of `SW1` was armed before the change was sent, and nothing says that it was cancelled since: it was due at about 1970-01-01 00:11:00 UTC by Nocturne's clock (the device reloads). Unless somebody cancelled it there, that has happened by now: look at what the device holds before you do anything else."
         ),
         "it says what the device does by itself: {error}"
     );
