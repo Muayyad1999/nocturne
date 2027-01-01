@@ -1,0 +1,114 @@
+[
+ {
+  "name": "the years before the clock was set are believed",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": ".filter(|wall| wall.year() > NO_CLOCK_YET)",
+  "new": ".filter(|wall| wall.year() > NO_CLOCK_YET - 1)",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "a DHCP client's name is the router's word",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "Some(_) => Quotes::Client,",
+  "new": "Some(_) => Quotes::Nobody,",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "a failed login's user name is the router's word",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "=> Quotes::Login,",
+  "new": "=> Quotes::Nobody,",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "any group that begins with full is full",
+  "file": "crates/nocturne-logs/src/rules/builtin.rs",
+  "old": "group=full(?: .*)?(?:",
+  "new": "group=full.*(?:",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "topics count wherever they stand",
+  "file": "crates/nocturne-logs/src/rules/builtin.rs",
+  "old": "const ROS_SYSTEM: &str = r\"^(?:[^,]*[\\s>])?system,info \";",
+  "new": "const ROS_SYSTEM: &str = r\"(?:^|[\\s>])system,info \";",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "the router's name is read as its words",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": "Some(words) if self.rule.topics.is_empty() => groups_of(written, words.text),",
+  "new": "Some(_) if self.rule.topics.is_empty() => groups_of(written, line),",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "records without times are compared",
+  "file": "crates/nocturne-logs/src/flows/once.rs",
+  "old": "if (record.start_ms, record.end_ms) == (0, 0) {",
+  "new": "if (record.start_ms, record.end_ms) == (1, 0) {",
+  "test": "cargo test -p nocturne-logs --lib -- flows"
+ },
+ {
+  "name": "a repeat that waited is in no number",
+  "file": "crates/nocturne-logs/src/flows/once.rs",
+  "old": "true => waited.repeated += 1,",
+  "new": "true => {}",
+  "test": "cargo test -p nocturne-logs --lib -- flows"
+ },
+ {
+  "name": "what waited is counted when somebody asks",
+  "file": "crates/nocturne-logs/src/flows/table.rs",
+  "old": "let minute = waited.since.div_euclid(BUCKET_MS);",
+  "new": "let minute = waited.since.div_euclid(BUCKET_MS) + 90;",
+  "test": "cargo test -p nocturne-logs --lib -- flows"
+ },
+ {
+  "name": "IPv6 that only one version can carry is a repeat",
+  "file": "crates/nocturne-logs/src/flows/once.rs",
+  "old": "usize::from(record.src.contains(':') || record.dst.contains(':'))",
+  "new": "usize::from(record.src.contains('!') || record.dst.contains(':') && false)",
+  "test": "cargo test -p nocturne-logs flows"
+ },
+ {
+  "name": "a clock that is behind makes lines old",
+  "file": "crates/nocturne-logs/src/pull.rs",
+  "old": "if at + behind < kept_from {",
+  "new": "if at + behind.min(0) < kept_from {",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "a line too old to keep is stored again and again",
+  "file": "crates/nocturne-logs/src/pull.rs",
+  "old": "                too_old += 1;\n                continue;",
+  "new": "                too_old += 1;",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "only the newest lines are compared",
+  "file": "crates/nocturne-logs/src/db.rs",
+  "old": "WHERE l.device_id = ?1 AND l.stream = ?2\",",
+  "new": "WHERE l.device_id = ?1 AND l.stream = ?2 AND l.id > (SELECT MAX(id) FROM logs) - 5000\",",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "the prefix of a logging rule is part of the name",
+  "file": "crates/nocturne-logs/src/ingest.rs",
+  "old": "name.split_once(\": \")?",
+  "new": "name.split_once(\":: \")?",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "an unusual rate is not remarked on",
+  "file": "crates/nocturne-logs/src/flows/mod.rs",
+  "old": "if exporter.reversed_rate.is_none() {",
+  "new": "if exporter.reversed_rate.is_some() {",
+  "test": "cargo test -p nocturne-logs --test flows"
+ },
+ {
+  "name": "one number is proof enough",
+  "file": "crates/nocturne-netprobe/src/flow/decode.rs",
+  "old": "(reversed.contains(&exporter) && written >= 1 << 16 && meant < 1 << 16)",
+  "new": "(written >= 1 << 16 && meant < 1 << 16)",
+  "test": "cargo test -p nocturne-netprobe flow"
+ }
+]
