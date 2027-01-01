@@ -171,6 +171,8 @@ pub struct Ports {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Located {
+    /// The lab that answered; none for the real network.
+    network: Option<serde_json::Value>,
     locations: Vec<Place>,
     best: Option<usize>,
 }
@@ -256,6 +258,11 @@ async fn locate(app: &App, scope: &str, mac: &str) -> Result<Port, String> {
         Err(err) => return Err(format!("its port could not be looked up: {}", err.message)),
     };
     let located: Located = serde_json::from_value(answer).unwrap_or_default();
+    // Without a lab named, a lab answers where no real device is left to ask.
+    // Its port is not where somebody of the real network is.
+    if scope.is_empty() && located.network.is_some() {
+        return Err(on_no_switch(app, scope));
+    }
     let place = located
         .best
         .and_then(|best| located.locations.get(best))

@@ -531,6 +531,35 @@ async fn the_switch_port_of_each_holder_is_asked_of_whoever_knows_the_map() {
         .await;
 }
 
+#[tokio::test]
+async fn a_port_in_a_lab_is_not_where_somebody_of_the_real_network_is() {
+    let network = Network::build(&["DS1"], |builder| {
+        builder.router.add(
+            "locate.host",
+            |_: nocturne_app::App, params: Value| async move {
+                Ok(json!({
+                    "network": {"id": "l1", "name": "Campus"},
+                    "mac": params["query"],
+                    "locations": [{"device_id": "s", "device": "Campus/AS1",
+                                   "interface": "Fa0/7", "vlan": 10, "kind": "access",
+                                   "seen_at": 7}],
+                    "best": 0,
+                }))
+            },
+        );
+    })
+    .await;
+    the_quarrel(&network).await;
+    let conflict = network.address(ADDRESS).await["conflicts"][0].clone();
+    for side in conflict["involved"].as_array().expect("a list") {
+        assert_eq!(side["holder"]["port"], Value::Null, "{side:#}");
+        assert_eq!(
+            side["holder"]["port_unknown"],
+            "no switch's MAC table has been read yet"
+        );
+    }
+}
+
 // ----------------------------------------------------------------- put aside
 
 #[tokio::test]
