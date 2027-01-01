@@ -36,6 +36,20 @@ fn retune(id: &str, state: &str, pair: &Pair, mhz: u32, ran: (i64, i64)) -> Valu
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_history_begins_with_the_read_and_not_with_the_making_of_the_link() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    net.read_radios(&tower, &[master("wlan1", A)]).await;
+    // Apart by the machine's own clock, which is what both are dated by.
+    std::thread::sleep(Duration::from_millis(20));
+    let ends = json!([{"device_id": tower, "interface": "wlan1"}, {"mac": B}]);
+    let link = net.call("radio.link.save", json!({"ends": ends})).await;
+    let first = &net.history(&link).await[0]["at"];
+    assert_eq!(*first, net.detail(&link).await["ends"][0]["read_at"]);
+    assert!(first.as_i64() < link["pairing"]["at"].as_i64());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_history_begins_where_the_link_was_first_seen_and_gains_a_row_a_move() {
     let net = Net::start().await;
     let mut heard = net.listen();
