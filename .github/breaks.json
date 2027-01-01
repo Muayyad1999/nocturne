@@ -1,0 +1,226 @@
+[
+ {
+  "name": "a screen channel sends the own-network mark and the secret",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "    params.screen = screenSettings(form.screen);\n    return params;",
+  "new": "    params.screen = screenSettings(form.screen);",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "repeats taken away still send an interval",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "repeat_every_s: repeats && every !== null ? every : 0",
+  "new": "repeat_every_s: every !== null ? every : 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "a fraction passes for a whole number",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "/^\\d{1,9}$/",
+  "new": "/^[\\d.]{1,9}$/",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "a refusal about quiet hours goes to the top",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "  'repeat_max',\n  'quiet',\n];",
+  "new": "  'repeat_max',\n];",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "quiet hours start with critical alerts silenced",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "days: [...WEEKDAYS], keep: 'critical'",
+  "new": "days: [...WEEKDAYS], keep: 'none'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a new screen channel starts at info",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "kind === 'screen' ? 'high' : 'info'",
+  "new": "kind === 'slack' ? 'high' : 'info'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "Save wants a URL of a screen channel",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "(isWebhook && !willHaveSecret)}\n            onClick",
+  "new": "(!isEmail && !willHaveSecret)}\n            onClick",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a screen channel is tested without asking",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "    if (!isScreen) {\n      test.mutate",
+  "new": "    if (channel) {\n      test.mutate",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "what is wrong is sent all the same",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "if (Object.keys(channelProblems(form)).length > 0) {",
+  "new": "if (Object.keys(channelProblems(form)).length > 9) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the focus stays on Save",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "  if (control) control.focus();\n  else bringIntoView",
+  "new": "  if (control) bringIntoView(control);\n  else bringIntoView",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "Escape throws the changes away",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "if (isScreen && params !== opened) {",
+  "new": "if (isScreen && params === '') {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "nobody is told that the test uses what was saved",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "screenTest.run(channel, params !== opened)",
+  "new": "screenTest.run(channel)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a changed number keeps the old refusal",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "            onChange={edited(setScreen)}",
+  "new": "            onChange={setScreen}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the example ignores the include switches",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "spokenLine(EXAMPLE, value, 'firing')",
+  "new": "spokenLine(EXAMPLE, { include_device: false, include_title: false }, 'firing')",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the example speaks where the channel has no sound",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "if (silent(value.sounds.critical) && silent(value.resolved)) {",
+  "new": "if (value.sounds.critical === undefined) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "Play plays another sound than the one chosen",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "onClick={() => void play(sound)}",
+  "new": "onClick={() => void play('siren')}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "repeats promised to alerts that never come",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "severityRank(value.repeat_min_severity) < severityRank(floor) ? value.repeat_min_severity : floor",
+  "new": "value.repeat_min_severity",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a screen that does not listen is told it heard the test",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "listen.includes(channel.id);",
+  "new": "listen.length > 0;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a locked vault is not looked at again",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "invalidateOn: ['monitor.status_changed', 'vault.changed'],",
+  "new": "invalidateOn: ['monitor.status_changed'],",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "the built-in channel offers Delete",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "channel.builtin\n              ? {",
+  "new": "channel.name === ''\n              ? {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "a screen channel wants a secret in the table",
+  "file": "ui/src/pages/monitoring/vocab.ts",
+  "old": "  if (channel.kind === 'screen') return 'not_needed';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx src/pages/monitoring/vocab.test.ts"
+ },
+ {
+  "name": "a list that failed reads as empty",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "{(known || !query.isError) && children}",
+  "new": "{children}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "the table tests a screen channel like a webhook",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "channel.kind === 'screen'\n              ? { label: 'Test on",
+  "new": "channel.kind === 'email'\n              ? { label: 'Test on",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "a deleted channel is left out of \"Rang on\"",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "if (gone > 0) names.push",
+  "new": "if (gone > 9) names.push",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ },
+ {
+  "name": "\"Rang on\" where nothing rang",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "...(alert.screens.length > 0 ?",
+  "new": "...(alert.screens.length >= 0 ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ },
+ {
+  "name": "unread channels are called deleted",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "return channels.isError ? `${count}, whose",
+  "new": "return !channels.isError ? `${count}, whose",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ },
+ {
+  "name": "unread rules are called deleted",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": ": !rules.data\n",
+  "new": ": rules.data === null\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ },
+ {
+  "name": "only an alert among the rows opens",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "alerts.dataUpdatedAt > read.dataUpdatedAt) ? row : read.data;",
+  "new": "alerts.dataUpdatedAt > read.dataUpdatedAt) ? row : row;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "closing leaves the alert in the address",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "if (id === null) next.delete('alert');",
+  "new": "if (id === null) next.delete('x');",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "an open alert does not follow what others do",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "{ enabled: openId !== null, invalidateOn: ['alerts.changed'] }",
+  "new": "{ enabled: openId !== null }",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "a failed list takes the open alert with it",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "        />\n        {drawer}\n      </>",
+  "new": "        />\n      </>",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "an alert that is gone is a failure to try again",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "error?.code === 'not_found'",
+  "new": "error?.code === 'conflict'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ }
+]
