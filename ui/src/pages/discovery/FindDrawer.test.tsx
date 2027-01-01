@@ -33,8 +33,7 @@ afterEach(() => {
   host = null;
 });
 
-/** What the section "Who told us" says, label by label. */
-function whoToldUs(found: Found): Record<string, string> {
+function open(found: Found): void {
   act(() => {
     root?.render(
       <MemoryRouter>
@@ -42,6 +41,11 @@ function whoToldUs(found: Found): Record<string, string> {
       </MemoryRouter>,
     );
   });
+}
+
+/** What the section "Who told us" says, label by label. */
+function whoToldUs(found: Found): Record<string, string> {
+  open(found);
   const section = document.querySelector('section[aria-labelledby="find-told"]');
   const said: Record<string, string> = {};
   for (const label of section?.querySelectorAll('dt') ?? []) {
@@ -87,5 +91,24 @@ describe('who told us about an address', () => {
 
   it('is not there for a host that answered a sweep: nobody told us', () => {
     expect(whoToldUs(SWEEP_NEW)).toEqual({});
+  });
+});
+
+describe('what can be done with a find', () => {
+  const offered = (found: Found) => {
+    open(found);
+    return [...document.querySelectorAll('button')]
+      .map((button) => button.textContent ?? '')
+      .filter((label) => /^(Ignore|Add)/.test(label));
+  };
+
+  it('is to add it or to ignore it while it is new', () => {
+    expect(offered(SWEEP_NEW)).toHaveLength(2);
+  });
+
+  it('is neither for one that is managed, that is ignored, or that exists only in a lab', () => {
+    expect(offered(CRAWL_MANAGED)).toEqual([]);
+    expect(offered({ ...SWEEP_NEW, ignored: true })).toEqual([]);
+    expect(offered(CRAWL_LAB_ONLY)).toEqual([]);
   });
 });

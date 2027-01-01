@@ -445,12 +445,16 @@ async fn a_find_that_is_already_in_the_inventory_is_matched_by_address_and_by_in
         .unwrap()
         .to_string();
     // The same device also answers on a loopback address, which Nocturne only
-    // knows because it collected the interface.
+    // knows because it collected the interface. The address it is managed at
+    // is on one of its interfaces too.
     nocturne_app::collect::store(
         &lab.app,
         &sw1,
         nocturne_drivers::model::Kind::Interfaces,
-        vec![json!({"name": "Loopback0", "ipv4": ["10.255.0.2/32"]})],
+        vec![
+            json!({"name": "Vlan1", "ipv4": ["10.0.0.2/24"]}),
+            json!({"name": "Loopback0", "ipv4": ["10.255.0.2/32"]}),
+        ],
         "cli",
     )
     .unwrap();
@@ -505,6 +509,19 @@ async fn a_find_that_is_already_in_the_inventory_is_matched_by_address_and_by_in
         .map(|host| host["address"].as_str().unwrap())
         .collect();
     assert_eq!(addresses, ["10.0.0.3"]);
+
+    // Once the device is gone, its addresses are nobody's again.
+    lab.app
+        .rpc("devices.delete", json!({"ids": [sw1]}))
+        .await
+        .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    for address in ["10.0.0.2", "10.255.0.2"] {
+        let host = support::host_at(&hosts, address);
+        assert_eq!(host["device_id"], json!(null), "{address}");
+        assert_eq!(host["device_name"], json!(null), "{address}");
+        assert!(support::evidence_for(host, "device_id").is_empty());
+    }
 }
 
 #[tokio::test]
@@ -1002,6 +1019,14 @@ async fn settings_are_declared_with_the_documented_defaults_and_clamped() {
     assert_eq!(settings.concurrency, 1);
     assert_eq!(settings.max_hosts, 65_536);
     assert_eq!(settings.timeout_ms, 50);
+    // A longer wait sends nothing more, so a request may ask for one.
+    let patient = crate::model::ScanRequest {
+        timeout_ms: 5_000,
+        rate: 50,
+        ..Default::default()
+    };
+    let limits = settings.limits(&patient);
+    assert_eq!((limits.timeout_ms, limits.rate), (5_000, 1));
     assert_eq!(settings.keep_scans, 1);
 }
 
@@ -1287,6 +1312,27 @@ async fn what_an_ssh_server_says_on_another_port_is_never_put_down_to_port_22() 
     assert_eq!(
         found["suggested"]["transport"], "none",
         "a login would go to port 22, and nothing answered there"
+    );
+}
+
+#[tokio::test]
+async fn what_port_22_says_is_an_ssh_banner_only_when_it_is_one() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes.host(
+        "10.0.0.6",
+        FakeHost::alive().port(22, Some("421 too many connections")),
+    );
+    let (scan_id, _) = support::scan(&lab.app, json!({"targets": "10.0.0.6", "ports": "22"}))
+        .await
+        .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let found = support::host_at(&hosts, "10.0.0.6");
+    assert_eq!(found["ssh_banner"], json!(null));
+    assert!(support::evidence_for(found, "ssh_banner").is_empty());
+    assert_eq!(
+        support::evidence_for(found, "open_ports"),
+        ["tcp/22: port 22 is open and said `421 too many connections`"],
+        "what it did say is kept"
     );
 }
 

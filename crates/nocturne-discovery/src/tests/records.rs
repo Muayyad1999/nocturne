@@ -138,6 +138,12 @@ async fn deleting_a_running_scan_stops_it_first() {
             .code,
         "not_found"
     );
+    let entries = support::audit_entries(&lab.app, "discovery.scan_delete");
+    assert_eq!(
+        entries[0].1["stopped"],
+        json!([scan_id]),
+        "whoever reads the trail sees that it was cut short: {entries:?}"
+    );
     // Nor does the job, which ended after that, write its finds back.
     assert_eq!(lab.app.store().count(db::HOSTS).unwrap(), 0);
 }
@@ -173,6 +179,39 @@ async fn a_scan_that_cannot_go_on_is_recorded_as_failed_with_the_reason() {
 }
 
 #[tokio::test]
+async fn what_answered_before_a_scan_failed_is_kept_and_counted() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let scan = Scan {
+        id: "half-way".into(),
+        kind: "crawl".into(),
+        state: "running".into(),
+        ..Scan::default()
+    };
+    db::put_scan(&lab.app, &scan).unwrap();
+    let state = db::state(&lab.app);
+    state.start_live(&scan.id);
+    state.push_live(
+        &scan.id,
+        Found {
+            address: "10.0.0.7".into(),
+            alive: true,
+            ..Found::default()
+        },
+    );
+    db::fail_scan(&lab.app, &scan.id, "the disk is full");
+
+    let read = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan.id}))
+        .await
+        .unwrap();
+    assert_eq!(read["scan"]["state"], "failed");
+    assert_eq!(read["scan"]["error"], "the disk is full");
+    assert_eq!(read["scan"]["found"], 1, "{:#}", read["scan"]);
+    assert_eq!(read["hosts"][0]["address"], "10.0.0.7");
+}
+
+#[tokio::test]
 async fn deleting_scans_leaves_an_audit_entry_that_names_them() {
     let (lab, probes) = support::lab(&[]).await;
     probes.host("10.0.0.1", FakeHost::alive());
@@ -193,6 +232,11 @@ async fn deleting_scans_leaves_an_audit_entry_that_names_them() {
         .await
         .unwrap();
     assert_eq!(answer["deleted"], 2);
+    assert_eq!(
+        lab.app.store().count(db::HOSTS).unwrap(),
+        0,
+        "what answered goes with the record of the scan"
+    );
 
     let entries = support::audit_entries(&lab.app, "discovery.scan_delete");
     assert_eq!(entries.len(), 1, "one delete, one entry: {entries:?}");

@@ -43,9 +43,12 @@ describe('finds that stream in', () => {
   });
 
   it('give way to a read of the same address, which knows where it stands now', () => {
-    // The event was published while 127.77.0.2 was new; the read came after it was added.
-    expect(FOUND_EVENT.host.address).toBe(SWEEP_MANAGED.address);
-    const merged = mergeFinds([SWEEP_MANAGED], [FOUND_EVENT.host]);
+    // The recorded event is from a sweep after 127.77.0.2 was added; this is
+    // what one from before says, and the read came after.
+    const event = { ...FOUND_EVENT.host, device_id: null, device_name: null };
+    expect(event.address).toBe(SWEEP_MANAGED.address);
+    expect(SWEEP_MANAGED.device_id).not.toBeNull();
+    const merged = mergeFinds([SWEEP_MANAGED], [event]);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.device_id).toBe(SWEEP_MANAGED.device_id);
   });

@@ -765,6 +765,53 @@ async fn a_seed_that_cannot_be_read_is_reported_and_the_crawl_carries_on() {
 }
 
 #[tokio::test]
+async fn a_seed_named_twice_is_one_and_one_deleted_meanwhile_counts_as_unread() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    neighbours(
+        &fake,
+        &[("GigabitEthernet0/1", "SW9", "10.0.0.9", "Switch")],
+    );
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    let gone = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({"name": "GONE", "address": "10.9.9.9", "transport": "none"}),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    probes.host("10.0.0.9", FakeHost::alive());
+
+    let started = lab
+        .app
+        .rpc(
+            "discovery.crawl",
+            json!({"seed_device_ids": [sw1, gone, sw1], "depth": 1, "use_arp": false}),
+        )
+        .await
+        .unwrap();
+    // While the crawl is still on its way to the first of them.
+    assert!(lab.app.store().delete(DEVICES, &gone).unwrap());
+    let job = nocturne_app::jobs::wait(&lab.app, started["job_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+
+    let record = scan_record(&lab, started["scan_id"].as_str().unwrap()).await;
+    assert_eq!(record["targets"], "SW1, GONE", "{record:#}");
+    assert_eq!(record["devices_read"], 1, "{record:#}");
+    assert_eq!(
+        record["devices_failed"], 1,
+        "what it knew is missing from the finds: {record:#}"
+    );
+    assert_eq!(record["found"], 1, "{record:#}");
+}
+
+#[tokio::test]
 async fn a_table_that_cannot_be_read_is_not_an_empty_one() {
     let (lab, _probes) = support::lab(&[]).await;
     // SW1 tells nobody who its neighbours are but has an ARP cache; SW2 lets
