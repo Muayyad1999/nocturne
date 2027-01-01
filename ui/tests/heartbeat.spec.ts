@@ -129,7 +129,9 @@ test('a dead connection is noticed within seconds, and what was missed is on the
 test('what was missed is read over a connection that lives, and not over one the browser kept', async ({ page }) => {
   await openApp(page, '/monitoring/alerts', { backend: { ...backend, url: relay.url } });
   await expect(online(page)).toBeVisible();
-  await expect(page.getByText('Uplink of AS3 is down').first()).toBeVisible();
+  // The page has read its list, so the browser keeps connections to read it over.
+  await raise('Uplink of AS6 is down');
+  await expect(page.getByText('Uplink of AS6 is down').first()).toBeVisible();
 
   relay.freeze();
   await raise('Uplink of AS4 is down');
