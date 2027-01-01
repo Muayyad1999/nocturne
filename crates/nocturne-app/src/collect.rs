@@ -259,8 +259,21 @@ pub struct DeviceOutcome {
     pub name: String,
     pub collected: Vec<Kind>,
     pub problems: Vec<Problem>,
-    /// Set when the device could not be reached or logged in to at all.
+    /// Set when nothing came back: the device could not be reached or logged
+    /// in to, or not one of the reads worked.
     pub error: Option<String>,
+}
+
+/// What to say of a device that let us in and of which nothing was read all
+/// the same. A kind its platform does not have is no failure, also where that
+/// is all there was to ask for.
+fn nothing_read(collected: &[Kind], problems: &[Problem]) -> Option<String> {
+    let first = problems
+        .iter()
+        .find(|problem| problem.code != ProblemCode::Unsupported)?;
+    collected
+        .is_empty()
+        .then(|| format!("nothing could be read: {}: {}", first.kind, first.message))
 }
 
 /// What has been collected from a device, without the rows.
@@ -373,15 +386,20 @@ pub fn init(builder: &mut AppBuilder) {
                                         format!("{}: {}", problem.kind, problem.message),
                                     );
                                 }
+                                let collected: Vec<Kind> = Kind::ALL
+                                    .into_iter()
+                                    .filter(|kind| snapshot.has(*kind))
+                                    .collect();
+                                let error = nothing_read(&collected, &snapshot.problems);
+                                if let Some(error) = &error {
+                                    ctx.device(&id, "error", error.clone());
+                                }
                                 DeviceOutcome {
-                                    collected: Kind::ALL
-                                        .into_iter()
-                                        .filter(|kind| snapshot.has(*kind))
-                                        .collect(),
+                                    collected,
                                     problems: snapshot.problems,
                                     device_id: id,
                                     name,
-                                    error: None,
+                                    error,
                                 }
                             }
                             Err(err) => {
@@ -939,6 +957,46 @@ mod tests {
             app.rpc("collect.run", json!({})).await.unwrap_err().code,
             "invalid"
         );
+    }
+
+    #[tokio::test]
+    async fn a_device_that_answers_and_gives_nothing_has_failed() {
+        let lab = lab(builder(), &["SW1"]).await;
+        let app = &lab.app;
+        lab.fake("SW1").with(|state| {
+            state.outputs.insert(
+                "show vlan brief".into(),
+                "% Invalid input detected at '^' marker.".into(),
+            );
+        });
+        let run = async |kinds: Value| {
+            let params = json!({"id": lab.id("SW1"), "kinds": kinds});
+            let started = app.rpc("collect.run", params).await.unwrap();
+            jobs::wait(app, started["job_id"].as_str().unwrap())
+                .await
+                .unwrap()
+        };
+
+        let nothing = run(json!(["vlans"])).await;
+        assert_eq!(nothing.state, jobs::JobState::Failed, "{:?}", nothing.log);
+        let error = nothing.error.unwrap();
+        assert!(
+            error.starts_with("nothing could be read: vlans: "),
+            "{error}"
+        );
+        let result = nothing.result.unwrap();
+        assert_eq!(result["failed"], 1);
+        assert_eq!(result["devices"][0]["error"], json!(error));
+
+        // One of two was read: the other is a problem and no failure.
+        let some = run(json!(["facts", "vlans"])).await;
+        assert_eq!(some.state, jobs::JobState::Succeeded);
+        assert!(some.failed.is_empty());
+        assert_eq!(some.result.unwrap()["failed"], 0);
+
+        // What the platform has no read for was never going to come.
+        let unsupported = run(json!(["radio"])).await;
+        assert_eq!(unsupported.state, jobs::JobState::Succeeded);
     }
 
     #[tokio::test]

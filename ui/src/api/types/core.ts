@@ -753,7 +753,7 @@ export interface CollectDeviceOutcome {
   name: string;
   collected: Kind[];
   problems: Problem[];
-  /** Set when the device could not be reached or logged in to at all. */
+  /** Set when nothing came back: not reached, not logged in to, or not one of the reads worked. */
   error?: string | null;
 }
 
@@ -1277,9 +1277,9 @@ export interface Job {
    * The devices it did not work for, each once. Where that is all of them the
    * job ends as `failed` and keeps its `result`; where it is some, the state
    * stays and `message` says "6 of 40 failed", unless the vault was locked
-   * under it: then it is `failed` too, and `error` says so. Empty for a change,
-   * which says itself how each device ended. Absent from a recorded job of
-   * before.
+   * under it: then it is `failed` too, and `error` says so. For a change, those
+   * it did not take hold on; with none it holds on the job has failed. Absent
+   * from a recorded job of before.
    */
   failed?: string[];
   done: number;

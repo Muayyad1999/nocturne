@@ -132,15 +132,17 @@ pub async fn finish(app: &App, started: &Value) -> Job {
 }
 
 /// Run an RPC that starts a job and wait for it; panics if the job failed.
+/// Not for an apply that went through and came to nothing: that job has failed
+/// too, and what became of the devices is in the change, for the test to read.
 pub async fn run_job(app: &App, method: &str, params: Value) -> Job {
     let started = app
         .rpc(method, params)
         .await
         .unwrap_or_else(|err| panic!("{method}: {err}"));
     let job = finish(app, &started).await;
-    assert_eq!(
-        job.state,
-        JobState::Succeeded,
+    let came_to_nothing = method == "changes.apply" && job.result.is_some();
+    assert!(
+        job.state == JobState::Succeeded || (job.state == JobState::Failed && came_to_nothing),
         "{method} failed: {:?}\n{:#?}",
         job.error,
         job.log

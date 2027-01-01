@@ -117,6 +117,40 @@ async fn devices_can_be_done_in_parallel_and_carry_on_past_a_failure() {
     );
 }
 
+/// Who waits for the job, or reads the list of them, reads its state and not
+/// the change.
+#[tokio::test]
+async fn the_job_of_a_change_that_holds_nowhere_has_failed() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let app = &lab.app;
+    lab.fake("SW1")
+        .with(|state| state.reject.push("desk 14".into()));
+    let job_of = async |names: &[&str]| {
+        let change = over(&lab, names, json!({})).await;
+        approve(app, &change).await.expect("approve");
+        try_job(app, "changes.apply", json!({"id": change["id"]}))
+            .await
+            .expect("the change is applied")
+    };
+
+    // Rolled back on the first, and the second was left alone.
+    let nowhere = job_of(&["SW1", "SW2"]).await;
+    assert_eq!(nowhere.state, JobState::Failed, "{:?}", nowhere.log);
+    let error = nowhere.error.expect("and why");
+    assert!(error.starts_with("rolled back: "), "{error}");
+    assert_eq!(nowhere.failed, [lab.id("SW1")]);
+    assert_eq!(
+        nowhere.result.expect("what became of each is kept")["devices"][1]["state"],
+        "skipped"
+    );
+
+    // It holds on one of two.
+    let on_one = job_of(&["SW2", "SW1"]).await;
+    assert_eq!((on_one.state, on_one.error), (JobState::Succeeded, None));
+    assert_eq!(on_one.message, "1 of 2 failed");
+    assert_eq!(on_one.failed, [lab.id("SW1")]);
+}
+
 #[tokio::test]
 async fn cancelling_an_apply_finishes_the_device_in_flight_and_skips_the_rest() {
     let lab = lab(&["SW1", "SW2", "SW3"]).await;
@@ -215,7 +249,7 @@ async fn one_device_is_never_touched_by_two_changes_at_once() {
     let drifted = try_job(app, "changes.apply", json!({"id": second["id"]}))
         .await
         .unwrap();
-    assert_eq!(drifted.state, JobState::Succeeded);
+    assert_eq!(drifted.state, JobState::Failed);
     let refused = app
         .rpc("changes.get", json!({"id": second["id"]}))
         .await
