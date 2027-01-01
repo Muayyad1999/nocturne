@@ -10,7 +10,6 @@
 //! configuration that changed was changed by Nocturne when one of its own
 //! channel changes ran at that time, and otherwise by somebody else.
 
-use nocturne_app::util::new_id;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_drivers::model::{Radio, RadioRole};
 use nocturne_rf::Channel;
@@ -59,7 +58,6 @@ pub struct Sighting {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub link_id: String,
-    pub entry_id: String,
     /// When the link was first seen there.
     pub at: i64,
     pub from: Option<Sighting>,
@@ -386,8 +384,11 @@ struct Entry {
     step: Move,
 }
 
-pub fn entry_id(at: i64) -> String {
-    format!("{at:013}-{}", new_id())
+/// A link is on one channel at a time, so the moment says which row it is.
+/// A step that is found a second time, because Nocturne stopped before the
+/// link remembered it, is then written over itself and not listed twice.
+fn entry_id(at: i64) -> String {
+    format!("{at:013}")
 }
 
 /// Write a step down, or write it again with what explains it.
@@ -408,7 +409,7 @@ pub fn record(app: &App, step: &Step, reason: Reason) -> AppResult<Move> {
     };
     let moves = Collection::Moves(&step.link_id);
     let entry = Entry {
-        id: step.entry_id.clone(),
+        id: entry_id(step.at),
         step: row.clone(),
     };
     moves.put(app, &entry.id, &entry)?;

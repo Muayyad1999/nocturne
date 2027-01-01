@@ -854,6 +854,36 @@ async fn a_move_while_nocturne_was_closed_is_found_when_it_starts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_move_that_is_found_again_after_a_stop_is_listed_once() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    let id = link["id"].as_str().expect("an id");
+    let store = net.app.store();
+    let before = store.get::<Value>("radio.links", id).expect("it is read");
+    let before = before.expect("it is stored");
+    net.tuned(&pair, 5500, "5180").await;
+    // It is written down, and Nocturne stops before the link remembers it.
+    store.put("radio.links", id, &before).expect("stored");
+    let left = crash_copy(dir.path());
+    let again = Net::on(left.path()).await;
+    let rows = again.history(&link).await;
+    let way: Vec<_> = rows
+        .iter()
+        .map(|row| (&row["to_mhz"], &row["by"]))
+        .collect();
+    assert_eq!(
+        way,
+        [
+            (&json!(5500), &json!("device")),
+            (&json!(5180), &json!("unknown")),
+        ]
+    );
+    assert_eq!(again.links().await[0]["last_move"], rows[0]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_move_nobody_had_explained_when_nocturne_stopped_says_so() {
     let dir = tempfile::tempdir().expect("a data directory");
     let net = Net::on(dir.path()).await;

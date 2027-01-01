@@ -47,9 +47,9 @@ does not come back does not fail the answer it was for: what it would have
 added is missing, and `gaps` says so in a sentence. Three things cannot be
 done without an answer and are refused: anything at all before the inventory
 has been read once, a refresh whose reading does not begin, and deleting a
-link (below). Nothing is concluded from a silence. In particular a reach is `unknown` without `changes.reach`, never
-`direct`. A neighbour that is absent or stuck is asked once for an answer,
-not once for each of its rows.
+link (below). Nothing is concluded from a silence. In particular a reach is
+`unknown` without `changes.reach`, never `direct`. A neighbour that is absent
+or stuck is asked once for an answer, not once for each of its rows.
 
 ## A link
 
@@ -201,11 +201,11 @@ change `state`. `problem_only` asks for the links that are held or have one.
 A row is written when a read shows another channel than the one before it:
 another frequency, another width, or another place in it for the control
 channel. `at` is the time of that read, so the move happened no later than
-that. A width that was not read is not a width that changed. The
-first row says where the link was first seen and has no `from`. A link that a
-person puts between two other radios goes on with such a row, which is no
-older than the naming: where those two were before is not in its past. A
-thousand rows are kept for each link, and they go with it.
+that. A width that was not read is not a width that changed. The first row
+says where the link was first seen and has no `from`. A link that a person
+puts between two other radios goes on with such a row, which is no older than
+the naming: where those two were before is not in its past. A thousand rows
+are kept for each link, and they go with it.
 
 The channel is the master's. When only the slave can be read it is the
 slave's, as long as it is connected: a slave that is looking for its master
@@ -357,11 +357,11 @@ pairs again. Cancelling it cancels the reading. Its result:
 [{device_id, name, why}], made: [{id, name}], links}`
 
 `made` are the links there are now and were not when it began, `links` is how
-many there are. `failed` are reads that did not work; they are kept as the state of that
-device's coverage until a later read answers them. A device the reading did
-not come to, because somebody stopped it, is among them as well, and its
-coverage stays what it was: it has not failed. When nothing at all was read
-the job fails. `incomplete` are reads that worked and left rows out.
+many there are. `failed` are reads that did not work; they are kept as the
+state of that device's coverage until a later read answers them. A device the
+reading did not come to, because somebody stopped it, is among them as well,
+and its coverage stays what it was: it has not failed. When nothing at all
+was read the job fails. `incomplete` are reads that worked and left rows out.
 `skipped` are devices that were named and whose radios there is no way to
 read: they are not asked, or nobody knew what they are and that is what
 asking has shown. When none can be asked it is refused.

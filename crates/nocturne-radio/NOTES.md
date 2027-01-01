@@ -73,8 +73,10 @@ alerts, `radio.status`).
   master's row says whether it was set to where it went. A master that is not
   read any more is given three reads of its slave, which is one more than can
   fall between two of its own.
-* **A move is written before it is explained.** The explanation asks the
-  change engine; a stop in between leaves a row that says so.
+* **A move is written before it is explained**, and before the link remembers
+  it. The explanation asks the change engine; a stop in between leaves a row
+  that says so. The id of a row is its moment, so a move that is found again
+  after a stop is the same row.
 * **What came over the air is not text of ours** (`text::one_line`): a name
   goes into titles, the audit trail and announcements, and its sender may be
   anybody.
