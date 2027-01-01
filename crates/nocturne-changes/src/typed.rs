@@ -1,0 +1,300 @@
+//! Whether the lines of a change can be typed on its device, asked while
+//! somebody can still do something about the answer.
+//!
+//! The session driver refuses what a console would not take as text
+//! (`nocturne_drivers::typed`), and that is what keeps a device safe. This
+//! asks the same question earlier: when a change is written, before a plan is
+//! made and before one is approved. It answers in words for a person, with
+//! secret values hidden.
+
+use nocturne_app::error::{AppError, AppResult};
+use nocturne_app::model::Device;
+use nocturne_app::{App, inventory, profiles};
+use nocturne_drivers::detect::GENERIC;
+use nocturne_drivers::hier::{self, Syntax};
+use nocturne_drivers::profile::Platform;
+use nocturne_drivers::typed::{self, Reason, Untypable};
+use serde_json::{Value, json};
+
+use crate::model::{Change, Intent, Risk, RiskLevel};
+use crate::redact::Hider;
+
+/// Look at what was asked for, when it is asked for.
+///
+/// Tabs between words are made blanks here, in the change itself, so that
+/// what is stored, planned, hashed, shown and sent is one text.
+pub fn accept(app: &App, intent: &mut Intent, device: &Device) -> AppResult<()> {
+    tidy(intent);
+    // Of a device nobody has told the type of yet, only what is a key press
+    // everywhere can be said. The plan asks again, logged in to it.
+    let platform = profiles::platform(app, &device.profile)
+        .ok()
+        .filter(|platform| platform.id() != GENERIC);
+    let hide = Hider::for_device(app, &device.id);
+    match intent {
+        Intent::Lines { lines } => check_lines(lines, platform.as_deref(), &device.name, &hide),
+        // Most of a whole configuration is there already and is never typed:
+        // its letters are looked at once it is known which lines are. A key
+        // press belongs in no configuration.
+        Intent::Intended { config, .. } => {
+            for (index, line) in config.split('\n').enumerate() {
+                let line = line.trim_matches(' ');
+                if let Some(problem) = typed::key_press(line) {
+                    return Err(refusal(&problem, line, Some(index), &device.name, &hide));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn tidy(intent: &mut Intent) {
+    let clean = |line: &str| typed::without_tabs(line.trim_end_matches(['\r', '\n'])).into_owned();
+    match intent {
+        Intent::Lines { lines } => {
+            for line in lines {
+                *line = clean(line);
+            }
+        }
+        Intent::Intended { config, .. } => {
+            if config.contains(['\t', '\r']) {
+                // Only the line endings of Windows: a line break anywhere
+                // else in a line is the Enter key.
+                *config = typed::without_tabs(&config.replace("\r\n", "\n")).into_owned();
+            }
+        }
+    }
+}
+
+/// Hand-written lines, as they will be typed. Comments are never sent, so
+/// their letters are their own; but nobody reads past a key press in one.
+pub fn check_lines(
+    lines: &[String],
+    platform: Option<&Platform>,
+    device: &str,
+    hide: &Hider,
+) -> AppResult<()> {
+    for (index, line) in lines.iter().enumerate() {
+        let line = line.trim_matches([' ', '\t']);
+        let problem = typed::key_press(line).or_else(|| {
+            if line.is_empty() || line.starts_with(['!', '#']) {
+                return None;
+            }
+            let problem = platform?.keys_for(line, true).err()?;
+            Some(*problem)
+        });
+        if let Some(problem) = problem {
+            return Err(refusal(&problem, line, Some(index), device, hide));
+        }
+    }
+    Ok(())
+}
+
+/// Commands Nocturne worked out from an intended configuration.
+pub fn check_commands(
+    commands: &[String],
+    platform: &Platform,
+    device: &str,
+    hide: &Hider,
+) -> AppResult<()> {
+    for command in commands {
+        if let Err(problem) = platform.keys_for(command, true) {
+            return Err(refusal(&problem, command, None, device, hide));
+        }
+    }
+    Ok(())
+}
+
+/// Commands that put something back, without those that cannot be typed, and
+/// those, named for a person.
+///
+/// What stood on the device before somebody's change may have been put there
+/// another way (over SNMP, from a file, by a console told to take eight
+/// bits). The rest of the way back is still worth having; what is missing
+/// from it has to be known before the change is approved.
+pub fn way_back(
+    commands: Vec<String>,
+    platform: &Platform,
+    hide: &Hider,
+) -> (Vec<String>, Vec<String>) {
+    let syntax = platform.profile.config.syntax;
+    let leaves = |line: &str| matches!(line.trim(), "exit" | "quit" | "end" | "return");
+    let mut kept: Vec<String> = Vec::with_capacity(commands.len());
+    let mut lost: Vec<String> = Vec::new();
+    let mut section: Option<&str> = None;
+    let mut index = 0;
+    while let Some(command) = commands.get(index) {
+        index += 1;
+        let opens = hier::opens_section(command, syntax);
+        match platform.keys_for(command, true) {
+            Ok(_) => {
+                kept.push(command.clone());
+                if opens {
+                    section = Some(command);
+                } else if leaves(command) {
+                    section = None;
+                }
+            }
+            Err(problem) => {
+                let (line, told) = shown(command, &problem, hide);
+                let open = match section {
+                    Some(open) if !opens || hier::opens_nested(command, syntax) => {
+                        format!("{} / ", hide.line(open.trim()))
+                    }
+                    _ => String::new(),
+                };
+                let what = match problem.reason {
+                    Reason::Long => "it is longer than the console takes".to_string(),
+                    _ if told => format!("`{}`, letter {}", problem.character, problem.letter),
+                    _ => "a letter of its secret value".to_string(),
+                };
+                lost.push(format!("`{open}{line}` ({what})"));
+                if opens {
+                    // What belongs inside it would be typed into whatever
+                    // section is open instead.
+                    index += inside(&commands[index..], syntax);
+                }
+            }
+        }
+    }
+    (kept, lost)
+}
+
+/// How many of the commands after the one that opens a section belong to it,
+/// its `exit` included.
+fn inside(commands: &[String], syntax: Syntax) -> usize {
+    let mut depth = 1;
+    for (index, command) in commands.iter().enumerate() {
+        if matches!(command.trim(), "exit" | "quit") {
+            depth -= 1;
+            if depth == 0 {
+                return index + 1;
+            }
+        } else if hier::opens_section(command, syntax) {
+            if !hier::opens_nested(command, syntax) {
+                return index;
+            }
+            depth += 1;
+        } else if hier::is_global(command, syntax) {
+            return index;
+        }
+    }
+    commands.len()
+}
+
+/// The lines [`way_back`] had to leave out, as a warning of the plan.
+pub fn lost_warning(lost: &[String], device: &str) -> Option<String> {
+    let first: Vec<&str> = lost.iter().take(4).map(String::as_str).collect();
+    let more = match lost.len().checked_sub(first.len()) {
+        None | Some(0) => String::new(),
+        Some(more) => format!(" and {more} more"),
+    };
+    (!lost.is_empty()).then(|| {
+        format!(
+            "Nocturne cannot put this back on `{device}`, because it cannot be typed there as it stands: {}{more}. Somebody would have to do it by hand.",
+            first.join(", ")
+        )
+    })
+}
+
+/// A plan that leaves something out is never one to wave through.
+pub fn falls_short(risk: &mut Risk, lost: &[String]) {
+    if lost.is_empty() {
+        return;
+    }
+    risk.level = risk.level.max(RiskLevel::Medium);
+    risk.reasons
+        .push("it does not put everything back: part of it cannot be typed on this device".into());
+}
+
+/// Plans are kept, and one may be older than the rule it breaks (or than the
+/// device type as it is now). It is not approved and not applied: the driver
+/// would refuse it on the device, after the change had begun.
+pub fn check_stored(app: &App, change: &Change) -> AppResult<()> {
+    for target in &change.targets {
+        let Some(plan) = &target.plan else { continue };
+        let Ok(platform) = profiles::platform(app, &plan.profile) else {
+            // Nothing can be sent without the device type either.
+            continue;
+        };
+        let device = inventory::get(app, &target.device_id)
+            .map(|device| device.name)
+            .unwrap_or_else(|_| target.device_id.clone());
+        let hide = Hider::for_platform(&platform);
+        hide.learn_lines(&plan.commands);
+        hide.learn_lines(&plan.rollback);
+        for (lines, what) in [
+            (&plan.commands, "sends"),
+            (&plan.rollback, "would put back"),
+        ] {
+            for line in lines {
+                if let Err(problem) = platform.keys_for(line, true) {
+                    let told = refusal(&problem, line, None, &device, &hide);
+                    return Err(AppError::conflict(format!(
+                        "Plan `{}` again: a line it {what} cannot be typed. {}",
+                        change.title, told.message
+                    ))
+                    .with_details(told.details.unwrap_or_default()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A line as it may be quoted, and whether the letter it is about can be told:
+/// one inside a secret value cannot.
+fn shown(line: &str, problem: &Untypable, hide: &Hider) -> (String, bool) {
+    let line = line.trim();
+    let hidden = hide.line(&typed::visible(line));
+    let before: usize = line
+        .split('\n')
+        .take(problem.row.unwrap_or(1).saturating_sub(1))
+        .map(|row| row.chars().count() + 1)
+        .sum();
+    let at = before + problem.letter.saturating_sub(1);
+    let up_to: String = line.chars().take(at + 1).collect();
+    let from: String = line.chars().skip(at).collect();
+    let told = matches!(problem.reason, Reason::Long)
+        || hidden.starts_with(&typed::visible(&up_to))
+        || hidden.ends_with(&typed::visible(&from));
+    (hidden, told)
+}
+
+fn refusal(
+    problem: &Untypable,
+    line: &str,
+    index: Option<usize>,
+    device: &str,
+    hide: &Hider,
+) -> AppError {
+    let on = format!("`{device}`");
+    let (line, told) = shown(line, problem, hide);
+    // A key press is no part of a value anybody chose, and whoever reads this
+    // has to learn that one is there.
+    let told = told || matches!(problem.reason, Reason::Key | Reason::Tab | Reason::Break);
+    let sentence = if told {
+        problem.sentence(&on)
+    } else {
+        format!(
+            "The secret value in this line holds a letter or sign that cannot be typed on {on} as it stands. Use one of plain Latin letters, digits and signs, and without the help key (`?`)."
+        )
+    };
+    let origin = if index.is_some() {
+        "The line"
+    } else {
+        "The line, worked out from the configurations"
+    };
+    let mut details = if told {
+        serde_json::to_value(problem).unwrap_or_default()
+    } else {
+        json!({"reason": problem.reason, "row": problem.row})
+    };
+    if let Value::Object(fields) = &mut details {
+        if let Some(index) = index {
+            fields.insert("index".into(), index.into());
+        }
+        fields.insert("line".into(), line.clone().into());
+    }
+    AppError::invalid(format!("{sentence} {origin}: `{line}`.")).with_details(details)
+}

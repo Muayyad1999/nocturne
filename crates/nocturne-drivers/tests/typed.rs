@@ -8,15 +8,22 @@ mod console;
 use std::sync::{Arc, Mutex};
 
 use console::{Habits, Seen, console};
-use nocturne_drivers::profile::Registry;
-use nocturne_drivers::session::{CliSession, Credentials, SessionOptions};
+use nocturne_drivers::profile::{Origin, Platform, Registry};
+use nocturne_drivers::session::{CliSession, Credentials, DriverError, SessionOptions};
 
 /// A session on a console that reads what is typed with these habits, driven
 /// with a device type as it ships. What the login typed is forgotten.
 async fn session(profile: &str, habits: Habits) -> (CliSession, Arc<Mutex<Seen>>) {
     let (registry, errors) = Registry::builtin();
     assert!(errors.is_empty(), "{errors:?}");
-    let platform = registry.get(profile).expect("a built-in device type");
+    session_as(
+        registry.get(profile).expect("a built-in device type"),
+        habits,
+    )
+    .await
+}
+
+async fn session_as(platform: Arc<Platform>, habits: Habits) -> (CliSession, Arc<Mutex<Seen>>) {
     let (console, seen) = console(habits);
     let session = CliSession::start(
         Box::new(console),
@@ -104,8 +111,11 @@ async fn a_tab_is_not_typed_because_it_completes_the_word_before_it() {
 #[tokio::test(start_paused = true)]
 async fn a_line_longer_than_the_console_takes_is_refused_instead_of_cut() {
     let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
-    let fits = format!("description {}", "x".repeat(254 - "description ".len()));
-    let result = session.configure(std::slice::from_ref(&fits)).await.unwrap();
+    let fits = format!("description {}", "x".repeat(253 - "description ".len()));
+    let result = session
+        .configure(std::slice::from_ref(&fits))
+        .await
+        .unwrap();
     assert!(result.ok(), "{result:?}");
     assert_eq!(typed(&seen).1, ["configure terminal", &fits, "end"]);
 
@@ -113,4 +123,231 @@ async fn a_line_longer_than_the_console_takes_is_refused_instead_of_cut() {
     let (bytes, ran) = typed(&seen);
     assert!(result.is_err(), "{result:?}");
     assert!(ran.is_empty() && bytes.is_empty(), "the device ran {ran:?}");
+}
+
+/// A device type of somebody's own: Cisco IOS in every other respect.
+fn profile(typing: &str) -> Arc<Platform> {
+    let mut registry = Registry::builtin().0;
+    registry
+        .add(
+            &format!(
+                "id: own\nname: Own\nextends: cisco_ios\nmaturity: community\ncli:\n  typing: {typing}\n"
+            ),
+            Origin::User,
+        )
+        .expect("a device type that compiles")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_says_which_line_and_which_letter() {
+    let (mut session, _) = session("cisco_ios", Habits::ios()).await;
+    let refused = session
+        .configure(&lines(&["interface Gi0/1", "description x\u{15}y"]))
+        .await
+        .expect_err("a refusal");
+    let DriverError::Untypable { index, problem } = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((*index, problem.letter), (Some(1), 14));
+    assert!(
+        refused
+            .to_string()
+            .starts_with("nothing was sent, because of line 2: `^U` (letter 14)"),
+        "{refused}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_with_a_line_break_in_it_is_one_command_or_none() {
+    let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
+    for command in [
+        "show clock\nreload",
+        "show clock\rreload",
+        "banner motd #\nx\n#",
+    ] {
+        assert!(session.exec(command).await.is_err(), "{command}");
+        let (bytes, ran) = typed(&seen);
+        assert!(ran.is_empty() && bytes.is_empty(), "the device ran {ran:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_banner_of_several_lines_is_typed_as_one_command() {
+    let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
+    let banner = "banner motd #\nAuthorised users only\n  call 100\n#";
+    let result = session
+        .configure(&lines(&[banner, "hostname SW2"]))
+        .await
+        .unwrap();
+    assert!(result.ok(), "{result:?}");
+    assert_eq!(
+        typed(&seen).1,
+        ["configure terminal", banner, "hostname SW2", "end"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_command_with_a_help_key_does_not_begin_with_its_echo() {
+    for dribbling in [false, true] {
+        let (console, _) = console(Habits::ios());
+        let console = if dribbling {
+            console.dribbling()
+        } else {
+            console
+        };
+        let mut session = CliSession::start(
+            Box::new(console),
+            Registry::builtin().0.get("cisco_ios").unwrap(),
+            &Credentials::default(),
+            &SessionOptions::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        let output = session.exec("show users | include who?").await.unwrap();
+        assert_eq!(output.output, "", "this console answers nothing");
+    }
+}
+
+/// Numbers that are the same on every run.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+
+    fn of<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+
+    /// A line as it could come out of a chat, a document or an attack: words
+    /// of a command, and far more keys and letters with keys in them than
+    /// anybody would type.
+    fn line(&mut self) -> String {
+        let mut line = String::from(*self.of(&[
+            "description ",
+            "name ",
+            "ip route ",
+            "banner motd #",
+            "banner motd ^C",
+            "username a secret ",
+            "",
+        ]));
+        // Most lines hold few strange letters, or hardly one would be typed.
+        let strange = *self.of(&[0, 0, 2, 20, 90]);
+        for _ in 0..self.below(40) {
+            let ch = if self.below(100) < strange {
+                match self.below(7) {
+                    0 => char::from(self.below(0x20) as u8),
+                    1 => *self.of(&['\u{7f}', '\u{85}', '\t', '\n', '\r', '\u{1b}', '\u{15}']),
+                    2 => char::from_u32(0x80 + self.below(0x780) as u32).unwrap(),
+                    3 => *self.of(&[
+                        '\u{28a}', '\u{195}', 'ي', 'ك', '\u{a0}', '\u{2019}', '\u{200b}',
+                    ]),
+                    4 => char::from_u32(0x1f300 + self.below(0x200) as u32).unwrap_or('x'),
+                    _ => char::from_u32(0x800 + self.below(0xc000) as u32).unwrap_or('x'),
+                }
+            } else if self.below(20) == 0 {
+                *self.of(&['?', '\\', '"', '#', '^', '!', '|'])
+            } else {
+                *self.of(&['a', 'b', 'C', 'd', '7', '0', '-', '/', '.', ' '])
+            };
+            line.push(ch);
+        }
+        if self.below(6) == 0 {
+            line.push_str(&"long ".repeat(45 + self.below(12)));
+        }
+        if line.starts_with("banner") && self.below(2) == 0 {
+            line.push_str(self.of(&["#", "\n#", "^C", "\n^C"]));
+        }
+        line.trim().to_string()
+    }
+}
+
+/// Whatever line it is: the console ran exactly this line and no other, or
+/// it was refused and the console received nothing at all.
+async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed: u64) -> usize {
+    let (mut session, seen) = session_as(platform, habits).await;
+    let mut random = Random(seed);
+    let mut let_through = 0;
+    for _ in 0..4000 {
+        let line = random.line();
+        if line.is_empty() {
+            continue;
+        }
+        let result = session.configure(std::slice::from_ref(&line)).await;
+        let (bytes, ran) = typed(&seen);
+        match result {
+            Ok(result) => {
+                assert!(result.ok(), "{result:?}");
+                assert_eq!(ran, ["configure terminal", line.as_str(), "end"]);
+                let_through += 1;
+            }
+            Err(DriverError::Untypable { .. }) => {
+                assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")
+            }
+            Err(err) => panic!("{line:?}: {err}"),
+        }
+        // The same line as a command that reads.
+        let result = session.exec(&line).await;
+        let (bytes, ran) = typed(&seen);
+        match result {
+            // A banner outside configuration mode is no command: the console
+            // is asked for nothing else with it here.
+            Ok(_) => assert_eq!(ran, [line.as_str()]),
+            Err(DriverError::Untypable { .. }) => {
+                assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")
+            }
+            Err(err) => panic!("{line:?}: {err}"),
+        }
+    }
+    let_through
+}
+
+#[tokio::test(start_paused = true)]
+async fn any_line_is_run_exactly_as_it_was_read_or_the_console_receives_nothing() {
+    for seed in [3, 0x9e37_79b9, 0xdead_beef] {
+        // Nothing makes a key a letter here, and the profile says so.
+        let worst = typed_whole_or_not_at_all(profile("{ help_as: null }"), Habits::worst(), seed);
+        // Cisco IOS as it ships.
+        let ios = typed_whole_or_not_at_all(profile("{}"), Habits::ios(), seed);
+        let utf8 = typed_whole_or_not_at_all(
+            profile("{ characters: utf8, help_key: null, help_as: null, longest_line: 4095 }"),
+            Habits::utf8(),
+            seed,
+        );
+        let (worst, ios, utf8) = (worst.await, ios.await, utf8.await);
+        // Refusing everything would pass the checks above.
+        assert!(
+            worst > 500 && ios > worst && utf8 > ios,
+            "only {worst}, {ios} and {utf8} of 4000 lines were typed"
+        );
+    }
+}
+
+#[test]
+fn every_command_that_ships_can_be_typed_on_the_platform_it_is_for() {
+    let (registry, errors) = Registry::builtin();
+    // A profile with a command of its own that cannot be typed is a problem
+    // of the profile.
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut own = Registry::builtin().0;
+    let refused = own
+        .add(
+            "id: own\nname: Own\nextends: cisco_ios\nmaturity: community\ncli:\n  init: [\"terminal length 0\", \"term\\twidth 0\"]\n",
+            Origin::User,
+        )
+        .expect_err("a tab in a command");
+    assert!(
+        refused
+            .problems
+            .iter()
+            .any(|problem| problem.starts_with("cli.init[1]: The tab (letter 5)")),
+        "{refused:?}"
+    );
+    assert!(registry.get("cisco_ios").is_some());
 }

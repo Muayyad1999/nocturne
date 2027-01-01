@@ -35,6 +35,14 @@ detect:
   priority: 55
 
 cli:
+  # Letters and length as in `_cli_ios_like`: EOS's manual says nothing of
+  # either, so the strict reading stands.
+  typing:
+    # EOS User Manual, "Command-Line Interface (CLI)"
+    # (https://www.arista.com/en/um-eos/eos-command-line-interface-cli): to
+    # type a question mark that is not a request for help, Ctrl+V goes before
+    # it.
+    help_as: "\x16?"
   # EOS takes a terminal width up to 32767, which keeps `show running-config`
   # off a second line on wide output.
   init:

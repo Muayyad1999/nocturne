@@ -18,6 +18,31 @@ description: >-
   (prompts, enable, configure terminal, % errors). Not selectable by itself.
 
 cli:
+  # How this console reads what is typed to it (docs/profiles.md,
+  # "Typing"; pages read 2026-12-25 and 2027-01-01). What holds for the
+  # whole family is here; whether and how `?` can be typed as text is said by
+  # each platform whose makers describe it.
+  typing:
+    # Seven bits of every byte, for commands and configuration, unless the
+    # device is told otherwise. Cisco IOS Configuration Fundamentals Command
+    # Reference, `default-value exec-character-bits {7 | 8}`
+    # (https://www.cisco.com/en/US/docs/ios/fundamentals/command/reference/cf_d1.html):
+    # "7" selects the 7-bit ASCII character set, which is the default.
+    # A running configuration that says `exec-character-bits 8` on a line is
+    # not followed: it does not say which line this session is on.
+    characters: ascii
+    # Configuration Fundamentals Configuration Guide, "Using the Cisco IOS
+    # Command-Line Interface"
+    # (https://www.cisco.com/en/US/docs/ios-xml/ios/fundamentals/configuration/15-2s/cf-cli-basics.pdf):
+    # "Help may be requested at any point in a command by entering a question
+    # mark '?'."
+    help_key: '?'
+    help_as: null
+    # No page of the makers with a number was found. 254 is the figure that is
+    # handed round, and somebody who tried it found one less: "the length of
+    # the entire typed line is limited to 253 characters"
+    # (https://community.cisco.com/t5/other-network-architecture/unable-to-delete-a-configuration-statement/m-p/2950388).
+    longest_line: 253
   # host            = letters, digits, dot, dash, underscore; IOS shortens it to 20 characters in config mode
   # (mode)          = only in configuration: (config), (config-if-range), (dhcp-config), (ca-trustpoint), …
   # no spaces anywhere, so an output line is not taken for a prompt

@@ -97,6 +97,14 @@ impl From<nocturne_drivers::session::DriverError> for AppError {
             E::Channel(_) | E::Closed { .. } => "unavailable",
             E::Unsupported(_) => "invalid",
             E::ConfigModeFailed(_) | E::Parse { .. } | E::Rejected { .. } => "device_error",
+            // Where it stands and what it is; the line itself may hold a secret.
+            E::Untypable { index, problem } => {
+                let mut details = serde_json::to_value(problem).unwrap_or_default();
+                if let (Some(index), Some(details)) = (index, details.as_object_mut()) {
+                    details.insert("index".into(), (*index).into());
+                }
+                return AppError::invalid(err.to_string()).with_details(details);
+            }
         };
         AppError::new(code, err.to_string())
     }
