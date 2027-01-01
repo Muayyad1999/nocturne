@@ -27,6 +27,7 @@
 //! (`ledger::sift`).
 
 pub mod boundary;
+mod cameras;
 mod changes;
 mod data;
 mod design;
@@ -232,6 +233,7 @@ pub fn all() -> &'static [Tool] {
         ledger::ISP_OVERVIEW,
         ledger::ISP_CUSTOMERS,
         ledger::ISP_INVOICES,
+        cameras::LOOK_UP_CAMERAS,
         net::TOPOLOGY_NEIGHBORS,
         net::FIND_PATH,
         net::LOCATE_HOST,

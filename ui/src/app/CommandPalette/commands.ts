@@ -73,7 +73,11 @@ export function runCommand(id: string): void {
     writeStored(RECENT_KEY, recent);
     return { recent };
   });
+  carryOut(command);
+}
 
+/** Runs a command that is not registered: something the palette has just found. */
+export function carryOut(command: Command): void {
   const fail = (error: unknown) => {
     toast.error(`"${command.title}" did not complete`, {
       description: error instanceof Error ? error.message : undefined,
