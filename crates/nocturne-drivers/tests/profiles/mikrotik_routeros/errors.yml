@@ -23,6 +23,19 @@ exec:
     - "expected value of download-max-limit (line 1 column 58)\n"
     - "expected closing brace (line 1 column 35)\n"
     - "invalid or unexpected argument base\n"
+    - "value of range must have netmask length 0..32\n"
+    - "value of range cannot contain 'a' character, start and end values should be separated by '-'\n"
+    - "value of range expects range of ip addresses\n"
+    - "value of port should have no more than 15 elements\n"
+    - "value of start is out of range (00:00:00 .. 1d00:00:00)\n"
+    - "start value of range should be less than end value, like 70-80\n"
+    - "invalid time value for argument lease-time\n"
+    - "invalid netmask value 255.255.0.255 for netmask\n"
+    - "invalid date\n"
+    - "invalid time\n"
+    - "expected , (line 1 column 60)\n"
+    - "expected comment value (line 1 column 62)\n"
+    - "expected command name (line 1 column 1)\n"
     - output: "Script Error: missing value(s) of argument(s) address\n"
       error: "Script Error: missing value(s) of argument(s) address"
     # The command parsed, the device refused to do it.
@@ -59,6 +72,10 @@ exec:
           0 8.8.8.8                                    56 118 11ms
           1 8.8.8.8                                                      timeout
           sent=2 received=1 packet-loss=50%
+    # An export broken at the width of the terminal: what a line goes on with
+    # is indented, and may be the words of any comment.
+    - "/ip firewall filter add action=drop chain=input comment=\\\n    \"defconf: drop all with a \\\n    value of zone nobody set\" connection-state=new\n"
+    - "/ip firewall filter add action=drop chain=input comment=\\\n    invalid time value (line 1 column 2)\n"
     # An export of a firewall rule set.
     - |
       /ip firewall filter add action=drop chain=input comment="drop invalid" connection-state=invalid

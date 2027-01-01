@@ -142,6 +142,15 @@ cli:
     # A value it will not take, in the words real routers used (7.16.2 and
     # 6.49.17). A line refused like this changed nothing.
     - '^\s*(?:value of \S+ out of range|expected value of|expected closing brace|invalid or unexpected argument)\b'
+    # The console has a sentence of its own for every kind of value ("value of
+    # range must have netmask length 0..32", "invalid time value for argument
+    # lease-time"), and nobody knows them all, so these go by how such a
+    # sentence begins, or by the position the parser names at its end
+    # ("expected , (line 1 column 60)"). Only from the first column: what an
+    # export broken at the width of the terminal goes on with is indented.
+    - '^(?:start )?value of \S+ \S'
+    - '^invalid (?:date|time|\S+ value)\b'
+    - '^\S.*\(line \d+ column \d+\)\s*$'
     # What a command says when the device refuses to do it:
     # "failure: already have such address", "action failed", "couldn't ...".
     - '(?i)^\s*(?:failure|(?:script )?error):\s+\S'
