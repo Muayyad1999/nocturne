@@ -250,6 +250,57 @@ test.describe('one device', () => {
   });
 });
 
+test.describe('the filter of the interfaces', () => {
+  test('the tile and the filter are one thing', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/monitoring/interfaces', { backend });
+    const filter = page.getByRole('switch', { name: 'Needs a look' });
+    const shown = page.getByRole('table', { name: 'Interfaces' }).locator('tbody tr');
+    await expect(shown.first()).toBeVisible();
+    await expect(filter).not.toBeChecked();
+    await expect(shown.getByText('Up', { exact: true }).first()).toBeVisible();
+
+    await page.getByRole('link', { name: /Interfaces needing a look/ }).click();
+    await expect(filter).toBeChecked();
+    await expect(shown.getByText('Down', { exact: true }).first()).toBeVisible();
+    await expect(shown.getByText('Up', { exact: true })).toHaveCount(0);
+
+    // And the other way round: the address follows the switch, so a reload
+    // and a link somebody sends show the same list.
+    await page.getByText('Needs a look', { exact: true }).click();
+    await expect(filter).not.toBeChecked();
+    expect(new URL(page.url()).searchParams.has('problems')).toBe(false);
+    await page.getByText('Needs a look', { exact: true }).click();
+    await expect(page).toHaveURL(/[?&]problems=1/);
+    await page.reload();
+    await expect(filter).toBeChecked();
+
+    expect(console.messages, backend.log()).toEqual([]);
+  });
+
+  test('an empty list says which filter emptied it', async ({ page }) => {
+    const console = watchConsole(page);
+    const ask = (params: Record<string, unknown>) =>
+      rpc<{ name: string }[]>('monitor.interfaces', { limit: 200, ...params });
+    const needing = (await ask({ problem_only: true })).length;
+    expect(needing).toBeGreaterThan(1);
+    // Every virtual interface of the demo network that monitoring saw is up.
+    expect((await ask({ filter: 'Loopback' })).length).toBeGreaterThan(0);
+    expect(await ask({ filter: 'Loopback', problem_only: true })).toHaveLength(0);
+
+    await openApp(page, '/monitoring/interfaces?problems=1', { backend });
+    await page.getByRole('searchbox', { name: 'Search interfaces' }).fill('Loopback');
+    await expect(page.getByText(`None of the ${needing} that need a look matches “Loopback”`)).toBeVisible();
+    await expect(page.getByText('Nothing needs a look')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Look among all' }).click();
+    await expect(page.getByRole('cell', { name: /Loopback/ }).first()).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Search interfaces' })).toHaveValue('Loopback');
+
+    expect(console.messages, backend.log()).toEqual([]);
+  });
+});
+
 test.describe('charts', () => {
   test('a stretch with nothing recorded is drawn as a gap, not a line across it', async ({ page }) => {
     const console = watchConsole(page);
@@ -320,7 +371,8 @@ test.describe('rules, windows and channels', () => {
     // adds one — service checks brought three — and this test is about what
     // trying and saving a rule do, not about that count. What matters below
     // is that trying changes nothing and saving adds exactly one.
-    await expect(rules.first()).toBeVisible();
+    // Until the rules are read the table draws grey rows, which count as well.
+    await expect(rules.getByText('Device down', { exact: true })).toBeVisible();
     const builtIn = await rules.count();
 
     await page.getByRole('button', { name: 'New rule' }).click();
