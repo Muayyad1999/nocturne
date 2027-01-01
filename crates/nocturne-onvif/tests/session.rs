@@ -354,8 +354,12 @@ async fn digest_first_then_the_token_never_both() {
         assert_eq!(signs, [signed, signed]);
     }
 
-    // Offered both it is the digest; offered nothing but the password, the
+    // Offered both it is the digest, whichever comes first; offered nothing but the password, the
     // password stays here.
+    let camera = Camera::new(Login::Digest);
+    camera.with(|state| state.offers_both = true);
+    let device = Device::meet(camera.clone()).await;
+    assert_eq!(device.contact().wants, Some(Wants::Digest));
     let camera = Camera::new(Login::Basic);
     let device = Device::meet(camera.clone()).await;
     assert_eq!(device.contact().wants, Some(Wants::Basic));
@@ -819,6 +823,33 @@ async fn a_write_never_changes_its_service_and_a_read_may() {
     let why = device.send(&request).await.unwrap_err();
     assert!(matches!(why, Failure::Unknown { .. }), "{why}");
     assert_eq!(camera.ops(), [Op::SetVideoSourceConfiguration2]);
+}
+
+/// A redirect is the device's own words too. It is told and never followed,
+/// and a stranger it names is not taken for another door of the same device.
+#[tokio::test]
+async fn a_redirect_is_told_and_not_followed() {
+    for (to, is_own) in [
+        ("https://192.0.2.14/onvif/device_service", true),
+        ("http://203.0.113.9/onvif/device_service", false),
+    ] {
+        let camera = Camera::new(Login::Digest);
+        let device = Device::meet(camera.clone()).await;
+        camera.forget();
+        camera.with(|state| state.leads_to = Some(to.to_owned()));
+        camera.script(|_| Some(Ok((302, Vec::new()))));
+        let why = read(&device, Op::GetNTP).await.unwrap_err();
+        match &why {
+            Failure::Moved(_) => assert!(is_own, "{why}"),
+            Failure::Elsewhere(elsewhere) => {
+                assert!(!is_own, "{why}");
+                assert!(elsewhere.said.contains("203.0.113.9"), "{why}");
+            }
+            _ => panic!("{why}"),
+        }
+        assert!(camera.asked().iter().all(|a| a.host == "192.0.2.14"));
+        assert_eq!(camera.got(Op::GetNTP).len(), 1);
+    }
 }
 
 /// The list of services is the device's own words. The login goes only to

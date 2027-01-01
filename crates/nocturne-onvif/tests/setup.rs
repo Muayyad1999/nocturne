@@ -450,6 +450,44 @@ async fn a_number_that_is_none_says_nothing() {
     }
 }
 
+/// Shapes and turns this program has no words for. They are told as what they
+/// are and not changed: what is not understood could not be put back.
+#[tokio::test]
+async fn what_has_no_word_here_is_said_and_left_alone() {
+    let (_, shelf, device) = camera().await;
+    {
+        let mut shelf = shelf.lock().unwrap();
+        // All four corners and a dent in the side between two of them.
+        let polygon = shelf.only(Op::GetMasks).at_mut("Polygon").unwrap();
+        let first = polygon.elements().next().unwrap().clone();
+        polygon.remove("Point");
+        for (x, y) in [
+            ("0.5", "0.5"),
+            ("1", "0.5"),
+            ("0.8", "0.2"),
+            ("1", "0"),
+            ("0.5", "0"),
+        ] {
+            let mut point = first.clone();
+            point.set_attribute("x", x);
+            point.set_attribute("y", y);
+            polygon.push(point);
+        }
+        let picture = shelf.only(Op::GetVideoSourceConfigurations2);
+        let mode = picture.at_mut("Extension/Rotate/Mode").unwrap();
+        mode.set_text("AUTO");
+    }
+    for (name, field, wanted) in [
+        ("picture.masks", "left", json!({"left": 0.1})),
+        ("picture.turn", "turn", json!({"turn": "none"})),
+    ] {
+        let found = device.sheet().read(name, &one()).await.unwrap();
+        assert!(!found.values.contains_key(field), "{name}: {found:?}");
+        assert_eq!(found.notes.len(), 1, "{name}: {found:?}");
+        refusal(&device, name, &one(), wanted).await;
+    }
+}
+
 /// Our 0 to 100 on a scale that goes to 255 loses nothing that was not asked
 /// to change: 50 wanted where 50 is, is nothing to send.
 #[tokio::test]

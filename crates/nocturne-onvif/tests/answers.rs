@@ -5,7 +5,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
-use nocturne_onvif::{Address, Kind, Op, Reached, answer, tree, xml};
+use nocturne_onvif::{Address, Kind, Op, Reached, Zone, answer, tree, xml};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use xml::{Element, Unreadable};
@@ -128,6 +128,10 @@ fn a_zone_and_its_summer_time_are_read_in_every_writing() {
         (&bosch["offset_min"], &bosch["from_month"]),
         (&json!(-300), &json!(null))
     );
+    // Half an hour of summer, and half an hour in the zone.
+    let half = Zone::read("LHST-10:30LHDT-11,M10.1.0,M4.1.0").unwrap();
+    assert_eq!(half.offset_min, 630);
+    assert_eq!(half.summer.unwrap().shift_min, 30);
 }
 
 #[test]
@@ -191,6 +195,14 @@ fn a_faults_own_reason_survives() {
         "{}",
         old.said
     );
+
+    // A device that has a reason and no code for it.
+    let bare = common::message(
+        "<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason>\
+         <s:Text xml:lang=\"en\">Authentication failed</s:Text></s:Reason></s:Fault>",
+    );
+    let fault = tree(Op::GetUsers, &bare).unwrap_err();
+    assert_eq!(fault.kind, Kind::NeedsLogin);
 
     // A page of words is cut, a reason in several languages is the English one.
     let long = "x".repeat(5000);

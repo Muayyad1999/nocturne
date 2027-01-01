@@ -448,6 +448,16 @@ async fn motion_is_understood_in_three_dialects() {
         assert_eq!(marks.channel(&all[0]), Some(1), "{topic}");
         assert_eq!(all[0].at, Some(start() + TimeDelta::seconds(1)));
     }
+
+    // One that does not say where. Of one lens it is that one; of two nobody
+    // knows, and the gate is not shown for what moved in the yard.
+    let topic = "tns1:VideoSource/MotionAlarm";
+    let nowhere = vec![note(topic, "Changed", &[], &[("State", "true")])];
+    let nowhere = told(nowhere, &Names::standard()).await.remove(0);
+    assert_eq!(nowhere.what, Some(What::Motion));
+    assert_eq!(marks.channel(&nowhere), None);
+    let only = serde_json::from_str::<Vec<_>>(r#"[{"number":1,"name":"lens_1"}]"#).unwrap();
+    assert_eq!(Marks::new(&only, &[]).channel(&nowhere), Some(1));
 }
 
 #[test]

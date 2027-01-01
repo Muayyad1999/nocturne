@@ -97,6 +97,10 @@ pub struct State {
     pub login: Login,
     /// What the device takes.
     pub password: String,
+    /// A device that wants the digest offers the bare password too, and first.
+    pub offers_both: bool,
+    /// Where an answer with a 302 leads.
+    pub leads_to: Option<String>,
     /// What we believe.
     pub ours: Option<String>,
     /// The camera's clock less ours.
@@ -132,6 +136,8 @@ impl Camera {
             state: Mutex::new(State {
                 login,
                 password: PASSWORD.to_owned(),
+                offers_both: false,
+                leads_to: None,
                 ours: Some(PASSWORD.to_owned()),
                 off: TimeDelta::zero(),
                 our_step: TimeDelta::zero(),
@@ -292,7 +298,7 @@ impl Call for Camera {
         let reply = |status: u16, challenges: &[&str], body: Vec<u8>| Reply {
             status,
             challenges: challenges.iter().map(|c| (*c).to_owned()).collect(),
-            location: None,
+            location: state.leads_to.clone().filter(|_| status == 302),
             body,
             secrets: went_out.clone(),
         };
@@ -305,6 +311,11 @@ impl Call for Camera {
             };
         if !let_in {
             return Ok(match state.login {
+                Login::Digest if state.offers_both => reply(
+                    401,
+                    &["Basic realm=\"cam\"", "Digest realm=\"cam\", nonce=\"abc\""],
+                    Vec::new(),
+                ),
                 Login::Digest => reply(
                     401,
                     &["Digest realm=\"cam\", nonce=\"abc\", qop=\"auth\""],
