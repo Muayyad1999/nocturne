@@ -724,21 +724,22 @@ These a file may name. **The engine asks a few more by itself**, and a file that
 names one does not load. To read: `GetCapabilities` (a device that has no
 `GetServices`), `GetServiceCapabilities`, `GetOptions` of the picture,
 `GetOSDOptions`, `GetMaskOptions`, `GetVideoSourceConfigurationOptions` (what
-this device allows), `GetNodes`, `GetConfigurationOptions` of the dome, `GetStatus` (what the dome
-can, where it stands), `GetMoveOptions` and `GetStatus` of the picture (the same
-of the focus), `GetRelayOutputs`, `GetDigitalInputs` (the tokens that
-`SetRelayOutputState` wants, and that events name), `GetEndpointReference`,
-`GetScopes` (which device this is, without a login), `GetEventProperties`,
-`GetRules`, `GetAnalyticsModules` (which events it can send), `GetRecordingSummary`,
-`FindEvents`, `GetEventSearchResults` (where a recording has gaps), and
-`GetServiceCapabilities` of the replay. The open search ends by `EndSearch`, and
-`SetSynchronizationPoint` at a pull point makes the device say once more how
-things stand. None of these changes a setting. To use: `AbsoluteMove` (a dome
-goes back to where it watched) and `Stop` of the focus, which the standard gives
-no end of its own, so that no *move* is handed out without its *stop*. To
-change, and of that class: `CreateOSD`, `DeleteOSD`, `CreateMask`, `DeleteMask`,
-because `enabled` of a text or a mask means here that the entry is there. So a
-plan may name four operations that no file names, and is approved with them.
+this device allows), `GetNodes`, `GetConfigurationOptions` of the dome,
+`GetStatus` (what the dome can, where it stands), `GetMoveOptions` and
+`GetStatus` of the picture (the same of the focus), `GetRelayOutputs`,
+`GetDigitalInputs` (the tokens that `SetRelayOutputState` wants, and that events
+name), `GetEndpointReference`, `GetScopes` (which device this is),
+`GetEventProperties`, `GetRules`, `GetAnalyticsModules` (which events it can
+send), `GetRecordingSummary`, `FindEvents`, `GetEventSearchResults` (where a
+recording has gaps), and `GetServiceCapabilities` of the replay. The open search
+ends by `EndSearch`, and `SetSynchronizationPoint` at a pull point makes the
+device say once more how things stand. None of these changes a setting. To use:
+`AbsoluteMove` (a dome goes back to where it watched) and `Stop` of the focus,
+which the standard gives no end of its own, so that no *move* is handed out
+without its *stop*. To change, and of that class: `CreateOSD`, `DeleteOSD`,
+`CreateMask`, `DeleteMask`, because `enabled` of a text or a mask means here
+that the entry is there. So a plan may name four operations that no file names,
+and is approved with them.
 
 | Property | Written by · read by | Our field: theirs |
 |---|---|---|
@@ -779,8 +780,9 @@ to nobody. The list of who may talk to it goes out before a new port.
 **A refusal is no answer about the password alone.** A login that had worked and
 is refused for something new is asked once more for something it was let in for:
 only if that is refused too is it a refused login. Else this account may not do
-this one thing, for this one lens, and is not asked for it again. A device that refuses a login by token while its
-clock was unknown or moved is told apart as well.
+this one thing, for this one lens, and is not asked for it again. A device that
+refuses a login by token while its clock was unknown or moved is told apart as
+well.
 
 ### What the loader refuses
 
@@ -1429,11 +1431,10 @@ times; it never jumps by itself.
   Nothing listens on a port here. A pull point is kept in the store, without a
   login, from the moment it was made until it was ended: a camera has room for
   few, and one that was left behind by a crash is ended at the next start. Each
-  event keeps when it arrived and what the
-  camera's clock said. A stream without its heartbeat for 20 s is opened anew,
-  and the gap is stored: "no movement" and "nobody listened" differ on the
-  line. A camera that sent 40 to 200 a day and none for 24 h is a finding, not
-  an alarm.
+  event keeps when it arrived and what the camera's clock said. A stream without
+  its heartbeat for 20 s is opened anew, and the gap is stored: "no movement"
+  and "nobody listened" differ on the line. A camera that sent 40 to 200 a day
+  and none for 24 h is a finding, not an alarm.
 * **One cause, one alarm**: a camera behind a dead switch, box or link raises
   nothing of its own. The alert carries number and name, building, port, since
   when, recorded until when, what changed there in the last day, the next step,
