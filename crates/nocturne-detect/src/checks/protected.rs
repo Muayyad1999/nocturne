@@ -145,6 +145,7 @@ pub async fn check(
         many => format!("on {} devices", many.len()),
     };
     Ok(Some(Finding {
+        place: None,
         detection: PROTECTED_CHANGE_OUTSIDE_WINDOW,
         at,
         device_id: match outside.as_slice() {

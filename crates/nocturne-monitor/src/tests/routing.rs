@@ -715,16 +715,19 @@ async fn nothing_that_ends_or_repeats_gets_a_lab_alert_past_the_setting() {
 
     // The same key again from a caller that leaves the device out, names
     // another one, or names a channel: a sighting of the lab's alert, and
-    // not a reason to tell anybody about it.
-    for (device, notify) in [
-        (None, None),
-        (None, Some(json!([channel_id]))),
-        (Some(hardware.as_str()), None),
-    ] {
-        let seen = raise(device, "lab:plain", notify).await;
-        assert_eq!(seen["id"], plain["id"]);
-        assert_eq!(seen["lab"], true);
-        assert!(seen["notified_at"].is_null(), "{seen}");
+    // not a reason to tell anybody about it. The one has not been looked at
+    // since the window closed; of the other only the setting is in the way.
+    for (key, alert) in [("lab:plain", &plain), ("lab:window", &again)] {
+        for (device, notify) in [
+            (None, None),
+            (None, Some(json!([channel_id]))),
+            (Some(hardware.as_str()), None),
+        ] {
+            let seen = raise(device, key, notify).await;
+            assert_eq!(seen["id"], alert["id"]);
+            assert_eq!(seen["lab"], true);
+            assert!(seen["notified_at"].is_null(), "{seen}");
+        }
     }
     assert_eq!(
         crate::alerts::get(&harness.app, plain["id"].as_str().unwrap())

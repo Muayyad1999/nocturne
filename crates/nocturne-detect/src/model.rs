@@ -59,6 +59,10 @@ pub struct Finding {
     pub severity: Severity,
     pub title: String,
     pub evidence: Value,
+    /// The address this is about, when it is an address's and not a device's.
+    /// It is one alert then, whichever devices are reached there, and
+    /// carries the address as its `instance`.
+    pub place: Option<String>,
     /// The last part of the alert's dedup key: what tells two findings of
     /// one detection on one device apart.
     pub key: String,
