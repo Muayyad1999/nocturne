@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a blank is put where the console cut a word",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": "        if !self.body.is_empty() && !cut {",
+  "new": "        if !self.body.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib parse::"
+ },
+ {
+  "name": "the connection test shows the host name in hex",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "Some(nocturne_drivers::parse::letters(session.hostname()))",
+  "new": "Some(session.hostname().to_string())",
+  "test": "cargo test -p nocturne-app --lib a_real_router_is_read_whole"
+ },
+ {
+  "name": "a port of a bridge that looks at no tags is in a VLAN",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "&port_of_a_filtering_bridge \"'X' not in flags and bridges[bridge].vlan_filtering == 'yes'\"",
+  "new": "&port_of_a_filtering_bridge \"'X' not in flags\"",
+  "test": "cargo test -p nocturne-drivers --lib a_bridge_that_looks_at_no_tags"
+ }
+]
