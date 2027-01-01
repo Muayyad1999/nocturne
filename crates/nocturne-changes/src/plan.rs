@@ -226,8 +226,9 @@ fn strip_removals(
             || lower == "state active"
             // `aaa new-model` takes back the `no aaa new-model` a device
             // prints. That `config` does not repeat the one does not ask for
-            // the other.
-            || (has(running, &open, &format!("no {line}")) && !has(config, &open, line));
+            // the other, and where it does ask, once is enough.
+            || (has(running, &open, &format!("no {line}"))
+                && (!has(config, &open, line) || (open.is_empty() && kept.contains(&command))));
         if removes {
             continue;
         }

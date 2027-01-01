@@ -18,7 +18,7 @@
 //! * which sections are **order-sensitive** (access lists) and so are rebuilt
 //!   rather than patched.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -1357,14 +1357,22 @@ fn free_vlan_names(running: &[Node], intended: &[Node], _: &mut Vec<String>) -> 
             .find(named)
             .map(|line| line.text.clone())
     };
-    let wanted: HashMap<String, &str> = intended
+    let names = |roots: &[Node]| -> HashMap<String, String> {
+        let named = |node: &Node| Some((node.text.clone(), name_of(node)?));
+        roots.iter().filter_map(named).collect()
+    };
+    let (now, then) = (names(running), names(intended));
+    // Who gets a name it does not have now.
+    let given: HashSet<&String> = then
         .iter()
-        .filter_map(|node| Some((name_of(node)?, node.text.as_str())))
+        .filter(|(vlan, name)| now.get(*vlan) != Some(*name))
+        .map(|(_, name)| name)
         .collect();
     let mut out = Vec::new();
     for node in running {
-        if let Some(name) = name_of(node)
-            && wanted.get(&name).is_some_and(|vlan| *vlan != node.text)
+        if let Some(name) = now.get(&node.text)
+            && then.get(&node.text) != Some(name)
+            && given.contains(name)
         {
             out.extend([node.text.clone(), "no name".into(), "exit".into()]);
         }
@@ -3736,6 +3744,12 @@ end
             ),
             // The name stays where it is: nothing is given up.
             (one, "vlan 30\n name printers\n", &["no vlan 40"]),
+            // Nor where two had it already, as a test device may.
+            (
+                "vlan 20\n name voice\nvlan 30\n name voice\n",
+                "vlan 20\n name voice\n",
+                &["no vlan 30"],
+            ),
         ] {
             let commands = remediate(from, to, Syntax::Ios).commands;
             assert_eq!(commands, sent);
