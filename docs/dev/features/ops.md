@@ -148,7 +148,7 @@ struct Event { from, to?, ongoing?, times, longest_ms, devices: [DeviceRef + {at
                planned?: {id, name, from}, partly_planned?, notes: [{at, text, alert_id}], known? }
                // longest_ms: how long something of it was down, without the minutes in between; of several times, the longest
 struct PlannedWork { id, name, note, agreed_from, agreed_until, until, extended_at?, deleted_at?,
-                     devices, unwatched?, not_measured?, down?: {from, to?}, known? }   // the two are devices of which nobody knows
+                     devices, unwatched?, not_measured?, down?: {from, to?}, also_down?, known? }   // unwatched and not_measured are devices of which nobody knows
 
 struct Sheet { sections: [{ id, heading, lines: [Line], missing?: {reason, message} }] }
 struct Line  { when?: {from: Moment, to?: Moment, since?}, parts: [Part], tone?: bad|warn|good, lab?, more?: [Line] }
@@ -189,7 +189,10 @@ machine or a dispute.
   nobody moved it before it began). The real end is when the last device it
   covered answered again; overrun is counted between the minutes as they are
   written. What went down inside a window that covers it is told there and
-  not among the events. How many of its devices nobody watches is said.
+  not among the events. An outage that took more devices along than the
+  window covers stays an event, and the work says how many of its own were
+  down while it ran (`also_down`), never that none was. How many of its
+  devices nobody watches is said.
   Windows of the next shift are not on the sheet.
 * **Alerts**: those nobody has, one line per kind; those somebody took, one
   line per note, with the note; those that are quiet until a time in the next

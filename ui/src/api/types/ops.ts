@@ -716,6 +716,8 @@ export interface PlannedWork extends Known {
   not_measured?: number;
   /** From when to when something it covers was down. */
   down?: { from: number; to?: number };
+  /** How many more of them were down while it ran, in something told by itself. */
+  also_down?: number;
 }
 
 /** What a piece of a sheet's sentence leads to. */

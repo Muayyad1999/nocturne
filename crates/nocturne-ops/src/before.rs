@@ -241,6 +241,7 @@ impl Before {
         };
         over && told.get("until").and_then(Value::as_i64) == Some(work.until)
             && told.get("deleted_at").and_then(Value::as_i64) == work.deleted_at
+            && told.get("also_down").and_then(Value::as_u64).unwrap_or(0) == work.also_down as u64
             && same_down
     }
 

@@ -10,8 +10,8 @@
  *                  *does not exist yet*, and the two must not look alike
  *   working        a real estate: devices, an alert, a change, a backup, a
  *                  compliance run, findings, a job running
- *   capped         more alerts than the engine will count, so the number on
- *                  the tile is a floor and says so
+ *   many-alerts    more alerts than one list of them holds, and the tile has
+ *                  the number all the same
  *
  * Two engines are started, because "nothing has ever happened here" cannot be
  * staged on an engine where something has. Everything in these pictures was
@@ -241,12 +241,13 @@ test('overview — work in progress', async ({ page, request }) => {
   }
 });
 
-test('overview — a count the engine capped', async ({ page, request }) => {
+test('overview — more alerts than a list holds', async ({ page, request }) => {
   test.setTimeout(600_000);
   const rpc = rpcFor(request, working);
 
-  // Past the engine's own limit, so its count is a floor and the tile says
-  // so. Taken last: every other picture would otherwise be of this.
+  // Past the 500 a list is read to: the engine counts them in a summary, so
+  // the tile has the number and no "at least". Taken last: every other picture
+  // would otherwise be of this.
   const numbers = Array.from({ length: 520 }, (_value, index) => index);
   let next = 0;
   await Promise.all(
@@ -264,7 +265,7 @@ test('overview — a count the engine capped', async ({ page, request }) => {
 
   for (const theme of THEMES) {
     await openApp(page, '/', { backend: working, theme });
-    await expect(page.locator('[data-tile="alerts"]')).toContainText('at least');
-    await shoot(page, theme, 'capped');
+    await expect(page.locator('[data-tile="alerts"]')).toContainText(/alerts5[2-9]\d/);
+    await shoot(page, theme, 'many-alerts');
   }
 });

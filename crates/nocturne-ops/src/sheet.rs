@@ -772,12 +772,42 @@ impl Composer {
                         }
                     }
                 }
+                if work.also_down > 0 {
+                    say = say.words(match work.also_down {
+                        1 => ". 1 more device it covers was down while it ran".to_string(),
+                        many => format!(". {many} more devices it covers were down while it ran"),
+                    });
+                }
             }
             (None, Some(at)) => {
                 say = say
                     .words(". It was removed at ")
                     .moment(self.moment(at))
                     .words(", and what it covered with it");
+            }
+            // Down with more than this work covers, and told there. Which of
+            // them is down now stands there as well.
+            (None, None) if work.also_down > 0 => {
+                let goes_on = work.until > self.period.until;
+                if goes_on {
+                    end = None;
+                }
+                say = say
+                    .words(if goes_on {
+                        ". It is still going on. "
+                    } else {
+                        ". "
+                    })
+                    .words(match (work.also_down, work.devices) {
+                        (_, 1) => "The one device it covers was down while it ran".to_string(),
+                        (1, all) => {
+                            format!("1 of the {all} devices it covers was down while it ran")
+                        }
+                        (down, all) => {
+                            format!("{down} of the {all} devices it covers were down while it ran")
+                        }
+                    })
+                    .words(unseen_of(work));
             }
             // A device nobody watches may have been down for hours.
             (None, None) if work.until > self.period.until => {
@@ -807,16 +837,8 @@ impl Composer {
                     (1, ..) => ". The one device it covers did not go down".to_string(),
                     (all, _, 0) => format!(". None of the {all} devices it covers went down"),
                     (all, seen, _) => format!(
-                        ". Of the {all} devices it covers {seen} did not go down{}{}",
-                        match work.unwatched {
-                            0 => String::new(),
-                            1 => ", 1 is not watched".to_string(),
-                            many => format!(", {many} are not watched"),
-                        },
-                        match work.not_measured {
-                            0 => String::new(),
-                            many => format!(", of {many} it is not known"),
-                        }
+                        ". Of the {all} devices it covers {seen} did not go down{}",
+                        unseen_of(work)
                     ),
                 });
             }
@@ -1924,6 +1946,19 @@ fn quoted<'a>(mut say: Say, notes: impl Iterator<Item = &'a Said>) -> Say {
     say
 }
 
+/// The devices of planned work of which nobody can say how they did.
+fn unseen_of(work: &PlannedWork) -> String {
+    let unwatched = match work.unwatched {
+        0 => String::new(),
+        1 => ", 1 is not watched".to_string(),
+        many => format!(", {many} are not watched"),
+    };
+    match work.not_measured {
+        0 => unwatched,
+        many => format!("{unwatched}, of {many} it is not known"),
+    }
+}
+
 fn state_words(state: &str) -> &'static str {
     match state {
         "applied" => "was applied",
@@ -2189,6 +2224,27 @@ mod tests {
                      it covers is down"
                 ),
             ),
+            // Told among the events, because more went down with them than the
+            // window covers: here nobody may read that they stayed up.
+            (
+                json!({"also_down": 2, "unwatched": 1}),
+                format!(
+                    "00:00–00:06: {slot}. 2 of the 3 devices it covers were down while it ran, 1 \
+                     is not watched"
+                ),
+            ),
+            (
+                json!({"devices": 1, "also_down": 1}),
+                format!("00:00–00:06: {slot}. The one device it covers was down while it ran"),
+            ),
+            (
+                json!({"until": SINCE + 9 * HOUR, "extended_at": from + 5 * MINUTE,
+                    "also_down": 1}),
+                format!(
+                    "since 00:00: {slot}, moved at 00:05 to 07:00. It is still going on. 1 of the \
+                     3 devices it covers was down while it ran"
+                ),
+            ),
             (
                 json!({"deleted_at": from + 5 * MINUTE}),
                 format!(
@@ -2207,13 +2263,23 @@ mod tests {
         }
 
         // What it took down, and by how much it ran over, to the minute.
-        let went = |to: Option<i64>| {
-            let mut data = work(json!({"down": {"from": from + MINUTE, "to": to}}));
+        let went_with = |to: Option<i64>, also_down: usize| {
+            let mut data = work(json!({
+                "down": {"from": from + MINUTE, "to": to}, "also_down": also_down,
+            }));
             data["happened"] = json!([{"from": from + MINUTE, "to": to, "ongoing": to.is_none(),
                 "times": 1, "longest_ms": 1, "devices": [part("SW1", from + MINUTE, to)],
                 "planned": {"id": "w1", "name": "Clean the fibre", "from": from}}]);
             said(data)
         };
+        let went = |to: Option<i64>| went_with(to, 0);
+        assert_eq!(
+            went_with(Some(agreed), 2),
+            format!(
+                "00:00–00:06: {slot}. SW1 was down until 00:06. 2 more devices it covers were \
+                 down while it ran"
+            )
+        );
         assert_eq!(
             went(Some(agreed + MINUTE)),
             format!("00:00–00:07: {slot}. SW1 was down until 00:07, 1 min after the agreed end")
