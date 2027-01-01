@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers --lib", "cargo run -p nocturne-drivers --example dump -- crates/nocturne-drivers/tests/profiles/mikrotik_routeros/captures/chr-7.16.2 crates/nocturne-drivers/tests/profiles/mikrotik_routeros/captures/chr-6.49.17"], "tests": [], "keep": []}

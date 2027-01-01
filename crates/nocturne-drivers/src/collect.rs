@@ -2226,6 +2226,172 @@ Vlan10 is down, mtu 9000, address 10.0.10.1/24
         assert_eq!(snapshot.rows(Kind::Facts), None);
     }
 
+    /// A profile whose device prints listings of `key=value` items, for what a
+    /// step can do beyond one command, one parser and one row to a row.
+    const LISTS: &str = r#"
+id: lister
+name: Lister
+policy:
+  read_only: ['^show\b']
+collect:
+  vlans:
+    - command: show tags
+      parser: kv
+      map: {id: id, name: name, parent: bridge}
+    - command: show vlan table
+      parser: kv
+      none_if: ['^no such table$']
+      with:
+        bridges: {command: show bridges, parser: kv, by: name}
+      when: "bridges[bridge].filtering == 'yes'"
+      each: ids | numbers
+      map:
+        id: item
+        parent: bridge
+        status: "'entry ' ~ at"
+        tagged: ports | parts
+        interfaces: ports | parts
+      merge_on: id, parent
+      or_add: true
+  routes:
+    - command: show routes
+      parser: kv
+      none_if: ['^no such table$']
+      map: {prefix: to, next_hop: gateway}
+    - command: show routes six
+      parser: kv
+      none_if: ['^no such table$']
+      map: {prefix: to, next_hop: gateway}
+"#;
+
+    async fn listed(kind: Kind, answers: &[(&str, &str)]) -> (Snapshot, Vec<String>) {
+        let mut registry = Registry::empty();
+        let platform = registry.add(LISTS, Origin::Builtin).unwrap();
+        let mut device = Recorded::new();
+        for (command, answer) in answers {
+            device = device.with(command, answer);
+        }
+        let collector = Collector::new(registry.expressions());
+        let snapshot = collector.collect(&mut device, &platform, &[kind]).await;
+        let sent = device.commands_run().to_vec();
+        (snapshot, sent)
+    }
+
+    #[tokio::test]
+    async fn an_entry_for_many_vlans_is_a_row_for_each_and_finds_its_bridge() {
+        let (snapshot, sent) = listed(
+            Kind::Vlans,
+            &[
+                ("show tags", " 0   id=10 name=\"office\" bridge=\"b1\" \n 1   id=10 name=\"other\" bridge=\"b2\" \n"),
+                ("show bridges", " 0   name=\"b1\" filtering=yes \n 1   name=\"b2\" filtering=no \n"),
+                (
+                    "show vlan table",
+                    " 0   bridge=\"b1\" ids=10,20-21 ports=e1,e2 \n 1   bridge=\"b2\" ids=10 ports=e9 \n 2   bridge=\"b1\" ids=21 ports=e3 \n",
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(snapshot.problems, vec![]);
+        let vlans = snapshot.vlans.unwrap();
+        let rows: Vec<_> = vlans
+            .iter()
+            .map(|vlan| {
+                (
+                    vlan.id.unwrap(),
+                    vlan.parent.as_deref().unwrap(),
+                    vlan.name.as_str(),
+                    vlan.status.as_str(),
+                    vlan.tagged.clone().unwrap_or_default().join(","),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                // The same number on another bridge is another VLAN, and the
+                // table of a bridge that does not filter says nothing.
+                (10, "b1", "office", "entry 0", "e1,e2".to_string()),
+                (10, "b2", "other", "", String::new()),
+                (20, "b1", "", "entry 1", "e1,e2".to_string()),
+                (21, "b1", "", "entry 2", "e1,e2,e3".to_string()),
+            ]
+        );
+        assert_eq!(
+            sent.iter().filter(|sent| *sent == "show bridges").count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_list_the_device_does_not_have_is_an_answer_of_its_own() {
+        // One of two lists is missing: the other is the whole answer.
+        let (snapshot, _) = listed(
+            Kind::Routes,
+            &[
+                ("show routes", " 0   to=10.0.0.0/8 gateway=10.9.9.1 \n"),
+                ("show routes six", "no such table\n"),
+            ],
+        )
+        .await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(snapshot.routes.as_ref().unwrap().len(), 1);
+
+        // Both are: there is no table to call empty.
+        let (snapshot, _) = listed(
+            Kind::Routes,
+            &[
+                ("show routes", "no such table\n"),
+                ("show routes six", "no such table\n"),
+            ],
+        )
+        .await;
+        assert!(snapshot.routes.is_none());
+        assert_eq!(codes(&snapshot, Kind::Routes), [ProblemCode::Unsupported]);
+        assert!(
+            snapshot.problems[0]
+                .message
+                .contains("the device has no such list"),
+            "{}",
+            snapshot.problems[0].message
+        );
+
+        // An empty list is one.
+        let (snapshot, _) = listed(
+            Kind::Routes,
+            &[
+                ("show routes", "\n"),
+                ("show routes six", "no such table\n"),
+            ],
+        )
+        .await;
+        assert_eq!(snapshot.routes.as_deref(), Some(&[][..]));
+        assert_eq!(snapshot.problems, vec![]);
+    }
+
+    #[tokio::test]
+    async fn an_item_that_could_not_be_read_is_named_beside_the_ones_that_were() {
+        let (snapshot, _) = listed(
+            Kind::Routes,
+            &[
+                (
+                    "show routes",
+                    " 0   to=10.0.0.0/8 gateway=10.9.9.1 \n\n 1 A a form nobody knows\n",
+                ),
+                ("show routes six", "\n"),
+            ],
+        )
+        .await;
+        assert_eq!(snapshot.routes.as_ref().unwrap().len(), 1);
+        assert_eq!(codes(&snapshot, Kind::Routes), [ProblemCode::Partial]);
+        assert!(
+            snapshot.problems[0]
+                .message
+                .contains("1 A a form nobody knows"),
+            "{}",
+            snapshot.problems[0].message
+        );
+    }
+
     #[tokio::test]
     async fn single_row_kinds_fill_gaps_and_skip_steps_with_nothing_to_add() {
         let (collector, platform) = platform();
@@ -3169,12 +3335,12 @@ collect:
                 {"name": "Gi0/2", "mtu": 1400},
                 {"name": "Gi0/7", "mtu": 1},
             ])),
-            "name",
+            &["name"],
             &names,
             &model,
         );
         assert_eq!(
-            merged,
+            (merged.merged, merged.offered),
             (3, 4),
             "three of the four rows offered found a home"
         );
@@ -3191,11 +3357,11 @@ collect:
         let merged = merge(
             &mut existing.iter_mut().collect::<Vec<_>>(),
             rows(json!([{"name": "Vl10", "ipv4": ["10.0.0.1/24"]}])),
-            "name",
+            &["name"],
             &names,
             &model,
         );
-        assert_eq!(merged, (1, 1));
+        assert_eq!((merged.merged, merged.offered), (1, 1));
         assert!(
             existing
                 .iter()

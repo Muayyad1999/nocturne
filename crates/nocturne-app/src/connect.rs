@@ -915,7 +915,10 @@ pub async fn test(app: &App, device_id: &str) -> AppResult<ConnectionTest> {
                 error: None,
                 elapsed_ms: elapsed(started),
                 info: Some(session.info.clone()),
-                hostname: Some(session.hostname().to_string()).filter(|name| !name.is_empty()),
+                // As the device's own listings are read: some print a letter
+                // outside ASCII as its bytes, in the prompt too.
+                hostname: Some(nocturne_drivers::parse::letters(session.hostname()))
+                    .filter(|name| !name.is_empty()),
                 profile: Some(session.platform.profile.id.clone()),
                 profile_detected: session.detected,
                 detection: session.detection.clone(),
