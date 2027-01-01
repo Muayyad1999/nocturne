@@ -380,9 +380,7 @@ pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
         let (Some(a), Some(b)) = (end("a"), end("b")) else {
             continue;
         };
-        if a.device_id == b.device_id
-            || network(&a.device_id) != network(&b.device_id)
-        {
+        if a.device_id == b.device_id || network(&a.device_id) != network(&b.device_id) {
             continue;
         }
         let confirmed = link["confidence"].as_str() == Some("confirmed");

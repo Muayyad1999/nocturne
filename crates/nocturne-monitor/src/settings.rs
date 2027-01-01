@@ -69,6 +69,10 @@ pub struct MonitorSettings {
     /// Whether that includes the tables a device's command line is read for,
     /// where it has a login. They are then read every `cli_interval_s`, but
     /// no more often than the others.
+    ///
+    /// Off by default, because it is a login on every switch every five
+    /// minutes, which stands in the devices' logs and is counted by whatever
+    /// keeps the accounts. The agent brings what it can without.
     pub tables_over_cli: bool,
 }
 
@@ -91,7 +95,7 @@ impl Default for MonitorSettings {
             tables_enabled: true,
             tables_interval_s: 300,
             tables_slow_interval_s: 3_600,
-            tables_over_cli: true,
+            tables_over_cli: false,
         }
     }
 }
@@ -149,7 +153,7 @@ mod tests {
                    "checks_enabled": true, "check_history_days": 90, "cert_warn_days": 14,
                    "notify_for_lab": false, "qos_interval_s": 300, "qos_max_series": 256,
                    "tables_enabled": true, "tables_interval_s": 300,
-                   "tables_slow_interval_s": 3600, "tables_over_cli": true})
+                   "tables_slow_interval_s": 3600, "tables_over_cli": false})
         );
 
         app.rpc(

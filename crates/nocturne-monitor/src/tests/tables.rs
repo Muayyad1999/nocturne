@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use nocturne_app::collect::{self, Stored};
+use nocturne_app::testing::snmp::{Announces, Mib};
 use nocturne_drivers::model::{Interface, Kind};
 use nocturne_snmp::{Value, oids};
 use serde_json::json;
@@ -548,5 +549,82 @@ async fn the_dead_agents_of_a_wall_keep_neither_a_table_nor_a_poll_waiting() {
     }
     let most = 32 + crate::tables::AT_ONCE as usize;
     assert!(harness.snmp.peak_in_flight() <= most);
+    harness.app.shutdown();
+}
+
+/// A switch with a command line that prints its MAC address table, its
+/// neighbours and its Power over Ethernet, and an agent that serves all
+/// three. What listens at its command line only counts who comes.
+#[tokio::test(start_paused = true)]
+async fn nobody_logs_in_for_the_tables_unless_somebody_asked_for_it() {
+    const WITH_COMMANDS: &str = r#"
+id: test_ios_tables
+name: Test IOS that prints its tables
+extends: test_ios
+collect:
+  mac_table:
+    - {command: show mac address-table, parser: {regex: '(?m)^(?P<mac>\S+)$'}, map: {mac: mac}}
+  neighbors:
+    - {command: show lldp neighbors, parser: {regex: '(?m)^(?P<name>\S+)$'}, map: {neighbor: name}}
+  poe:
+    - {command: show power inline, parser: {regex: '(?m)^(?P<port>\S+)$'}, map: {interface: port}}
+"#;
+    let harness = harness().await;
+    nocturne_app::profiles::save(&harness.app, WITH_COMMANDS).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let logins = || {
+        let mut logins = 0;
+        while listener.accept().is_ok() {
+            logins += 1;
+        }
+        logins
+    };
+    let mut agent = switch(&[CAMERA]);
+    let mut more = Mib::default();
+    more.powers(1, 1, true, 3).neighbour(
+        &[0, 2, 1],
+        &Announces {
+            mac: "3c:ef:8c:10:20:40",
+            name: "SW2",
+            ..Announces::default()
+        },
+    );
+    let more = more.objects().into_iter();
+    agent
+        .scalars
+        .extend(more.map(|(oid, value)| (oid.to_string(), value)));
+    harness.snmp.set("127.0.0.1:161", agent);
+    let id = harness
+        .device(
+            "SW1",
+            "127.0.0.1",
+            json!({"transport": "telnet", "port": port, "profile": "test_ios_tables",
+                   "credential_id": harness.credential_id, "monitor": {"snmp": true}}),
+        )
+        .await;
+    crate::scheduler::spawn(&harness.app);
+    run_for(3_600).await;
+    assert_eq!(logins(), 0, "in an hour");
+    for kind in [Kind::MacTable, Kind::Neighbors, Kind::Poe] {
+        let stored = collect::latest(&harness.app, &id, kind).unwrap();
+        let stored = stored.unwrap_or_else(|| panic!("no {kind}"));
+        assert_eq!((stored.source.as_str(), stored.rows.len()), ("snmp", 1));
+    }
+    assert_eq!(
+        collect::failures(&harness.app, Some(&id), None).unwrap(),
+        []
+    );
+
+    // Somebody wants them from there.
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"tables_over_cli": true}}),
+        )
+        .await;
+    run_for(600).await;
+    assert!(logins() > 0, "the command line is asked");
     harness.app.shutdown();
 }

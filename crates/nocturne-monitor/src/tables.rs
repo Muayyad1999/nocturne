@@ -20,6 +20,9 @@
 //!   was changed on two hundred switches must not have its account locked by
 //!   the program that was not told. Until it is tried again, the agent brings
 //!   what is the command line's ([`Line::Never`]).
+//! * Nobody is logged in to at all unless somebody asked for it
+//!   (`tables_over_cli`). Then the agent brings every kind it can
+//!   ([`Line::Unwanted`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -135,7 +138,9 @@ impl TablesRuntime {
             last.is_none_or(|last| now - last >= every - interval / 2)
         };
         let slow = ms(settings.tables_slow_interval_s);
-        let line = if !settings.tables_over_cli || self.given_up.is_some_and(|at| now - at < slow) {
+        let line = if !settings.tables_over_cli {
+            Line::Unwanted
+        } else if self.given_up.is_some_and(|at| now - at < slow) {
             Line::Never
         } else if due(self.last_line, ms(settings.cli_interval_s)) {
             Line::Within(SESSION_WAIT)
@@ -388,10 +393,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testing::Harness;
+    use crate::testing::{AgentData, Harness};
 
+    /// With the command line in it, which somebody has to ask for.
     fn settings() -> MonitorSettings {
-        MonitorSettings::default()
+        MonitorSettings {
+            tables_over_cli: true,
+            ..MonitorSettings::default()
+        }
     }
 
     /// The turns a device takes when it is looked at every second.
@@ -462,12 +471,9 @@ mod tests {
             .collect();
         let (due, not_yet) = (Line::Within(SESSION_WAIT), Line::NotNow);
         assert_eq!(line, [due, not_yet, not_yet, due, not_yet, not_yet]);
-        let never = MonitorSettings {
-            tables_over_cli: false,
-            ..settings()
-        };
-        let ways = turns(&never, 3_600);
-        assert!(ways.iter().all(|(_, turn)| turn.line == Line::Never));
+        let ways = turns(&MonitorSettings::default(), 3_600);
+        assert_eq!(ways.len(), 12);
+        assert!(ways.iter().all(|(_, turn)| turn.line == Line::Unwanted));
     }
 
     /// The rounds in which a device is logged in to and those in which its
@@ -487,7 +493,9 @@ mod tests {
                     runtime.asked(now, Some(&AppError::new(code, "not today")));
                 }
                 Line::Never => given_up.push(round),
-                Line::NotNow => panic!("a line that is due is tried or given up"),
+                Line::NotNow | Line::Unwanted => {
+                    panic!("a line that is due is tried or given up")
+                }
             }
             round += 1;
         }
@@ -548,6 +556,49 @@ mod tests {
         runtime.begin(turn, 599_000);
         let next = runtime.turn("a device", &settings(), 899_000).unwrap();
         assert!(!next.failing, "once");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_misses_every_other_poll_has_not_come_back() {
+        let harness = Harness::new().await;
+        harness.with_snmp_credential("public").await;
+        let id = harness
+            .snmp_device("SW1", "10.0.0.1", AgentData::default())
+            .await;
+        let state = harness.app.state::<MonitorState>();
+        let answers = |answers: bool| {
+            harness.snmp.edit("10.0.0.1:161", |agent| {
+                agent.fail = (!answers).then(|| "request timed out".to_string());
+            });
+        };
+        let mended = || state.device(&id, |runtime| runtime.tables.mended);
+        for _ in 0..6 {
+            for well in [false, true] {
+                answers(well);
+                harness.poll(&id).await;
+            }
+            assert!(!mended(), "what it keeps failing at is left to rest");
+        }
+        // Silent for as long as it takes to call a device down, it was away.
+        for well in [false, false, true] {
+            assert!(!mended());
+            answers(well);
+            harness.poll(&id).await;
+        }
+        assert!(mended());
+        // Where one lost poll is an outage, it still takes more than one.
+        harness
+            .rpc(
+                "settings.set",
+                json!({"section": "monitoring", "value": {"down_after": 1}}),
+            )
+            .await;
+        state.device(&id, |runtime| runtime.tables.mended = false);
+        for well in [false, true] {
+            answers(well);
+            harness.poll(&id).await;
+        }
+        assert!(!mended());
     }
 
     #[tokio::test]

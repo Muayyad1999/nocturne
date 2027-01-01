@@ -294,6 +294,129 @@ async fn where_the_command_line_is_not_wanted_the_agent_brings_all_it_can() {
 }
 
 #[tokio::test]
+async fn what_was_collected_by_hand_stays_until_it_is_old_where_nobody_else_is_to_log_in() {
+    let both = Both::new().await;
+    both.collect(json!(["mac_table"])).await;
+    let by_hand = both.stored(Kind::MacTable).unwrap();
+    assert_eq!(by_hand.source, "cli");
+    let sessions = both.fake.with(|state| state.sessions);
+    let unwanted = Reach {
+        line: Line::Unwanted,
+        unattended: true,
+    };
+    let kinds = [Kind::MacTable, Kind::Arp];
+    for _ in 0..2 {
+        let read = run_within(&both.app, &both.id, &kinds, unwanted)
+            .await
+            .unwrap()
+            .snapshot;
+        assert!(read.mac_table.is_none() && read.arp.is_some());
+    }
+    assert_eq!(both.stored(Kind::MacTable).unwrap(), by_hand);
+    // It is no worse than a quarter of an hour old: then it is the agent's
+    // to bring.
+    both.age(Kind::MacTable, 15);
+    run_within(&both.app, &both.id, &kinds, unwanted)
+        .await
+        .unwrap();
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("snmp"));
+    assert_eq!(both.fake.with(|state| state.sessions), sessions);
+}
+
+#[tokio::test]
+async fn what_a_device_does_not_have_is_kept_with_its_reason_until_it_is_read_after_all() {
+    let mut both = Both::powered().await;
+    let mut events = both.app.subscribe();
+    let unattended = Reach {
+        line: Line::Unwanted,
+        unattended: true,
+    };
+    let round = async |both: &Both| {
+        let kinds = [Kind::MacTable, Kind::Arp, Kind::Poe, Kind::Inventory];
+        run_within(&both.app, &both.id, &kinds, unattended)
+            .await
+            .unwrap();
+        both.app
+            .rpc("collect.absent", json!({"id": both.id}))
+            .await
+            .unwrap()
+    };
+    let absent = round(&both).await;
+    let said: Vec<(&str, &Value)> = absent
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["kind"].as_str().unwrap(), &row["over_cli"]))
+        .collect();
+    // The switch's type has a command for the one and none for the other.
+    assert_eq!(said, [("inventory", &json!(false)), ("poe", &json!(true))]);
+    let poe = &absent[1];
+    assert_eq!(poe["source"], "snmp");
+    assert!(
+        poe["message"]
+            .as_str()
+            .unwrap()
+            .contains("POWER-ETHERNET-MIB"),
+        "{poe}"
+    );
+    assert!(now_ms() - poe["at"].as_i64().unwrap() < 60_000);
+    let of_all = both
+        .app
+        .rpc("collect.absent", json!({"kind": "poe"}))
+        .await
+        .unwrap();
+    assert_eq!(of_all, json!([poe]));
+    // Nothing failed, and the screens are told once.
+    assert_eq!(failures(&both.app, None, None).unwrap(), []);
+    round(&both).await;
+    let mut told = 0;
+    while let Ok(event) = events.try_recv() {
+        told += usize::from(&*event.topic == "collect.absent");
+    }
+    assert_eq!(told, 1);
+
+    // Somebody collects it by hand, over the command line.
+    both.collect(json!(["poe"])).await;
+    assert_eq!(both.source(Kind::Poe).as_deref(), Some("cli"));
+    let absent = both
+        .app
+        .rpc("collect.absent", json!({"id": both.id, "kind": "poe"}))
+        .await
+        .unwrap();
+    assert_eq!(absent, json!([]));
+
+    // And the agent brings it itself after an update.
+    both.age(Kind::Poe, 15);
+    assert_eq!(round(&both).await.as_array().unwrap().len(), 2);
+    both.agent_measures();
+    assert_eq!(round(&both).await.as_array().unwrap().len(), 1);
+
+    // An agent nobody asks has nothing to say.
+    both.app
+        .rpc(
+            "devices.update",
+            json!({"id": both.id, "monitor": {"enabled": true, "snmp": false}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        both.app
+            .rpc("collect.absent", json!({"id": both.id}))
+            .await
+            .unwrap(),
+        json!([])
+    );
+    forget(&both.app, &both.id).unwrap();
+    assert_eq!(
+        both.app
+            .store()
+            .list::<Absence>(&absent_collection(Kind::Inventory))
+            .unwrap(),
+        []
+    );
+}
+
+#[tokio::test]
 async fn what_a_port_draws_is_the_agents_to_say_although_a_command_has_a_picture_of_its_own() {
     let mut both = Both::powered().await;
     both.agent_measures();

@@ -239,10 +239,16 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         poll.sources.snmp.at = Some(at);
         let answer = read::over_snmp(app, &device).await;
         state.device(&device.id, |runtime| {
-            if runtime.agent_silent && answer.is_ok() {
+            if answer.is_err() {
+                runtime.agent_silent = runtime.agent_silent.saturating_add(1);
+                return;
+            }
+            // One that misses every other poll has not come back: what it
+            // keeps failing at would be asked for at every round.
+            if runtime.agent_silent >= settings.down_after.max(2) {
                 runtime.tables.mend();
             }
-            runtime.agent_silent = answer.is_err();
+            runtime.agent_silent = 0;
         });
         match answer {
             Ok(read) => {

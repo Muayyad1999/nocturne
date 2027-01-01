@@ -300,7 +300,9 @@ fn part<'a>(collected: &'a Collected, scope: &BTreeSet<String>, sources: &Source
     // What announces itself and is learnt on the same port is one thing.
     let announced: BTreeSet<String> = unmanaged
         .iter()
-        .filter_map(|neighbour| Some(collected.own_id(&format!("h:{}", neighbour.chassis.as_ref()?))))
+        .filter_map(|neighbour| {
+            Some(collected.own_id(&format!("h:{}", neighbour.chassis.as_ref()?)))
+        })
         .collect();
     for neighbour in unmanaged {
         nodes.push(Node {

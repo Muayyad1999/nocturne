@@ -18,7 +18,9 @@
 //! of today ([`good_for`]).
 //!
 //! **A read that failed** leaves what was stored before, with its age, and is
-//! recorded beside it until one works ([`failures`]).
+//! recorded beside it until one works ([`failures`]). A device that **has no
+//! such thing** is neither: that is recorded with its reason until somebody
+//! reads the kind after all ([`absences`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -146,6 +148,7 @@ fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> A
     }
     app.store().put(&collection(kind), device_id, &stored)?;
     app.store().delete(&failed_collection(kind), device_id)?;
+    app.store().delete(&absent_collection(kind), device_id)?;
     if kind == Kind::Facts
         && let Some(facts) = stored.typed::<Facts>().into_iter().next()
     {
@@ -248,6 +251,7 @@ pub fn forget(app: &App, device_id: &str) -> AppResult<()> {
         app.store().delete(&collection(kind), device_id)?;
         app.store().delete(&previous_collection(kind), device_id)?;
         app.store().delete(&failed_collection(kind), device_id)?;
+        app.store().delete(&absent_collection(kind), device_id)?;
     }
     Ok(())
 }
@@ -329,6 +333,112 @@ fn forgive(app: &App, device_id: &str, snapshot: &Snapshot, source: &str) -> App
         }
     }
     Ok(())
+}
+
+// --------------------------------------------------------------- absences
+
+fn absent_collection(kind: Kind) -> String {
+    format!("collected_absent.{}", kind.as_str())
+}
+
+/// A kind the device was asked for and does not have, kept until it is read
+/// after all.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Absence {
+    pub device_id: String,
+    pub kind: Kind,
+    /// Who said so: `cli`, `snmp` or `lab`, as for a [`Failure`].
+    pub source: String,
+    /// When it was last asked.
+    pub at: i64,
+    /// What exactly it does not have.
+    pub message: String,
+    /// The agent has no such table, and the command line might: the device's
+    /// type reads the kind there, and the device has a login.
+    #[serde(default, skip_deserializing)]
+    pub over_cli: bool,
+}
+
+/// Record what a device said it does not have. `source` is who was asked.
+fn record_absences(
+    app: &App,
+    device_id: &str,
+    snapshot: &Snapshot,
+    its_own: &[Kind],
+    source: &str,
+) -> AppResult<()> {
+    let at = now_ms();
+    let mut news = Vec::new();
+    for kind in Kind::ALL {
+        let messages: Vec<&str> = snapshot
+            .problems_for(kind)
+            .filter(|problem| problem.code == ProblemCode::Unsupported)
+            .map(|problem| problem.message.as_str())
+            .collect();
+        if messages.is_empty() || snapshot.has(kind) || its_own.contains(&kind) {
+            continue;
+        }
+        let absence = Absence {
+            device_id: device_id.to_string(),
+            kind,
+            source: source.to_string(),
+            at,
+            message: messages.join("; "),
+            over_cli: false,
+        };
+        let collection = absent_collection(kind);
+        let before: Option<Absence> = app.store().get(&collection, device_id)?;
+        app.store().put(&collection, device_id, &absence)?;
+        if before.is_none_or(|before| before.message != absence.message) {
+            news.push(kind);
+        }
+    }
+    if !news.is_empty() {
+        app.publish(
+            "collect.absent",
+            &json!({"device_id": device_id, "kinds": news, "at": at, "source": source}),
+        );
+    }
+    Ok(())
+}
+
+/// What devices said they do not have when they were last asked for it, of
+/// one device or of all, of one kind or of every.
+pub fn absences(app: &App, device_id: Option<&str>, kind: Option<Kind>) -> AppResult<Vec<Absence>> {
+    let mut found = Vec::new();
+    for each in Kind::ALL {
+        if kind.is_some_and(|kind| kind != each) {
+            continue;
+        }
+        let of_kind: Vec<Absence> = match device_id {
+            Some(id) => app
+                .store()
+                .get(&absent_collection(each), id)?
+                .into_iter()
+                .collect(),
+            None => app.store().list(&absent_collection(each))?,
+        };
+        for mut absence in of_kind {
+            let Ok(device) = inventory::get(app, &absence.device_id) else {
+                continue;
+            };
+            if absence.source == OVER_SNMP {
+                // What an agent said that nobody asks any more is history.
+                if !has_agent(&device) {
+                    continue;
+                }
+                // A device of a type that is not installed any more is read
+                // over no command line.
+                absence.over_cli = has_login(app, &device)?
+                    && connect::which_platform(app, &device)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|platform| supported_kinds(&platform).contains(&each));
+            }
+            found.push(absence);
+        }
+    }
+    Ok(found)
 }
 
 /// The kinds a snapshot could not read although the device should have them.
@@ -428,6 +538,7 @@ pub async fn run_on(app: &App, cli: &mut Cli, kinds: &[Kind]) -> AppResult<Snaps
     store_readings(app, &cli.device.id, readings, source)?;
     record_failures(app, &cli.device.id, &failed, source)?;
     forgive(app, &cli.device.id, &snapshot, source)?;
+    record_absences(app, &cli.device.id, &snapshot, &its_own, source)?;
     Ok(snapshot)
 }
 
@@ -493,8 +604,12 @@ pub enum Line {
     /// Not this time. The command line brings what is its another time, and
     /// what it has brought is left alone.
     NotNow,
-    /// The command line is of no use, or not wanted: the agent brings
-    /// whatever it can, also what the command line has brought before.
+    /// Nobody wants this kind of read to log in. The agent brings whatever
+    /// it can, and what somebody has collected by hand over the command line
+    /// stays until it has grown old ([`good_for`]).
+    Unwanted,
+    /// The command line is of no use: the agent brings whatever it can, also
+    /// what the command line has brought before.
     Never,
 }
 
@@ -537,7 +652,7 @@ impl Reach {
         match self.line {
             Line::Never => false,
             Line::NotNow if self.has_on_the_line(stored.kind) => true,
-            Line::NotNow | Line::Within(_) => !is_old(stored),
+            Line::NotNow | Line::Within(_) | Line::Unwanted => !is_old(stored),
         }
     }
 }
@@ -842,6 +957,7 @@ async fn over_snmp(
             snapshot: mut read,
             began,
         }) => {
+            record_absences(app, &device.id, &read, &[], OVER_SNMP)?;
             let without: Vec<Kind> = trying
                 .iter()
                 .filter(|kind| !read.has(**kind))
@@ -943,7 +1059,7 @@ struct IdParams {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct FailuresParams {
+struct WhichParams {
     /// One device; all when absent.
     id: Option<String>,
     kind: Option<Kind>,
@@ -1054,12 +1170,22 @@ pub fn init(builder: &mut AppBuilder) {
     });
     router.add(
         "collect.failures",
-        |app: App, params: FailuresParams| async move {
+        |app: App, params: WhichParams| async move {
             let id = match &params.id {
                 Some(reference) => Some(inventory::find(&app, reference)?.id),
                 None => None,
             };
             failures(&app, id.as_deref(), params.kind)
+        },
+    );
+    router.add(
+        "collect.absent",
+        |app: App, params: WhichParams| async move {
+            let id = match &params.id {
+                Some(reference) => Some(inventory::find(&app, reference)?.id),
+                None => None,
+            };
+            absences(&app, id.as_deref(), params.kind)
         },
     );
 }

@@ -790,6 +790,163 @@ async fn an_agent_that_stops_answering_is_not_asked_for_the_rest() {
     assert_eq!(failed, [("mac_table", Json::Null), ("arp", Json::Null)]);
 }
 
+/// The switch with two VLANs on its ports: one of them for the camera alone,
+/// and both on the port between it and the next switch.
+fn with_vlans() -> Mib {
+    let mut mib = switch();
+    mib.vlan(20, "phones", &[1, 3], &[3])
+        .vlan(30, "cameras", &[1, 2], &[2])
+        .pvid(1, 1)
+        .pvid(2, 30)
+        .pvid(3, 20)
+        .arp(10101, "10.0.0.9", CAMERA);
+    mib
+}
+
+#[tokio::test]
+async fn an_agent_that_stumbles_over_the_table_of_vlans_is_read_as_any_other_is() {
+    let setup = known_by_snmp(&with_vlans()).await;
+    let kinds = ["mac_table", "arp", "interfaces", "vlans", "facts"];
+    let read = async || {
+        let outcome = setup.collect(json!([])).await;
+        assert_eq!(outcome["collected"].as_array().unwrap().len(), kinds.len());
+        let mut rows = Vec::new();
+        for kind in kinds {
+            let stored = setup.stored(kind).await;
+            rows.push((kind, stored["rows"].clone(), stored["missing"].clone()));
+        }
+        rows
+    };
+    let well_mannered = read().await;
+    let interfaces = &well_mannered[2].1;
+    assert_eq!(
+        (&interfaces[1]["mode"], &interfaces[1]["access_vlan"]),
+        (&json!("access"), &json!(30)),
+        "there are VLANs to lose: {interfaces}"
+    );
+    // What the agent of RouterOS does, which `nocturne_snmp::Agent` says
+    // more about: no answer at all to the four columns of that table.
+    let tables = oids::DOT1Q_VLAN_STATIC_TABLE.parse::<nocturne_snmp::Oid>();
+    let tables = tables.unwrap().parent().unwrap();
+    setup.host.agent().stumble_over(tables, 4);
+    assert_eq!(read().await, well_mannered);
+    assert_eq!(setup.failures().await, json!([]));
+}
+
+#[tokio::test]
+async fn ports_beyond_those_that_are_read_are_said_to_be_left_out() {
+    let mut mib = switch();
+    mib.vlan(20, "phones", &[3], &[3])
+        .vlan(30, "cameras", &[2, 16_400], &[2]);
+    let setup = known_by_snmp(&mib).await;
+    setup.collect(json!(["interfaces", "vlans"])).await;
+    for kind in ["interfaces", "vlans"] {
+        let missing = setup.missing(kind).await.to_string();
+        assert!(
+            missing.contains("numbers above 16384 in 1 of its VLANs"),
+            "{kind}: {missing}"
+        );
+    }
+    let vlans = setup.stored("vlans").await["rows"].clone();
+    assert_eq!(vlans[1]["interfaces"], json!(["Gi1/0/2"]), "{vlans}");
+}
+
+#[tokio::test]
+async fn a_table_an_agent_says_nothing_to_costs_its_own_kind_and_no_other() {
+    let setup = known_by_snmp(&with_vlans()).await;
+    setup
+        .app
+        .state::<SnmpState>()
+        .set_timeout(Duration::from_millis(100));
+    setup
+        .host
+        .line
+        .lose_questions_about(oids::DOT1Q_VLAN_STATIC_TABLE);
+    let outcome = setup.collect(json!([])).await;
+    assert_eq!(
+        outcome["collected"],
+        json!(["facts", "interfaces", "arp", "mac_table"]),
+        "{outcome}"
+    );
+    let failures = setup.failures().await;
+    assert_eq!(failures.as_array().unwrap().len(), 1, "{failures}");
+    assert_eq!(failures[0]["kind"], "vlans");
+    let why = failures[0]["message"].as_str().unwrap();
+    assert!(
+        why.contains("does not answer when it is asked for this table")
+            && why.contains("although it answers for others"),
+        "{why}"
+    );
+    // The ports are there, and it is said what is not known of them.
+    let missing = setup.missing("interfaces").await;
+    assert!(
+        missing
+            .to_string()
+            .contains("does not answer when it is asked"),
+        "{missing}"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_answers_for_its_clock_and_nothing_else_is_given_up_on() {
+    let setup = known_by_snmp(&with_vlans()).await;
+    let asked = |kinds: Json| {
+        let setup = &setup;
+        async move {
+            let before = setup.host.line.asked();
+            let outcome = setup.collect(kinds).await;
+            (outcome, setup.host.line.asked() - before)
+        }
+    };
+    setup
+        .app
+        .state::<SnmpState>()
+        .set_timeout(Duration::from_millis(50));
+    let device = inventory::get(&setup.app, &setup.id).unwrap();
+    let mut agent = Agent::of(&setup.app, &device).unwrap();
+    setup.host.line.lose_questions_about("1.3.6.1.2.1.17");
+    for (time, gone) in [(1, false), (2, false), (3, true)] {
+        let error = agent.table([oids::DOT1Q_PVID], 10).await.err().unwrap();
+        assert_eq!(matches!(error, Trouble::Silent(_)), gone, "{time}: {error}");
+    }
+    // One that answers in between is not.
+    agent.table([oids::IF_NAME], 10).await.unwrap();
+    let error = agent.table([oids::DOT1Q_PVID], 10).await.err().unwrap();
+    assert!(matches!(error, Trouble::Bad(_)), "{error}");
+    drop(agent);
+
+    // And one that is gone is not asked for each of ten kinds.
+    setup.host.line.unplug(true);
+    let (outcome, asked) = asked(json!([])).await;
+    assert!(
+        outcome["error"]
+            .as_str()
+            .unwrap()
+            .contains("did not answer")
+    );
+    assert!(asked < 20, "asked {asked} times");
+}
+
+#[tokio::test]
+async fn a_look_at_a_table_sees_what_an_agent_says_only_column_by_column() {
+    let setup = known_by_snmp(&with_vlans()).await;
+    let device = inventory::get(&setup.app, &setup.id).unwrap();
+    let mut agent = Agent::of(&setup.app, &device).unwrap();
+    let columns = [
+        oids::DOT1Q_VLAN_STATIC_NAME,
+        oids::DOT1Q_VLAN_STATIC_ROW_STATUS,
+    ];
+    let complete = |rows: Vec<ask::Row<2>>| {
+        rows.iter()
+            .filter(|row| row.cells.iter().all(Option::is_some))
+            .count()
+    };
+    let tables = oids::DOT1Q_VLAN_STATIC_TABLE.parse::<nocturne_snmp::Oid>();
+    let tables = tables.unwrap().parent().unwrap();
+    setup.host.agent().stumble_over(tables, 4);
+    assert_eq!(complete(agent.glance(columns).await.unwrap()), 2);
+}
+
 // ---------------------------------------------------------- renumbering
 
 #[tokio::test]

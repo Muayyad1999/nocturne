@@ -138,7 +138,29 @@ impl Written {
         })
     }
 
-    /// A list as the MIB would have it.
+    /// Whether a list goes on after the ports that are read of it.
+    fn goes_on(self, list: &[u8]) -> bool {
+        let text = || std::str::from_utf8(list).unwrap_or_default();
+        match self {
+            Written::Bits => list.iter().skip(LONGEST_LIST).any(|octet| *octet != 0),
+            Written::Numbers => {
+                text()
+                    .split(',')
+                    .filter(|number| !number.is_empty())
+                    .any(|number| {
+                        number
+                            .parse::<usize>()
+                            .map_or(true, |port| port > MOST_PORTS)
+                    })
+            }
+            Written::Printed => text()
+                .split_whitespace()
+                .skip(LONGEST_LIST)
+                .any(|octet| octet.bytes().any(|digit| digit != b'0')),
+        }
+    }
+
+    /// A list as the MIB would have it, as far as it is read.
     fn ports(self, list: &[u8]) -> Ports<'_> {
         let text = || std::str::from_utf8(list).unwrap_or_default();
         let octets: Cow<'_, [u8]> = match self {
@@ -277,6 +299,10 @@ impl Reader {
             .collect();
         let written = Written::of(&lists, &ports.base.keys().copied().collect());
         let used = written.used(&lists);
+        let too_long = listed
+            .values()
+            .filter(|vlan| written.goes_on(&vlan.egress) || written.goes_on(&vlan.untagged))
+            .count();
         let tied = self.tie(&ports, &used).await?;
         // Tied by themselves: an agent may number the ports of this column
         // another way than those of its lists.
@@ -313,6 +339,11 @@ impl Reader {
             });
         }
 
+        if too_long > 0 {
+            vlans.of_ports.push(format!(
+                "the agent lists ports with numbers above {MOST_PORTS} in {too_long} of its VLANs, which are more ports than are read, so those are left out"
+            ));
+        }
         let nowhere: BTreeSet<u32> = used
             .into_iter()
             .filter(|port| !tied.contains_key(port))
@@ -495,6 +526,21 @@ mod tests {
         // An agent may send as many as it likes.
         assert_eq!(ports(Written::Bits, &vec![0xff; 60_000]).len(), MOST_PORTS);
         assert_eq!(ports(Written::Numbers, b"4294967295,0,16384"), [16_384]);
+        // But what is not read of it is not passed over in silence.
+        let long = |octet: u8| [vec![0xff; LONGEST_LIST], vec![0, octet]].concat();
+        let printed = |octet: &str| format!("{}{octet}", "ff ".repeat(LONGEST_LIST));
+        for (written, list, goes_on) in [
+            (Written::Bits, long(1), true),
+            (Written::Bits, long(0), false),
+            (Written::Bits, vec![0xff], false),
+            (Written::Numbers, b"3,16385".to_vec(), true),
+            (Written::Numbers, b"99999999999999999999999".to_vec(), true),
+            (Written::Numbers, b"16384,,0".to_vec(), false),
+            (Written::Printed, printed("01").into_bytes(), true),
+            (Written::Printed, printed("00").into_bytes(), false),
+        ] {
+            assert_eq!(written.goes_on(&list), goes_on, "{written:?}");
+        }
     }
 
     /// Every VLAN there can be, with every port there can be in it and none

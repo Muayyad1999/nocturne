@@ -385,8 +385,10 @@ pub struct Line {
     longest: Mutex<Option<usize>>,
     /// Lose one answer in so many; none when 0.
     lost_one_in: AtomicUsize,
-    /// Give every answer as if the agent had come to the end of what it has.
+    /// Lose everything.
     unplugged: AtomicBool,
+    /// Lose every question with this in it.
+    never_about: Mutex<Option<Vec<u8>>>,
 }
 
 impl Line {
@@ -415,6 +417,20 @@ impl Line {
         self.lost_one_in.store(many, Ordering::SeqCst);
     }
 
+    /// Lose every question about anything below `object`: an agent that does
+    /// not say a word to one table, and is well otherwise.
+    pub fn lose_questions_about(&self, object: &str) {
+        let arcs = column(object);
+        let octets: Vec<u8> = arcs
+            .parts()
+            .iter()
+            .skip(2)
+            .map(|arc| u8::try_from(*arc).ok().filter(|arc| *arc < 0x80))
+            .collect::<Option<_>>()
+            .expect("arcs that are one octet each in BER");
+        *self.never_about.lock() = Some(octets);
+    }
+
     /// Lose everything from now on, or nothing any more.
     pub fn unplug(&self, unplugged: bool) {
         self.unplugged.store(unplugged, Ordering::SeqCst);
@@ -423,8 +439,13 @@ impl Line {
         }
     }
 
-    fn passes(&self) -> bool {
+    fn passes(&self, question: &[u8]) -> bool {
         let asked = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(object) = &*self.never_about.lock()
+            && question.windows(object.len()).any(|part| part == object)
+        {
+            return false;
+        }
         if self.unplugged.load(Ordering::SeqCst) {
             return false;
         }
@@ -531,7 +552,8 @@ async fn carry(front: UdpSocket, agent: SocketAddr, line: Arc<Line>) {
         let Ok((length, from)) = front.recv_from(&mut buffer).await else {
             continue;
         };
-        if !line.passes() || back.send_to(&buffer[..length], agent).await.is_err() {
+        if !line.passes(&buffer[..length]) || back.send_to(&buffer[..length], agent).await.is_err()
+        {
             continue;
         }
         // An agent does not answer a community it does not know.
