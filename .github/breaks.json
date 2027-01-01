@@ -1,0 +1,1 @@
+[{"name": "switched off, devices are polled all the same", "file": "crates/nocturne-monitor/src/scheduler.rs", "old": "if !settings.enabled {", "new": "if settings.concurrency == 0 {", "test": "cargo test -p nocturne-monitor --lib -- nobody_looks::switched_off"}]
