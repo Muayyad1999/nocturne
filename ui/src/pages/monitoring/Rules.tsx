@@ -122,9 +122,14 @@ function AlertRules() {
     {
       id: 'scope',
       header: 'Where',
-      width: 200,
+      // As wide as "Every device but those in labs", whose end is the point.
+      width: 220,
       sortValue: (rule) => scopeText(rule.scope),
-      cell: (rule) => <span className={styles.cellText}>{scopeText(rule.scope)}</span>,
+      cell: (rule) => (
+        <span className={styles.cellText} title={scopeText(rule.scope)}>
+          {scopeText(rule.scope)}
+        </span>
+      ),
     },
   ];
 
