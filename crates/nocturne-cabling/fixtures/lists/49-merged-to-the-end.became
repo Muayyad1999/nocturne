@@ -1,0 +1,32 @@
+about things | cells parted by semicolon | headings in row 1
+column "Building" is building
+column "Switch" is name
+column "Ports" is ports
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [2, 3, 4, 5, 6] taken: kind:switch
+takes [blank:0] Some rows say nothing under “Building”. Is it the same as in the row above? (The same as above | It is not known) rows [3, 5, 6] taken: above
+rows: 5 new, 2 skipped
+makes 5 x switch
+
+1 skipped: The headings
+
+2 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g1" name="POE-01" kind="switch" ports="8"
+
+3 new: New switch in Building B
+    - means "Building B", is place:b, from Above
+  > gear.save place="place:b" tmp="g2" name="POE-02" kind="switch" ports="5"
+
+4 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g3" name="POE-03" kind="switch" ports="8"
+
+5 new: New switch in Building C
+    - means "Building C", is place:c, from Above
+  > gear.save place="place:c" tmp="g4" name="POE-04" kind="switch"
+
+6 new: New switch in Building C
+    - means "Building C", is place:c, from Above
+  > gear.save place="place:c" tmp="g5" name="POE-05" kind="switch"
+
+7 skipped: Stands below the list

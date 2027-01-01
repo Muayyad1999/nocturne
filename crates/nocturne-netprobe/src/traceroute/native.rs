@@ -262,6 +262,7 @@ mod tests {
             errno: 113,
             icmp_type: kind,
             icmp_code: code,
+            info: 0,
             offender: Some(offender.parse().unwrap()),
             payload_len: 32,
         }

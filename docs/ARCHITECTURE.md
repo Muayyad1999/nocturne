@@ -45,6 +45,8 @@ This document is the map. Each box below has its own specification under
 │            TFTP/syslog/flow servers                                              │
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
+│  video     camera streams (RTSP, RTP), clips as MP4, recorders' files, and a     │
+│            camera for the lab; decodes no picture (nothing uses it yet)          │
 │  design    requirements → complete network design, proven in the simulator       │
 │  rf        radio links: channels, surveys, a channel's score, a change's timers  │
 │  onvif     the open standard of cameras: writes its questions, reads its answers,│

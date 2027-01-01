@@ -1,0 +1,21 @@
+about things | cells parted by colon | no headings
+column "-" is building
+column "-" is name
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [1, 2, 3] taken: kind:switch
+rows: 3 new
+makes 6 x switch
+
+1 new: 3 × New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g1" name="SW-1" kind="switch"
+  > gear.save place="place:b" tmp="g2" name="SW-2" kind="switch"
+  > gear.save place="place:b" tmp="g3" name="SW-3" kind="switch"
+
+2 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g4" name="SW-4" kind="switch"
+
+3 new: 2 × New switch in Library
+    "Library" is place:lib
+  > gear.save place="place:lib" tmp="g5" name="SW-5" kind="switch"
+  > gear.save place="place:lib" tmp="g6" name="SW-6" kind="switch"

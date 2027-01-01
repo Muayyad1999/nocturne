@@ -341,15 +341,10 @@ async fn echo(
     loop {
         match pinger.ping_once(address, timeout, 0).await {
             Ok(reply) => return Ok(Some(reply)),
-            // No answer, an ICMP error, or an address the system refuses to send to
-            // (a broadcast address inside the range).
-            Err(
-                ProbeError::Timeout
-                | ProbeError::Unreachable(_)
-                | ProbeError::Refused
-                | ProbeError::Permission(_)
-                | ProbeError::Invalid(_),
-            ) => return Ok(None),
+            Err(error) if is_of_one_address(&error) => {
+                tracing::trace!(%address, %error, "echo did not answer");
+                return Ok(None);
+            }
             Err(ProbeError::Io(error)) if local_failures < LOCAL_RETRIES => {
                 // Typically "too many open files": wait for other probes to finish.
                 local_failures += 1;
@@ -358,6 +353,20 @@ async fn echo(
             }
             Err(error) => return Err(error),
         }
+    }
+}
+
+/// Whether an echo failed for a reason that says nothing about the next address.
+fn is_of_one_address(error: &ProbeError) -> bool {
+    match error {
+        // No answer, or an ICMP error.
+        ProbeError::Timeout | ProbeError::Unreachable(_) | ProbeError::Refused => true,
+        // An address the system refuses to send to (a broadcast address inside the range).
+        ProbeError::Permission(_) | ProbeError::Invalid(_) => true,
+        // A reply that could not be read. One odd device must not end the search for all others;
+        // its ports and the neighbour table can still show it.
+        ProbeError::Protocol(_) => true,
+        ProbeError::Resolve | ProbeError::Unsupported(_) | ProbeError::Io(_) => false,
     }
 }
 
@@ -721,6 +730,24 @@ mod tests {
                 Target::Block(Block::single("10.0.0.1".parse().unwrap())),
             ]
         );
+    }
+
+    #[test]
+    fn one_odd_device_does_not_end_the_search_for_all_others() {
+        for odd in [
+            ProbeError::Timeout,
+            ProbeError::Unreachable("host unreachable".into()),
+            ProbeError::Permission("a broadcast address".into()),
+            ProbeError::protocol("10.0.0.9 answered with more data than was sent"),
+        ] {
+            assert!(is_of_one_address(&odd), "{odd:?}");
+        }
+        for machine in [
+            ProbeError::unsupported("no way is left to send one"),
+            ProbeError::Io(std::io::Error::other("out of resources")),
+        ] {
+            assert!(!is_of_one_address(&machine), "{machine:?}");
+        }
     }
 
     #[test]
