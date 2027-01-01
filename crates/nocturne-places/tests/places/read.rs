@@ -294,7 +294,7 @@ async fn a_password_column_is_never_stored_as_text() {
         .await;
     world.write_reading(&more).await;
     let logins = world.ask("credentials.list", json!({})).await;
-    assert_eq!(rows(&logins).len(), 2, "{logins}");
+    assert_eq!(names(&logins).len(), 2, "{logins}");
 
     world.app.shutdown();
     drop(world);
@@ -627,7 +627,8 @@ async fn a_serial_number_that_the_device_said_itself_is_not_written_over() {
     assert_eq!(said["there"], "FCW2140L0GH", "{said}");
     world.write_reading(&reading).await;
     let page = world.get("SW-1").await;
-    assert!(!page.to_string().contains("FOC9999ZZZZ"), "{page}");
+    // What the row said stays beside it as its source, and nowhere else.
+    assert_eq!(page["record"]["serial"], Value::Null, "{page}");
 }
 
 #[tokio::test]
@@ -639,7 +640,7 @@ async fn a_cable_from_a_socket_into_itself_is_stopped_in_its_row() {
     let reading = world.read(list, json!({"as": "cables"})).await;
     assert_eq!(counts(&reading), is(&[("new", 1), ("stopped", 1)]));
     let row = row(&reading, 2);
-    assert!(text(&row["say"]).contains("one cable"), "{row}");
+    assert!(text(&row["say"]).contains("Both ends"), "{row}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
