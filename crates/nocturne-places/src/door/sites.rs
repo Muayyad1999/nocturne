@@ -310,6 +310,16 @@ pub async fn into_the_inventory(app: &App, writes: &[SiteWrite]) -> AppResult<()
     Ok(())
 }
 
+/// Whether each of them still reads as it did when it was decided to write
+/// it. Somebody may have typed one meanwhile, and theirs stays.
+pub fn read_as_before(now: &Picture, writes: &[SiteWrite]) -> bool {
+    writes.iter().all(|write| {
+        now.readings
+            .device(&write.device_id)
+            .is_some_and(|device| device.site.trim() == write.before.trim())
+    })
+}
+
 /// The same, the other way round.
 pub fn back(writes: &[SiteWrite]) -> Vec<SiteWrite> {
     writes

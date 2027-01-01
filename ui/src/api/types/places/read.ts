@@ -61,7 +61,7 @@ export type Separator =
  */
 export interface ReadChoices {
   as?: ReadAbout | null;
-  /** The place all of it is in. */
+  /** The place all of it is in, by its Ref or a name. */
   in?: Ref | null;
   /** What the things are, where nothing in the list says so. */
   kind?: GearKind | null;
@@ -100,7 +100,10 @@ export interface ReadParams extends ReadChoices {
   limit?: number;
 }
 
-/** What becomes of a row. The first that applies, from the top. */
+/**
+ * What becomes of a row. The first that applies, from the top; `counts` has
+ * all of them, a 0 too.
+ */
 export type RowStatus =
   /** It waits for an answer, or for a row that does. */
   | 'ask'

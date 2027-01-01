@@ -4,18 +4,20 @@ use nocturne_app::App;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::common::{World, names, problems, until};
 
 /// The application with somebody in it who keeps one lab, until it is
 /// deleted.
-pub fn with_a_lab() -> (World, Arc<AtomicBool>) {
+pub fn with_a_lab() -> (World, Arc<AtomicBool>, Arc<AtomicUsize>) {
     let there = Arc::new(AtomicBool::new(true));
-    let answer = there.clone();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (answer, asking) = (there.clone(), asked.clone());
     let world = World::with(move |builder| {
         builder.router.add("labs.list", move |_: App, _: Value| {
             let there = answer.load(Ordering::SeqCst);
+            asking.fetch_add(1, Ordering::SeqCst);
             async move {
                 Ok(if there {
                     json!([{"id": "lab1", "name": "Demo"}])
@@ -25,7 +27,7 @@ pub fn with_a_lab() -> (World, Arc<AtomicBool>) {
             }
         });
     });
-    (world, there)
+    (world, there, asked)
 }
 
 pub async fn lab_and_campus(world: &World) {
@@ -47,7 +49,7 @@ pub async fn lab_and_campus(world: &World) {
 
 #[tokio::test]
 async fn a_lab_device_never_goes_into_a_real_place() {
-    let (world, _) = with_a_lab();
+    let (world, ..) = with_a_lab();
     lab_and_campus(&world).await;
     for (op, code) in [
         (
@@ -90,8 +92,14 @@ async fn a_lab_device_never_goes_into_a_real_place() {
 
 #[tokio::test]
 async fn a_deleted_lab_takes_its_records_along_and_nothing_else() {
-    let (world, there) = with_a_lab();
+    let (world, there, asked) = with_a_lab();
     lab_and_campus(&world).await;
+    // It is asked once at the start, for labs that went while nobody was here.
+    // Only what it does after that is done because of the event.
+    until("the first look round", async || {
+        asked.load(Ordering::SeqCst) > 0
+    })
+    .await;
     there.store(false, Ordering::SeqCst);
     world.app.publish(
         "labs.changed",

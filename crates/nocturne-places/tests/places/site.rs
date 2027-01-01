@@ -1,5 +1,6 @@
 //! The inventory's Site: filled where it is empty, never written over.
 
+use nocturne_app::App;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -190,4 +191,36 @@ async fn a_thing_that_is_no_device_has_no_site() {
         .preview(json!([{"op": "gear.save", "name": "ATTIC-B", "place": "Building B"}]))
         .await;
     assert_eq!(shown.get("sites"), None);
+}
+
+#[tokio::test]
+async fn a_site_typed_while_a_step_is_being_made_stays() {
+    // Who selects by a Site is asked while the step is made, outside the lock:
+    // the moment in which somebody else can type one.
+    let world = World::with(|builder| {
+        builder
+            .router
+            .add("alerts.rules.list", |app: App, _: Value| async move {
+                let all = app.rpc("devices.list", json!({})).await?;
+                for device in all.as_array().into_iter().flatten() {
+                    if device["site"] == "" {
+                        app.rpc(
+                            "devices.update",
+                            json!({"id": device["id"], "site": "Campus North"}),
+                        )
+                        .await?;
+                    }
+                }
+                Ok(json!([]))
+            });
+    });
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    let done = world
+        .ask("places.set", json!({"things": ["SW-1"], "to": "Closet 2A"}))
+        .await;
+    assert_eq!(done["counts"]["changed"], 0, "{done}");
+    assert_eq!(done["sites_filled"], 0, "{done}");
+    assert_eq!(world.site(&id).await, "Campus North");
+    assert_eq!(world.path("SW-1").await, "Building B / Closet 2A");
 }

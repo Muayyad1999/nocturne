@@ -798,7 +798,7 @@ async fn a_list_sent_twice_is_answered_twice_and_written_once() {
 
 #[tokio::test]
 async fn a_list_for_a_lab_stays_in_it() {
-    let (world, _) = with_a_lab();
+    let (world, ..) = with_a_lab();
     lab_and_campus(&world).await;
     // `Closet 2A` of the campus is no place for a rack of the lab.
     let list = "Name;Closet\nUM-L1;Closet 2A\n";
