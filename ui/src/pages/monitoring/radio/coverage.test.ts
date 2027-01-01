@@ -93,8 +93,11 @@ describe('an empty list of links', () => {
     'is laid on the device types, and not on the devices %j, where no type can read a radio',
     (states) => {
       const { title, description, next } = whyNoLinks(devices(...states), after(3), { typesRead: false, byItself: false });
-      expect(title).toBe('No device type here can read a radio yet');
-      expect(description).toContain('A device type of your own can: docs/profiles.md');
+      expect(title).toBe('This version of Nocturne cannot read radios yet');
+      // Whose fault it is not, what was done to the radios, and what will change it, in this order.
+      expect(description).toBe(
+        'Nothing is wrong with your radios or your settings, and this page has sent nothing to them. Reading MikroTik radios comes with a later version. Until then only a device type of your own can read one.',
+      );
       expect(next).toBe('device_types');
     },
   );

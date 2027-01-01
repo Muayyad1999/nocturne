@@ -85,13 +85,13 @@ async function readNow(page: Page): Promise<void> {
 test('with what comes with Nocturne no radio is read, and the page lays it on the device types', async ({ page }) => {
   const errors = watchConsole(page);
   await open(page);
-  await expect(main(page)).toContainText('No device type here can read a radio yet');
+  await expect(main(page)).toContainText('This version of Nocturne cannot read radios yet');
   await expect(main(page)).not.toContainText('not in this build');
 
   await rpc('devices.create', { name: 'MikroTik roof', address: '192.0.2.7', profile: 'mikrotik_routeros' });
   await expect(main(page)).toContainText('1 is of a type whose radios are not collected', { timeout: 60_000 });
-  await expect(main(page)).toContainText('No device type here can read a radio yet');
-  await expect(main(page)).toContainText('A device type of your own can');
+  await expect(main(page)).toContainText('This version of Nocturne cannot read radios yet');
+  await expect(main(page)).toContainText('this page has sent nothing to them. Reading MikroTik radios comes with a later version');
   await expect(main(page)).not.toContainText('No point-to-point link was found');
   // It would be refused, whatever device it named.
   await expect(page.getByRole('button', { name: 'Read the radios…' })).toHaveCount(0);
@@ -127,6 +127,22 @@ test('a device type of one’s own fills the list: read by hand, paired, and its
   // The names of methods mean nothing to whoever looks at a link.
   await expect(main(page)).not.toContainText(/(radio|monitor|changes)\.[a-z]/);
   expect(errors.messages).toEqual([]);
+});
+
+test('a type that reads radios is counted for what it reads, and no device for more than there is', async ({ page }) => {
+  const [tower] = await twoRadios();
+  const { profiles } = await rpc<{ profiles: { name: string; collects: string[] }[] }>('profiles.list');
+  const builtIn = profiles.find(({ name }) => name === 'MikroTik RouterOS')!;
+  await openApp(page, '/settings/device-types', { backend });
+  const row = (name: string) => page.getByRole('row').filter({ hasText: name });
+  await expect(row('MikroTik RouterOS')).toContainText(`${builtIn.collects.length} kinds`);
+  await expect(row('Radio console')).toContainText('2 kinds');
+  // One of the two is a kind the screen has no word of its own for.
+  await row('Radio console').getByText('2 kinds').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('radio, radio peers');
+  // The page of a device has a card for each of its nine, and radios are not among them.
+  await openApp(page, `/devices/${tower.id}?tab=data`, { backend });
+  await expect(main(page)).toContainText('Radio console can read 0 of the 9 kinds');
 });
 
 test('a radio that could not be read keeps its link, and the reason stands beside it', async ({ page }) => {

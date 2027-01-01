@@ -483,4 +483,69 @@ async fn a_scheduled_collection_reads_the_radios_for_which_nobody_else_asks() {
     let started = rpc(app, "schedules.run_now", json!({"id": schedule["id"]})).await;
     assert_eq!(ended(app, &started).await["state"], "succeeded");
     assert_eq!(covered(app).await, [("ok".to_string(), None)]);
+    // What the type names as its read, and the preparation of any session.
+    let sent = lab.fake("R1").with(|state| state.seen.clone());
+    let others: Vec<&String> = sent
+        .iter()
+        .filter(|line| !line.starts_with("terminal ") && *line != "exit")
+        .collect();
+    assert_eq!(others, ["show version"], "{sent:?}");
+}
+
+/// What takes a radio off the air while it runs, as a MikroTik writes it. A
+/// link that is scanned from is down until the scan ends.
+const OFF_THE_AIR: [&str; 7] = [
+    "/interface wireless scan wlan1",
+    "/interface wireless scan wlan1 duration=5",
+    "/interface wireless frequency-monitor wlan1",
+    "/interface wireless spectral-scan wlan1",
+    "/interface wireless snooper snoop wlan1",
+    "/interface wifi scan wifi1",
+    "/interface w60g scan wlan60-1",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_reading_can_start_a_scan_which_would_take_the_link_down() {
+    let app = nocturne_suite::start(AppConfig::in_memory()).unwrap();
+    // A reading sends the commands of the device's type, and a type that has
+    // one of these among them does not come into being.
+    for command in OFF_THE_AIR {
+        for policy in [
+            "",
+            // Nor does it help to call it a read where the type says what it is.
+            "policy: {read_only: ['^/interface '], disruptive: ['scan|frequency-monitor|snoop']}\n",
+        ] {
+            let yaml = format!(
+                "id: scanner\nname: Scanner\nextends: mikrotik_routeros\nmaturity: experimental\n{policy}\
+                 radio: {{stacks: {{wireless: {{}}}}}}\n\
+                 collect:\n  radio:\n    - {{command: '{command}', stack: wireless, parser: kv, map: {{interface: name}}}}\n"
+            );
+            let refused = app
+                .rpc("profiles.save", json!({"yaml": yaml}))
+                .await
+                .expect_err(command)
+                .to_string();
+            assert!(
+                refused.contains("collectors may only run read-only commands"),
+                "{command}: {refused}"
+            );
+        }
+    }
+    // And no type that comes with Nocturne takes one for a read, so none of
+    // the other ways to read a device sends it either.
+    let types = rpc(&app, "profiles.list", json!({})).await;
+    let types = types["profiles"].as_array().expect("profiles");
+    // A camera's type has no command line, so no line can be sent to it.
+    for profile in types.iter().filter(|it| it["kind"].is_null()) {
+        let device = json!({"name": profile["id"], "address": "192.0.2.1", "profile": profile["id"],
+                            "transport": "ssh"});
+        let device = rpc(&app, "devices.create", device).await;
+        let asked = json!({"device_id": device["id"], "text": OFF_THE_AIR.join("\n")});
+        let judged = rpc(&app, "terminal.classify", asked).await;
+        let lines = judged.as_array().expect("lines");
+        assert_eq!(lines.len(), OFF_THE_AIR.len(), "{judged:#}");
+        for line in lines {
+            assert_ne!(line["class"], "read_only", "{}: {line}", profile["id"]);
+        }
+    }
 }

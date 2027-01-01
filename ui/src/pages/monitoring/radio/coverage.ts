@@ -114,9 +114,9 @@ export function whyNoLinks(
   // Ahead of an empty inventory: no device that is added would change it.
   if (typesRead === false && counts.unsupported === devices.length) {
     return {
-      title: 'No device type here can read a radio yet',
+      title: 'This version of Nocturne cannot read radios yet',
       description:
-        'A radio link is found in what the radios at its two ends say, and none of the device types in this copy of Nocturne asks for that. A device type of your own can: docs/profiles.md says how to write one.',
+        'Nothing is wrong with your radios or your settings, and this page has sent nothing to them. Reading MikroTik radios comes with a later version. Until then only a device type of your own can read one.',
       next: 'device_types',
     };
   }

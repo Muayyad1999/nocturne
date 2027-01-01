@@ -74,6 +74,9 @@ const KIND_SHORT: Record<Kind, string> = {
   inventory: 'hardware',
 };
 
+/** A type of one's own can read what this screen has no word for yet (`radio_peers`). */
+const kindWord = (kind: string): string => KIND_SHORT[kind as Kind] ?? kind.replaceAll('_', ' ');
+
 /** The skeleton a new profile starts from. */
 const TEMPLATE = `id: my_switch
 name: My switch
@@ -186,7 +189,7 @@ export function DeviceTypes() {
         ) : profile.collects.length === 0 ? (
           <span className={styles.muted}>nothing yet</span>
         ) : (
-          <Tooltip content={profile.collects.map((kind) => KIND_SHORT[kind] ?? kind).join(', ')}>
+          <Tooltip content={profile.collects.map(kindWord).join(', ')}>
             <span className={styles.muted}>
               {plural(profile.collects.length, 'kind')}
             </span>
@@ -334,9 +337,9 @@ function commandLineItems(resolved: Profile): KeyValueItem[] {
       value:
         Object.keys(resolved.collect ?? {}).length === 0 ? null : (
           <span className={styles.kinds}>
-            {(Object.keys(resolved.collect ?? {}) as Kind[]).map((kind) => (
+            {Object.keys(resolved.collect ?? {}).map((kind) => (
               <Badge key={kind} variant="outline">
-                {KIND_SHORT[kind] ?? kind}
+                {kindWord(kind)}
               </Badge>
             ))}
           </span>

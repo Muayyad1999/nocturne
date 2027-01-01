@@ -63,7 +63,7 @@ for (const theme of ['dark', 'light'] as const) {
       await page.getByText(until).first().waitFor();
     };
     try {
-      await open(undefined, 'No device type here can read a radio yet');
+      await open(undefined, 'This version of Nocturne cannot read radios yet');
       await shoot(page, theme, 'no-device');
       await rpc('devices.create', { name: 'MikroTik roof', address: '192.0.2.7', profile: 'mikrotik_routeros' });
       await rpc('devices.create', { name: 'Switch', address: '192.0.2.8', profile: 'cisco_ios' });

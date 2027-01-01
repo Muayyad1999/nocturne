@@ -357,7 +357,7 @@ describe('a list with nothing in it', () => {
     world.typesRead = false;
     world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'unsupported' as const, at: null }));
     await open();
-    expect(text()).toContain('No device type here can read a radio yet');
+    expect(text()).toContain('This version of Nocturne cannot read radios yet');
     expect(control('Open the device types').getAttribute('href')).toBe('/settings/device-types');
     expect(controls('Read the radios…')).toEqual([]);
     expect(text()).not.toContain('No point-to-point link was found');
