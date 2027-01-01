@@ -1,0 +1,72 @@
+[
+ {
+  "name": "alerts are settled by a clock nobody believes",
+  "file": "crates/nocturne-ipam/src/alerts.rs",
+  "old": "if clock.doubt.is_some() {",
+  "new": "if clock.doubt.is_some() && clock.now > i64::MAX - 1 {",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "the undo brings a deleted lab back",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "[\"ipam_look_undo\", \"ipam_observation_undo\"]",
+  "new": "[\"ipam_observation_undo\"]",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "somebody takes a status only the network gives",
+  "file": "crates/nocturne-ipam/src/addresses.rs",
+  "old": "Status::Free | Status::Conflict | Status::Taken)",
+  "new": "Status::Free | Status::Conflict)",
+  "test": "cargo test -p nocturne-ipam --test taken"
+ },
+ {
+  "name": "a renamed lab keeps its old name",
+  "file": "crates/nocturne-ipam/src/labs.rs",
+  "old": "if known.0.get(&lab.id) != Some(&name) {",
+  "new": "if !known.0.contains_key(&lab.id) {",
+  "test": "cargo test -p nocturne-ipam --test taken"
+ },
+ {
+  "name": "the undo brings the holders of a deleted lab back",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "\"DELETE FROM ipam_holder_undo\n              WHERE watch IN (SELECT id FROM ipam_watch WHERE scope = ?1)\"",
+  "new": "\"DELETE FROM ipam_holder_undo\n              WHERE mac = 'x' AND watch IN (SELECT id FROM ipam_watch WHERE scope = ?1)\"",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "a router met by a wrong clock was there a month ago after the undo",
+  "file": "crates/nocturne-ipam/src/clock.rs",
+  "old": "(moved.at..newest).contains(at)",
+  "new": "(newest..moved.at).contains(at)",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "the screen: a table of next year makes the others old",
+  "file": "ui/src/pages/ipam/useNowFor.ts",
+  "old": "at == null || at - now > A_LITTLE_AHEAD ? now",
+  "new": "at == null || at - now > 99999 * A_LITTLE_AHEAD ? now",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ },
+ {
+  "name": "the screen: read in a year",
+  "file": "ui/src/pages/ipam/reread.ts",
+  "old": "newest - now > A_LITTLE_AHEAD",
+  "new": "newest - now > 99999 * A_LITTLE_AHEAD",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ },
+ {
+  "name": "the screen: a failed job says nothing of who was silent",
+  "file": "ui/src/pages/ipam/reread.ts",
+  "old": "job.state === 'running' || job.state === 'cancelled'",
+  "new": "job.state !== 'succeeded'",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ },
+ {
+  "name": "after the move the last table still says next year",
+  "file": "crates/nocturne-ipam/src/sync.rs",
+  "old": "clock.doubt.is_none() && at > clock.now && worked_through != Some(at)",
+  "new": "clock.doubt.is_some() && at > clock.now && worked_through != Some(at)",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ }
+]
