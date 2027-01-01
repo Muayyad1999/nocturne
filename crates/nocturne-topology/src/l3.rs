@@ -4,6 +4,9 @@
 //! and a group when there are more. Loopbacks are addresses, not cables, and
 //! an address that two devices both claim is a shared virtual address
 //! (HSRP/VRRP), not a link.
+//!
+//! All of it within one network: a twin has every subnet and every address of
+//! the original, and the two are neither one segment nor a shared address.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +14,7 @@ use nocturne_drivers::ifname;
 
 use crate::data::{Collected, host_of};
 use crate::model::{Confidence, End, Group, GroupKind, Link, LinkKind, Status};
+use crate::warning::Warning;
 
 /// One interface address on one device.
 #[derive(Clone, Debug)]
@@ -18,14 +22,14 @@ struct Member {
     device_id: String,
     interface: String,
     ip: String,
-    network: String,
+    subnet: String,
     status: Status,
 }
 
 pub struct Addressing {
     pub links: Vec<Link>,
     pub groups: Vec<Group>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Interfaces that carry an address but never a cable we would draw.
@@ -34,6 +38,7 @@ fn is_virtual_interface(name: &str) -> bool {
     canonical.starts_with("Loopback") || canonical.starts_with("Null")
 }
 
+/// Join the interfaces of one network's devices by the subnets they share.
 pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
     let mut members: Vec<Member> = Vec::new();
     let mut claimed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -68,14 +73,14 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
                     device_id: device_id.clone(),
                     interface: ifname::long(&interface.name),
                     ip,
-                    network: info.cidr,
+                    subnet: info.cidr,
                     status: Status::from_flag(interface.oper_up),
                 });
             }
         }
     }
 
-    let mut warnings: BTreeSet<String> = BTreeSet::new();
+    let mut warnings: Vec<Warning> = Vec::new();
     let shared: BTreeSet<String> = claimed
         .iter()
         .filter(|(_, devices)| devices.len() > 1)
@@ -86,36 +91,38 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
             .iter()
             .map(|device_id| collected.name_of(device_id))
             .collect();
-        warnings.insert(format!(
-            "{ip} is configured on {} — treated as a shared virtual address (HSRP/VRRP) and not \
-             drawn as a link",
-            names.join(" and ")
+        warnings.push(Warning::about(
+            &claimed[ip],
+            format!(
+                "{ip} is configured on {} — treated as a shared virtual address (HSRP/VRRP) and \
+                 not drawn as a link",
+                names.join(" and ")
+            ),
         ));
     }
     members.retain(|member| !shared.contains(&member.ip));
 
-    let mut by_network: BTreeMap<String, Vec<Member>> = BTreeMap::new();
+    let mut by_subnet: BTreeMap<String, Vec<Member>> = BTreeMap::new();
     for member in members {
-        by_network
-            .entry(member.network.clone())
+        by_subnet
+            .entry(member.subnet.clone())
             .or_default()
             .push(member);
     }
 
     let mut links = Vec::new();
     let mut groups = Vec::new();
-    for (network, mut in_network) in by_network {
-        in_network.sort_by(|a, b| {
+    for (subnet, mut in_subnet) in by_subnet {
+        in_subnet.sort_by(|a, b| {
             (&a.device_id, ifname::sort_key(&a.interface))
                 .cmp(&(&b.device_id, ifname::sort_key(&b.interface)))
         });
-        let devices: BTreeSet<&String> =
-            in_network.iter().map(|member| &member.device_id).collect();
+        let devices: BTreeSet<&String> = in_subnet.iter().map(|member| &member.device_id).collect();
         if devices.len() < 2 {
             continue;
         }
-        if in_network.len() == 2 {
-            let (one, other) = (&in_network[0], &in_network[1]);
+        if in_subnet.len() == 2 {
+            let (one, other) = (&in_subnet[0], &in_subnet[1]);
             let status = match (one.status, other.status) {
                 (Status::Down, _) | (_, Status::Down) => Status::Down,
                 (Status::Up, _) | (_, Status::Up) => Status::Up,
@@ -135,7 +142,7 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
                 kind: LinkKind::Subnet,
                 confidence: Confidence::Inferred,
                 status,
-                label: Some(network.clone()),
+                label: Some(subnet.clone()),
                 ..Link::default()
             };
             link.id = crate::id_of(&link.signature());
@@ -143,16 +150,15 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
             continue;
         }
         groups.push(Group {
-            id: format!("subnet:{network}"),
+            id: collected.own_id(&format!("subnet:{subnet}")),
             kind: GroupKind::Subnet,
-            label: format!("{network} ({} devices)", devices.len()),
+            label: format!("{subnet} ({} devices)", devices.len()),
             nodes: devices.into_iter().cloned().collect(),
         });
     }
 
-    let mut warnings: Vec<String> = warnings.into_iter().collect();
     if links.is_empty() && groups.is_empty() {
-        let without = scope
+        let without: Vec<&String> = scope
             .iter()
             .filter(|device_id| {
                 collected.interfaces.get(*device_id).is_none_or(|aged| {
@@ -161,11 +167,17 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Addressing {
                         .all(|interface| interface.ipv4.is_empty() && interface.ipv6.is_empty())
                 })
             })
-            .count();
-        if without > 0 {
-            warnings.push(format!(
-                "no interface addresses have been collected from {without} of the {} devices in                  this view, so there is nothing to join them by. Collect `interfaces` from them",
-                scope.len()
+            .collect();
+        if !without.is_empty() {
+            let count = without.len();
+            warnings.push(Warning::about(
+                without,
+                format!(
+                    "no interface addresses have been collected from {count} of the {} devices in \
+                     this view, so there is nothing to join them by. Collect `interfaces` from \
+                     them",
+                    scope.len()
+                ),
             ));
         }
     }
