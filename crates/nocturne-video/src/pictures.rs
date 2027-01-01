@@ -220,7 +220,11 @@ impl Pictures {
             return;
         }
         let set = Bytes::copy_from_slice(unit);
-        self.open.changed.push(set.clone());
+        // Only a stream that means no good changes its sets that often between
+        // two pictures.
+        if self.open.changed.len() < MAX_PICTURE_SETS {
+            self.open.changed.push(set.clone());
+        }
         match (self.coding, above) {
             (Coding::H264, None) => {
                 self.sets.sequence.insert(number, set);
@@ -246,6 +250,13 @@ impl Pictures {
         // If a picture is open it lacks its middle or its end. If none is,
         // a whole one may be missing, and the next ones would lean on it.
         self.open.broken |= self.open.slices > 0;
+        self.waiting = true;
+    }
+
+    /// The next picture comes from another place of the film.
+    pub(crate) fn anew(&mut self) {
+        self.open = Open::default();
+        self.missing = None;
         self.waiting = true;
     }
 

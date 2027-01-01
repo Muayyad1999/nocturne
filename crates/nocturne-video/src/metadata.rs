@@ -24,8 +24,19 @@ pub(crate) struct Unpacker {
 }
 
 impl Unpacker {
-    pub(crate) fn packet(&mut self, packet: &Packet<'_>, missing: u32, out: &mut Vec<Frame>) {
-        if missing > 0 {
+    pub(crate) fn anew(&mut self) {
+        self.open.clear();
+        self.broken = false;
+        self.missing = None;
+    }
+
+    pub(crate) fn packet(
+        &mut self,
+        packet: &Packet<'_>,
+        missing: Option<u32>,
+        out: &mut Vec<Frame>,
+    ) {
+        if let Some(missing) = missing {
             self.missing = Some(self.missing.unwrap_or(0).saturating_add(missing));
             self.broken = true;
         }

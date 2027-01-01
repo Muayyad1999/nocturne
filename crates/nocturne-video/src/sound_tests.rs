@@ -96,7 +96,7 @@ fn a_tone_in_g726_is_heard_as_that_tone() {
     let (first, second) = coded.split_at(100);
     for (number, half) in [first, second].into_iter().enumerate() {
         let bytes = packet(97, number as u16, number as u32 * 200, half);
-        unpacker.packet(&Packet::read(&bytes).unwrap(), 0, &mut out);
+        unpacker.packet(&Packet::read(&bytes).unwrap(), None, &mut out);
     }
     let heard: Vec<i16> = out
         .iter()
@@ -129,7 +129,7 @@ fn samples_with_their_bytes_the_wrong_way_round_are_heard_right() {
             .collect();
         let mut out = Vec::new();
         let bytes = packet(97, 0, 0, &sent);
-        unpacker.packet(&Packet::read(&bytes).unwrap(), 0, &mut out);
+        unpacker.packet(&Packet::read(&bytes).unwrap(), None, &mut out);
         assert_eq!(out[0].body, expected, "low byte first: {low_first}");
         let description = out[0].description.as_ref().unwrap();
         assert_eq!(
@@ -141,7 +141,7 @@ fn samples_with_their_bytes_the_wrong_way_round_are_heard_right() {
     let mut unpacker = sound("L16/8000", "").unwrap();
     let mut out = Vec::new();
     let bytes = packet(97, 0, 0, &hex("0000 0001 0000 0001"));
-    unpacker.packet(&Packet::read(&bytes).unwrap(), 0, &mut out);
+    unpacker.packet(&Packet::read(&bytes).unwrap(), None, &mut out);
     assert_eq!(out[0].body[..], hex("0000 0100 0000 0100"));
 }
 
@@ -154,7 +154,7 @@ fn units_of_aac_are_cut_out_of_their_packet_with_their_times() {
     let mut out = Vec::new();
     let two = [&hex("0020 0018 0010")[..], b"abc", b"de"].concat();
     let bytes = packet(97, 0, 5000, &two);
-    unpacker.packet(&Packet::read(&bytes).unwrap(), 0, &mut out);
+    unpacker.packet(&Packet::read(&bytes).unwrap(), None, &mut out);
     let units: Vec<_> = out.iter().map(|f| (f.ticks, &f.body[..])).collect();
     // The setup says 48 kHz, the packets count in 16: a unit of 1,024 samples
     // is a third of that long.
@@ -170,12 +170,12 @@ fn units_of_aac_are_cut_out_of_their_packet_with_their_times() {
         packet(97, number, ticks, &[&hex("0010 0050")[..], data].concat())
     };
     for (bytes, missing) in [
-        (part(1, 6000, b"0123"), 0),
-        (part(2, 6000, b"4567"), 0),
-        (part(3, 6000, b"89"), 0),
-        (part(4, 7000, b"0123"), 0),
-        (part(6, 8000, b"0123"), 1),
-        (part(7, 8000, b"456789"), 0),
+        (part(1, 6000, b"0123"), None),
+        (part(2, 6000, b"4567"), None),
+        (part(3, 6000, b"89"), None),
+        (part(4, 7000, b"0123"), None),
+        (part(6, 8000, b"0123"), Some(1)),
+        (part(7, 8000, b"456789"), None),
     ] {
         unpacker.packet(&Packet::read(&bytes).unwrap(), missing, &mut out);
     }
@@ -205,14 +205,14 @@ fn sound_that_lies_about_its_lengths_is_left_out() {
     ] {
         let bytes = packet(97, 0, 0, &payload);
         let packet = Packet::read(&bytes).unwrap();
-        aac.packet(&packet, 0, &mut out);
-        latm.packet(&packet, 0, &mut out);
+        aac.packet(&packet, None, &mut out);
+        latm.packet(&packet, None, &mut out);
     }
     assert!(out.is_empty(), "{out:?}");
     // More of one piece than any piece has.
     for number in 0..100 {
         let bytes = packet(97, number, 9, &[7; 1000]);
-        latm.packet(&Packet::read(&bytes).unwrap(), 0, &mut out);
+        latm.packet(&Packet::read(&bytes).unwrap(), None, &mut out);
     }
     assert!(latm.open.is_none_or(|open| open.2.len() <= MAX_PIECE));
     for (coding, more) in [
@@ -256,8 +256,8 @@ fn sound_of_another_program_comes_out_as_it_went_in() {
         let mut out = Vec::new();
         for (_, bytes) in crate::testkit::interleaved(stream).filter(|(channel, _)| *channel == 0) {
             let packet = Packet::read(bytes).unwrap();
-            assert_eq!(sequence.step(packet.sequence), Step::Follows { missing: 0 });
-            unpacker.packet(&packet, 0, &mut out);
+            assert_eq!(sequence.step(packet.sequence), Step::Follows);
+            unpacker.packet(&packet, None, &mut out);
         }
         let all: Vec<u8> = out.iter().flat_map(|frame| frame.body.to_vec()).collect();
         assert_eq!((out.len(), fnv(&all)), (units, sum));

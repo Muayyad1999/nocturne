@@ -16,8 +16,7 @@ const REORDERED_US: i64 = 2_000_000;
 /// The time of one track.
 ///
 /// The camera's timestamps begin anywhere, turn over, jump when its clock is
-/// set, and sometimes step back. What comes out begins where the track begins
-/// and runs on, whatever they do.
+/// set, and sometimes step back. What comes out runs on, whatever they do.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Clock {
     /// Ticks a second.
@@ -32,66 +31,66 @@ struct Last {
     whole: i64,
     /// Where on the stream's line that beginning lies.
     from_us: i64,
-    /// The furthest place that was given out, and when.
+    /// The furthest place that was given out.
     highest_us: i64,
-    arrived_us: i64,
 }
+
+/// How far a track had come when its timestamps jumped.
+pub(crate) type Reached = i64;
 
 impl Clock {
     pub(crate) fn new(rate: u32) -> Self {
         Self { rate, last: None }
     }
 
-    /// The place of a timestamp that arrived at `arrived_us`, and whether the
-    /// camera's clock jumped before it. `begins_us` is where the track begins,
-    /// `reordered` whether a later picture may come before an earlier one.
+    pub(crate) fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// The place of a timestamp. `anew` says where the track is when it
+    /// begins, or when its timestamps make no sense after the last one: then
+    /// it is told how far the track had come. `reordered` when a later picture
+    /// may come before an earlier one.
     pub(crate) fn place(
         &mut self,
         ticks: u32,
-        arrived_us: i64,
-        begins_us: i64,
         reordered: bool,
-    ) -> (i64, bool) {
-        let Some(last) = &mut self.last else {
-            self.last = Some(Last {
-                ticks,
-                whole: 0,
-                from_us: begins_us,
-                highest_us: begins_us,
-                arrived_us,
-            });
-            return (begins_us, false);
-        };
-        let step = i64::from(ticks.wrapping_sub(last.ticks) as i32);
-        let step_us = micros(step, self.rate);
+        anew: impl FnOnce(Option<Reached>) -> i64,
+    ) -> i64 {
         let back = if reordered { -REORDERED_US } else { 0 };
-        let jumped = step_us > JUMP_US || step_us < back;
-        if jumped {
-            // How much time passed is what our own clock says.
-            let passed = (arrived_us - last.arrived_us).max(0);
-            last.from_us = last.highest_us + passed;
-            last.whole = 0;
-        } else {
-            last.whole += step;
+        if let Some(last) = &mut self.last {
+            let step = i64::from(ticks.wrapping_sub(last.ticks) as i32);
+            if (back..=JUMP_US).contains(&micros(step, self.rate)) {
+                last.whole += step;
+                last.ticks = ticks;
+                let place = last.from_us + micros(last.whole, self.rate);
+                last.highest_us = last.highest_us.max(place);
+                return place;
+            }
         }
-        last.ticks = ticks;
-        let place = last.from_us + micros(last.whole, self.rate);
-        last.highest_us = last.highest_us.max(place);
-        last.arrived_us = arrived_us;
-        (place, jumped)
-    }
-
-    /// The timestamp and the place it was given last.
-    pub(crate) fn last(&self) -> Option<(u32, i64)> {
-        self.last
-            .map(|last| (last.ticks, last.from_us + micros(last.whole, self.rate)))
+        let reached = self.last.map(|last| last.highest_us);
+        let place = anew(reached);
+        self.last = Some(Last {
+            ticks,
+            whole: 0,
+            from_us: place,
+            highest_us: reached.map_or(place, |reached| reached.max(place)),
+        });
+        place
     }
 
     /// Where a timestamp near the last one lies.
     fn near(&self, ticks: u32) -> Option<i64> {
-        let (last, place) = self.last()?;
-        let step = i64::from(ticks.wrapping_sub(last) as i32);
-        Some(place + micros(step, self.rate))
+        let last = self.last?;
+        let step = i64::from(ticks.wrapping_sub(last.ticks) as i32);
+        Some(last.from_us + micros(last.whole + step, self.rate))
+    }
+
+    /// Moves everything that comes from now on.
+    pub(crate) fn shift(&mut self, by_us: i64) {
+        if let Some(last) = &mut self.last {
+            last.from_us += by_us;
+        }
     }
 }
 
@@ -126,9 +125,16 @@ impl Filmed {
         self.known = Some((place, at));
     }
 
-    /// The camera's clock jumped: what was known of it is worth nothing.
+    /// The timestamps jumped: what was known of them is worth nothing.
     pub(crate) fn forget(&mut self) {
         *self = Self::default();
+    }
+
+    /// Goes along when the clock is moved.
+    pub(crate) fn shift(&mut self, by_us: i64) {
+        if let Some((place, _)) = &mut self.known {
+            *place += by_us;
+        }
     }
 
     /// When the picture at this place was filmed.
@@ -155,6 +161,12 @@ pub(crate) struct Lag {
 const DRIFT: i64 = 200;
 
 impl Lag {
+    /// How long the last unit was under way, as far as it is known: its delay
+    /// against the least there was, and that least.
+    pub(crate) fn now(&self) -> i64 {
+        self.last
+    }
+
     pub(crate) fn behind(&mut self, arrived_us: i64, place: i64) -> Duration {
         let ahead = arrived_us - place;
         let least = match self.least {
@@ -181,32 +193,43 @@ mod tests {
     #[test]
     fn the_time_of_a_stream_runs_on_whatever_the_cameras_clock_does() {
         let mut clock = Clock::new(90_000);
-        let mut place = |ticks: u32, arrived: i64| clock.place(ticks, arrived, 0, false);
+        // A jump is bridged by a second here.
+        let mut place = |ticks: u32| {
+            let mut jumped = false;
+            let place = clock.place(ticks, false, |reached| {
+                jumped = reached.is_some();
+                reached.map_or(0, |reached| reached + S)
+            });
+            (place, jumped)
+        };
         // It begins anywhere and turns over.
-        assert_eq!(place(u32::MAX - 44_999, 0), (0, false));
-        assert_eq!(place(45_000, S), (S, false));
-        assert_eq!(place(45_000 + 90_000, 2 * S), (2 * S, false));
-        // Set forward by an hour, set back by a second: our clock says how
-        // much time passed.
+        assert_eq!(place(u32::MAX - 44_999), (0, false));
+        assert_eq!(place(45_000), (S, false));
+        assert_eq!(place(45_000 + 90_000), (2 * S, false));
+        // Set forward by an hour, set back by a second.
         let hour = 45_000 + 90_000 + 90_000 * 3600;
-        assert_eq!(place(hour, 3 * S), (3 * S, true));
-        assert_eq!(place(hour + 90_000, 4 * S), (4 * S, false));
-        assert_eq!(place(hour, 5 * S), (5 * S, true));
+        assert_eq!(place(hour), (3 * S, true));
+        assert_eq!(place(hour + 90_000), (4 * S, false));
+        assert_eq!(place(hour), (5 * S, true));
         // Few pictures are not a jump.
-        assert_eq!(place(hour + 9 * 90_000, 14 * S), (14 * S, false));
+        assert_eq!(place(hour + 9 * 90_000), (14 * S, false));
     }
 
     #[test]
     fn pictures_out_of_order_keep_their_places() {
         let mut clock = Clock::new(90_000);
-        let places: Vec<i64> = [0, 2, 1, 4, 3]
-            .map(|n: u32| clock.place(n * 3600, i64::from(n) * 40_000, 0, true))
-            .map(|(place, jumped)| {
-                assert!(!jumped);
+        let mut jumps = 0;
+        let places: Vec<i64> = [0, 2, 1, 4, 3, 300_000, 300_002, 300_001]
+            .map(|n: u32| {
+                let place = clock.place(n * 3600, true, |reached| {
+                    jumps += 1;
+                    reached.map_or(0, |reached| reached + 40_000)
+                });
                 place / 40_000
             })
             .into();
-        assert_eq!(places, [0, 2, 1, 4, 3]);
+        assert_eq!(places, [0, 2, 1, 4, 3, 5, 7, 6]);
+        assert_eq!(jumps, 2, "the beginning, and one jump");
     }
 
     #[test]
@@ -214,11 +237,11 @@ mod tests {
         let start = Utc.with_ymd_and_hms(2026, 12, 25, 14, 7, 32).unwrap();
         let mut clock = Clock::new(90_000);
         let mut filmed = Filmed::default();
-        clock.place(0, 0, 0, false);
+        clock.place(0, false, |_| 0);
         // Not asked yet, then right.
         filmed.report(&clock, 0, Some(start - TimeDelta::days(9000)));
         for second in 1..=3 {
-            clock.place(second * 90_000, i64::from(second) * S, 0, false);
+            clock.place(second * 90_000, false, |_| 0);
             assert_eq!(filmed.at(0), None, "second {second}");
             // The report names a moment a little after the last picture.
             let at = start + TimeDelta::milliseconds(i64::from(second) * 1000 + 20);
@@ -226,6 +249,12 @@ mod tests {
         }
         assert_eq!(filmed.at(0), Some(start));
         assert_eq!(filmed.at(3 * S), Some(start + TimeDelta::seconds(3)));
+        // Moved, and still right.
+        clock.shift(-S);
+        filmed.shift(-S);
+        assert_eq!(filmed.at(2 * S), Some(start + TimeDelta::seconds(3)));
+        filmed.report(&clock, 270_000, Some(start + TimeDelta::seconds(3)));
+        assert_eq!(filmed.at(2 * S), Some(start + TimeDelta::seconds(3)));
         // Its clock is set: three more reports, none of them believed alone.
         filmed.report(&clock, 270_000, Some(start + TimeDelta::hours(1)));
         assert_eq!(filmed.at(3 * S), None);

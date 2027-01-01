@@ -12,7 +12,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use bytes::{Bytes, BytesMut};
 
-use crate::error::Error;
+use crate::error::{Error, said};
 use crate::media::{Description, Kind, MAX_UNIT};
 use crate::pictures::{Coding, Pictures};
 use crate::rtp::Packet;
@@ -66,24 +66,31 @@ impl Unpacker {
                 Ok(Self::Units(Box::new(units)))
             }
             (Media::Video, "JPEG") => Ok(Self::Jpeg(Box::default())),
-            (Media::Video, name) => Err(format!(
-                "the camera's pictures are {}, which nothing here shows; H.264, H.265 or JPEG would do",
-                match name {
-                    "MP4V-ES" => "MPEG-4 of the time before H.264",
-                    "MPV" => "MPEG-2",
-                    name => name,
-                }
-            )),
+            (Media::Video, name) => {
+                let name = match name {
+                    "MP4V-ES" => "MPEG-4 of the time before H.264".to_owned(),
+                    "MPV" => "MPEG-2".to_owned(),
+                    name => said(name.as_bytes()),
+                };
+                Err(format!(
+                    "the camera's pictures are {name}, which nothing here shows; H.264, H.265 or JPEG would do"
+                ))
+            }
             // Without a word behind it: the other forms are compressed.
             (_, "VND.ONVIF.METADATA") => Ok(Self::Metadata(metadata::Unpacker::default())),
-            (_, name) => Err(format!("{name} is nothing this program reads")),
+            (_, name) => Err(format!(
+                "{} is nothing this program reads",
+                said(name.as_bytes())
+            )),
         }
     }
 
+    /// `missing` packets lie between this one and the last: `None` when it
+    /// follows, `Some(0)` when nobody knows how many.
     pub(crate) fn packet(
         &mut self,
         packet: &Packet<'_>,
-        missing: u32,
+        missing: Option<u32>,
         out: &mut Vec<Frame>,
     ) -> Result<(), Error> {
         match self {
@@ -101,6 +108,22 @@ impl Unpacker {
             Self::Units(units) => units.end(out),
             Self::Jpeg(jpeg) => jpeg.end(out),
             Self::Sound(_) | Self::Metadata(_) => Ok(()),
+        }
+    }
+
+    /// What comes now belongs to another place of the film. What is open is
+    /// thrown away, and nothing counts as missing.
+    pub(crate) fn anew(&mut self) {
+        match self {
+            Self::Units(units) => {
+                units.fragment = None;
+                units.ticks = None;
+                units.given = false;
+                units.pictures.anew();
+            }
+            Self::Jpeg(jpeg) => jpeg.anew(),
+            Self::Sound(sound) => sound.anew(),
+            Self::Metadata(metadata) => metadata.anew(),
         }
     }
 
@@ -187,10 +210,10 @@ impl Units {
     fn packet(
         &mut self,
         packet: &Packet<'_>,
-        missing: u32,
+        missing: Option<u32>,
         out: &mut Vec<Frame>,
     ) -> Result<(), Error> {
-        if missing > 0 {
+        if let Some(missing) = missing {
             self.lost(missing);
         }
         if self.ticks != Some(packet.timestamp) {

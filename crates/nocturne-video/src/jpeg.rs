@@ -131,10 +131,10 @@ impl Unpacker {
     pub(crate) fn packet(
         &mut self,
         packet: &Packet<'_>,
-        missing: u32,
+        missing: Option<u32>,
         out: &mut Vec<Frame>,
     ) -> Result<(), Error> {
-        if missing > 0 {
+        if let Some(missing) = missing {
             if self.description.is_some() {
                 self.missing = Some(self.missing.unwrap_or(0).saturating_add(missing));
             }
@@ -154,6 +154,11 @@ impl Unpacker {
             self.end(out)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn anew(&mut self) {
+        self.open = None;
+        self.missing = None;
     }
 
     fn piece(&mut self, packet: &Packet<'_>) {

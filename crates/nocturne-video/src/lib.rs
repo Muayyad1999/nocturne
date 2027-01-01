@@ -13,6 +13,7 @@ mod media;
 mod metadata;
 mod pictures;
 mod rtp;
+mod rtsp;
 mod sdp;
 pub mod sound;
 mod unpack;

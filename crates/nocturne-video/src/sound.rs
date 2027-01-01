@@ -10,6 +10,7 @@ use std::sync::Arc;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use crate::bits::{BitReader, BitWriter};
+use crate::error::said;
 use crate::media::{Codec, Description, Kind};
 use crate::rtp::Packet;
 use crate::sdp::Format;
@@ -153,8 +154,18 @@ impl Unpacker {
         &self.description
     }
 
-    pub(crate) fn packet(&mut self, packet: &Packet<'_>, missing: u32, out: &mut Vec<Frame>) {
-        if missing > 0 {
+    pub(crate) fn anew(&mut self) {
+        self.open = None;
+        self.missing = None;
+    }
+
+    pub(crate) fn packet(
+        &mut self,
+        packet: &Packet<'_>,
+        missing: Option<u32>,
+        out: &mut Vec<Frame>,
+    ) {
+        if let Some(missing) = missing {
             self.open = None;
             if self.said {
                 self.missing = Some(self.missing.unwrap_or(0).saturating_add(missing));
@@ -279,6 +290,7 @@ fn not_played(name: &str) -> String {
         "MPA" => "MPEG audio",
         other => other,
     };
+    let name = said(name.as_bytes());
     format!("the camera's sound is {name}, which nothing here plays; G.711 or AAC would do")
 }
 

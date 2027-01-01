@@ -70,8 +70,6 @@ impl<'a> Packet<'a> {
         };
         Some(Replay {
             filmed: moment(u64::from_be_bytes(*time)),
-            ends: flags & 0x40 != 0,
-            jumped: flags & 0x20 != 0,
             last: flags & 0x10 != 0,
             asked_by: cseq,
         })
@@ -103,15 +101,12 @@ fn be32(four: &[u8]) -> u32 {
     u32::from_be_bytes([four[0], four[1], four[2], four[3]])
 }
 
-/// What a recorder says beside a picture it plays back.
+/// What a recorder says beside a picture it plays back. It also marks key
+/// pictures and the edges of holes; both are seen without it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Replay {
     /// When the picture was filmed.
     pub(crate) filmed: Option<DateTime<Utc>>,
-    /// Behind it the recording has a hole.
-    pub(crate) ends: bool,
-    /// It does not follow the picture sent before it.
-    pub(crate) jumped: bool,
     /// There is nothing more to play.
     pub(crate) last: bool,
     /// The lowest byte of the number of the request that asked for it.
@@ -273,8 +268,10 @@ pub(crate) struct Sequence {
 /// What a packet's number says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
-    /// It follows, with so many missing before it.
-    Follows { missing: u32 },
+    /// It follows the one before.
+    Follows,
+    /// So many are missing between the two.
+    Missing(u32),
     /// It came before, or is far too late.
     Again,
     /// The counting began anew; how much is missing nobody knows.
@@ -291,18 +288,17 @@ impl Sequence {
     pub(crate) fn step(&mut self, number: u16) -> Step {
         let Some(last) = self.last else {
             self.last = Some(number);
-            return Step::Follows { missing: 0 };
+            return Step::Follows;
         };
         let ahead = i32::from(number.wrapping_sub(last).wrapping_sub(1) as i16);
         let step = match ahead {
-            0..MAX_LOST => Step::Follows {
-                missing: ahead.unsigned_abs(),
-            },
+            0 => Step::Follows,
+            1..MAX_LOST => Step::Missing(ahead.unsigned_abs()),
             _ if ahead < 0 && ahead >= -MAX_LATE => return Step::Again,
             _ => Step::Anew,
         };
-        if let Step::Follows { missing } = step {
-            self.lost = self.lost.saturating_add(missing);
+        if step != Step::Anew {
+            self.lost = self.lost.saturating_add(ahead.unsigned_abs());
             self.turns = self.turns.wrapping_add(u16::from(number < last));
         }
         self.last = Some(number);
@@ -355,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recorder_says_when_a_picture_was_filmed_and_where_the_film_has_a_hole() {
+    fn a_recorder_says_when_a_picture_was_filmed_and_which_is_the_last() {
         let filmed =
             Utc.with_ymd_and_hms(2026, 12, 25, 9, 30, 0).unwrap() + TimeDelta::milliseconds(480);
         let mut bytes = hex("90e0 0007 00015f90 11223344 abac0003");
@@ -369,13 +365,13 @@ mod tests {
             replay,
             Replay {
                 filmed: replay.filmed,
-                ends: true,
-                jumped: true,
                 last: false,
                 asked_by: 42
             }
         );
         assert_eq!(packet.jpeg_head(), None);
+        bytes[24] = 0x10;
+        assert!(Packet::read(&bytes).unwrap().replay().unwrap().last);
 
         // The head of a large JPEG picture, alone and behind the other.
         let alone = hex("90e0 0007 00015f90 11223344 ffd80001 ffc00011 65");
@@ -458,12 +454,12 @@ mod tests {
         let mut sequence = Sequence::default();
         let mut steps =
             |numbers: &[u16]| -> Vec<Step> { numbers.iter().map(|&n| sequence.step(n)).collect() };
-        let follows = |missing| Step::Follows { missing };
+        let follows = Step::Follows;
         // Any number can be the first.
-        assert_eq!(steps(&[65_534, 65_535]), [follows(0), follows(0)]);
-        assert_eq!(steps(&[1, 1, 0]), [follows(1), Step::Again, Step::Again]);
-        assert_eq!(steps(&[2, 12]), [follows(0), follows(9)]);
-        assert_eq!(steps(&[40_000, 40_001]), [Step::Anew, follows(0)]);
+        assert_eq!(steps(&[65_534, 65_535]), [follows, follows]);
+        assert_eq!(steps(&[1, 1, 0]), [Step::Missing(1), Step::Again, Step::Again]);
+        assert_eq!(steps(&[2, 12]), [follows, Step::Missing(9)]);
+        assert_eq!(steps(&[40_000, 40_001]), [Step::Anew, follows]);
         assert_eq!((sequence.lost, sequence.highest()), (10, 1 << 16 | 40_001));
     }
 }

@@ -32,8 +32,10 @@ impl Reader {
     fn take(&mut self, packets: &[Vec<u8>]) {
         for bytes in packets {
             let packet = Packet::read(bytes).unwrap();
-            let Step::Follows { missing } = self.sequence.step(packet.sequence) else {
-                panic!("the camera counts wrong")
+            let missing = match self.sequence.step(packet.sequence) {
+                Step::Follows => None,
+                Step::Missing(packets) => Some(packets),
+                Step::Again | Step::Anew => panic!("the camera counts wrong"),
             };
             self.unpacker
                 .packet(&packet, missing, &mut self.frames)
@@ -424,7 +426,7 @@ fn a_form_nothing_here_reads_is_named_and_not_guessed() {
     let mut unpacker = Reader::new(H264).unpacker;
     let packet = packer.whole(true, 0, &hex("1d 0001 0002 6588"));
     let error = unpacker
-        .packet(&Packet::read(&packet).unwrap(), 0, &mut Vec::new())
+        .packet(&Packet::read(&packet).unwrap(), None, &mut Vec::new())
         .unwrap_err();
     assert_eq!(error, Error::NotOffered(INTERLEAVED.to_owned()));
 
