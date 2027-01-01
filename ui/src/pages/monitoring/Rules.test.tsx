@@ -59,6 +59,13 @@ it('the built-in channel offers no Delete, and says why', async () => {
   expect(item('The built-in channel cannot be deleted')?.getAttribute('aria-disabled')).toBe('true');
 });
 
+it('a channel that is switched off says so beside its name', async () => {
+  engine.answers['notify.channels.list'] = [{ ...builtin, enabled: false }, wall];
+  await page.open(<RulesTab />);
+  expect(cells('Nocturne screens')[0]).toBe('Nocturne screensScreensBuilt inOff');
+  expect(cells('Operations wall')[0]).toBe('Operations wallScreens');
+});
+
 it('another screen channel can be deleted, and nobody is told of a URL it never had', async () => {
   await page.open(<RulesTab />);
   await openMenu('Operations wall');

@@ -4,6 +4,7 @@
  * notification and a link somebody sent all do.
  */
 
+import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { Alert } from '@/api/types/monitor';
@@ -105,11 +106,27 @@ it('one that was looked at a moment ago is asked for again, for what happened to
   expect(button('Acknowledge'), 'nobody takes it a second time').toBeUndefined();
 });
 
+it('one in the table opens as the table has it while it is being asked for again', async () => {
+  await open('?alert=a1');
+  await key('Escape');
+  await change('a1', { state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' });
+  engine.answers['alerts.get'] = () => new Promise(() => {});
+  await page.go('/monitoring/alerts?alert=a1');
+  expect(words(dialog('The cooling has stopped'))).toContain('on my way');
+});
+
+it('one opened again after a while is asked for once, not twice', async () => {
+  await open('?alert=a1');
+  await key('Escape');
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await page.go('/monitoring/alerts?alert=a1');
+  expect(engine.asked('alerts.get')).toEqual([{ id: 'a1' }, { id: 'a1' }]);
+});
+
 it('a row that is opened puts its alert in the address, for a link to somebody else', async () => {
   await open();
   const row = [...document.querySelectorAll<HTMLElement>('tbody tr')].find((tr) => words(tr).includes('The cooling'));
   expect(row, 'the row is on the page').toBeDefined();
-  const { act } = await import('react');
   act(() => void row?.querySelector('td')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   expect(dialog('The cooling has stopped')).toBeDefined();
   expect(page.address()).toBe('/monitoring/alerts?alert=a1');

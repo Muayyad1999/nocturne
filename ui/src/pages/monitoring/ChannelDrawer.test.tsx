@@ -92,6 +92,13 @@ describe('a channel nothing is sent to', () => {
     expect(statuses().some((words) => words.startsWith('Nothing is sent'))).toBe(false);
   });
 
+  it('a webhook still cannot be saved without the URL it posts to', async () => {
+    await show(null);
+    await put(input('Name'), 'NOC Slack');
+    expect(button('Save')?.disabled).toBe(true);
+    expect(text()).toContain('A webhook channel cannot be saved without the URL it posts to.');
+  });
+
   it('a mail server that asks for no log-in is not said to need a password', async () => {
     const email = { host: 'smtp.example.net', port: 25, starttls: 'auto', username: '', from: 'a@example.net', to: ['b@example.net'] };
     await show(row({ kind: 'email', has_secret: false, email }));
@@ -285,7 +292,12 @@ describe('a screen channel', () => {
     await press(box('Make no sound and say nothing at certain hours'));
     expect(text()).toContain('ticked on Friday, it is quiet until 07:00 on Saturday');
     // A critical alert is not silenced by whoever only wanted a quiet night.
-    expect(box('Critical alerts sound and speak all the same')?.checked).toBe(true);
+    const keep = 'Critical alerts sound and speak all the same';
+    expect(box(keep)?.checked).toBe(true);
+    await press(box(keep));
+    expect(text()).toContain('Without it a critical alert makes no sound on any screen at these hours.');
+    await press(box(keep));
+    expect(text()).not.toContain('Without it a critical alert');
     for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) await press(box(day));
     await press(button('Save'));
     expect(engine.asked('notify.channels.save')).toEqual([]);
