@@ -244,13 +244,13 @@ its type beyond what a profile's `snmp:` block says (`docs/profiles.md`).
 
 | Kind | Read from | What no agent says, or is left out |
 |---|---|---|
-| `mac_table` | `dot1qTpFdbTable`, its database tied to a VLAN by `dot1qVlanCurrentTable`; else `dot1dTpFdbTable`, once per VLAN where the profile says so | The switch's own addresses |
+| `mac_table` | `dot1qTpFdbTable`, its database tied to a VLAN by `dot1qVlanCurrentTable`; else `dot1dTpFdbTable`, once per VLAN where the profile says so | The switch's own addresses; the VLAN, where several share a database or nothing says which one a database is |
 | `arp` | `ipNetToPhysicalTable`; else, or where that has IPv6 alone, `ipNetToMediaTable` | Entries that are not valid |
 | `interfaces` | `ifTable`, `ifXTable`, EtherLike-MIB (duplex, checksum errors), the addresses, the VLANs, `dot3adAggPortTable` and `ifStackTable` (members) | `parent`; why a port was shut down |
 | `neighbors` | `lldpRemTable`, `lldpRemManAddrTable`, LLDP-EXT-MED, `cdpCacheTable` | |
 | `vlans` | `dot1qVlanStaticTable`; else `dot1qVlanCurrentTable`; `dot1qPvid` | |
 | `routes` | `inetCidrRouteTable`; where that has no IPv4 `ipCidrRouteTable`, and then `ipRouteTable` | The administrative distance, VRFs, whether a route is active; loopback, multicast and IPv6 link-local destinations |
-| `facts` | SNMPv2-MIB, `entPhysicalTable`, `hrSystemUptime`, `snmpEngineTime` | Vendor and system come from the device's type, or the maker ENTITY-MIB names |
+| `facts` | SNMPv2-MIB, `entPhysicalTable`, `hrSystemUptime`, `snmpEngineTime` | A serial number that says itself to be a MAC address (`extra.base_mac` has it). Vendor and system come from the device's type, or the maker ENTITY-MIB names |
 | `inventory` | `entPhysicalTable` | Parts with neither a model nor a serial number |
 | `poe`, `poe_budget` | `pethPsePortTable`, `pethMainPseTable`, the makers' tables of the profile | Watts per port, where only the standard tables are |
 
@@ -262,14 +262,26 @@ Rules they share:
   not asked for.
 * **Three answers.** A table with nothing in it is a document without rows; an
   agent without the table is `unsupported`; a read that broke off is `failed`.
-  Rows that could not be read into a document are counted in its `missing`.
+  Rows that could not be read into a document are counted in its `missing`,
+  and a table in which none can be read is a failed read, not an empty one.
 * **By the names of today.** Every read takes the interface table with it and
   is thrown away if the device restarted meanwhile, because an ifIndex means
   nothing after that. A port number that could mean two interfaces is tied to
   neither.
+* **A database is a VLAN on evidence.** Without `dot1qVlanCurrentTable` its
+  number is taken for a VLAN's if the device has those VLANs and the numbers
+  cannot be a count: they go higher than it has VLANs, or counting gives the
+  same one. An address on one port in several VLANs nobody can tell is one
+  row.
+* **A port's power is tied twice over.** Group and port (`pethPsePortTable`)
+  and a maker's own numbering are each tied by themselves, and meet at the
+  interface. Where names on the front and bridge ports disagree, or the names
+  leave a choice and the bridge port is none of them, the port is left out.
+* **Connected is local and learned locally.** A route out of an interface that
+  a person or a protocol put there keeps its own word without a next hop too.
 * **What is not said is empty.** net-snmp calls every route `local`, so a
-  route with a next hop and that word has no `protocol`. A box without a model
-  or a serial number is an agent kit's own row, and its maker and version are
+  route with a next hop and that word has no `protocol`. A box without a model,
+  a serial number or an address is an agent kit's own row, and its maker and version are
   not taken for the device's.
 * **One session per agent,** shared with the monitor's polls and given back
   after every page.

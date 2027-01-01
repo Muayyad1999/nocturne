@@ -109,6 +109,24 @@ async fn what_an_agent_does_not_know_of_a_route_is_not_made_up() {
 }
 
 #[tokio::test]
+async fn a_route_somebody_configured_out_of_an_interface_is_not_a_network_the_device_is_on() {
+    let mut mib = switch();
+    mib.route("10.20.0.0/16", "0.0.0.0", 10101, 3, 3)
+        .route("10.30.0.0/16", "0.0.0.0", 10102, 3, 13)
+        // other(1), and on the device's own doorstep.
+        .route("10.0.0.0/24", "0.0.0.0", 10103, 3, 1);
+    let setup = known_by_snmp(&mib).await;
+    assert_eq!(
+        setup.routes().await,
+        [
+            "10.0.0.0/24 connected - Gi1/0/3",
+            "10.20.0.0/16 static - Gi1/0/1",
+            "10.30.0.0/16 ospf - Gi1/0/2",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn an_agent_without_the_newer_tables_is_asked_for_the_older_ones() {
     // ipCidrRouteTable: destination, mask, type of service, next hop.
     let mut middle = switch();

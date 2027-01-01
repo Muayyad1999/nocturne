@@ -407,6 +407,66 @@ async fn a_table_numbered_by_the_port_alone_is_tied_to_the_names_on_the_front() 
 }
 
 #[tokio::test]
+async fn a_makers_table_without_groups_beside_the_standard_one_is_the_same_ports_once_more() {
+    // JetStream's own table numbers the ports 1 to 3, the standard one 1.1 to
+    // 1.3. The maker's has the watts, and the standard one the row that is
+    // written to when the port is switched off and on again.
+    let mut mib = Mib::named("TPL", "Synthetic JetStream switch with both tables");
+    for port in 1..=3_u32 {
+        let name = format!("gigabitEthernet 1/0/{port} : copper");
+        mib.port(49_152 + port, &name, &name)
+            .powers(1, port, true, 3);
+        mib.cell(&format!("{TP_LINK}.2.1.1.7"), &[port], 40 + port as i32);
+    }
+    let setup = known_by_snmp(&mib).await;
+    assert_eq!(
+        setup.power().await,
+        [
+            "gigabitEthernet 1/0/1 : copper: gives, draws 4.1 W, class 0, group 1",
+            "gigabitEthernet 1/0/2 : copper: gives, draws 4.2 W, class 0, group 1",
+            "gigabitEthernet 1/0/3 : copper: gives, draws 4.3 W, class 0, group 1",
+        ]
+    );
+    assert_eq!(
+        setup.standard_rows().await[2].1,
+        json!({"group": 1, "port": 3})
+    );
+    assert_eq!(setup.stored("poe").await.get("missing"), None);
+}
+
+#[tokio::test]
+async fn names_that_leave_a_choice_do_not_let_a_third_port_be_switched_off() {
+    // Two fast ports and two slow ones, both called 1 and 2 on the front, and
+    // the bridge counts the fast ones first. The slow ones give the power.
+    let mut mib = Mib::named("SW3", "Synthetic switch with two kinds of port");
+    for (index, name) in [
+        (1, "10GigabitEthernet 1/1"),
+        (2, "10GigabitEthernet 1/2"),
+        (3, "GigabitEthernet 1/1"),
+        (4, "GigabitEthernet 1/2"),
+        (5, "GigabitEthernet 1/3"),
+    ] {
+        mib.port(index, name, name);
+    }
+    mib.bridge(&[(1, 5), (2, 4), (3, 3), (4, 1), (5, 2)])
+        .powers(1, 1, true, 3)
+        .powers(1, 2, true, 2);
+    let setup = known_by_snmp(&mib).await;
+    let (code, _) = setup.no_power().await;
+    assert_eq!(code, "failed", "port 1 is neither of the two called 1");
+
+    // Where the bridge's port 1 is one of them, the names bear it out.
+    mib.without(oids::DOT1D_BASE_PORT_TABLE)
+        .bridge(&[(1, 3), (2, 4), (3, 5), (4, 1), (5, 2)]);
+    setup.host.show(&mib);
+    let power = setup.power().await;
+    assert_eq!(
+        power[0],
+        "GigabitEthernet 1/1: gives, draws ?, class 0, group 1"
+    );
+}
+
+#[tokio::test]
 async fn the_makers_tables_that_go_by_ifindex_are_read_in_their_own_words() {
     // MikroTik has 91 where 9.1 W flow, and a word for all that can be wrong.
     let mut mikrotik = Mib::named("RB", "RouterOS RB5009UPr+S+");

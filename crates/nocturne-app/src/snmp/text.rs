@@ -48,11 +48,17 @@ pub fn name(value: &Value) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Characters that show nothing and change how what is around them reads:
-/// zero-width ones, and the marks that reverse the direction of text.
+/// Characters that show nothing and change how what is around them reads, or
+/// make two names that look the same two: zero-width ones, the marks that
+/// reverse the direction of text, soft hyphens, blank letters, variation
+/// selectors and tags (Unicode's `Default_Ignorable_Code_Point`).
 fn is_invisible(c: char) -> bool {
     matches!(c,
-        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// A cell as a profile's `where` tests compare it: integers in decimal,
@@ -183,6 +189,11 @@ mod tests {
             line(&Value::from("CORE\u{202e}1WS\u{200b}")).as_deref(),
             Some("CORE1WS")
         );
+        for hidden in ['\u{61c}', '\u{ad}', '\u{3164}', '\u{fe0f}', '\u{e0041}'] {
+            let given = Value::from(format!("CO{hidden}RE1{hidden}").as_str());
+            assert_eq!(line(&given).as_deref(), Some("CORE1"), "{hidden:?}");
+            assert_eq!(name(&given).as_deref(), Some("CORE1"), "{hidden:?}");
+        }
         let long = line(&Value::from("x".repeat(60_000))).unwrap();
         assert_eq!(long.chars().count(), 255);
         assert!(

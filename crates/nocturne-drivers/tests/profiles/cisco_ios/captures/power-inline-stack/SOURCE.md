@@ -1,6 +1,6 @@
 # power-inline-stack
 
-Power over Ethernet of a stack of three multigigabit Catalysts, each with a supply of its own.
+Power over Ethernet of a stack of five multigigabit Catalysts, each with a supply of its own.
 
 Every `.txt` file here is a verbatim copy of a real device capture from the
 [ntc-templates](https://github.com/networktocode/ntc-templates) test corpus

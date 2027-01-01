@@ -1,16 +1,19 @@
 //! The ARP and IPv6 neighbour table.
 
-use nocturne_drivers::model::ArpEntry;
-use nocturne_snmp::oids;
+use std::net::IpAddr;
 
+use nocturne_drivers::model::ArpEntry;
+use nocturne_snmp::{Value, oids};
+
+use super::ask::Trouble;
+use super::interfaces::Interfaces;
 use super::{Answer, Reader, text};
 
 const MOST_NEIGHBOURS: usize = 65_536;
 
 impl Reader {
     pub async fn arp(&mut self) -> Answer<Vec<ArpEntry>> {
-        let mut entries = Vec::new();
-        let mut unknown = 0;
+        let mut found = Found::default();
         let mut listed = 0;
         let mut any_v4 = false;
         // ipNetToPhysicalTable: ifIndex, the type of the address, the address.
@@ -27,19 +30,15 @@ impl Reader {
             .await?
         {
             listed += 1;
-            let Some((index, address)) = row.index.split_first() else {
-                continue;
-            };
-            let Some(ip) = text::last_ip(address) else {
-                continue;
-            };
-            any_v4 |= ip.is_ipv4();
+            let entry = row.index.split_first();
+            let at = entry.and_then(|(index, address)| Some((*index, text::last_ip(address)?)));
+            any_v4 |= at.is_some_and(|(_, ip)| ip.is_ipv4());
             // Type 2 is an entry that has been invalidated, state 5 one that is
             // not valid and 7 a question nobody has answered yet.
             if row.number(1) == Some(2) || matches!(row.number(2), Some(5 | 7)) {
                 continue;
             }
-            unknown += self.neighbour(&mut entries, *index, ip, row.cells[0].as_ref());
+            found.add(at, row.cells[0].as_ref(), &self.interfaces);
         }
         // Agents that keep only IPv6 in the table above have the rest in the
         // one it was meant to replace.
@@ -56,52 +55,77 @@ impl Reader {
                 .await?
             {
                 listed += 1;
-                let Some((index, address)) = row.index.split_first() else {
+                if row.number(1) == Some(2) {
                     continue;
+                }
+                // The address, or as in the table before this one (atTable)
+                // the word that it is one and then the address.
+                let ip = |address: &[u32]| match address.len() {
+                    4 => text::ip(&text::octets(address)?),
+                    _ => text::last_ip(address).filter(IpAddr::is_ipv4),
                 };
-                let ip = (address.len() == 4)
-                    .then(|| text::octets(address))
-                    .flatten()
-                    .and_then(|octets| text::ip(&octets));
-                let Some(ip) = ip.filter(|_| row.number(1) != Some(2)) else {
-                    continue;
-                };
-                unknown += self.neighbour(&mut entries, *index, ip, row.cells[0].as_ref());
+                let entry = row.index.split_first();
+                let at = entry.and_then(|(index, address)| Some((*index, ip(address)?)));
+                found.add(at, row.cells[0].as_ref(), &self.interfaces);
             }
         }
         if listed == 0 && !self.agent.has_any([oids::IP_FORWARDING]).await? {
             return Ok(None);
         }
-        if unknown > 0 {
+        if found.unreadable > 0 && found.entries.is_empty() {
+            return Err(Trouble::Bad(format!(
+                "the agent's table has {} neighbours in it, and the address of none of them can be read",
+                found.unreadable
+            )));
+        }
+        if found.unreadable > 0 {
             self.missing(format!(
-                "{unknown} entries name an interface the agent does not list, so theirs is left empty"
+                "{} neighbours are left out, because their address cannot be read",
+                found.unreadable
             ));
         }
-        Ok(Some(entries))
+        if found.unknown > 0 {
+            self.missing(format!(
+                "{} entries name an interface the agent does not list, so theirs is left empty",
+                found.unknown
+            ));
+        }
+        Ok(Some(found.entries))
     }
+}
 
-    /// Add one entry; 1 when its interface is not one the agent lists.
-    fn neighbour(
-        &self,
-        entries: &mut Vec<ArpEntry>,
-        index: u32,
-        ip: std::net::IpAddr,
-        mac: Option<&nocturne_snmp::Value>,
-    ) -> usize {
+/// What the tables have, and how much of it cannot be used.
+#[derive(Default)]
+struct Found {
+    entries: Vec<ArpEntry>,
+    /// Entries on an interface the agent does not list.
+    unknown: usize,
+    /// Entries whose index is not an interface and an address.
+    unreadable: usize,
+}
+
+impl Found {
+    fn add(&mut self, at: Option<(u32, IpAddr)>, mac: Option<&Value>, interfaces: &Interfaces) {
+        // A question nobody has answered, or a group: no neighbour, wherever
+        // the row says it is.
         let Some(mac) = mac
             .and_then(text::mac_of)
             .filter(|mac| text::is_station(mac))
         else {
-            return 0;
+            return;
         };
-        let interface = self.interfaces.name(index);
-        entries.push(ArpEntry {
+        let Some((index, ip)) = at else {
+            self.unreadable += 1;
+            return;
+        };
+        let interface = interfaces.name(index);
+        self.unknown += usize::from(interface.is_none());
+        self.entries.push(ArpEntry {
             ip: ip.to_string(),
             mac,
             interface: interface.unwrap_or_default().to_string(),
             // The MIBs do not say how old an entry is.
             age: String::new(),
         });
-        usize::from(interface.is_none())
     }
 }

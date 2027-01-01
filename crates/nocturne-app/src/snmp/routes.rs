@@ -177,19 +177,18 @@ impl Reader {
             },
         };
         // local(3) by local(2) is a network the device is on. Some agents
-        // (Huawei's) put its own address there as the next hop.
-        let connected =
-            listed.kind == Some(3) && (listed.learned == Some(2) || listed.next_hop.is_none());
+        // (Huawei's) put its own address there as the next hop. One that
+        // leads out of an interface because somebody configured it so, or a
+        // routing protocol did, keeps the word for that.
+        let learned = listed.learned.map(protocol).unwrap_or_default();
+        let connected = listed.kind == Some(3)
+            && (listed.learned == Some(2) || (learned.is_empty() && listed.next_hop.is_none()));
         let next_hop = listed
             .next_hop
             .filter(|_| !connected)
             .map(|next_hop| next_hop.to_string())
             .unwrap_or_default();
-        let protocol = if connected {
-            "connected"
-        } else {
-            listed.learned.map(protocol).unwrap_or_default()
-        };
+        let protocol = if connected { "connected" } else { learned };
         table.routes.insert(
             (
                 listed.to,

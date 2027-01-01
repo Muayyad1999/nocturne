@@ -283,6 +283,40 @@ async fn an_address_nothing_can_be_reached_at_is_not_given_for_a_neighbours() {
 }
 
 #[tokio::test]
+async fn a_neighbour_under_a_number_the_mib_does_not_have_is_counted_and_spoils_no_other() {
+    let says = |name: &'static str, address: &'static str| Announces {
+        mac: CAMERA,
+        name,
+        address,
+        ..Announces::default()
+    };
+    let mut mib = switch();
+    mib.neighbour(&[0, 2, 1, 9], &says("ODD", ""));
+    let odd = mib.clone();
+    mib.neighbour(&[0, 2, 1], &says("CAM7", "10.0.30.7"));
+    let setup = known_by_snmp(&mib).await;
+    setup.collect(json!(["neighbors"])).await;
+    let stored = setup.stored("neighbors").await;
+    let rows = stored["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&rows[0]["device"], &rows[0]["address"]),
+        (&json!("CAM7"), &json!("10.0.30.7"))
+    );
+    let missing = stored["missing"][0].as_str().unwrap();
+    assert!(
+        missing.contains("1 LLDP neighbours are left out"),
+        "{missing}"
+    );
+
+    // Nothing but those: that is not a switch with nobody around it.
+    setup.host.show(&odd);
+    let outcome = setup.collect(json!(["neighbors"])).await;
+    assert_eq!(outcome["problems"][0]["code"], "failed", "{outcome}");
+    assert_eq!(setup.stored("neighbors").await, stored);
+}
+
+#[tokio::test]
 async fn nobody_there_nobody_listening_and_no_such_table_are_three_answers() {
     let without = known_by_snmp(&switch()).await;
     let outcome = without.collect(json!(["neighbors"])).await;

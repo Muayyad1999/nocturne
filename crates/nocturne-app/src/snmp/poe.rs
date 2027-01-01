@@ -382,7 +382,16 @@ impl Reader {
         if !left.is_empty() {
             let base = self.ports(None).await?.sound_base(&self.interfaces);
             placed.extend(place(&left, &base, &self.interfaces));
-            keep_apart(&mut placed);
+            // Two ports of one numbering are two ports. A maker's table that
+            // counts them without groups beside the standard one, which has
+            // groups, is about the same ports once more.
+            let (mut grouped, mut plain): (BTreeMap<_, _>, BTreeMap<_, _>) = placed
+                .into_iter()
+                .partition(|((group, _), _)| group.is_some());
+            keep_apart(&mut grouped);
+            keep_apart(&mut plain);
+            placed = grouped;
+            placed.extend(plain);
         }
         Ok(placed)
     }
@@ -562,8 +571,8 @@ fn figure(entry: &SnmpEntry, value: &Value) -> Option<f64> {
     (watts >= 0.0).then_some(watts)
 }
 
-/// Leave out interfaces that two ports were tied to: one of the two is wrong,
-/// and which is not known.
+/// Leave out interfaces that two ports of one numbering were tied to: one of
+/// the two is wrong, and which is not known.
 fn keep_apart(placed: &mut BTreeMap<Number, u32>) {
     let mut bearers: BTreeMap<u32, usize> = BTreeMap::new();
     for index in placed.values() {
@@ -583,7 +592,9 @@ fn keep_apart(placed: &mut BTreeMap<Number, u32>) {
 /// * `base`, the bridge's own table, says which interface a bridge port is.
 ///   There are switches that count their fast ports first there while the
 ///   names on the front start with the slow ones, so where names and bridge
-///   ports say two different things neither is believed;
+///   ports say two different things neither is believed. That goes for names
+///   that leave a choice too: with port 1 of eight slow ones and port 1 of
+///   eight fast ones, a bridge port 1 that is neither is not the one meant;
 /// * and where neither says anything, numbers that are ifIndexes are meant as
 ///   such if they can be nothing else: they go higher than ports are counted
 ///   on this switch, or there is one for every port it has. Otherwise port 1
@@ -593,6 +604,15 @@ fn place(
     base: &BTreeMap<u32, u32>,
     interfaces: &Interfaces,
 ) -> BTreeMap<Number, u32> {
+    // A table without groups beside one that has them numbers its ports its
+    // own way, and is read by itself.
+    let (plain, grouped): (BTreeSet<Number>, BTreeSet<Number>) =
+        numbers.iter().partition(|(group, _)| group.is_none());
+    if !plain.is_empty() && !grouped.is_empty() {
+        let mut placed = place(&grouped, base, interfaces);
+        placed.extend(place(&plain, base, interfaces));
+        return placed;
+    }
     let mut groups: BTreeMap<Option<u32>, BTreeSet<u32>> = BTreeMap::new();
     for (group, port) in numbers {
         groups.entry(*group).or_default().insert(*port);
@@ -626,11 +646,11 @@ fn place(
                 .filter(|_| apart)
         };
         let bridged = all(&|port| base.get(&port).copied());
-        let found = match (named, bridged) {
-            (Some(named), Some(bridged)) => (named == bridged).then_some(named),
-            (one, other) => one
-                .or(other)
-                .or_else(|| all(&Some).filter(|_| only_indexes)),
+        let found = match (named.as_slice(), bridged) {
+            ([], Some(bridged)) => Some(bridged),
+            (named, Some(bridged)) => named.contains(&bridged).then_some(bridged),
+            ([named], None) => Some(named.clone()),
+            (_, None) => all(&Some).filter(|_| only_indexes),
         };
         placed.extend(
             found
@@ -643,15 +663,15 @@ fn place(
 }
 
 /// The Ethernet interfaces whose names differ in their last number only and
-/// have one for every port of a group. `None` when there are none, when there
-/// are several such sets and the group's number does not tell them apart, and
-/// when they count from nought: then the first port may be either.
+/// have one for every port of a group: each such set that the group's number
+/// does not rule out. Not one that counts from nought, whose first port may
+/// be either.
 fn called_by_number(
     group: Option<u32>,
     ports: &BTreeSet<u32>,
     several: bool,
     interfaces: &Interfaces,
-) -> Option<BTreeMap<u32, u32>> {
+) -> Vec<BTreeMap<u32, u32>> {
     let mut families: BTreeMap<&str, BTreeMap<u32, u32>> = BTreeMap::new();
     for (index, interface) in interfaces.iter().filter(|(_, it)| it.is_ethernet()) {
         if let Some((family, number)) = super::bridge::numbered(&interface.name) {
@@ -678,10 +698,7 @@ fn called_by_number(
         (Some(group), Some(member)) => member == 0 || member == group,
         _ => true,
     });
-    match fitting.as_slice() {
-        [(_, only)] => Some(only.clone()),
-        _ => None,
-    }
+    fitting.into_iter().map(|(_, members)| members).collect()
 }
 
 /// The number of the switch or the module that interfaces so called are in:
