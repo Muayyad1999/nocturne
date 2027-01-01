@@ -853,8 +853,8 @@ fn a_command_is_what_its_use_needs_it_to_be() {
     // The guard's own lines are changes too.
     one_problem(
         "disarm: ['/system scheduler remove [find name={name}]']",
-        "disarm: ['/system reboot {name}']",
-        "radio.guard.disarm[0]",
+        "disarm: ['/system scheduler remove [find name={name}]', '/system reboot {name}']",
+        "radio.guard.disarm[1]",
         "no change may hold it: ",
     );
 }

@@ -1040,15 +1040,18 @@ impl Guard<'_> {
         }
         // `"` written as `\"` needs a rule for `\` too: a `\"` in the body would
         // become `\\"`, which is a `\` and the end of the quotes.
-        for (from, to) in rules.iter().filter(|(from, _)| !from.is_empty()) {
-            if let Some(put) = to.strip_suffix(from.as_str()).filter(|put| !put.is_empty())
-                && !rules.iter().any(|(other, _)| other == put)
-            {
-                self.problem(
-                    "escape",
-                    format!("`{from}` is written as `{to}`, and nothing says how a `{put}` that is in the text already is written"),
-                );
-            }
+        let bare = rules.iter().find_map(|(from, to)| {
+            let put = to
+                .strip_suffix(from.as_str())
+                .filter(|put| !put.is_empty())?;
+            let said = from.is_empty() || rules.iter().any(|(other, _)| other == put);
+            (!said).then_some((from, to, put))
+        });
+        if let Some((from, to, put)) = bare {
+            self.problem(
+                "escape",
+                format!("`{from}` is written as `{to}`, and nothing says how a `{put}` that is in the text already is written"),
+            );
         }
         let in_quotes = self.guard.arm.iter().any(|line| {
             line.match_indices("{body}")
