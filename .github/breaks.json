@@ -1,0 +1,100 @@
+[
+ {
+  "name": "a phone that was struck off is told as nobody",
+  "file": "crates/nocturne-ipam/src/history.rs",
+  "old": "            answer.state = State::NotKept;\n            answer.detail = format!(\n                \"Nobody who",
+  "new": "            answer.state = State::Nobody;\n            answer.detail = format!(\n                \"Nobody who",
+  "test": "cargo test -p nocturne-ipam --test holders a_phone_that_was_struck_off"
+ },
+ {
+  "name": "a year of readings answers for holders that are gone",
+  "file": "crates/nocturne-ipam/src/history.rs",
+  "old": "everybody: forgotten.is_some_and(|floor| at < floor)",
+  "new": "everybody: false",
+  "test": "cargo test -p nocturne-ipam --test holders before_anybody_is_kept"
+ },
+ {
+  "name": "somebody who came between two readings was not there",
+  "file": "crates/nocturne-ipam/src/history.rs",
+  "old": "stay.absent_at.is_some_and(|absent| absent < at)",
+  "new": "false",
+  "test": "cargo test -p nocturne-ipam --test holders one_who_came_between"
+ },
+ {
+  "name": "keeping them for longer makes the forgotten ones nobody",
+  "file": "crates/nocturne-ipam/src/sync.rs",
+  "old": "private_floor.max(since)",
+  "new": "private_floor",
+  "test": "cargo test -p nocturne-ipam --test holders a_phone_that_was_struck_off"
+ },
+ {
+  "name": "one serial number makes two boxes one",
+  "file": "crates/nocturne-ipam/src/identity.rs",
+  "old": "                self.base_mac == other.base_mac\n",
+  "new": "                true\n",
+  "test": "cargo test -p nocturne-ipam --test holders two_boxes_with_one_made_up"
+ },
+ {
+  "name": "a deleted device keeps its link",
+  "file": "crates/nocturne-ipam/src/identity.rs",
+  "old": "        device_id = None;\n    }\n    let colon",
+  "new": "    }\n    let colon",
+  "test": "cargo test -p nocturne-ipam --test holders a_holder_that_was_deleted"
+ },
+ {
+  "name": "a firewall that answers for many is a second holder",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "let of_many = case.crowds.contains(mac);",
+  "new": "let of_many = false;",
+  "test": "cargo test -p nocturne-ipam --test holders a_firewall_that_answers"
+ },
+ {
+  "name": "two reservations at one moment get one address",
+  "file": "crates/nocturne-ipam/src/api.rs",
+  "old": "sync::alone(&app, || addresses::reserve(&app, &settings, &wish))?",
+  "new": "addresses::reserve(&app, &settings, &wish)?",
+  "test": "cargo test -p nocturne-ipam --test taken two_people_who_reserve"
+ },
+ {
+  "name": "the router's own address is offered when its table lost it",
+  "file": "crates/nocturne-ipam/src/db.rs",
+  "old": "shown.extend(net::addr(&ip?));",
+  "new": "shown.extend(net::addr(&ip?));\n        }\n        for last in 0..=255 {\n            shown.extend(net::addr(&format!(\"10.20.0.{last}\")));",
+  "test": "cargo test -p nocturne-ipam --test taken a_routers_own_address"
+ },
+ {
+  "name": "the leases are passed over without a word",
+  "file": "crates/nocturne-ipam/src/addresses.rs",
+  "old": "dhcp_not_read: taken::dhcp_served(store, scope, block)?",
+  "new": "dhcp_not_read: Vec::new()",
+  "test": "cargo test -p nocturne-ipam --test taken a_block_a_router_serves"
+ },
+ {
+  "name": "a reservation among leases warns of nothing",
+  "file": "crates/nocturne-ipam/src/addresses.rs",
+  "old": "if !serving.is_empty() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-ipam --test taken a_block_a_router_serves"
+ },
+ {
+  "name": "a deleted router still serves DHCP",
+  "file": "crates/nocturne-ipam/src/taken.rs",
+  "old": "[\"ipam_claim\", \"ipam_served\"]",
+  "new": "[\"ipam_claim\"]",
+  "test": "cargo test -p nocturne-ipam --test taken a_block_a_router_serves"
+ },
+ {
+  "name": "the screen: who is struck off is not said",
+  "file": "ui/src/pages/ipam/history.ts",
+  "old": "if (history.private_kept_since <= history.kept_since) return null;",
+  "new": "if (history.private_kept_since > 0) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/history.test.ts"
+ },
+ {
+  "name": "the screen: DHCP is not named",
+  "file": "ui/src/pages/ipam/NotRead.tsx",
+  "old": "if (rows.length === 0) return null;\n  return (\n    <div className={styles.waiting} role=\"note\">",
+  "new": "if (rows.length >= 0) return null;\n  return (\n    <div className={styles.waiting} role=\"note\">",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/NotRead.test.tsx"
+ }
+]
