@@ -317,8 +317,8 @@ was understood and that all but one are access points on top of it. While
 the radios have not been read it has to be named, and is looked up once they
 are. A device that had no radio when it was last read is refused by name; by
 the address, as below, it is taken. Or an end is `{mac, seen_as?}`: when a
-device of the link's world has that address the end is that device's radio. Beside a device `seen_as` is
-not used: a device goes by its own name.
+device of the link's world has that address the end is that device's radio.
+Beside a device `seen_as` is not used: a device goes by its own name.
 
 Refused with `invalid`: ends in two worlds, on one device or with one
 address, neither of them named by its device (an address alone can be in the
