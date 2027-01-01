@@ -237,7 +237,8 @@ monitored: with the focus on the SNMP login, and when that is missing the reason
 beside it, or on the first switch when SNMP or all of the monitoring is off. It
 is where a message that a device cannot be read over SNMP, or that nothing is
 switched on for it, has to lead; the device's own page does. Closing the form
-takes the parameter out of the address.
+takes the parameter out of the address. While Nocturne asks for the master
+password the form waits: it would lie on top of the question.
 
 **Bulk edit** sets the same four (SNMP, its login with *New…*, its port, *Ask
 every*), says in one sentence what it is about to do, and names the devices that
