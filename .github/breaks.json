@@ -1,0 +1,240 @@
+[
+ {
+  "name": "the interval is the delay itself",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "        .min()\n        .map(|(_, interval)| interval)",
+  "new": "        .last()\n        .map(|_| least)",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a multiple inside the margin does not matter",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "(ahead >= i64::from(least))",
+  "new": "(ahead >= i64::from(least) || ahead < i64::from(margin))",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "an overdue entry is a day away",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "Ok(seconds) if ahead <= most => Ok(seconds),",
+  "new": "Ok(seconds) if ahead <= most + 90_000 => Ok(seconds),",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "an entry that has run is armed",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "if entry.run_count != Some(0) {",
+  "new": "if entry.run_count.is_none() {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "due too early is good enough",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "if armed.due_in_s < delay_s.saturating_sub(ARMING_S) {",
+  "new": "if armed.due_in_s == 0 {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "taken away without a look",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "            Ok((_, Some(_))) => \"is still on the device\".to_string(),",
+  "new": "            Ok((_, Some(_))) => return Ok(()),",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "one that is there is armed over",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "        if let (_, Some(_)) = self.look(console, name).await.map_err(nothing)? {",
+  "new": "        if let (_, Some(_)) = self.look(console, name).await.map_err(nothing)?\n            && delay_s == 0\n        {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "the probe stays",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "        self.take_away(console, name).await.map_err(Failed::Other)?;\n\n        let start",
+  "new": "        let start",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "an unknown answer says there is none",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "        if starts.is_empty()\n",
+  "new": "        if answer.is_empty()\n            && starts.is_empty()\n",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a leftover counted by each mention",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "if starts.iter().all(|(_, name)| *name != found.as_str()) {",
+  "new": "if !found.as_str().is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a refusal is no mark",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "            Some(line) if command != self.spec.mark_read.command => Err(unread(line)),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "the command's echo is a mark",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": ".filter(|line| !line.contains(&command))",
+  "new": ".filter(|line| !line.is_empty() || !line.contains(&command))",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "any name is a guard's",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "if id.len() == 16 && id.chars().all(of_an_id) {",
+  "new": "if !id.is_empty() && (id.len() == 16 || id.chars().all(of_an_id)) {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a revert may hold a survey",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "        if verdict.class > CommandClass::Change {\n            return Err(format!(\"no revert",
+  "new": "        if verdict.class > CommandClass::Disruptive {\n            return Err(format!(\"no revert",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "sent without the console's rules",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": "    platform\n        .keys_for(line, false)\n        .map_err(|problem| problem.sentence(\"this device\"))?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a slow device gets no more time",
+  "file": "crates/nocturne-drivers/src/guard.rs",
+  "old": ".saturating_mul(2)\n            .clamp(ARMING_S, delay_s.max(ARMING_S))",
+  "new": ".saturating_mul(0)\n            .clamp(ARMING_S, delay_s.max(ARMING_S))",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "yesterday's moment stays today's",
+  "file": "crates/nocturne-drivers/src/instant.rs",
+  "old": "                    .filter(|moment| *moment >= now)\n                    .or_else(|| at(now.date().succ_opt()?))",
+  "new": "                    .or_else(|| at(now.date().succ_opt()?))",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a date without a year is this year's",
+  "file": "crates/nocturne-drivers/src/instant.rs",
+  "old": "                    .find(|moment| *moment >= now)",
+  "new": "                    .next()",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "the day of the week is not asked",
+  "file": "crates/nocturne-drivers/src/instant.rs",
+  "old": ".filter(|moment| self.weekday.is_none_or(|day| day == moment.weekday()))",
+  "new": ".filter(|moment| self.weekday.is_none_or(|day| day != moment.weekday() || true))",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "text after a date is passed over",
+  "file": "crates/nocturne-drivers/src/instant.rs",
+  "old": "rest.is_empty().then_some(parts)",
+  "new": "(rest.is_empty() || rest.starts_with(' ')).then_some(parts)",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a value is not held to its pattern",
+  "file": "crates/nocturne-drivers/src/radio/render.rs",
+  "old": "if !admits(pattern, given) {",
+  "new": "if !admits(pattern, given) && given.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "never is not asked of the line",
+  "file": "crates/nocturne-drivers/src/radio/render.rs",
+  "old": "if let Some(pattern) = stack.forbidden(&line) {",
+  "new": "if let Some(pattern) = stack.forbidden(template) {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "the present scan list is set again",
+  "file": "crates/nocturne-drivers/src/radio/render.rs",
+  "old": "        .filter(|(field, _)| *field != \"scan_list\")\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a dot in a name is any letter",
+  "file": "crates/nocturne-drivers/src/radio/render.rs",
+  "old": "&regex::escape(default_name)",
+  "new": "default_name",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a line nobody understood is passed over",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "    if let Some(line) = parse::unread_line(&step.parser, output) {",
+  "new": "    if let Some(line) = parse::unread_line(&step.parser, output).filter(|line| line.is_empty()) {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "items that gave nothing are passed over",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "        None if mapped.rows.len() < items => Err(",
+  "new": "        None if items == usize::MAX => Err(",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "an empty list is a list",
+  "file": "crates/nocturne-drivers/src/radio/read.rs",
+  "old": "        Rows::Allowed(rows) => rows.is_empty(),\n        Rows::ScanList(rows) => rows.is_empty(),\n        Rows::Heard(_) => false,",
+  "new": "        Rows::Allowed(_) | Rows::ScanList(_) | Rows::Heard(_) => false,",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a channel listed twice is the first",
+  "file": "crates/nocturne-drivers/src/radio/read.rs",
+  "old": "            Some(known) if *known == row => {}",
+  "new": "            Some(known) if *known == row || channel(known) > 0 => {}",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a rule takes what was not read for a no",
+  "file": "crates/nocturne-drivers/src/radio/read.rs",
+  "old": "        if unread {\n            continue;\n        }\n",
+  "new": "        let _ = unread;\n",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "none is a manager",
+  "file": "crates/nocturne-drivers/src/radio/read.rs",
+  "old": "if text.trim().eq_ignore_ascii_case(\"none\") => \"\".into(),",
+  "new": "if text.trim().eq_ignore_ascii_case(\"none\") && text.is_empty() => \"\".into(),",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a start without a probe loads",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "(CountsFrom::DeviceStart, None) => self.problem(",
+  "new": "(CountsFrom::DeviceStart, None) if probe.is_some() => self.problem(",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a value nobody tried is not said",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if !samples(value).iter().any(|sample| admits(pattern, sample)) {",
+  "new": "if samples(value).is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "a wide read list is not said",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "    in_a_menu.or_else(by_name)",
+  "new": "    in_a_menu.filter(|_| false).or_else(by_name)",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ },
+ {
+  "name": "the section is not held to the console",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "        if let Err(problem) = typing.check(line, false) {\n            self.problem(key",
+  "new": "        if let Err(problem) = typing.check(\"\", false) {\n            self.problem(key",
+  "test": "cargo test -p nocturne-drivers --lib -- guard:: radio:: instant::"
+ }
+]
