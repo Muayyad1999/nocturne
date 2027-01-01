@@ -939,9 +939,11 @@ menus:
   key: [address]
   unique: [[address], [mac-address, server]]
   unfindable: [block-access]
-  defaults: {address-lists: '', allow-dual-stack-queue: ~, dhcp-option: '', disabled: 'no',
-    insert-queue-before: ~, parent-queue: ~, queue-type: ~, always-broadcast: 'no', block-access: 'no',
-    client-id: '', dhcp-option-set: none, lease-time: '0', rate-limit: '', routes: '', use-src-mac: 'no'}
+  defaults: {address-lists: '', allow-dual-stack-queue: ~, dhcp-option: '', disabled: 'no', parent-queue: ~,
+    queue-type: ~, always-broadcast: 'no', block-access: 'no', client-id: '', dhcp-option-set: none,
+    lease-time: '0', rate-limit: '', routes: '', use-src-mac: 'no'}
+  differs:
+    insert-queue-before: {'7': ~, '6': first}
 - menu: /ip dhcp-server network
   key: [address]
   stays: [next-server]

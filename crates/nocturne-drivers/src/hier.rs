@@ -303,7 +303,11 @@ pub(crate) fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remedi
 /// The commands after which everything `wanted` says is there, and nothing that
 /// it does not mention is gone. `None` where a grammar has no answer of its own
 /// to that, and [`remediate`]'s has to be gone through for what it removes.
-pub(crate) fn remediate_additions(running: &str, wanted: &str, syntax: Syntax) -> Option<Remediation> {
+pub(crate) fn remediate_additions(
+    running: &str,
+    wanted: &str,
+    syntax: Syntax,
+) -> Option<Remediation> {
     (syntax == Syntax::Routeros)
         .then(|| of_way(routeros::work_out(running, wanted, routeros::Mode::Present)))
 }

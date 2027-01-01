@@ -560,6 +560,51 @@ fn accounts_whose_passwords_neither_side_shows_are_not_called_the_same_without_a
 }
 
 #[test]
+fn what_version_6_says_of_a_lease_by_itself_is_no_difference_and_is_not_taken_off() {
+    // 6.49.17 says `first` as soon as there is a rate limit, and takes
+    // `!insert-queue-before` without doing anything; 7 has nothing there.
+    let plain = "/ip dhcp-server lease add address=10.20.1.5 mac-address=02:00:00:00:00:05 rate-limit=1M/1M\n";
+    let with = |place: &str| plain.replace("\n", &format!(" insert-queue-before={place}\n"));
+    assert_eq!(differ(&with("first"), plain), "");
+    let quiet = work_out(&with("first"), plain, Mode::Exact);
+    assert!(
+        quiet.commands.is_empty() && quiet.left.is_empty(),
+        "{quiet:?}"
+    );
+    // Somebody set this one, and what it was before nobody can tell.
+    let bottom = work_out(&with("bottom"), plain, Mode::Exact);
+    assert!(bottom.commands.is_empty(), "{:?}", bottom.commands);
+    assert!(
+        bottom.left.join(" ").contains("insert-queue-before"),
+        "{:?}",
+        bottom.left
+    );
+}
+
+#[test]
+fn what_the_router_does_not_take_off_is_left_and_named() {
+    // `/routing rule set … !table`: "syntax error" (7.16.2).
+    let rule = "/routing rule add action=lookup comment=isp2 src-address=10.20.1.0/24 table=isp2\n";
+    let way = work_out(rule, &rule.replace(" table=isp2", ""), Mode::Exact);
+    assert!(
+        !way.commands.iter().any(|line| line.contains("!table")),
+        "{:?}",
+        way.commands
+    );
+    assert!(way.left.join(" ").contains("`table`"), "{:?}", way.left);
+
+    // And what is never unset is not looked for as if it were, where another
+    // rule has it.
+    let bare = "/routing rule add action=drop src-address=10.20.1.0/24\n";
+    let both = format!("{bare}{}", bare.replace("\n", " table=isp2\n"));
+    let removed = work_out(&both, &both.replacen(bare, "", 1), Mode::Exact).commands;
+    assert!(
+        !removed.is_empty() && !removed.join(" ").contains("!table"),
+        "{removed:?}"
+    );
+}
+
+#[test]
 fn an_export_that_is_broken_off_or_damaged_anywhere_is_still_read_and_kept() {
     for text in [PLAIN_7, TERSE_6] {
         for (at, letter) in text.char_indices().step_by(397) {

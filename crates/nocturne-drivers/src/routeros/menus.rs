@@ -250,6 +250,15 @@ impl Menu {
             })
     }
 
+    /// Whether one version shows `value` by itself where another has nothing:
+    /// what it says there is what the other means without a word.
+    pub fn says_it_by_itself(&self, property: &str, value: &Value) -> bool {
+        self.differs
+            .get(property)
+            .is_some_and(|versions| versions.values().any(|default| of(default) == Value::Unset))
+            && self.on_one_version(None, property, value)
+    }
+
     /// The properties a fixed item or this menu has when nobody touched it.
     pub fn untouched(&self, fixed: &str) -> Vec<(String, Value)> {
         self.fixed

@@ -1142,6 +1142,12 @@ impl Work<'_> {
                 continue;
             }
             // Nobody says it any more: back to what it is without a word.
+            if have
+                .get(&name)
+                .is_some_and(|value| menu.says_it_by_itself(&name, value))
+            {
+                continue;
+            }
             match want.is(menu, &name) {
                 Untold::Is(value) if value != Value::Unset || !menu.stays.contains(&name) => {
                     out.push((name, value));
