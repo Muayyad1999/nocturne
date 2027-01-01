@@ -898,10 +898,12 @@ Jan  1 02:34:40: nocturne-guard-k3xmtq7mw2abzcde ran
   another one of that name (timed anew), and changes nothing where it is what
   the entry is already; `no schedule <name>` removes it.
   In a lab file written by hand the line of an entry or of the radio may be
-  indented, abbreviated or in capitals; the first change rewrites it as the
-  radio prints it, so what was removed or set anew does not come back. A `no
-  schedule <name>` there has done its work when the radio has started, and goes
-  with the first change too. What stands in a banner is text and stays.
+  indented, abbreviated, in capitals or behind a `do`; the first change
+  rewrites it as the radio prints it, so what was removed or set anew does not
+  come back. A `no schedule <name>` there has done its work when the radio has
+  started, and goes with the first change too. What stands in a banner is text
+  and stays, and nothing is stored behind a line that ends the reading of the
+  file (`end`, or an `exit` outside an interface).
 * At the prompt a name that is taken is refused (`% schedule <name> exists`);
   removing one that is not there prints nothing. Names are 1 to 64 letters,
   digits, `.`, `_` and `-`, otherwise `% invalid value`; a text that is not

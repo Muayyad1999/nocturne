@@ -406,6 +406,10 @@ fn a_line_of_a_lab_file_written_by_hand_is_rewritten_like_the_radios_own() {
             "Sched g start int 50 r \"log mark \\\"g\\\"\"",
             "RAD do0 tx-power=3",
         ),
+        (
+            "do schedule add g startup interval 50 run \"log mark \\\"g\\\"\"",
+            " DO radio do0 set tx-power 3",
+        ),
     ] {
         let file = LabSpec {
             nodes: vec![NodeSpec {
@@ -466,6 +470,7 @@ fn an_entry_survives_a_restart_where_the_lab_file_once_removed_one_of_its_name()
         "no schedule g",
         " NO  sched g",
         "no schedule g startup interval 50 run \"show clock\"",
+        "do schedule remove g",
     ] {
         let (mut lab, node) = started_with(&format!(
             "schedule g startup interval 50 run \"show clock\"\n{no}\nend\n"
@@ -480,7 +485,7 @@ fn an_entry_survives_a_restart_where_the_lab_file_once_removed_one_of_its_name()
 }
 
 /// What is stored stands where the radio reads it at its next start, and not
-/// behind the end of a file, or in a banner.
+/// behind a line that ends the reading of the file, or in a banner.
 #[test]
 fn a_setting_and_an_entry_are_stored_where_the_radio_will_read_them() {
     let banner = "no schedule changes on Sunday\nno schedule g\n\
@@ -491,6 +496,11 @@ fn a_setting_and_an_entry_are_stored_where_the_radio_will_read_them() {
         format!("banner motd #\n{banner}\n#\nhostname X\nend\n"),
         format!(" BANN  login  ^Cfor you:\n{banner}\n^C\nhostname X\n"),
         "banner motd #end of the line#\nhostname X\nend\n".to_string(),
+        "hostname X\nexit\nsnmp-server contact nobody\nend\n".to_string(),
+        "hostname X\n EX\nradio do0 tx-power=3\n".to_string(),
+        "interface BVI1\n no shutdown\n exit\nhostname X\nexit\n".to_string(),
+        "hostname X\ndo disable\n".to_string(),
+        "hostname X\nbanner motd #never closed\nend\n".to_string(),
     ] {
         let (mut lab, node) = started_with(&file);
         set(&mut lab, node, &["tx-power 9"]);

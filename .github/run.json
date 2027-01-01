@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-netsim --test zz_v3probe -- --nocapture 1>&2 && false", "cargo test -p nocturne-netsim --test radio_guard", "cargo test -p nocturne-netsim --lib"], "tests": [], "keep": []}

@@ -149,10 +149,11 @@ fn take(cx: &mut Cx, port: IfId, mut next: RadioSettings, named: &[&'static str]
     cx.stored = true;
 }
 
-/// Is this a radio's line of a configuration, however it was typed, and not a
-/// remark that begins with the same word?
+/// Is this a radio's line of a configuration, however it was typed, a `do
+/// radio ... set` included, and not a remark that begins with the same word?
 fn is_export(node: &Node, line: &str) -> bool {
-    let mut words = line.split_whitespace();
+    let exec = schedule::behind_do(line);
+    let mut words = exec.unwrap_or(line).split_whitespace();
     words
         .next()
         .is_some_and(|word| schedule::types(word, "radio"))
@@ -160,7 +161,21 @@ fn is_export(node: &Node, line: &str) -> bool {
             .next()
             .and_then(IfId::parse)
             .is_some_and(|port| node.cfg.radios.contains_key(&port))
-        && words.next().is_some_and(|pair| pair.contains('='))
+        && words.next().is_some_and(|word| match exec {
+            Some(_) => schedule::types(word, "set"),
+            None => word.contains('='),
+        })
+}
+
+/// May a device stop reading its configuration at this line, or has it perhaps
+/// done so? An `exit` behind an interface only closes that, and what follows a
+/// `do` may leave the prompt; whoever asks need not know which it was.
+fn may_end_reading(line: &str) -> bool {
+    line.split_whitespace().next().is_some_and(|word| {
+        word.eq_ignore_ascii_case("do")
+            || schedule::types(word, "exit")
+            || schedule::types(word, "end")
+    })
 }
 
 /// What will end the banner this line begins, if it does not end it itself.
@@ -199,7 +214,12 @@ pub(crate) fn store(node: &mut Node) {
         .collect();
     let text = node.startup.take().unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
-    let mut placed = false;
+    // Where the lines go: in the place of the first that was there, or before
+    // `end`, where a device stops reading. Behind a line that may have stopped
+    // it earlier, or a banner that never ends, they go to the top: wherever
+    // they stand they say the same, as long as they are read.
+    let mut place: Option<usize> = None;
+    let mut read_so_far = true;
     let mut banner: Option<String> = None;
     for line in text.lines() {
         // Nothing in a banner is a command, whatever it looks like.
@@ -212,18 +232,18 @@ pub(crate) fn store(node: &mut Node) {
         }
         banner = leaves_banner_open(line);
         let ours = is_export(node, line) || schedule::is_entry(line) || schedule::is_removal(line);
-        // Before `end`: a device stops reading its configuration there.
-        if !placed && (ours || line.trim().eq_ignore_ascii_case("end")) {
-            out.extend(lines.iter().cloned());
-            placed = true;
+        let end = line.trim().eq_ignore_ascii_case("end");
+        if place.is_none() && read_so_far && (ours || end) {
+            place = Some(out.len());
         }
         if !ours {
+            read_so_far &= !may_end_reading(line);
             out.push(line.to_string());
         }
     }
-    if !placed {
-        out.extend(lines);
-    }
+    let at_the_end = (read_so_far && banner.is_none()).then_some(out.len());
+    let place = place.or(at_the_end).unwrap_or(0);
+    out.splice(place..place, lines);
     let mut text = out.join("\n");
     text.push('\n');
     node.startup = Some(text);

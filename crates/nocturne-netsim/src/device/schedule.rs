@@ -32,19 +32,28 @@ impl Schedule {
     }
 }
 
+/// What a line of a configuration has the exec prompt do, if it begins with
+/// `do`: a lab file written by hand may hold such a line too.
+pub(crate) fn behind_do(line: &str) -> Option<&str> {
+    let (first, rest) = line.trim().split_once(char::is_whitespace)?;
+    first.eq_ignore_ascii_case("do").then_some(rest)
+}
+
 /// Is this an entry's line of a configuration, and not a remark that begins
 /// with the same word? A lab file is written by hand too, and the device takes
-/// its lines indented, abbreviated or in capitals: one that is not recognised
-/// here stays in the stored configuration when its entry is removed, and the
-/// entry comes back with the next restart.
+/// its lines indented, abbreviated, in capitals or behind a `do`: one that is
+/// not recognised here stays in the stored configuration when its entry is
+/// removed, and the entry comes back with the next restart.
 pub(crate) fn is_entry(line: &str) -> bool {
-    let mut rest = line;
+    let exec = behind_do(line);
+    let mut rest = exec.unwrap_or(line);
     let mut word = || {
         let (word, after) = rest.trim_start().split_once(char::is_whitespace)?;
         rest = after;
         Some(word)
     };
     word().is_some_and(|w| types(w, "schedule"))
+        && (exec.is_none() || word().is_some_and(|w| types(w, "add")))
         && word().is_some_and(name_valid)
         && word().is_some_and(|w| types(w, "startup"))
         && word().is_some_and(|w| types(w, "interval"))
@@ -57,6 +66,13 @@ pub(crate) fn is_entry(line: &str) -> bool {
 /// done its work; kept in the stored configuration it would take away an entry
 /// of that name that is added later, with the next restart.
 pub(crate) fn is_removal(line: &str) -> bool {
+    if let Some(exec) = behind_do(line) {
+        let mut words = exec.split_whitespace();
+        return words.next().is_some_and(|w| types(w, "schedule"))
+            && words.next().is_some_and(|w| types(w, "remove"))
+            && words.next().is_some_and(name_valid)
+            && words.next().is_none();
+    }
     let mut words = line.split_whitespace();
     words.next().is_some_and(|w| w.eq_ignore_ascii_case("no"))
         && words.next().is_some_and(|w| types(w, "schedule"))
@@ -168,6 +184,7 @@ mod tests {
             " schedule x startup interval 5 run \"a\"",
             "schedule x  startup interval 5 run  \"a\" ",
             "Sched x start INT 5 r \"a b\"",
+            " DO  sched add x start int 5 r \"a b\"",
         ] {
             assert!(is_entry(line), "{line}");
         }
@@ -178,13 +195,28 @@ mod tests {
             "schedule x startup interval 5 run",
             "schedules x startup interval 5 run \"a\"",
             "schedule x startup interval five run \"a\"",
+            "do schedule x startup interval 5 run \"a\"",
+            "schedule add x startup interval 5 run \"a\"",
         ] {
             assert!(!is_entry(line), "{line}");
         }
-        for line in ["no schedule x", " NO\tsched  x ", "no schedule x startup"] {
+        for line in [
+            "no schedule x",
+            " NO\tsched  x ",
+            "no schedule x startup",
+            "do sched rem x",
+        ] {
             assert!(is_removal(line), "{line}");
         }
-        for line in ["no", "no schedule", "schedule x", "no schedule x today"] {
+        for line in [
+            "no",
+            "no schedule",
+            "schedule x",
+            "no schedule x today",
+            "do show schedule x",
+            "do schedule remove",
+            "schedule remove x",
+        ] {
             assert!(!is_removal(line), "{line}");
         }
     }
