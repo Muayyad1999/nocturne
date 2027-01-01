@@ -1,0 +1,7 @@
+source: HTTP API 3.35, 4.12.2
+mark: doc
+status: 200
+type: text/plain
+
+state.State=Upgrading
+state.Progress=45

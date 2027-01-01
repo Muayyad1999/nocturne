@@ -1,0 +1,53 @@
+id: dahua_recorder
+name: Dahua recorder
+kind: recorder
+extends: _dahua
+maturity: community
+
+detect: {identity: {builder: dahua, kind: [recorder]}}
+
+values:
+  host: {is: '^[A-Za-z0-9.:-]{1,253}$', like: 192.0.2.31}
+  port: {is: '^\d{1,5}$', like: "37777", number: true}
+
+api:
+  requests:
+    channel_list:  {get: "/cgi-bin/configManager.cgi?action=getConfig&name=RemoteDevice", class: read, from: seen, may_hold_secrets: true}
+    channel_names: {get: "/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle", class: read, from: doc}
+    channel_state: {post: "/cgi-bin/api/LogicDeviceManager/getCameraState", json: {uniqueChannels: [-1]}, class: read, from: doc}
+    # adding answers OK with a number for each camera inside: 0 is success, 1 "this channel cannot", and both come with status 200
+    channel_add:   {post: "/cgi-bin/LogicDeviceManager.cgi?action=addCameraByGroup", json: {group: [{DeviceInfo: {UserName: "{user}", Password: "{secret:camera}", ProtocolType: Private, Port: "{port:maker}", Address: "{host}"}, cameras: [{uniqueChannel: "{channel}"}]}]}, class: change, done: {"group[0].cameras[0].failedCode": 0}, hide: [secret:camera], from: doc}
+    channel_add_onvif: {post: "/cgi-bin/LogicDeviceManager.cgi?action=addCameraByGroup", json: {group: [{DeviceInfo: {UserName: "{user}", Password: "{secret:camera}", ProtocolType: Onvif, HttpPort: "{port:http}", RtspPort: "{port:rtsp}", Address: "{host}"}, cameras: [{uniqueChannel: "{channel}"}]}]}, class: change, done: {"group[0].cameras[0].failedCode": 0}, hide: [secret:camera], from: doc}
+    channel_del:   {post: "/cgi-bin/api/LogicDeviceManager/deleteCameraByGroup", json: {group: [{uniqueChannels: ["{channel}"]}]}, class: dangerous, done: {"info[0].failedCode": 0}, from: doc}
+    # `getCameraAll` is left out on purpose: it answers every camera's password in clear, and the first two say what is needed
+
+channels:                          # what the recorder says of each of its cameras: one question for all of them
+  steps:
+    - {request: channel_list, rows: ["RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice.System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice[*]"], map: {index: "{*}", address: Address, serial: SerialNo, model: DeviceType, mac: {at: Mac, form: mac, nothing_when: ["", "ff:ff:ff:ff:ff:ff"]}, enabled: Enable, by: ProtocolType}}
+    - {request: channel_names, rows: "ChannelTitle[*]", map: {index: "{*}", name: Name}, merge_on: index}
+    - {request: channel_state, rows: "states[*]", map: {index: channel, state: connectionState, why: errorMessage}, merge_on: index, optional: true}
+  states:
+    here:      [Connected]
+    gone:      [Unconnect, UnInited]
+    trying:    [Connecting]
+    nothing:   [Empty, Disable]
+    asleep:    [Hibernation]
+  reasons:                         # the maker's word -> ours; a new word is shown as it came
+    wrong_login:  [UserOrPwdNotValid]
+    refused_unknown: [LoginFailure]                          # refused, and it does not say why
+    unreachable:  [LoginConnectFailed, LoginConnectTimeout]
+    new_camera:   [ErrorHasNotInit]
+  own_network: {addresses: 10.1.1.0/24, says_port: false}    # cameras on its own PoE ports; which port is in no document
+
+settings:
+  record.keep: [{doc: StorageGroup, base: "StorageGroup[0]", keys: {overwrite: OverWrite, days: FileHoldTime}}]
+
+operations:
+  channel_add:    {ways: [{request: channel_add, when: {joins: [dahua]}}, {request: channel_add_onvif}], way_back: channel_remove}
+  channel_remove: {ways: [{request: channel_del}], way_back: channel_add, evidence: "Whether this channel's recordings stay is not known."}
+  channel_password:
+    ways: []                       # no published request: a step for a person, with the page to open; or the channel is taken out and added again
+    way_back: none
+    by_hand: "Open the recorder's page, Camera list, edit channel {channel}, type the new password."
+
+limits: {streams: 16, films: 1, assumed: true}         # not published; a refusal teaches the real number for this device

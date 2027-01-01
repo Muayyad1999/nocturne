@@ -466,7 +466,9 @@ earned. What such a make can do by itself stands in its own file.
 ### Every key
 
 A key that is not here does not load. `<path>` is a path in the device's answer
-(`Network.eth0.IPAddress`, `list[*]`, `"{*}"` for the number of the row).
+(`Network.eth0.IPAddress`, `list[*]`, `"{*}"` for the number of the row). `[*]`
+behind a name that is no list means that name followed by a number
+(`NETCAMERA_INFO_[*]`: `NETCAMERA_INFO_0`, `NETCAMERA_INFO_1`).
 
 ```yaml
 # at the top: id, name, vendor, kind, extends, maturity, proven: [text], description
@@ -499,7 +501,7 @@ reads:      {<topic>: [<read>]}
 settings:   {<property>: [<way>]}
 operations: {<operation>: {ways: [<way>], only: true, by_hand: text, keeps: [address|accounts], way_back: <operation>|old_password|old_position|settings_copy|none_needed|none,
              evidence: text, back_within_s: n, takes_min: n, assumed: true, becomes: new, then_try: [web|rtsp|onvif],
-             watch: {request: <name>, state: <path>, percent: <path>, good: [value], has_it: [value], ask_again: [value], bad: [value], says: {<value>: text}}}}
+             watch: {request: <name>, pick: <pick>, state: <path>, percent: <path>, good: [value], has_it: [value], ask_again: [value], bad: [value], says: {<value>: text}}}}
 streams:    {main|light|third|still|together: [{rtsp: <path>} | {ask: <request>, with: {…}, at: <path>} | {onvif: <operation>, with: {…}} | {request: <name>, needs: <property>}],
              playback: [{rtsp: <path> | onvif: GetReplayUri, clock: utc|device_local, format: epoch|<strftime>, speed: reopen|scale}]}
 use:        {<use>: [{request: <name> | onvif: <operation> | rtsp_back: true, code: value, codes: {<word>: value}, with: {…}, args: [<argument>|n], range: [n, n], grid: n,
@@ -525,14 +527,14 @@ limits:     {streams: n, films: n, users: n, assumed: true}
           check: {within_s: n}, clashes: text, when: {onvif_accounts: same|own, joins: [<maker>]}, only: true, from: seen
 <field>: <path> | {at: <path> | [<path>] | {<word>: <path>}, as: {<ours>: <theirs>|[<theirs>]}, by: <our field>, which: {at: <path>, as: {<word>: <theirs>}},
           scale: n | [lowest, highest], grid: n, form: <form>, line_break: <sign>, only: address, min: n, max: n, from: seen}
-<pick>:  {list: <path>, inside: <path>, where: {<path>: value}, where_any: {<path>: value}, nth: n | "{slot}"}      # which entry of a list
+<pick>:  {list: <path>, inside: <path>, where: {<path>: value}, where_any: {<path>: value}, nth: n | "{slot}"}      # which entry of a list; "{channel}" may be a value in `where`: the number the device itself gives that camera
 form week_lines:   beside it line: "{kinds} {from}-{to}", days: {mon: 1, …}, kinds: {always: 1, …}                  # one text a piece, a list a day
-form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <path>, to: <path>, kinds: {at: <path>, always: 0, …}
+form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <path>, from: <path>, to: <path>, kinds: {at: <path>, always: 0, …}      # count: how many of the slots are used
 ```
 
 * **A request** goes out as written, with its placeholders filled (next
   section). It is one line without a name twice in its query: a device that gets
-  two values for one name chooses for us.
+  two values for one name chooses for us. 8 KiB at most.
 * **The class of a request** (`read, use, change, disruptive, dangerous`) says
   through which door it may go; the policy says it a second time about the
   finished line. Where a picture comes by `GET` like every reading it may match
@@ -563,6 +565,34 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
   JSON or XML, from an address this firmware does not serve). A write whose
   answer is empty, broken or missing is *unknown*: it is judged by reading, and
   never sent a second time, by this way or another.
+* **Nothing is *empty* unless this device said so.** A page for people with
+  status 200 (a login page, a proxy, another device at the old address), an
+  answer in XML from a make of JSON or the other way round, and an answer that
+  has neither the data (`inside`) nor the place where this make says that it is
+  `done`, are *broken*: "this recorder has no cameras" would be a lie. Only a
+  make of lines (`keys`) may answer in JSON or XML as well.
+* **What a good answer looks like** is `dialect.done`, or the request's own.
+  Where it is a text (`OK`), that text is a good answer to a read too: opening
+  and closing a search is answered with it. An error inside an answer with
+  status 200 is an error also where a picture or a film was asked for, and
+  whatever else comes instead of one is *broken*, never done. Without
+  any `done` the status alone decides, and the guide says so.
+* **A login that was refused is not offered again**, whatever is still to be
+  asked. Only what a person does with the camera right now (`use`) tries it once
+  more, and then no more either. The engine counts the refusals in
+  `web::Refusals`, which whoever implements `web::Device` has to hand out. It is
+  kept **beside the login**, for that device and that login, over every visit
+  and every restart of the program: out of the ledger and back into it. One that
+  is made anew for each visit lets a poller offer a wrong password every minute,
+  until the camera locks. Only another login, a new password typed for this one,
+  or a person (`logins.forget`) empties it, never an answer of the device. Two
+  visits at once both look before either has its answer: whoever lets questions
+  wait for each other looks again when the turn of one comes. *Not allowed* is
+  not counted there; for a login that never worked here the ledger does it
+  (rule 1 of the ledger).
+* **What a list adds to another** (`merge_on`) is asked only where that other
+  one gave a row, and a reading with nothing in it is *empty* only where nothing
+  that was asked for it failed (`optional` ones aside).
 * **A field can always be read backwards.** `as` is a table one to one; `at`
   with several paths fills them all from one row; `at` with words chooses the
   path, `by` another of our fields or by `which` of theirs. `scale: 60`: theirs
@@ -575,8 +605,9 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
   (`1920x1080` from "1920 x 1080", from a name in `as`, or from two paths whose
   widths and heights belong together by their place) and `range` (lowest and
   highest, from "448,2560" or from two paths). Never an expression. A
-  combination that is in no row is shown as the maker says it, and cannot be
-  chosen.
+  combination that is in no row, and a place off the `grid`, is shown as the
+  maker says it, and cannot be chosen. `as` on a list read with `[*]` translates each entry; in a setting
+  that is refused, because there the entries are written as they are.
 * **What a way does stands beside it**: `then`. The risk, the order in a plan
   and the waiting time come from here. **`needs_restart`** means *written, works
   after a restart*: the restart is a step of the same plan, said beforehand, and
@@ -585,7 +616,16 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
   cannot be chosen.
 * **Writing** reads the document first, changes the fields, sends either only
   those or the whole (`api.store.whole`), and **never sends a field that was
-  not in the answer just read**.
+  not in the answer just read**. That binds our own fields. What stands in `with`
+  is the file's own and is sent even where the device did not answer that field;
+  an entry of a list that is sent back alone carries its other fields as they
+  were read, beside those of `with`. When a way of several requests, of a
+  setting or an operation, breaks off after the first was sent, the step says
+  that a part of it is written, whatever ended it (a refused login, an answer
+  that was lost): it is never "the device does not have it", and no other way is
+  tried.
+* **A `move` sends 0** for an axis nobody pushed. A `stop` is told no values:
+  where its request carries some, the file says them in `with`.
 
 ### What the program fills in
 
@@ -614,8 +654,11 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
   unreserved ones (letters, digits, `-._~`) is percent-encoded in a line, except
   those of `dialect.plain` and a `/` in `{doc}` and `{path}`, where `..` is
   refused; in a body it is escaped for JSON or XML. A name, a password or a
-  typed text that holds `&`, `=`, `+`, `%`, `#`, a quotation mark or a line
-  break arrives as it was typed, or is not sent.
+  typed text that holds `&`, `=`, `+`, `%`, `#`, a quotation mark, a line break
+  or a blank at its end arrives as it was typed, or is not sent. The finished
+  request is looked at once more before it goes out: one with a name twice, with
+  `.` or `..` among its folders in any spelling, or of class `read` or `use` and
+  an order by rule 12, is not sent, whatever filled it in.
 * **A pattern** is one for the crate `regex`: anchored at both ends, without
   looking ahead or behind.
 * **`{channel}`** is a whole number from `asks_from` to 1024: a make's −1 for
@@ -807,7 +850,10 @@ line only for a mistake of YAML itself, because a merged file has no lines):
    true or false (`on`, `off`, `yes`, `no`, `y`, `n`).
 2. A request named and written nowhere, or written and named nowhere; an
    operation or a use the engine does not have, or one of the wrong class for
-   its place.
+   its place; a `done` with nothing in it; a `move` that goes on until it is
+   told to stop (`stops_itself: false`), and no `stop` of its own or under
+   `use` that tells it the same way (the maker's or the standard's): the dome
+   would turn for ever.
 3. A `read` or a `use` whose finished line, and for a use whose code, the policy
    does not know as one; a `change`, `disruptive` or `dangerous` the policy
    would let through as either. Two makes write with `GET`: the HTTP verb proves
@@ -819,26 +865,43 @@ line only for a mistake of YAML itself, because a merged file has no lines):
 6. A table that makes one of theirs out of two of ours, or a row that does not
    fill every field it stands for; several places without `by` or `which`.
 7. A setting on something **known by name only** (`api.read_only_docs`). Such
-   documents may be recorded, never written.
+   documents may be recorded, never written: also where a request that changes
+   something names one in its line or its body, and where single fields go back
+   (`store.whole: false`) and a `base`, a key or a `with` begins with one.
 8. A secret in a request that is not on its `hide` list; answers that may hold
-   secrets without patterns that take them out; a login in an address.
+   secrets without patterns that take them out; a login in an address; a `page`
+   that is not on the device itself.
 9. The standard's calls for accounts without a `when` on `onvif_accounts`:
    where a make keeps a second list for ONVIF they would change the wrong
    password and report success.
 10. `limits` that is not read; a maker or a finder the packs do not have.
 11. `proven` without the recording it names, or in a file a person wrote.
-12. A policy that is not anchored at both ends; a `read` whose line or whose
-    `action` is, or begins with, one of `set, reboot, reset, delete, add,
-    modify, restore, format, upload` (followed by a capital letter or its end),
-    or is `getCameraAll`, which answers every camera's password in clear: this
-    list is the program's own and no file lifts it; `empty` or `broken` meant
-    for anything but a read; a line with two slashes at its beginning or one
-    name twice.
+12. A policy that is not anchored at both ends; a `read` sent with `PUT` or
+    `DELETE`, a `use` sent with `DELETE`; a `read` or a `use` whose line or
+    whose `action` is, or begins with, one of `set, reboot, reset, delete, add,
+    modify, restore, format, upload, shutdown, remove, erase, clear` (followed
+    by a capital letter or its end), or is `getCameraAll`, which answers every
+    camera's password in clear and is refused in every class, wherever it
+    stands in the line or in the body: this list is the
+    program's own and no file lifts it. An order is looked for in the path,
+    behind `action, code, method, cmd, command, op, operation, function`, in a
+    JSON body and among the names of the elements of an XML one. `empty` or
+    `broken` meant for anything but a read; a line with two slashes at its
+    beginning, one name twice, a blank, a control sign, `@`, `#` or a backslash;
+    `;` in `dialect.plain`.
 
 **A file that is not ours** (a person's own, in the data folder) shows every
 line it can send, by class, before it is used, and is agreed to once: the
 agreement is bound to the file's SHA-256, named in the audit, and asked for
 again when the file changes.
+
+**A make has no command line.** `profiles.list` gives its rows a `kind`
+(`camera, recorder, encoder, intercom`); a screen that offers a type for a
+switch or a router leaves those rows out, by one helper (`commandLineTypes`),
+and detection never comes to one. Where a device has such a type, everything
+that opens a command line (backup, collection, playbooks, changes, *Test*)
+refuses before it connects: to a camera a login typed at a prompt is one of the
+few tries after which it locks the account for everybody.
 
 ### Three levels of trust
 
@@ -4140,7 +4203,7 @@ reads:
     - {request: hardware, map: {hardware: version}, optional: true}
     - {request: config, with: {doc: Network}, map: {mac: {at: Network.eth0.PhysicalAddress, form: mac}}, optional: true}
   clock:     [{request: clock, map: {now: {at: result, form: device_local}}}]
-  network:   [{request: link, map: {mbps: "netInterface[0].Speed", up: {at: "netInterface[0].ConnStatus", as: {"true": Connected, "false": Disconnected}}}, optional: true}]
+  network:   [{request: link, map: {mbps: "netInterface[0].Speed", up: {at: "netInterface[0].ConnStatus", as: {"true": Connected, "false": [Disconn, Down]}}}, optional: true}]
   storage:   [{request: disks, rows: "list.info[*]", map: {name: Name, state: {at: State, as: {good: Success, bad: Error, starting: Initializing}}, total_mb: {at: "Detail[0].TotalBytes", scale: 1048576}, used_mb: {at: "Detail[0].UsedBytes", scale: 1048576}, failed: "Detail[0].IsError"}, optional: true}]
   accounts:  [{request: accounts, rows: ["user[*]", "users[*]"], map: {name: Name, group: Group}, optional: true}]
   sessions:  [{request: sessions, rows: "users[*]", map: {name: name, from: ip, with: clienttype, since: {at: logintime, form: device_local}}, clock: device_local, optional: true}]
@@ -4317,7 +4380,7 @@ settings:                          # {set} is 0 day, 1 night, 2 normal
         fps: Video.FPS
         kbps: Video.BitRate
         rate: {at: Video.BitRateControl, as: {cbr: CBR, vbr: VBR}}
-        quality: Video.Quality
+        quality: {at: Video.Quality, scale: [1, 6]}
         key_every: Video.GOP
         sound: AudioEnable
       together: [codec, width, height, fps, kbps]
@@ -4403,7 +4466,7 @@ api:
 
 channels:                          # what the recorder says of each of its cameras: one question for all of them
   steps:
-    - {request: channel_list, rows: ["uuid:System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice[*]"], map: {index: "{*}", address: Address, serial: SerialNo, model: DeviceType, mac: {at: Mac, form: mac, nothing_when: ["", "ff:ff:ff:ff:ff:ff"]}, enabled: Enable, by: ProtocolType}}
+    - {request: channel_list, rows: ["RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice.System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice[*]"], map: {index: "{*}", address: Address, serial: SerialNo, model: DeviceType, mac: {at: Mac, form: mac, nothing_when: ["", "ff:ff:ff:ff:ff:ff"]}, enabled: Enable, by: ProtocolType}}
     - {request: channel_names, rows: "ChannelTitle[*]", map: {index: "{*}", name: Name}, merge_on: index}
     - {request: channel_state, rows: "states[*]", map: {index: channel, state: connectionState, why: errorMessage}, merge_on: index, optional: true}
   states:
@@ -4480,7 +4543,7 @@ values:
   doc:     {is: '^/[A-Za-z0-9/_.-]{1,120}$', like: /System/Time}
   code:    {is: '^\d{3,4}$', like: "1026", number: true}
   num:     {is: '^\d{1,4}$', like: "5", number: true}
-  task:    {is: '^[A-Za-z0-9]{1,64}$', like: 2b188bd214ae1e2b}
+  task:    {is: '^[A-Za-z0-9@_-]{1,80}$', like: 2b188bd214ae1e2b@1504663113}
   user:    {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
   level:   {is: '^[124]$', like: "2", number: true}                # 0 would be an administrator: never made from here
 
@@ -4516,7 +4579,7 @@ api:
     empty_body_needs_length: true
     # every {secret:…} in a body goes out encrypted with the device's own key, read just before; the key changes at a restart
     encrypt: {key: public_key, scheme: rsa_pkcs1, encoding: base64, send_key_as: RSAPublicKey}
-  secrets: ['(?i)(password|passwd|pin|secret|token|loginname)$']
+  secrets: ['(?i)(password|passwd|pin|secret|token)$']
   store: {read: get_thing, write: put_thing, whole: true}          # read, change, send the whole thing, read back
   requests:
     get_thing:   {get: "/LAPI/V1.0{doc}", class: read, may_hold_secrets: true, from: doc}
@@ -4590,7 +4653,7 @@ settings:                          # where a way is missing here, the standard's
         fps: VideoEncodeInfo.FrameRate
         kbps: VideoEncodeInfo.BitRate
         rate: {at: VideoEncodeInfo.BitRateType, as: {cbr: 0, vbr: 1}}
-        quality: VideoEncodeInfo.ImageQuality
+        quality: {at: VideoEncodeInfo.ImageQuality, scale: [1, 9]}
         key_every: VideoEncodeInfo.IFrameInterval
       limits: video_limits
       then: {breaks_streams: true}
@@ -4602,8 +4665,8 @@ settings:                          # where a way is missing here, the standard's
   picture.sharp: [{doc: "/Channels/{channel}/Image/Enhance", with: {NeedSetEnhanceInfo: 1}, keys: {sharpness: {at: Sharpness, scale: [0, 255]}}}]
   picture.turn: [{doc: "/Channels/{channel}/Image/Enhance", with: {NeedSetEnhanceInfo: 1}, keys: {turn: {at: ImageRotation, as: {none: 0, flip: 1, mirror: 2, half: 3, right: 4, left: 5}}}}]
   picture.backlight:               # two spellings of one address: the one that answers is remembered for this model and firmware
-    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: WideDynamic.Level}}
-    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: WideDynamic.Level}, from: seen}
+    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: {at: WideDynamic.Level, scale: [1, 9]}}}
+    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: {at: WideDynamic.Level, scale: [1, 9]}}, from: seen}
   picture.daynight:
     - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}}
     - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}, from: seen}
@@ -4614,7 +4677,7 @@ settings:                          # where a way is missing here, the standard's
         - {doc: "/Channels/{channel}/Alarm/MotionDetection/AreaType", keys: {}, with: {Type: 1}}
         - {doc: "/Channels/{channel}/Alarm/MotionDetection/Areas/Grid", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity, area: {at: Grid, form: packbits_22x18}}}
   motion.week:                     # four pieces a day on a camera, eight on a recorder
-    - {doc: "/Channels/{channel}/Alarm/MotionDetection/WeekPlan", keys: {enabled: {at: Enabled, form: bit}, week: {at: Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, from: Begin, to: End, kinds: {at: ArmingType, always: 0}, max: 4}}}
+    - {doc: "/Channels/{channel}/Alarm/MotionDetection/WeekPlan", keys: {enabled: {at: Enabled, form: bit}, week: {at: Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, count: Num, from: Begin, to: End, kinds: {at: ArmingType, always: 0}, max: 4}}}
   covered:      [{doc: "/Channels/{channel}/Alarm/TamperDetection/Rule", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity}}]
 
 operations:
@@ -4639,14 +4702,14 @@ use:
   presets: [{request: presets, rows: "PresetInfos[*]", map: {number: ID, name: Name}}]
   move:                            # goes on until told to stop: the engine sends stop on release, on lost focus and after 2 s
     - {request: ptz, codes: {up: 1026, down: 1028, right: 1282, left: 1284, up_left: 1794, down_left: 1796, up_right: 2050, down_right: 2052, nearer: 770, wider: 772}, range: [1, 9], stops_itself: false, can: {request: can_move, at: IsSupportPTZ}}
-  stop:    [{request: ptz, codes: {move: 2305, nearer: 769, wider: 771}}]
+  stop:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {move: 2305, nearer: 769, wider: 771}}]
   goto:    [{request: goto}]
-  focus:   [{request: ptz, codes: {near: 514, near_stop: 513, far: 516, far_stop: 515}}]
-  iris:    [{request: ptz, codes: {open: 260, open_stop: 259, close: 258, close_stop: 257}}]
+  focus:   [{request: ptz, with: {pan: 0, tilt: 0}, codes: {near: 514, near_stop: 513, far: 516, far_stop: 515}}]
+  iris:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {open: 260, open_stop: 259, close: 258, close_stop: 257}}]
   patrol:  [{request: patrol_start, stop: {request: patrol_stop}}]
-  lamp:    [{request: ptz, codes: {start: 2817, stop: 2818}}]
-  wiper:   [{request: ptz, codes: {start: 2561, stop: 2562}}]
-  heater:  [{request: ptz, codes: {start: 3073, stop: 3074}}]
+  lamp:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 2817, stop: 2818}}]
+  wiper:   [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 2561, stop: 2562}}]
+  heater:  [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 3073, stop: 3074}}]
 
 # events: the standard's pull point, inherited. The maker's own way posts to an address of ours and needs an open port on
 # this computer; it is left out, because asking gives the same events and opens nothing.
@@ -4714,10 +4777,10 @@ settings:
         enabled: {at: Enabled, form: bit}
         before_s: RecordRule.PreRecordTime
         after_s: RecordRule.PostRecordTime
-        week: {at: WeekPlan.Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, from: Begin, to: End, kinds: {at: ArmingType, always: 0, motion: 1, alarm: 2, motion_and_alarm: 3, motion_or_alarm: 4}}
+        week: {at: WeekPlan.Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, count: Num, from: Begin, to: End, kinds: {at: ArmingType, always: 0, motion: 1, alarm: 2, motion_and_alarm: 3, motion_or_alarm: 4}}
 
 operations:
-  camera_firmware: {ways: [{open: camera_upgrade, task: UpgradeTaskID, request: camera_file}], watch: {request: camera_states, state: Status, percent: Percent, good: [8], bad: [5, 10, 11, 12]}, takes_min: 10, way_back: none}     # for a camera only the recorder can reach
+  camera_firmware: {ways: [{open: camera_upgrade, task: UpgradeTaskID, request: camera_file}], watch: {request: camera_states, pick: {list: UpgradeStatuses, where: {ID: "{channel}"}}, state: Status, percent: Percent, good: [8], has_it: [6, 7], bad: [5, 10, 11, 12]}, takes_min: 10, way_back: none}     # for a camera only the recorder can reach
   channel_password:
     ways: []                       # the document has no request that adds, removes or edits a channel
     way_back: none
@@ -4796,7 +4859,7 @@ api:
     ways: [digest]
     onvif_accounts: own
     refused: [401]
-    tells_tries_left: {request: login_state, tries: retryLoginTime, unlock_s: unlockTime, locked: {at: lockStatus, as: {"true": lock, "false": unlock}}}
+    tells_tries_left: {request: login_state, tries: retryLoginTime, unlock_s: unlockTime, locked: {at: lockStatus, as: {"true": locked, "false": unlock}}}
     lock: {tries: 5, minutes: 30, locks: [account], assumed: true}
   pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 2048}
   channel: {asks_from: 1, tells_from: 1}
@@ -4836,7 +4899,7 @@ reads:
                     sizes: {at: [Video.videoResolutionWidth.opt, Video.videoResolutionHeight.opt], form: sizes}, fps_max: {at: Video.maxFrameRate.opt, form: range, scale: 100}}}]
   storage:      [{request: disks, rows: "hdd[*]", map: {name: hddName, state: {at: status, as: {good: ok, unformatted: unformatted, bad: error, asleep: idle}}, total_mb: capacity, free_mb: freeSpace}, optional: true}]
   accounts:     [{request: accounts, rows: "User[*]", map: {name: userName, group: userLevel}, optional: true}]
-  sessions:     [{request: sessions, rows: "User[*]", map: {name: userName, from: clientAddress}, optional: true}]
+  sessions:     [{request: sessions, rows: "OnlineUser[*]", map: {name: name, from: clientAddress.ipAddress, since: {at: loginTime, form: iso}}, optional: true}]
 
 settings:
   name.device:  [{doc: /System/deviceInfo, keys: {text: deviceName}}]
@@ -4937,7 +5000,8 @@ channels:
     - {request: channel_list,  rows: "InputProxyChannel[*]", map: {index: id, name: name, address: sourceInputPortDescriptor.ipAddress, serial: sourceInputPortDescriptor.serialNumber, model: sourceInputPortDescriptor.deviceTypeName, firmware: sourceInputPortDescriptor.firmwareVersion, by: sourceInputPortDescriptor.adminProtocol}}
     - {request: channel_state, rows: "InputProxyChannelStatus[*]", map: {index: id, state: online, why: chanDetectResult}, merge_on: index}
   states:  {here: ["true"], gone: ["false"]}
-  reasons: {fine: [connect], wrong_login: [errorUserNameOrPasswd], unreachable: [netUnreachable], address_twice: [ipAddrConflictWithIpc]}
+  reasons: {fine: [connect], trying: [connecting], wrong_login: [errorUserNameOrPasswd], unreachable: [netUnreachable], no_stream: [ipcStreamFail, ipcStreamTypeNotSupport, ipcResolutionNotSupport],
+            too_much: [overSysBandwidth], address_twice: [ipAddrConflicWithIpc, cipAddrConflictWithDev]}          # the maker's own spelling
   own_network: {says_port: false}
 
 limits: {streams: 16, films: 1, assumed: true}

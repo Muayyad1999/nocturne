@@ -1,0 +1,25 @@
+source: HTTP API 3.35, 4.9.17
+mark: doc
+status: 200
+type: multipart/x-mixed-replace; boundary=myboundary
+
+--myboundary
+Content-Type: text/plain
+Content-Length: 9
+
+Heartbeat
+--myboundary
+Content-Type: text/plain
+Content-Length: 78
+
+Code=VideoMotion;action=Start;index=0;data={"Id":[0],"RegionName":["Region1"]}
+--myboundary
+Content-Type: text/plain
+Content-Length: 36
+
+Code=VideoMotion;action=Stop;index=0
+--myboundary
+Content-Type: text/plain
+Content-Length: 92
+
+Code=NewFile;action=Pulse;index=0;data={"File":"/mnt/sd/2026-12-25/001/dav/09/09.05.07.dav"}

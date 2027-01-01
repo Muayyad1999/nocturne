@@ -1,0 +1,15 @@
+source: HTTP API 3.35, 4.5.2
+mark: doc
+status: 200
+type: text/plain
+
+caps.MainFormat[0].Audio.CompressionTypes=G.711A, AMR
+caps.MainFormat[0].Video.CompressionTypes=H.264,H.265,MJPG
+caps.MainFormat[0].Video.ResolutionTypes=2560 x 1440,2048 x 1536,1080,SXGA, 1280 x 960,720
+caps.MainFormat[0].Video.BitRateOptions=448,8192
+caps.MainFormat[0].Video.FPSMax=25
+caps.ExtraFormat[0].Audio.CompressionTypes=G.711A, AMR
+caps.ExtraFormat[0].Video.CompressionTypes=H.264,H.265,MJPG
+caps.ExtraFormat[0].Video.ResolutionTypes=720,D1,CIF
+caps.ExtraFormat[0].Video.BitRateOptions=64,2048
+caps.ExtraFormat[0].Video.FPSMax=25
