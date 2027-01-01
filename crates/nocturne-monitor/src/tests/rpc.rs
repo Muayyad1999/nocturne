@@ -139,7 +139,7 @@ async fn monitor_poll_now_runs_a_job_over_the_devices_it_is_given() {
             assert_eq!(job["state"], "succeeded", "{job:#?}");
             assert_eq!(
                 job["result"],
-                json!({"polled": 2, "up": 1, "down": 1, "failed": 0})
+                json!({"polled": 2, "up": 1, "down": 1, "unknown": 0, "failed": 0})
             );
             assert_eq!(harness.probe.count("10.0.0.1"), 1);
             return;
@@ -166,7 +166,7 @@ async fn a_cancelled_poll_is_cancelled_and_no_device_failed() {
     assert!(job.failed.is_empty(), "{job:#?}");
     assert_eq!(
         job.result,
-        Some(json!({"polled": 0, "up": 0, "down": 0, "failed": 0}))
+        Some(json!({"polled": 0, "up": 0, "down": 0, "unknown": 0, "failed": 0}))
     );
 }
 

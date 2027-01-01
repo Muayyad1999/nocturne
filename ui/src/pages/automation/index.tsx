@@ -39,7 +39,7 @@ import { EmptyState } from '@/design/EmptyState';
 import { Skeleton } from '@/design/Skeleton';
 import { TabPanel, Tabs, type TabItem } from '@/design/Tabs';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
-import { formatCount } from '@/lib/format';
+import { formatCount, plural } from '@/lib/format';
 import { AnsibleTab } from './Ansible';
 import styles from './Automation.module.css';
 import { useRun, useSchedules } from './data';
@@ -136,6 +136,7 @@ function Automation() {
   const soonest = (schedules.data ?? [])
     .filter((schedule) => schedule.enabled && given(schedule.next_run_at))
     .sort((left, right) => (orNone(left.next_run_at) ?? 0) - (orNone(right.next_run_at) ?? 0))[0];
+  const waiting = (schedules.data ?? []).filter((schedule) => schedule.waits_for_vault).length;
   useStatusItem(
     schedules.data === undefined || schedules.data.length === 0
       ? null
@@ -143,11 +144,13 @@ function Automation() {
           id: 'automation.schedules',
           order: 40,
           label: `${formatCount(schedules.data.filter((schedule) => schedule.enabled).length)} scheduled`,
-          tone: soonest === undefined ? 'idle' : 'ok',
+          tone: soonest === undefined ? 'idle' : waiting > 0 ? 'warn' : 'ok',
           detail:
             soonest === undefined
               ? 'Every schedule is switched off.'
-              : `Next: ${soonest.name} — ${whenText(soonest.when)}.`,
+              : waiting > 0
+                ? `${plural(waiting, 'schedule is', 'schedules are')} due and ${waiting === 1 ? 'waits' : 'wait'} for the vault to be unlocked.`
+                : `Next: ${soonest.name} — ${whenText(soonest.when)}.`,
           onSelect: () => navigate(`${areaPath}/schedules`),
         },
   );

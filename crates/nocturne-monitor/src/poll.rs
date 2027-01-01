@@ -1,7 +1,7 @@
 //! Polling one device: reach it, read it, work out the rates, write the
 //! samples, decide whether it is up, and hand the result to the rules.
 //!
-//! The two things this module is careful about:
+//! The three things this module is careful about:
 //!
 //! * **A failed read is a gap.** Nothing writes a zero for a device that did
 //!   not answer. The only samples a failed poll produces are `up` = 0 and,
@@ -10,6 +10,12 @@
 //!   only after `down_after` consecutive failures, and up again on the first
 //!   success; each crossing is recorded once, in the `event` log and on the
 //!   device's state.
+//! * **Not asked is not silent.** A device whose login is in a locked vault
+//!   was not asked, and a poll nothing was due in asked nobody. Neither is a
+//!   device that did not answer ([`Poll::unknown`]): counted as one, a start
+//!   with a locked vault would put every switch that is only read over SNMP
+//!   on the board as down, and a healthy one that is only logged in to every
+//!   five minutes was down for three of them, over and over.
 
 use std::time::Duration;
 
@@ -21,7 +27,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::db::collections;
-use crate::model::{DeviceHealth, DeviceRecord, IfStatus, QosStatus, Sources};
+use crate::model::{
+    Answered, DeviceHealth, DeviceRecord, IfStatus, QosStatus, SourceStatus, Sources,
+};
 use crate::qos::{self, QosReading};
 use crate::rates::{self, Interval, TimeBase};
 use crate::read::{self, QosRead, Reading};
@@ -58,6 +66,11 @@ pub struct Poll {
     /// Which probe answered: `icmp`, `tcp/22`, `snmp`, `cli`, `sim`.
     pub via: Option<String>,
     pub error: Option<String>,
+    /// Nothing answered, and that says nothing about the device: either what
+    /// could have told was not asked, because its login is in a locked
+    /// vault, or nothing was due to be asked. Such a poll writes no `up`,
+    /// counts as neither a failure nor a success, and moves no alert.
+    pub unknown: bool,
     /// The damped verdict after this poll.
     pub down: bool,
     /// When the device last came back from being down
@@ -122,6 +135,12 @@ impl Plan {
     pub fn any(&self) -> bool {
         self.icmp || self.snmp || self.cli || self.lab
     }
+
+    /// Whether its interfaces are read over the command line as a matter of
+    /// course, and not only when SNMP has failed.
+    pub fn reads_cli(&self) -> bool {
+        self.cli && (self.lab || !self.snmp)
+    }
 }
 
 /// The TCP port a device is managed on, for the reachability fallback.
@@ -137,8 +156,56 @@ fn management_port(device: &Device) -> u16 {
         .unwrap_or(default)
 }
 
-/// Poll one device once.
+/// Whether a source's error says that it was not asked, because what it
+/// would have asked with is in a locked vault.
+///
+/// Told by the sentence, because a sentence is all [`read::over_snmp`] hands
+/// on: most of what can go wrong there never was an [`AppError`]. There is
+/// one place that writes this one ([`AppError::vault_locked`]).
+fn behind_the_vault(error: &str) -> bool {
+    error == AppError::vault_locked().message
+}
+
+/// Whether silence to echoes, and on the management port, is news about this
+/// device: it answered them when it was last seen.
+///
+/// The other kind of device drops both by design and is only ever proved by
+/// SNMP. It is silent here at every poll, so while SNMP cannot be asked its
+/// silence means nothing, also when it was failing, or down, before the vault
+/// was locked.
+fn echoes_would_tell(plan: &Plan, record: &DeviceRecord) -> bool {
+    plan.icmp
+        && match record.answered {
+            Some(answered) => answered.echoes,
+            // Not written down before there was such a field, and never seen
+            // at all: the last poll is what there is to go by.
+            None => record.sources.icmp.ok == Some(true) || record.failures > 0 || record.down,
+        }
+}
+
+/// Whether a login is the only way to find out that the device is there:
+/// nothing else is asked of it, or only an agent that was as silent when a
+/// login last proved that it is.
+fn only_a_login_tells(plan: &Plan, record: &DeviceRecord) -> bool {
+    plan.cli
+        && !plan.icmp
+        && !plan.lab
+        && (!plan.snmp || record.answered.is_some_and(|answered| !answered.snmp))
+}
+
+/// Poll one device once, in its turn.
 pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
+    poll_once(app, device_id, false).await
+}
+
+/// Poll one device because somebody asked for it. The difference is to a
+/// device that is only ever logged in to: in its turn that is done every few
+/// minutes, and "nothing was due" is no answer to a person.
+async fn poll_on_request(app: &App, device_id: &str) -> AppResult<Poll> {
+    poll_once(app, device_id, true).await
+}
+
+async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Poll> {
     let device = inventory::get(app, device_id)?;
     let state = app.state::<MonitorState>();
     let settings = MonitorSettings::load(app);
@@ -233,12 +300,17 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     }
 
     // ------------------------------------------------------------- the read
+    // Whether something was left unasked because the vault is locked.
+    let mut snmp_locked = false;
+    let mut locked_out = false;
+    let mut snmp_answered = false;
     let mut reading: Option<(Reading, CounterSource)> = None;
     poll.sources.snmp.enabled = plan.snmp;
     if plan.snmp {
         poll.sources.snmp.at = Some(at);
         match read::over_snmp(app, &device, &state.snmp, &state.sessions).await {
             Ok(read) => {
+                snmp_answered = true;
                 poll.sources.snmp.ok = Some(true);
                 // The agent answered, so the source is fine; what it said
                 // that a health figure could not be made of is said on the
@@ -255,6 +327,8 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
                 reading = Some((read, CounterSource::Snmp));
             }
             Err(error) => {
+                snmp_locked = behind_the_vault(&error);
+                locked_out |= snmp_locked;
                 poll.sources.snmp.ok = Some(false);
                 poll.sources.snmp.error = Some(error.clone());
                 if poll.error.is_none() && !poll.ok {
@@ -264,8 +338,12 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         }
     }
 
-    let cli_due = cli_due(&state, &device, &plan, &settings, reading.is_some(), tick);
-    poll.sources.cli.enabled = plan.cli && (plan.lab || !plan.snmp);
+    // As the last poll left it, to decide what is asked.
+    let known = record_of(app, &device.id)?;
+    let only_a_login = reading.is_none() && only_a_login_tells(&plan, &known);
+    let cli_due = cli_due(&state, &device, &plan, &settings, reading.is_some(), tick)
+        || (only_a_login && (on_request || in_doubt(&known)));
+    poll.sources.cli.enabled = plan.reads_cli();
     // QoS is read over the command line whatever the interfaces are read
     // over, on its own cadence, from devices whose profile has the read.
     let platform = nocturne_app::profiles::registry(app).get(&device.profile);
@@ -298,13 +376,15 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         if want.interfaces {
             poll.sources.cli.at = Some(at);
         }
-        state.device(&device.id, |runtime| {
+        let last_time = state.device(&device.id, |runtime| {
+            let last_time = (runtime.last_cli_mono, runtime.last_qos_mono);
             if want.interfaces {
                 runtime.last_cli_mono = Some(tick);
             }
             if want.qos {
                 runtime.last_qos_mono = Some(tick);
             }
+            last_time
         });
         // One session for everything this poll wants of the command line.
         match read::over_cli(app, &device.id, want).await {
@@ -326,6 +406,15 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
                 }
             }
             Err(error) => {
+                if error.is_vault_locked() {
+                    locked_out = true;
+                    // Nobody logged in, so the turn has not been taken: the
+                    // read is still due at the first poll that can make it.
+                    // Asking again until then costs one look at the vault.
+                    state.device(&device.id, |runtime| {
+                        (runtime.last_cli_mono, runtime.last_qos_mono) = last_time;
+                    });
+                }
                 if want.interfaces {
                     poll.sources.cli.ok = Some(false);
                     poll.sources.cli.error = Some(error.message.clone());
@@ -338,6 +427,28 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------- is this a verdict?
+    let mut record = record_of(app, &device.id)?;
+    // Between two logins to a device that only a login can prove nobody is
+    // asked who would answer: the poll comes round every minute, the login
+    // every five. What the last one found stands until the next, whichever
+    // it was: up, or down. In between it is never open for long, because a
+    // login that failed is tried again at once ([`in_doubt`]).
+    let between_logins = !poll.ok && only_a_login && !want.interfaces && !want.qos;
+    poll.unknown = between_logins || (!poll.ok && locked_out && !echoes_would_tell(&plan, &record));
+    if poll.unknown && locked_out {
+        // Not "no reply to ICMP echo", which this device never sends one of.
+        poll.error = Some(AppError::vault_locked().message);
+    }
+    if poll.sources.cli.enabled && !want.interfaces {
+        // Not due is no reason to forget what the last login came to. It
+        // carries its own time.
+        poll.sources.cli = SourceStatus {
+            enabled: true,
+            ..record.sources.cli.clone()
+        };
     }
 
     // ------------------------------------------------------- rates and gaps
@@ -451,6 +562,9 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
             state.device(&device.id, |runtime| runtime.qos.forget());
             Some(qos::Outcome::NotReached {
                 error: match &poll.error {
+                    Some(error) if poll.unknown => format!(
+                        "it is not known whether the device answers, so its QoS statistics were not read: {error}"
+                    ),
                     Some(error) => format!(
                         "the device was not answering, so its QoS statistics were not read: {error}"
                     ),
@@ -471,23 +585,25 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         None => None,
     };
 
-    poll.measures
-        .push(Measure::new("up", "", if poll.ok { 1.0 } else { 0.0 }));
+    if !poll.unknown {
+        poll.measures
+            .push(Measure::new("up", "", if poll.ok { 1.0 } else { 0.0 }));
+    }
 
     // ------------------------------------------------------------- damping
-    let mut record: DeviceRecord = app
-        .store()
-        .get(collections::DEVICES, &device.id)?
-        .unwrap_or_else(|| DeviceRecord {
-            device_id: device.id.clone(),
-            ..DeviceRecord::default()
-        });
     let was_down = record.down;
     if poll.ok {
         record.failures = 0;
         record.down = false;
         record.last_ok_at = Some(at);
-    } else {
+        record.answered = Some(Answered {
+            echoes: poll.sources.icmp.ok == Some(true),
+            // Not asked, because the vault is locked, it has not fallen
+            // silent: what was known of it stands.
+            snmp: snmp_answered
+                || (snmp_locked && record.answered.is_some_and(|before| before.snmp)),
+        });
+    } else if !poll.unknown {
         record.failures = record.failures.saturating_add(1);
         if record.failures >= settings.down_after {
             record.down = true;
@@ -524,15 +640,25 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     }
     store_collected(app, &state, &device, &reading, &settings, tick)?;
 
-    inventory::update_state(app, &device.id, |device_state| {
-        device_state.reachable = Some(!record.down);
-        device_state.rtt_ms = rtt_ms;
-        device_state.last_checked = Some(at);
-        if poll.ok {
-            device_state.last_seen = Some(at);
-        }
-        device_state.last_error = poll.error.clone();
-    })?;
+    if !between_logins {
+        inventory::update_state(app, &device.id, |device_state| {
+            device_state.reachable = match (poll.unknown, record.down) {
+                // It answered when it could last be asked. Whether it does
+                // now is not known, and that is shown as what it is.
+                (true, false) => None,
+                // Nor is it up because its first answer after that, or ever,
+                // is a failure, and one does not yet make it down.
+                (false, false) if !poll.ok && device_state.reachable.is_none() => None,
+                (_, down) => Some(!down),
+            };
+            device_state.rtt_ms = rtt_ms;
+            device_state.last_checked = Some(at);
+            if poll.ok {
+                device_state.last_seen = Some(at);
+            }
+            device_state.last_error = poll.error.clone();
+        })?;
+    }
 
     if let Some(up) = poll.transition {
         record_transition(app, &device, &poll, up);
@@ -553,14 +679,22 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         });
     }
 
-    state.device(&device.id, |runtime| runtime.last_poll_mono = Some(tick));
+    state.device(&device.id, |runtime| {
+        runtime.last_poll_mono = Some(tick);
+        runtime.locked_out = locked_out;
+    });
     {
         let mut runtime = state.runtime.lock();
         runtime.polls.record(tick);
     }
     app.publish(
         "monitor.polled",
-        &json!({"device_id": device.id, "at": at, "ok": poll.ok}),
+        &json!({
+            "device_id": device.id,
+            "at": at,
+            // `null` for a poll that says nothing about the device.
+            "ok": (!poll.unknown).then_some(poll.ok),
+        }),
     );
     // Last, after everything this poll found is stored and said: the map is
     // for other features, and it is one more request to an agent that can
@@ -612,6 +746,29 @@ fn cli_due(
     };
     let last = state.device(&device.id, |runtime| runtime.last_cli_mono);
     last.is_none_or(|last| tick - last >= i64::from(cadence) * 1_000)
+}
+
+/// Whether the last login to a device failed and it is not yet called down.
+///
+/// One login that failed is not an outage: somebody may have held the last
+/// free line, or a change may have kept the device busy. For a device that
+/// nothing else is asked of, the minutes after it are no second opinion
+/// either, since nobody asks in them. So it is asked again at the very next
+/// poll, until the damping has its answer. After that the ordinary cadence
+/// holds: every try is a login on somebody's device.
+fn in_doubt(record: &DeviceRecord) -> bool {
+    record.failures > 0 && !record.down
+}
+
+/// What the polls so far have left of a device.
+fn record_of(app: &App, device_id: &str) -> AppResult<DeviceRecord> {
+    Ok(app
+        .store()
+        .get(collections::DEVICES, device_id)?
+        .unwrap_or_else(|| DeviceRecord {
+            device_id: device_id.to_string(),
+            ..DeviceRecord::default()
+        }))
 }
 
 /// The rates of one interface, next to the status row they belong to.
@@ -852,13 +1009,14 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
             let concurrency = settings.concurrency as usize;
             let results = ctx
                 .for_each(ids.clone(), concurrency, |ctx, id| async move {
-                    let poll = poll_device(ctx.app(), &id).await?;
+                    let poll = poll_on_request(ctx.app(), &id).await?;
                     crate::rules::evaluate(ctx.app(), &poll).await;
                     Ok(poll)
                 })
                 .await;
             let mut up = 0;
             let mut down = 0;
+            let mut unknown = 0;
             let mut failed = 0;
             let mut cancelled = 0;
             for (id, result) in ids.iter().zip(&results) {
@@ -871,6 +1029,20 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                     Ok(poll) if poll.ok => {
                         up += 1;
                         ctx.device(id, "info", format!("`{}` answered", poll.device));
+                    }
+                    Ok(poll) if poll.unknown => {
+                        unknown += 1;
+                        ctx.device(
+                            id,
+                            "warn",
+                            format!(
+                                "it is not known whether `{}` answers: {}",
+                                poll.device,
+                                poll.error
+                                    .as_deref()
+                                    .unwrap_or("nothing could be asked of it")
+                            ),
+                        );
                     }
                     Ok(poll) => {
                         down += 1;
@@ -890,8 +1062,13 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                     }
                 }
             }
-            let polled = results.len() - cancelled;
-            let result = json!({"polled": polled, "up": up, "down": down, "failed": failed});
+            let result = json!({
+                "polled": results.len() - cancelled,
+                "up": up,
+                "down": down,
+                "unknown": unknown,
+                "failed": failed,
+            });
             if cancelled > 0 {
                 return ctx.cut_short(result);
             }

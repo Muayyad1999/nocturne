@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::{Gate, Scans, app_on, crash_copy, eventually, lab, lab_at, tick, tick_until};
+use common::{
+    Gate, Scans, app_on, backups, crash_copy, eventually, lab, lab_at, lock_the_vault,
+    open_the_vault, tick, tick_until,
+};
 use nocturne_automation::clock::Clock;
 use nocturne_automation::db;
 use nocturne_automation::state::AutomationState;
@@ -354,6 +357,250 @@ async fn a_schedule_that_did_not_work_for_one_device_ran_and_says_so() {
         (&well["last_ok"], &well["last_error"]),
         (&json!(true), &Value::Null)
     );
+}
+
+/// A backup of `device_ids` every ten minutes.
+async fn save_backup(lab: &nocturne_app::testing::Lab, name: &str, device_ids: Value) -> Value {
+    lab.app
+        .rpc(
+            "schedules.save",
+            json!({"name": name, "when": {"type": "interval", "every_s": 600},
+                   "action": {"method": "config.backup", "params": {"device_ids": device_ids}}}),
+        )
+        .await
+        .expect("schedules.save")
+}
+
+async fn listed(lab: &nocturne_app::testing::Lab) -> Value {
+    lab.app
+        .rpc("schedules.list", json!({}))
+        .await
+        .expect("schedules.list")
+}
+
+/// The night after a restart: the backup comes due, and nobody has typed the
+/// master password yet.
+#[tokio::test(start_paused = true)]
+async fn a_schedule_that_logs_in_waits_for_the_vault_and_runs_once_when_it_is_opened() {
+    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    lock_the_vault(&lab).await;
+    save_backup(&lab, "Nightly backup", json!([lab.id("SW1")])).await;
+    let mut events = lab.app.subscribe();
+
+    tick(1_900).await;
+    assert_eq!(
+        backups(&lab),
+        Vec::<String>::new(),
+        "it could only fail, and that would have used up the slot"
+    );
+    let waiting = listed(&lab).await;
+    assert_eq!(waiting[0]["waits_for_vault"], json!(true), "{waiting:#}");
+    assert!(waiting[0]["last_run_at"].is_null(), "it has not run");
+    assert!(waiting[0]["last_error"].is_null(), "and has not failed");
+    let mut said = 0;
+    while let Ok(event) = events.try_recv() {
+        if event.topic == "schedules.changed" {
+            assert_eq!(event.payload["waits_for_vault"], json!(true));
+            said += 1;
+        }
+    }
+    assert_eq!(said, 1, "a screen hears of it once, not at every tick");
+
+    open_the_vault(&lab).await;
+    tick_until(5, || backups(&lab).len() == 1).await;
+    tick(60).await;
+    assert_eq!(
+        backups(&lab),
+        vec![lab.id("SW1")],
+        "three slots went by, and it is one backup"
+    );
+    let ran = listed(&lab).await;
+    assert!(ran[0].get("waits_for_vault").is_none(), "{ran:#}");
+    assert_eq!(ran[0]["last_ok"], json!(true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_schedule_that_needs_no_credential_runs_behind_a_locked_vault() {
+    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    let simulated = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({"name": "R1", "profile": "test_ios", "transport": "sim",
+                   "lab": {"lab_id": "campus", "node": "R1"}}),
+        )
+        .await
+        .expect("a device of a lab, with nothing to log in with")["id"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    lock_the_vault(&lab).await;
+    save(&lab, json!({"type": "interval", "every_s": 60})).await;
+    save_backup(&lab, "Lab backup", json!([simulated])).await;
+    save_backup(&lab, "Both", json!([simulated, lab.id("SW1")])).await;
+
+    tick(700).await;
+    assert!(scans(&lab) >= 10, "a scan of what is stored asks no device");
+    assert_eq!(
+        backups(&lab),
+        vec![simulated.clone()],
+        "the one of the lab alone"
+    );
+    assert_eq!(
+        listed(&lab)
+            .await
+            .as_array()
+            .expect("schedules")
+            .iter()
+            .filter(|schedule| schedule["waits_for_vault"] == json!(true))
+            .map(|schedule| schedule["name"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!("Both")]
+    );
+}
+
+/// Each kind of work names what it is for in its own way, and the ones held
+/// back for nothing would be missed as much as the ones that fail.
+#[tokio::test(start_paused = true)]
+async fn only_what_would_need_a_stored_password_waits_for_the_vault_whatever_it_is() {
+    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    let created = async |method: &str, params: Value| -> String {
+        let made = lab.app.rpc(method, params).await.expect(method);
+        made["id"].as_str().expect("an id").to_string()
+    };
+    let simulated = created(
+        "devices.create",
+        json!({"name": "R1", "profile": "test_ios", "transport": "sim",
+               "lab": {"lab_id": "campus", "node": "R1"}}),
+    )
+    .await;
+    let community = created(
+        "credentials.create",
+        json!({"name": "Read-only", "snmp_version": "v2c", "snmp_community": "public"}),
+    )
+    .await;
+    let everywhere = created(
+        "tasks.save",
+        json!({"name": "Versions", "select": {"filter": {}},
+               "action": {"type": "commands", "commands": ["show version"]}}),
+    )
+    .await;
+    lock_the_vault(&lab).await;
+    // The scan that is let in is answered.
+    lab.app.state::<Gate>().open(10);
+
+    let commands = json!(["show version"]);
+    let yaml = "steps:\n  - commands: [show version]\n";
+    let cases = [
+        (
+            "waits: a task for every device",
+            "tasks.run",
+            json!({"id": everywhere}),
+        ),
+        (
+            "runs: that task for the lab alone",
+            "tasks.run",
+            json!({"id": everywhere, "device_ids": [simulated]}),
+        ),
+        (
+            "runs: a task that is gone",
+            "tasks.run",
+            json!({"id": "gone"}),
+        ),
+        (
+            "waits: commands",
+            "runner.run",
+            json!({"device_ids": ["SW1"], "commands": commands}),
+        ),
+        (
+            "runs: commands without that device",
+            "runner.run",
+            json!({"filter": {}, "exclude_device_ids": ["SW1"], "commands": commands}),
+        ),
+        (
+            "waits: a playbook",
+            "playbooks.run",
+            json!({"yaml": yaml, "filter": {}}),
+        ),
+        ("waits: a backup of everything", "config.backup", json!({})),
+        (
+            "waits: a collection",
+            "collect.run",
+            json!({"id": lab.id("SW1")}),
+        ),
+        (
+            "waits: a collection of two",
+            "collect.run",
+            json!({"device_ids": [simulated, lab.id("SW1")]}),
+        ),
+        (
+            "runs: a collection in the lab",
+            "collect.run",
+            json!({"id": simulated}),
+        ),
+        (
+            "waits: a scan that asks with a community",
+            "discovery.scan",
+            json!({"targets": "192.0.2.0/30", "snmp_credential_ids": [community]}),
+        ),
+        (
+            "runs: a scan that only knocks",
+            "discovery.scan",
+            json!({"targets": "192.0.2.0/30"}),
+        ),
+    ];
+    for (name, method, params) in &cases {
+        created(
+            "schedules.save",
+            json!({"name": name, "when": {"type": "interval", "every_s": 600},
+                   "action": {"method": method, "params": params}}),
+        )
+        .await;
+    }
+
+    tick(660).await;
+    let rows = listed(&lab).await;
+    let rows = rows.as_array().expect("schedules");
+    assert_eq!(rows.len(), cases.len());
+    for row in rows {
+        let name = row["name"].as_str().expect("a name");
+        let waits = row["waits_for_vault"] == json!(true);
+        assert_eq!(waits, name.starts_with("waits: "), "{row:#}");
+        assert_eq!(row["last_run_at"].is_null(), waits, "{row:#}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_schedule_that_waited_too_long_for_the_vault_moves_on_to_its_next_slot() {
+    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "automation", "value": {"catch_up_within_s": 600}}),
+        )
+        .await
+        .expect("ten minutes");
+    lock_the_vault(&lab).await;
+    let saved = lab
+        .app
+        .rpc(
+            "schedules.save",
+            json!({"name": "Daily backup", "when": {"type": "interval", "every_s": 86_400},
+                   "action": {"method": "config.backup", "params": {}}}),
+        )
+        .await
+        .expect("schedules.save");
+    let id = saved["id"].as_str().expect("an id").to_string();
+    set_due(&lab, &id, MONDAY - 60_000);
+
+    tick(1_200).await;
+    let moved = listed(&lab).await;
+    assert!(moved[0].get("waits_for_vault").is_none(), "{moved:#}");
+    assert!(moved[0]["next_run_at"].as_i64().expect("a next run") > MONDAY + 1_200_000);
+    open_the_vault(&lab).await;
+    tick(30).await;
+    assert!(moved[0]["last_run_at"].is_null());
+    assert!(listed(&lab).await[0]["last_run_at"].is_null(), "not run");
 }
 
 #[tokio::test]

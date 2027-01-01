@@ -293,6 +293,12 @@ const STATE: Record<ForwarderState, { tone: StatusTone; label: string; meaning: 
   idle: { tone: 'info', label: 'Nothing sent yet', meaning: 'On, with nothing sent or tried since it was saved or started.' },
   ok: { tone: 'ok', label: 'Sending', meaning: 'The last send worked.' },
   failing: { tone: 'crit', label: 'Failing', meaning: 'The last send did not work.' },
+  waiting: {
+    tone: 'warn',
+    label: 'Waits for the vault',
+    meaning:
+      'Its URL is in the vault, and that is locked. What is in its queue goes out by itself once somebody has entered the master password.',
+  },
 };
 
 export interface StateView {
