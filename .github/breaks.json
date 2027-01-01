@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a 403 is a wrong password",
+  "file": "crates/nocturne-onvif/src/answer.rs",
+  "old": "(403, _) => Err(status(Kind::Refused,",
+  "new": "(403, _) => Err(status(Kind::NeedsLogin,",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "the longest exposure is the shorter one",
+  "file": "crates/nocturne-onvif/src/setup/image.rs",
+  "old": "            && shortest > longest",
+  "new": "            && shortest > longest * 99.0",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a hyphen at the end of a name",
+  "file": "crates/nocturne-onvif/src/setup/names.rs",
+  "old": "label.starts_with('-') || label.ends_with('-')",
+  "new": "label.starts_with('-')",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ }
+]
