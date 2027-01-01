@@ -284,7 +284,7 @@ fn what_it_did(draft: &Draft, mark: Mark, of: &[Ref]) -> Status {
 }
 
 /// The name an operation gives to what it makes.
-fn tmp_of(op: &Op) -> Option<&str> {
+pub(crate) fn tmp_of(op: &Op) -> Option<&str> {
     match op {
         Op::Place(PlaceOp::Save(op)) => op.tmp.as_deref(),
         Op::Contact(ContactOp::Save(op)) => op.tmp.as_deref(),

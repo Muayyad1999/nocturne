@@ -85,6 +85,14 @@ pub struct Forgotten {
     /// Where it still stands: the audit trail is never rewritten.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kept_in: Vec<String>,
+    /// How many pasted lists that wait to be written had it in them. They are
+    /// gone, whoever pasted them: each has to be pasted again, without it.
+    #[serde(skip_serializing_if = "is_none")]
+    pub lists: usize,
+}
+
+fn is_none(count: &usize) -> bool {
+    *count == 0
 }
 
 /// One step of the history as it reads from now on.
@@ -104,6 +112,8 @@ pub(crate) struct Forgetting {
     /// Records that keep their step: only the words of an import, kept beside
     /// them, had the text in it, or the loose end of a cable.
     pub(super) rows: Vec<Arc<Row>>,
+    /// What is gone, for the lists that wait on the shelf.
+    texts: BTreeSet<String>,
 }
 
 /// One at a time.
@@ -154,16 +164,30 @@ pub async fn forget(app: &App, caller: &Caller, params: ForgetParams) -> AppResu
         Ok(false) => tracing::warn!("another program reads the database: its log is still there"),
         Err(err) => tracing::warn!("the log of the database could not be emptied: {err}"),
     }
-    let forgetting = prepared.forgetting.unwrap_or_default();
+    let Forgetting { steps, texts, .. } = prepared.forgetting.unwrap_or_default();
+    // A list that waits would bring it back when it is written. Those of
+    // everybody are looked through, and they can be many megabytes.
+    let lists = {
+        let app = app.clone();
+        let texts: Vec<String> = texts.iter().map(|one| one.to_lowercase()).collect();
+        blocking(move || {
+            Ok(app.state::<super::Door>().shelf.forget(|text| {
+                let text = text.to_lowercase();
+                texts.iter().any(|one| found_in(&text, None, one).is_some())
+            }))
+        })
+        .await?
+    };
     let titles = erase.what == What::Name && !is_a_person(&erase.of);
     Ok(Forgotten {
         instead,
-        steps: forgetting.steps.len(),
-        kept_in: if titles && !forgetting.steps.is_empty() {
+        steps: steps.len(),
+        kept_in: if titles && !steps.is_empty() {
             vec!["the audit trail, in the titles of what was done to it".into()]
         } else {
             Vec::new()
         },
+        lists,
     })
 }
 
@@ -318,7 +342,11 @@ async fn prepare(
     prepared.action = "places.forget";
     prepared.for_good = Some("What is forgotten is gone for good".into());
     prepared.about = vec![erase.of.clone()];
-    prepared.forgetting = Some(Forgetting { steps, rows });
+    prepared.forgetting = Some(Forgetting {
+        steps,
+        rows,
+        texts: erase.stood.texts.clone(),
+    });
     prepared.answer.hash = hash::of(prepared.base.records.step, ops_hash, &prepared.changes);
     prepared.answer.counts.count(Status::Changed);
     prepared.answer.ops.push(AppliedOp {

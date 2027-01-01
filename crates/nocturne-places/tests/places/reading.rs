@@ -20,11 +20,17 @@ fn kept(world: &World) -> String {
             let row = SheetRow {
                 ops: vec![Op::read(op).unwrap()],
                 quote: Some(format!("{name};Bldg C")),
+                ..SheetRow::default()
             };
             (n, row)
         })
         .collect();
-    world.app.state::<Door>().shelf.keep(Sheet { rows }).0
+    let sheet = Sheet {
+        rows,
+        ..Sheet::default()
+    };
+    let who = nocturne_places::out::caller(&world.app).who;
+    world.app.state::<Door>().shelf.keep(&who, sheet).0
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@ use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Names, Ref, RefKind};
 use nocturne_cabling::model::{How, Who};
 use nocturne_cabling::op::{GearOp, MAX_OPS, Op, PlaceOp};
+use nocturne_cabling::read::{Holder, Keep};
 use nocturne_cabling::rules::{Code, Level, clean_name, clean_note};
 use serde_json::{Map, Value, json};
 
@@ -19,7 +20,9 @@ use super::{Make, hash, too_many};
 use crate::ops::{self, Moment, Outcome, Ran, SecretMove};
 use crate::out::Caller;
 use crate::picture::{Change, Draft, Picture, View};
-use crate::secret::Text;
+use crate::read;
+use crate::read::logins::{self, Login};
+use crate::secret::{self, Text};
 use crate::settings::{self, PlacesSettings};
 
 /// Everything a step will write, and what is answered.
@@ -45,6 +48,8 @@ pub(crate) struct Prepared {
     pub secrets: Vec<SecretMove>,
     /// … and those that go into it with this step.
     pub texts: Vec<Text>,
+    /// Logins of a list that go to Credentials with it.
+    pub logins: Vec<Login>,
     /// Places that are part of another one now, and which.
     pub merged: Vec<(Ref, Ref)>,
     /// A text that goes from everywhere. What it stood in is then not kept
@@ -94,6 +99,7 @@ impl Prepared {
             sites: Sites::default(),
             secrets: Vec::new(),
             texts: Vec::new(),
+            logins: Vec::new(),
             merged: Vec::new(),
             forgetting: None,
             about: Vec::new(),
@@ -122,7 +128,7 @@ impl Prepared {
 impl Request {
     /// The parts of it that are texts and times.
     pub(super) fn checked(mut self) -> AppResult<Request> {
-        if self.items.is_empty() {
+        if self.items.is_empty() && self.held.is_empty() {
             return Err(AppError::invalid("There is nothing to do: `ops` is empty"));
         }
         if self.items.len() > MAX_OPS {
@@ -187,6 +193,7 @@ pub(super) async fn list(
     request: &Arc<Request>,
     ops_hash: &str,
 ) -> AppResult<Prepared> {
+    read::does_the_same(app, caller, &base, request, ops_hash).await?;
     let settings = Arc::new(settings::get(app)?);
     let now = now_ms();
     let moment = Moment {
@@ -202,6 +209,7 @@ pub(super) async fn list(
         quotes,
     } = work(&base, request, &moment).await?;
     explain_what_is_gone(app, request, &mut outcomes)?;
+    let (texts, logins) = held_back(app, request, &mut draft, &moment, &outcomes)?;
     let sites = sites::plan(
         app,
         &base,
@@ -229,6 +237,9 @@ pub(super) async fn list(
             "Filled the Site of {}",
             ops::counted(sites.writes.len(), "device")
         );
+    }
+    if prepared.title.is_empty() && !(texts.is_empty() && logins.is_empty()) {
+        prepared.title = "Kept codes and passwords of a list".into();
     }
     only_filled(&sites, prepared.draft.view(), &mut outcomes);
     prepared.how = request.how;
@@ -272,9 +283,67 @@ pub(super) async fn list(
             problems: outcome.problems,
         });
     }
+    if !logins.is_empty() {
+        answer.touches.push(format!(
+            "{} to Credentials. Taking the step back leaves {} there.",
+            match logins.len() {
+                1 => "1 login goes".into(),
+                all => format!("{all} logins go"),
+            },
+            if logins.len() == 1 { "it" } else { "them" }
+        ));
+        if prepared.changes.is_empty() && sites.writes.is_empty() {
+            prepared.for_good = Some("The logins are in Credentials. Remove them there".into());
+        }
+    }
+    prepared.texts = texts;
+    prepared.logins = logins;
     prepared.sites = sites;
     prepared.answer = answer;
     Ok(prepared)
+}
+
+/// What a list had that must be in no record: what is for the vault is named
+/// beside its record here, and goes there when the step is written.
+fn held_back(
+    app: &App,
+    request: &Request,
+    draft: &mut Draft,
+    moment: &Moment,
+    outcomes: &[Outcome],
+) -> AppResult<(Vec<Text>, Vec<Login>)> {
+    if request.held.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut made: HashMap<&str, &Ref> = HashMap::new();
+    let mut stopped: HashSet<u32> = HashSet::new();
+    for (item, outcome) in request.items.iter().zip(outcomes) {
+        if outcome.status == Status::Stopped {
+            stopped.extend(item.row);
+        } else if let (Some(tmp), Some(of)) = (ops::tmp_of(&item.op), outcome.of.first()) {
+            made.insert(tmp, of);
+        }
+    }
+    let mut texts = Vec::new();
+    let mut logins = Vec::new();
+    for (row, held) in &request.held {
+        let of = match &held.of {
+            Holder::There(of) => Some(of),
+            Holder::New(tmp) => made.get(tmp.as_str()).copied(),
+        };
+        let Some(of) = of.filter(|_| !stopped.contains(row)) else {
+            continue;
+        };
+        match &held.to {
+            Keep::Vault(name) => {
+                let text = secret::from_a_list(draft, moment, of, name, &held.text)
+                    .map_err(|err| AppError::invalid(format!("Row {row}: {}", err.message)))?;
+                texts.push(text);
+            }
+            Keep::Credentials { .. } => logins.push((draft.view().name(of), held.clone())),
+        }
+    }
+    Ok((texts, logins::new_ones(app, &logins)?))
 }
 
 /// The devices that were put where they are now, whether or not they were

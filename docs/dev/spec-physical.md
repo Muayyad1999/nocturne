@@ -382,12 +382,36 @@ broken or a sleeper; something marked "do not touch".
 
 ### Text that becomes operations
 
-`places.read {text? | file_id?, as?, in?: Ref, columns?, take?: {column:
-'theirs'}}` → `{id, as, columns, rows: [{n, status, cells: [{column, problem?,
-near?}]}], counts, will_make, hash}`. It writes nothing. The page shows the
-counts and the rows with an open question first, and sends back only the `id`
-and what the person changed, never the whole list again; a reading is kept for
-an hour.
+`places.read {text? | file?: {name?, base64}, id?, encoding?, as?, in?, kind?,
+separator?, header?, columns?, kinds?, answers?, take?, cells?, leave?, order?,
+show?, offset?, limit?}` → `{id, until, as, columns, questions, counts,
+differing, will_make, rows: [{n, status, say, cells, asks?, problems?,
+pairs?}], total, menu, choices, hash?, sites?, touches?, vault_locked?,
+step?}`; every field stands in `ui/src/api/types/places/read.ts`. It writes
+nothing. A file is sent along as it is (8 MB at most) and not uploaded first:
+it may have passwords in it, and lies on no disk.
+
+What nobody said is guessed, and the guess stands in the answer. A question is
+asked once for all the rows it is about (`questions`, answered with `answers:
+{[ask]: answer}`). After that the page sends the `id` and only what the person
+changed: an object key by key, `null` to take a key back; each answer is the
+list read again. The door looks at every row in the same call, so a row is
+*ask*, *stopped*, *new*, *changed*, *differs*, *same*, *left* or *skipped* (a
+title, a total, the headings), and `hash` is of exactly what would be written:
+`places.apply {reading: {id}, hash}` is one step, whatever came in.
+
+A reading is its own person's, is kept for an hour in memory, and each
+`places.read` begins that hour anew. `places.readings {drop?}` lists those that
+are not written or have something open, for *Go on*. `places.read.rest {id,
+leave?}` is the CSV of what is not written, with what is open in its last
+column; it can be pasted again. If somebody wrote something since a list was
+read, or a device came to the inventory or is called otherwise there, it is
+read again before it is written, and refused with `conflict` if it would do
+something else by now: one list in two windows is written once, and a switch
+found in the meantime is not made a second time. Ten lists of one person wait
+at once, and all lists together take 256 MB at most: the eleventh list pushes
+out the oldest of the same person, and where memory is short, whoever's lists
+take the most give up their oldest.
 
 * **Ports**: `1-24`, `24-1`, `1-47/2`, `odd 1-24`, `1,3,7-12`, `Gi1/0/[1-24]`,
   with `rear`; labels `A-[101-124]`. A bare number is the one printed on the
@@ -400,28 +424,66 @@ an hour.
   'units'`): `SW-B1 42, SW-B2 41, Panel A 40`; (`as: 'rack'`): `Rack 1, wall,
   12`.
 * **A table**: tabs, semicolons, commas or `sep=`; UTF-8, UTF-16, Windows-1252;
-  with or without a header. It recognises places (also an indented list, or `HQ
-  / Building B / Floor 2 / Closet 2A` in a cell), equipment, boxes, ports,
-  cables, jacks, racks, contacts, from the header words, then from the cells.
-  The guess is a menu over the column; an unknown column can become an own
-  field; the choice is remembered for the next table with that header. One row
-  may make several things. From D10 on a workbook is read whole: each sheet is
-  a table, a sheet named like a place is the place of its rows, a merged cell
-  counts for every row it covers, and a front drawn in cells (a row of numbers,
-  names above or below it) is read as ports.
+  with or without a header, which may be in English, German, French, Spanish or
+  Arabic; bytes of another old encoding are guessed, said to be a guess, and
+  the other encodings offered. It recognises places (also an indented list, in
+  which what stands in a line says what the line is, or `HQ / Building B /
+  Floor 2 / Closet 2A` in a cell), equipment, boxes, ports, cables, jacks,
+  racks, contacts, from the header words, then from the cells. The guess is a
+  menu over the column; an unknown column can become an own field; what was
+  said of the columns is remembered, for each person, when the list is written,
+  for the next table with that header. One row may make several things. A row
+  that is left out takes along what stands in it; one that hangs on a row left
+  out is named. A contact that comes again with another number is stopped in
+  its second row: one person or two, no number is lost. One table a building, each with its name above the same
+  headings, is one list. One blank is enough between the name of a device, an
+  address or a MAC address and the place behind it; an address by which nothing
+  is found is said to be one, and is not written. One thing in several lines
+  (`Switch: SW-1`, below it `Building: B`) is refused until D10, in words that
+  say which shape is read; so are two tables with different headings in one
+  text, a column for each building with its switches below, JSON and the source
+  of a web page. `Building B: SW-1, SW-2` is a place and what it holds. What a
+  chat puts in front of a line (day, time, who) is taken off. A floor `-1` is
+  never floor 1. 56 lists and what becomes of each are kept in
+  `crates/nocturne-cabling/fixtures/lists`. From D10 on a workbook is read
+  whole: each sheet is a table, a sheet named like a place is the place of its
+  rows, a merged cell counts for every row it covers, and a front drawn in
+  cells (a row of numbers, names above or below it) is read as ports.
+* **Two things are asked because nothing in the text can say them.** `POE-01 B`,
+  `POE-02 B`, `POE-03 C`, as somebody types forty switches into a phone: where
+  every line but a title has one blank with a letter or a number behind it, and
+  that comes again in the list or is a building there is, one question (`behind
+  the blank`) asks whether it is the building; the answer is remembered for the
+  next such list, as what is said of columns is. A single such line among others
+  is a name, and so are `SW-1 A`, `SW-1 B`. And a column without a heading in
+  which the same number stands in every row, or only such as switches have
+  ports (8, 16, 24, 48), and with no place beside it (`number:<column>`): how
+  many ports, or which building.
 * **A column that looks like a secret is never taken as text**, by its heading
-  (password, PIN, code, key, community) or by its cells. The page offers: door
-  codes to the vault (`places.secret.set`), logins to Credentials (with the
-  right `logins`), or leave it out, which is what happens when nobody chooses.
-  A note or a field that looks like one asks "keep this in the vault?" before
-  it is saved.
+  (password, PIN, code, key, community, and their Arabic, German, French and
+  Spanish words) or by its cells; `admin/…`, an address with a login in it
+  (`rtsp://user:…@`) and whatever stands behind a column of `admin` count too. `offers` has what can
+  become of it: `vault:<name>`, a code kept with its place or thing,
+  `credentials`, a login of Nocturne (with the right `logins`, once people sign
+  in), or `leave`, which is what happens when nobody chooses. A note or a field
+  that looks like one asks "keep this in the vault?" (`held:<column>`) and is
+  left out until somebody says so. A line above the rows that says where they
+  are and reads like one (`Building B PIN 4711`) makes no place, and its rows
+  are stopped until it is corrected. Such a text is in no answer, event, error or
+  history and not in the CSV of what is left; it goes to the vault with the
+  step, and back out of it if the step cannot be written. Things with one user
+  name and password get one login, and one that is there is not made again. A
+  step that is taken back leaves the logins, and says so beforehand.
 * **The second time** a row finds its thing by code, inventory name, serial,
   asset number, then name within its place. What was empty is filled; what
   differs is shown with both values and **stays as it is** unless "take theirs"
   is ticked for the row, the column or all. So the same sheet can come every
   week.
 * Near names are offered and never taken: "No switch SW-COER. SW-CORE? Use for
-  all 4 rows". Rows with problems leave as a CSV. What came in is `how:
+  all 4 rows". The number behind a name nothing has is the port of a new panel,
+  switch, router or firewall that is numbered already (`Panel A 7`), and a part
+  of the name elsewhere (`Patch panel 7`); one answer says otherwise for all
+  rows. What came in is `how:
   import`, by the person who imported, with the original wording beside it
   (`src.quote`), whoever the file says wrote it.
 
@@ -1439,12 +1501,13 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, keep_off, basis}]`, `keep_off` whether, not why | s | thing | 1 |
 | `places.summary` | `{level: 'building'\|'closet', in?}` → `[{ref, worst, lines: [{text, ref}], devices: {answers, silent, not_asked, unknown}, ports?: {up, down, unknown}, findings?, not_written?, unnamed?, tickets?}]`; a count nobody can make yet is absent | s | narrow | 1 |
 | `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
-| `places.apply`, `.undo`, `.read` | "One door"; another person's step: `a` | by op, d, d | thing | 1 |
+| `places.apply`, `.undo`, `.read` | "One door", "Text that becomes operations"; another person's step: `a` | by op, d, d | thing | 1 |
+| `places.read.rest`, `.readings` | "Text that becomes operations" | d | own | 1 |
 | `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
 | `places.history` | `{ref?, step?, by?, since?, kinds?}` → rows `{step, at, by, title, how, refs, count, undoes?, undone_by?, can_undo, why_not?}`; of one step also `changes`: its rows before and after, 2,000 at most, and `cut?`: how many more | s | narrow | 1 |
 | `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views, what their screens show, and `recent`, the last places they put something in | s | own | 1 |
 | `places.contacts` | `{q?}` → `[{ref, name, phone?, private?, doors, rev}]`, by name, or a number with any gaps | f | narrow | 1 |
-| `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec 2026" stands there instead → `{instead, steps, kept_in?}`: where it still stands, because the audit trail is never rewritten | a | thing | 1 |
+| `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec 2026" stands there instead → `{instead, steps, kept_in?, lists?}`: where it still stands, because the audit trail is never rewritten, and how many pasted lists that waited had it and were let go | a | thing | 1 |
 | `places.secret.set`, `.names`, `.show` | `{ref, name?, text, wifi?}`, `text: null` takes it away → as `apply`; `{ref}` → `[{name, wifi, changed_at, by, of?}]`, never a text; `{ref, name?}` → `{text, hide_at, of?, scan?}`, 30 s, written down with what and which | d, s, f | thing | 1 |
 | `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs, written, seen, leans, since, story, offers: [Offer]}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
 | `review.settle` | `{keys, do, story?, why?, until?, dry_run?}` → as `apply`; 20 at once, more are shown first | d | thing | 1 |
@@ -1706,9 +1769,11 @@ computer" and may do all.
   search or an answer to the assistant.
 * **Forgetting**: `places.forget` clears a text in the record and in every row
   of the history ("removed on 25 Dec"); a place's name also in the Sites that
-  were written with it. In the database file what a step replaces is
-  overwritten, and the write-ahead log is emptied after it; copies made before
-  keep it. Sightings, runs and steps have an end of their own in Settings.
+  were written with it. A pasted list that waits and has it is let go, whoever
+  pasted it, and they are told to paste it again. In the database file what a
+  step replaces is overwritten, and the write-ahead log is emptied after it;
+  copies made before keep it. Sightings, runs and steps have an end of their own
+  in Settings.
 * **Assistant**: `where_is` (takes over `locate_host`), `look_up_places` (one
   tool over the starred methods), `propose_records` (`review.suggest`, asks
   first). It writes no record. Its suggestions may only add or fill what is

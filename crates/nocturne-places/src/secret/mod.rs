@@ -20,12 +20,13 @@ use nocturne_cabling::model::{
     Body, DOOR_CODE, Gear, MAX_SECRET_NAME, MAX_SECRETS, Rec, Row, Secret, Who,
 };
 use nocturne_cabling::op::{Right, Said};
+use nocturne_cabling::read::InVault;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::door::{Applied, Inner, Named, inner};
-use crate::ops::{SecretMove, not_there, one_named, refused};
+use crate::ops::{Moment, SecretMove, not_there, one_named, refused};
 use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};
 use crate::picture::{self, Change, Draft, View};
 use crate::tree::Rows;
@@ -192,37 +193,19 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
         let Some(rec) = body.rec_mut() else {
             return Err(AppError::invalid(format!("{holder} keeps no codes")));
         };
-        let there = rec
-            .secrets
-            .iter()
-            .position(|secret| same_name(&secret.name, &called));
-        let (did, name, for_good) = match (&params.text, there) {
-            (Some(_), Some(at)) => {
-                let secret = &mut rec.secrets[at];
-                // Two within one millisecond are two all the same: with one
-                // time the record would say what it said, and that is no step.
-                secret.changed_at = moment.at.max(secret.changed_at + 1);
-                secret.by = moment.who.clone();
-                secret.wifi = params.wifi.unwrap_or(secret.wifi);
-                ("Changed", secret.name.clone(), true)
+        let (did, name, for_good) = match &params.text {
+            Some(_) => {
+                let (name, was_there) = write_down(rec, &called, params.wifi, moment)
+                    .ok_or_else(|| AppError::invalid(too_many(&holder)))?;
+                (if was_there { "Changed" } else { "Set" }, name, was_there)
             }
-            (Some(_), None) => {
-                if rec.secrets.len() >= MAX_SECRETS {
-                    return Err(AppError::invalid(format!(
-                        "{holder} has {MAX_SECRETS} of them already, and that is the most"
-                    )));
-                }
-                rec.secrets.push(Secret {
-                    name: called.clone(),
-                    wifi: params.wifi.unwrap_or_default(),
-                    changed_at: moment.at,
-                    by: moment.who.clone(),
-                });
-                ("Set", called.clone(), false)
-            }
-            (None, Some(at)) => ("Took away", rec.secrets.remove(at).name, true),
-            (None, None) => {
-                return Err(not_there(format!("{holder} has nothing called “{called}”")));
+            None => {
+                let there = rec
+                    .secrets
+                    .iter()
+                    .position(|secret| same_name(&secret.name, &called))
+                    .ok_or_else(|| not_there(format!("{holder} has nothing called “{called}”")))?;
+                ("Took away", rec.secrets.remove(there).name, true)
             }
         };
         let blank =
@@ -249,6 +232,108 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
     })
     .await?;
     Ok(applied)
+}
+
+/// That there is one, and who wrote it when. Answers with what it is called
+/// there, and whether it was there before; with nothing where there are as
+/// many as may be.
+fn write_down(
+    rec: &mut Rec,
+    called: &str,
+    wifi: Option<bool>,
+    moment: &Moment,
+) -> Option<(String, bool)> {
+    if let Some(secret) = rec
+        .secrets
+        .iter_mut()
+        .find(|secret| same_name(&secret.name, called))
+    {
+        // Two within one millisecond are two all the same: with one time the
+        // record would say what it said, and that is no step.
+        secret.changed_at = moment.at.max(secret.changed_at + 1);
+        secret.by = moment.who.clone();
+        secret.wifi = wifi.unwrap_or(secret.wifi);
+        return Some((secret.name.clone(), true));
+    }
+    if rec.secrets.len() >= MAX_SECRETS {
+        return None;
+    }
+    rec.secrets.push(Secret {
+        name: called.to_owned(),
+        wifi: wifi.unwrap_or_default(),
+        changed_at: moment.at,
+        by: moment.who.clone(),
+    });
+    Some((called.to_owned(), false))
+}
+
+fn too_many(holder: &str) -> String {
+    format!("{holder} has {MAX_SECRETS} of them already, and that is the most")
+}
+
+/// Of a text from a list whether it is short enough for a code.
+pub(crate) fn fits(text: &str) -> AppResult<InVault> {
+    Ok(if text.chars().count() > MAX_TEXT {
+        InVault::Cannot(format!("It has more than {MAX_TEXT} characters."))
+    } else {
+        InVault::Goes
+    })
+}
+
+/// What the vault says of a text from a list that is to go beside a record
+/// which is there.
+pub(crate) fn would_go(
+    app: &App,
+    view: &View<'_>,
+    of: &Ref,
+    name: &str,
+    text: &str,
+) -> AppResult<InVault> {
+    let (InVault::Goes, Some(rec)) = (fits(text)?, rec(view, of)) else {
+        return fits(text);
+    };
+    let there = rec
+        .secrets
+        .iter()
+        .find(|secret| same_name(&secret.name, name));
+    Ok(match there {
+        None if rec.secrets.len() >= MAX_SECRETS => {
+            InVault::Cannot(format!("{}.", too_many(&view.name(of))))
+        }
+        None => InVault::Goes,
+        // What is behind a lock is not known, so it is not called the same.
+        Some(_) if app.vault().state() == VaultState::Locked => InVault::Other,
+        Some(secret) => match app.vault().get(&key(of, &secret.name))? {
+            Some(there) if *there == text => InVault::Same,
+            _ => InVault::Other,
+        },
+    })
+}
+
+/// Put a text from a list beside a record of a step that is being made.
+pub(crate) fn from_a_list(
+    draft: &mut Draft,
+    moment: &Moment,
+    of: &Ref,
+    name: &str,
+    text: &str,
+) -> AppResult<Text> {
+    let mut body = match draft.view().records.row(of) {
+        Some(row) => row.body.clone(),
+        None => Body::Gear(Gear::default()),
+    };
+    let holder = draft.view().name(of);
+    let Some(rec) = body.rec_mut() else {
+        return Err(AppError::invalid(format!("{holder} keeps no codes")));
+    };
+    let (name, _) =
+        write_down(rec, name, None, moment).ok_or_else(|| AppError::invalid(too_many(&holder)))?;
+    draft.write(of, body);
+    Ok(Text {
+        of: of.clone(),
+        key: key(of, &name),
+        text: Zeroizing::new(text.to_owned()),
+    })
 }
 
 /// Its own, and for a place those of the places above it: whoever stands at

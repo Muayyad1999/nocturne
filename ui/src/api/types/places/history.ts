@@ -113,4 +113,9 @@ export interface Forgotten {
   steps: number;
   /** Where it still stands, in words: the audit trail is never rewritten. */
   kept_in?: string[];
+  /**
+   * How many pasted lists that waited to be written had it in them. They are
+   * gone, whoever pasted them: each has to be pasted again, without it.
+   */
+  lists?: number;
 }

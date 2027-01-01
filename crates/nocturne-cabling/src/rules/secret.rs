@@ -15,9 +15,22 @@ const HEADINGS: &[&str] = &[
     "pwd",
     "pass",
     "kennwort",
+    "kennw",
+    "passw",
+    "zugangsdaten",
     "motdepasse",
     "contrasena",
     "senha",
+    "كلمةالسر",
+    "كلمةالمرور",
+    "الرقمالسري",
+    "باسورد",
+    "رمز",
+    "الرمز",
+    "رمزالدخول",
+    "رمزالمرور",
+    "mdp",
+    "clave",
     "pin",
     "secret",
     "geheimnis",
@@ -37,6 +50,11 @@ const HEADINGS: &[&str] = &[
     "passphrase",
     "wifikey",
     "wlankey",
+    "wlanschlussel",
+    "wlanschluessel",
+    "wpakey",
+    "snmpro",
+    "snmprw",
     "enable",
     "enablesecret",
     "credential",
@@ -56,6 +74,10 @@ const HARMLESS: &[&str] = &[
     "colorcode",
     "barcode",
     "qrcode",
+    "رمزالجهاز",
+    "رمزالمبنى",
+    "رمزالمنتج",
+    "الرمزالبريدي",
 ];
 
 /// Whether the heading of a column says that secrets stand under it.
@@ -90,6 +112,7 @@ pub fn heading_is_secret(heading: &str) -> bool {
 /// `password: hunter2`, `door code is 12#34`. Says what it looked like.
 pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
     const LEADS: &[(&str, &str)] = &[
+        ("passwords", "a password"),
         ("password", "a password"),
         ("passwort", "a password"),
         ("kennwort", "a password"),
@@ -97,6 +120,20 @@ pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
         ("passwd", "a password"),
         ("pwd", "a password"),
         ("pw", "a password"),
+        ("pass", "a password"),
+        ("mot de passe", "a password"),
+        ("contraseña", "a password"),
+        ("كلمة السر", "a password"),
+        ("كلمه السر", "a password"),
+        ("كلمة المرور", "a password"),
+        ("كلمه المرور", "a password"),
+        ("الرقم السري", "a password"),
+        ("رمز الدخول", "a password"),
+        ("رمز المرور", "a password"),
+        ("رمز الباب", "a door code"),
+        ("رمز", "a code"),
+        ("mdp", "a password"),
+        ("باسورد", "a password"),
         ("pin", "a PIN"),
         ("door code", "a door code"),
         ("entry code", "a door code"),
@@ -127,22 +164,100 @@ pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
                 .trim_start()
                 .trim_start_matches([':', '='])
                 .trim_start();
-            let value = value.strip_prefix("is ").unwrap_or(value);
+            let behind_a_verb = ["is ", "are ", "ist ", "lautet "]
+                .iter()
+                .find_map(|verb| value.strip_prefix(verb));
+            // `Passwort ist Sommer` is one, `the password is on the back` is
+            // not: a word of a sentence is written small.
+            let is_written_large = behind_a_verb.is_some_and(|value| {
+                let at = lower.len() - value.len();
+                lower.len() == text.len()
+                    && text
+                        .get(at..)
+                        .is_some_and(|value| value.starts_with(char::is_uppercase))
+            });
+            let value = behind_a_verb.unwrap_or(value);
             let word: String = value
                 .chars()
-                .take_while(|ch| !ch.is_whitespace() && !matches!(ch, ',' | ';' | ')'))
+                .take_while(|ch| !ch.is_whitespace() && !matches!(ch, ',' | ';' | ')' | '،' | '؛'))
                 .collect();
-            let digits = word.chars().filter(char::is_ascii_digit).count();
+            let digits = word.chars().filter(|ch| ch.is_numeric()).count();
             // A word after a colon is one; without it only what has the shape
             // of a code: "code 4711#", and not "pin the cable to the wall".
+            let is_a_password = matches!(*what, "a password" | "a key" | "an SNMP community");
             if (sign && word.chars().count() >= 3)
+                || (is_written_large && is_a_password && word.chars().count() >= 4)
                 || (digits >= 3 && digits * 2 >= word.chars().count())
+                // "password hunter2": nothing else is written so behind it.
+                || (is_a_password && digits > 0 && word.chars().count() >= 5)
             {
+                return Some(what);
+            }
+            // `password of all of them is Summer2024`, `passwords (all): Summer2024`.
+            let is_further_on = *what == "a password"
+                && [" is ", " are ", " ist ", ": ", " = "].iter().any(|sign| {
+                    after.split_once(sign).is_some_and(|(_, value)| {
+                        let word = value.split_whitespace().next().unwrap_or_default();
+                        word.chars().count() >= 6
+                            && word.contains(char::is_alphabetic)
+                            && word.contains(char::is_numeric)
+                            && !word.contains('-')
+                    })
+                });
+            if is_further_on {
                 return Some(what);
             }
         }
     }
-    None
+    has_a_login(&lower).then_some("a user name and a password")
+}
+
+/// `rtsp://admin:hunter2@10.0.0.5/live`, as cameras want it, or
+/// `admin/hunter2`: nobody calls it a password, and it is one.
+fn has_a_login(lower: &str) -> bool {
+    let in_an_address = lower.match_indices("://").any(|(at, sign)| {
+        let rest = &lower[at + sign.len()..];
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        rest[..end]
+            .rsplit_once('@')
+            .and_then(|(login, _)| login.split_once(':'))
+            .is_some_and(|(name, password)| {
+                !name.contains('/') && !password.is_empty() && !password.contains('/')
+            })
+    });
+    // Alone, a word behind a user name is one only if it looks like one: with
+    // letters and digits. `Admin: Room 4` is about a person.
+    let is_pair = |name: &str| {
+        lower.match_indices(name).any(|(at, _)| {
+            let word_before = lower[..at].chars().next_back();
+            let Some((sign, word)) = lower[at + name.len()..]
+                .trim_start()
+                .split_at_checked(1)
+                .filter(|(sign, _)| matches!(*sign, "/" | ":" | "|"))
+            else {
+                return false;
+            };
+            let word = word.split_whitespace().next().unwrap_or_default();
+            !sign.is_empty()
+                && !word_before.is_some_and(char::is_alphanumeric)
+                && word.chars().count() >= 5
+                && word.contains(|ch: char| ch.is_ascii_digit())
+                && word.contains(char::is_alphabetic)
+        })
+    };
+    // `admin admin123`: the name once more, with a number behind it.
+    let is_doubled = |name: &str| {
+        let mut words = lower.split(|ch: char| ch.is_whitespace() || ch == ',');
+        words.any(|word| word == name)
+            && words.next().is_some_and(|word| {
+                word.strip_prefix(name)
+                    .is_some_and(|rest| rest.contains(|ch: char| ch.is_ascii_digit()))
+            })
+    };
+    in_an_address
+        || ["admin", "administrator", "root", "ubnt"]
+            .into_iter()
+            .any(|name| is_pair(name) || is_doubled(name))
 }
 
 #[cfg(test)]
@@ -164,6 +279,13 @@ mod tests {
             "WiFi key",
             "Login",
             "Entry code (night)",
+            "Mot de passe",
+            "Zugangsdaten",
+            "Kennw.",
+            "WLAN-Schlüssel",
+            "SNMP RO",
+            "كلمة السر",
+            "كلمة المرور",
         ] {
             assert!(heading_is_secret(heading), "{heading}");
         }
@@ -190,6 +312,22 @@ mod tests {
             ("the door code is 12#34", "a door code"),
             ("Password: hunter2", "a password"),
             ("pw=letmein", "a password"),
+            ("the password hunter2, ask Bob", "a password"),
+            ("all passwords are Summer2024", "a password"),
+            ("رمز الباب ٤٧١١", "a door code"),
+            ("PSK hunter2", "a key"),
+            ("Passwort ist Sommer", "a password"),
+            ("The password of all of them is Summer2024", "a password"),
+            ("user admin pass Sommer12", "a password"),
+            ("admin admin123", "a user name and a password"),
+            ("community hunter2", "an SNMP community"),
+            ("كلمه السر: hunter", "a password"),
+            (
+                "rtsp://admin:hunter@10.0.0.5/live",
+                "a user name and a password",
+            ),
+            ("see admin / Hunter2", "a user name and a password"),
+            ("كلمة السر: 4711", "a password"),
             ("alarm code 998877, ask Bob", "an alarm code"),
             ("community: public1", "an SNMP community"),
         ] {
@@ -200,6 +338,18 @@ mod tests {
             "key hangs behind the door",
             "area code of the phone is odd",
             "coded blue",
+            "password reset in 2024",
+            "the password is on the back",
+            "the password of SW-1 is known to CAM-2",
+            "pass the cable through the wall",
+            "Admin SW-01",
+            "admin administrates 12 rooms",
+            "http://10.0.0.5:8080/a@b",
+            "https://example.org/wiki",
+            "mail admin@example.org",
+            "Admin: Room 4",
+            "admin/office",
+            "sysadmin:hunter2x",
             "Ask Bob for the door code",
             "Spinning fan, 4711 rpm",
             "",
