@@ -1,0 +1,17 @@
+source: HTTP API 3.35, 4.11.1
+mark: doc
+status: 200
+type: text/plain
+
+found=2
+items[0].RecNo=789
+items[0].Time=2026-12-25 08:59:10
+items[0].Type=ClearLog
+items[0].User=admin
+items[1].RecNo=790
+items[1].Time=2026-12-25 08:59:21
+items[1].TimeRealUTC=2026-12-25T07:59:21Z
+items[1].Type=SaveConfig
+items[1].User=System
+items[1].Detail.Compression=H.264->MJPG
+items[1].Detail.Data=Encode

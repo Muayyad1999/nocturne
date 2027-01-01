@@ -3813,9 +3813,11 @@ dependencies = [
  "anyhow",
  "dirs",
  "futures",
+ "icu_normalizer",
  "nocturne-app",
  "nocturne-suite",
  "parking_lot",
+ "regex",
  "rfd",
  "serde",
  "serde_json",
@@ -3877,17 +3879,23 @@ name = "nocturne-drivers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
+ "chrono",
+ "getrandom 0.3.4",
  "include_dir",
  "indexmap 2.14.2",
  "minijinja",
  "nocturne-textfsm",
+ "num-bigint 0.5.1",
  "pretty_assertions",
+ "quick-xml 0.42.0",
  "regex",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "similar",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4369,6 +4377,22 @@ dependencies = [
  "tokio",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "nocturne-video"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "hex",
+ "nocturne-transport",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -1,0 +1,40 @@
+source: Intelligent Security API (General Application), XML_InputProxyChannelList
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<InputProxyChannelList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <InputProxyChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+  <id>1</id>
+  <name>Gate 3</name>
+  <sourceInputPortDescriptor>
+   <adminProtocol>HIKVISION</adminProtocol>
+   <addressingFormatType>ipaddress</addressingFormatType>
+   <ipAddress>192.0.2.41</ipAddress>
+   <managePortNo>8000</managePortNo>
+   <srcInputPort>1</srcInputPort>
+   <userName>admin</userName>
+   <streamType>auto</streamType>
+   <deviceTypeName>DS-2CD2143G0-I</deviceTypeName>
+   <serialNumber>DS-2CD2143G0-I20190501AAWRD00000042</serialNumber>
+   <firmwareVersion>V5.5.80</firmwareVersion>
+  </sourceInputPortDescriptor>
+ </InputProxyChannel>
+ <InputProxyChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+  <id>2</id>
+  <name>Yard</name>
+  <sourceInputPortDescriptor>
+   <adminProtocol>ONVIF</adminProtocol>
+   <addressingFormatType>ipaddress</addressingFormatType>
+   <ipAddress>192.0.2.42</ipAddress>
+   <managePortNo>8000</managePortNo>
+   <srcInputPort>1</srcInputPort>
+   <userName>admin</userName>
+   <streamType>auto</streamType>
+   <deviceTypeName>DS-2CD2143G0-I</deviceTypeName>
+   <serialNumber>DS-2CD2143G0-I20190501AAWRD00000043</serialNumber>
+   <firmwareVersion>V5.5.80</firmwareVersion>
+  </sourceInputPortDescriptor>
+ </InputProxyChannel>
+</InputProxyChannelList>

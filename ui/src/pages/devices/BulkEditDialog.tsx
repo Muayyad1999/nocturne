@@ -21,6 +21,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
+import { commandLineTypes } from '@/lib/deviceTypes';
 import { formatCount } from '@/lib/format';
 import styles from './BulkEditDialog.module.css';
 
@@ -207,7 +208,7 @@ export function BulkEditDialog({ open, onClose, ids }: BulkEditDialogProps) {
             disabled={edits.profile === null}
             options={[
               { value: '', label: 'Detect automatically' },
-              ...(profiles.data?.profiles ?? []).map((profile) => ({
+              ...commandLineTypes(profiles.data?.profiles).map((profile) => ({
                 value: profile.id,
                 label: profile.name,
                 description: profile.id,

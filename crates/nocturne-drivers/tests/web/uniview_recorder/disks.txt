@@ -1,0 +1,31 @@
+source: LAPI for cameras and recorders, ContainerInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Storage/Containers/DetailInfos",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "LocalHDDNum": 1,
+   "LocalHDDList": [
+    {
+     "ID": 1,
+     "RemainCapacity": 907730,
+     "TotalCapacity": 1907730,
+     "Manufacturer": "ST2000VX000",
+     "Status": 3,
+     "Property": 0,
+     "GroupID": 1
+    }
+   ],
+   "SDNum": 0,
+   "ArrayNum": 0
+  }
+ }
+}

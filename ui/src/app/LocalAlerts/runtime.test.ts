@@ -1300,6 +1300,22 @@ describe('what goes wrong around it', () => {
     expect(screen.bells).toHaveLength(1);
   });
 
+  it('in the desktop application a strip that cannot play speaks of the window, and of no browser', async () => {
+    for (const [options, status] of [
+      [{ noAudio: true }, 'No sound in this window'],
+      [{ allowed: false }, 'No sound yet: this window plays sound only after you click in it.'],
+    ] as const) {
+      const screen = await started(screenHarness({ desktop: true, ...options }));
+      const alert = firing();
+      screen.announce(alert);
+      await pass(3_000);
+      expect(screen.lines()).toMatchObject([{ key: alert.id, status }]);
+      screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+      await pass(0);
+      expect(screen.lines().find((line) => line.kind === 'test')).toMatchObject({ silence: status });
+    }
+  });
+
   it('a tab nobody clicked says that sound waits for a click only while no other tab plays', async () => {
     const locks = fakeLocks();
     const storage = fakeStorage();

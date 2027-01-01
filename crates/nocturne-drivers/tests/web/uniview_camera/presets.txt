@@ -1,0 +1,28 @@
+source: LAPI for cameras and recorders, PresetInfoList
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/PTZ/Presets",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Nums": 2,
+   "PresetInfos": [
+    {
+     "ID": 1,
+     "Name": "Gate"
+    },
+    {
+     "ID": 4,
+     "Name": "Parking"
+    }
+   ]
+  }
+ }
+}
