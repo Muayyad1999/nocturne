@@ -190,6 +190,10 @@ policy:
       says: 'makes the device call another machine; it may take a saved login along'
     - match: '^(?:adm\w*\s+)?(?:sh(?:o(?:w)?)?|dir|more|verify)\s.*\.\.'
       says: 'climbs out of a folder with `..`; name the file from the top'
+    # `show key chain` is a read, and what it prints is hidden; on NX-OS these
+    # two words turn its keys into clear text.
+    - match: '^sh(?:o(?:w)?)?\s+(?:vt\w*\s+pas\w*|cr\w*\s+isa\w*\s+k\w*|key\s+ch\w*\s.*\smo\w*\s+d\w*)'
+      says: 'is there to show passwords or keys in clear'
     - match: '^more\s.*private-config'
       says: 'shows the private keys of the device'
     # "This is CPU intensive cli" (Cisco, "Understand Memory Leak Issue on 9800

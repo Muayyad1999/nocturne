@@ -798,6 +798,15 @@ fn no_read_shows_a_password_without_the_word_that_tells_it_is_one() {
                     "show running-config | cut -c 20-200",
                     "show running-config | include password | cut -d : -f 2",
                     "show running-config | tr p x",
+                    "show key chain A mode decrypt",
+                ],
+            ),
+            (
+                "cisco_ios",
+                &[
+                    "show vtp password",
+                    "sh crypto isakmp key",
+                    "show crypto isakmp key | include 10.0.0.1",
                 ],
             ),
             ("cisco_xr", &["show running-config | utility cut -c 20-90"]),
@@ -867,6 +876,10 @@ fn no_read_shows_a_password_without_the_word_that_tells_it_is_one() {
                     "show running-config | include password",
                     "show ip arp | sort",
                 ],
+            ),
+            (
+                "cisco_ios",
+                &["show vtp status", "show crypto isakmp sa", "show key chain"],
             ),
             ("cisco_xr", &["show running-config | utility egrep bgp"]),
             ("juniper_junos", &["show configuration | display set"]),
