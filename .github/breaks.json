@@ -1,0 +1,44 @@
+[
+ {
+  "name": "rules: after a poll the device is taken as it was, time 1",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::monitoring_switched_off_during"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was, time 2",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::monitoring_switched_off_during"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was, time 3",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::monitoring_switched_off_during"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was, time 4",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::monitoring_switched_off_during"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was, time 5",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::monitoring_switched_off_during"
+ },
+ {
+  "name": "rules: after a poll the device is taken as it was, time 6",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "        stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::monitoring_switched_off_during"
+ }
+]
