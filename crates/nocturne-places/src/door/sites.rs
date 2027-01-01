@@ -293,7 +293,7 @@ pub async fn into_the_inventory(app: &App, writes: &[SiteWrite]) -> AppResult<()
     for (text, ids) in by_text {
         app.rpc(
             "devices.bulk_update",
-            json!({"ids": ids, "patch": {"site": text}}),
+            json!({"ids": ids, "site": text}),
         )
         .await?;
     }

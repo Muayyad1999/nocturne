@@ -4,6 +4,8 @@
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use icu_normalizer::properties::CanonicalCombiningClassMapBorrowed;
 
+use super::mac;
+
 /// A name as it is looked up.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Folded {
@@ -28,8 +30,15 @@ impl Folded {
 /// Fold a name for looking it up.
 ///
 /// A separator **between two digits** is kept, as one dash: *Room 1-2* is not
-/// *Room 12*, however one types it.
+/// *Room 12*, however one types it. The address of a network card is its
+/// twelve digits, whatever stands between them.
 pub fn fold(text: &str) -> Folded {
+    if let Some(mac) = mac(text) {
+        return Folded {
+            key: mac.replace(':', ""),
+            spelled: None,
+        };
+    }
     let key = folded(text, false);
     let spelled = text
         .chars()
@@ -250,6 +259,9 @@ mod tests {
             ("غرفة 3", "غرفة ٣"),
             ("μονάδα", "ΜΟΝΆΔΑ"),
             ("building b", "Building\u{200B} B\u{202E}"),
+            ("001a.2b3c.4d5e", "00:1a:2b:3c:4d:5e"),
+            ("00-1A-2B-3C-4D-5E", "00:1a:2b:3c:4d:5e"),
+            ("001A2B3C4D5E", "00:1a:2b:3c:4d:5e"),
         ] {
             assert!(
                 found(typed, name),
@@ -268,6 +280,7 @@ mod tests {
             ("1/0/5", "10/5"),
             ("Floor 1.2", "Floor 12"),
             ("SW-1", "SW-11"),
+            ("192.168.100.200", "192168100200"),
             ("が", "か"),
         ] {
             assert!(!found(one, other), "{one} is not {other}");

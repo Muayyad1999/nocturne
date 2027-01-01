@@ -2,4 +2,7 @@
 
 mod common;
 mod door;
+mod names;
+mod set;
+mod site;
 mod undo;

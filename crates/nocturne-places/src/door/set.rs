@@ -12,7 +12,6 @@ use nocturne_cabling::ident::{self, Miss, Ref, RefKind, Wanted};
 use nocturne_cabling::model::{GearKind, Nowhere, PlaceKind};
 use nocturne_cabling::op::{GearOp, MAX_OPS, Op, PlaceOp, PutGear, Said, SaveGear, SavePlace, Set};
 use nocturne_cabling::rules::Level;
-use nocturne_drivers::expr::normalize_mac;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -228,7 +227,8 @@ impl Asked {
 
 /// Something that so far is only an address in a table.
 fn new_thing(by: &ByMac, place: Option<&Said>, nowhere: Option<Nowhere>) -> SaveGear {
-    let mac = normalize_mac(&by.mac);
+    // What is none is said by the operation.
+    let mac = ident::mac(&by.mac).unwrap_or_else(|| by.mac.trim().to_owned());
     let name = by.name.clone().unwrap_or_else(|| mac.clone());
     SaveGear {
         set: Set::new()
