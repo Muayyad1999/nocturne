@@ -1,0 +1,198 @@
+[
+ {
+  "name": "deleting goes by the time that has certainly come, without the three days",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "self.own.map(|own| own.sure - SLACK_MS)",
+  "new": "self.own.map(|own| own.sure)",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "deleting goes by the time Nocturne goes by",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "self.own.map(|own| own.sure - SLACK_MS)",
+  "new": "self.own.map(|own| own.now - SLACK_MS)",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "a step back of the computer's clock takes nothing off",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "(wall - own).clamp(-STEP_MS, STEP_MS)",
+  "new": "(wall - own).clamp(0, STEP_MS)",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "three days a day are made up for",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "const CATCH_UP: i64 = 2;",
+  "new": "const CATCH_UP: i64 = 3;",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "what is certain may be later than the clock",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "sure: (sure + step).min(wall),",
+  "new": "sure: sure + step,",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "a doubt changes the limit at the next start",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "limit: if believed { PAUSE_MS } else { self.limit },",
+  "new": "limit: PAUSE_MS,",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "a jump while running is followed after three even days",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "if !self.after_pause || even_for < SETTLED_MS {",
+  "new": "if even_for < SETTLED_MS {",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "deleting follows a clock that was only waited for",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "self.believe(Own { now: wall, sure });\n            self.ended",
+  "new": "self.believe(Own { now: wall, sure: wall });\n            self.ended",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "a date from a year that has not come is the newest thing on record",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "let until = if wall < WRITTEN { i64::MAX } else { wall };",
+  "new": "let until = if wall < 0 { wall } else { i64::MAX };",
+  "test": "cargo test -p nocturne-app --lib clock::"
+ },
+ {
+  "name": "a date that was not shown can be confirmed",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": "if (wall - seen).abs() > HOUR {",
+  "new": "if (wall - seen).abs() > i64::MAX / 2 {",
+  "test": "cargo test -p nocturne-app --test clock"
+ },
+ {
+  "name": "the watching task keeps the application",
+  "file": "crates/nocturne-app/src/clock/rpc.rs",
+  "old": "app.spawn(\"clock\", watch(app.downgrade()));",
+  "new": "let kept = app.clone();\n        app.spawn(\"clock\", async move {\n            watch(kept.downgrade()).await;\n            drop(kept);\n        });",
+  "test": "cargo test -p nocturne-app --test clock"
+ },
+ {
+  "name": "a doubt is announced again at every start",
+  "file": "crates/nocturne-app/src/clock/rpc.rs",
+  "old": ".and_then(|saved| saved.doubt);",
+  "new": ".and_then(|saved| saved.doubt.filter(|_| false));",
+  "test": "cargo test -p nocturne-app --test clock"
+ },
+ {
+  "name": "a list by number counts what has not come",
+  "file": "crates/nocturne-app/src/clock.rs",
+  "old": ".filter(|item| !not_yet(at(item), now))",
+  "new": ".filter(|_| now > 0)",
+  "test": "cargo test -p nocturne-app --lib jobs:: && cargo test -p nocturne-automation --test runner && cargo test -p nocturne-discovery --lib records && cargo test -p nocturne-toolbox --lib history"
+ },
+ {
+  "name": "the log is pruned by the time of day",
+  "file": "crates/nocturne-logs/src/ingest.rs",
+  "old": "let before = clock::for_deleting()",
+  "new": "let before = Some(now)",
+  "test": "cargo test -p nocturne-logs --test clock"
+ },
+ {
+  "name": "addresses are forgotten by the time of day",
+  "file": "crates/nocturne-ipam/src/sync.rs",
+  "old": "match nocturne_app::clock::for_deleting() {",
+  "new": "match Some(nocturne_app::util::now_ms()) {",
+  "test": "cargo test -p nocturne-ipam --test forgetting"
+ },
+ {
+  "name": "no time to delete by is taken for now",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "    let Some(deleting) = deleting else {\n        return Ok(());\n    };",
+  "new": "    let deleting = deleting.unwrap_or(now);",
+  "test": "cargo test -p nocturne-monitor --lib a_pass_while"
+ },
+ {
+  "name": "samples are deleted although nothing is known to be old",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "if let Some(deleting) = deleting {",
+  "new": "{\n                let deleting = deleting.unwrap_or(now);",
+  "test": "cargo test -p nocturne-monitor --lib a_pass_while"
+ },
+ {
+  "name": "an hour is worked out from the part that is in the range",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "floor_to(coarse_from, COARSE_RES_S),",
+  "new": "coarse_from,",
+  "test": "cargo test -p nocturne-app --lib store::"
+ },
+ {
+  "name": "rolling up starts six hours ago, whenever the last one was",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "(now - 6 * HOUR_MS).min(rolled_to.unwrap_or(0))",
+  "new": "now - 6 * HOUR_MS",
+  "test": "cargo test -p nocturne-app --lib store::"
+ },
+ {
+  "name": "a fuller hour is replaced by a part of it",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "WHERE excluded.count >= rollups.count",
+  "new": "WHERE excluded.count >= 0",
+  "test": "cargo test -p nocturne-app --lib store::"
+ },
+ {
+  "name": "the latest configuration is the one with the latest date",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "WHERE device_id = ?1 AND kind = ?2 ORDER BY id DESC LIMIT 1",
+  "new": "WHERE device_id = ?1 AND kind = ?2 ORDER BY taken_at DESC LIMIT 1",
+  "test": "cargo test -p nocturne-config --test backups"
+ },
+ {
+  "name": "a paper is given today's date in doubt",
+  "file": "crates/nocturne-isp/src/calendar.rs",
+  "old": "    clock::believed().map_err(",
+  "new": "    Ok::<(), AppError>(()).map_err(",
+  "test": "cargo test -p nocturne-isp --test clock"
+ },
+ {
+  "name": "a day that has not come by the count is simply refused",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "        // it is that count that is behind.\n        clock::believed()?;",
+  "new": "        // it is that count that is behind.\n        let _ = clock::believed();",
+  "test": "cargo test -p nocturne-isp --test clock"
+ },
+ {
+  "name": "the certificate is judged by the computer's clock",
+  "file": "crates/nocturne-server/src/tls.rs",
+  "old": "UnixTime::since_unix_epoch(Duration::from_millis(now_ms().unsigned_abs()))",
+  "new": "UnixTime::now()",
+  "test": "cargo test -p nocturne-server --test clock"
+ },
+ {
+  "name": "somebody asks the computer",
+  "file": "crates/nocturne-server/src/tls.rs",
+  "old": "UnixTime::since_unix_epoch(Duration::from_millis(now_ms().unsigned_abs()))",
+  "new": "UnixTime::now()",
+  "test": "cargo test -p nocturne-app --test one_clock"
+ },
+ {
+  "name": "the screens are not put on the engine's time",
+  "file": "ui/src/app/ClockBand/clock.ts",
+  "old": "setAppShift(counted === null ? 0 : counted - receivedAt);",
+  "new": "setAppShift(0);",
+  "test": "pnpm --dir ui exec vitest run src/app/ClockBand"
+ },
+ {
+  "name": "a date that cannot be right has a button",
+  "file": "ui/src/app/ClockBand/ClockBand.tsx",
+  "old": "{status.can_confirm && (",
+  "new": "{status.doubt && (",
+  "test": "pnpm --dir ui exec vitest run src/app/ClockBand"
+ },
+ {
+  "name": "a maintenance window begins by the browser's clock",
+  "file": "ui/src/pages/monitoring/MaintenanceDrawer.tsx",
+  "old": "const now = appNow();",
+  "new": "const now = Date.now();",
+  "test": "pnpm --dir ui exec vitest run src/app/ClockBand"
+ }
+]
