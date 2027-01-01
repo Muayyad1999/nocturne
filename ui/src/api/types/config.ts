@@ -84,7 +84,8 @@ export interface ConfigVersion {
   previous_number?: number;
   /**
    * Lines it added and removed against `previous_id`, as the comparison of the
-   * two shows them. Only `config.versions` says so.
+   * two shows them. Only `config.versions` says so; with `previous_id` and
+   * without these they have not been counted (yet), see {@link ConfigCountedEvent}.
    */
   added?: number;
   removed?: number;
@@ -190,6 +191,8 @@ export interface Coverage {
   startup?: CoverageSnapshot;
   /** Stored versions of both kinds together; each kind's own count is in its snapshot. */
   versions: number;
+  /** It has one configuration and keeps what is entered by itself: nothing of it can be unsaved. */
+  saves_itself: boolean;
   /**
    * For each kind of which nothing is stored: what is known about why. A kind
    * that is neither stored nor in here has never been looked for.
@@ -239,6 +242,8 @@ export interface UnsavedReport {
   devices: Unsaved[];
   /** Devices whose running and startup configurations agree. */
   saved: number;
+  /** Devices that keep what is entered by themselves: for them the question does not arise. */
+  saves_itself: number;
   not_comparable: NotComparable[];
 }
 
@@ -881,6 +886,11 @@ export interface ConfigSavedEvent {
   name: string;
   version_id: number;
   change_id: string;
+}
+
+/** `config.counted` — versions of these devices now say how many lines they changed. */
+export interface ConfigCountedEvent {
+  device_ids: string[];
 }
 
 /** `config.pinned` — a version was pinned or unpinned. */

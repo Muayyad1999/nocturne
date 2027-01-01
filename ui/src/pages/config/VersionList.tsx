@@ -163,8 +163,14 @@ export function VersionList({
 }
 
 /** Lines added and removed; the size, for a version that has nothing before it. */
-export function LinesChanged({ version }: { version: Pick<ConfigVersion, 'added' | 'removed' | 'lines'> }) {
+export function LinesChanged({
+  version,
+}: {
+  version: Pick<ConfigVersion, 'added' | 'removed' | 'lines' | 'previous_id'>;
+}) {
   if (version.added === undefined || version.removed === undefined) {
+    // Its size in the place of what it changed would be taken for that.
+    if (version.previous_id !== undefined) return <span>not counted yet</span>;
     return <span>{plural(version.lines, 'line')}</span>;
   }
   return (

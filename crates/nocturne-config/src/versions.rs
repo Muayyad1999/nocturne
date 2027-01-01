@@ -5,10 +5,11 @@
 //! the newest, the lines it added and removed against the version before it,
 //! and the change of ours it belongs to.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, Router, inventory};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -125,7 +126,8 @@ pub struct ConfigVersion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_number: Option<u32>,
     /// Lines it added and removed against `previous_id`, counted as the
-    /// comparison of the two shows them. Only `config.versions` says so.
+    /// comparison of the two shows them. Only `config.versions` says so; with
+    /// `previous_id` and without these they have not been counted (yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,14 +315,15 @@ pub(crate) fn latest_of_each(
 
 // ------------------------------------------------------------------- history
 
-/// Lines added and removed, version by version. Holds on to the text it read
-/// last: a history is counted newest first, so that text is the newer side of
-/// the next comparison.
+/// Lines added and removed, version by version, as the comparison of the two
+/// shows them: with the secrets hidden. Holds on to the text it made last: a
+/// history is counted newest first, so that text is the newer side of the
+/// next comparison.
 struct Counter<'a> {
     app: &'a App,
     held: Option<(i64, String)>,
-    /// Device type by device id.
-    profiles: HashMap<String, String>,
+    /// What hides the secrets of a device, by device id.
+    redactions: HashMap<String, Redaction>,
 }
 
 impl<'a> Counter<'a> {
@@ -328,35 +331,62 @@ impl<'a> Counter<'a> {
         Counter {
             app,
             held: None,
-            profiles: HashMap::new(),
+            redactions: HashMap::new(),
         }
     }
 
     fn count(&mut self, version: &ConfigVersion, against: i64) -> AppResult<(u32, u32)> {
-        let new = match self.held.take() {
-            Some((id, text)) if id == version.id => text,
-            _ => self.app.store().config_get(version.id)?.1,
-        };
-        let old = self.app.store().config_get(against)?.1;
         let app = self.app;
-        let profile = self
-            .profiles
+        let redaction = self
+            .redactions
             .entry(version.device_id.clone())
             .or_insert_with(|| {
-                scope::target(app, &version.device_id).map_or_else(|_| String::new(), |t| t.profile)
+                let profile = scope::target(app, &version.device_id)
+                    .map_or_else(|_| String::new(), |target| target.profile);
+                Redaction::for_profiles(app, [profile.as_str()])
             });
-        let (added, removed) = diff::count(app, profile, &old, &new);
+        let shown =
+            |id: i64| -> AppResult<String> { Ok(redaction.text(&app.store().config_get(id)?.1)) };
+        let new = match self.held.take() {
+            Some((id, text)) if id == version.id => text,
+            _ => shown(version.id)?,
+        };
+        let old = shown(against)?;
+        let (added, removed) = diff::count(&old, &new);
         let counted = (added as u32, removed as u32);
         db::record_delta(app.store(), version.id, against, counted.0, counted.1)?;
         self.held = Some((against, old));
         Ok(counted)
     }
+
+    /// The lines, or nothing: a text that has just been deleted or that
+    /// cannot be read must not take the list of all the others along.
+    fn tried(&mut self, version: &ConfigVersion, against: i64) -> Option<(u32, u32)> {
+        match self.count(version, against) {
+            Ok(counted) => Some(counted),
+            Err(err) => {
+                if err.code != "not_found" {
+                    tracing::warn!(%err, version = version.id, against, "the lines a version changed could not be counted");
+                }
+                None
+            }
+        }
+    }
 }
 
-/// Rows of a history as versions that say what they changed.
-fn with_deltas(app: &App, rows: Vec<db::VersionRow>) -> AppResult<Vec<ConfigVersion>> {
+/// How many versions are counted before a history is answered with. Day by day
+/// there is one new one, or a few. A history from before versions were counted
+/// has hundreds: the list does not wait for them, and the rest is counted
+/// after it (see [`count_later`]).
+const COUNTED_AT_ONCE: usize = 20;
+
+/// Rows of a history as versions that say what they changed, and the ids of
+/// those that could not say it yet.
+fn with_deltas(app: &App, rows: Vec<db::VersionRow>) -> AppResult<(Vec<ConfigVersion>, Vec<i64>)> {
     let mut counter = Counter::new(app);
     let mut versions = Vec::with_capacity(rows.len());
+    let mut counts = 0;
+    let mut later = Vec::new();
     for row in rows {
         let counted = row.delta;
         let mut version = match placed(app, row) {
@@ -369,18 +399,81 @@ fn with_deltas(app: &App, rows: Vec<db::VersionRow>) -> AppResult<Vec<ConfigVers
             let delta = match counted {
                 Some((against, added, removed)) if against == previous => Some((added, removed)),
                 // Never counted, or against a version that has been deleted since.
-                _ => match counter.count(&version, previous) {
-                    Ok(delta) => Some(delta),
-                    Err(err) if err.code == "not_found" => None,
-                    Err(err) => return Err(err),
-                },
+                _ if counts < COUNTED_AT_ONCE => {
+                    counts += 1;
+                    counter.tried(&version, previous)
+                }
+                _ => {
+                    later.push(version.id);
+                    None
+                }
             };
             version.added = delta.map(|(added, _)| added);
             version.removed = delta.map(|(_, removed)| removed);
         }
         versions.push(version);
     }
-    Ok(versions)
+    Ok((versions, later))
+}
+
+/// The versions that are being counted just now.
+#[derive(Default)]
+pub(crate) struct Counting(Mutex<HashSet<i64>>);
+
+/// Count the lines of `ids` after the answer has gone out, and say so with
+/// `config.counted` once it is done. Each count is written down by itself, so
+/// that a backup that wants to store something does not wait for all of them.
+fn count_later(app: &App, mut ids: Vec<i64>) {
+    let counting = app.state::<Counting>();
+    // A list that is read again meanwhile does not have them counted twice.
+    ids.retain(|id| counting.0.lock().insert(*id));
+    if ids.is_empty() {
+        return;
+    }
+    let worker = app.clone();
+    app.spawn("config.count", async move {
+        let app = worker.clone();
+        let counted = {
+            let ids = ids.clone();
+            blocking(move || {
+                let mut counter = Counter::new(&worker);
+                let mut device_ids = BTreeSet::new();
+                for id in ids {
+                    let version = match get(&worker, id) {
+                        Ok(version) => version,
+                        // Deleted while it was waiting: nobody asks about it any more.
+                        Err(err) if err.code == "not_found" => continue,
+                        Err(err) => return Err(err),
+                    };
+                    let counted = version
+                        .previous_id
+                        .and_then(|previous| counter.tried(&version, previous));
+                    if counted.is_some() {
+                        device_ids.insert(version.device_id);
+                    }
+                }
+                Ok(device_ids)
+            })
+            .await
+        };
+        {
+            let counting = app.state::<Counting>();
+            let mut counting = counting.0.lock();
+            for id in &ids {
+                counting.remove(id);
+            }
+        }
+        match counted {
+            // Nothing came of it: a list read again because of it would only ask once more.
+            Ok(device_ids) if device_ids.is_empty() => {}
+            Ok(device_ids) => {
+                app.publish("config.counted", &json!({"device_ids": device_ids}));
+            }
+            Err(err) => {
+                tracing::error!(%err, "the lines stored versions changed could not be counted");
+            }
+        }
+    });
 }
 
 /// What the change engine answers about one change.
@@ -480,6 +573,8 @@ pub struct Stored {
     /// Whether the content is news: it differed from the latest version (or
     /// there was none), and it is not the copy a change of ours has saved.
     pub new: bool,
+    /// It is that copy: stored, and news to nobody.
+    pub saved_copy: bool,
 }
 
 /// How many versions of the running configuration are looked at for the one a
@@ -567,12 +662,14 @@ pub fn store_fetched(
             version,
             previous: None,
             new: false,
+            saved_copy: true,
         });
     }
     Ok(Stored {
         version: get(app, stored.id)?,
         previous: previous.filter(|_| new),
         new,
+        saved_copy: false,
     })
 }
 
@@ -786,10 +883,13 @@ fn remove(app: &App, rows: Vec<db::VersionRow>, whole: bool, dry_run: bool) -> A
     if !dry_run {
         let ids: Vec<i64> = by_device.values().flatten().map(|gone| gone.id).collect();
         let went: HashSet<i64> = db::delete(app.store(), &ids)?.into_iter().collect();
-        // Pinned since it was chosen, or taken by somebody else: neither was deleted here.
+        // Pinned since it was chosen, the newest beside one that was, or taken
+        // by somebody else: none of them was deleted here.
         for id in ids.into_iter().filter(|id| !went.contains(id)) {
-            if db::version(app.store(), id)?.is_some() {
-                result.kept_pinned.push(id);
+            match db::version(app.store(), id)? {
+                Some(row) if row.pins.is_empty() => result.kept_newest.push(id),
+                Some(_) => result.kept_pinned.push(id),
+                None => {}
             }
         }
         for versions in by_device.values_mut() {
@@ -1031,10 +1131,11 @@ pub(crate) fn register(router: &mut Router) {
                     ));
                 }
             };
-            let mut versions = {
+            let (mut versions, later) = {
                 let app = app.clone();
                 blocking(move || with_deltas(&app, rows)).await?
             };
+            count_later(&app, later);
             name_changes(&app, &mut versions).await?;
             Ok(versions)
         },

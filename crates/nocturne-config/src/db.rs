@@ -462,7 +462,9 @@ const BESIDE: [&str; 6] = [
 ///
 /// One that is pinned stays, although nobody names a pinned one here: between
 /// the choice and this moment a change may have begun, and pinned what it
-/// needs for its way back.
+/// needs for its way back. And as long as anything of a history stays, its
+/// newest version does: an older one left alone would be taken for what the
+/// device has now.
 pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<Vec<i64>> {
     // The end of a version is when its successor came, and that is about to be
     // forgotten: keep it for the version that stays before each one that goes.
@@ -472,7 +474,35 @@ pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<Vec<i64>> {
     ids.sort_unstable();
     store.transaction(|tx| {
         let mut removed = Vec::with_capacity(ids.len());
-        for id in &ids {
+        // The newest of each history goes last, when it is known what stays.
+        let (newest, older): (Vec<i64>, Vec<i64>) = {
+            let mut is_newest = tx.prepare(
+                "SELECT c.id = (SELECT k.id FROM configs k WHERE k.device_id = c.device_id AND k.kind = c.kind
+                                ORDER BY k.taken_at DESC, k.id DESC LIMIT 1)
+                 FROM configs c WHERE c.id = ?1",
+            )?;
+            let mut newest = Vec::new();
+            let mut older = Vec::new();
+            for id in ids {
+                match is_newest.query_row(params![id], |row| row.get(0)).optional()? {
+                    Some(true) => newest.push(id),
+                    Some(false) => older.push(id),
+                    None => {}
+                }
+            }
+            (newest, older)
+        };
+        for id in older.iter().chain(&newest) {
+            let others: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM configs c JOIN configs o
+                     ON o.device_id = c.device_id AND o.kind = c.kind AND o.id <> c.id
+                     WHERE c.id = ?1)",
+                params![id],
+                |row| row.get(0),
+            )?;
+            if newest.contains(id) && others {
+                continue;
+            }
             let goes: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM configs WHERE id = ?1)
                     AND NOT EXISTS (SELECT 1 FROM config_pins WHERE version_id = ?1)",
@@ -718,5 +748,9 @@ mod tests {
         assert_eq!(kept.number, Some(1));
         // Somebody else was quicker: nothing went by this hand.
         assert_eq!(delete(&store, &chosen).unwrap(), Vec::<i64>::new());
+        // All of it was to go, and by now one version may not: then the newest stays as well.
+        assert_eq!(delete(&store, &ids).unwrap(), Vec::<i64>::new());
+        unpin(&store, ids[0], None).unwrap();
+        assert_eq!(delete(&store, &ids).unwrap(), [ids[0], ids[2]]);
     }
 }

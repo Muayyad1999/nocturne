@@ -8,7 +8,7 @@ use nocturne_app::{App, AppResult, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::backup::{self, BackupStatus};
-use crate::redact::{self, Redaction};
+use crate::redact::Redaction;
 use crate::scope::{self, Target};
 use crate::versions::{self, ConfigVersion, Kind};
 use crate::{blocking, db, diff};
@@ -69,6 +69,9 @@ pub struct Coverage {
     pub startup: Option<Snapshot>,
     /// Stored versions of both kinds.
     pub versions: u64,
+    /// It has one configuration and keeps what is entered by itself: there is
+    /// no startup configuration, and nothing of it can be unsaved.
+    pub saves_itself: bool,
     /// For each kind of which nothing is stored: what is known about why. A
     /// kind that is neither stored nor in here has never been looked for.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -158,6 +161,7 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
                     .remove(id)
                     .map(|version| Snapshot::of(version, startup_versions)),
                 versions: running_versions + startup_versions,
+                saves_itself: target.saves_itself(app),
                 absent,
                 last_error: status.last_error,
                 last_attempt_at: status.last_attempt_at,
@@ -201,6 +205,9 @@ pub struct UnsavedReport {
     pub devices: Vec<Unsaved>,
     /// Devices whose running and startup configurations agree.
     pub saved: usize,
+    /// Devices that keep what is entered by themselves. The question does not
+    /// arise for them, so they are neither saved nor unknown.
+    pub saves_itself: usize,
     pub not_comparable: Vec<NotComparable>,
 }
 
@@ -208,6 +215,8 @@ pub struct UnsavedReport {
 enum Saved {
     Yes,
     No(Unsaved),
+    /// The device has one configuration, which is always saved.
+    ByItself,
     /// There is no pair of configurations to compare; says why.
     Unknown(String),
 }
@@ -258,7 +267,15 @@ fn pair(app: &App, status: &BackupStatus) -> AppResult<Result<Pair, String>> {
     }))
 }
 
-fn saved(app: &App, target: &Target, status: &BackupStatus) -> AppResult<Saved> {
+fn saved(
+    app: &App,
+    target: &Target,
+    status: &BackupStatus,
+    redactions: &mut HashMap<String, Redaction>,
+) -> AppResult<Saved> {
+    if target.saves_itself(app) {
+        return Ok(Saved::ByItself);
+    }
     let pair = match pair(app, status)? {
         Ok(pair) => pair,
         Err(reason) => return Ok(Saved::Unknown(reason)),
@@ -267,20 +284,20 @@ fn saved(app: &App, target: &Target, status: &BackupStatus) -> AppResult<Saved> 
     if running.sha256 == startup.sha256 {
         return Ok(Saved::Yes);
     }
-    let mut lines = diff::unsaved(app, target, &startup_text, &running_text);
+    let lines = diff::unsaved(app, target, &startup_text, &running_text);
     if lines.added == 0 && lines.removed == 0 {
         return Ok(Saved::Yes);
     }
     // The lines are shown with their secrets hidden, and are counted that way.
-    if redact::may_span_lines(&startup_text) || redact::may_span_lines(&running_text) {
-        let redaction = Redaction::for_profiles(app, [target.profile.as_str()]);
-        lines = diff::unsaved(
-            app,
-            target,
-            &redaction.text(&startup_text),
-            &redaction.text(&running_text),
-        );
-    }
+    let redaction = redactions
+        .entry(target.profile.clone())
+        .or_insert_with(|| Redaction::for_profiles(app, [target.profile.as_str()]));
+    let lines = diff::unsaved(
+        app,
+        target,
+        &redaction.text(&startup_text),
+        &redaction.text(&running_text),
+    );
     Ok(Saved::No(Unsaved {
         device_id: target.device.id.clone(),
         name: target.device.name.clone(),
@@ -296,11 +313,13 @@ fn saved(app: &App, target: &Target, status: &BackupStatus) -> AppResult<Saved> 
 pub(crate) fn unsaved(app: &App, targets: Vec<Target>) -> AppResult<UnsavedReport> {
     let mut statuses = statuses(app)?;
     let mut report = UnsavedReport::default();
+    let mut redactions = HashMap::new();
     for target in targets {
         let status = statuses.remove(&target.device.id).unwrap_or_default();
-        match saved(app, &target, &status)? {
+        match saved(app, &target, &status, &mut redactions)? {
             Saved::No(unsaved) => report.devices.push(unsaved),
             Saved::Yes => report.saved += 1,
+            Saved::ByItself => report.saves_itself += 1,
             Saved::Unknown(reason) => report.not_comparable.push(NotComparable {
                 lab: target.device.lab.is_some(),
                 name: target.device.name,

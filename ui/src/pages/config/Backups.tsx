@@ -165,6 +165,10 @@ export function BackupsTab({
       cell: (row) =>
         row.startup ? (
           <TimeAgo at={row.startup.fetched_at} />
+        ) : row.saves_itself ? (
+          <Tooltip content="This device keeps what is entered by itself: it has no startup configuration.">
+            <span className={styles.never}>has none</span>
+          </Tooltip>
         ) : (
           <Tooltip
             content={[

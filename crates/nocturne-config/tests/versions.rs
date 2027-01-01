@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use nocturne_app::App;
 use nocturne_app::testing::Lab;
 use serde_json::{Value, json};
@@ -408,6 +410,72 @@ async fn once_the_version_before_is_deleted_a_version_is_counted_against_the_one
     );
 }
 
+/// What a database from before versions were counted holds: hundreds of them,
+/// of which nobody has looked at one.
+#[tokio::test]
+async fn a_long_history_nobody_has_counted_is_listed_at_once_and_counted_after_it() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    for n in 0..60 {
+        let vlans: String = (0..=n)
+            .map(|vlan| format!("vlan {}\n", 100 + vlan))
+            .collect();
+        store(&lab.app, &device, "running", &format!("{CONFIG}{vlans}"));
+    }
+    let mut events = Events::new(&lab.app);
+    let rows = history(&lab.app, &device, "running").await;
+    assert_eq!(
+        column(&rows, "number"),
+        (11..=60).rev().map(|n| json!(n)).collect::<Vec<_>>(),
+        "every one of them has its number already"
+    );
+    // What a person sees first is counted; the rest says nothing, and no zero.
+    assert!(column(&rows[..20], "added").iter().all(|added| *added == 1));
+    for row in &rows[20..] {
+        assert!(row["added"].is_null() && row["removed"].is_null(), "{row}");
+        assert!(row["previous_id"].is_i64());
+    }
+
+    let counted = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(payload) = events.of("config.counted").pop() {
+                return payload;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("whoever shows the list is told when the rest is counted");
+    assert_eq!(counted, json!({"device_ids": [device]}));
+    let rows = history(&lab.app, &device, "running").await;
+    assert!(column(&rows, "added").iter().all(|added| *added == 1));
+    assert!(column(&rows, "removed").iter().all(|removed| *removed == 0));
+}
+
+#[tokio::test]
+async fn a_version_whose_text_is_damaged_does_not_take_the_list_along() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    let ids: Vec<i64> = (1..=3)
+        .map(|n| store(&lab.app, &device, "running", &format!("{CONFIG}vlan {n}\n")))
+        .collect();
+    history(&lab.app, &device, "running").await;
+    lab.app
+        .store()
+        .with(|conn| {
+            conn.execute("DELETE FROM config_deltas", [])?;
+            conn.execute(
+                "UPDATE configs SET content = x'00' WHERE id = ?1",
+                rusqlite::params![ids[0]],
+            )
+        })
+        .expect("the text is damaged");
+    let rows = history(&lab.app, &device, "running").await;
+    assert_eq!(column(&rows, "number"), [json!(3), json!(2), json!(1)]);
+    assert_eq!(rows[0]["added"], 1);
+    assert!(rows[1]["added"].is_null(), "not known is not nothing");
+}
+
 // ------------------------------------------------------------------- dates
 
 #[tokio::test]
@@ -481,13 +549,23 @@ async fn the_copy_a_change_saved_is_no_news() {
     );
 
     let mut events = Events::new(&lab.app);
-    let result = backup_device(&lab, "SW1").await;
+    let job = backup(&lab, json!({"device_ids": ["SW1"]}))
+        .await
+        .expect("the backup starts");
+    let result = job.result.clone().unwrap_or_default();
     assert_eq!(
         (&result["changed"], &result["unchanged"]),
         (&json!(0), &json!(1)),
         "{result}"
     );
     let seen = events.drain();
+    // The record of the backup does not pass over what it stored.
+    assert!(
+        job.log.iter().any(|line| line.message
+            == "configuration unchanged; new startup version stored: what a change saved"),
+        "{:?}",
+        job.log
+    );
     assert!(
         !seen.iter().any(|event| event.topic == "config.changed"),
         "nobody made this change but the change everybody knows"
@@ -773,6 +851,63 @@ async fn what_the_two_commands_print_differently_is_not_unsaved() {
     .await;
     assert_eq!(diff["diff"]["lines"], json!([]));
     assert_eq!(diff["a"]["id"], stored);
+}
+
+#[tokio::test]
+async fn nothing_is_said_about_saving_on_a_device_that_saves_by_itself() {
+    let lab = lab(&["SW1"]).await;
+    let mut ids = Vec::new();
+    for (name, profile) in [
+        ("R1", "mikrotik_routeros"),
+        ("XR1", "cisco_xr"),
+        ("SW2", "cisco_ios"),
+        ("HOST", "linux"),
+    ] {
+        let created = rpc(
+            &lab.app,
+            "devices.create",
+            json!({"name": name, "address": "192.0.2.9", "profile": profile, "transport": "ssh"}),
+        )
+        .await;
+        ids.push(created["id"].clone());
+    }
+    let report = rpc(&lab.app, "config.unsaved", json!({"device_ids": ids})).await;
+    assert_eq!(
+        (&report["saves_itself"], &report["saved"]),
+        (&json!(2), &json!(0))
+    );
+    assert_eq!(
+        column(report["not_comparable"].as_array().unwrap(), "name"),
+        // One has simply not been read yet, the other has no configuration at all.
+        [json!("HOST"), json!("SW2")]
+    );
+    let rows = rpc(&lab.app, "config.devices", json!({"device_ids": ids})).await;
+    let told: Vec<(Value, Value)> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["name"].clone(), row["saves_itself"].clone()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (json!("HOST"), json!(false)),
+            (json!("R1"), json!(true)),
+            (json!("SW2"), json!(false)),
+            (json!("XR1"), json!(true)),
+        ]
+    );
+    let refused = lab
+        .app
+        .rpc("config.diff", json!({"device_id": "R1", "unsaved": true}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "invalid");
+    assert!(
+        refused.message.contains("keeps what is entered by itself"),
+        "{}",
+        refused.message
+    );
 }
 
 #[tokio::test]

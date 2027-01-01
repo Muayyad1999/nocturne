@@ -148,8 +148,11 @@ function useRefreshOn(topics: readonly string[], queryKey: QueryKey, devices?: r
   }, [topics]);
 }
 
-/** A version carries the name and the state of its change. */
-const HISTORY_TOPICS = [...STORED, 'changes.changed'];
+/**
+ * A version carries the name and the state of its change, and the lines it
+ * changed, which are counted after the list of a long history has been given.
+ */
+const HISTORY_TOPICS = [...STORED, 'changes.changed', 'config.counted'];
 
 /**
  * A device's history, newest first, a page at a time. All loaded pages are

@@ -58,15 +58,19 @@ export interface HistoryTabProps {
 export function HistoryTab({
   coverage,
   loading,
-  place,
+  place: asked,
   go,
   unsaved,
   canRestore,
   onBackUp,
   backingUp,
 }: HistoryTabProps) {
-  const { device: deviceId, kind } = place;
+  const { device: deviceId, kind } = asked;
   const row = coverage?.find((entry) => entry.device_id === deviceId);
+  // Some devices keep what is entered by themselves. Nothing is said about saving on one
+  // of them, nor about a second configuration, whatever a link asks for.
+  const alone = row?.saves_itself === true && !row.startup;
+  const place = alone && asked.view === 'unsaved' ? { ...asked, view: null } : asked;
   const history = useHistory(deviceId, kind);
   const versions = useMemo(() => history.data?.pages.flat() ?? [], [history.data]);
   const name = row?.name ?? 'this device';
@@ -98,17 +102,19 @@ export function HistoryTab({
           onChange={(device) => another({ device })}
           kind={kind}
         />
-        <Select
-          aria-label="Which configuration"
-          className={styles.kind}
-          value={kind}
-          onChange={(event) => another({ kind: event.target.value as ConfigKind })}
-          size="sm"
-          options={[
-            { value: 'running', label: KIND_LABEL.running },
-            { value: 'startup', label: KIND_LABEL.startup },
-          ]}
-        />
+        {!(alone && kind === 'running') && (
+          <Select
+            aria-label="Which configuration"
+            className={styles.kind}
+            value={kind}
+            onChange={(event) => another({ kind: event.target.value as ConfigKind })}
+            size="sm"
+            options={[
+              { value: 'running', label: KIND_LABEL.running },
+              { value: 'startup', label: KIND_LABEL.startup },
+            ]}
+          />
+        )}
         {deviceId && versions.length > 0 && (
           <Button
             size="sm"
@@ -173,6 +179,7 @@ export function HistoryTab({
           coverage={coverage}
           deviceId={deviceId}
           deviceName={name}
+          alone={alone}
           versions={versions}
           total={Math.max(row?.[kind]?.versions ?? 0, versions.length)}
           onMore={history.hasNextPage ? () => void history.fetchNextPage() : undefined}
@@ -254,6 +261,8 @@ interface LoadedProps {
   coverage: readonly Coverage[] | undefined;
   deviceId: string;
   deviceName: string;
+  /** The device has one configuration only. */
+  alone: boolean;
   versions: ConfigVersion[];
   total: number;
   onMore?: () => void;
@@ -269,6 +278,7 @@ function Loaded({
   coverage,
   deviceId,
   deviceName,
+  alone,
   versions,
   total,
   onMore,
@@ -452,6 +462,7 @@ function Loaded({
           deviceName={deviceName}
           kind={kind}
           only={deleting === 'old' ? undefined : deleting}
+          alone={alone}
           onClose={() => setDeleting(null)}
           onDeleted={(ids) => {
             setDeleting(null);

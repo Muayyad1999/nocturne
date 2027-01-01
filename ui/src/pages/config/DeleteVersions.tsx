@@ -36,6 +36,8 @@ export interface DeleteVersionsProps {
   kind: ConfigKind;
   /** Only this one version; otherwise the reader says which. */
   only?: ConfigVersion;
+  /** The device has one configuration and so one history. */
+  alone?: boolean;
   onClose: () => void;
   /** Called with the ids that went. */
   onDeleted: (ids: number[]) => void;
@@ -43,7 +45,15 @@ export interface DeleteVersionsProps {
 
 type Which = 'before' | 'all';
 
-export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDeleted }: DeleteVersionsProps) {
+export function DeleteVersions({
+  deviceId,
+  deviceName,
+  kind,
+  only,
+  alone = false,
+  onClose,
+  onDeleted,
+}: DeleteVersionsProps) {
   const [which, setWhich] = useState<Which>('before');
   const [day, setDay] = useState(() => formatDate(Date.now() - DEFAULT_DAYS * DAY));
   const [both, setBoth] = useState(false);
@@ -121,7 +131,8 @@ export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDe
                 {
                   value: 'all',
                   label: 'Every version, the newest included',
-                  description: 'For a device whose past is of no interest. The next backup starts its history over. Where a pinned version stays, the newest stays with it.',
+                  description:
+                    'For a device whose past is of no interest. The next backup starts its history over. Where a pinned version stays, the newest stays with it.',
                 },
               ]}
             />
@@ -133,9 +144,11 @@ export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDe
                 <Input type="date" size="sm" value={day} onChange={(event) => setDay(event.target.value)} />
               </Field>
             )}
-            <Checkbox checked={both} onChange={(event) => setBoth(event.target.checked)}>
-              {kind === 'running' ? 'The startup configuration’s too' : 'The running configuration’s too'}
-            </Checkbox>
+            {!alone && (
+              <Checkbox checked={both} onChange={(event) => setBoth(event.target.checked)}>
+                {kind === 'running' ? 'The startup configuration’s too' : 'The running configuration’s too'}
+              </Checkbox>
+            )}
           </>
         )}
         {params === null ? null : plan.isError ? (

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::outline::Outline;
 use crate::own::{self, Identity, Own};
-use crate::redact::{self, Redaction};
+use crate::redact::Redaction;
 use crate::scope::{self, Target};
 use crate::versions::{self, ConfigVersion, Kind};
 use crate::{blocking, coverage};
@@ -128,20 +128,11 @@ fn sections(diff: &TextDiff, old: &Outline, new: &Outline) -> Vec<SectionChange>
     sections
 }
 
-/// Lines added and removed between two stored texts of one device type, as
-/// the comparison of the two shows them.
-///
-/// The comparison is made of redacted texts, and redacting is by far the most
-/// work in it. One value becomes one placeholder on the line where it stood,
-/// so the stored texts differ in the same lines; only where a secret runs over
-/// several lines do they have to be redacted to be counted.
-pub(crate) fn count(app: &App, profile: &str, old: &str, new: &str) -> (usize, usize) {
-    let diff = if redact::may_span_lines(old) || redact::may_span_lines(new) {
-        let redaction = Redaction::for_profiles(app, [profile]);
-        hier::text_diff(&redaction.text(old), &redaction.text(new), None)
-    } else {
-        hier::text_diff(old, new, None)
-    };
+/// Lines added and removed between two texts whose secrets are hidden. That is
+/// how a comparison is shown, and a count of anything else would be another
+/// one: a secret over several lines is hidden as one.
+pub(crate) fn count(old: &str, new: &str) -> (usize, usize) {
+    let diff = hier::text_diff(old, new, None);
     (diff.added, diff.removed)
 }
 
@@ -238,6 +229,12 @@ fn compare(app: &App, a: Side, b: Side, how: How, view: View) -> DiffResult {
 /// What a device runs against what it has saved, as its last backup read the two.
 fn compare_unsaved(app: &App, device: &str, view: View) -> AppResult<DiffResult> {
     let target = scope::target(app, device)?;
+    if target.saves_itself(app) {
+        return Err(AppError::invalid(format!(
+            "`{}` keeps what is entered by itself: it has one configuration, and nothing in it can be unsaved",
+            target.device.name
+        )));
+    }
     let pair = coverage::last_pair(app, &target)?.map_err(|reason| {
         AppError::invalid(format!(
             "whether `{}` has unsaved lines is not known: {reason}",

@@ -49,6 +49,8 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
     // a broken database, not a condition to carry on with.
     db::init(builder.store()).expect("the configuration feature's tables can be created");
 
+    builder.state(versions::Counting::default());
+
     backup::register(&mut builder.router);
     versions::register(&mut builder.router);
     coverage::register(&mut builder.router);

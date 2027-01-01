@@ -130,6 +130,9 @@ fn update_status(app: &App, device_id: &str, change: impl FnOnce(&mut BackupStat
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Outcome {
     Unchanged,
+    /// The configuration is the one that was known; the startup configuration
+    /// now holds what a change of ours saved.
+    SavedCopy,
     /// Nothing changed, and at least one kind was stored for the first time.
     First,
     Changed,
@@ -219,6 +222,9 @@ fn announce(
     text: &str,
     stored: &Stored,
 ) -> AppResult<Outcome> {
+    if stored.saved_copy {
+        return Ok(Outcome::SavedCopy);
+    }
     if !stored.new {
         return Ok(Outcome::Unchanged);
     }
@@ -367,6 +373,9 @@ async fn back_up_recorded(
         Ok(Report::Done(outcome)) => {
             let what = match outcome {
                 Outcome::Unchanged => "configuration unchanged",
+                Outcome::SavedCopy => {
+                    "configuration unchanged; new startup version stored: what a change saved"
+                }
                 Outcome::First => "first backup stored",
                 Outcome::Changed => "configuration changed; new version stored",
             };
@@ -463,7 +472,7 @@ pub(crate) fn start(app: &App, request: Request) -> Job {
                 Ok(Report::Done(outcome)) => {
                     result.backed_up += 1;
                     match outcome {
-                        Outcome::Unchanged => result.unchanged += 1,
+                        Outcome::Unchanged | Outcome::SavedCopy => result.unchanged += 1,
                         Outcome::First => result.first += 1,
                         Outcome::Changed => result.changed += 1,
                     }

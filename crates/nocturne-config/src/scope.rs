@@ -30,6 +30,16 @@ impl Target {
             .map_or(Syntax::Flat, |platform| platform.profile.config.syntax)
     }
 
+    /// Whether the device has one configuration, which holds what is entered
+    /// as soon as it is entered or committed: then nothing on it can be
+    /// unsaved, and there is no second configuration to read.
+    pub fn saves_itself(&self, app: &App) -> bool {
+        self.platform(app).is_some_and(|platform| {
+            let config = &platform.profile.config;
+            !config.running.trim().is_empty() && config.startup.is_none() && config.save.is_empty()
+        })
+    }
+
     /// What the device is configured to do, and not how a command prints it:
     /// without what the device type ignores, comments and display lines. Two
     /// texts of one device that say the same are the same in this form.

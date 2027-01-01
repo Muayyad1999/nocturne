@@ -122,6 +122,7 @@ const COVERAGE: Coverage[] = [
     profile: 'cisco_ios',
     lab: false,
     versions: 7,
+    saves_itself: false,
     running: { version_id: 400, number: 4, versions: 4, fetched_at: 1, lines: 115, sha256: 'x' },
     startup: { version_id: 401, number: 3, versions: 3, fetched_at: 1, lines: 115, sha256: 'x' },
   },
@@ -420,6 +421,7 @@ describe('what else is offered', () => {
   it('leads to the unsaved lines when there are some, and only then', async () => {
     const report: UnsavedReport = {
       saved: 0,
+      saves_itself: 0,
       not_comparable: [],
       devices: [
         {
@@ -444,6 +446,20 @@ describe('what else is offered', () => {
     expect(title()).toBe('What SW1 has not saved');
     // No version is on screen now, so none is marked.
     expect(host.querySelector('[data-testid="version-row"][data-on]')).toBeNull();
+  });
+
+  it('says nothing of saving, nor of a second configuration, on a device that saves by itself', async () => {
+    const { startup: _, ...one } = COVERAGE[0]!;
+    coverage = [{ ...one, name: 'R1', profile: 'mikrotik_routeros', saves_itself: true }];
+    await open('/config/history?device=d1&view=unsaved');
+    expect(title()).toContain('ersion 4');
+    expect(words()).not.toMatch(/saved|startup/i);
+    expect(host.querySelector('[aria-label="Which configuration"]')).toBeNull();
+    // A link that asks for its startup configuration still finds the way back.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('/config/history?device=d1&kind=startup');
+    expect(host.querySelector('[aria-label="Which configuration"]')).not.toBeNull();
   });
 
   it('goes to the newest version when the one on screen has been deleted', async () => {
@@ -472,7 +488,7 @@ describe('what else is offered', () => {
 
   it('does not take a device nothing was captured from for one with an empty configuration', async () => {
     engine.listed = [];
-    coverage = [{ device_id: 'd1', name: 'SW1', profile: 'cisco_ios', lab: false, versions: 0 }];
+    coverage = [{ device_id: 'd1', name: 'SW1', profile: 'cisco_ios', lab: false, versions: 0, saves_itself: false }];
     await open('/config/history?device=d1');
     expect(words()).toContain('No running configuration has ever been captured from SW1');
     expect(words()).toContain('Nobody has looked yet.');

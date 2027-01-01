@@ -50,6 +50,7 @@ const row = (id: string, name: string, partial: Partial<Coverage> = {}): Coverag
   profile: 'cisco_ios',
   lab: false,
   versions: 2,
+  saves_itself: false,
   running: { version_id: 1, number: 2, versions: 2, fetched_at: AT, lines: 100, sha256: 'x' },
   ...partial,
 });
@@ -62,6 +63,7 @@ const COVERAGE = [
   row('d5', 'SW5', {
     running: undefined,
     versions: 0,
+    saves_itself: false,
     last_attempt_at: AT,
     absent: { running: { deleted: true, last_number: 2 } },
   }),

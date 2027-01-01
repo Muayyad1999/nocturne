@@ -110,6 +110,12 @@ describe('the list of versions', () => {
     expect(row(1)).toContain('115 lines');
   });
 
+  it('says that the lines of a version have not been counted, and not its size in their place', () => {
+    show([version(2, { previous_id: 100 }), version(1)]);
+    expect(row(0)).toContain('not counted yet');
+    expect(row(0)).not.toContain('115 lines');
+  });
+
   it('calls a version by its number on this device', () => {
     show([version(3), version(2)]);
     expect(row(0)).toContain('Version 3');

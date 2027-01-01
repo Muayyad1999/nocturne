@@ -23,6 +23,7 @@ function coverage(partial: Partial<Coverage> = {}): Coverage {
     profile: 'cisco_ios',
     lab: false,
     versions: 0,
+    saves_itself: false,
     ...partial,
   };
 }

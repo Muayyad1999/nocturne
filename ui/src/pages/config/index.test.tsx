@@ -34,6 +34,7 @@ const COVERAGE: Coverage[] = [
     profile: 'cisco_ios',
     lab: false,
     versions: 3,
+    saves_itself: false,
     running: { version_id: 300, number: 3, versions: 3, fetched_at: 1, lines: 2, sha256: 'x' },
   },
 ];
