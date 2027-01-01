@@ -75,6 +75,12 @@
   text-align: start;
 }
 
+/* "Saved" has its place before it is there: taking it from the text beside it, it broke a line, and the ticks jumped from under the pointer. */
+.savedInHead {
+  justify-content: flex-end;
+  min-width: 52px;
+}
+
 /* The channels to listen to: a list of its own height, however many there are. */
 .find {
   max-width: 300px;

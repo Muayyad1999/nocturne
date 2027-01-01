@@ -616,6 +616,9 @@ describe('Settings → This screen', () => {
       [{}, [builtin, { ...night, enabled: false }], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
       [{}, [1, 2, 3].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on c1, c2 or c3 makes its sound here.'],
       [{}, [1, 2, 3, 4].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on any of 4 channels makes its sound here.'],
+      // Nothing is said of a channel that rings elsewhere, whether it would sound here or is quiet.
+      [{ listen: ['wall'] }, [builtin, night, { ...wall, min_severity: 'high' }], 'Sound on', 'An alert on Wall makes its sound here.'],
+      [{ listen: ['night'] }, [builtin, night], 'Quiet hours', `Quiet now: Night shift until 07:00 (critical alerts still sound). ${off}`],
       // A channel can be there to be seen only: it has no sound for any alert it is sent.
       [{}, [wall], 'Sound on', 'An alert on Wall is shown here without a sound: its channel has None for it.'],
       [{}, [wall, builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],

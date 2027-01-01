@@ -536,7 +536,7 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
         </>
       }
       actions={
-        <span className={shared.saved} data-show={saved === 'listen' || undefined} aria-live="polite">
+        <span className={cx(shared.saved, styles.savedInHead)} data-show={saved === 'listen' || undefined} aria-live="polite">
           {saved === 'listen' && (
             <>
               <Icon icon={Check} size={12} /> Saved
