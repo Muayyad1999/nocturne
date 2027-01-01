@@ -44,6 +44,23 @@ detect:
   priority: 60
 
 cli:
+  # Letters as in `_cli_ios_like`: nothing was found in Cisco's NX-OS guides,
+  # so the strict reading stands.
+  typing:
+    # Not known either, but an SSH public key is typed on one line (`username …
+    # sshkey ssh-rsa …`), up to 800 letters, so it is more than IOS's.
+    longest_line: 1024
+    # Ctrl+V in front of it, as on IOS: "Prepend a 'ctrl-v' key combination
+    # before each \"?\" character" (the makers' advice for passwords on MDS
+    # switches with NX-OS, passed on by Dell as knowledge base article
+    # 000212190, https://www.dell.com/support/kbdoc/en-bg/000212190/connectrix-cisco-mds-mds-passwords-strings-should-allow-question-mark-in-clear-text-input). The same
+    # article says that 8.3(1) got this wrong in passwords until 8.4(2).
+    help_as: "\x16?"
+    # `banner motd` with a sign before and after its text, over several lines
+    # too: "Configuring the MOTD Banner"
+    # (https://developer.cisco.com/docs/cisco-nexus-3000-and-9000-series-nx-api-rest-sdk-user-guide-and-api-reference/latest/configuring-the-banner).
+    # `banner exec` is not in every release, and there is no `banner login`.
+    banners: [motd]
   # NX-OS has one privilege level: a user lands at `switch#` and `enable` does
   # not exist. Asking for it would print an error on every login.
   enable: null

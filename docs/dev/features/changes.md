@@ -115,8 +115,8 @@ struct TargetResult {                                 // nothing in here holds a
 |---|---|
 | `changes.list` | `{state?, device_id?, origin?, limit?, cursor?}` → `[ChangeSummary]` (no plans/results/transcripts, so no configuration lines) newest first |
 | `changes.get` | `{id, redact?: true}` → `ChangeView` = `Change` + `{redacted: bool, hidden: N}`. `redact: false` answers the lines exactly as they will be sent and is audited — see [Secrets](#secrets-contract) |
-| `changes.create` | `{title, description?, origin?, ticket?, targets: [{device_id, intent}], options?, plan?: bool}` → `ChangeView` (state `draft`; `plan: true` also starts planning and returns `{change: ChangeView, job_id}`). An intent that carries a redaction placeholder is `invalid`. |
-| `changes.update` | `{id, title?, description?, ticket?, targets?, options?}` → `ChangeView`. Only in `draft`/`planned`; any change to targets or options discards the plans and the approval. An intent that carries a redaction placeholder is `invalid`. |
+| `changes.create` | `{title, description?, origin?, ticket?, targets: [{device_id, intent}], options?, plan?: bool}` → `ChangeView` (state `draft`; `plan: true` also starts planning and returns `{change: ChangeView, job_id}`). An intent that carries a redaction placeholder, or [a line that cannot be typed](#what-can-be-typed-contract), is `invalid`. |
+| `changes.update` | `{id, title?, description?, ticket?, targets?, options?}` → `ChangeView`. Only in `draft`/`planned`; any change to targets or options discards the plans and the approval. An intent that carries a redaction placeholder, or a line that cannot be typed, is `invalid`. |
 | `changes.plan` | `{id}` → `{job_id}`; fills `target.plan` for every target, state → `planned`. A finished change (`failed`, `rolled_back`) planned again starts over: its results and its `undone_by` are cleared and it is a `draft` until its plan is in. `conflict` (`details.change_id`) while an undo of it waits, or, for an undo, while another undo of the same change waits — see [On-demand undo](#on-demand-undo) |
 | `changes.approve` | `{id, plan_hashes: [..], confirm?: {device_name: typed_text}, note?}` → `ChangeView` (state `approved`) |
 | `changes.unapprove` | `{id}` → `ChangeView` (state `planned`) |
@@ -124,7 +124,7 @@ struct TargetResult {                                 // nothing in here holds a
 | `changes.rollback` | `{id, device_ids?}` → `{change: ChangeView, job_id}` — sends nothing: creates the change that undoes this one (state `draft`, `undoes` set) and starts planning it (`job_id`); that change is approved and applied like any other. `invalid` when `id` is itself an undo (an undo is not undone in turn). See [On-demand undo](#on-demand-undo) |
 | `changes.cancel` | `{id}` — draft/planned/approved → cancelled; applying → cancels the job (the device in flight completes or rolls back; none is left half-configured) |
 | `changes.delete` | `{id}` — not while applying; the audit trail keeps the record that it existed |
-| `changes.preview` | `{device_id, intent, options?, redact?: true}` → `PlanView` = `Plan` + `{redacted: bool, hidden: N}`, without creating anything (the "what would this do" behind the quick-configure box). `redact: false` is audited. |
+| `changes.preview` | `{device_id, intent, options?, redact?: true}` → `PlanView` = `Plan` + `{redacted: bool, hidden: N}`, without creating anything (the "what would this do" behind the quick-configure box). `redact: false` is audited. A line that cannot be typed is `invalid`, without logging in. |
 | `changes.assistant_apply` | `{id}` → `{job_id}` or `forbidden` (`details.needs: "human_approval"`) — a planned or an approved change, the same decision for both; see Autonomy |
 
 Every `ChangeView` answered by a method other than `changes.get {redact:
@@ -260,6 +260,8 @@ For each target, over one CLI session:
      `exact: false` drop the removals.
    On platforms where `remediate` reports `supported: false`, `Intended` is
    refused with the reason; `Lines` still works.
+   * The commands are held to what the device's console takes as text
+     ([What can be typed](#what-can-be-typed-contract)).
 3. Predict the result by applying the commands to the tree (`ConfigTree`
    — add what you need to `nocturne-drivers::hier` if it lacks "apply these
    commands to this tree"; that crate is yours to extend in `hier.rs` only,
@@ -271,7 +273,10 @@ For each target, over one CLI session:
    but on IOS syntax the device would refuse a line of it for a QoS reason
    (the refusals of step 5, followed from the prediction): the warning names
    the line, because a rollback refused half way leaves the device half way
-   back.
+   back. A rollback line that
+   cannot be typed is left out of it, with its section if it opens one: a
+   warning names it, somebody would have to put it back by hand, and the
+   risk is never `low`.
 5. Classify every command with the platform policy. A `Dangerous` command
    (`reload`, `erase`, …) is refused outright at planning: the pipeline
    configures, it does not operate. On IOS syntax, commands a device would
@@ -394,6 +399,59 @@ each domain is enough. A VTP client refuses the line, and is left as it was.
 Lines for several VLANs (`vlan 10,20-22`, `no vlan 10,20`) are a section for
 each VLAN wherever configurations are compared, typed or undone: to undo
 `vlan 10,20` where VLAN 10 was there is `no vlan 20`.
+
+### What can be typed (contract)
+
+What a person approves is what the console takes, letter for letter. To a
+console `^U`, a tab, `?` and, on one that reads seven bits, most letters that
+are not Latin are keys. The session driver refuses them at the device
+(`nocturne_drivers::typed`, [spec-profiles](../spec-profiles.md)); here they
+are refused while somebody can still do something about it (`src/typed.rs`):
+
+* `changes.create`, `changes.update` and `changes.preview` refuse a
+  hand-written line that cannot be typed on its device, without logging in
+  and without storing anything. For a device whose type is not known yet, and
+  for an intended configuration (most of which is never typed), only control
+  characters are refused here; the plan asks about the rest.
+* Planning asks again, with the platform it is logged in to, about
+  hand-written lines and about the commands worked out from an intended
+  configuration. Of an undo, which nobody can edit, a command that cannot be
+  typed is left out and named in a warning, and the risk is at least
+  `medium`; if nothing would be left, the undo is refused.
+* `changes.approve`, `changes.apply` and `changes.assistant_apply` refuse a
+  stored plan with a line (rollback included) that cannot be typed:
+  `conflict`, "Plan … again". Plans are kept, and one may be older than this
+  rule or than the device type as it is now.
+
+The refusal is `invalid` and says it to a person ("`ي` (letter 13) cannot be
+typed on `SW1`: it reads only plain Latin letters, digits and signs, and may
+take it for the Enter key. Write the description in Latin letters. The line:
+`…`."). `details`:
+
+| Field | Meaning |
+|---|---|
+| `reason` | `key`, `tab`, `break`, `letter`, `hidden`, `help`, `long`, `banner` |
+| `index` | The line, from 0, in the lines (or the configuration) as given. Absent when the line was worked out. |
+| `letter` | Where in the line, from 1, blanks in front not counted. For `long`, the first letter that would be lost. |
+| `character`, `code` | `^U` and `U+0015`; the letter itself and its number. Empty for `long`. |
+| `effect` | What the console does with it. |
+| `instead` | The ordinary character to write, where there is one (`'` for `’`, a blank for a no-break space, `3` for `٣`). For `help`, and for a `banner` of a kind the device type does not name, a sentence. |
+| `length` | `[is, may be]` for `long`. |
+| `instead_line` | The whole line as it can be typed, every such letter replaced (`description Ali's cafe`; on RouterOS a letter between quotation marks becomes its bytes, `\D9\85`). Absent when there is none, and when a secret stands in the line. The message says it too when there is more than one letter. |
+| `line` | The line with its secrets hidden and its keys shown (`description x^Udo erase startup-config`). |
+
+A letter inside a secret value is not told: then only `reason`, `index` and
+`line` are there, and the message says that the secret value holds one. A key
+press is always named.
+
+Tabs are not refused here, they are made blanks in the change itself before
+anything is stored, planned or hashed: each at the start of a line one blank,
+a run with one in it between words one blank. So is the `\r` of a line that
+was written on Windows.
+
+The lines of a `banner …` over several hand-written lines are one command, as
+they are in a plan computed from a configuration: `banner login ^C`,
+`Keep out`, `^C` is planned, approved and sent as one.
 
 ### Risk and protected resources
 
@@ -1169,6 +1227,16 @@ off, and the assistant may not. Property
 test: for random pairs of small IOS configs A and B, planning
 `Intended{B, exact}` on a device with A and applying it yields B, and undoing
 it on demand (planned, approved and applied) yields A.
+
+What can be typed (`tests/typed.rs`): a key press, a letter the switch would
+take for a key and one in a secret are refused at `changes.create`,
+`changes.update` and `changes.preview` with nothing stored and nothing sent,
+the secret not told; a stored change that holds one is not planned, and a
+stored plan that holds one (its rollback included) neither approved nor
+applied; a tab is a blank in the change, the plan and on the device; a `?` is
+planned, sent and verified as written; a banner over several lines is one
+command; a rollback that cannot be typed is a warning and never `low`, and the
+undo of that change is still planned.
 
 QoS (`tests/qos.rs`; the router is the lab simulator served as a lab device
 and driven with the real `cisco_ios` device type, the rest the fake): the WAN

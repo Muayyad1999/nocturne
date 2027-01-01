@@ -71,6 +71,22 @@ detect:
   priority: 60
 
 cli:
+  typing:
+    # CLI User Guide, "Online Help in the CLI"
+    # (https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/online-help.html):
+    # for input of type STRING "the supported characters set is as follows:
+    # Any printable ASCII characters".
+    characters: ascii
+    # The same page: "You can type a question mark (?) to get context-relevant
+    # help about commands". The guide wants a string with `?` in it between
+    # quotation marks, but does not say that the key is a letter there, nor of
+    # another way: a line with `?` in it is refused.
+    help_key: '?'
+    help_as: null
+    # The longest line is not known: Juniper's pages give none. They do have
+    # an SSH public key typed on one (`set system login user … authentication
+    # ssh-rsa "…"`), up to 800 letters, so it is more than that.
+    longest_line: 1024
   # admin@edge-rtr>          operational mode
   # admin@edge-rtr#          configuration mode
   # root@edge-rtr%           the FreeBSD shell — deliberately NOT matched: a
