@@ -589,7 +589,7 @@ fn sentence(dispute: &Dispute, holders: &[Holder]) -> String {
             let table = dispute.sides.first().map(place).unwrap_or_default();
             let quiet_ms = dispute.flapping.map_or(0, |flapping| flapping.quiet_ms);
             format!(
-                "{ip} goes back and forth between {} in the table of {table}. It is over when \
+                "{ip} goes back and forth between {} in the table of {table}; it is over when \
                  the table has shown one of them for {} without a change",
                 names.join(" and "),
                 minutes(quiet_ms / MINUTE_MS)

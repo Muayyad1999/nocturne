@@ -18,6 +18,7 @@ import {
   spanText,
   stayText,
   toLocalInput,
+  titledByMaker,
 } from './history';
 
 /** Noon of a day in December, by the clock of whoever runs the test. */
@@ -163,6 +164,13 @@ describe('who it is', () => {
     expect(holderTitle(holder({ vendor: 'Zebra' }))).toBe('A device by Zebra');
     expect(holderTitle(holder())).toBe('A device nobody has named');
     expect(holderTitle(holder({ shared_by: 'HSRP' }))).toBe('Shared by HSRP routers');
+  });
+
+  it('names the maker once: in the title, or beside the MAC', () => {
+    expect(titledByMaker(holder({ vendor: 'Zebra' }))).toBe(true);
+    expect(titledByMaker(holder({ name: 'Reader2', vendor: 'Zebra' }))).toBe(false);
+    expect(titledByMaker(holder({ shared_by: 'HSRP', vendor: 'Cisco' }))).toBe(false);
+    expect(titledByMaker(holder())).toBe(false);
   });
 
   it('a made-up MAC has no maker to look for', () => {

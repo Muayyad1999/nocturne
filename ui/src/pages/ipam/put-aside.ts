@@ -18,17 +18,20 @@ export interface AsideChoice {
   days: number | null;
 }
 
-/** The first one is what is chosen when nobody chooses: a week is over before anybody forgets why. */
 export const ASIDE_CHOICES: readonly AsideChoice[] = [
-  { value: '7', label: 'For a week', days: 7 },
   { value: '1', label: 'For a day', days: 1 },
+  { value: '7', label: 'For a week', days: 7 },
   { value: '30', label: 'For 30 days', days: 30 },
   { value: 'good', label: 'For good', days: null },
 ];
 
-/** `Put aside until 2027-01-01 09:12:00 by Mara`. */
+/** What is chosen when nobody chooses: a week is over before anybody forgets why. */
+export const ASIDE_DEFAULT = '7';
+
+/** `Put aside until 2027-01-01 09:12 by Mara`. To the minute: nobody meant the second. */
 export function asideText(aside: Dismissed): string {
-  const until = aside.until === null ? 'for good' : `until ${formatDateTime(aside.until)}`;
+  const until =
+    aside.until === null ? 'for good' : `until ${formatDateTime(aside.until).slice(0, 16)}`;
   return `Put aside ${until}${aside.by ? ` by ${aside.by}` : ''}`;
 }
 

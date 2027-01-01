@@ -63,7 +63,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'state',
       header: 'Record and network',
-      width: 170,
+      width: 150,
       sortValue: (row) => vlanState(row),
       cell: (row) => {
         const words = VLAN_STATE_WORDS[vlanState(row)];
@@ -91,6 +91,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'where',
       header: 'Where it exists',
+      width: 170,
       sortValue: (row) => row.devices.length,
       cell: (row) => (
         <Tooltip
@@ -109,7 +110,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'names',
       header: 'Name mismatch',
-      width: 230,
+      width: 205,
       cell: (row) => {
         const found = nameDisagreements(row);
         if (!found) return <span className={styles.quiet}>none</span>;
@@ -142,7 +143,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'prefixes',
       header: 'Blocks',
-      width: 160,
+      width: 130,
       mono: true,
       cell: (row) =>
         row.prefixes.length === 0 ? (

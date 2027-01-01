@@ -133,6 +133,7 @@ export function AddressGrid({
         grid={detail.grid}
         note={detail.note}
         coverage={detail.coverage}
+        gone={detail.prefix.lab?.gone ?? false}
         gateway={detail.prefix.gateway ?? null}
         dhcp={detail.prefix.dhcp ?? null}
         rereading={rereading}
@@ -194,6 +195,8 @@ interface LegendProps {
   grid: boolean;
   note: string;
   coverage: readonly DeviceCoverage[];
+  /** Its lab is deleted: there is nobody left who could be asked. */
+  gone: boolean;
   /** What the block documents, which the grid marks on top of the states. */
   gateway: string | null;
   dhcp: { start: string; end: string } | null;
@@ -206,6 +209,7 @@ function Legend({
   grid,
   note,
   coverage,
+  gone,
   gateway,
   dhcp,
   rereading,
@@ -282,7 +286,7 @@ function Legend({
       </p>
 
       <p className={styles.coverage}>
-        {read.length === 0 ? (
+        {gone ? null : read.length === 0 ? (
           <span className={styles.coverageWarn}>
             No device that could have seen this block has ever been collected from, so “nothing
             seen” here is not evidence of anything.

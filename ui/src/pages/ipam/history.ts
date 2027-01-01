@@ -20,6 +20,11 @@ import { formatDate, formatDateTime, formatRelative, formatTime } from '@/lib/ti
 
 // ---------------------------------------------------------------- the holder
 
+/** Nothing has a name for it: then its maker is its title. */
+export function titledByMaker(holder: Holder): boolean {
+  return !holder.name && !holder.shared_by && holder.vendor !== null;
+}
+
 /** Who it is, as far as anything knows. */
 export function holderTitle(holder: Holder): string {
   if (holder.name) return holder.name;

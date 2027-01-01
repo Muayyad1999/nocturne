@@ -18,7 +18,7 @@ import { RadioGroup } from '@/design/RadioGroup';
 import { Textarea } from '@/design/Textarea';
 import { useAuthor } from '@/pages/ops/author';
 import styles from './Dialogs.module.css';
-import { ASIDE_CHOICES } from './put-aside';
+import { ASIDE_CHOICES, ASIDE_DEFAULT } from './put-aside';
 
 export interface PutAsideDialogProps {
   /** The one it is about; null keeps the dialog closed. */
@@ -29,8 +29,6 @@ export interface PutAsideDialogProps {
   onPutAside: (params: DismissConflictParams) => void;
 }
 
-const FIRST_CHOICE = ASIDE_CHOICES[0]?.value ?? '';
-
 export function PutAsideDialog({
   conflict,
   saving,
@@ -38,14 +36,14 @@ export function PutAsideDialog({
   onClose,
   onPutAside,
 }: PutAsideDialogProps) {
-  const [choice, setChoice] = useState(FIRST_CHOICE);
+  const [choice, setChoice] = useState(ASIDE_DEFAULT);
   const [note, setNote] = useState('');
   const [author, setAuthor] = useAuthor();
 
   const id = conflict?.id ?? null;
   useEffect(() => {
     if (id === null) return;
-    setChoice(FIRST_CHOICE);
+    setChoice(ASIDE_DEFAULT);
     setNote('');
   }, [id]);
 
@@ -96,7 +94,7 @@ export function PutAsideDialog({
             placeholder="Two print servers during the move, until Friday"
           />
         </Field>
-        <Field label="Your name">
+        <Field label="Your name" hint="Remembered in this browser.">
           <Input value={author} onChange={(event) => setAuthor(event.target.value)} />
         </Field>
         {error && <p className={styles.error}>{error.message}</p>}

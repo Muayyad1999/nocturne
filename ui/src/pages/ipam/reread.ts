@@ -38,13 +38,29 @@ export interface RereadWords {
   sections: RereadSection[];
 }
 
+/**
+ * What a connection says of a device begins with its name, in one of two ways:
+ * "core-1: timed out", "`core-1` has no credential". Here the name stands in
+ * front already, and while it is in the reason, forty devices without a
+ * credential are forty lines.
+ */
+function withoutName({ device, reason }: Reasoned): string {
+  for (const named of [`${device}: `, `\`${device}\` `]) {
+    if (reason.startsWith(named)) {
+      return reason.slice(named.length).replace(/^has no /, 'no ');
+    }
+  }
+  return reason;
+}
+
 export function groupByReason(rows: readonly Reasoned[]): ReasonGroup[] {
   const groups = new Map<string, ReasonGroup>();
   for (const row of rows) {
+    const reason = withoutName(row);
     const device = { id: row.device_id, name: row.device };
-    const group = groups.get(row.reason);
+    const group = groups.get(reason);
     if (group) group.devices.push(device);
-    else groups.set(row.reason, { reason: row.reason, devices: [device] });
+    else groups.set(reason, { reason, devices: [device] });
   }
   return [...groups.values()];
 }
@@ -57,8 +73,10 @@ function headline({ asked, answered }: Reread): string {
 }
 
 /** What is different now, or that nothing is. */
-export function changedText({ answered, sync }: Reread): string {
+export function changedText({ asked, answered, sync }: Reread): string {
   if (answered === 0) return 'What is shown here is as old as it was before.';
+  // Silence is not "nothing changed": of those the tables are the old ones.
+  const others = answered < asked ? ' What the others had is as old as it was.' : '';
   const parts: string[] = [];
   if (sync.addresses_changed_hands > 0) {
     parts.push(
@@ -74,16 +92,21 @@ export function changedText({ answered, sync }: Reread): string {
   if (sync.addresses_aged_out > 0) {
     parts.push(`${plural(sync.addresses_aged_out, 'old sighting')} forgotten`);
   }
-  return parts.length === 0
-    ? 'Every table is new, and none of them changed who has which address.'
-    : `${parts.join(', ')}.`;
+  const changed =
+    parts.length > 0
+      ? `${parts.join(', ')}.`
+      : answered === 1
+        ? 'Its tables are new, and changed nothing about who has which address.'
+        : 'Their tables are new, and none of them changed who has which address.';
+  return changed + others;
 }
 
 export function rereadWords(result: Reread): RereadWords {
   const sections: RereadSection[] = [
     {
       id: 'not_answered',
-      title: 'Did not answer',
+      // Not "did not answer": some could not even be asked, for want of a login.
+      title: 'Could not be read',
       groups: groupByReason(result.not_answered),
     },
     {

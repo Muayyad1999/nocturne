@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { LabName, PrefixRow } from '@/api/types/ipam';
 import {
   ancestorsOf,
+  claimedText,
   contentsText,
   descendantsOf,
+  goneText,
   groupPrefixes,
   isMeantToBeFull,
   labNamesOf,
@@ -193,7 +195,7 @@ describe('the containment tree', () => {
 describe('utilisation', () => {
   it('reports a measured zero as a zero', () => {
     const reading = utilisation(prefix({ used: 0, free: 254, util_pct: 0 }));
-    expect(reading).toMatchObject({ known: true, pct: 0, used: 0, free: 254, tone: 'idle' });
+    expect(reading).toMatchObject({ known: true, pct: 0, claimed: 0, free: 254, tone: 'idle' });
   });
 
   it('refuses to turn an unknowable percentage into 0 %', () => {
@@ -211,8 +213,7 @@ describe('utilisation', () => {
     );
     expect(reading.known).toBe(false);
     expect(reading).not.toHaveProperty('pct');
-    expect(reading.usableText).toBe('18446744073709551615');
-    expect(reading.used).toBe(3);
+    expect(reading).toMatchObject({ usableText: '18446744073709551615', used: 3 });
   });
 
   it('calls a full block full and a busy block busy', () => {
@@ -242,6 +243,17 @@ describe('utilisation', () => {
     expect(full('2001:db8::/120')).toEqual(['crit', false]);
   });
 
+  it('gives the count that the percentage is made of', () => {
+    expect(claimedText(prefix({ used: 5, reserved: 1, taken: 2 }))).toBe(
+      'in use or spoken for — 8 of 254 usable addresses',
+    );
+    // Reserved and never seen: not in use, and not nothing either.
+    expect(claimedText(prefix({ used: 0, reserved: 1 }))).toBe(
+      'in use or spoken for — 1 of 254 usable addresses',
+    );
+    expect(claimedText(prefix({ used: 5 }))).toBe('in use — 5 of 254 usable addresses');
+  });
+
   it('counts what is documented and what was seen as two different numbers', () => {
     expect(contentsText(prefix({ documented: 0, observed: 7 }))).toBe(
       '0 documented · 7 seen on the network',
@@ -252,6 +264,20 @@ describe('utilisation', () => {
     expect(contentsText(prefix({ documented: 2, observed: 5, taken: 3 }))).toBe(
       '2 documented · 5 seen on the network · 3 spoken for without answering',
     );
+  });
+});
+
+describe('a block of a lab that is gone', () => {
+  it('says whose it was, and why it is still here', () => {
+    const lab: LabName = { id: 'x3yf9q', name: 'Branch', gone: true };
+    expect(goneText(prefix({ site: 'lab:x3yf9q', lab }))).toBe(
+      'The lab Branch is deleted, and its devices with it. This block is still here because somebody wrote it down; nothing will answer in it again.',
+    );
+    // Nothing that is left knows its name: then without one, and never its id.
+    const nameless = goneText(prefix({ site: 'lab:x3yf9q', lab: { ...lab, name: null } }));
+    expect(nameless).toMatch(/^The lab it belonged to is deleted/);
+    expect(goneText(prefix({ site: 'lab:x3yf9q', lab: { ...lab, gone: false } }))).toBeNull();
+    expect(goneText(prefix({ site: 'HQ' }))).toBeNull();
   });
 });
 

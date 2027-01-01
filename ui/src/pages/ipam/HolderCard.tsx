@@ -12,7 +12,15 @@ import type { Holder } from '@/api/types/ipam';
 import { TimeAgo } from '@/design/TimeAgo';
 import { cx } from '@/lib/cx';
 import styles from './HolderCard.module.css';
-import { endText, holderTitle, makerText, portWords, seenByText, stayText } from './history';
+import {
+  endText,
+  holderTitle,
+  makerText,
+  portWords,
+  seenByText,
+  stayText,
+  titledByMaker,
+} from './history';
 import { useNowFor } from './useNowFor';
 
 /** The page of a device. */
@@ -56,7 +64,9 @@ export function HolderCard({ holder, inLab, onFindMac, brief = false, className 
             >
               {mac}
             </button>
-            <span className={styles.quiet}>{makerText(holder, inLab)}</span>
+            {!titledByMaker(holder) && (
+              <span className={styles.quiet}>{makerText(holder, inLab)}</span>
+            )}
           </>
         )}
       </p>

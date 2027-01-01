@@ -70,6 +70,22 @@ describe('who answered', () => {
       ['AS9'],
     ]);
   });
+
+  it('a reason that begins with the name of the device does not say it twice', () => {
+    const advice = 'SSH needs one. Assign a credential to the device.';
+    const groups = groupByReason([
+      outcome('core-1', `\`core-1\` has no credential with a user name; ${advice}`),
+      outcome('dist-2', `\`dist-2\` has no credential with a user name; ${advice}`),
+      outcome('AS9', 'AS9: the connection to 192.0.2.9:22 timed out'),
+      // Another device's name is part of what is said.
+      outcome('AS10', 'the jump host `core-1` has no credential with a user name'),
+    ]);
+    expect(groups.map((group) => [group.devices.length, group.reason])).toEqual([
+      [2, `no credential with a user name; ${advice}`],
+      [1, 'the connection to 192.0.2.9:22 timed out'],
+      [1, 'the jump host `core-1` has no credential with a user name'],
+    ]);
+  });
 });
 
 describe('what it changed', () => {
@@ -85,8 +101,16 @@ describe('what it changed', () => {
     );
   });
 
+  it('does not call the tables of those who were silent new', () => {
+    expect(changedText(result({ answered: 2 }))).toBe(
+      'Their tables are new, and none of them changed who has which address. What the others had is as old as it was.',
+    );
+    expect(changedText(result())).not.toContain('the others');
+  });
+
   it('nothing different is an answer too, and nobody answering is another one', () => {
     expect(changedText(result())).toContain('none of them changed');
+    expect(changedText(result({ asked: 1, answered: 1 }))).toContain('Its tables are new');
     expect(changedText(result({ answered: 0 }))).toBe(
       'What is shown here is as old as it was before.',
     );

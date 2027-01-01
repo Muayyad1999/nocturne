@@ -233,10 +233,8 @@ export type Utilisation =
   | {
       known: true;
       pct: number;
-      used: number;
-      reserved: number;
-      /** Spoken for by a configuration, without a record and without answering. */
-      taken: number;
+      /** What the percentage counts: in use, reserved, and spoken for by a configuration. */
+      claimed: number;
       free: number;
       usableText: string;
       tone: StatusTone;
@@ -276,9 +274,10 @@ export function utilisation(row: PrefixRow): Utilisation {
     };
   }
   const pct = row.util_pct;
+  const claimed = row.used + row.reserved + row.taken;
   const meantFull = isMeantToBeFull(row.cidr);
   const tone: StatusTone =
-    meantFull || row.used + row.reserved === 0
+    meantFull || claimed === 0
       ? 'idle'
       : pct >= FULL_PCT
         ? 'crit'
@@ -288,14 +287,22 @@ export function utilisation(row: PrefixRow): Utilisation {
   return {
     known: true,
     pct,
-    used: row.used,
-    reserved: row.reserved,
-    taken: row.taken,
+    claimed,
     free: row.free,
     usableText: row.usable_text,
     tone,
     meantFull,
   };
+}
+
+/**
+ * What the percentage of a block means, with the count it is made of. Reserved
+ * addresses are not in use, and without them "0.4 % of 254" would be nothing.
+ */
+export function claimedText(row: PrefixRow): string {
+  const claimed = formatCount(row.used + row.reserved + row.taken);
+  const words = row.reserved + row.taken > 0 ? 'in use or spoken for' : 'in use';
+  return `${words} — ${claimed} of ${row.usable_text} usable addresses`;
 }
 
 /**
@@ -311,6 +318,13 @@ export function contentsText(row: PrefixRow): string {
   if (row.reserved > 0) parts.push(`${formatCount(row.reserved)} reserved`);
   if (row.taken > 0) parts.push(`${formatCount(row.taken)} spoken for without answering`);
   return parts.join(' · ');
+}
+
+/** Why a block of a deleted lab is still here, or null for every other block. */
+export function goneText(row: PrefixRow): string | null {
+  if (!row.lab?.gone) return null;
+  const lab = row.lab.name === null ? 'The lab it belonged to' : `The lab ${row.lab.name}`;
+  return `${lab} is deleted, and its devices with it. This block is still here because somebody wrote it down; nothing will answer in it again.`;
 }
 
 // ------------------------------------------------------------ record or not

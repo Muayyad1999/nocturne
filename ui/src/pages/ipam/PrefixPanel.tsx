@@ -39,7 +39,9 @@ import { devicePath } from './HolderCard';
 import { NotRead } from './NotRead';
 import styles from './PrefixPanel.module.css';
 import {
+  claimedText,
   contentsText,
+  goneText,
   recordState,
   siteLabel,
   sightingText,
@@ -84,6 +86,7 @@ export function PrefixPanel({
   const used = utilisation(row);
   const site = siteLabel(row.site, labNames);
   const isLab = row.site?.startsWith('lab:') ?? false;
+  const gone = goneText(row);
 
   const facts: KeyValueItem[] = [
     { label: 'Site', value: site },
@@ -147,6 +150,13 @@ export function PrefixPanel({
 
       {row.description !== '' && <p className={styles.description}>{row.description}</p>}
 
+      {gone !== null && (
+        <div className={styles.provenance} role="note">
+          <Icon icon={CircleDot} size={13} />
+          <span>{gone}</span>
+        </div>
+      )}
+
       {record.kind === 'discovered' && (
         <div className={styles.provenance} role="note">
           <Icon icon={CircleDot} size={13} />
@@ -180,9 +190,7 @@ export function PrefixPanel({
               <span className={styles.usePct} data-tone={used.tone}>
                 {formatPercent(used.pct)}
               </span>
-              <span className={styles.useLabel}>
-                in use — {formatCount(used.used)} of {used.usableText} usable addresses
-              </span>
+              <span className={styles.useLabel}>{claimedText(row)}</span>
             </div>
             <span className={styles.bar} data-tone={used.tone}>
               <span className={styles.fill} style={{ width: `${Math.min(100, used.pct)}%` }} />

@@ -124,6 +124,8 @@
   font-family: var(--font-mono);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
+  /* On the line of the button beside it, under which the answer may stand. */
+  line-height: var(--control-sm);
 }
 
 .claims {
