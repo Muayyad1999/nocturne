@@ -22,7 +22,10 @@ uses as well.
 
 **What it was tried with.** ffmpeg 6.1.1 in both directions, and its own test
 camera. **No real camera, recorder or file of one has been seen by this crate.**
-Where a rule below comes from what devices are reported to do, it is a report.
+The only words of real ones in its tests are a few answers, descriptions and one
+parameter set that the open project `retina` (MIT or Apache-2.0) recorded; each
+stands there with that source. Where a rule below comes from what devices are
+reported to do, it is a report.
 
 ## Contract
 

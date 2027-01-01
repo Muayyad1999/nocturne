@@ -1,0 +1,1 @@
+{"server": null, "commands": ["sudo apt-get update -q", "sudo apt-get install -y -q ffmpeg", "cargo test -p nocturne-video -- --nocapture judge", "cargo fmt -p nocturne-video -- --check"], "tests": ["-p nocturne-video --lib"], "keep": []}

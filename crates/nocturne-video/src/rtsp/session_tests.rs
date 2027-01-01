@@ -82,7 +82,9 @@ async fn picture(session: &mut Session) -> Unit {
 async fn end(session: &mut Session, most: usize) -> (usize, Option<Error>) {
     let mut pictures = 0;
     loop {
-        match session.next().await {
+        // By the clock of the test, which costs none of ours.
+        let next = tokio::time::timeout(Duration::from_secs(600), session.next());
+        match next.await.expect("something happens, or it ends") {
             Some(Ok(unit)) => pictures += usize::from(is_picture(unit.kind)),
             Some(Err(error)) => {
                 assert!(session.next().await.is_none(), "told once");
@@ -705,6 +707,34 @@ async fn a_jump_leaves_behind_what_was_under_way_and_a_pause_keeps_the_place() {
     assert_eq!((unit.filmed.unwrap() - noon()).num_seconds(), -3522);
 }
 
+/// A recorder can have pictures of the old place under way when it answers
+/// that it plays from the new one.
+#[tokio::test(start_paused = true)]
+async fn what_was_asked_for_before_the_jump_is_known_by_its_number() {
+    let announced = Announcement::read(b"m=audio 0 RTP/AVP 8\n").unwrap();
+    let section = &announced.sections[0];
+    let format = &section.formats[0];
+    let unpacker = Unpacker::new(section, format).unwrap();
+    let mut reader = Reader::new(0, (0, 1), section, format, unpacker);
+    let (mut line, mut out) = (Line::new(false), VecDeque::new());
+    let mut packet = |reader: &mut Reader, number: u8, asked_by: u8| {
+        let mut bytes = vec![0x90, 8, 0, number, 0, 0, number, 0, 1, 1, 1, 1];
+        bytes.extend_from_slice(&[0xab, 0xac, 0, 3]);
+        bytes.extend_from_slice(&rtp::ntp(noon()).to_be_bytes());
+        bytes.extend_from_slice(&[0x80, asked_by, 0, 0, number, number]);
+        let packet = Packet::read(&bytes).unwrap();
+        let read = reader.packet(&packet, Instant::now(), &mut line, &mut out);
+        read.unwrap();
+        out.drain(..).map(|unit| unit.body[0]).collect::<Vec<u8>>()
+    };
+    assert_eq!(packet(&mut reader, 1, 4), [1]);
+    reader.jump(4);
+    assert_eq!(packet(&mut reader, 2, 4), []);
+    assert_eq!(packet(&mut reader, 9, 5), [9]);
+    // From there on the number may be anything.
+    assert_eq!(packet(&mut reader, 10, 4), [10]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_recorder_that_does_not_play_this_way_says_so() {
     let camera = camera(H264);
@@ -721,6 +751,9 @@ async fn what_is_said_arrives_at_its_own_pace_and_only_where_one_can_speak() {
     let mute = camera(Coding::Jpeg);
     let error = open(connect(&mute), speaking()).await.err().unwrap();
     assert!(matches!(error, Error::NotOffered(_)));
+    // And who did not ask for it does not speak into nothing.
+    let mut silent = playing(&mute, ask()).await;
+    assert!(matches!(silent.say(&[0; 160]), Err(Error::NotOffered(_))));
 
     let camera = Camera::new(Setup::new(
         Stream {
