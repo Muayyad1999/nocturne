@@ -141,7 +141,8 @@ test('a type that reads radios is counted for what it reads, and no device for m
   await row('Radio console').getByText('2 kinds').hover();
   await expect(page.getByRole('tooltip')).toHaveText('radio, radio peers');
   // The page of a device has a card for each of its nine, and radios are not among them.
-  await openApp(page, `/devices/${tower.id}?tab=data`, { backend });
+  await openApp(page, `/devices/${tower.id}`, { backend });
+  await page.getByRole('tab', { name: 'Data' }).click();
   await expect(main(page)).toContainText('Radio console can read 0 of the 9 kinds');
 });
 
