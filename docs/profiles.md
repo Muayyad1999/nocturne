@@ -383,7 +383,7 @@ snmp:
 | `banner` | Patterns for the SSH identification string, the pre-login banner and the login screen. |
 | `sysdescr` | Patterns for SNMP `sysDescr`. |
 | `sysobjectid` | `sysObjectID` prefixes, e.g. `1.3.6.1.4.1.30065.`. |
-| `probes` | `command` + `matches`: a command to try on an unidentified device and the pattern its answer must match. Probe commands must be read-only under this profile's own policy. |
+| `probes` | `command` + `matches`: a command to try on an unidentified device and the pattern its answer must match. Probe commands must be read-only under this profile's own policy and under that of `generic`: they are typed into a device of which nobody knows yet what it is. |
 | `priority` | Higher wins when several profiles match. The built-ins use 60 for a vendor CLI, 20 for Linux, -100 for `generic`. |
 
 Detection runs cheapest first: SNMP, then the banner, then — only if those
@@ -392,6 +392,15 @@ priority order, each distinct command once. A probe the device rejects is not
 a failure: what a device says when it does not understand a command often
 identifies it just as well. If nothing matches, the session stays on
 `generic`, which is still a usable terminal.
+
+What a probe found is remembered with what the device showed by itself: how
+its SSH server names itself, what its login screen looks like and the name in
+its prompt. When one of them is another at the next login, nothing of the
+remembered type is sent and the device is asked again. The same happens when its
+address, port, transport, jump host or lab node is changed, and when a later
+answer matches the probe of another type and none of its own; that session ends
+with the reason. A login screen alone is enough for one session and is never
+remembered: it is a text that somebody typed.
 
 ### `cli`
 
@@ -409,6 +418,21 @@ identifies it just as well. If nothing matches, the session stays on
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
 | `timeout_s` | Seconds of silence before a command is called hung. |
+| `longest_s` | Seconds one command may take in all, however much it prints meanwhile. 900 by default. |
+| `most_mb` | Megabytes one command may print. 32 by default. |
+
+A command that reaches one of the three limits is interrupted with Ctrl+C and
+its session is closed. Nothing is typed into it any more, because what was
+running may have been a pager or a question, and the next command would be its
+answer. Whoever wants to go on opens a new session.
+
+**What a type sends by itself is judged when it is loaded**, since nobody sees
+it before it is sent. Each line of `init`, `exit`, `enable.command` and of
+`config.enter`, `exit`, `commit`, `abort`, `save` and `guard` has to be one of
+the commands that place is for (they are listed in `profile_lines.yaml` of
+`nocturne-drivers`) or a read under the type's own policy. `config.running` and
+`config.startup` have to be reads. Anything else is an error that names the line,
+and the type is not used.
 
 ### `config`
 
@@ -429,8 +453,8 @@ identifies it just as well. If nothing matches, the session stays on
 
 | Key | Meaning |
 |---|---|
-| `read_only` | Patterns for commands that only display things. Everything else is a change. |
-| `change` | `{match, says}` pairs for commands that look like a read and are none, tested before `read_only`. `says` is shown after the command, so that a person knows what to write instead. |
+| `read_only` | Patterns for commands that only display things. Everything else is a change. Each begins with `^`, and none may match a command that changes something: a fixed list of those is tried when the type is loaded. |
+| `change` | What looks like a read and is none, tested before `read_only`: `match`, and `says`, which is shown after the command, so that a person knows what to write instead. `unless` is a pattern for the commands that `match` too and are not meant. With `into` (for `shell: true`) it counts only where the output goes on, behind a `|`, into a command that matches. |
 | `disruptive` | Patterns for commands that change no configuration but interrupt service while they run: a radio survey, which takes the radio off the air. |
 | `dangerous` | Patterns for commands that can take the device, its configuration or its software away: `reload`, `erase`, `format`, `delete`, `write erase`, `/system reset-configuration`, a factory reset. |
 | `runs` | Patterns for what may stand in front of another command and runs it: `^do\s+`, `^sudo\s+`. What follows is tried on `dangerous` and `disruptive` too. |
@@ -450,8 +474,9 @@ since an unknown device may be anything: each of
 ``; & < > ` $ ( ) [ ] { } !`` makes the line a change, between quotes as well.
 After a `|` it may use these filters, by their full names: `begin`, `count`,
 `display`, `except`, `exclude`, `find`, `grep`, `include`, `last`, `match`,
-`no-more`, `section`. So say only what makes the device *less* strict, and take
-it from the maker's documents or a device you tried it on.
+`no-more`, `section`. A search takes one text there. So say only what makes the
+device *less* strict, and take it from the maker's documents or a device you
+tried it on.
 
 | `line` key | Meaning |
 |---|---|
@@ -460,6 +485,8 @@ it from the maker's documents or a device you tried it on.
 | `quotes` | The quotation marks, each with the characters that act between two of them all the same: `{'"': '$`'}`. A mark that is not named protects nothing. |
 | `escape` | Between two quotation marks, the character that makes the next one plain text: `\`. |
 | `path` | The character between the menus of a path, which this CLI takes for a blank. With `/`, `/ip/address/print` is judged as `/ip address print`, on every list. |
+| `menus` | The menus of a path, each with what is below it: `{ip: {"arp addr*ess": , firewall: filter nat}}`. Names that share what follows stand together, and a `*` stands after the letters that are enough. With them, the first word of a path that is no menu is the action, whatever follows: `/system identity set name print` is a `set`. |
+| `lead` | A pattern for the word that may stand before a read and changes nothing of it: `do` on IOS, `run` on Junos. What follows is judged as if it stood alone. |
 | `inside` | Patterns for the commands that may stand in `[ ]` in a read. The command around them sees an allowed one as `[]`. |
 | `filters` | What may follow a `|`, by full name. Naming any replaces the ones above. `{}` means this CLI has none. |
 | `short_filters` | `true` when a filter may be shortened as long as it means one: `| inc`. |
@@ -530,15 +557,13 @@ read is the true one.
 
 A flood is no read either: it can fill a link and the processor of the device.
 The shipped types let a ping send up to 1000 packets and not without a wait
-between them.
+between them. Nor is a command that goes on until somebody stops it: `ping X`
+on RouterOS, Junos and Linux, `monitor` without `once`, `tail -f`. Look up which
+ones do on your platform, and let `says` name the form that ends.
 
-Write one space where the device takes any number of them: `dangerous` and
-`disruptive` are also tried with every run of blanks as one, so a second space
-does not take a command off its list. A control character in a command is a key
-press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
-back nothing. So what stands on either side of one is judged as a command by
-itself, and both sides together as one, and a line that holds one is never
-read-only.
+A command that shows a password or a key as plain text is no read, and a file
+is a read by its name only, when it is known to hold none. `config.secrets` is
+the second wall behind that and not the first.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
@@ -571,6 +596,13 @@ Write the read-only patterns tightly. `^/ip route print` also matches
 `/ip route print file=routes`, which writes a file. Because there is no "not"
 in these patterns, anchor the end and list the arguments the read action
 really takes; `change` then says why the others are refused.
+
+**A type you wrote or copied before this was so** is read more strictly now.
+Without `policy.line`, a line with a bracket, a `;` or an unknown filter in it is
+a change; give it the `line` of the built-in type it was made from. And what was
+repaired in that built-in type is not in your copy. **Settings → Device types**
+lists such copies with the commands each of them still lets through and the ones
+it no longer does. Saving yours once, changed or not, takes it off the list.
 
 ### `collect`
 
@@ -1292,6 +1324,8 @@ anonymise and cite it.
       read-only; nothing that changes state does. Destructive commands are in
       `dangerous`; commands that take the device off the air while they run
       without changing anything (a radio survey) are in `disruptive`.
+- [ ] Whatever never ends, floods, writes a file or shows a key is no read,
+      and `policy.change` says what would be one.
 - [ ] `policy.line` says what the maker's documents say about `|`, `;`, `>`,
       brackets and quotation marks, and every filter that writes, mails or
       runs something is named with `does` or left out.
