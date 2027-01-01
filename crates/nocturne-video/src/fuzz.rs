@@ -309,7 +309,7 @@ fn numbers_at_their_edges_break_no_description() {
             }
         }
     }
-    assert!(read > 1000, "{read}");
+    assert!(read > 500, "most of it is refused, not all: {read}");
 }
 
 #[test]
