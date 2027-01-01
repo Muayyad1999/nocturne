@@ -82,13 +82,14 @@ of those a stream can break.
 | bytes that are no RTSP, in a row | 1,000,000 | *Garbled*; the connection ends |
 | a parameter set · picture sets | 4 KiB · 64 | passed over |
 | a document of metadata | 1 MiB | passed over |
-| units that come while an answer is awaited | 16 MiB | the rest is left out and counts as missing |
+| units that come while an answer is awaited, 256 bytes counted for each beside its own | 16 MiB | the rest is left out and counts as missing |
 | what waits to be written to a camera that takes nothing | 64 KiB | what is said into it, reports and signs of life are left out |
 | what a clip holds before it is written: pictures · sound while no picture comes | 16 MiB · 16 MiB and the longest gap | a piece is written · the sound is left out |
 | pictures and units of sound in a clip of ours | 9,000,000 | the next whole picture begins another |
 | beginnings of `.dav` frames that are none | 10,000 | the file is *too badly damaged* |
 | whole pictures of a `.dav` file whose place is remembered | 1,000,000 | every second one is forgotten, and a jump lands a little earlier |
 | a film file · its index · pictures and units in it | 8 GB · 256 MiB · 10,000,000 | said, and nothing of it is read |
+| bytes of a film read without one picture or sound that can be given out | as many as the file has | the film is *too badly damaged*: an index can name the same bytes over and over |
 
 | Waits | For |
 |---|---|
@@ -126,7 +127,12 @@ above 2040 points).
   of signs that turn the direction of writing, and left out where it repeats the
   address it was asked by.
 * **Staying**: the verb of the device's file, then the other one where the first
-  is refused. Receiver reports every 5 s count as well for many.
+  is refused. Receiver reports every 5 s count as well for many. Where it is the
+  password that is refused, because somebody changed it meanwhile, no more signs
+  of life are sent, in neither form: the camera counts, and locks.
+* **A jump that is refused** leaves nothing playing, and what still comes of the
+  film before is not taken for what is asked for next. What is live after a film
+  goes on from the film's last time on, so `stream_us` never goes back.
 * **Time.** RTP counts are made longer than 32 bits. Where a count jumps (back,
   or forward over 10 s; back over 2 s in a stream whose pictures are out of
   order) the stream's own time goes on by what passed here. `filmed` comes from
@@ -136,7 +142,8 @@ above 2040 points).
 * **A lost packet** drops its picture and everything until the next whole one.
   One that says so itself (IDR, CRA, BLA) is whole, and in H.264 also a
   picture of nothing but I slices with a recovery point of 0 before it: some
-  cameras send no other.
+  cameras send no other. The B pictures right behind such a one are shown before
+  it and lean on the group that was lost, so they are left out with it.
 
 ## The parameter set that makes a decoder wait
 
@@ -370,6 +377,7 @@ viewers elsewhere, and breaks every limit above. A viewer that says nothing for
   judges, then the sums.
 * **Strangers** (`src/fuzz.rs`): every reader is given good bytes with a few
   changed, left out, doubled and moved, from a fixed seed.
+  `NOCTURNE_FUZZ=<number>` takes another one, for a loop that runs for an hour.
 
 ## Not here
 

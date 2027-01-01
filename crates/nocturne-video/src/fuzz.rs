@@ -3,6 +3,9 @@
 //! or moved, from a fixed seed, so that a finding is found again. What is
 //! asked is that nothing panics, that everything ends, and that no more comes
 //! out than went in could hold.
+//!
+//! `NOCTURNE_FUZZ=<number>` throws other dice: a loop that counts it up looks
+//! for as long as one has patience, and names the number of what it finds.
 
 use std::io::Cursor;
 use std::time::Duration;
@@ -14,12 +17,18 @@ use crate::camera::{Camera, Coding, Guard, Setup, Stream, h264};
 use crate::rtp::Packet;
 use crate::testkit::{interleaved, small, watched};
 use crate::unpack::Unpacker;
-use crate::{Address, Ask, Basic, Kind, Login, Play, Tracks, dav, jpeg, mp4, rtp, sdp};
+use crate::{Address, Ask, Basic, From, Kind, Login, Play, Tracks, dav, jpeg, mp4, rtp, sdp};
 
 /// Numbers that look like chance and are not (SplitMix64).
 struct Dice(u64);
 
 impl Dice {
+    /// Each test has dice of its own.
+    fn of(test: u64) -> Self {
+        let round = std::env::var("NOCTURNE_FUZZ").map_or(0, |round| round.parse().unwrap());
+        Self(test + (round << 8))
+    }
+
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
@@ -104,7 +113,7 @@ const STREAMS: [(&str, &[u8], &[u8]); 6] = [
 
 #[test]
 fn descriptions_and_packets_of_a_stranger_break_nothing() {
-    let mut dice = Dice(1);
+    let mut dice = Dice::of(1);
     let mut given = 0;
     for (name, sdp, packets) in STREAMS {
         let packets: Vec<&[u8]> = interleaved(packets).map(|(_, packet)| packet).collect();
@@ -162,7 +171,7 @@ fn descriptions_and_packets_of_a_stranger_break_nothing() {
 
 #[test]
 fn addresses_and_pictures_of_a_stranger_break_nothing() {
-    let mut dice = Dice(2);
+    let mut dice = Dice::of(2);
     let addresses = [
         "rtsp://admin:pa%20ss@192.0.2.64:554/cam/realmonitor?channel=1&subtype=0#x",
         "rtsps://[2001:db8::1%25eth0]/user=admin&password=secret&channel=1",
@@ -186,7 +195,11 @@ fn addresses_and_pictures_of_a_stranger_break_nothing() {
 }
 
 /// What a camera said in a whole visit, byte for byte.
-fn visit(camera: &Camera, runtime: &tokio::runtime::Runtime) -> (Vec<u8>, Vec<u8>) {
+fn visit(
+    camera: &Camera,
+    runtime: &tokio::runtime::Runtime,
+    (ask, play): (Ask, Play),
+) -> (Vec<u8>, Vec<u8>) {
     runtime.block_on(async {
         let (near, mut inner) = duplex(1 << 16);
         let (mut outer, far) = duplex(1 << 16);
@@ -214,8 +227,8 @@ fn visit(camera: &Camera, runtime: &tokio::runtime::Runtime) -> (Vec<u8>, Vec<u8
                 }
             }
         });
-        let mut session = crate::open(near, ask()).await.unwrap();
-        session.play(Play::default()).await.unwrap();
+        let mut session = crate::open(near, ask).await.unwrap();
+        session.play(play).await.unwrap();
         for _ in 0..40 {
             session.next().await.unwrap().unwrap();
         }
@@ -246,10 +259,23 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-fn camera() -> Camera {
+/// A film that is played instead of what the camera sees.
+fn film() -> (Ask, Play) {
+    let mut ask = ask();
+    ask.manners.onvif_replay = true;
+    let start = Utc.with_ymd_and_hms(2026, 12, 25, 11, 0, 0).unwrap();
+    let play = Play {
+        from: From::Clock { start, end: None },
+        rate_control: Some(false),
+        ..Play::default()
+    };
+    (ask, play)
+}
+
+fn camera(coding: Coding) -> Camera {
     let noon = Utc.with_ymd_and_hms(2026, 12, 25, 12, 0, 0).unwrap();
     let stream = Stream {
-        coding: Coding::Jpeg,
+        coding,
         sound: true,
         metadata: true,
         ..Stream::new(small())
@@ -259,6 +285,7 @@ fn camera() -> Camera {
             accounts: vec![("operator".to_owned(), "Winter 26".to_owned())],
             ..Guard::default()
         },
+        recorded: vec![(noon - TimeDelta::hours(1), noon - TimeDelta::minutes(59))],
         ..Setup::new(stream, noon)
     })
 }
@@ -315,11 +342,20 @@ fn numbers_at_their_edges_break_no_description() {
 #[test]
 fn a_camera_that_says_anything_at_all_ends_or_goes_on_and_never_hangs() {
     let runtime = runtime();
-    let (said, _) = visit(&camera(), &runtime);
-    assert!(said.len() > 20_000);
-    let mut dice = Dice(3);
+    let live = || (ask(), Play::default());
+    let old = Coding::H264(h264::Says::Nothing);
+    let visits = [
+        (Coding::Jpeg, live()),
+        (old, live()),
+        (Coding::H265, live()),
+        (old, film()),
+    ]
+    .map(|(coding, how)| (visit(&camera(coding), &runtime, how.clone()).0, how));
+    assert!(visits.iter().all(|(said, _)| said.len() > 20_000));
+    let mut dice = Dice::of(3);
     let (mut opened, mut units) = (0, 0);
-    for _ in 0..1500 {
+    for round in 0..2000 {
+        let (said, (ask, play)) = visits[round % 4].clone();
         // It answers without listening: the numbers of the answers fit.
         let spoilt = dice.spoil(&said);
         runtime.block_on(async {
@@ -328,9 +364,9 @@ fn a_camera_that_says_anything_at_all_ends_or_goes_on_and_never_hangs() {
             let silent = dice.below(2) == 0;
             let kept = silent.then_some(far);
             let visit = async {
-                let mut session = crate::open(near, ask()).await.ok()?;
+                let mut session = crate::open(near, ask).await.ok()?;
                 opened += 1;
-                session.play(Play::default()).await.ok()?;
+                session.play(play).await.ok()?;
                 while let Some(Ok(unit)) = session.next().await {
                     assert!(unit.body.len() <= spoilt.len() + 1000);
                     units += 1;
@@ -354,9 +390,9 @@ fn a_camera_that_says_anything_at_all_ends_or_goes_on_and_never_hangs() {
 #[test]
 fn a_viewer_that_says_anything_at_all_does_not_break_the_camera() {
     let runtime = runtime();
-    let camera = camera();
-    let (_, asked) = visit(&camera, &runtime);
-    let mut dice = Dice(4);
+    let camera = camera(Coding::Jpeg);
+    let (_, asked) = visit(&camera, &runtime, (ask(), Play::default()));
+    let mut dice = Dice::of(4);
     for _ in 0..1500 {
         let spoilt = dice.spoil(&asked);
         runtime.block_on(async {
@@ -386,7 +422,7 @@ fn a_film_of_a_stranger_breaks_nothing() {
         include_bytes!("../tests/films/pieces.mp4"),
         include_bytes!("../tests/films/jpeg.mov"),
     ];
-    let mut dice = Dice(5);
+    let mut dice = Dice::of(5);
     let mut read = 0;
     for round in 0..9000 {
         let spoilt = match round % 2 {
@@ -422,7 +458,7 @@ fn a_film_of_a_stranger_breaks_nothing() {
 #[test]
 fn a_dav_file_of_a_stranger_breaks_nothing() {
     let noon = Utc.with_ymd_and_hms(2026, 12, 25, 12, 0, 0).unwrap();
-    let mut dice = Dice(6);
+    let mut dice = Dice::of(6);
     let mut read = 0;
     for coding in [
         Coding::Jpeg,
@@ -486,7 +522,7 @@ fn our_own_films_cut_and_bent_are_finished_or_refused() {
         }
     }
     file.extend_from_slice(&pieces.rest());
-    let mut dice = Dice(7);
+    let mut dice = Dice::of(7);
     let mut finished = 0;
     for _ in 0..3000 {
         let mut spoilt = Cursor::new(dice.spoil(&file));
