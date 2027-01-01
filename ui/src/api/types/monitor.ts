@@ -437,12 +437,18 @@ export interface ChannelRow extends Channel {
    * marked `own_network`, an e-mail channel set to log in without STARTTLS),
    * since a save refuses what breaks a rule; it is worked out for each answer,
    * so a list shows it before any alert is lost. Or the vault does not give the
-   * channel's secret, in the vault's own words: it is locked until the master
-   * password has been entered. Always `null` for a screen channel.
+   * channel's secret, in the vault's own words, for another reason than being
+   * locked (`locked` says that). Always `null` for a screen channel.
    */
   refused: string | null;
+  /**
+   * Nothing is sent to it until the vault is unlocked, because its URL or its
+   * password is in there. Not a fault of the channel: it goes on by itself.
+   */
+  locked: boolean;
+  /** How many notices wait for that and are sent then, if they are still true. */
+  held: number;
 }
-
 
 // ----------------------------------------------------------- service checks
 
@@ -550,6 +556,8 @@ export type CheckCode =
   | 'probe_unavailable'
   /** Something local failed — out of sockets, not the service's doing. */
   | 'local_error'
+  /** The credential is in the vault, and the vault is locked. */
+  | 'vault_locked'
   // Below here: only on a history row whose `status` is `unknown`.
   /**
    * The check went unrun for longer than its cadence allows (the application
@@ -985,10 +993,11 @@ export interface DeviceState {
 /** Something a person should look at in the installation, not on a device. */
 export interface MonitorProblem {
   /**
-   * `unreachable`, `no_probe`, `snmp_credential`, `channel`, `ping_method`,
-   * `maintenance`, `interfaces`, `checks` (service checks that are not
-   * answering) or `checks_blind` (service checks that cannot run — a blind
-   * spot, not a failure).
+   * `vault_locked` (nothing that needs a stored password is asked; `count`
+   * is the devices), `unreachable`, `no_probe`, `snmp_credential`, `channel`,
+   * `ping_method`, `maintenance`, `interfaces`, `checks` (service checks that
+   * are not answering) or `checks_blind` (service checks that cannot run — a
+   * blind spot, not a failure).
    */
   kind: string;
   message: string;
@@ -1566,7 +1575,9 @@ export interface CheckKindInfo {
  */
 /**
  * `monitor.poll_now` — poll the named devices at once, as a job.
- * `PollNowParams` → `JobStarted`.
+ * `PollNowParams` → `JobStarted`. The job's result counts `{polled, up, down,
+ * unknown, failed}`; `unknown` are the devices that could not be asked,
+ * because the vault with their logins is locked.
  */
 /**
  * `monitor.device` — everything known about one device right now.
@@ -1697,7 +1708,8 @@ export interface CheckKindInfo {
 export interface MonitorPolledEvent {
   device_id: string;
   at: number;
-  ok: boolean;
+  /** `null` when the poll asked nobody, or could not: it says nothing about the device. */
+  ok: boolean | null;
 }
 
 /** `monitor.interfaces` — a device's interface table has changed. */

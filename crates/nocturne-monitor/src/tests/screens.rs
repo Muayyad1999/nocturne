@@ -3045,13 +3045,15 @@ async fn a_locked_vault_takes_nothing_from_the_screens() {
     );
     call(&app, "notify.channels.test", json!({"id": BUILTIN_SCREENS})).await;
 
-    // Of the others, each says for itself what the vault keeps from it, and
-    // one that needs nothing from it says nothing.
-    let locked = "the credential vault is locked; enter the master password to continue";
-    assert_eq!(of(&wall)["refused"], Value::Null);
-    assert_eq!(of(&json!(BUILTIN_SCREENS))["refused"], Value::Null);
-    let refused: Vec<&Value> = ids.iter().map(|id| &of(id)["refused"]).collect();
-    assert_eq!(refused, [&json!(locked), &json!(locked), &Value::Null]);
+    // Of the others, each says for itself whether it waits for the vault, and
+    // one that needs nothing from it does not.
+    assert_eq!(of(&wall)["locked"], false);
+    assert_eq!(of(&json!(BUILTIN_SCREENS))["locked"], false);
+    let locked: Vec<&Value> = ids.iter().map(|id| &of(id)["locked"]).collect();
+    assert_eq!(locked, [true, true, false]);
+    for channel in listed {
+        assert_eq!(channel["refused"], Value::Null, "{channel}");
+    }
 
     call(
         &app,
@@ -3062,6 +3064,7 @@ async fn a_locked_vault_takes_nothing_from_the_screens() {
     let listed = call(&app, "notify.channels.list", json!({})).await;
     for channel in listed.as_array().expect("a list") {
         assert_eq!(channel["refused"], Value::Null, "{channel}");
+        assert_eq!(channel["locked"], false, "{channel}");
     }
     stop(app).await;
 }

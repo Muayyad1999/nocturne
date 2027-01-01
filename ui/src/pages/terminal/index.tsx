@@ -45,6 +45,7 @@ import { usePageHeader } from '@/app/Header';
 import { useKeepAsEvidence } from '@/app/KeepAsEvidence';
 import { Page } from '@/app/Page';
 import { useStatusItem } from '@/app/StatusBar';
+import { sayNotConnected } from '@/app/wayBackIn';
 import { Button, IconButton } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
 import { confirm } from '@/design/Dialog';
@@ -225,7 +226,7 @@ export default function TerminalPage() {
 
   const open = useRpcMutation<SessionInfo, TerminalOpenParams>('terminal.open', {
     invalidates: ['terminal.list'],
-    errorToast: 'Could not connect',
+    errorToast: (error) => sayNotConnected('Could not connect', error),
   });
   const close = useRpcMutation<unknown, { session_id: string }>('terminal.close', {
     invalidates: ['terminal.list'],
