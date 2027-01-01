@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useConnection } from '@/api/connection';
+import type { Alert } from '@/api/types/monitor';
 import { createBrowserNotifier, GAP_MS, pageNotifier, type NotifyApis } from './browserNotify';
 import { screenChannels, type ScreenChannel } from './decide';
 import { createElection } from './election';
@@ -14,20 +15,25 @@ import { askForBrowserNotifications } from './thisScreen';
 
 /** A `Notification` whose notifications stay up until they are closed, one for each tag, as the system's do. */
 function fakeNotifications() {
-  const shown: (NotificationOptions & { title: string; onclick: (() => void) | null })[] = [];
+  const shown: (NotificationOptions & { title: string; onclick: (() => void) | null; close: () => void })[] = [];
   class FakeNotification {
     static permission: NotificationPermission = 'granted';
     onclick: (() => void) | null = null;
+    onclose: (() => void) | null = null;
     constructor(
       readonly title: string,
       options: NotificationOptions,
     ) {
       Object.assign(this, options);
       const same = shown.findIndex((other) => other.tag === options.tag);
-      shown.splice(same < 0 ? shown.length : same, 1, this);
+      const [replaced] = shown.splice(same < 0 ? shown.length : same, 1, this);
+      (replaced as FakeNotification | undefined)?.onclose?.();
     }
     close() {
-      shown.splice(shown.indexOf(this), 1);
+      const at = shown.indexOf(this);
+      if (at < 0) return;
+      shown.splice(at, 1);
+      this.onclose?.();
     }
   }
   return { shown, Notification: FakeNotification as unknown as typeof Notification };
@@ -179,6 +185,78 @@ describe('browser notifications', () => {
       await vi.advanceTimersByTimeAsync(2 * GAP_MS);
       expect(shownNow()).toHaveLength(count);
     }
+  });
+
+  it('one closes once its alert is acknowledged or over, and the count once all it counted are', async () => {
+    const fake = fakeNotifications();
+    const notifier = createBrowserNotifier(browser(fake));
+    const alerts = Array.from({ length: 6 }, () => firing({ severity: 'critical' }));
+    const [first, second, , fourth, fifth, sixth] = alerts as [Alert, Alert, Alert, Alert, Alert, Alert];
+    for (const alert of alerts) notifier.firing(alert, channel(), ASKED, false);
+    notifier.over(first.id);
+    // Answered before it was ever counted on the screen.
+    notifier.over(fourth.id);
+    expect(fake.shown.map(({ tag }) => tag)).toEqual(alerts.slice(1, 3).map(({ id }) => id));
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    expect(fake.shown.at(-1)?.body).toBe('2 more alerts need attention');
+    // Long after the storm the number still goes down, without a sound of the system's own.
+    await vi.advanceTimersByTimeAsync(5 * GAP_MS);
+    notifier.over(fifth.id);
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    expect(fake.shown.at(-1)).toMatchObject({ body: '1 more alert needs attention', silent: true, requireInteraction: true, tag: 'more' });
+    notifier.over(sixth.id);
+    expect(fake.shown.map(({ tag }) => tag)).toEqual(alerts.slice(1, 3).map(({ id }) => id));
+    // Closed by a person; that it is over as well changes nothing, and neither does one never shown.
+    fake.shown[0]?.close();
+    notifier.over(second.id);
+    notifier.over('nobody heard of it');
+    expect(fake.shown).toHaveLength(1);
+    notifier.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a count that somebody closed does not come back with a smaller number', async () => {
+    const fake = fakeNotifications();
+    const notifier = createBrowserNotifier(browser(fake));
+    const alerts = Array.from({ length: 6 }, () => firing({ severity: 'high' }));
+    for (const alert of alerts) notifier.firing(alert, channel(), ASKED, false);
+    await vi.advanceTimersByTimeAsync(GAP_MS);
+    notifier.over(alerts[3]!.id);
+    fake.shown.at(-1)?.close();
+    notifier.over(alerts[4]!.id);
+    await vi.advanceTimersByTimeAsync(5 * GAP_MS);
+    expect(fake.shown.map(({ tag }) => tag)).toEqual(alerts.slice(0, 3).map(({ id }) => id));
+  });
+
+  it('on a screen: an acknowledgement, an end, and one this screen only finds in the list all close it; a snooze does not', async () => {
+    const fake = fakeNotifications();
+    const screen = screenHarness({ notifier: createBrowserNotifier(browser(fake)), prefs: ASKED });
+    screen.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const shown = async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      return fake.shown.map(({ tag }) => tag);
+    };
+    const [acked, over, missed] = [firing(), firing(), firing()];
+    for (const alert of [acked, over, missed]) screen.announce(alert);
+    expect(await shown()).toHaveLength(3);
+    screen.change({ ...acked, snoozed_until: Date.now() + 60_000 });
+    expect(await shown()).toHaveLength(3);
+    screen.change({ ...acked, state: 'acknowledged', acked_at: Date.now() });
+    expect(await shown()).toEqual([over.id, missed.id]);
+    screen.change({ ...over, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    expect(await shown()).toEqual([missed.id]);
+    screen.setList([]);
+    screen.reconnect();
+    expect(await shown()).toEqual([]);
+
+    // Answered while this tab was asking whether another one shows it.
+    vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
+    const quick = firing();
+    screen.announce(quick);
+    screen.runtime.acknowledged(quick.id);
+    expect(await shown()).toEqual([]);
+    screen.runtime.dispose();
   });
 
   it('a refused, withdrawn or impossible permission shows nothing and breaks nothing', () => {

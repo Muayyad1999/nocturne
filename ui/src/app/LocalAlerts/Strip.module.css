@@ -177,6 +177,12 @@
   font-weight: var(--fw-semibold);
 }
 
+.panelNote {
+  padding: 0 var(--sp-12) var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
 .list {
   display: flex;
   flex-direction: column;

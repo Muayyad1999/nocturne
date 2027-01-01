@@ -22,6 +22,7 @@ import { useLocalAlertCommands } from './commands';
 import { browserElection } from './election';
 import { pageGate } from './gate';
 import { LiveRegions } from './LiveRegions';
+import { useMonitoringOff } from './monitoringOff';
 import { ownSoundBuffer } from './ownSound';
 import { getThisScreen } from './prefs';
 import { reachable } from './reach';
@@ -101,6 +102,7 @@ function LocalAlertsOn() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [runtime, setRuntime] = useState<Runtime | null>(null);
+  const monitoringOff = useMonitoringOff();
 
   // Read at the moment of the click on a notification, so the runtime is not
   // made again each time the page moves.
@@ -150,16 +152,21 @@ function LocalAlertsOn() {
 
   useAskAgain(channels);
 
+  const monitored = monitoringOff === null;
+  useEffect(() => {
+    runtime?.setMonitored(monitored);
+  }, [runtime, monitored]);
+
   useEffect(() => {
     runtime?.setPrefs(prefs);
   }, [runtime, prefs]);
 
-  useSoundStatusItem();
+  useSoundStatusItem(monitoringOff);
   useLocalAlertCommands();
 
   return (
     <>
-      {runtime && <Strip runtime={runtime} />}
+      {runtime && <Strip runtime={runtime} monitoringOff={monitoringOff} />}
       <LiveRegions />
       {runtime && <AckDialog runtime={runtime} />}
     </>

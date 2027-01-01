@@ -11,6 +11,12 @@
  * closes it: after the first three the rest are one count, until ten seconds
  * have passed without another.
  *
+ * One closes by itself once its alert is acknowledged or over — and the count
+ * once all that it counted are — because a critical one would otherwise go on
+ * asking everybody who comes to the desk for something that is in hand. Only
+ * the page that showed it can close it: one from before the page was loaded
+ * again stays until a person does.
+ *
  * In the desktop application the page never touches `Notification`: the
  * notification plugin puts a stand-in there whose commands the page is not
  * granted (and whose `permission` reads "granted" on Windows). The shell
@@ -43,6 +49,8 @@ export interface BrowserNotifier {
    * notification, and quiet hours that ping are not quiet.
    */
   firing(alert: Alert, channel: ScreenChannel, prefs: Asked, silent: boolean): void;
+  /** The alert was acknowledged, or is over: nothing of it is asked for any more. */
+  over(alertId: string): void;
   test(channel: ScreenChannel, prefs: Asked, silent: boolean): void;
   /** Somebody changed this screen's settings: a count still to come is silent, or does not come, like anything else. */
   settings(prefs: Asked, silent: boolean): void;
@@ -69,7 +77,7 @@ const ONE_BY_ONE = 3;
 /** As long as the desktop shell's gap. */
 export const GAP_MS = 10_000;
 
-const NO_MORE = { count: 0, news: false, critical: false, loud: false, always: false };
+const NO_MORE = { news: false, critical: false, loud: false, always: false };
 
 /** What is counted, in the desktop shell's words: "1 more alert needs attention", "397 more alerts need attention". */
 function moreAlerts(count: number): string {
@@ -80,7 +88,12 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
   /** The ranks of the alerts shown one by one since the gap began. */
   let shown: number[] = [];
   /** What came on top since a gap last passed without one; `news` since the count was last shown. */
-  let more = NO_MORE;
+  let more = { ...NO_MORE, ids: new Set<string>() };
+  /** The notifications of single alerts that are still up, by alert. */
+  const single = new Map<string, Notification>();
+  /** The count that is up, and what it counts: `more.ids` itself until the gap passes, so what joins that joins this. */
+  let count: { notification: Notification; ids: Set<string>; critical: boolean } | null = null;
+  let recount: ReturnType<typeof setTimeout> | undefined;
   let gap: ReturnType<typeof setTimeout> | undefined;
   /** As this screen has it now, for the count that comes seconds after its alerts. */
   let asked: Asked = { browser_notifications: false };
@@ -92,22 +105,39 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       gap = undefined;
       if (!more.news) {
         shown = [];
-        more = NO_MORE;
+        more = { ...NO_MORE, ids: new Set() };
         return;
       }
       more = { ...more, news: false };
       // The storm goes on: one count every ten seconds, in the place of the
       // one before — and none for somebody who is back at the window.
-      if (more.always || away()) show(asked, null, { title: 'Nocturne', body: moreAlerts(more.count) }, !more.loud, { tag: 'more', requireInteraction: more.critical });
+      if (more.ids.size > 0 && (more.always || away())) showCount(more.ids, !more.loud, more.critical);
       startGap();
     }, GAP_MS);
   };
 
+  const showCount = (ids: Set<string>, silent: boolean, critical: boolean) => {
+    const notification = show(asked, null, { title: 'Nocturne', body: moreAlerts(ids.size) }, silent, { tag: 'more', requireInteraction: critical });
+    if (!notification) return;
+    count = { notification, ids, critical };
+    // Closed by a person, it does not come back with a smaller number. The
+    // one it took the place of closes too, and is not the one that is up.
+    notification.onclose = () => {
+      if (count?.notification === notification) count = null;
+    };
+  };
+
   /** Shows one, where this screen has asked for them and the browser lets it. */
-  const show = (prefs: Asked, alertId: string | null, words: { title: string; body: string }, silent: boolean, options: NotificationOptions) => {
-    if (!prefs.browser_notifications || !apis.secure()) return;
+  const show = (
+    prefs: Asked,
+    alertId: string | null,
+    words: { title: string; body: string },
+    silent: boolean,
+    options: NotificationOptions,
+  ): Notification | null => {
+    if (!prefs.browser_notifications || !apis.secure()) return null;
     const NotificationApi = apis.Notification();
-    if (NotificationApi?.permission !== 'granted') return;
+    if (NotificationApi?.permission !== 'granted') return null;
     try {
       // `silent: null` leaves it to the device's own settings; `false` would be asking for a sound.
       const notification = new NotificationApi(words.title, { body: words.body, silent: silent || null, ...options });
@@ -115,9 +145,11 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
         apis.open(alertId);
         notification.close();
       };
+      return notification;
     } catch {
       // A browser that allows notifications only from a service worker
       // (Chrome on Android) refuses the constructor; the strip still shows it.
+      return null;
     }
   };
 
@@ -133,11 +165,36 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       // One worse than all of them is told by itself: after three access
       // points the core switch must not be "1 more alert".
       if (shown.length >= ONE_BY_ONE && shown.some((other) => other <= rank)) {
-        more = { count: more.count + 1, news: true, critical: more.critical || critical, loud: more.loud || !silent, always: more.always || setting === 'always' };
+        more.ids.add(alert.id);
+        more = { ids: more.ids, news: true, critical: more.critical || critical, loud: more.loud || !silent, always: more.always || setting === 'always' };
         return;
       }
       shown.push(rank);
-      show(prefs, alert.id, notificationWords(alert, screen), silent, { tag: alert.id, requireInteraction: critical });
+      const notification = show(prefs, alert.id, notificationWords(alert, screen), silent, { tag: alert.id, requireInteraction: critical });
+      if (!notification) return;
+      single.set(alert.id, notification);
+      notification.onclose = () => {
+        if (single.get(alert.id) === notification) single.delete(alert.id);
+      };
+    },
+    over(alertId) {
+      const own = single.get(alertId);
+      single.delete(alertId);
+      own?.close();
+      const gathered = more.ids.delete(alertId);
+      if (!count) return;
+      const counted = count.ids === more.ids ? gathered : count.ids.delete(alertId);
+      if (count.ids.size === 0) {
+        const { notification } = count;
+        count = null;
+        notification.close();
+      } else if (counted) {
+        // The number goes down in silence, and not once for each of hundreds.
+        recount ??= setTimeout(() => {
+          recount = undefined;
+          if (count) showCount(count.ids, true, count.critical);
+        }, GAP_MS);
+      }
     },
     test(channel, prefs, silent) {
       // Shown with the window in front too: whoever pressed Test is usually looking at it.
@@ -148,6 +205,9 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       asked = prefs;
       if (silent) more = { ...more, loud: false };
     },
-    dispose: () => clearTimeout(gap),
+    dispose() {
+      clearTimeout(gap);
+      clearTimeout(recount);
+    },
   };
 }

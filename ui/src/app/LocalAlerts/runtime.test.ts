@@ -13,7 +13,7 @@ import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
 import { SETTLE_MS } from './gate';
 import { firing, quietAroundT0, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
 import { HEARD_KEY, SILENCED_KEY } from './memory';
-import { agoText, RETRY_MIN_MS } from './runtime';
+import { agoText, GATHER_MS, LOOKED_AT_ONCE, RETRY_MIN_MS } from './runtime';
 
 const MINUTE = 60_000;
 const SPEAKS = [screenChannel('builtin.screens', {}, { speak: true })];
@@ -1214,7 +1214,7 @@ describe('what goes wrong around it', () => {
 
   it('a notice on a channel this screen has not read yet is decided once it has', async () => {
     const notified: string[] = [];
-    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), test: () => {}, settings: () => {}, dispose: () => {} };
+    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), over: () => {}, test: () => {}, settings: () => {}, dispose: () => {} };
     const screen = screenHarness({ desktop: true, notifier });
     screen.startWithoutChannels();
     const early = firing();
@@ -1539,7 +1539,7 @@ describe('when it is closed', () => {
   });
 
   it('while it asks whether another tab plays, the answer changes nothing any more', async () => {
-    const notifier = { firing: vi.fn(), test: vi.fn(), settings: vi.fn(), dispose: vi.fn() };
+    const notifier = { firing: vi.fn(), over: vi.fn(), test: vi.fn(), settings: vi.fn(), dispose: vi.fn() };
     const screen = await started(screenHarness({ notifier }));
     const answers: (() => void)[] = [];
     const later = (there: boolean) => () => new Promise<boolean>((resolve) => answers.push(() => resolve(there)));
@@ -1556,6 +1556,120 @@ describe('when it is closed', () => {
     expect(screen.lines()).toEqual([]);
     expect(notifier.firing).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('monitoring switched off for the whole installation', () => {
+  it('nobody can say that a rule’s alert still holds, so it is not repeated, and what other features raised goes on ringing', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const down = firing();
+    screen.announce(down);
+    await pass(2_000);
+    expect(screen.sirens()).toBe(1);
+    screen.runtime.setMonitored(false);
+    await pass(5 * MINUTE);
+    expect(screen.sirens(), 'no repeat').toBe(1);
+    expect(screen.status(down.id), 'still on the strip, and not said to have rung more often').toBe('Rang here 1 of 10 times · 5 min ago');
+
+    // Its notice was true when it went out — one the engine still owed, say — and sounds once.
+    const owed = firing();
+    screen.announce(owed);
+    await pass(2_000);
+    expect(screen.sirens()).toBe(2);
+    await pass(2 * MINUTE);
+    expect(screen.sirens()).toBe(2);
+
+    const raised = firing({ rule_id: null, rule_name: 'detections' });
+    screen.announce(raised);
+    await pass(2_000 + MINUTE);
+    expect(screen.sirens(), 'its notice and a repeat').toBe(4);
+    screen.change({ ...raised, state: 'acknowledged', acked_at: Date.now() });
+
+    // On again, they go on with the next slot and do not catch up.
+    screen.runtime.setMonitored(true);
+    await pass(1_000);
+    expect(screen.sirens()).toBe(4);
+    await pass(MINUTE);
+    expect(screen.sirens()).toBeGreaterThan(4);
+  });
+
+  it('a repeat that was gathering as the switch was pressed is not played, a notice that waited for a click is', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(MINUTE + 500);
+    expect(screen.sirens()).toBe(1);
+    screen.runtime.setMonitored(false);
+    await pass(MINUTE);
+    expect(screen.sirens()).toBe(1);
+
+    const waiting = await started(screenHarness());
+    waiting.announce(firing());
+    await pass(90_000);
+    waiting.runtime.setMonitored(false);
+    await pass(10_000);
+    waiting.click();
+    await pass(3_000);
+    expect(waiting.sirens()).toBe(1);
+  });
+});
+
+describe('a burst of alerts stays cheap', () => {
+  /** Announces `count` alerts, one every 5 ms, and answers how often everything was looked at. */
+  async function looks(count: number): Promise<number> {
+    const storage = fakeStorage();
+    let read = 0;
+    const counting = new Proxy(storage, {
+      get: (target, property) => {
+        if (property !== 'getItem') return Reflect.get(target, property) as unknown;
+        // Once for each look, and once for each burst that plays.
+        return (key: string) => {
+          if (key === HEARD_KEY) read += 1;
+          return target.getItem(key);
+        };
+      },
+    });
+    const screen = await started(screenHarness({ desktop: true, storage: counting }));
+    await pass(SETTLE_MS);
+    read = 0;
+    for (let index = 0; index < count; index += 1) {
+      screen.announce(firing({ severity: 'high' }));
+      await pass(5);
+    }
+    await pass(GATHER_MS);
+    expect(screen.lines(), 'every one of them is on the strip').toHaveLength(count);
+    expect(screen.store.getState().firing.size).toBe(count);
+    screen.runtime.dispose();
+    return read;
+  }
+
+  it('two thousand one after the other ask for no more looks for each than four hundred do', { timeout: 60_000 }, async () => {
+    const few = await looks(400);
+    const many = await looks(2_000);
+    expect(few).toBeLessThan(400 / 2);
+    expect(many / 2_000).toBeLessThanOrEqual(few / 400);
+  });
+
+  it('with many ringing, an answer still silences at once and a lone notice is not kept waiting', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    screen.setList(Array.from({ length: LOOKED_AT_ONCE + 10 }, (_, index) => firing({ severity: 'low', title: `low ${index}` })));
+    screen.reconnect();
+    // Their own sound is over, and this is between two of the looks it takes every second.
+    await pass(9_500);
+    const siren = firing();
+    screen.announce(siren);
+    expect(screen.lines()[0]?.key, 'looked at as it came').toBe(siren.id);
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    expect(cut(screen)).toEqual([]);
+    // Two changes in one moment: the second is the one that waits.
+    screen.announce(firing({ severity: 'low' }));
+    screen.change({ ...siren, state: 'acknowledged', acked_at: Date.now() });
+    expect(cut(screen), 'its siren stops in that moment').not.toEqual([]);
+    await pass(GATHER_MS);
+    expect(screen.lines().some((line) => line.key === siren.id)).toBe(false);
+    await pass(MINUTE);
+    expect(screen.sirens(), 'and does not come back').toBe(1);
   });
 });
 

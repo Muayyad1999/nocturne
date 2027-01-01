@@ -167,7 +167,10 @@ export interface Alert {
   started_at: number;
   last_seen_at: number;
   resolved_at: number | null;
+  /** When it was last acknowledged: later each time, so it also says which acknowledgement stands. */
   acked_at: number | null;
+  /** Who acknowledged it, as they gave their name; `null` when nobody said. */
+  acked_by: string | null;
   ack_note: string | null;
   snoozed_until: number | null;
   /** How often the condition has been seen since this alert was raised. */
@@ -1245,6 +1248,27 @@ export interface AlertNoteParams {
   note?: string;
 }
 
+export interface AlertAckParams {
+  id: string;
+  note?: string;
+  /** Who it is, as free text. */
+  author?: string;
+  /**
+   * The acknowledgement the person had in front of them as they pressed (the
+   * alert's `acked_at`), `null` when it was waiting for one. Another that
+   * stands by then is a `conflict`, with whose in its `details`
+   * (`AlertAckStands`). Left out, the latest word stands.
+   */
+  seen?: { at: number } | null;
+}
+
+/** Whose acknowledgement stands: the `details` of a refused `alerts.ack`. */
+export interface AlertAckStands {
+  by: string | null;
+  at: number;
+  note: string | null;
+}
+
 export interface AlertSnoozeParams {
   id: string;
   /** `0` cancels the snooze; at most 30 days. */
@@ -1313,6 +1337,13 @@ export interface AlertSummary {
    * when there are none. A channel switched off takes its alerts out at once.
    */
   on_screens: { firing: number; worst: Severity | null };
+  /**
+   * Set while monitoring is switched off for the whole installation, and only
+   * then: what the rules have open is neither confirmed nor over.
+   * `last_look_at` is when anything was last polled or checked, `null` when
+   * nothing ever was.
+   */
+  monitoring_off: { last_look_at: number | null } | null;
 }
 
 /** Fields left out keep what is stored; `condition` is required for a new rule. */
@@ -1624,8 +1655,10 @@ export interface CheckKindInfo {
  */
 /** `alerts.get` — one alert. `AlertIdParams` → `Alert`. */
 /**
- * `alerts.ack` — acknowledge an alert; it stays open. `AlertNoteParams` →
- * `Alert`. Refuses with `conflict` once the alert has resolved.
+ * `alerts.ack` — acknowledge an alert; it stays open. `AlertAckParams` →
+ * `Alert`. Refuses with `conflict` once the alert has resolved, and — with
+ * `AlertAckStands` as `details` — when somebody else's acknowledgement came
+ * before this one and the person had not seen it.
  */
 /**
  * `alerts.resolve` — close an alert by hand. `AlertNoteParams` → `Alert`.
@@ -1645,8 +1678,8 @@ export interface CheckKindInfo {
  * alert rule.
  */
 /**
- * `alerts.summary` — open alerts by severity, and what rings on screens. No
- * params → `AlertSummary`.
+ * `alerts.summary` — open alerts by severity, what rings on screens, and
+ * since when nobody has looked while monitoring is switched off. No params → `AlertSummary`.
  */
 /**
  * `alerts.rules.list` — every rule, most severe first. No params →

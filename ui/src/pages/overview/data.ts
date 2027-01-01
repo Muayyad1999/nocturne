@@ -36,8 +36,9 @@ import { rpc, subscribe } from '@/api/client';
 import type { RpcError } from '@/api/errors';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
+import type { Alert } from '@/api/types/monitor';
 import type { Overview, OverviewParams } from '@/api/types/ops';
-import { alertAcknowledged, readFiringAgain } from '@/app/LocalAlerts';
+import { acknowledgeAsSeen, alertAcknowledged, readFiringAgain } from '@/app/LocalAlerts';
 import { toast } from '@/design/Toast';
 
 /** Every topic that can change something on this screen. */
@@ -147,13 +148,14 @@ export function useDevices() {
  * not come while the event stream is down: it is told as soon as the engine
  * has answered, before the lists are read again, which can take a while.
  */
-export function useAcknowledge(): UseMutationResult<unknown, RpcError, { id: string }> {
+export function useAcknowledge(): UseMutationResult<Alert | null, RpcError, { id: string }> {
   const queryClient = useQueryClient();
   const readAgain = () => invalidateMethods(queryClient, ['alerts.', 'overview.']);
-  return useMutation<unknown, RpcError, { id: string }>({
-    mutationFn: (params) => rpc('alerts.ack', params),
-    onSuccess: async (_, { id }) => {
-      alertAcknowledged(id);
+  return useMutation<Alert | null, RpcError, { id: string }>({
+    // The button is there only while the alert waits for an acknowledgement.
+    mutationFn: ({ id }) => acknowledgeAsSeen((params) => rpc<Alert>('alerts.ack', params), { id, acked_at: null }),
+    onSuccess: async (alert, { id }) => {
+      if (alert) alertAcknowledged(id);
       // Awaited so the button stays busy until the list shows the change.
       await readAgain();
     },

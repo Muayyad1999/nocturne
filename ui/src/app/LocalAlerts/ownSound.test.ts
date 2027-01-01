@@ -5,6 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useConnection } from '@/api/connection';
 import { fakeAudio, fakeIndexedDb, fakeStorage } from './fakes.fixture';
 import {
   canKeepOwnSound,
@@ -80,6 +81,17 @@ describe('a sound of your own', () => {
     );
     expect(browser.kept).toEqual([]);
     expect(getThisScreen().own_sound).toBeNull();
+
+    // In the desktop application there is no browser to speak of.
+    useConnection.setState({ transport: 'tauri' });
+    await expect(keepOwnSound(file('notes.txt', 'garbage'), ['critical'], browser)).rejects.toThrow('This window cannot play “notes.txt”.');
+    await expect(keepOwnSound(file('gong.ogg', '2'), ['critical'], full)).rejects.toThrow(
+      'This window would not keep the sound: it may have no room left.',
+    );
+    await expect(keepOwnSound(file('gong.ogg', '2'), ['critical'], { ...browser, store: null })).rejects.toThrow(
+      'This window does not keep files, so a sound of your own cannot be kept here.',
+    );
+    useConnection.setState({ transport: null });
 
     // Exactly the limits are allowed.
     const info = await keepOwnSound(file('gong.ogg', '15', 2 * 1024 * 1024), ['critical', 'high'], browser);

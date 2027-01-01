@@ -111,13 +111,15 @@ interface LineProps {
   place: string;
   /** The id of the words its buttons are described by, so that each says which alert it is for. */
   describedBy: string;
+  /** Said instead of what this screen did about the alert. */
+  instead?: string | null;
   /** In the list: whether the list is only now opening, with this line in it. */
   opening?: RefObject<boolean>;
   /** Called when the line takes the person to another page, so that the list can close. */
   onLeave?: () => void;
 }
 
-function Line({ line, runtime, place, describedBy, opening, onLeave }: LineProps) {
+function Line({ line, runtime, place, describedBy, instead, opening, onLeave }: LineProps) {
   const navigate = useNavigate();
   const { alert } = line;
   // Not whether sound waits: the press that turns it on may be one on these
@@ -125,7 +127,7 @@ function Line({ line, runtime, place, describedBy, opening, onLeave }: LineProps
   // going moves none of them.
   const guard = usePressGuard([place, line.key, line.kind, line.silenced].join('|'), opening);
   /** A resolved line's pill says it all; a test's title does, but for why this screen is silent. */
-  const words = line.kind === 'ringing' ? line.status : line.silence;
+  const words = instead ?? (line.kind === 'ringing' ? line.status : line.silence);
 
   return (
     <div className={styles.line}>
@@ -210,8 +212,17 @@ function listTitle(lines: readonly StripLine[]): string {
   return lines.some((line) => line.kind === 'ringing') ? 'Ringing on this screen' : 'Resolved a moment ago';
 }
 
+/** Whether the line is about an alert only monitoring can say anything new of: one of its rules'. What a log or a person raised does not wait for it. */
+const waitsForMonitoring = (line: StripLine) => line.kind === 'ringing' && line.alert !== null && line.alert.rule_id !== null;
+
+interface StripProps {
+  runtime: Runtime;
+  /** Says that monitoring is switched off and since when nobody looked, or null while it is on. */
+  monitoringOff?: string | null;
+}
+
 /** The list, a hundred alerts at once and the rest when asked for. */
-function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; runtime: Runtime; close: () => void }) {
+function RingingList({ lines, runtime, monitoringOff, close }: StripProps & { lines: readonly StripLine[]; close: () => void }) {
   const id = useId();
   const [shown, setShown] = useState(LIST_PAGE);
   const left = lines.length - shown;
@@ -230,6 +241,7 @@ function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; r
         <h2 className={styles.panelTitle}>{listTitle(lines)}</h2>
         <MuteMenu />
       </div>
+      {monitoringOff && lines.some(waitsForMonitoring) && <p className={styles.panelNote}>{monitoringOff}.</p>}
       <ul className={styles.list}>
         {lines.slice(0, shown).map((line, row) => (
           <li key={line.key} className={styles.item} data-tone={toneOf(line)}>
@@ -282,7 +294,7 @@ function DroppedWords({ count }: { count: number }) {
   );
 }
 
-export function Strip({ runtime }: { runtime: Runtime }) {
+export function Strip({ runtime, monitoringOff = null }: StripProps) {
   const lines = useStrip((state) => state.lines);
   const dropped = useStrip((state) => state.dropped);
   const id = useId();
@@ -293,7 +305,13 @@ export function Strip({ runtime }: { runtime: Runtime }) {
   return (
     <section className={styles.strip} aria-label="Alerts that need attention" data-tone={toneOf(primary)}>
       {/* What stands after the line pushes its buttons aside when it comes and goes. */}
-      <Line line={primary} runtime={runtime} place={`strip, ${others ? 'others' : 'alone'}, ${dropped > 0 ? 'dropped' : 'heard'}`} describedBy={id} />
+      <Line
+        line={primary}
+        runtime={runtime}
+        place={`strip, ${others ? 'others' : 'alone'}, ${dropped > 0 ? 'dropped' : 'heard'}`}
+        describedBy={id}
+        instead={waitsForMonitoring(primary) ? monitoringOff : null}
+      />
       {dropped > 0 && <DroppedWords count={dropped} />}
       {others && (
         <Popover
@@ -306,7 +324,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
             </Button>
           }
         >
-          {(close) => <RingingList lines={lines} runtime={runtime} close={close} />}
+          {(close) => <RingingList lines={lines} runtime={runtime} monitoringOff={monitoringOff} close={close} />}
         </Popover>
       )}
       <MuteMenu />

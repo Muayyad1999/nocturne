@@ -12,6 +12,7 @@ import { RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
 import { reachable } from '@/app/LocalAlerts/reach';
+import { ConfirmHost } from '@/design/Dialog';
 import { toast } from '@/design/Toast';
 import { useAcknowledge } from './data';
 
@@ -25,7 +26,7 @@ vi.mock('@/api/client', async (original) => ({
 let root: Root;
 let unreachable: () => void;
 let acknowledge: ReturnType<typeof useAcknowledge>;
-const screen = { acknowledged: vi.fn(), readAgain: vi.fn() };
+const screen = { acknowledged: vi.fn(), readAgain: vi.fn(), toLocal: (at: number) => at };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 const listed = () => engine.rpc.mock.calls.filter(([method]) => method === 'alerts.list').length;
 
@@ -45,6 +46,7 @@ beforeEach(async () => {
     root.render(
       <QueryClientProvider client={createQueryClient()}>
         <Page />
+        <ConfirmHost />
       </QueryClientProvider>,
     ),
   );
@@ -63,7 +65,7 @@ const press = async () => {
 it('this screen stops ringing as soon as the engine has answered, before the lists have been read again', async () => {
   engine.rpc.mockImplementation((method) => (method === 'alerts.ack' ? Promise.resolve({ id: 'a1' }) : new Promise(() => {})));
   await press();
-  expect(engine.rpc).toHaveBeenCalledWith('alerts.ack', { id: 'a1' });
+  expect(engine.rpc).toHaveBeenCalledWith('alerts.ack', { id: 'a1', seen: null });
   expect(screen.acknowledged).toHaveBeenCalledExactlyOnceWith('a1');
   expect(listed(), 'and the lists are read again').toBe(2);
   expect(acknowledge.isPending, 'busy until they show it').toBe(true);
@@ -76,6 +78,30 @@ it('when somebody else was first, what is firing is read again, here and on the 
   await press();
   expect(screen.acknowledged).not.toHaveBeenCalled();
   expect(screen.readAgain).toHaveBeenCalledOnce();
+  expect(listed()).toBe(2);
+});
+
+it('when a colleague was first it says so, and the press counts only once that has been read', async () => {
+  const refusals = [1, 2].map((at) => new RpcError('conflict', 'taken', { by: 'Sara', at, note: 'on my way' }));
+  engine.rpc.mockImplementation((method) => (method === 'alerts.ack' ? Promise.reject(refusals.shift()) : Promise.resolve([])));
+  const answer = async (name: string) => {
+    const question = document.querySelector('[role="dialog"]');
+    expect(question?.textContent).toMatch(/Sara acknowledged this .*: “on my way”\./);
+    act(() => [...question!.querySelectorAll('button')].find((button) => button.textContent === name)?.click());
+    await settle();
+  };
+  await press();
+  await answer('Put mine on top');
+  await answer('Close');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const sent = engine.rpc.mock.calls.filter(([method]) => method === 'alerts.ack').map(([, params]) => params);
+  expect(sent).toEqual([
+    { id: 'a1', seen: null },
+    { id: 'a1', seen: { at: 1 } },
+  ]);
+  // Left as the colleague has it: nothing was acknowledged from here, and the page shows whose it is.
+  expect(screen.acknowledged).not.toHaveBeenCalled();
+  expect(screen.readAgain).toHaveBeenCalled();
   expect(listed()).toBe(2);
 });
 

@@ -14,6 +14,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { RpcError } from '@/api/client';
 import type { DeviceRow } from '@/api/types/core';
 import type { AlertSummary, MonitorStatus } from '@/api/types/monitor';
+import { monitoringOffWords } from '@/app/LocalAlerts';
 import { openVaultGate } from '@/app/VaultGate';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
@@ -60,15 +61,18 @@ export function StatusStrip({ status, devices, summary }: StatusStripProps) {
   const interfaces = status.data?.problems.find((problem) => problem.kind === 'interfaces')?.count ?? 0;
   const loading = status.isPending || devices.isPending;
   const open = summary.data?.open ?? 0;
+  const off = summary.data?.monitoring_off;
 
   return (
     <div className={styles.strip}>
-      {status.data && !status.data.enabled && (
+      {(off || (status.data && !status.data.enabled)) && (
         <Card className={styles.off} padding="sm">
           <Icon icon={CircleAlert} size={16} />
           <span>
-            <strong>Monitoring is switched off.</strong> Nothing is being polled and no alert can fire. Switch
-            it back on in Settings → Monitoring; the devices keep their own settings meanwhile.
+            <strong>{off ? monitoringOffWords(off) : 'Monitoring is switched off'}.</strong> What is open stays
+            open until somebody looks again, and only other features (logs, detections, scripts) raise
+            anything new. Switch it back on in <Link to="/settings/monitoring">Settings → Monitoring</Link>; the
+            devices keep their own settings meanwhile.
           </span>
         </Card>
       )}

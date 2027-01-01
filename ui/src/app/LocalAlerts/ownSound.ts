@@ -12,6 +12,7 @@
  */
 
 import { create } from 'zustand';
+import { useConnection } from '@/api/connection';
 import type { Severity } from '@/api/types/monitor';
 import { getThisScreen, setThisScreen, usePrefsStore } from './prefs';
 import type { OwnSoundInfo } from './types';
@@ -43,8 +44,11 @@ export interface OwnSoundApis {
 /** The part of a `File` this reads. */
 export type SoundFile = Pick<File, 'name' | 'size' | 'arrayBuffer'>;
 
-const NO_STORE =
-  'This browser does not keep files for this page (a private window may not), so a sound of your own cannot be kept here.';
+/** What plays and keeps the sound, as the person knows it: in the desktop application there is no browser to speak of. */
+const here = () => (useConnection.getState().transport === 'tauri' ? 'window' : 'browser');
+
+const noStore = () =>
+  `This ${here() === 'window' ? 'window does not keep files' : 'browser does not keep files for this page (a private window may not)'}, so a sound of your own cannot be kept here.`;
 
 /** What is over a limit, rounded up to tenths of its unit: a byte too many must not read as the limit itself. */
 function over(value: number, one: number, unit: string): string {
@@ -66,7 +70,7 @@ export async function checkOwnSound(file: SoundFile, apis: OwnSoundApis): Promis
     ({ duration } = await apis.decode(bytes.slice(0)));
   } catch {
     throw new Error(
-      `This browser cannot play “${file.name}”. Choose a sound in a format it plays, such as WAV, MP3 or Ogg.`,
+      `This ${here()} cannot play “${file.name}”. Choose a sound in a format it plays, such as WAV, MP3 or Ogg.`,
     );
   }
   const durationMs = Math.round(duration * 1000);
@@ -81,7 +85,7 @@ const looks = ({ name, bytes, duration_ms }: OwnSoundInfo): string => JSON.strin
 
 /** Checks the file, keeps it, and makes it this screen's own sound. */
 export async function keepOwnSound(file: SoundFile, severities: readonly Severity[], apis: OwnSoundApis): Promise<OwnSoundInfo> {
-  if (!apis.store) throw new Error(NO_STORE);
+  if (!apis.store) throw new Error(noStore());
   const { bytes, duration_ms } = await checkOwnSound(file, apis);
   const info: OwnSoundInfo = { name: file.name, bytes: bytes.byteLength, duration_ms, severities: [...severities] };
   const before = getThisScreen().own_sound;
@@ -90,7 +94,7 @@ export async function keepOwnSound(file: SoundFile, severities: readonly Severit
   try {
     await apis.store.put({ bytes, info });
   } catch {
-    throw new Error('This browser would not keep the sound: it may have no room left for this page.');
+    throw new Error(`This ${here()} would not keep the sound: it may have no room left${here() === 'browser' ? ' for this page' : ''}.`);
   }
   setThisScreen({ own_sound: info });
   useOwnSoundProblem.setState({ problem: null });
@@ -192,7 +196,7 @@ export async function removeOwnSound(): Promise<void> {
   try {
     await store?.remove();
   } catch {
-    throw new Error('Your sound is no longer used, but this browser would not delete the file it kept.');
+    throw new Error(`Your sound is no longer used, but this ${here()} would not delete the file it kept.`);
   }
 }
 
@@ -235,13 +239,13 @@ export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApi
       // and the next alert asks for it again.
       if (decoded === reading) decoded = null;
       useOwnSoundProblem.setState({
-        problem: `This browser could not read “${chosen.name}” just now, so the channel's sound plays instead.`,
+        problem: `This ${here()} could not read “${chosen.name}” just now, so the channel's sound plays instead.`,
       });
       return null;
     }
     if (!stored) {
       useOwnSoundProblem.setState({
-        problem: `This browser no longer has “${chosen.name}”, so the channel's sound plays instead. Choose the file again.`,
+        problem: `This ${here()} no longer has “${chosen.name}”, so the channel's sound plays instead. Choose the file again.`,
       });
       return null;
     }
@@ -251,7 +255,7 @@ export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApi
       return sound;
     } catch {
       useOwnSoundProblem.setState({
-        problem: `“${stored.info.name}” no longer plays in this browser, so the channel's sound plays instead.`,
+        problem: `“${stored.info.name}” no longer plays in this ${here()}, so the channel's sound plays instead.`,
       });
       return null;
     }

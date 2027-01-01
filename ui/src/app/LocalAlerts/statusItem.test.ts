@@ -5,7 +5,7 @@ import { soundItem, type SoundItemInput } from './statusItem';
 
 /** The item in one state, without its icon, which every state has: the words are never a colour's alone. */
 function item(patch: Partial<SoundItemInput>) {
-  const shown = soundItem({ state: 'on', desktop: false, connected: true, reason: null, prefs: { muted_until: null }, quiet: [], ...patch });
+  const shown = soundItem({ state: 'on', desktop: false, connected: true, reason: null, prefs: { muted_until: null }, quiet: [], monitoringOff: null, ...patch });
   if (!shown) return null;
   const { icon, ...words } = shown;
   expect(icon, words.label).toBeDefined();
@@ -19,6 +19,14 @@ describe("the sound item's words", () => {
     expect(item({ state: 'no_channel' })).toBeNull();
     const on = 'Alerts on the screen channels this screen listens to make sound here.';
     expect(item({})).toEqual({ label: 'Sound on', detail: on });
+    // Sound that works is no cover for a network nobody looks at; a mute is the nearer reason for silence.
+    const monitoringOff = 'Monitoring is switched off: nothing here has been looked at since 14:02';
+    expect(item({ monitoringOff })).toEqual({
+      label: 'Sound on, monitoring off',
+      tone: 'warn',
+      detail: `${monitoringOff}. Only what logs, detections, scripts and other features raise makes sound here.`,
+    });
+    expect(item({ state: 'muted', monitoringOff })?.label).toBe('Muted');
     const muted = 'Sound and speech are off on this screen. The strip, the signs and system notifications go on.';
     expect(item({ state: 'muted', prefs: { muted_until: at } })).toEqual({ label: 'Muted until 14:30', detail: muted });
     expect(item({ state: 'muted', prefs: { muted_until: 'manual' } })).toEqual({ label: 'Muted', detail: muted });

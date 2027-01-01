@@ -947,7 +947,7 @@ export class RadioWorld {
       case 'monitor.radio':
         return this.monitorRadio(params);
       case 'alerts.summary':
-        return { open: 0, by_severity: {}, newest: null, on_screens: { firing: 0, worst: null } } satisfies AlertSummary;
+        return { open: 0, by_severity: {}, newest: null, on_screens: { firing: 0, worst: null }, monitoring_off: null } satisfies AlertSummary;
       case 'alerts.list':
       case 'changes.list':
         return [];

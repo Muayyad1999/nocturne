@@ -174,6 +174,33 @@ describe('local alerts in the shell', () => {
     for (const type of types) element.addEventListener(type, (event) => event.stopPropagation());
   };
 
+  it('monitoring switched off for everybody is said on the strip and beside the sound, and stops the repeats until it is on again', async () => {
+    const sounds = () => audio.frequencies().length;
+    engine.answers['app.methods'] = [...METHODS, 'alerts.summary'];
+    engine.answers['alerts.summary'] = { monitoring_off: null };
+    await openPage('tauri');
+    await announce(firing({ title: 'Core switch is not answering' }));
+    await pass(3_000);
+    const once = sounds();
+    expect(once).toBeGreaterThan(0);
+
+    engine.answers['alerts.summary'] = { monitoring_off: { last_look_at: T0 } };
+    await emit('settings.changed', { section: 'monitoring' });
+    await pass(1_000);
+    const sentence = 'Monitoring is switched off: nothing here has been looked at since';
+    expect(strip()?.textContent).toContain(sentence);
+    expect(soundItem()?.textContent).toBe('Sound on, monitoring off');
+    await pass(3 * 60_000);
+    expect(sounds()).toBe(once);
+
+    engine.answers['alerts.summary'] = { monitoring_off: null };
+    await emit('settings.changed', { section: 'monitoring' });
+    await pass(61_000);
+    expect(strip()?.textContent).not.toContain(sentence);
+    expect(soundItem()?.textContent).toBe('Sound on');
+    expect(sounds()).toBeGreaterThan(once);
+  });
+
   it('a click anywhere on the page turns sound on, also on something that keeps clicks to itself', async () => {
     await openPage();
     const editor = document.createElement('div');

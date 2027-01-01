@@ -34,6 +34,27 @@ afterEach(() => {
   host.remove();
 });
 
+it('while monitoring is switched off it says since when nobody looked, and where the switch is', () => {
+  const at = new Date();
+  at.setHours(0, 0, 30);
+  act(() =>
+    root.render(
+      <MemoryRouter>
+        <QueryClientProvider client={createQueryClient()}>
+          <StatusStrip
+            status={answered({ enabled: false, polls_per_min: 0, last_cycle_ms: 0, problems: [] } as unknown as MonitorStatus)}
+            devices={answered([])}
+            summary={answered({ open: 2, by_severity: { high: 2 }, monitoring_off: { last_look_at: at.getTime() } } as unknown as AlertSummary)}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    ),
+  );
+  expect(host.textContent).toContain('Monitoring is switched off: nothing here has been looked at since 00:00.');
+  expect(host.textContent).not.toContain('no alert can fire');
+  expect(host.querySelector('a[href="/settings/monitoring"]')?.textContent).toBe('Settings → Monitoring');
+});
+
 it('asks for the master password beside what the locked vault keeps from being read', () => {
   useVaultGate.setState({ carriedOn: 1 });
   const status = {

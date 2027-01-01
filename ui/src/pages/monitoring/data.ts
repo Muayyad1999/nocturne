@@ -48,7 +48,8 @@ export function useDevices() {
 }
 
 export function useAlertSummary() {
-  return useRpc<AlertSummary>('alerts.summary', undefined, { invalidateOn: ['alerts.changed'] });
+  // `settings.changed`: whether monitoring is switched on is part of it.
+  return useRpc<AlertSummary>('alerts.summary', undefined, { invalidateOn: ['alerts.changed', 'settings.changed'] });
 }
 
 /**

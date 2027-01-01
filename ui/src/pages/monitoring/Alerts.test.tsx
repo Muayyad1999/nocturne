@@ -170,7 +170,7 @@ it('a note typed for one alert is not left for the next one that is opened', asy
   expect(note()?.value).toBe('');
   await page.go('/monitoring/alerts?alert=a1');
   await press(button('Acknowledge'));
-  expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', note: undefined }]);
+  expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', seen: null }]);
 });
 
 it('a note goes with the answer it was typed for, and a resolve that was thought better of sends nothing', async () => {
@@ -184,7 +184,7 @@ it('a note goes with the answer it was typed for, and a resolve that was thought
   await open('?alert=a1');
   type(' on my way ');
   await press(button('Acknowledge'));
-  expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', note: 'on my way' }]);
+  expect(engine.asked('alerts.ack')).toEqual([{ id: 'a1', note: 'on my way', seen: null }]);
   type('fan replaced');
   await press(button('Resolve…'));
   await press(button('Cancel'));
@@ -192,6 +192,43 @@ it('a note goes with the answer it was typed for, and a resolve that was thought
   await press(button('Resolve…'));
   await press(button('Resolve'));
   expect(engine.asked('alerts.resolve')).toEqual([{ id: 'a1', note: 'fan replaced' }]);
+});
+
+it('two people take one alert: the second is told about the first before anything of theirs is kept', async () => {
+  await open('?alert=a1');
+  const field = (label: string, what: string) =>
+    act(() => {
+      const found = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')].find(
+        (input) => input.labels?.[0]?.textContent === label,
+      )!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(found), 'value')?.set?.call(found, what);
+      found.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  field('Note', 'in the closet now');
+  field('Your name', 'Omar');
+  const at = Date.now() - 3_000;
+  const sara = { state: 'acknowledged' as const, acked_at: at, acked_by: 'Sara', ack_note: 'on my way' };
+  engine.answers['alerts.ack'] = ({ seen }: { seen: { at: number } | null }) =>
+    seen?.at === at
+      ? (alerts = alerts.map((alert) => ({ ...alert, ...sara, acked_at: at + 1, acked_by: 'Omar', ack_note: 'in the closet now' })))[0]
+      : new RpcError('conflict', 'Sara has already acknowledged that alert', { by: 'Sara', at, note: 'on my way' });
+  await press(button('Acknowledge'));
+  const question = () => words(dialog('Already acknowledged'));
+  expect(question()).toContain('Sara acknowledged this 3 seconds ago: “on my way”.');
+  await change('a1', sara);
+  // The drawer behind it has a Close of its own.
+  await press([...dialog('Already acknowledged')!.querySelectorAll('button')].find((found) => words(found) === 'Close'));
+  expect(question()).toBe('');
+  expect(engine.asked('alerts.ack')).toHaveLength(1);
+  const drawer = () => words(dialog('The cooling has stopped'));
+  expect(drawer()).toContain('by Sara — on my way');
+
+  // The drawer has said whose it is: no second question.
+  await press(button('Put mine on top'));
+  expect(engine.asked('alerts.ack')[1]).toEqual({ id: 'a1', note: 'in the closet now', author: 'Omar', seen: { at } });
+  await emit('alerts.changed', {});
+  expect(drawer()).toContain('by Omar — in the closet now');
+  localStorage.clear();
 });
 
 it('closing an alert leaves the rest of the address as it was', async () => {

@@ -1,14 +1,14 @@
 /**
  * The strip's own acknowledgement (`docs/dev/spec-local-alerts.md`, "What the
- * screen shows"): the alert, an optional note, Acknowledge and Cancel. It
- * calls the existing, audited `alerts.ack {id, note}`, which stops every
+ * screen shows"): the alert, an optional note, who is writing it, Acknowledge
+ * and Cancel. It calls the existing, audited `alerts.ack`, which stops every
  * screen ringing for the alert. Escape and Cancel acknowledge nothing.
  *
- * Somebody else may answer, or the alert may resolve, while it is open. Then
- * there is nothing left to acknowledge, and doing so would replace the other
- * person's note with this one or with none: the dialog says what happened and
- * offers to close. It says the same, with who it was, when the engine refuses
- * the answer because another came first (`conflict`).
+ * Somebody else may answer while it is open, or a moment before this answer
+ * reaches the engine, which then refuses it (`conflict`). Either way the
+ * dialog says who it was, when and with what note, keeps what was typed here,
+ * and asks: put it on top, or close. Once the alert has resolved there is
+ * nothing to acknowledge, and it only offers to close.
  *
  * The Alerts tab's row action acknowledges without a note and lives in a page
  * the shell does not import; this dialog is the strip's.
@@ -20,15 +20,17 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { RpcError } from '@/api/client';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
-import type { Alert, AlertNoteParams } from '@/api/types/monitor';
+import type { Alert, AlertAckParams, AlertAckStands } from '@/api/types/monitor';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
 import { Icon } from '@/design/Icon';
+import { Input } from '@/design/Input';
 import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
-import { formatDate, formatTime } from '@/lib/time';
+import { storedAuthor, useAuthor } from '@/pages/ops/author';
+import { acknowledgementOf, Stands, standsFirst } from './answered';
 import { useStrip, type Runtime } from './runtime';
 import { SeverityMark } from './SeverityMark';
 import styles from './Strip.module.css';
@@ -41,79 +43,80 @@ export function askToAcknowledge(alert: Alert): void {
   useAckTarget.setState({ alert });
 }
 
-/** What became of an alert that no longer waits for an answer; `now` while the engine has not said. */
+/** A press on "Put mine on top" so soon after it appeared was aimed at what stood there before. */
+export const ON_TOP_GUARD_MS = 500;
+
+/** What became of an alert that no longer waits for an answer, where it is not known whose it has; `now` while the engine has not said. */
 function answeredWords(now: Alert | undefined): string {
-  if (now?.state === 'acknowledged') {
-    const note = now.ack_note?.trim();
-    return `Somebody has just acknowledged this alert${note ? `: “${note}”` : ''}. There is nothing more to do here.`;
-  }
   if (now?.state === 'resolved') return 'This alert has just resolved, so there is nothing to acknowledge.';
   return 'This alert has just been acknowledged or has resolved, so there is nothing to acknowledge.';
-}
-
-/** "at 14:30", with its day when that is not today. */
-function atWords(at: number): string {
-  const day = formatDate(at);
-  return `at ${formatTime(at).slice(0, 5)}${day === formatDate(Date.now()) ? '' : ` on ${day}`}`;
-}
-
-/**
- * What the engine's refusal says of the answer that came first, or null for
- * any other error. Its `details` are `{by, at, note}`; who it was and what
- * they wrote can be missing, and a refusal that does not say when is none.
- */
-function firstAnswer(error: RpcError | null): string | null {
-  if (error?.code !== 'conflict') return null;
-  const { by, at, note } = (error.details ?? {}) as { by?: unknown; at?: unknown; note?: unknown };
-  if (typeof at !== 'number') return null;
-  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
-  const said = text(note);
-  return `${text(by) || 'Somebody'} acknowledged this alert ${atWords(at)}${said ? `: “${said}”` : ''}. Theirs stands, and yours was not recorded.`;
 }
 
 export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' | 'readAgain'> }) {
   const queryClient = useQueryClient();
   const alert = useAckTarget((state) => state.alert);
   const [note, setNote] = useState('');
-  const ack = useRpcMutation<Alert, AlertNoteParams>('alerts.ack', {
+  /** As typed here; until then it is what this screen remembers, which another page may have changed since. */
+  const [name, setName] = useState<string | null>(null);
+  const [remembered, remember] = useAuthor();
+  const author = name ?? (alert ? storedAuthor() || remembered : '');
+  const ack = useRpcMutation<Alert, AlertAckParams>('alerts.ack', {
     successToast: 'Acknowledged',
     // A refusal is shown in the dialog, beside what it is about.
     errorToast: false,
   });
   const firing = useStrip((state) => alert !== null && state.firing.has(alert.id));
-  const first = firstAnswer(ack.error);
+  /** Whose acknowledgement the engine said stands, when it refused this one. */
+  const [refusedFor, setRefusedFor] = useState<AlertAckStands | null>(null);
   // This dialog's own answer reaches the screen as an event before the call returns.
-  const answered = alert !== null && !ack.isPending && (!firing || first !== null);
-  const now = useRpc<Alert>('alerts.get', { id: alert?.id }, { enabled: answered && first === null });
+  const answered = alert !== null && (refusedFor !== null || (!ack.isPending && !firing));
+  // Asked again with every change: a third person may come while this is being read.
+  const now = useRpc<Alert>('alerts.get', { id: alert?.id }, { enabled: answered, invalidateOn: ['alerts.changed'] });
+  const over = now.data?.state === 'resolved';
+  const told = acknowledgementOf(now.data);
+  const latest = told && (!refusedFor || told.at > refusedFor.at) ? told : refusedFor;
+  const first = over ? null : latest;
   const alertId = useId();
   const outcome = useRef<HTMLParagraphElement>(null);
+  const offeredAt = useRef(0);
 
-  // The note's field goes, and with it the focus: what is typed next must not
-  // land on the page below, nor on a button that has just appeared.
+  // The buttons change their meaning, and the focus goes with them: what is
+  // typed next must not press one that has just appeared. It is also how a
+  // screen reader hears what happened.
   useLayoutEffect(() => {
     if (answered) outcome.current?.focus();
   }, [answered]);
+  const onTopOffered = first !== null;
+  useLayoutEffect(() => {
+    if (onTopOffered) offeredAt.current = performance.now();
+  }, [onTopOffered]);
 
   const close = () => {
     useAckTarget.setState({ alert: null });
     setNote('');
+    setName(null);
+    setRefusedFor(null);
     ack.reset();
   };
 
-  const acknowledge = () => {
+  const acknowledge = (seen: NonNullable<AlertAckParams['seen']> | null) => {
     if (!alert) return;
     const { id, title } = alert;
     const text = note.trim();
+    const who = author.trim();
     // Not `mutate`'s own callbacks: they are not called once the dialog has
     // been closed, and the screen has to be told all the same. Nor after the
     // lists have been read again, which can take a while.
-    ack.mutateAsync(text ? { id, note: text } : { id }).then(
+    ack.mutateAsync({ id, ...(text ? { note: text } : {}), ...(who ? { author: who } : {}), seen }).then(
       () => {
         runtime.acknowledged(id);
         if (useAckTarget.getState().alert?.id === id) close();
         void invalidateMethods(queryClient, ['alerts.']);
       },
       (error: RpcError) => {
+        const stands = standsFirst(error);
+        const open = useAckTarget.getState().alert?.id === id;
+        if (open && stands) setRefusedFor(stands);
         // It is not firing any more, and this screen has not heard of it.
         if (error.code === 'conflict') {
           runtime.readAgain();
@@ -121,9 +124,13 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
         }
         // Closed meanwhile, the dialog has nowhere to say it, and whoever pressed
         // Acknowledge would go on believing that everybody knows they have it.
-        if (useAckTarget.getState().alert?.id !== id) toast.error(`Not acknowledged: ${title}`, { description: error.message });
+        if (!open) toast.error(`Not acknowledged: ${title}`, { description: error.message });
       },
     );
+  };
+
+  const putOnTop = () => {
+    if (first && performance.now() - offeredAt.current >= ON_TOP_GUARD_MS) acknowledge({ at: first.at });
   };
 
   return (
@@ -139,13 +146,20 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
       }
       footer={
         answered ? (
-          <Button variant="primary" onClick={close}>
-            Close
-          </Button>
+          <>
+            {first && (
+              <Button loading={ack.isPending} onClick={putOnTop}>
+                Put mine on top
+              </Button>
+            )}
+            <Button variant="primary" onClick={close}>
+              Close
+            </Button>
+          </>
         ) : (
           <>
             <Button onClick={close}>Cancel</Button>
-            <Button variant="primary" loading={ack.isPending} onClick={acknowledge}>
+            <Button variant="primary" loading={ack.isPending} onClick={() => acknowledge(null)}>
               Acknowledge
             </Button>
           </>
@@ -166,18 +180,32 @@ export function AckDialog({ runtime }: { runtime: Pick<Runtime, 'acknowledged' |
             )}
             {alert.lab && <LabPill />}
           </p>
-          {answered ? (
-            <p ref={outcome} className={styles.ackAnswered} role="status" tabIndex={-1}>
+          {answered && (
+            // Read out when the focus comes to it, and not again each second that "3 seconds ago" counts on.
+            <p ref={outcome} className={styles.ackAnswered} role="status" aria-live="off" tabIndex={-1}>
               <Icon icon={CircleCheck} size={16} />
-              <span>{first ?? answeredWords(now.data)}</span>
+              <span dir="auto">{first ? <Stands first={first} /> : answeredWords(now.data)}</span>
             </p>
-          ) : (
-            <Field label="Note" hint="Optional. Kept with the alert and in the audit trail.">
-              {/* The focus starts here, so this is where a screen reader hears which alert it is. */}
-              <Textarea data-autofocus aria-describedby={alertId} value={note} rows={3} onChange={(event) => setNote(event.target.value)} />
-            </Field>
           )}
-          {ack.error && !answered && (
+          {(!answered || first) && (
+            <>
+              <Field label="Note" hint="Optional. Kept with the alert and in the audit trail.">
+                {/* The focus starts here, so this is where a screen reader hears which alert it is. */}
+                <Textarea data-autofocus aria-describedby={alertId} value={note} rows={3} onChange={(event) => setNote(event.target.value)} />
+              </Field>
+              <Field label="Your name" hint="Optional. Says who has it. Remembered on this screen.">
+                <Input
+                  size="sm"
+                  value={author}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    remember(event.target.value);
+                  }}
+                />
+              </Field>
+            </>
+          )}
+          {ack.error && (!answered || (first && !standsFirst(ack.error))) && (
             <p className={styles.ackError} role="alert">
               {ack.error.message}
             </p>

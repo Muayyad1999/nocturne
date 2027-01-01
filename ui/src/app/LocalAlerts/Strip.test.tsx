@@ -63,7 +63,7 @@ function button(name: string, within: ParentNode = document): HTMLButtonElement 
   return found;
 }
 
-async function startScreen(options: HarnessOptions = { desktop: true }): Promise<Harness> {
+async function startScreen(options: HarnessOptions = { desktop: true }, off: string | null = null): Promise<Harness> {
   const started = screenHarness({ ...options, store: useStrip });
   screen = started;
   started.start();
@@ -73,7 +73,7 @@ async function startScreen(options: HarnessOptions = { desktop: true }): Promise
     root?.render(
       <QueryClientProvider client={queries}>
         <MemoryRouter>
-          <Strip runtime={started.runtime} />
+          <Strip runtime={started.runtime} monitoringOff={off} />
           <AckDialog runtime={started.runtime} />
           <LiveRegions />
           <Address />
@@ -89,8 +89,8 @@ async function announce(alert: Alert, wait = 0): Promise<void> {
   await act(() => vi.advanceTimersByTimeAsync(wait));
 }
 
-function type(field: HTMLTextAreaElement, text: string): void {
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+function type(field: HTMLTextAreaElement | HTMLInputElement, text: string): void {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set;
   act(() => {
     setter?.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -116,6 +116,7 @@ afterEach(() => {
   screen = null;
   useAckTarget.setState({ alert: null });
   useToasts.setState({ toasts: [] });
+  localStorage.clear();
   host?.remove();
   for (const node of [...document.body.childNodes]) node.remove();
   vi.useRealTimers();
@@ -163,7 +164,7 @@ describe('the strip', () => {
       button('Acknowledge', dialog()!).click();
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(engine.calls).toEqual([{ method: 'alerts.ack', params: { id: alert.id, note: 'on it, replacing the PSU' } }]);
+    expect(engine.calls).toEqual([{ method: 'alerts.ack', params: { id: alert.id, note: 'on it, replacing the PSU', seen: null } }]);
     expect(dialog()).toBeNull();
     expect(useToasts.getState().toasts).toMatchObject([{ title: 'Acknowledged' }]);
 
@@ -176,7 +177,7 @@ describe('the strip', () => {
       button('Acknowledge', dialog()!).click();
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(engine.calls[1]).toEqual({ method: 'alerts.ack', params: { id: other.id } });
+    expect(engine.calls[1]).toEqual({ method: 'alerts.ack', params: { id: other.id, seen: null } });
   });
 
   it('while its own answer is on the way the dialog stays as it is, and one that comes late touches nothing opened since', async () => {
@@ -629,7 +630,7 @@ describe('the strip', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(dialog()?.textContent).toContain('Core switch is not answering');
-    expect(dialog()?.textContent).toContain('Somebody has just acknowledged this alert: “replacing the PSU”.');
+    expect(dialog()?.textContent).toContain('Somebody acknowledged this just now: “replacing the PSU”.');
     expect(dialog()?.textContent).toContain('Already answered');
     expect(dialog()?.textContent).not.toContain('Every screen stops ringing');
     expect(engine.calls).toEqual([{ method: 'alerts.get', params: { id: alert.id } }]);
@@ -696,7 +697,7 @@ describe('the strip', () => {
     const close = () => act(() => button('Close', dialog()!.querySelector('footer')!).click());
 
     expect((await refusedWith({ by: 'Sara', at, note: 'replacing the PSU' })).querySelector('[role="status"]')?.textContent).toBe(
-      'Sara acknowledged this alert at 14:30: “replacing the PSU”. Theirs stands, and yours was not recorded.',
+      'Sara acknowledged this 21 seconds ago: “replacing the PSU”.',
     );
     expect(dialog()!.textContent).toContain('Already answered');
     expect(dialog()!.textContent).not.toContain('the alert is acknowledged already');
@@ -709,13 +710,96 @@ describe('the strip', () => {
     // Nobody's name, no note, and a page that was left open since the day before.
     const yesterday = new Date(2026, 11, 3, 23, 5).getTime();
     expect((await refusedWith({ by: null, at: yesterday, note: ' ' })).querySelector('[role="status"]')?.textContent).toBe(
-      'Somebody acknowledged this alert at 23:05 on 2026-12-03. Theirs stands, and yours was not recorded.',
+      'Somebody acknowledged this at 23:05 on 2026-12-03.',
     );
     close();
 
     // A conflict that does not say who was first is a refusal like any other.
     expect((await refusedWith(undefined)).querySelector('[role="alert"]')?.textContent).toBe('the alert is acknowledged already');
     expect(button('Acknowledge', dialog()!)).toBeTruthy();
+  });
+
+  it('two people take one alert: the second is told about the first, keeps what was typed, and puts it on top or leaves it', async () => {
+    await startScreen();
+    const alert = firing({ title: 'Core switch is not answering' });
+    const at = Date.now();
+    await announce(alert, 3_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    type(dialog()!.querySelector('textarea')!, 'in the closet now');
+    type(dialog()!.querySelector('input')!, ' Omar ');
+    const press = (name: string) =>
+      act(async () => {
+        button(name, dialog()!).click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    const sent = () => engine.calls.filter(({ method }) => method === 'alerts.ack').map(({ params }) => params);
+    const says = () => dialog()?.querySelector('[role="status"]')?.textContent;
+    const mine = { id: alert.id, note: 'in the closet now', author: 'Omar' };
+
+    engine.answers['alerts.get'] = { ...alert, state: 'acknowledged', acked_at: at, acked_by: 'Sara', ack_note: 'on my way' };
+    engine.answers['alerts.ack'] = new RpcError('conflict', 'Sara has already acknowledged that alert', { by: 'Sara', at, note: 'on my way' });
+    screen!.setList([]);
+    await press('Acknowledge');
+    expect(sent()).toEqual([{ ...mine, seen: null }]);
+    expect(says()).toBe('Sara acknowledged this 3 seconds ago: “on my way”.');
+    expect(strip(), 'it rings here no more').toBeNull();
+    expect(dialog()?.querySelector('textarea')?.value).toBe('in the closet now');
+    // The second press of a double click was not meant for what has just appeared there.
+    await press('Put mine on top');
+    expect(sent()).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(says()).toBe('Sara acknowledged this 5 seconds ago: “on my way”.');
+
+    // A third was quicker again, and is named as well: nobody's goes without a word.
+    const third = { by: 'Lina', at: Date.now() - 1_000, note: null };
+    engine.answers['alerts.ack'] = new RpcError('conflict', 'Lina has already acknowledged that alert', third);
+    await press('Put mine on top');
+    expect(sent()[1]).toEqual({ ...mine, seen: { at } });
+    expect(says()).toBe('Lina acknowledged this 1 second ago.');
+
+    engine.answers['alerts.ack'] = {};
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await press('Put mine on top');
+    expect(sent()[2]).toEqual({ ...mine, seen: { at: third.at } });
+    expect(dialog()).toBeNull();
+
+    // The name is remembered for the next alert, the note is not.
+    await announce(firing(), 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    expect(dialog()?.querySelector('input')?.value).toBe(' Omar ');
+    expect(dialog()?.querySelector('textarea')?.value).toBe('');
+  });
+
+  it('what failed while it was put on top is said beside whose stands', async () => {
+    await startScreen();
+    await announce(firing(), 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    const press = (name: string) =>
+      act(async () => {
+        button(name, dialog()!).click();
+        await vi.advanceTimersByTimeAsync(600);
+      });
+    engine.answers['alerts.ack'] = new RpcError('conflict', 'taken', { by: 'Sara', at: Date.now(), note: null });
+    await press('Acknowledge');
+    expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
+    engine.answers['alerts.ack'] = new RpcError('unavailable', 'Nocturne cannot be reached', undefined);
+    await press('Put mine on top');
+    expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe('Nocturne cannot be reached');
+    expect(dialog()?.querySelector('[role="status"]')?.textContent).toContain('Sara acknowledged this');
+  });
+
+  it('while monitoring is switched off the strip says since when nobody looked, of what only monitoring can tell', async () => {
+    const off = 'Monitoring is switched off: nothing here has been looked at since 14:02';
+    await startScreen({ desktop: true }, off);
+    const raised = firing({ severity: 'critical', title: 'Somebody is trying passwords', rule_id: null, rule_name: 'detections' });
+    await announce(raised, 3_000);
+    expect(strip()?.textContent).not.toContain(off);
+    expect(strip()?.textContent).toContain('Rang here 1 of 10 times');
+    await announce(firing({ severity: 'critical', title: 'Core switch is not answering' }), 3_000);
+    expect(strip()?.textContent).toContain(`Core switch is not answering`);
+    expect(strip()?.textContent).toContain(off);
+    act(() => button('1 more needs attention', strip()!).click());
+    expect(list()?.textContent?.split(off), 'once, not on each line').toHaveLength(2);
   });
 
   it('the dialog shows why the engine refused, and stays', async () => {

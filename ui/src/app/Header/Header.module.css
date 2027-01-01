@@ -136,6 +136,21 @@
   font-size: var(--fs-13);
 }
 
+.panelNote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.panelNote svg {
+  flex-shrink: 0;
+  color: var(--warn);
+}
+
 .list {
   max-height: 360px;
   overflow-y: auto;

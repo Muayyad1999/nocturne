@@ -10,7 +10,7 @@
 
 import type { UseQueryResult } from '@tanstack/react-query';
 import { Check, CircleCheck, Clock, ChevronDown } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useRpc } from '@/api/hooks';
 import type { RpcError } from '@/api/errors';
@@ -21,12 +21,14 @@ import { Drawer } from '@/design/Drawer';
 import { DropdownMenu } from '@/design/DropdownMenu';
 import { ErrorState } from '@/design/ErrorState';
 import { Field } from '@/design/Field';
+import { Input } from '@/design/Input';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { formatCount, plural } from '@/lib/format';
 import { formatDateTime, formatTimeOrDate } from '@/lib/time';
+import { useAuthor } from '@/pages/ops/author';
 import { AlertStateCell, useAlertActions } from './Alerts';
 import { useChannels } from './data';
 import { MetricChart } from './MetricChart';
@@ -57,6 +59,7 @@ export interface AlertDrawerProps {
 
 export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDrawerProps) {
   const [note, setNote] = useState('');
+  const [author, setAuthor] = useAuthor();
   const actions = useAlertActions();
   const openStill = alert !== undefined && alert.state !== 'resolved';
 
@@ -127,7 +130,16 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
           />
         )}
         {alert ? (
-          <Facts alert={alert} />
+          <Facts
+            alert={alert}
+            onTop={
+              alert.state === 'acknowledged' && (
+                <Button size="sm" loading={actions.pending} onClick={() => actions.acknowledge(alert, note.trim() || undefined)}>
+                  Put mine on top
+                </Button>
+              )
+            }
+          />
         ) : error?.code === 'not_found' ? (
           <ErrorState
             size="compact"
@@ -141,15 +153,20 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
         )}
 
         {openStill && (
-          <Field label="Note" hint="Kept with the alert when you acknowledge or resolve it.">
-            <Textarea
-              rows={2}
-              aria-label="Note"
-              placeholder="What you found, or who is on it"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </Field>
+          <>
+            <Field label="Note" hint="Kept with the alert when you acknowledge or resolve it.">
+              <Textarea
+                rows={2}
+                aria-label="Note"
+                placeholder="What you found"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </Field>
+            <Field label="Your name" hint="Says who has it once you acknowledge it. Remembered on this screen.">
+              <Input size="sm" value={author} onChange={(event) => setAuthor(event.target.value)} />
+            </Field>
+          </>
         )}
       </div>
     </Drawer>
@@ -157,7 +174,7 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
 }
 
 /** What is known of the alert, and the series it was measured on. */
-function Facts({ alert }: { alert: Alert }) {
+function Facts({ alert, onTop }: { alert: Alert; /** Beside whose acknowledgement stands. */ onTop: ReactNode }) {
   const rules = useRpc<AlertRule[]>('alerts.rules.list', undefined, {
     invalidateOn: ['monitor.status_changed'],
   });
@@ -208,7 +225,21 @@ function Facts({ alert }: { alert: Alert }) {
     { label: 'Seen', value: alert.count === 1 ? 'Once' : `${formatCount(alert.count)} times` },
     ...(alert.screens.length > 0 ? [{ label: 'Rang on', value: rangOn(alert.screens, channels) }] : []),
     ...(alert.acked_at
-      ? [{ label: 'Acknowledged', value: `${formatDateTime(alert.acked_at)}${alert.ack_note ? ` — ${alert.ack_note}` : ''}` }]
+      ? [
+          {
+            label: 'Acknowledged',
+            value: (
+              <span className={styles.ackedBy}>
+                <span dir="auto">
+                  {formatDateTime(alert.acked_at)}
+                  {alert.acked_by ? ` by ${alert.acked_by}` : ''}
+                  {alert.ack_note ? ` — ${alert.ack_note}` : ''}
+                </span>
+                {onTop}
+              </span>
+            ),
+          },
+        ]
       : []),
     ...(alert.snoozed_until
       ? [{ label: 'Snoozed until', value: formatDateTime(alert.snoozed_until) }]

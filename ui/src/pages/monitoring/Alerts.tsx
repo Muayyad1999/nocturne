@@ -14,8 +14,8 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { RpcError } from '@/api/client';
 import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
-import type { Alert, AlertListParams, AlertNoteParams, AlertSnoozeParams, Severity } from '@/api/types/monitor';
-import { alertAcknowledged, readFiringAgain } from '@/app/LocalAlerts';
+import type { Alert, AlertAckParams, AlertListParams, AlertNoteParams, AlertSnoozeParams, Severity } from '@/api/types/monitor';
+import { acknowledgeAsSeen, alertAcknowledged, readFiringAgain, standsFirst } from '@/app/LocalAlerts';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
@@ -27,6 +27,7 @@ import { SearchInput } from '@/design/SearchInput';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
+import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount } from '@/lib/format';
 import styles from './Monitoring.module.css';
@@ -55,17 +56,27 @@ const SNOOZE_CHOICES: readonly { label: string; minutes: number }[] = [
  * screen may be ringing for the alert, and the event that would stop it does
  * not come while the event stream is down: it is told as soon as the engine
  * has answered, before the lists are read again, which can take a while.
+ *
+ * Whoever acknowledges what somebody else has just acknowledged is asked first
+ * (`acknowledgeAsSeen`), from the drawer, a row and a device's page alike.
  */
 export function useAlertActions() {
   const queryClient = useQueryClient();
-  const ack = useRpcMutation<Alert, AlertNoteParams>('alerts.ack', { successToast: 'Acknowledged' });
+  const ack = useRpcMutation<Alert, AlertAckParams>('alerts.ack', {
+    successToast: 'Acknowledged',
+    // That somebody else was first is asked about, and nothing that failed.
+    errorToast: (error) => {
+      if (!standsFirst(error)) toast.error(error.message);
+    },
+  });
   const resolve = useRpcMutation<Alert, AlertNoteParams>('alerts.resolve', { successToast: 'Resolved' });
   const snooze = useRpcMutation<Alert, AlertSnoozeParams>('alerts.snooze');
   const [reading, setReading] = useState(false);
 
-  const carry = async (answer: Promise<Alert>, tell: (alert: Alert) => void) => {
+  const carry = async (answer: Promise<Alert | null>, tell: (alert: Alert) => void) => {
     try {
-      tell(await answer);
+      const alert = await answer;
+      if (alert) tell(alert);
     } catch (error) {
       // The mutation has said why. After a conflict the alert is not as this page shows it.
       if ((error as RpcError).code !== 'conflict') return;
@@ -80,7 +91,7 @@ export function useAlertActions() {
   return {
     pending: reading || ack.isPending || resolve.isPending || snooze.isPending,
     acknowledge: (alert: Alert, note?: string) =>
-      void carry(ack.mutateAsync({ id: alert.id, note }), ({ id }) => alertAcknowledged(id)),
+      void carry(acknowledgeAsSeen(ack.mutateAsync, alert, note), ({ id }) => alertAcknowledged(id)),
     snooze: (alert: Alert, minutes: number) =>
       void carry(snooze.mutateAsync({ id: alert.id, minutes }), readFiringAgain),
     resolve: async (alert: Alert, note?: string) => {

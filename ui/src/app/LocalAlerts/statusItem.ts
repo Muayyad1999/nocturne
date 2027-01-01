@@ -5,7 +5,9 @@
  * while it says "Sound waits for a click", when the click itself turns sound
  * on. It is hidden while this screen listens to no enabled channel. While the
  * event stream is closed no alert can arrive, whatever sound could do here, and
- * that is what it says: "Sound on" would read as being covered.
+ * that is what it says: "Sound on" would read as being covered. Nor is a
+ * network covered that nobody looks at, so it says when monitoring is
+ * switched off.
  */
 
 import { Moon, Unplug, Volume2, VolumeOff, VolumeX } from 'lucide-react';
@@ -38,10 +40,12 @@ export interface SoundItemInput {
   prefs: Pick<ThisScreenPrefs, 'muted_until'>;
   /** The channels listened to that are in their quiet hours, and until when. */
   quiet: readonly { name: string; until: number }[];
+  /** Says that monitoring is switched off and since when nobody looked, or null while it is on. */
+  monitoringOff: string | null;
 }
 
 /** The item's words, or null when it is hidden. */
-export function soundItem({ state, desktop, connected, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
+export function soundItem({ state, desktop, connected, reason, prefs, quiet, monitoringOff }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
   const quietNames = quiet.map((entry) => entry.name).join(', ');
   if (state === 'no_channel') return null;
   if (!connected) {
@@ -54,6 +58,14 @@ export function soundItem({ state, desktop, connected, reason, prefs, quiet }: S
   }
   switch (state) {
     case 'on':
+      if (monitoringOff) {
+        return {
+          label: 'Sound on, monitoring off',
+          tone: 'warn',
+          icon: Volume2,
+          detail: `${monitoringOff}. Only what logs, detections, scripts and other features raise makes sound here.`,
+        };
+      }
       return {
         label: 'Sound on',
         icon: Volume2,
@@ -126,7 +138,7 @@ function useAskedAtPress(asks: boolean): () => boolean {
   return () => atPress.current ?? now.current;
 }
 
-export function useSoundStatusItem(): void {
+export function useSoundStatusItem(monitoringOff: string | null): void {
   const state = useSoundState();
   const connected = useConnection((connection) => connection.state === 'online');
   const askedAtPress = useAskedAtPress(connected && state === 'waiting_for_click');
@@ -141,7 +153,7 @@ export function useSoundStatusItem(): void {
     const until = quietUntil(channel.screen.quiet, at);
     return until ? [{ name: channel.name, until: until.getTime() }] : [];
   });
-  const item = soundItem({ state, desktop, connected, reason: gate.reason, prefs, quiet });
+  const item = soundItem({ state, desktop, connected, reason: gate.reason, prefs, quiet, monitoringOff });
 
   useStatusItem(
     item

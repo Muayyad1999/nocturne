@@ -37,7 +37,7 @@ use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::db::collections::{RULES, SCREENS};
+use crate::db::collections::{DEVICES as POLLED, RULES, SCREENS};
 use crate::model::{Alert, AlertRule, AlertState, Channel, Severity};
 use crate::notify::{Audience, Stage};
 use crate::settings::MonitorSettings;
@@ -381,6 +381,21 @@ pub struct Summary {
     pub by_severity: std::collections::BTreeMap<String, u64>,
     pub newest: Option<Alert>,
     pub on_screens: OnScreens,
+    /// Set while monitoring is switched off for the whole installation (the
+    /// `monitoring` setting `enabled`), and only then. Nobody looks, so what
+    /// the rules have open is neither confirmed nor over: every screen that
+    /// shows these alerts says so, and stops repeating the rules' sounds.
+    pub monitoring_off: Option<MonitoringOff>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MonitoringOff {
+    /// When anything was last looked at: the latest poll of a device or run
+    /// of a service check. Read from what those left behind and not from the
+    /// moment somebody pressed the switch, which is not when the last device
+    /// was asked, and which an installation that started switched off never
+    /// saw. `None` when nothing was ever looked at.
+    pub last_look_at: Option<i64>,
 }
 
 /// What rings on screens: what the desktop's tray and badge show, so that
@@ -399,6 +414,8 @@ pub struct OnScreens {
 /// at the most: a site going dark raises more, and the ones such a list
 /// drops are the oldest, which is where its cause is.
 pub fn summary(app: &App) -> AppResult<Summary> {
+    // Before the visit to the store below, which cannot ask it again.
+    let monitoring_off = monitoring_off(app)?;
     app.store().with(|conn| {
         let mut open = 0;
         let mut by_severity = std::collections::BTreeMap::new();
@@ -444,8 +461,32 @@ pub fn summary(app: &App) -> AppResult<Summary> {
             by_severity,
             newest,
             on_screens,
+            monitoring_off,
         })
     })
+}
+
+/// What the screens say while monitoring is switched off. The last look is
+/// only worked out then: it goes through every device that was ever polled.
+fn monitoring_off(app: &App) -> AppResult<Option<MonitoringOff>> {
+    if MonitorSettings::load(app).enabled {
+        return Ok(None);
+    }
+    // A time still to come was written while this machine's clock was wrong,
+    // and says nothing about when.
+    let now = app.state::<MonitorState>().now();
+    let last_look_at = app.store().with(|conn| {
+        conn.query_row(
+            "SELECT MAX(at) FROM (
+                 SELECT json_extract(body, '$.last_poll_at') AS at FROM docs WHERE collection = ?1
+                 UNION ALL
+                 SELECT last_run_at FROM monitor_checks)
+             WHERE at <= ?2",
+            params![POLLED, now],
+            |row| row.get(0),
+        )
+    })?;
+    Ok(Some(MonitoringOff { last_look_at }))
 }
 
 // -------------------------------------------------------------- lifecycle
@@ -718,6 +759,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                     last_seen_at: seen_at,
                     resolved_at: None,
                     acked_at: None,
+                    acked_by: None,
                     ack_note: None,
                     snoozed_until: None,
                     count: 1,
@@ -1104,6 +1146,36 @@ pub struct NoteParams {
     pub note: Option<String>,
 }
 
+/// An acknowledgement: that somebody has the alert in hand.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AckParams {
+    pub id: String,
+    pub note: Option<String>,
+    /// Who it is, as free text, like the `author` of an incident.
+    pub author: Option<String>,
+    /// The acknowledgement the person had in front of them as they pressed,
+    /// `null` when the alert was waiting for one. Left out, nobody was
+    /// looking (a script, the assistant) and the latest word stands.
+    #[serde(deserialize_with = "told")]
+    pub seen: Option<Option<SeenAck>>,
+}
+
+/// An acknowledgement as a screen showed it: the alert's `acked_at`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct SeenAck {
+    pub at: i64,
+}
+
+/// Tells a `null` from a field that is not there.
+fn told<'de, D, T>(from: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(from).map(Some)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SnoozeParams {
     pub id: String,
@@ -1148,6 +1220,92 @@ impl Default for RaiseParams {
     }
 }
 
+/// Record that somebody has an alert in hand.
+///
+/// Two people can reach for one alert within seconds of each other, on two
+/// screens that both still show it firing. The second used to take the first
+/// one's place without a word, and both set off. So a screen says what it
+/// showed (`seen`), and when that is not the acknowledgement that stands the
+/// answer is `conflict`, with whose does in its `details`. The person decides:
+/// sent again with that one as `seen`, theirs goes on top.
+///
+/// Decided inside the transaction that writes: two that arrive together are
+/// told apart there and nowhere else.
+fn acknowledge(app: &App, params: AckParams) -> AppResult<Alert> {
+    let now = app.state::<MonitorState>().now();
+    let author = params
+        .author
+        .as_deref()
+        .map(str::trim)
+        .filter(|author| !author.is_empty());
+    let mut first = None;
+    let answer = amend(app, &params.id, |alert| {
+        if alert.state == AlertState::Resolved {
+            return Err(AppError::conflict(
+                "that alert has already resolved; there is nothing to acknowledge",
+            ));
+        }
+        if alert.state == AlertState::Acknowledged {
+            first = Some(alert.clone());
+            if let Some(seen) = params.seen
+                && seen.map(|seen| seen.at) != alert.acked_at
+            {
+                return Err(AppError::conflict(format!(
+                    "{} has already acknowledged that alert",
+                    alert.acked_by.as_deref().unwrap_or("somebody")
+                ))
+                .with_details(standing(alert)));
+            }
+        }
+        alert.state = AlertState::Acknowledged;
+        // Two in the same millisecond, or a clock set back, must not leave
+        // the second looking like the first to whoever saw only that one.
+        alert.acked_at = Some(alert.acked_at.map_or(now, |before| now.max(before + 1)));
+        alert.acked_by = author.map(str::to_string);
+        alert.ack_note = params.note.clone();
+        Ok(())
+    });
+    match (&answer, &first) {
+        (Ok(alert), _) => {
+            let mut detail = json!({
+                "alert_id": alert.id, "note": params.note, "author": author,
+            });
+            // What it takes the place of is nowhere else any more.
+            if let Some(first) = &first {
+                detail["instead_of"] = standing(first);
+            }
+            app.audit(
+                "alert.ack",
+                alert.device_id.as_deref(),
+                format!("Acknowledged the alert `{}`", alert.title),
+                detail,
+            );
+            publish(app, alert, None);
+        }
+        // Somebody said they had it and was told that another does: the
+        // trail of who knew what, and when, has both.
+        (Err(_), Some(first)) => app.audit(
+            "alert.ack_refused",
+            first.device_id.as_deref(),
+            format!(
+                "An acknowledgement of the alert `{}` came after another, which stands",
+                first.title
+            ),
+            json!({
+                "alert_id": first.id, "note": params.note, "author": author,
+                "stands": standing(first),
+            }),
+        ),
+        (Err(_), None) => {}
+    }
+    answer
+}
+
+/// The acknowledgement an alert has: who, when and with what note.
+fn standing(alert: &Alert) -> Value {
+    json!({"by": alert.acked_by, "at": alert.acked_at, "note": alert.ack_note})
+}
+
 pub fn register(router: &mut nocturne_app::Router) {
     router.add("alerts.list", |app: App, params: AlertQuery| async move {
         list(&app, &params)
@@ -1159,27 +1317,8 @@ pub fn register(router: &mut nocturne_app::Router) {
         "alerts.summary",
         |app: App, _: nocturne_app::NoParams| async move { summary(&app) },
     );
-    router.add("alerts.ack", |app: App, params: NoteParams| async move {
-        let now = app.state::<MonitorState>().now();
-        let alert = amend(&app, &params.id, |alert| {
-            if alert.state == AlertState::Resolved {
-                return Err(AppError::conflict(
-                    "that alert has already resolved; there is nothing to acknowledge",
-                ));
-            }
-            alert.state = AlertState::Acknowledged;
-            alert.acked_at = Some(now);
-            alert.ack_note = params.note.clone();
-            Ok(())
-        })?;
-        app.audit(
-            "alert.ack",
-            alert.device_id.as_deref(),
-            format!("Acknowledged the alert `{}`", alert.title),
-            json!({"alert_id": alert.id, "note": params.note}),
-        );
-        publish(&app, &alert, None);
-        Ok(alert)
+    router.add("alerts.ack", |app: App, params: AckParams| async move {
+        acknowledge(&app, params)
     });
     router.add(
         "alerts.resolve",

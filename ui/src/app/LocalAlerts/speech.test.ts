@@ -41,6 +41,7 @@ function alert(patch: Partial<Alert> = {}): Alert {
     last_seen_at: 1_796_488_073_936,
     resolved_at: null,
     acked_at: null,
+    acked_by: null,
     ack_note: null,
     snoozed_until: null,
     count: 1,

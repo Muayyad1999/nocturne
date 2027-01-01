@@ -114,7 +114,14 @@ pub struct Alert {
     pub started_at: i64,
     pub last_seen_at: i64,
     pub resolved_at: Option<i64>,
+    /// When it was acknowledged, the last time if several times: later each
+    /// time, so that it also says *which* acknowledgement stands
+    /// (`alerts.ack {seen}`).
     pub acked_at: Option<i64>,
+    /// Who acknowledged it, as they gave their name (`alerts.ack {author}`).
+    /// What somebody typed, not an account: Nocturne has none. `None` where
+    /// nobody said, and for everything acknowledged before this was asked.
+    pub acked_by: Option<String>,
     pub ack_note: Option<String>,
     pub snoozed_until: Option<i64>,
     /// How often the condition has been seen since this alert was raised.

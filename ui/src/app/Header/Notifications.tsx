@@ -1,4 +1,5 @@
-import { Bell, BellOff } from 'lucide-react';
+import { Bell, BellOff, CircleAlert } from 'lucide-react';
+import { useMonitoringOff } from '@/app/LocalAlerts';
 import { Button, IconButton } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { Icon } from '@/design/Icon';
@@ -12,6 +13,7 @@ import styles from './Header.module.css';
 export function Notifications() {
   const history = useToasts((state) => state.history);
   const unread = useToasts((state) => state.unread);
+  const monitoringOff = useMonitoringOff();
 
   return (
     <span className={styles.bell}>
@@ -39,6 +41,13 @@ export function Notifications() {
             </Button>
           )}
         </div>
+        {/* First, and not one of the lines: an empty list is no good news while nobody looks. */}
+        {monitoringOff && (
+          <p className={styles.panelNote}>
+            <Icon icon={CircleAlert} size={16} />
+            <span>{monitoringOff}.</span>
+          </p>
+        )}
         {history.length === 0 ? (
           <EmptyState
             size="compact"
