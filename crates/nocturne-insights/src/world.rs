@@ -12,7 +12,7 @@
 //! anything that needs another feature's RPC (links from `topology.get`,
 //! applied changes) — those are fetched before the scan starts and handed in.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use nocturne_app::model::{Device, DeviceRow};
@@ -134,8 +134,9 @@ impl DeviceData {
         &self.device.name
     }
 
+    /// Simulated: a device of a lab, or of a world of its own.
     pub fn lab(&self) -> bool {
-        self.device.lab.is_some()
+        self.device.network().is_some()
     }
 
     /// One interface by any spelling of its name.
@@ -188,7 +189,25 @@ impl DeviceData {
     }
 }
 
-/// The scan's view of the network.
+/// The devices of each network by themselves, the real one first.
+///
+/// A lab is another world, and a twin of the real network has the names, the
+/// addresses, the MACs and the VLANs of the original because that is what it
+/// is for. Whatever one device's data is compared with is therefore looked
+/// for in here, among the devices of its own network; see
+/// [`Device::network`].
+pub fn by_network(devices: &[DeviceData]) -> Vec<Vec<&DeviceData>> {
+    let mut networks: BTreeMap<Option<String>, Vec<&DeviceData>> = BTreeMap::new();
+    for data in devices {
+        networks
+            .entry(data.device.network())
+            .or_default()
+            .push(data);
+    }
+    networks.into_values().collect()
+}
+
+/// The scan's view of the devices, of every network.
 pub struct World {
     pub now: i64,
     pub devices: Vec<DeviceData>,
@@ -241,6 +260,11 @@ impl World {
         self.index
             .get(device_id)
             .is_some_and(|index| self.target_flags.get(*index).copied().unwrap_or(false))
+    }
+
+    /// See [`by_network`].
+    pub fn networks(&self) -> Vec<Vec<&DeviceData>> {
+        by_network(&self.devices)
     }
 
     pub fn target_count(&self) -> usize {
@@ -370,7 +394,7 @@ pub fn load(app: &App, request: LoadRequest<'_>) -> AppResult<World> {
     let mut index = HashMap::with_capacity(rows.len());
     let mut compiled = HashMap::new();
     for row in rows {
-        if row.device.lab.is_some() && !request.include_lab {
+        if row.device.network().is_some() && !request.include_lab {
             continue;
         }
         let (syntax, config_ignore) = platform_of(app, &row, &mut compiled);
