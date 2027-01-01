@@ -1,0 +1,114 @@
+[
+ {
+  "name": "the focus is lost with the row that leaves",
+  "file": "ui/src/pages/places/paste/Rows.tsx",
+  "old": "  useEffect(() => stay(), [rows, disabled]);",
+  "new": "  useEffect(() => undefined, [rows, disabled, stay]);",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste/PastePage.test.tsx"
+ },
+ {
+  "name": "the grid takes the focus from who has gone elsewhere",
+  "file": "ui/src/pages/places/paste/Rows.tsx",
+  "old": "isIn.current = false;\n  };",
+  "new": "void 0;\n  };",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste/PastePage.test.tsx"
+ },
+ {
+  "name": "a written part of a list that is gone is not said",
+  "file": "ui/src/pages/places/paste/PastePage.tsx",
+  "old": "isWritten={reading.step !== undefined}",
+  "new": "isWritten={false}",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste/PastePage.test.tsx"
+ },
+ {
+  "name": "the message offers to try a list again that is gone",
+  "file": "ui/src/pages/places/door/useDoor.ts",
+  "old": "['conflict', 'not_found'].includes(outcome.error.code)",
+  "new": "['conflict'].includes(outcome.error.code)",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/paste/PastePage.test.tsx"
+ },
+ {
+  "name": "two of one name: one of them is taken",
+  "file": "ui/src/pages/places/at/written.ts",
+  "old": "found.set(key, found.has(key) ? null : row);",
+  "new": "found.set(key, row);",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "a simulated thing becomes a real device",
+  "file": "ui/src/pages/places/at/written.ts",
+  "old": "if (!placed || placed.row.lab_id !== undefined) continue;",
+  "new": "if (!placed) continue;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "a retired thing becomes the new device",
+  "file": "ui/src/pages/places/at/written.ts",
+  "old": "if (row.device_id !== undefined || row.standing === 'retired') continue;",
+  "new": "if (row.device_id !== undefined) continue;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "an import writes everything a second time",
+  "file": "ui/src/pages/places/at/useImportPlaces.tsx",
+  "old": "ops: [...joins(are), ...ops]",
+  "new": "ops: [...ops]",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "an import puts the device and not the thing it is",
+  "file": "ui/src/pages/places/at/useImportPlaces.tsx",
+  "old": "are.get(row.device_id)?.ref ?? refOfDevice(row.device_id)",
+  "new": "refOfDevice(row.device_id)",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "Add device says nothing of what is written already",
+  "file": "ui/src/pages/places/at/usePlaceField.tsx",
+  "old": "already={beforehand(already, names.length === 1)}",
+  "new": "already=\"\"",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "a device is not compared and nobody is told",
+  "file": "ui/src/pages/places/at/written.ts",
+  "old": "toast.warning('Not compared",
+  "new": "if (Date.now() === 0) toast.warning('Not compared",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "saved to be tested, the chosen place is not written",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "const isDue = place.isChanged || subject !== stored;",
+  "new": "const isDue = subject === stored;",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/otherForms.test.tsx"
+ },
+ {
+  "name": "a renamed switch is not read again",
+  "file": "ui/src/pages/places/at/useWhere.ts",
+  "old": "  useEvent('devices.changed', readAgain);",
+  "new": "  useEvent('devices.nothing', readAgain);",
+  "test": "pnpm --dir ui exec vitest run src/pages/places/at/at.test.tsx"
+ },
+ {
+  "name": "Find marks what nobody knows",
+  "file": "ui/src/go/find/Find.tsx",
+  "old": "(placed.row.worst === 'bad' || placed.row.worst === 'warn') &&",
+  "new": "placed.row.worst !== undefined &&",
+  "test": "pnpm --dir ui exec vitest run src/go"
+ },
+ {
+  "name": "a panel between is where a thing hangs",
+  "file": "crates/nocturne-places/src/tree/hangs.rs",
+  "old": "if view.kind(&gear).does().electronics || view.device_id(&gear).is_some() {",
+  "new": "if view.kind(&gear).does().electronics || !view.device_id(&gear).is_some() {",
+  "test": "cargo test -p nocturne-places --test places tree"
+ },
+ {
+  "name": "an import hands back the place of a simulated device",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "                if let Some(place) = place\n                    && device.lab.is_none()\n",
+  "new": "                if let Some(place) = place\n                    && !device.id.is_empty()\n",
+  "test": "cargo test -p nocturne-app --lib inventory"
+ }
+]
