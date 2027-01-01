@@ -63,6 +63,9 @@ const STORED = [
 /** Of those, the ones after which a device's texts are others. A pin changes none. */
 const READ = STORED.filter((topic) => topic !== 'config.pinned');
 
+/** And those after which its newest is another one: what is deleted are the ones before it. */
+const REPLACED = READ.filter((topic) => topic !== 'config.deleted');
+
 // ------------------------------------------------------------------- reading
 
 /**
@@ -230,7 +233,7 @@ export function useUnsavedLines(deviceId: string, redact: boolean) {
     context: CONTEXT,
     redact,
   });
-  useRefreshOn(READ, query.queryKey, [deviceId]);
+  useRefreshOn(redact ? READ : REPLACED, query.queryKey, [deviceId]);
   return useQuery(query);
 }
 
@@ -244,7 +247,7 @@ export function useCompare(
   devices: readonly string[],
 ) {
   const query = textQuery<DiffResult>('config.compare', { ...params, context: CONTEXT });
-  useRefreshOn(READ, query.queryKey, devices);
+  useRefreshOn(params?.redact === false ? REPLACED : READ, query.queryKey, devices);
   return useQuery({
     ...query,
     enabled: params !== null,
@@ -332,9 +335,24 @@ export function useUnpin() {
   });
 }
 
+/**
+ * What a deletion changes: every list of versions, and what is read from the
+ * newest ones. Not a text on screen: that is as it was, and with its secrets in
+ * clear it would be read, and recorded, once more (see {@link revealed}).
+ */
+const DELETED = [
+  'config.versions',
+  'config.delete',
+  'config.devices',
+  'config.unsaved',
+  'config.search',
+  'config.missing',
+  'config.drift',
+];
+
 export function useDeleteVersions() {
   return useRpcMutation<DeleteResult, ConfigDeleteParams>('config.delete', {
-    invalidates: ['config.'],
+    invalidates: DELETED,
     errorToast: 'Nothing was deleted',
   });
 }

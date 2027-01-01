@@ -66,7 +66,8 @@ export interface ConfigVersion {
   kind: ConfigKind;
   sha256: string;
   lines: number;
-  bytes: number;
+  /** How large the text is. Absent when it cannot be read any more. */
+  bytes?: number;
   /** When this content was first fetched. */
   first_seen: number;
   /** When a fetch last returned exactly this content. */

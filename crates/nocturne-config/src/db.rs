@@ -378,14 +378,21 @@ pub(crate) fn record(store: &Store, version_id: i64, seen: i64, bytes: u64) -> A
     Ok(())
 }
 
-pub(crate) fn pin(store: &Store, version_id: i64, reason: &str, at: i64) -> AppResult<()> {
-    store.with(|conn| {
-        conn.execute(
-            "INSERT OR IGNORE INTO config_pins (version_id, reason, pinned_at) VALUES (?1, ?2, ?3)",
+/// Pin a version, and say whether it is there to be pinned: a deletion may have
+/// taken it a moment ago, and a pin on nothing would keep nothing.
+pub(crate) fn pin(store: &Store, version_id: i64, reason: &str, at: i64) -> AppResult<bool> {
+    store.transaction(|tx| {
+        tx.execute(
+            "INSERT OR IGNORE INTO config_pins (version_id, reason, pinned_at)
+             SELECT id, ?2, ?3 FROM configs WHERE id = ?1",
             params![version_id, reason, at],
+        )?;
+        tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM config_pins WHERE version_id = ?1 AND reason = ?2)",
+            params![version_id, reason],
+            |row| row.get(0),
         )
-    })?;
-    Ok(())
+    })
 }
 
 /// Remove one pin of a version, or all of them. Returns how many were removed.
@@ -764,8 +771,10 @@ mod tests {
         let chosen = expired(&store, "sw1", "running", 1).unwrap();
         assert_eq!(chosen, ids[..2]);
 
-        pin(&store, ids[0], "needed to roll back change 7", 1).unwrap();
+        assert!(pin(&store, ids[0], "needed to roll back change 7", 1).unwrap());
         assert_eq!(delete(&store, &chosen).unwrap(), [ids[1]]);
+        // The other way round: what has just gone cannot be kept any more, and is not said to be.
+        assert!(!pin(&store, ids[1], "before the core swap", 1).unwrap());
         let kept = version(&store, ids[0]).unwrap().expect("it is still there");
         assert_eq!(kept.pins, ["needed to roll back change 7"]);
         assert_eq!(kept.number, Some(1));

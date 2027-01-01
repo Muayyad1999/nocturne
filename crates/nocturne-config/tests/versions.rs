@@ -476,6 +476,44 @@ async fn a_version_whose_text_is_damaged_does_not_take_the_list_along() {
     assert!(rows[1]["added"].is_null(), "not known is not nothing");
 }
 
+/// One the change engine stored is measured when it is first looked at, and
+/// may be damaged by then. It is the newest here, so every list of devices has it.
+#[tokio::test]
+async fn a_damaged_text_nobody_has_measured_hides_neither_the_history_nor_the_devices() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let device = lab.id("SW1");
+    store(&lab.app, &device, "running", CONFIG);
+    let damaged = store(&lab.app, &device, "running", &format!("{CONFIG}vlan 2\n"));
+    store(&lab.app, &lab.id("SW2"), "running", CONFIG);
+    lab.app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE configs SET content = x'00' WHERE id = ?1",
+                rusqlite::params![damaged],
+            )
+        })
+        .expect("the text is damaged");
+
+    let rows = history(&lab.app, &device, "running").await;
+    assert_eq!(column(&rows, "number"), [json!(2), json!(1)]);
+    assert!(rows[0]["bytes"].is_null(), "no size is invented: {rows:?}");
+    assert_eq!(rows[1]["bytes"], CONFIG.len());
+    let devices = rpc(&lab.app, "config.devices", json!({})).await;
+    assert_eq!(
+        column(devices.as_array().unwrap(), "name"),
+        [json!("SW1"), json!("SW2")]
+    );
+    assert_eq!(devices[0]["running"]["version_id"], damaged);
+    // Whoever opens it is told.
+    let err = lab
+        .app
+        .rpc("config.get", json!({"version_id": damaged}))
+        .await
+        .expect_err("there is no text to show");
+    assert_eq!(err.code, "internal");
+}
+
 // ------------------------------------------------------------------- dates
 
 #[tokio::test]

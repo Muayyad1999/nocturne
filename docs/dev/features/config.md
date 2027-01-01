@@ -94,7 +94,9 @@ count: a change that saves is one new version in each.
   were counts may be hundreds long, so the list does not wait for it: twenty are
   counted with the answer, the rest after it, and `config.counted {device_ids}`
   says when they are there. A version with a `previous_id` and without counts
-  has not been counted, or one of the two texts cannot be read.
+  has not been counted, or one of the two texts cannot be read. A version
+  without `bytes` is one whose own text cannot be read any more: it stays in the
+  list, and so does its device in `config.devices`; opening it says what is wrong.
 * **Whose doing.** `changes: [{id, role, title?, state?, gone?}]` are the changes
   of ours the version belongs to. `before`: what the change was sent to and
   needs for its way back. `after`: what it left. `saved`: the startup-config it
@@ -124,7 +126,7 @@ count: a change that saves is one new version in each.
 | Method | Params → Result |
 |---|---|
 | `config.devices` | `{device_ids?, filter?}` → `[{device_id, name, profile, lab, running: {version_id, number, versions, fetched_at, lines, sha256}?, startup: {..}?, versions, saves_itself, absent?: {running?: {deleted, last_number?, note?}, startup?: {..}}, last_change_at?, last_error?, last_attempt_at?, skipped?}]` — the backup coverage table. `running.versions` and `startup.versions` count one history each; the outer `versions` is their sum. `absent` says what is known about a kind of which nothing is stored: that its versions have been deleted (`last_number` is the last one's number), or why the last backup that worked did not bring one (`note`). A kind that is neither stored nor in `absent` has never been looked for: "deleted", "could not be read" and "never captured" are three answers. |
-| `config.versions` | `{device_id, kind?: "running", limit?: 50, before_id?}` → `[ConfigVersion{id, number, device_id, kind, sha256, lines, bytes, first_seen, last_seen, replaced_at?, origin, pinned, pin_reasons?, note?, previous_id?, previous_number?, added?, removed?, changes?}]`, newest first, at most 500. Or `{version_ids: [..]}` (at most 500): those versions, in the order asked, without the ones that are no longer kept — for whoever holds ids and shows numbers, as a change does. |
+| `config.versions` | `{device_id, kind?: "running", limit?: 50, before_id?}` → `[ConfigVersion{id, number, device_id, kind, sha256, lines, bytes?, first_seen, last_seen, replaced_at?, origin, pinned, pin_reasons?, note?, previous_id?, previous_number?, added?, removed?, changes?}]`, newest first, at most 500. Or `{version_ids: [..]}` (at most 500): those versions, in the order asked, without the ones that are no longer kept — for whoever holds ids and shows numbers, as a change does. |
 | `config.get` | `{version_id, redact?: true}` → `{version, text, redacted: bool}` |
 | `config.latest` | `{device_id, kind?, redact?}` → same, or `not_found` with "no backup yet" |
 | `config.diff` | `{a: version_id, b: version_id, context?: 3, redact?: true}` or `{device_id, kind?}` (latest vs previous) or `{device_id, unsaved: true}` (`a` is what is saved, `b` what runs, from the last backup; `invalid` with the reason when that cannot be known, or when the device saves by itself) → `{a, b, diff: TextDiff, sections: [{path: [..], added, removed}], redacted}` — `sections` groups the change by the configuration section it is in (interface, router, line…) using the profile's syntax |
