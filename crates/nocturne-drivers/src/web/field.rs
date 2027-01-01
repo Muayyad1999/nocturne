@@ -211,7 +211,7 @@ pub fn read(
                 return value;
             }
             if whole.is_many() {
-                return read_list(&whole, spot);
+                return read_list(field, &whole, spot);
             }
             one = spot.root.text_at(&whole)?;
         }
@@ -331,7 +331,7 @@ fn typed(text: &str, is: Is) -> Option<Value> {
     })
 }
 
-fn read_list(path: &Path, spot: &Spot<'_>) -> Option<Value> {
+fn read_list(field: &Field, path: &Path, spot: &Spot<'_>) -> Option<Value> {
     let entries = spot.root.each(path);
     if entries.is_empty() {
         // A list without an entry has no line of its own where a make answers
@@ -344,7 +344,7 @@ fn read_list(path: &Path, spot: &Spot<'_>) -> Option<Value> {
             .into_iter()
             .filter_map(|(_, node)| said(node.value()?))
             .filter(|text| !text.is_empty())
-            .map(Value::from)
+            .map(|text| Value::from(ours_of(field, &text).unwrap_or(&text)))
             .collect(),
     ))
 }

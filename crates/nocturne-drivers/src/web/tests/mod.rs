@@ -5,6 +5,7 @@ mod bench;
 mod chance;
 mod events;
 mod files;
+mod guide;
 mod packs;
 mod refused;
 mod tables;

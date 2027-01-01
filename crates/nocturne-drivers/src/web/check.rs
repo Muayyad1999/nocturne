@@ -1125,7 +1125,10 @@ impl Check<'_> {
             self.form(place, form, is);
         }
         let Some(table) = &field.table else { return };
-        if matches!(field.form, Some(Form::List | Form::Sizes)) {
+        // A table over the entries of a list, one by one.
+        let each = matches!(field.form, Some(Form::List | Form::Sizes))
+            || (is == Is::List && matches!(&field.at, At::One(path) if path.contains("[*]")));
+        if each {
             self.one_to_one(place, table, false);
             return;
         }
