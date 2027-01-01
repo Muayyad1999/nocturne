@@ -1,0 +1,156 @@
+[
+ {
+  "name": "the open alert is the one it was opened as",
+  "edits": [
+   [
+    "ui/src/pages/monitoring/OpenAlert.tsx",
+    "  const row = listed.data?.find((alert) => alert.id === id);",
+    "  const [row] = useState(() => listed.data?.find((alert) => alert.id === id));"
+   ],
+   [
+    "ui/src/pages/monitoring/OpenAlert.tsx",
+    "import type { RpcError }",
+    "import { useState } from 'react';\nimport type { RpcError }"
+   ],
+   [
+    "ui/src/pages/monitoring/OpenAlert.tsx",
+    "(!read.data || listed.dataUpdatedAt > read.dataUpdatedAt)",
+    "true"
+   ]
+  ],
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Device.test.tsx"
+ },
+ {
+  "name": "alerts of a device still being read are none",
+  "file": "ui/src/pages/monitoring/Device.tsx",
+  "old": "{alerts.isPending ? (",
+  "new": "{false ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Device.test.tsx"
+ },
+ {
+  "name": "a failed list of a device's alerts is none",
+  "file": "ui/src/pages/monitoring/Read.tsx",
+  "old": "{(known || !query.isError) && children}",
+  "new": "{children}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Device.test.tsx"
+ },
+ {
+  "name": "the table of devices says None where nothing was read",
+  "file": "ui/src/pages/monitoring/Health.tsx",
+  "old": "if (!alerts.data) return",
+  "new": "if (false) return",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Device.test.tsx"
+ },
+ {
+  "name": "yesterday's reading looks like today's",
+  "file": "ui/src/lib/time.ts",
+  "old": "formatDate(at) !== formatDate(now) ? formatDateTime(at)",
+  "new": "formatDate(at) !== formatDate(at) ? formatDateTime(at)",
+  "test": "pnpm --dir ui exec vitest run src/lib/time.test.ts"
+ },
+ {
+  "name": "the drawer gives no day for an old reading",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "as it was at ${formatTimeOrDate(readAt)}",
+  "new": "as it was at ${formatTimeOrDate(readAt, readAt)}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the note typed is not sent with an acknowledgement",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "actions.acknowledge(alert, note.trim() || undefined)",
+  "new": "actions.acknowledge(alert)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the note typed is not sent with a resolve",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "actions.resolve(alert, note.trim() || undefined)",
+  "new": "actions.resolve(alert)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "a cancelled resolve resolves",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "if (ok) await carry(resolve",
+  "new": "await carry(resolve",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "an acknowledgement that failed silences this screen",
+  "edits": [
+   [
+    "ui/src/pages/monitoring/Alerts.tsx",
+    "  const carry = async (answer: Promise<Alert>, tell: (alert: Alert) => void) => {\n    try {",
+    "  const carry = async (answer: Promise<Alert>, tell: (alert: Alert) => void, id = '') => {\n    try {"
+   ],
+   [
+    "ui/src/pages/monitoring/Alerts.tsx",
+    "      if ((error as RpcError).code !== 'conflict') return;",
+    "      if ((error as RpcError).code !== 'conflict') return alertAcknowledged(id);"
+   ],
+   [
+    "ui/src/pages/monitoring/Alerts.tsx",
+    "({ id }) => alertAcknowledged(id)),",
+    "({ id }) => alertAcknowledged(id), alert.id),"
+   ]
+  ],
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the drawer's menu offers a day as an hour",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "{ label: 'For a day', minutes: 1_440 }",
+  "new": "{ label: 'For a day', minutes: 60 }",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the row's menu acknowledges a resolved alert",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "  if (alert.state === 'resolved') {",
+  "new": "  if ((alert.state as string) === 'over') {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the example never says what an overnight is",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "quiet.to < quiet.from;",
+  "new": "quiet.to > quiet.from;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a chosen notification is lost",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "change({ system_notification: event.target.value as ScreenForm['system_notification'] })",
+  "new": "change({ system_notification: 'away' })",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the resolved sound goes to another place",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "value.resolved, (resolved) => change({ resolved }))",
+  "new": "value.resolved, () => change({}))",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a secret is sent where none was typed",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "if (form.secret !== undefined) {",
+  "new": "if (true) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "a screen channel that is off is saved as on",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "    enabled: form.enabled,",
+  "new": "    enabled: true,",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a failed acknowledgement on the Overview says nothing",
+  "file": "ui/src/pages/overview/data.ts",
+  "old": "      toast.error('That alert could not be acknowledged', { description: error.message });\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/overview/data.test.tsx"
+ }
+]
