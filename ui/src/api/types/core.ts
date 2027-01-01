@@ -234,6 +234,8 @@ export interface ImportRow {
   input: DeviceInput;
   /** Name of the credential to attach, resolved at commit time. */
   credential_name?: string | null;
+  /** What its column *Place* (or *Building*) says: `Building B / Closet 2A`. */
+  place?: string;
   status: ImportRowStatus;
   /** Why the row is invalid. */
   problem?: string | null;
@@ -263,6 +265,11 @@ export interface ImportResult {
   updated: number;
   /** One sentence per row that was not imported, and why. */
   skipped: string[];
+  /**
+   * The devices that were written and have a place in the list. The inventory
+   * keeps none: `places.apply` puts them there.
+   */
+  places?: { device_id: string; name: string; place: string }[];
 }
 
 /** `devices.import` {@link ImportParams} → {@link ImportResult} */
