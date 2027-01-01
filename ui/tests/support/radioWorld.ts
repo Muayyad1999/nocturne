@@ -315,6 +315,14 @@ export async function serve(page: Page, world: World): Promise<void> {
       'jobs.list': () => state.jobs,
       'jobs.cancel': ({ id }) => {
         const job = state.jobs.find((entry) => entry.id === id) ?? fail('not_found', `there is no job \`${String(id)}\``);
+        // As the engine does (`rpc.rs`): a device it had not finished with is left without a plan.
+        const planned = job.kind === 'changes.plan' && state.changes.find((change) => change.job_id === job.id);
+        if (planned) {
+          planned.state = 'draft';
+          planned.approval = undefined;
+          for (const target of planned.targets) target.plan = undefined;
+          changed(planned);
+        }
         job.state = 'cancelled';
         job.finished_at = Date.now();
         controls?.emit('jobs.changed', job);

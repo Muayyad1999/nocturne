@@ -1199,13 +1199,18 @@ test.describe('the page around it', () => {
     await expect(toasts(page)).not.toContainText('The change did not finish');
   });
 
-  test('does not call a change planned whose planning was stopped', async ({ page }) => {
+  test('that is stopped while it is planned has no plan afterwards, and nobody is told that it failed', async ({
+    page,
+  }) => {
     await open(page, { changes: [radio.retune()] });
     await page.getByRole('button', { name: 'Plan again' }).first().click();
-    await expect(page.getByRole('region', { name: 'Planning', exact: true })).toBeVisible();
-    await setJob(page, radio.planningJob({ id: 'job1', state: 'cancelled' }));
+    const planning = page.getByRole('region', { name: 'Planning', exact: true });
+    await planning.getByRole('button', { name: 'Cancel' }).click();
     await expect(toasts(page)).toContainText('Planning was stopped');
-    await expect(toasts(page)).not.toContainText('Planned');
+    await expect(toasts(page)).toContainText('1 device has no plan now.');
+    await expect(toasts(page)).not.toContainText('could not be planned');
+    await expect(page.getByTestId('state-sentence')).toContainText('Nothing has been worked out yet.');
+    await expect(page.getByRole('region', { name: 'Planning failed' })).toHaveCount(0);
   });
 
   test('does not say what an ordinary change is at either, where its job cannot tell', async ({ page }) => {

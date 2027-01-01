@@ -110,7 +110,7 @@ import {
   stopSentence,
   undoQuestion,
 } from './radio/words';
-import { describeOutcome, reportOutcome, useChangeJob, useReadAfter } from './useChangeJob';
+import { describeOutcome, describePlanning, reportOutcome, useChangeJob, useReadAfter } from './useChangeJob';
 import styles from './ChangePage.module.css';
 
 const EMPTY_REVIEW: ReviewState = { seen: new Set<string>(), declared: false };
@@ -245,19 +245,7 @@ export default function ChangePage({ id }: ChangePageProps) {
   }, [hashes, planned]);
 
   const planning = useChangeJob('changes.plan', id, {
-    onFinished: (finished, job) => {
-      const failed = finished.targets.filter((target) => target.plan == null);
-      if (failed.length > 0) {
-        toast.warning(`${plural(failed.length, 'device')} could not be planned`);
-      } else if (job.state !== 'succeeded') {
-        // Stopped before it wrote anything down: the plans are the ones from before.
-        toast.warning('Planning was stopped', { description: 'Nothing was worked out: what is shown is from before.' });
-      } else {
-        toast.success('Planned', {
-          description: `Read the ${radio ? 'plan' : 'commands'} below before approving.`,
-        });
-      }
-    },
+    onFinished: (finished, job) => reportOutcome(describePlanning(finished, job, radio ? 'plan' : 'commands')),
   });
   const applying = useChangeJob('changes.apply', id, {
     onFinished: (finished) => reportOutcome(radio ? radioOutcome(finished, radio) : describeOutcome(finished)),

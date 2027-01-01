@@ -18,6 +18,7 @@ import type { Change, ChangeIdParams, JobStarted } from '@/api/types/changes';
 import type { Job, JobCancelled } from '@/api/types/core';
 import { toast } from '@/design/Toast';
 import { plural } from '@/lib/format';
+import { asSentence } from './radio/words';
 
 export interface ChangeJob {
   /** The job that is running, or the one that finished last. */
@@ -185,7 +186,38 @@ export function describeOutcome(change: Change): Outcome {
   };
 }
 
-/** Reports a finished apply (an undo's included) as a toast. */
+/**
+ * How a planning ended, in one sentence. The engine writes down what became of
+ * every device, also when it is stopped: one it had not finished with has no
+ * plan afterwards, not the one from before. Only a job that broke off before
+ * it wrote anything leaves the old plans standing. `read`: what there is to read now.
+ */
+export function describePlanning(
+  change: Pick<Change, 'targets'>,
+  job: Pick<Job, 'state' | 'error'>,
+  read: string,
+): Outcome {
+  const missing = change.targets.filter((target) => target.plan == null).length;
+  const before = 'Nothing new was written down: what is shown is from before.';
+  if (job.state === 'cancelled') {
+    return {
+      title: 'Planning was stopped',
+      detail: missing === 0 ? before : `${plural(missing, 'device')} ${missing === 1 ? 'has' : 'have'} no plan now.`,
+      tone: 'warn',
+    };
+  }
+  if (missing > 0) return { title: `${plural(missing, 'device')} could not be planned`, tone: 'warn' };
+  if (job.state === 'failed') {
+    return {
+      title: 'The change could not be planned again',
+      detail: job.error ? `${asSentence(job.error)} ${before}` : before,
+      tone: 'crit',
+    };
+  }
+  return { title: 'Planned', detail: `Read the ${read} below before approving.`, tone: 'ok' };
+}
+
+/** Reports how a job of this page ended (an undo's apply included) as a toast. */
 export function reportOutcome(outcome: Outcome): void {
   if (outcome.tone === 'ok') toast.success(outcome.title, { description: outcome.detail });
   else if (outcome.tone === 'warn') toast.warning(outcome.title, { description: outcome.detail });
