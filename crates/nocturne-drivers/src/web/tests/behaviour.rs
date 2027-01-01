@@ -1002,6 +1002,25 @@ fn a_device_that_repeats_a_password_is_not_believed_into_a_message() {
     let told = rendered.without_secrets(&echo);
     assert!(!told.contains("12345678-new"), "{told}");
     assert!(!told.contains("MTIzNDU2NzgtbmV3"), "{told}");
+
+    // And what it repeats under a name that is on the list is no reason of a
+    // refusal, whether it came in fields or as a sentence.
+    for body in [
+        r#"{"error": {"message": "No", "messagePassword": "12345678-new"}}"#,
+        "Bad request! Password 12345678-new",
+    ] {
+        let heard = make.judge(
+            make.request("set_config").expect("a request"),
+            &Reply {
+                status: 400,
+                kind: "text/plain",
+                body: body.as_bytes(),
+            },
+        );
+        let why = heard.why.expect("a reason");
+        assert!(!why.contains("12345678-new"), "{why}");
+        assert!(why.starts_with("status 400"), "{why}");
+    }
 }
 
 // --------------------------------------------------------- pages and searches

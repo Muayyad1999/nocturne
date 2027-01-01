@@ -827,14 +827,14 @@ pub fn write_one(
     old: Option<&str>,
     zone: Option<Zone>,
 ) -> Result<Value, String> {
-    if let Some(number) = want.as_f64() {
-        if field.min.is_some_and(|min| number < min) || field.max.is_some_and(|max| number > max) {
-            return Err(format!(
-                "this device takes {} to {}",
-                field.min.map_or("any".into(), |min| min.to_string()),
-                field.max.map_or("any".into(), |max| max.to_string())
-            ));
-        }
+    if let Some(number) = want.as_f64()
+        && (field.min.is_some_and(|min| number < min) || field.max.is_some_and(|max| number > max))
+    {
+        return Err(format!(
+            "this device takes {} to {}",
+            field.min.map_or("any".into(), |min| min.to_string()),
+            field.max.map_or("any".into(), |max| max.to_string())
+        ));
     }
     // A motion area is a list here and one text there.
     if let Some(form) = field.form {

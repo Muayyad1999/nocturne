@@ -148,7 +148,10 @@ impl Make {
         }
 
         let parsed = parse(dialect, reply);
-        let look = Look { parsed: &parsed };
+        let look = Look {
+            parsed: &parsed,
+            make: self,
+        };
         if login.refused.contains(&reply.status) || look.says_any(&login.refused_in_answer) {
             return Heard::of(Outcome::LoginRefused, look.words(reply));
         }
@@ -359,6 +362,7 @@ pub(super) fn is_one_of(said_: &str, values: &[Value]) -> bool {
 #[derive(Clone, Copy)]
 struct Look<'p> {
     parsed: &'p Parsed,
+    make: &'p Make,
 }
 
 impl Look<'_> {
@@ -381,7 +385,8 @@ impl Look<'_> {
             .any(|(path, values)| self.says(path).is_some_and(|said| is_one_of(&said, values)))
     }
 
-    /// The device's own words, short and in one line.
+    /// The device's own words, short and in one line, and no secret among them:
+    /// some devices repeat in a refusal what they were sent.
     fn words(&self, reply: &Reply<'_>) -> String {
         let text = String::from_utf8_lossy(&reply.body[..reply.body.len().min(64 * 1024)]);
         let text = text.trim();
@@ -390,7 +395,11 @@ impl Look<'_> {
                 .leaves()
                 .into_iter()
                 .filter(|(path, _)| {
-                    let name = path.rsplit('.').next().unwrap_or(path).to_lowercase();
+                    let name = path.rsplit('.').next().unwrap_or(path);
+                    if self.make.is_secret(name) {
+                        return false;
+                    }
+                    let name = name.to_lowercase();
                     [
                         "string", "msg", "message", "text", "detail", "error", "reason", "code",
                     ]
@@ -402,6 +411,12 @@ impl Look<'_> {
                 .collect::<Vec<_>>()
                 .join(", "),
             _ if text.starts_with('<') => String::new(),
+            _ if text
+                .split(|sign: char| !sign.is_alphanumeric() && sign != '_')
+                .any(|word| self.make.is_secret(word)) =>
+            {
+                String::new()
+            }
             _ => text.split_whitespace().collect::<Vec<_>>().join(" "),
         };
         if said_.len() > MAX_SAID {

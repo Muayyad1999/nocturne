@@ -285,7 +285,7 @@ fn zone_name(text: &str) -> Option<(&str, &str)> {
         text.find(|sign: char| !sign.is_ascii_alphabetic())
             .unwrap_or(text.len())
     };
-    (end >= 3 && end <= 32).then(|| text.split_at(end))
+    (3..=32).contains(&end).then(|| text.split_at(end))
 }
 
 /// `-8:30:00,…` → minutes west, the number of its parts, the rest.

@@ -407,7 +407,7 @@ impl<'v, D: Device> Visit<'v, D> {
             }
             let tree = self.make.without_secrets(&heard.tree);
             let (found, count) = row.read(&self.spot(&tree, target), zone);
-            let again = page > 0 && found.first().is_some() && found.first() == first.as_ref();
+            let again = page > 0 && !found.is_empty() && found.first() == first.as_ref();
             last = heard;
             if again {
                 break;
@@ -511,9 +511,7 @@ impl<'v, D: Device> Visit<'v, D> {
                 break;
             }
         }
-        reading
-            .rows
-            .sort_by(|a, b| time_of(a, "from").cmp(&time_of(b, "from")));
+        reading.rows.sort_by_key(|row| time_of(row, "from"));
         reading
     }
 
