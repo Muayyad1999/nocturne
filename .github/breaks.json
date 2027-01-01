@@ -1,0 +1,149 @@
+[
+ {
+  "name": "the address of a cluster is no sighting",
+  "file": "crates/nocturne-ipam/src/collected.rs",
+  "old": "!mac.is_broadcast && mac.bare",
+  "new": "!mac.is_broadcast && !mac.is_multicast && mac.bare",
+  "test": "cargo test -p nocturne-ipam --test holders"
+ },
+ {
+  "name": "a group's virtual MAC pretends to be everybody",
+  "file": "crates/nocturne-ipam/src/api.rs",
+  "old": "!settings.recognise_virtual_macs || conflicts::virtual_protocol(&crowd.stay.mac).is_none()",
+  "new": "!settings.recognise_virtual_macs || !crowd.stay.mac.is_empty()",
+  "test": "cargo test -p nocturne-ipam --test holders"
+ },
+ {
+  "name": "nameless times stay in the future",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "AND (kind = ?3 OR kind = 'before' AND ?3 = 'arp')",
+  "new": "AND (kind = ?3 OR kind = 'before' AND ?3 = 'none')",
+  "test": "cargo test -p nocturne-ipam --lib"
+ },
+ {
+  "name": "the year 2000 is believed",
+  "file": "crates/nocturne-ipam/src/clock.rs",
+  "old": "if now < MADE || on_record.is_some() {",
+  "new": "if on_record.is_some() && now >= MADE {",
+  "test": "cargo test -p nocturne-ipam --lib clock"
+ },
+ {
+  "name": "a month back is no doubt",
+  "file": "crates/nocturne-ipam/src/clock.rs",
+  "old": "const MAY_BE_BEHIND: i64 = DAY_MS;",
+  "new": "const MAY_BE_BEHIND: i64 = 1000 * DAY_MS;",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "an hour back is a doubt",
+  "file": "crates/nocturne-ipam/src/clock.rs",
+  "old": "const MAY_BE_BEHIND: i64 = DAY_MS;",
+  "new": "const MAY_BE_BEHIND: i64 = 60_000;",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "a jump ahead is believed at once",
+  "file": "crates/nocturne-ipam/src/clock.rs",
+  "old": "Some(last) if now - last > A_JUMP",
+  "new": "Some(last) if now - last > 1000 * A_JUMP",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "a table read by a wrong clock counts when the clock is right",
+  "file": "crates/nocturne-ipam/src/sync.rs",
+  "old": "let is_new = counts_as.is_none()\n        && clock",
+  "new": "let is_new = (counts_as.is_none() || clock.doubt.is_none())\n        && clock",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "the table before, read by a wrong clock, opens a stay",
+  "file": "crates/nocturne-ipam/src/sync.rs",
+  "old": "kind, before)?.is_none()",
+  "new": "kind, before)?.is_none_or(|at| at > 0)",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "alerts are settled by a clock nobody believes",
+  "file": "crates/nocturne-ipam/src/alerts.rs",
+  "old": "if clock.doubt.is_some() {",
+  "new": "if clock.doubt.is_some() && clock.now > i64::MAX - 1 {",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "what was read in between stays after it was taken back",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "\"DELETE FROM ipam_holder WHERE id > ?1\"",
+  "new": "\"DELETE FROM ipam_holder WHERE id > ?1 AND mac = 'x'\"",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "the undo brings a deleted lab back",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "[\"ipam_look_undo\", \"ipam_observation_undo\"]",
+  "new": "[\"ipam_observation_undo\"]",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "put aside on a day that is not here yet, for a year",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "if aside.dismissed.at > now {",
+  "new": "if aside.dismissed.at > now && aside.id.is_empty() {",
+  "test": "cargo test -p nocturne-ipam --test clock"
+ },
+ {
+  "name": "somebody takes a status only the network gives",
+  "file": "crates/nocturne-ipam/src/addresses.rs",
+  "old": "Status::Free | Status::Conflict | Status::Taken)",
+  "new": "Status::Free | Status::Conflict)",
+  "test": "cargo test -p nocturne-ipam"
+ },
+ {
+  "name": "a guest on the other router is overlooked",
+  "file": "crates/nocturne-ipam/src/holders.rs",
+  "old": "AND w.scope = ?5 AND w.kind != 'before'",
+  "new": "AND w.scope = ?5 AND w.kind != 'before' AND w.id = (SELECT MIN(id) FROM ipam_watch)",
+  "test": "cargo test -p nocturne-ipam"
+ },
+ {
+  "name": "a rotary pool is taken",
+  "file": "crates/nocturne-ipam/src/taken.rs",
+  "old": "if rest.contains(&\"rotary\")",
+  "new": "if rest.contains(&\"rotari\")",
+  "test": "cargo test -p nocturne-ipam --lib taken"
+ },
+ {
+  "name": "a renamed lab keeps its old name",
+  "file": "crates/nocturne-ipam/src/labs.rs",
+  "old": "if known.0.get(&lab.id) != Some(&name) {",
+  "new": "if !known.0.contains_key(&lab.id) {",
+  "test": "cargo test -p nocturne-ipam"
+ },
+ {
+  "name": "the screen: a cluster is a redundancy protocol",
+  "file": "ui/src/pages/ipam/history.ts",
+  "old": "const CLUSTER = 'cluster'",
+  "new": "const CLUSTER = 'clusters'",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ },
+ {
+  "name": "the screen: the year 2000 can be called right",
+  "file": "ui/src/pages/ipam/ClockStrip.tsx",
+  "old": "{doubt?.can_confirm && (",
+  "new": "{doubt && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ },
+ {
+  "name": "the screen: times are moved without asking",
+  "file": "ui/src/pages/ipam/ClockStrip.tsx",
+  "old": "if (sure) onConfirm();",
+  "new": "onConfirm();",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ },
+ {
+  "name": "the screen: a silent rest is not said",
+  "file": "ui/src/pages/ipam/reread.ts",
+  "old": "answered < asked ? ' What",
+  "new": "answered > asked ? ' What",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam"
+ }
+]
