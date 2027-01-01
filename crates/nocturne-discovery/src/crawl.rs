@@ -1004,19 +1004,28 @@ async fn probe_candidate(context: &Context, candidate: &Candidate) -> Found {
         // It did not answer us. That is not the same as "it is not there":
         // a device Nocturne manages had it in a table, and the record says so.
         found.via = "neighbor".into();
-        found.say(
-            "alive",
-            "neighbor",
-            format!(
-                "{}; `{}` has it in its {} table",
-                match context.no_echo.to(candidate.address) {
-                    false => "did not answer any probe",
-                    true => context.silence(candidate.address),
-                },
-                candidate.told_by.device_name,
-                candidate.told_by.protocol
-            ),
-        );
+        if context.asks(candidate.address) {
+            found.say(
+                "alive",
+                "neighbor",
+                format!(
+                    "{}; `{}` has it in its {} table",
+                    match context.no_echo.to(candidate.address) {
+                        false => "did not answer any probe",
+                        true => context.silence(candidate.address),
+                    },
+                    candidate.told_by.device_name,
+                    candidate.told_by.protocol
+                ),
+            );
+        } else {
+            // No word on whether it is there: it was not asked.
+            found.say(
+                "address",
+                "default",
+                "this machine can send no echo request, and this crawl was given no other way to ask, so nothing was sent to it",
+            );
+        }
     }
     identify::resolve_name(context, candidate.address, &mut found).await;
     found.say("told_by", "neighbor", describe(&candidate.told_by));

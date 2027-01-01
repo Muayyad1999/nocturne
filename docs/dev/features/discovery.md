@@ -121,7 +121,9 @@ for, to some or all of the addresses: what answers nothing else is missing.
   reason in `no_echo`, and the search goes on with its ports and SNMP. Nothing
   found that way is said to have ignored an echo request. Where echo requests
   were the only way the scan had, it fails with the reason, and what the
-  neighbour table knew is kept with it. An address this machine may not send
+  neighbour table knew is kept with it; a crawl has read its devices all the
+  same, and the addresses they named are reported as sent nothing (an
+  `address` line of evidence, no `alive` one). An address this machine may not send
   to (a firewall's rule, a broadcast address) is not told from one that does
   not answer.
 * On a segment this machine is attached to, a host that ignores every probe

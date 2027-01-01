@@ -1199,16 +1199,19 @@ async fn a_crawl_probes_as_many_at_once_as_the_settings_allow_and_reports_them_i
 
 #[tokio::test]
 async fn a_crawl_from_a_machine_that_can_send_no_echo_says_so_once_and_claims_no_silence() {
-    for (ports, probed, evidence) in [
+    for (ports, probed, field, evidence) in [
         (
             "22",
             12,
+            "alive",
             "neighbor: no echo request could be sent to it, and it ignored every other probe; `SW1` has it in its arp table",
         ),
         (
             "",
             0,
-            "neighbor: nothing could be sent to it; `SW1` has it in its arp table",
+            // No `alive` line: the screen shows it as not probed, not as silent.
+            "address",
+            "default: this machine can send no echo request, and this crawl was given no other way to ask, so nothing was sent to it",
         ),
     ] {
         let (lab, probes) = support::lab(&[]).await;
@@ -1245,10 +1248,7 @@ async fn a_crawl_from_a_machine_that_can_send_no_echo_says_so_once_and_claims_no
         assert_eq!(read["scan"]["probed"], probed, "with ports `{ports}`");
         assert_eq!(read["scan"]["probes_sent"], probed);
         assert_eq!(read["scan"]["found"], 12);
-        assert_eq!(
-            support::evidence_for(&read["hosts"][0], "alive"),
-            [evidence]
-        );
+        assert_eq!(support::evidence_for(&read["hosts"][0], field), [evidence]);
     }
 }
 
