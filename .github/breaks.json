@@ -1,0 +1,16 @@
+[
+ {
+  "name": "planned work says none of its devices went down when a wider outage took them",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "            slot.also_down = also_down(&slot, &covered, events);",
+  "new": "            slot.also_down = also_down(&slot, &covered, &[]);",
+  "test": "cargo test -p nocturne-ops --test handover -- planned_work_does_not_deny_an_outage_that_took_more_than_it_covers"
+ },
+ {
+  "name": "a handover saved by somebody else moves my beginning and says nothing",
+  "file": "ui/src/pages/ops/HandoverWriter.tsx",
+  "old": "      {newest && before !== null && (",
+  "new": "      {newest && before !== null && before < 0 && (",
+  "test": "pnpm --dir ui build && NOCTURNE_SERVER_BIN=$PWD/target/debug/nocturne-server NOCTURNE_UI_DIST=$PWD/ui/dist pnpm --dir ui exec playwright test tests/ops-handover.spec.ts --project=e2e --retries 0 --trace off"
+ }
+]
