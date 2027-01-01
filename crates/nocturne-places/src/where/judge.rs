@@ -1151,7 +1151,7 @@ impl Judge<'_> {
             self.say_written(&mut draft, of);
         }
         match look {
-            Look::NoMac => {
+            Look::NoMac(_) => {
                 draft.row.word = Word::NoMac;
                 draft.says.push(format!(
                     "No router that was read lists {}, so there is no address to look for",

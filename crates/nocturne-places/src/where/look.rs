@@ -32,6 +32,9 @@ pub struct Located {
     pub ip: Option<String>,
     pub vendor: Option<String>,
     pub locations: Vec<Sighting>,
+    /// Who else has the address; the real network is nothing there too.
+    #[serde(default)]
+    pub also_in: Vec<Option<InLab>>,
 }
 
 /// What became of the question.
@@ -39,8 +42,9 @@ pub struct Located {
 pub enum Look {
     /// It has an address that can be looked for; the ports may be none.
     Found(Arc<Located>),
-    /// No router knows which network card has the IP address.
-    NoMac,
+    /// No router knows which network card has the IP address, and perhaps one
+    /// in a lab does.
+    NoMac(Option<InLab>),
     /// The device says no address of its own to look for.
     NoAddress,
     /// This build has no map.
@@ -58,18 +62,32 @@ impl Look {
             },
             Err(err) if err.code == "unknown_method" => Look::NoMap,
             Err(err) if err.code == "not_found" => {
-                let step = err
-                    .details
-                    .as_ref()
-                    .and_then(|details| details["step"].as_str());
-                match step {
-                    Some("arp") => Look::NoMac,
+                let details = err.details.unwrap_or_default();
+                match details["step"].as_str() {
+                    Some("arp") => {
+                        let others: Vec<Option<InLab>> =
+                            serde_json::from_value(details["also_in"].clone()).unwrap_or_default();
+                        Look::NoMac(others.into_iter().flatten().next())
+                    }
                     Some(_) => Look::NoAddress,
                     // It looked nowhere: there is no such lab.
                     None => Look::Failed(err.message),
                 }
             }
             Err(err) => Look::Failed(err.message),
+        }
+    }
+}
+
+impl Look {
+    /// The lab that has it, where the network that was asked has not.
+    pub fn only_in(&self) -> Option<&InLab> {
+        match self {
+            Look::NoMac(lab) => lab.as_ref(),
+            Look::Found(located) if located.locations.is_empty() => {
+                located.also_in.iter().flatten().next()
+            }
+            _ => None,
         }
     }
 }
@@ -87,7 +105,7 @@ pub async fn look(app: &App, what: &str, lab: Option<&str>) -> Look {
         params["lab_id"] = json!(lab);
     }
     let look = Look::of(app.rpc("locate.host", params).await);
-    if matches!(look, Look::Found(_) | Look::NoMac | Look::NoAddress) {
+    if matches!(look, Look::Found(_) | Look::NoMac(_) | Look::NoAddress) {
         tables::keep(app, turn, key, &look);
     }
     look

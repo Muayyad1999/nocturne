@@ -828,6 +828,19 @@ async fn lab_and_real_never_share_an_answer() {
     // Only the lab has this one, and a real thing of that address is not it.
     let only = world.whereis("00:1b:21:00:00:77").await;
     assert_eq!(only["near"]["device_id"], json!(twin.id));
+    let gateway = world
+        .device_with(json!({"name": "R-twin", "role": "router", "lab": {"lab_id": "lab-1", "node_id": "n2"}}))
+        .await;
+    nocturne_app::collect::store(
+        &world.app,
+        &gateway,
+        nocturne_drivers::model::Kind::Arp,
+        vec![json!({"ip": "10.99.0.7", "mac": "00:1b:21:00:00:77", "interface": "Vlan10"})],
+        "cli",
+    )
+    .unwrap();
+    let only = world.whereis("10.99.0.7").await;
+    assert_eq!(only["near"]["device_id"], json!(twin.id), "{only:#}");
     world
         .write(json!([{"op": "gear.save", "name": "CAM-7", "kind": "camera", "macs": ["00:1b:21:00:00:77"]}]))
         .await;

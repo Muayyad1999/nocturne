@@ -40,9 +40,32 @@ pub fn locate(app: &App, params: &Value) -> AppResult<Value> {
             .filter(|stored| lab_of(app, &stored.device_id).as_deref() == lab)
             .collect()
     };
+    // As soon as the real network has a device it is the one that is asked, and
+    // a lab that has the address is only named.
+    let real_first = asked.is_none()
+        && inventory::list(app, &Default::default())
+            .unwrap()
+            .iter()
+            .any(|row| row.device.lab.is_none());
+    let also_in = |what: &str| -> Value {
+        let lab = Some("lab-1");
+        let has = on(Kind::MacTable, lab)
+            .iter()
+            .flat_map(Stored::typed::<MacEntry>)
+            .any(|row| ident::mac(&row.mac).as_deref() == Some(what))
+            || on(Kind::Arp, lab)
+                .iter()
+                .flat_map(Stored::typed::<ArpEntry>)
+                .any(|row| row.ip == what);
+        if real_first && has {
+            json!([{"lab_id": "lab-1", "name": "lab-1"}])
+        } else {
+            json!([])
+        }
+    };
     let nowhere = |step: &str| {
         Err(AppError::new("not_found", "no collected table has it")
-            .with_details(json!({"query": query, "step": step})))
+            .with_details(json!({"query": query, "step": step, "also_in": also_in(query)})))
     };
     let (mac, ip) = match ident::mac(query) {
         Some(mac) => (mac, None),
@@ -63,8 +86,8 @@ pub fn locate(app: &App, params: &Value) -> AppResult<Value> {
     let mut found = Vec::new();
     let labs: Vec<Option<String>> = match asked {
         Some(lab) => vec![Some(lab.to_owned())],
-        // The real network first, and a lab only where that has nothing.
-        None => vec![None, Some("lab-1".into())],
+        None if real_first => vec![None],
+        None => vec![Some("lab-1".into())],
     };
     for side in labs {
         found = sightings(&on(Kind::MacTable, side.as_deref()), &mac, app);
@@ -75,7 +98,7 @@ pub fn locate(app: &App, params: &Value) -> AppResult<Value> {
     }
     Ok(json!({
         "network": lab.map(|id| json!({"lab_id": id, "name": id})),
-        "also_in": [], "mac": mac, "ip": ip, "vendor": null,
+        "also_in": also_in(&mac), "mac": mac, "ip": ip, "vendor": null,
         "locations": found, "how": [],
     }))
 }

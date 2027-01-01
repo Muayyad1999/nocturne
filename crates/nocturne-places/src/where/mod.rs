@@ -295,6 +295,15 @@ async fn look_for(app: &App, target: &mut Target, what: &[String]) -> Look {
     let mut best: Option<Look> = None;
     for one in what {
         let mut look = look::look(app, one, target.lab.as_deref()).await;
+        // An address nobody out here has, and somebody in a lab: that is meant.
+        if target.thing.is_none()
+            && target.lab.is_none()
+            && let Some(lab) = look.only_in().map(|lab| lab.lab_id.clone())
+        {
+            look = look::look(app, one, Some(&lab)).await;
+            target.lab = Some(lab);
+            return look;
+        }
         if let (Look::Found(located), None) = (&look, &target.lab)
             && let Some(lab) = &located.network
         {
