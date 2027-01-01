@@ -11,7 +11,10 @@ Owned paths: `ui/src/pages/lab/`, `ui/tests/lab.spec.ts`, `ui/tests/lab.shots.ts
 index.tsx           the route: `lab/:id?` → the list or one lab
 LabList.tsx         the labs, create / start / stop / delete
 NewLabDialog.tsx    an empty canvas or one of `labs.examples`
-TwinDrawer.tsx      `labs.twin`: pick real devices, watch the job, read the fidelity report
+TwinDrawer.tsx      `labs.twin`: pick real devices, watch seven steps fill in, read how true each copy is
+Comparison.tsx      `labs.node.compare`: a copy beside its device, three tables
+CompareDrawer.tsx   the same from the inspector of a copied node
+TryIt.tsx           three things to try in a running demo network; stands on the Overview
 Editor.tsx          one lab: toolbar, palette, canvas, inspector, console dock
 Canvas.tsx          the SVG scene on `design/Viewport`: notes, cables, nodes, dragging
 Palette.tsx         `labs.catalog`, and the cable tool
@@ -21,12 +24,16 @@ ConsoleDock.tsx     tabs of `terminal.*` sessions, xterm lent from the Terminal 
 Reachability.tsx    `labs.probe` (path + why it died) and `labs.connectivity` (matrix)
 TablesDrawer.tsx    `labs.node.tables` as nine tabs
 model.ts            geometry, icons, lights, addresses, the sim clock   (unit tested)
+twin.ts             the steps of a twin and the words for how true a copy is (unit tested)
+tryit.ts            the switch, the cable and the PCs the three lines speak of (unit tested)
+words.ts            nodes and devices, counted apart                       (unit tested)
 cabling.ts          the two-click cable gesture and its refusals        (unit tested)
 consoles.ts         which `terminal.list` sessions belong to this lab   (unit tested)
 ```
 
-Tests: `model.test.ts` / `cabling.test.ts` / `consoles.test.ts` (43 unit tests),
-`ui/tests/lab.spec.ts` (7, against a real engine and the real simulator),
+Tests: one `*.test.ts` beside each tested module,
+`ui/tests/lab.spec.ts` and `ui/tests/lab-truth.spec.ts` (against a real
+engine and the real simulator; the copies are of switches reached over SSH),
 `ui/tests/lab.shots.ts` (`pnpm shots`, 20 PNGs into `tests/shots/lab/`).
 Both Playwright files build the UI and start a real `nocturne-server`: the
 simulator is the thing being tested, so there is nothing worth mocking.
@@ -44,6 +51,19 @@ simulator is the thing being tested, so there is nothing worth mocking.
   scrollback back with no gap and nothing twice. This screen imports that
   registry, `appearance.ts` and `terminal/tokens.css` rather than copying
   them — see "things the foundation might want" below.
+* **The clock follows `labs.tick`** (about once a second), not the last
+  `labs.get`; `clockNow` decides between the two. A tick without `links` says
+  nothing about the lights, so they stay. A stopped lab's lights are out in
+  the snapshot itself.
+* **What a cable can be put into is the backend's answer** (`LabView.ports`),
+  never the node's interface list, which has VLAN interfaces in it.
+* **A node is not a device.** A cloud, a telephone and a printer have no
+  command line and are not in the inventory; every count says which it means.
+* **A link can say what to look at**: `/lab/:id?console=AS1` opens that
+  console, `?cable=4` selects that cable, once, and the address is cleaned.
+* **The three things to try are true or are not said.** The switch and the
+  cable are picked from the running lab (the cable only where the switch keeps
+  another way), and a PC is offered once `locate.host` has found it.
 * **Tabs are derived, never remembered.** `tabsForLab` turns `terminal.list`
   into the tab bar; opening a console reuses the session a node already has.
   A session opened here is held in a ref until the refetch lands, or the
@@ -62,8 +82,8 @@ simulator is the thing being tested, so there is nothing worth mocking.
   with no interface named) — the common case in one gesture, with a toast
   saying which ports it used. `Cable…` in the inspector names both ports.
 * **Refusals are the simulator's own sentences.** "`PC1` has no free
-  interface left", "R1 GigabitEthernet0/0 is already cabled", "none of these
-  devices can be twinned yet: collect from them and back them up first". The
+  interface left", "R1 GigabitEthernet0/0 is already cabled", "core-sw1 could not be
+  copied: connection refused". The
   only refusals this screen writes itself are the two it can see from the
   snapshot (no free port, both ends the same node), so the user is not made
   to wait for a round trip to learn them.
@@ -77,10 +97,14 @@ simulator is the thing being tested, so there is nothing worth mocking.
   line 20 `deny ip …`: the packet is dropped" — so the drawer prints the
   whole path and the reason rather than a red cross. The matrix is the same
   data in bulk, and selecting a cell shows that pair's sentence.
-* **The twin shows its accounting.** Lines accepted of lines tried, every
-  rejected line with what the device said, the interfaces no model has, and
-  the devices refused with the reason. A twin that does not state its
-  fidelity is a twin nobody should trust.
+* **The twin shows its accounting.** Lines accepted of lines tried, never
+  without what is missing beside them (a VLAN's name, a port), every rejected
+  line with what the device said, whether the copy can be logged in to, its
+  VLANs, interfaces and routes beside the device's, and the devices refused
+  with the reason. A twin that does not state its fidelity is a twin nobody
+  should trust.
+* **The twin belongs to the engine.** Closing the drawer does not stop the
+  job; opening it again while one runs shows that one.
 
 ## Not built (and why)
 
@@ -88,8 +112,9 @@ The feature spec's lab section is larger than this slice. Left out
 deliberately, with no stub and no fake: packet capture and the
 simulation-mode event list (`labs.capture` / `labs.trace` / `labs.packets`),
 traffic flows (`labs.flow.*`), faults (`labs.fault.*`), import/export,
-duplicate, canvas notes editing, and the design wizard (`design.*` is not in
-this build at all — `nocturne-design` is a stub, so there is nothing to call).
+duplicate, canvas notes editing, and the design page (`design.*` answers, and
+no screen calls it yet). The login of a designed lab is shown in the inspector
+by name; its password is in the vault.
 `labs.expose` is not surfaced either: it belongs next to the Terminal
 screen's "connect with your own client", not on the canvas.
 

@@ -77,12 +77,26 @@ clock; this crate gives it a life: real-time ticking, consoles as
   `<lab name>/<node>` with `lab: {lab_id, node}`, `transport: sim`, site
   `Lab: <lab name>`; network devices use profile `cisco_ios` and the role
   matching their kind; hosts use a `nocturne_sim_host` profile that this
-  crate ships and registers (ask for a core hook in your report if
-  `profiles` has no way to register an extra built-in — the lead will add
-  `profiles::register`), role `host`, monitoring off. Created on lab
+  crate ships and registers, role `host`, monitoring off. Created on lab
   create/import and node add; renamed with the node; removed (with their
-  collected data) with the node or lab. No credential is needed unless the
-  node's config sets one.
+  collected data) with the node or lab. A node without a command line (a
+  cloud, a telephone, a printer) is no device, and wherever a lab is counted
+  nodes and devices are told apart. A device gets a credential only where
+  Nocturne knows the one its configuration asks for: a copy its source
+  device's, a designed lab's device the lab's own (see *A lab that is ready to
+  work with*).
+* **What a stopped lab shows**: its devices, its cables and the addresses its
+  configurations give, no clock, and no light on any port (`off`). Nothing in
+  it is up, and nothing in it is broken either.
+* **What a cable can be put into** is `LabView.ports`: the model's own ports
+  that hold none, per node, and the console port while it is free. An
+  interface the configuration makes (a VLAN interface, a loopback, a port
+  channel, a sub-interface) is not a port, and neither is the radio of a radio
+  bridge, so neither is offered nor counted.
+* **An untouched device is not unsaved.** `unsaved_nodes` compares what a
+  device runs with what it saved by meaning, not by text: a line the simulator
+  adds or writes differently by itself does not make a lab that was only
+  started ask to be saved.
 * **Events out of the simulator** (`take_events` each tick): syslog lines →
   the log pipeline, by method name: `logs.ingest {device_id, lines}` with the
   node's device id and the lines as the device formats them (`*Mar  1
@@ -111,22 +125,23 @@ clock; this crate gives it a life: real-time ticking, consoles as
 
 | Method | Params → Result |
 |---|---|
-| `labs.list` | → `[{id, name, description, nodes, links, running, updated_at}]` |
-| `labs.create` | `{name, example?: id}` → `LabView` (examples from `nocturne_netsim::examples()`; `demo` = `demo_campus()`) |
-| `labs.get` | `{id}` → `LabView {id, name, description, running, speed, sim_time, snapshot: LabSnapshot, devices: {node_name: device_id}, unsaved_nodes: [..], capture: bool}` |
+| `labs.list` | → `[{id, name, description, nodes, devices, links, running, updated_at, example?}]`: `devices` is how many of the nodes are inventory devices, `example` the id of the example it was made from |
+| `labs.create` | `{name, example?: id, first_read?: false}` → `LabView` (examples from `nocturne_netsim::examples()`; `demo` = `demo_campus()`). With `first_read` its devices are read and backed up once, when it runs for the first time |
+| `labs.get` | `{id}` → `LabView {id, name, description, running, speed, sim_time, snapshot: LabSnapshot, ports: {node_name: {free: [interface], total, console}}, devices: {node_name: device_id}, unsaved_nodes: [..], capture: bool, copies: {node_name: CopyOf}, login: {credential_id, credential, username} \| null}`; `sim_time` in microseconds since the start; `CopyOf` = `{device_id, device, made_at, config_lines, accepted, missing: [words], opened: [line]}` |
 | `labs.update` | `{id, name?, description?, notes?}` |
-| `labs.delete` / `labs.duplicate {id, name}` | |
+| `labs.delete {id}` / `labs.duplicate {id, name}` | `{deleted, devices_removed, credential_removed}` / `LabView`. The login made for a designed lab goes from the vault with the last lab that uses it |
 | `labs.import` | `{name?, spec: LabSpec | text (JSON or YAML)}` → `LabView`; validation errors name the node/link; a file whose configurations hold redaction placeholders (`<secret:…>`) is refused, naming the nodes and lines — see *Secrets* |
 | `labs.export` | `{id, format: json|yaml, redact?: true}` → `{text, redacted}` (a `LabSpec`, shareable, with `source_profiles: [..]` beside it when the lab is a twin or a copy of one; every node's `startup_config` redacted unless `redact: false`, which is audited — see *Secrets*) |
 | `labs.start` / `labs.stop` / `labs.speed {id, speed}` / `labs.reset {id}` (reboot every node from its startup-config) | `labs.start` and `labs.reset` → `LabView`; `labs.stop` → `{id, running, unsaved_nodes}`; `labs.speed` → `{id, speed}`. While a reset runs, see *While a lab is being reset* above |
 | `labs.catalog` | → `[ModelInfo]` |
-| `labs.examples` | → `[{id, name, description, nodes, teaches}]` |
+| `labs.examples` | → `[{id, name, description, nodes, devices, not_devices: [node], teaches}]`: how many of its nodes become devices, and which do not |
 | `labs.node.add` | `{lab_id, model, name?, x, y}` → `NodeView` |
 | `labs.node.update` | `{lab_id, node, name?, x?, y?, powered?, host?: HostConfig}` |
 | `labs.node.move` | `{lab_id, positions: {node: {x, y}}}` (drag; debounced autosave, no event storm) |
 | `labs.node.remove` | `{lab_id, node}` |
 | `labs.node.config` | `{lab_id, node, kind: running|startup, redact?: true}` → `{text, redacted}`; `labs.node.config_set {.., startup: text, redact?: true}` → `{text, accepted, rejected: [{line, error}], redacted}` (replaces the startup-config and reboots the node; a text holding redaction placeholders is refused before the node is touched, naming the lines). Both answers redacted unless `redact: false`, which is audited — see *Secrets* |
 | `labs.node.tables` | `{lab_id, node}` → `NodeTables`; `labs.node.metrics` → `NodeMetrics` |
+| `labs.node.compare` | `{lab_id, node}` → `{lab_id, node, of: CopyOf, device: {device_id, name}, copy: {device_id, name}, tables: [{kind: vlans\|interfaces\|routes, command, columns, device_at, copy_at, rows: [{key, device: [value] \| null, copy: [value] \| null, state: different\|explained\|same, why}], same, explained, different, left_out}]}`: a copied node beside the device it was made from, `show vlan brief`, `show ip interface brief` and `show ip route`, as each was last read; see *How true a copy is*. Refused for a node that is no copy |
 | `labs.link.add` | `{lab_id, a: {node, interface?}, b: {node, interface?}, cable?}` → `LinkView` — a missing interface picks the first free one that suits the cable; refusals explain (no free port, same node, interface busy) |
 | `labs.link.remove` | `{lab_id, link}` |
 | `labs.links` | `{lab_id?}` → links of running/stored labs as `{lab_id, lab, link, a: {device_id, node, interface}, b: {..}, up, running}` (the topology feature's source of truth for lab nodes). `up` is `false` while the lab is stopped, and `null` (unknown) while it runs but is being reset: its links are still listed then, from its specification |
@@ -137,20 +152,86 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.flow.remove` | `{lab_id, flow_id}` |
 | `labs.flow.list` | `{lab_id}` → `[{id, flow: FlowSpec, state: {active, current_bps, delivered_octets, path: [node], reason}}]` — `current_bps` is what the flow offers; `delivered_octets` is what arrived, after whatever a policy or a full interface on the path dropped |
 | `labs.fault.inject` / `.clear` / `.list` | `Fault` as the simulator defines it (link down, packet loss, node power) |
-| `labs.expose` | `{lab_id, node, protocol: ssh|telnet, port?: 0, bind?: "127.0.0.1"}` → `{address}` — a real TCP port bridged to the node's console so PuTTY, Ansible or a monitoring tool can connect; `labs.exposed`, `labs.unexpose`. Non-loopback bind needs local access and is audited. |
+| `labs.expose` | `{lab_id, node, protocol: ssh|telnet, port?: 0, bind?: "127.0.0.1"}` → `{id, lab_id, lab, node, protocol, address, opened_at, asks_login}` — a real TCP port bridged to the node's console so PuTTY, Ansible or a monitoring tool can connect; `labs.exposed`, `labs.unexpose`. Non-loopback bind needs local access and is audited. **The port takes any user name and any password**, and says so to whoever connects (the SSH banner): it stands for the cable to the console, and the login that counts is the device's own, asked for behind it. `asks_login` says whether the device asks for one; `false` means that whoever reaches the port works on the device, `null` that it could not be asked |
 | `design.generate` | `Requirements` → `Design` (see `spec-design.md`; pure, nothing is created) |
-| `design.create_lab` | `{requirements | design, name?}` → `LabView` — creates the lab, starts it, runs `labs.connectivity`, and returns the validation result with it |
+| `design.create_lab` | `{requirements, name?, show_login?: false}` → `LabView` — makes the lab and nothing else: starting it and checking it (`labs.start`, `labs.connectivity`) are calls of their own. Its devices get a login Nocturne makes, see *A lab that is ready to work with*; with `show_login` the answer's `login` has the `password` too, this once |
 | `design.export` | `{requirements, format: markdown|configs}` → the whole design as one document (what to change before deploying, sites, addressing, links, bill of materials, tests, every configuration, and why it is built this way), or `{configs: {device: config}, without_a_configuration: [...]}`. Takes the **requirements**, not a `Design`: generating is pure, so the design is reproduced rather than carried back and forth — a `Design` holds every configuration line of every device, which is exactly why `design.generate` does not return its lab. The `configs` form names the nodes that have no command line (hosts) instead of leaving them out. |
-| `labs.twin` | `{device_ids, name?}` → `{job_id}` — build a lab from real devices: nodes from collected facts/interfaces, links from collected neighbours, each node's startup-config from its latest backup **as far as the simulator accepts it**; the result reports, per node, lines accepted / rejected (with the rejected lines, their secrets always redacted — see *Secrets*), so the user knows exactly how faithful the twin is. Never claims fidelity it does not have; refuses (with the reason) devices with no collected data or backup. |
+| `labs.twin` | `{device_ids, name?}` → `{job_id}` — build a lab from real devices, whole: read and back up what was never read or backed up of them, build the lab, start it, log in to each copy, read it, back it up, and hold it beside its device; see *A copy of the real network* |
 
 Events (contract): `labs.changed {lab_id, reason: created|updated|deleted|
 started|stopped|topology|node|config}`, `labs.tick {lab_id, sim_time,
-links: [{id, up, a_light, b_light, bps_ab, bps_ba}]}` (≤ 4 per second per
-running lab, only while something changed), `labs.packets {lab_id, events,
+links?: [{id, up, a_light, b_light, bps_ab, bps_ba}]}` (≤ 4 per second per
+running lab while a light or a rate changes, with every cable in `links`;
+otherwise about once a second for the clock alone, without `links`; none
+while the lab is paused), `labs.packets {lab_id, events,
 next_seq}` (capture on; batched ≤ 10 per second; each event once, across
 the sequence-number wrap too; `next_seq` is the last event's `seq`, what
 `labs.packets` takes as `after_seq` to carry on from the batch),
 `labs.trace_done {lab_id, trace_id, ok, summary}`.
+
+## A copy of the real network
+
+`labs.twin` is one press. The job (`labs.twin`, its `done` of 7) takes seven
+steps, and `ui/src/pages/lab/twin.ts` shows the same seven as lines that fill
+in:
+
+1. *Reading the devices.* Interfaces or neighbours that were never read, and
+   the VLANs of a device that switches, are read now, with everything else the
+   copy is made of or compared by (facts, interfaces, neighbours, VLANs,
+   routes). What was read before is used as it is.
+2. *Backing up the devices*: those without a configuration, through
+   `config.backup` by name.
+3. *Building the lab.* Nodes from facts and interfaces, cables from
+   neighbours, each node's startup-config from its device's latest backup **as
+   far as the simulator accepts it**, and its VLANs into `vlan_dat`: on most
+   switches they are in no line of the configuration.
+4. *Starting the lab.* A lab that may not run (too many run already) is kept,
+   and the result says why (`not_started`).
+5. *Logging in to the copies and reading them*, with the credential of the
+   device each was made from, which its inventory device gets. The simulator
+   does not know every form a device keeps a password in; where the login does
+   not work, the console of the copy is opened (`line con 0`, `no login`,
+   `privilege level 15`), and the result says so with what the copy answered.
+6. *Backing up the copies.*
+7. *Comparing each copy with its device.*
+
+Result: `{lab_id, name, nodes: [{device_id, device, node, model, model_label,
+config_source, config_at, read_at, config_lines, accepted, rejected: [{line,
+error}], missing: [words], interfaces_mapped, interfaces_unmapped, copy:
+{node, device_id, opened, problems: [words], error, not_backed_up, tables:
+[{kind, command, known, same, explained, different}]} | null}], links,
+refused: [{device_id, device, reason}], not_started}`. The refused lines'
+secrets are hidden, see *Secrets*. A device that cannot be read or backed up
+is refused with its reason, and the others are copied; with none left the job
+fails and nothing is made. A job that is stopped once the lab is built leaves
+it in the list, and its copies are read when it is started.
+
+**How true a copy is.** `missing` names, in words, what the device has and the
+copy does not beside its lines: a VLAN, a VLAN's name, VLANs or cables nobody
+could read, ports the simulated model does not have. "207 of 207 lines" is
+never said without it, in no answer and on no screen. Then the three tables:
+a row is `same`; or `explained`, when it differs because this is a lab
+(nothing is cabled to the port in the lab, the simulated model does not have
+it or has more, a route leads to a neighbour nobody copied) and `why` says so;
+or `different`, and that one is worth a look before a rehearsal is trusted. A
+table that one of the two was never read for has no rows and compares
+nothing. Rows that differ come first; beyond a thousand, rows that are the
+same are left out and counted (`left_out`).
+
+## A lab that is ready to work with
+
+Nobody opens a copied, a designed or the demo network to find devices Nocturne
+knows nothing about. Such a lab carries `first_read`: when it first runs, the
+job `labs.first_read` (origin `system`) logs in to every device, reads it
+whole and backs it up, once. A twin's job does the same itself and takes the
+mark away.
+
+A designed lab's configurations hold no placeholder for a password and none
+that is the same in every lab: `design.create_lab` makes one, keeps it in the
+vault as the credential "Lab: <name>" and gives it to the lab's devices; the
+configurations hold its hash. The credential is renamed with the lab and goes
+with it. The password is in one answer, when it was asked for (`show_login`),
+and in no document, event, log line, audit entry or job.
 
 ## Secrets
 
@@ -257,6 +338,19 @@ the transport client; link/add/remove validation messages; import/export
 round trip; ticker behaviour with speed 0 and 16×; 8-lab cap; a lab deleted
 while a console is open closes it cleanly; twin from hand-built collected
 data + a small config, with the accepted/rejected accounting checked.
+Copies (`tests/copies.rs`, whose real devices are simulated switches behind
+SSH ports of this computer): a copy of two switches nobody had read has their
+VLANs by name, takes their login, is read and backed up, and its three tables
+are its device's, in the result and in `labs.node.compare`; a second copy
+reads only what nobody has read; a copy whose login does not work has its
+console opened and says so; what is missing is named beside the lines; a
+device that cannot be copied says why; a lab that could not start has its
+copies read when it does, and only once. The view (`tests/view.rs`): the
+clock is told about once a second while nothing else happens and not while
+the lab is paused; a stopped lab has no light; what a cable can be put into;
+nodes and devices counted apart; a PC of the demo network can be found once
+its first reading is done. The login of a designed lab (`tests/design.rs`) and
+what an open port says of logins (`tests/expose.rs`).
 Secrets (`tests/twin.rs`, `tests/persistence.rs`, `src/redact.rs`): a twin
 of an IOS router and a RouterOS router whose backups hold communities, a
 user's secret, TACACS+ and RADIUS keys and RouterOS passwords and keys, on

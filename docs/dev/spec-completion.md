@@ -3954,9 +3954,10 @@ each change (`design.generate`; it reads no clock and creates nothing).
 * **Build it in the lab**: `design.create_lab`, then `labs.start`, then
   `labs.connectivity`, as three lines that fill in: "19 devices · started ·
   all 210 pairs that should reach each other do", and the lab opens. A pair
-  that fails is shown with its reason. (`docs/dev/features/lab.md` says that
-  `design.create_lab` does all three; it makes the lab only. The document is
-  put right.)
+  that fails is shown with its reason. (`design.create_lab` makes the lab
+  only. Its devices get a login made for this lab, kept in the vault and shown
+  once, `{show_login: true}`, and are read and backed up by themselves when
+  the lab first runs: `docs/dev/features/lab.md`.)
 * **Take it along**: the document (Markdown), or the configurations of all
   devices (one file, or one each in a `.tar`), naming the ones that have none.
 
