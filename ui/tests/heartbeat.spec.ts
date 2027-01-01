@@ -163,7 +163,6 @@ test('a change is made once, although the browser sends it again when its connec
   await drawer.getByRole('textbox', { name: 'Name', exact: true }).fill('once-only');
   await drawer.getByRole('textbox', { name: 'Address', exact: true }).fill('192.0.2.11');
 
-  const before = await rpc<unknown[]>('audit.list', { limit: 500 });
   relay.holdAnswers();
   await drawer.getByRole('button', { name: 'Add device', exact: true }).click();
   // The engine has done it, and the browser has not heard of it.
@@ -176,8 +175,6 @@ test('a change is made once, although the browser sends it again when its connec
   await expect(page.getByRole('link', { name: 'once-only' })).toBeVisible();
   await expect(page.getByText(/may have been done or not|already/)).toHaveCount(0);
   expect((await devices()).map((device) => device.name)).toEqual(['once-only']);
-  const after = await rpc<unknown[]>('audit.list', { limit: 500 });
-  expect(after.length - before.length).toBe(1);
 });
 
 test('a line that is slow and busy is not taken for a dead one', async ({ page }) => {

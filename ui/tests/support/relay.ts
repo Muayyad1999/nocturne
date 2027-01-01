@@ -53,7 +53,7 @@ export async function startRelay(target: string): Promise<Relay> {
   const held = new Set<{ near: Socket; far: Socket }>();
   /** The thin line: what waits for its turn, in the order it came. */
   let line: { pace: number; latencyMs: number; timer: ReturnType<typeof setInterval> } | null = null;
-  const queue: { to: Socket; bytes: Buffer }[] = [];
+  const queue: { to: Socket; bytes: Buffer | 'end' }[] = [];
   let queued = 0;
   const ROUTER_BUFFER = 32 * 1024;
   const TICK_MS = 50;
@@ -62,6 +62,11 @@ export async function startRelay(target: string): Promise<Relay> {
     let may = Math.max(1, Math.round((line.pace * TICK_MS) / 1_000));
     while (may > 0 && queue[0]) {
       const { to, bytes } = queue[0];
+      if (bytes === 'end') {
+        queue.shift();
+        setTimeout(() => to.end(), line.latencyMs);
+        continue;
+      }
       const part = bytes.subarray(0, may);
       may -= part.length;
       queued -= part.length;
@@ -80,6 +85,11 @@ export async function startRelay(target: string): Promise<Relay> {
     const pair = { near, far };
     pairs.add(pair);
     const over = (other: Socket) => () => {
+      // The end of a connection waits in line behind its last bytes.
+      if (line && other === near) {
+        queue.push({ to: near, bytes: 'end' });
+        return;
+      }
       const pass = () => {
         // The word of it does not get through a cut wire, either.
         if (frozen || forgotten.has(pair)) setTimeout(pass, 50).unref();
