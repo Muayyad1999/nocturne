@@ -1114,3 +1114,140 @@ async fn a_change_that_was_taken_back_cannot_go_on_beside_the_terms_that_came_in
         .await;
     assert_eq!(list(&going_on).len(), 1, "{going_on:#}");
 }
+
+/// Closed from the 5th, with new terms from the 11th, and a mistake: letting
+/// the new terms go on leaves five days on no terms, which is said, and the
+/// old ones can have them back without taking the place of the new.
+#[tokio::test]
+async fn days_between_two_sets_of_terms_are_named_when_a_closed_account_comes_back() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Closed By Mistake", "IQD", json!({})).await;
+    let tariff = isp
+        .tariff("Home 50", 50, "flat", 31_000, "IQD", "monthly")
+        .await;
+    let first = sold(&isp, &customer, &tariff, "2025-12-01").await;
+    let second = isp
+        .ok(
+            "isp.subscription.amend",
+            json!({"id": first, "mbit": 100, "first_day": "2025-12-11"}),
+        )
+        .await["subscription"]["id"]
+        .clone();
+    isp.ok(
+        "isp.customer.state",
+        json!({"id": customer, "state": "cancelled", "last_day": "2025-12-05"}),
+    )
+    .await;
+    isp.ok(
+        "isp.customer.state",
+        json!({"id": customer, "state": "active"}),
+    )
+    .await;
+    let back = isp
+        .ok("isp.subscription.end", json!({"id": second, "undo": true}))
+        .await;
+    assert_eq!(
+        back["between"],
+        json!({"subscription_id": first, "tariff_name": "Home 50",
+               "first_day": "2025-12-06", "last_day": "2025-12-10", "days": 5}),
+        "{back:#}"
+    );
+    let filled = isp
+        .ok("isp.subscription.end", json!({"id": first, "undo": true}))
+        .await;
+    assert_eq!(filled["between"], Value::Null);
+    assert_eq!(filled["taken_back"], json!([]));
+    let mut rows = plans(&isp, &customer).await;
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            active("2025-12-11", None),
+            ended("2025-12-01", Some("2025-12-10")),
+        ]
+    );
+    let bill = isp
+        .ok(
+            "isp.invoice.draft",
+            json!({"customer_id": customer, "month": "2025-12"}),
+        )
+        .await;
+    assert_eq!(bill["invoice"]["total"]["minor"], json!(31_000), "{bill:#}");
+    // Nothing lies between them now, and the new terms are the plan.
+    let err = isp
+        .err("isp.subscription.end", json!({"id": first, "undo": true}))
+        .await;
+    assert_eq!(err.code, "conflict", "{}", err.message);
+}
+
+/// Three sets of terms, of which the later two were taken back and the first
+/// went on: the last of them is not let in beside it, although what it
+/// amended is over.
+#[tokio::test]
+async fn terms_that_followed_a_change_taken_back_cannot_go_on_beside_the_first() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Twice Dropped", "IQD", json!({})).await;
+    let tariff = isp
+        .tariff("Home 50", 50, "flat", 31_000, "IQD", "monthly")
+        .await;
+    let first = json!(sold(&isp, &customer, &tariff, &in_days(-40)).await);
+    let amend = async |id: &Value, mbit: i64, from: String| {
+        isp.ok(
+            "isp.subscription.amend",
+            json!({"id": id, "mbit": mbit, "first_day": from}),
+        )
+        .await["subscription"]["id"]
+            .clone()
+    };
+    let second = amend(&first, 100, in_days(10)).await;
+    let third = amend(&second, 200, in_days(20)).await;
+    isp.ok("isp.subscription.end", json!({"id": first, "undo": true}))
+        .await;
+    let err = isp
+        .err("isp.subscription.end", json!({"id": third, "undo": true}))
+        .await;
+    assert_eq!(err.code, "conflict", "{}", err.message);
+}
+
+/// Nobody who moved from a year to paying by the month is asked for the rest
+/// of the year at once.
+#[tokio::test]
+async fn a_year_moved_to_monthly_terms_is_proposed_up_to_that_day_and_then_by_the_month() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("By The Month", "IQD", json!({})).await;
+    let yearly = isp
+        .tariff("Year", 50, "flat", 365_000, "IQD", "yearly")
+        .await;
+    let monthly = isp
+        .tariff("Month", 50, "flat", 62_000, "IQD", "monthly")
+        .await;
+    let first = sold(&isp, &customer, &yearly, &in_days(0)).await;
+    let second = isp
+        .ok(
+            "isp.subscription.amend",
+            json!({"id": first, "tariff_id": monthly, "first_day": in_days(100)}),
+        )
+        .await["subscription"]["id"]
+        .clone();
+    let next = isp
+        .ok(
+            "isp.invoice.draft",
+            json!({"customer_id": customer, "subscription_id": second}),
+        )
+        .await;
+    assert_eq!(
+        next["invoice"]["total"]["minor"],
+        // 365 days of a year of 365, or of one with a 29 February in it.
+        json!(if in_days(365)[5..] == in_days(0)[5..] {
+            100_000
+        } else {
+            99_727
+        }),
+        "a hundred days of the year, and no month after them: {next:#}"
+    );
+    let standing = isp.ok("isp.customer.get", json!({"id": customer})).await["billing"]["plans"][0]
+        ["next"]
+        .clone();
+    assert_eq!(standing["first_day"], json!(in_days(100)), "{standing}");
+    assert!(standing["days"].as_i64().expect("days") <= 31, "{standing}");
+}

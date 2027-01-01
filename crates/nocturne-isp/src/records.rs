@@ -875,7 +875,62 @@ pub struct EndedSubscription {
     pub closing: Closing,
     /// Terms that were to follow these and now never will.
     pub taken_back: Vec<Subscription>,
+    /// Days between the terms whose end was taken back and the ones before
+    /// them, which are on no terms and would be charged to nobody.
+    pub between: Option<Between>,
     pub warnings: Vec<String>,
+}
+
+/// Days of a plan that none of its terms have, and the terms that had them
+/// until an account was closed from before an amendment.
+#[derive(Debug, Serialize)]
+pub struct Between {
+    /// The earlier terms. Taking back their end as well gives them these
+    /// days.
+    pub subscription_id: String,
+    pub tariff_name: String,
+    pub first_day: String,
+    pub last_day: String,
+    pub days: i64,
+}
+
+/// The terms that were amended by these, and by what those amended, as far
+/// back as it goes. Counted out, so that a circle in damaged data ends.
+fn terms_before<'a>(
+    subscriptions: &'a [Subscription],
+    terms: &Subscription,
+) -> Vec<&'a Subscription> {
+    let mut found: Vec<&Subscription> = Vec::new();
+    let mut amends = terms.amends.as_ref();
+    while let Some(before) = subscriptions.iter().find(|known| Some(&known.id) == amends) {
+        if before.id == terms.id || found.iter().any(|known| known.id == before.id) {
+            break;
+        }
+        found.push(before);
+        amends = before.amends.as_ref();
+    }
+    found
+}
+
+/// The days that lie between these terms and the ones before them.
+fn between(
+    subscriptions: &[Subscription],
+    terms: &Subscription,
+    business: &Calendar,
+) -> Option<Between> {
+    let first = terms.days(business).first;
+    // Terms that were replaced on their very first day have no days to give.
+    let (before, ended) = terms_before(subscriptions, terms)
+        .into_iter()
+        .map(|before| (before, before.days(business)))
+        .find(|(_, days)| days.first < first)?;
+    (ended.end < first).then(|| Between {
+        subscription_id: before.id.clone(),
+        tariff_name: before.tariff_name.clone(),
+        first_day: day_text(ended.end),
+        last_day: day_text(first - 1),
+        days: first - ended.end,
+    })
 }
 
 /// Terms that never had a day: they end where they would have begun.
@@ -918,7 +973,14 @@ pub fn end_subscription(
             .collect();
         let (after, follow_until) = if input.undo {
             let after = continued(conn, &business, &subscriptions, &terms, &later, now)?;
-            (after, i64::MIN)
+            // Terms that only get back the days before the next ones are
+            // still followed by those.
+            let follow_until = if after.ended_at.is_some() {
+                i64::MAX
+            } else {
+                i64::MIN
+            };
+            (after, follow_until)
         } else {
             let after = ended(&business, &terms, &later, input, now)?;
             let last = after.days(&business).last();
@@ -975,6 +1037,10 @@ pub fn end_subscription(
             ));
         }
         Ok(EndedSubscription {
+            between: input
+                .undo
+                .then(|| between(&subscriptions, &after, &business))
+                .flatten(),
             subscription: db::require_subscription(conn, &terms.id)?,
             closing,
             taken_back: taken,
@@ -1075,24 +1141,35 @@ fn continued(
             customer.name
         )));
     }
+    // An amendment that was taken back, and whose old terms then went on:
+    // both would be in force from the day it was to begin.
+    if let Some(before) = terms_before(subscriptions, terms)
+        .into_iter()
+        .find(|before| before.ended_at.is_none_or(|ended| ended > terms.started_at))
+    {
+        return Err(AppError::conflict(format!(
+            "{} went on in place of these terms: amend it again instead",
+            before.tariff_name
+        )));
+    }
+    // An account that was closed from before an amendment, and the amendment
+    // was let go on since: these terms have their days again up to it.
+    if let Some((next, first)) = later.first()
+        && terms.days(business).end < *first
+    {
+        return Ok(Subscription {
+            ended_at: Some(next.started_at),
+            end_reason: String::new(),
+            updated_at: now,
+            ..terms.clone()
+        });
+    }
     if let Some((next, from)) = later.iter().find(|(_, first)| *first <= business.day(now)) {
         return Err(AppError::conflict(format!(
             "{} took the place of these terms on {}, and that is the plan now: amend it to change \
              what they pay",
             next.tariff_name,
             day_text(*from)
-        )));
-    }
-    // An amendment that was taken back, and whose old terms then went on:
-    // both would be in force from the day it was to begin.
-    if let Some(before) = subscriptions
-        .iter()
-        .find(|before| terms.amends.as_ref() == Some(&before.id))
-        && before.ended_at.is_none_or(|ended| ended > terms.started_at)
-    {
-        return Err(AppError::conflict(format!(
-            "{} went on in place of these terms: amend it again instead",
-            before.tariff_name
         )));
     }
     Ok(Subscription {

@@ -13,14 +13,22 @@
  * * **a plan that never ran is not ended but taken back**: it had no first
  *   day, so it has no last one, and it charges nothing;
  * * **an end that was named by mistake can be taken back**, from the row it
- *   stands in. The engine says when it cannot.
+ *   stands in. The engine says when it cannot, and which days that leaves on
+ *   no terms when the account had been closed from before these began: the
+ *   terms before them are offered those days.
  *
  * Nothing here is sent to a device, and the way to their port stands beside
  * the sentence that says so.
  */
 
 import { useState } from 'react';
-import type { Customer, EndedSubscription, Standing, SubscriptionRow } from '@/api/types/isp';
+import type {
+  BetweenTerms,
+  Customer,
+  EndedSubscription,
+  Standing,
+  SubscriptionRow,
+} from '@/api/types/isp';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
 import { Dialog } from '@/design/Dialog';
@@ -66,6 +74,7 @@ function EndPlan({
   const [neverRan, setNeverRan] = useState(plan.first_day > billing.today);
   const [reason, setReason] = useState('');
   const [ended, setEnded] = useState<EndedSubscription | null>(null);
+  const [between, setBetween] = useState<BetweenTerms | null>(null);
 
   const standing = billing.plans.find((row) => row.subscription_id === plan.id);
   /** Nothing of it is on a bill, so nobody would be left with a bill for a plan that never was. */
@@ -81,9 +90,9 @@ function EndPlan({
           ? `Its first day is ${plan.first_day}, so its last cannot be before it.`
           : null;
 
-  const goOn = () => {
+  const goOn = (id: string, name: string) => {
     end.mutate(
-      { id: plan.id, undo: true },
+      { id, undo: true },
       {
         onSuccess: (answer) => {
           const gone = answer.taken_back.map((terms) => terms.tariff_name);
@@ -92,10 +101,13 @@ function EndPlan({
             ...answer.warnings,
           ];
           (answer.warnings.length > 0 ? toast.warning : toast.success)(
-            `The ${plan.tariff_name} plan goes on`,
+            answer.state === 'ended'
+              ? `The ${name} terms have their days back`
+              : `The ${name} plan goes on`,
             notes.length > 0 ? { description: sentences(notes) } : undefined,
           );
-          onClose();
+          if (answer.between) setBetween(answer.between);
+          else onClose();
         },
       },
     );
@@ -170,6 +182,42 @@ function EndPlan({
     );
   }
 
+  if (between) {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        size="md"
+        title={betweenTitle(between)}
+        description="The plan goes on, but its earlier terms still end on the day that was named before."
+        footer={
+          <>
+            <Button onClick={onClose}>Leave them out</Button>
+            <Button
+              variant="primary"
+              autoFocus
+              loading={end.isPending}
+              onClick={() => goOn(between.subscription_id, between.tariff_name)}
+            >
+              Give them back
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <Refused error={end.error} />
+          <p className={styles.note}>
+            {between.first_day === between.last_day
+              ? `Nothing is charged for ${between.first_day}.`
+              : `Nothing is charged for ${between.first_day} to ${between.last_day}.`}{' '}
+            If they had the service then, give the {between.tariff_name} terms those days back: they
+            count until {between.last_day}, and the later terms go on as they are.
+          </p>
+        </div>
+      </Dialog>
+    );
+  }
+
   if (plan.state === 'ended') {
     return (
       <Dialog
@@ -181,7 +229,12 @@ function EndPlan({
         footer={
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" data-autofocus loading={end.isPending} onClick={goOn}>
+            <Button
+              variant="primary"
+              data-autofocus
+              loading={end.isPending}
+              onClick={() => goOn(plan.id, plan.tariff_name)}
+            >
               Let it go on
             </Button>
           </>
@@ -230,7 +283,11 @@ function EndPlan({
               It ends on {plan.last_day} as things stand
               {plan.end_reason === '' ? '.' : `: ${plan.end_reason}.`}
             </p>
-            <Button size="sm" loading={end.isPending && end.variables?.undo === true} onClick={goOn}>
+            <Button
+              size="sm"
+              loading={end.isPending && end.variables?.undo === true}
+              onClick={() => goOn(plan.id, plan.tariff_name)}
+            >
               Take that back
             </Button>
           </div>
@@ -272,6 +329,10 @@ function EndPlan({
       </div>
     </Dialog>
   );
+}
+
+function betweenTitle({ days }: BetweenTerms): string {
+  return days === 1 ? 'One day is on no terms' : `${days} days are on no terms`;
 }
 
 function endedTitle(name: string, ended: EndedSubscription, today: string): string {

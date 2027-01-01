@@ -185,7 +185,7 @@ nothing here touches a device.
 | `isp.subscriptions` | `{customer_id?, tariff_id?, state?}` | each with its `first_day` and `last_day` (null while it has none, and for terms that never had a day), `end_reason`, its monthly-equivalent price, and whether that division was exact |
 | `isp.subscription.create` | `{customer_id, tariff_id, mbit?, price?, unit?, period?, first_day? \| started_at?, note?}` | `{subscription, ended: null, warnings, note}` — the agreed figures are copied in |
 | `isp.subscription.amend` | `{id, tariff_id?, mbit?, price?, unit?, period?, first_day? \| from_at?, note?}` | `{subscription, ended, warnings, note}` — the old terms end, the new ones start on `first_day`. With `tariff_id` the name, megabits, price, unit and period are that tariff's, except for what is given beside it (decision 23). Refused (`invalid`) for a negative price, like a new subscription, for a day before the subscription started, and for a unit or a period that changes with no price said. With no day: today, or the plan's start if it has not begun (decision 19) |
-| `isp.subscription.end` | `{id, last_day? \| ended_at?, reason?, undo?}` | the subscription, with `closing` — `{subscription_id, tariff_name, first_day, last_day, billed_to, unbilled, beyond}`: the days a final bill is for, and each bill that charges for days after the last one, with what it charged for them — `taken_back` (terms that were to follow it) and `warnings`. `last_day` may be a day still to come. Refused (`invalid`) for a day before its first. With no day: today, or the plan's start if it has not begun. `undo: true` takes the end back (decision 19) |
+| `isp.subscription.end` | `{id, last_day? \| ended_at?, reason?, undo?}` | the subscription, with `closing` — `{subscription_id, tariff_name, first_day, last_day, billed_to, unbilled, beyond}`: the days a final bill is for, and each bill that charges for days after the last one, with what it charged for them — `taken_back` (terms that were to follow it), `between` (`{subscription_id, tariff_name, first_day, last_day, days}` or null: days on no terms, decision 19) and `warnings`. `last_day` may be a day still to come. Refused (`invalid`) for a day before its first. With no day: today, or the plan's start if it has not begun. `undo: true` takes the end back (decision 19) |
 | `isp.links` | — | the upstream links and tower feeds |
 | `isp.link.save` | `{id?, name?, description?, device_id?, interface?, tower?, capacity_mbit?, cost_per_mbit?, clear_cost?, cost_period?}` | `{link, created}`. A field left out keeps what is stored, so taking a figure off again is said outright: `capacity_mbit: 0` for the capacity, `clear_cost: true` for the wholesale cost (refused, `invalid`, together with `cost_per_mbit`). No cost is no margin, not a margin against a cost of nothing |
 | `isp.link.delete` | `{id}` | `{deleted, name}` |
@@ -629,6 +629,13 @@ test reads the schema back to keep it that way. TypeScript:
     been named. It is refused (`conflict`) when the plan has no end, when
     other terms have taken its place already — two plans would then charge
     for the same days — and while the account is cancelled.
+
+    An account closed from before an amendment, by mistake, leaves days
+    between: the old terms end on the last day that was named, and the new
+    ones, let go on again, begin where they always did. The answer names
+    those days in `between`, with the terms that had them, and taking back
+    the end of those as well gives them the days up to the new terms and no
+    further. The screen offers that in the same dialog.
 20. **A page continues after a row, not after a count of rows.** The
     invoices, payments and credit notes are listed newest first, so whatever
     is written between two page requests — a billing run's drafts, a payment
@@ -649,7 +656,11 @@ test reads the schema back to keep it that way. TypeScript:
 21. **What is on no bill is the engine's answer.** `isp.customer.get` says,
     plan by plan, how far it is billed, what to bill it for next and which
     days of it are on no bill, so that a screen proposes a bill without a
-    calendar of its own. Three things about it are choices:
+    calendar of its own. Four things about it are choices:
+    * **a proposal keeps to one kind of period.** A year that was moved to
+      monthly terms after four months is proposed for those four months, by
+      their days, and then month by month: the whole year would charge eight
+      months ahead on terms that are paid by the month;
     * **today counts.** While a plan goes on, what is on no bill runs to
       today inclusive; once it has a last day, to that day, also when it is
       still to come;

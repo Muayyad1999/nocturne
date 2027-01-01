@@ -773,7 +773,19 @@ export interface EndedSubscription extends Subscription {
   closing: Closing;
   /** Terms that were to follow these and now never will. */
   taken_back: Subscription[];
+  /** Days on no terms, between these and the ones before them: after `undo` only. */
+  between: BetweenTerms | null;
   warnings: string[];
+}
+
+/** Days of a plan that are on none of its terms. */
+export interface BetweenTerms {
+  /** The earlier terms: taking back their end too gives them these days. */
+  subscription_id: string;
+  tariff_name: string;
+  first_day: string;
+  last_day: string;
+  days: number;
 }
 
 // ----------------------------------------------------------------------- links

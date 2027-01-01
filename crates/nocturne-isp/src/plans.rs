@@ -348,6 +348,14 @@ impl<'a> Plan<'a> {
                 next.end = next.end.min(billed.days.first);
             }
         }
+        // A year that is moved to monthly terms in the middle is proposed up
+        // to that day: the rest of it would be months charged ahead, on terms
+        // that are paid by the month.
+        for (other, days) in &self.terms {
+            if days.first > from && other.period != terms.period {
+                next.end = next.end.min(days.first);
+            }
+        }
         Some((next, next == whole))
     }
 
