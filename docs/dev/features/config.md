@@ -30,7 +30,10 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   are tested before the read-only one, so adding it there would change nothing.
 * A changed configuration publishes `config.changed {device_id, kind,
   version_id, previous_id, added, removed}` and audits it. First-ever backup
-  publishes `config.first_backup`.
+  publishes `config.first_backup`. `added` and `removed` are `null` when the
+  version before it cannot be read any more: that something changed is news all
+  the same. A history deleted while a backup writes to it does not fail the
+  backup: what was read is stored anew.
 * A change of ours that saves leaves a startup-config which nobody has read
   yet. The next backup stores it, recognises it — it means the same as the
   running-config that change left — and publishes `config.saved {device_id,
@@ -84,6 +87,13 @@ count: a change that saves is one new version in each.
   device. `last_seen` is when a backup last returned the same content.
   `replaced_at` is when another version took its place, absent while it is the
   newest; it stays true after that other version has been deleted.
+* **Numbers decide, not dates.** Which version is the newest, which came before
+  which and which ones retention keeps goes by the order they were stored in. A
+  computer's clock can have been a year ahead for an hour: the version taken
+  then is not the newest for a year, and the text after it is not stored again
+  at every backup. `replaced_before` goes along that order as well: a version
+  counts as replaced no earlier than it was last seen and no earlier than the
+  ones before it, and one whose dates are yet to come is not old.
 * **What it changed.** `added` and `removed` are lines, counted as the
   comparison with `previous_id` shows them — an edit in place is +1 −1, not
   "+0 lines". `previous_id`/`previous_number` name the version before it that is
@@ -110,6 +120,7 @@ count: a change that saves is one new version in each.
   engine writes "needed to roll back change <id>", which the screen shows as the
   change's name. Each reason is a pin of its own: `config.unpin {version_id,
   reason?}` takes one off, or all of them, and the version stays as long as one is left.
+  Pinning a version that has just been deleted is `not_found`.
 * **Deleting.** `config.delete` never takes a pinned version, not even one that
   was pinned while the deletion was under way, and takes the newest one only
   when a whole history is deleted: the next backup is compared with it. Where a
