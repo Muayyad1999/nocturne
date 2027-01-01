@@ -118,6 +118,35 @@ async fn the_answer_stands_in_the_line_and_what_repairs_it_beside_it() {
     );
 }
 
+/// "10.20.4.1" is the beginning of "10.20.4.10", and another machine.
+#[tokio::test]
+async fn an_address_is_looked_for_and_not_only_what_begins_like_it() {
+    let world = World::mapped();
+    world.campus().await;
+    world
+        .device_with(json!({"name": "NVR", "address": "10.20.4.10"}))
+        .await;
+    world
+        .write(json!([{"op": "gear.save", "name": "CAM-GATE", "kind": "camera", "macs": [CAM]}]))
+        .await;
+    Switch::new(&world, "SW-B2").await.has(7, &[CAM]).read();
+    net::router(&world, "R1", &[("10.20.4.1", CAM)]).await;
+    super::common::until("the map answers in time", || async {
+        let answer = world.ask("places.search", json!({"q": "10.20.4.1"})).await;
+        answer["partial"] == json!([])
+    })
+    .await;
+    let found = hits(&world, json!({"q": "10.20.4.1"})).await;
+    assert_eq!(found[0]["title"], "CAM-GATE", "{found:#?}");
+    assert_eq!(found[0]["kind"], "camera");
+    assert!(text(&found[0]["ref"]).starts_with("gear:"));
+    assert!(text(&found[0]["line"]).starts_with("On SW-B2 Gi1/0/7, alone"));
+    assert_eq!(found[1]["title"], "NVR");
+    // Whose address it is needs no second answer.
+    let found = hits(&world, json!({"q": "10.20.4.10"})).await;
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
 #[tokio::test]
 async fn whoever_is_slow_is_named_and_nobody_waits_for_them() {
     let world = World::with(|builder| {

@@ -417,6 +417,18 @@ fn is_an_address(q: &str) -> bool {
     mac(q).is_some() || q.parse::<std::net::IpAddr>().is_ok()
 }
 
+/// Two spellings of one address.
+fn same_address(one: &str, other: &str) -> bool {
+    match (mac(one), mac(other)) {
+        (Some(one), Some(other)) => one == other,
+        (None, None) => {
+            let ip = |text: &str| text.trim().parse::<std::net::IpAddr>().ok();
+            ip(one).is_some() && ip(one) == ip(other)
+        }
+        _ => false,
+    }
+}
+
 fn view_of(picture: &Picture) -> View<'_> {
     picture.view()
 }

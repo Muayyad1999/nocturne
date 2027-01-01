@@ -3,13 +3,15 @@
 use std::future::Future;
 
 use nocturne_app::{App, AppResult};
-use nocturne_cabling::ident::{Ref, RefKind, same_name};
+use nocturne_cabling::ident::{Names, Ref, RefKind, same_name};
 use nocturne_cabling::model::Tone;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::time::{Instant, timeout_at};
 
-use super::{ANSWERED, Hit, Hits, Matched, PATIENCE, is_an_address, view_of, written};
+use super::{
+    ANSWERED, Hit, Hits, Matched, PATIENCE, is_an_address, same_address, view_of, word, written,
+};
 use crate::picture::Picture;
 use crate::r#where::{self, Where, Word};
 
@@ -49,7 +51,9 @@ pub(super) async fn with_answers(
         .filter(|of| of.is(RefKind::Gear))
         .take(ANSWERED)
         .collect();
-    let bare = (anything && is_an_address(q) && found.is_empty()).then(|| q.to_owned());
+    // Whoever has an address that only begins so is not who was asked about.
+    let whose = found.iter().any(|(_, by)| same_address(&by.text, q));
+    let bare = (anything && is_an_address(q) && !whose).then(|| q.to_owned());
     let places = {
         let (app, picture, bare) = (app.clone(), picture.clone(), bare.clone());
         let refs = asked.clone();
@@ -103,7 +107,22 @@ pub(super) async fn with_answers(
         }
     }
     if let (Some(bare), Some(row)) = (bare, rows.next()) {
-        hits.push(only_an_address(&bare, row));
+        let hit = match row.thing.as_ref().and_then(|thing| thing.of.clone()) {
+            // The router knows its card, and somebody wrote down whose that is.
+            Some(of) => {
+                hits.retain(|hit| hit.of.as_ref() != Some(&of));
+                let kind = word(&view, &of);
+                Hit {
+                    title: view.name(&of),
+                    of: Some(of),
+                    kind,
+                    ..only_an_address(&bare, row)
+                }
+            }
+            None => only_an_address(&bare, row),
+        };
+        hits.insert(0, hit);
+        hits.truncate(limit);
     }
     match names {
         Some(Ok(None)) => {}
