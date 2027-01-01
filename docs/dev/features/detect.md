@@ -34,8 +34,9 @@ silent.
   alert's title, and a rise in severity reaches no channel, so a removed
   master password raised under the key of an open "was set" alert would
   read "was set" and tell nobody. The alert is
-  raised as `{rule: "Detection: <name>", device_id?, severity, title, detail,
-  dedup_key}`; `detail` is the sentence saying what it was decided from.
+  raised as `{rule: "Detection: <name>", device_id?, instance?, severity,
+  title, detail, dedup_key}`; `detail` is the sentence saying what it was
+  decided from, and `instance` the address, where it is about one.
 * It never changes a device, never drafts a change by itself, and never
   triggers a write. A person who wants to act on one opens the device.
 * It says what it was decided from. Syslog and v1/v2c traps are
