@@ -132,9 +132,9 @@ Layer 2
   known of any port which VLAN it is in. Lines to type are offered for a name
   only where the device has a command line that was read.
 * `mac_flapping` — the same MAC learned on different ports between
-  collections on the same switch (possible loop). Skipped where nothing says
-  whether another switch is behind the two ports: no neighbours were read and
-  the agent does not say what the ports carry.
+  collections on the same switch (possible loop). Left undecided, with an open
+  finding as it is, where nothing says whether another switch is behind the two
+  ports: no neighbours were read and nothing says what the ports carry.
 * `stp_root_unexpected` — root bridge for a VLAN is an access-role device.
 
 Layer 3
