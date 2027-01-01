@@ -1,0 +1,72 @@
+[
+ {
+  "name": "the icon comes back with its old number for a name",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "places.say(0)",
+  "new": "places.say(self.firing())",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the icon that comes back is not told the number",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        places.bring_back()?;\n        *self.on_icon.lock() = None;\n        self.paint(places);",
+  "new": "        places.bring_back()?;\n        *self.on_icon.lock() = None;",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "refused words cost the icon",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        if let Err(err) = places.say(0) {\n            // It costs the name, not the icon.\n            tracing::warn!(%err, \"the tray icon's words could not be changed\");\n        }",
+  "new": "        places.say(0)?;",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the icon that comes back is taken to say what it said",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        *self.on_icon.lock() = None;\n        self.paint(places);",
+  "new": "        self.paint(places);",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a hidden icon stays hidden",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        places.bring_back()?;\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the sound item speaks of a browser in the desktop",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "label: noSound(desktop)",
+  "new": "label: noSound(false)",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/statusItem.test.ts"
+ },
+ {
+  "name": "the sound item tells the desktop to click on a page",
+  "file": "ui/src/app/LocalAlerts/statusItem.ts",
+  "old": "`${desktop ? 'This window can play",
+  "new": "`${!desktop ? 'This window can play",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/statusItem.test.ts"
+ },
+ {
+  "name": "the strip speaks of a browser in the desktop",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "=== 'unavailable' ? noSound(apis.desktop) : heldByChoice",
+  "new": "=== 'unavailable' ? noSound(false) : heldByChoice",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/statusItem.test.ts"
+ },
+ {
+  "name": "a test's line speaks of a browser in the desktop",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "=== 'unavailable' ? noSound(apis.desktop) : null",
+  "new": "=== 'unavailable' ? noSound(false) : null",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/statusItem.test.ts"
+ },
+ {
+  "name": "a held-back line speaks of a browser in the desktop",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "status: clickFirst(apis.desktop)",
+  "new": "status: clickFirst(false)",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts src/app/LocalAlerts/statusItem.test.ts"
+ }
+]
