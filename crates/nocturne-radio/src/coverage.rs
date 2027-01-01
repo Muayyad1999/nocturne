@@ -66,9 +66,10 @@ pub fn with_the_monitors(own: DeviceCoverage, theirs: Option<&DeviceCoverage>) -
         ReadState::Failed => theirs
             .at
             .is_none_or(|at| own.at.is_none_or(|own| at >= own)),
+        // Of one and the same read the rows themselves say more.
         ReadState::Ok | ReadState::NoRadio => theirs
             .at
-            .is_some_and(|at| own.at.is_none_or(|own| at >= own)),
+            .is_some_and(|at| own.at.is_none_or(|own| at > own)),
     };
     if !counts {
         return own;

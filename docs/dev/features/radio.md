@@ -43,9 +43,11 @@ crate reaches it in one file, `src/documents.rs`, which knows its own three
 collections and no other. The same tests hold that.
 
 A call gets ten seconds. One that is not in the build, that fails or that
-does not come back never fails the answer it was for: what it would have
-added is missing, and `gaps` says so in a sentence. Nothing is concluded from
-a silence. In particular a reach is `unknown` without `changes.reach`, never
+does not come back does not fail the answer it was for: what it would have
+added is missing, and `gaps` says so in a sentence. Three things cannot be
+done without an answer and are refused: anything at all before the inventory
+has been read once, a refresh whose reading does not begin, and deleting a
+link (below). Nothing is concluded from a silence. In particular a reach is `unknown` without `changes.reach`, never
 `direct`. A neighbour that is absent or stuck is asked once for an answer,
 not once for each of its rows.
 
@@ -196,9 +198,10 @@ change `state`. `problem_only` asks for the links that are held or have one.
 
 ## History
 
-A row is written when a read shows another frequency or another width than
-the one before it; `at` is the time of that read, so the move happened no
-later than that. A width that was not read is not a width that changed. The
+A row is written when a read shows another channel than the one before it:
+another frequency, another width, or another place in it for the control
+channel. `at` is the time of that read, so the move happened no later than
+that. A width that was not read is not a width that changed. The
 first row says where the link was first seen and has no `from`. A thousand
 rows are kept for each link, and they go with it.
 
@@ -235,7 +238,7 @@ is not known is `null`.
 
 | Method | Params → Result |
 |---|---|
-| `radio.links` | `{site?, device_id?, control?, state?, problem_only?, limit?: 100, cursor?}` → `{rows: [LinkSummary], next_cursor, not_point_to_point: [Sector], unpaired+: [Unpaired], coverage: {devices: [DeviceCoverage]}, gaps+: [String]}`. Rows by name, numbers in names as numbers. A link is of a site or a device with either end. `device_id` takes an id, a name or an address; one that nothing has is `not_found`. `limit` is brought into 1 to 500. What stands beside the rows is narrowed by `site` and `device_id` and by nothing else, and is the same on every page, except for the sentence of `gaps` about how this page's radios are reached |
+| `radio.links` | `{site?, device_id?, control?, state?, problem_only?, limit?: 100, cursor?}` → `{rows: [LinkSummary], next_cursor, not_point_to_point: [Sector], unpaired+: [Unpaired], coverage: {devices: [DeviceCoverage]}, gaps+: [String]}`. Rows by name, numbers in names as numbers. A link is of a site or a device with either end. `device_id` takes an id, a name or an address; one that nothing has is `not_found`. `limit` is brought into 1 to 500. `not_point_to_point`, `unpaired` and `coverage` are narrowed by `site` and `device_id` and by nothing else, and are the same on every page; `gaps` is about everything there is, and about how this page's radios are reached |
 | `radio.link.get` | `{id}` → `{link: RadioLink, ends: [EndStatus; 2], reach: [Reach; 2], evaluation, proofs: [Proof], ladder: [{rung, done, missing}], gaps+: [String]}`. `proofs` and `reach` are the change engine's own answers; the ladder is worked out from the proofs |
 | `radio.link.save` | `{id?, name?, ends?: [End; 2], sync_group?, policy?}` → `RadioLink`. See below. Audited |
 | `radio.link.delete` | `{id}` → `{deleted: true}`. `conflict` while a radio change of the link is being applied, and `unavailable` when the change engine cannot say whether one is. Audited |
@@ -281,7 +284,8 @@ read is not made up, and `to_mhz` always says the frequency.
 `coverage` has every device the question is about, so that nobody has to
 guess what the absence of a radio means. A read this feature has seen and
 the monitor's own word about the device (`monitor.radio`) are put together,
-and the later of the two counts; `held` is the monitor's.
+and the later of the two counts; about one and the same read it is this
+feature's, which has the rows. `held` is the monitor's.
 
 `not_point_to_point` has every master with several stations, also one that
 is an end of a link. `unpaired` has every other radio that is no end of one,
@@ -291,15 +295,16 @@ that is on two devices, a pair a person took apart, a radio that is switched
 off, what keeps the master a slave is connected to from being its other end.
 An access point on top of a radio is left out while nobody is on it.
 
-The reach in the list is as old as a minute; on the page of a link it is
-asked for each time.
+The reach in the list can be a minute old; on the page of a link it is asked
+for each time.
 
 ### `radio.link.save`
 
 Without `id` it makes a link and needs `ends`, the master first. With `id`
-what is not given stays as it is; `null` (or an empty name) takes away. Keys
-it does not know are refused, those of an end and of `policy` as well, so
-that a misspelt one is not silently nothing.
+what is not given stays as it is. `null` takes away a name or a group (so
+does an empty text), a commitment and the excluded ranges; anywhere else it
+is the same as not given. Keys it does not know are refused, those of an end
+and of `policy` as well, so that a misspelt one is not silently nothing.
 
 An end is `{device_id, interface?, mac?}`: a device by id, name or address,
 and its radio interface. The interface is looked up among the radios that
@@ -328,6 +333,11 @@ reports. Naming other radios makes the link `manual` and keeps its id and
 its history. Any save accepts the link: what had been seen of its master
 until then has been answered, whatever the clock has done since.
 
+Names, of a link, a group or an address, are one line of at most 120
+characters. A commitment is more than 0; a link without one has none. An
+excluded range runs from its lower frequency to its higher one, and there are
+at most 64. Anything else is refused with `invalid`.
+
 `policy` can only narrow what will be recommended; nothing in it is a
 permission. Nothing reads it yet.
 
@@ -344,7 +354,8 @@ pairs again. Cancelling it cancels the reading. Its result:
 `{asked, failed: [{device_id, name, error}], incomplete: [{…}], skipped:
 [{device_id, name, why}], made: [{id, name}], links}`
 
-`failed` are reads that did not work; they are kept as the state of that
+`made` are the links there are now and were not when it began, `links` is how
+many there are. `failed` are reads that did not work; they are kept as the state of that
 device's coverage until a later read answers them. A device the reading did
 not come to, because somebody stopped it, is among them as well, and its
 coverage stays what it was: it has not failed. When nothing at all was read

@@ -584,6 +584,17 @@ async fn what_is_not_given_stays_as_it_is_and_null_takes_it_away() {
         "nor is anything new"
     );
     assert_eq!(net.audited("radio.link.save").await.len(), 3);
+    for none in [json!([]), json!(null)] {
+        for given in [json!([[5250, 5330]]), none] {
+            let kept = if given.is_null() {
+                json!([])
+            } else {
+                given.clone()
+            };
+            let saved = save(json!({"policy": {"exclude_mhz": given}})).await;
+            assert_eq!(saved["policy"]["exclude_mhz"], kept);
+        }
+    }
     let refused = net
         .refused("radio.link.save", json!({"id": "nowhere", "name": "x"}))
         .await;

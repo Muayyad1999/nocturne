@@ -557,8 +557,8 @@ async fn a_row_that_does_not_fit_the_model_leaves_the_count_unknown() {
     );
     net.read_radios(&tower, &[json!({"interface": "wlan1"})])
         .await;
-    let page = net.list().await;
-    let entry = &page["coverage"]["devices"][0];
+    let covered = async || net.list().await["coverage"]["devices"][0].clone();
+    let entry = covered().await;
     assert_eq!(
         entry["state"], "failed",
         "a radio that was not understood is not no radio"
@@ -567,6 +567,13 @@ async fn a_row_that_does_not_fit_the_model_leaves_the_count_unknown() {
         entry["error"],
         "1 of the 1 radios it reported came in a form that could not be understood"
     );
+    // The monitor finds none in the very same read, and then in a later one.
+    let at = entry["at"].as_i64().expect("when it was read");
+    let none = |at: i64| json!({"device_id": tower, "state": "no_radio", "at": at, "unverified": false, "error": null});
+    net.others.monitored(vec![], vec![none(at)]);
+    assert_eq!(covered().await, entry);
+    net.others.monitored(vec![], vec![none(at + 1)]);
+    assert_eq!(covered().await["state"], "no_radio");
 }
 
 #[tokio::test(start_paused = true)]

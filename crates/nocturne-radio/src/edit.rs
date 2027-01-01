@@ -75,7 +75,8 @@ struct PolicyInput {
     committed_down_bps: Option<Option<u64>>,
     #[serde(deserialize_with = "said")]
     committed_up_bps: Option<Option<u64>>,
-    exclude_mhz: Option<Vec<(u32, u32)>>,
+    #[serde(deserialize_with = "said")]
+    exclude_mhz: Option<Option<Vec<(u32, u32)>>>,
     evaluate: Option<bool>,
 }
 
@@ -118,7 +119,8 @@ impl PolicyInput {
             &mut policy.committed_down_bps,
         )?;
         bits(self.committed_up_bps, "up", &mut policy.committed_up_bps)?;
-        if let Some(ranges) = self.exclude_mhz {
+        if let Some(given) = self.exclude_mhz {
+            let ranges = given.unwrap_or_default();
             if ranges.len() > MOST_RANGES {
                 return Err(AppError::invalid(format!(
                     "no more than {MOST_RANGES} ranges can be excluded"
