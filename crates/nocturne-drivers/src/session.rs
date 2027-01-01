@@ -19,8 +19,9 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::detect::{self, Detection};
 use crate::policy::CommandClass;
-use crate::profile::Platform;
+use crate::profile::{Platform, Registry};
 use crate::term::Screen;
 
 /// A duplex byte stream to a device's CLI.
@@ -43,6 +44,12 @@ pub enum DriverError {
         seconds: u64,
         last_output: String,
     },
+    /// It went on answering for longer, or with more, than any command may.
+    #[error("`{command}` was stopped: it had not ended after {limit}")]
+    Endless { command: String, limit: String },
+    /// An earlier command left the session in a state nobody knows.
+    #[error("nothing more is sent in this session: {0}. Connect again to go on")]
+    Ended(String),
     #[error("login failed: {0}")]
     AuthFailed(String),
     #[error("could not enter privileged mode: {0}")]
@@ -128,6 +135,47 @@ impl ConfigResult {
     }
 }
 
+impl DriverError {
+    /// Whether nothing can be sent in the session any more.
+    pub fn ends_session(&self) -> bool {
+        matches!(
+            self,
+            DriverError::Channel(_)
+                | DriverError::Closed { .. }
+                | DriverError::Timeout { .. }
+                | DriverError::Endless { .. }
+                | DriverError::Ended(_)
+        )
+    }
+}
+
+/// What a command may take in all, beside how long the device may be silent.
+struct Budget {
+    command: String,
+    until: Instant,
+    bytes: usize,
+}
+
+/// The type was worked out earlier, and an answer may show that the device is
+/// another one by now.
+struct Doubt {
+    registry: Arc<Registry>,
+    tell: Box<dyn Fn(&Detection) + Send + Sync>,
+}
+
+/// Takes the place of a channel that was hung up.
+struct HungUp;
+
+#[async_trait]
+impl Channel for HungUp {
+    async fn send(&mut self, _: &[u8]) -> Result<(), String> {
+        Err("the session has ended".into())
+    }
+    async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+}
+
 /// How long the device must stay quiet after its first prompt for the login to count as done.
 const SETTLE: Duration = Duration::from_millis(150);
 
@@ -159,6 +207,11 @@ pub struct CliSession {
     last_sent: String,
     /// What the device showed before its first prompt (banner, message of the day).
     login_screen: String,
+    /// Why this session ended, if a command did not come back from the device.
+    ended: Option<String>,
+    /// What is left for the command that runs now.
+    budget: Option<Budget>,
+    doubt: Option<Doubt>,
 }
 
 impl CliSession {
@@ -181,6 +234,9 @@ impl CliSession {
             warnings: Vec::new(),
             last_sent: String::new(),
             login_screen: String::new(),
+            ended: None,
+            budget: None,
+            doubt: None,
         };
         session.login(credentials, options.login_timeout).await?;
         session.prepare(credentials, options).await?;
@@ -188,7 +244,10 @@ impl CliSession {
     }
 
     /// Enter privileged mode and run the profile's `cli.init` commands, as far as `options` ask.
-    async fn prepare(
+    /// What a login does after the first prompt: privileged mode and the
+    /// commands of `cli.init`, as far as `options` asks for them. For a caller
+    /// that looked at the login screen before it let the type send anything.
+    pub async fn prepare(
         &mut self,
         credentials: &Credentials,
         options: &SessionOptions,
@@ -199,18 +258,11 @@ impl CliSession {
         if options.init {
             let init = self.platform.profile.cli.init.clone();
             for command in init {
-                // Failing to turn paging off is survivable: the pager is handled anyway.
-                if let Err(err) = self
-                    .roundtrip(&command, self.default_timeout(), false)
-                    .await
-                {
-                    match err {
-                        DriverError::Timeout { .. } => {
-                            self.warnings.push(format!("`{command}` did not complete"))
-                        }
-                        other => return Err(other),
-                    }
-                }
+                // That the device refuses it is survivable: the pager is
+                // handled anyway. That it says nothing is not, since nobody
+                // knows then what reads the next line.
+                self.roundtrip(&command, self.default_timeout(), false)
+                    .await?;
             }
         }
         Ok(())
@@ -269,7 +321,42 @@ impl CliSession {
     /// Send an empty line and wait for the prompt. Anything still arriving
     /// from an earlier command is discarded, so the next command starts clean.
     pub async fn sync(&mut self) -> Result<(), DriverError> {
-        self.sync_within(self.default_timeout()).await
+        self.still_open()?;
+        match self.sync_within(self.default_timeout()).await {
+            Err(err) if err.ends_session() => {
+                self.end("the device shows no prompt", false).await;
+                Err(err)
+            }
+            done => done,
+        }
+    }
+
+    /// Why nothing can be sent in this session any more, if that is so.
+    pub fn ended(&self) -> Option<&str> {
+        self.ended.as_deref()
+    }
+
+    fn still_open(&self) -> Result<(), DriverError> {
+        match &self.ended {
+            Some(why) => Err(DriverError::Ended(why.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Hang up. What was running may be waiting for keys, a pager or a
+    /// question for instance, and would take the next command for them.
+    /// Whoever wants to go on connects again.
+    async fn end(&mut self, why: &str, interrupt: bool) {
+        if interrupt {
+            // So that the device does not go on with it after we are gone: some
+            // keep a command running whose terminal went away. Ctrl+C is what
+            // stops one on every CLI, and it confirms nothing.
+            let _ = self.send_raw(b"\x03").await;
+            // Dropping the channel can overtake what was just sent.
+            let _ = tokio::time::timeout(SETTLE, self.channel.recv()).await;
+        }
+        self.ended = Some(why.to_string());
+        self.channel = Box::new(HungUp);
     }
 
     async fn sync_within(&mut self, wait: Duration) -> Result<(), DriverError> {
@@ -309,6 +396,39 @@ impl CliSession {
         self.mode
     }
 
+    /// Compare the answers with what the types of `registry` are told by. When
+    /// one shows that this is a device of another type, `tell` is called and
+    /// the session ends: what it took for a read was judged by the wrong type.
+    pub fn doubt(
+        &mut self,
+        registry: Arc<Registry>,
+        tell: impl Fn(&Detection) + Send + Sync + 'static,
+    ) {
+        self.doubt = Some(Doubt {
+            registry,
+            tell: Box::new(tell),
+        });
+    }
+
+    async fn check_type(&mut self, command: &str, output: &str) -> Result<(), DriverError> {
+        let Some(doubt) = &self.doubt else {
+            return Ok(());
+        };
+        let Some(other) = detect::contradicts(&doubt.registry, &self.platform, command, output)
+        else {
+            return Ok(());
+        };
+        (doubt.tell)(&other);
+        let why = format!(
+            "the device was taken for `{}` and is another one now: it looks like `{}` ({})",
+            self.platform.id(),
+            other.profile_id,
+            other.evidence
+        );
+        self.end(&why, false).await;
+        self.still_open()
+    }
+
     /// The hostname shown in the prompt.
     pub fn hostname(&self) -> &str {
         &self.host
@@ -338,6 +458,7 @@ impl CliSession {
     ) -> Result<CommandOutput, DriverError> {
         let started = Instant::now();
         let output = self.roundtrip(command, idle, false).await?;
+        self.check_type(command, &output).await?;
         let error = self.platform.find_error(&output, false).map(str::to_string);
         Ok(CommandOutput {
             command: command.to_string(),
@@ -492,7 +613,7 @@ impl CliSession {
     /// Say goodbye politely and drop the channel.
     pub async fn close(mut self) {
         let exit = self.platform.profile.cli.exit.clone();
-        if !exit.is_empty() {
+        if !exit.is_empty() && self.ended.is_none() {
             let _ = self.send_line(&exit, false).await;
         }
     }
@@ -722,6 +843,37 @@ impl CliSession {
         idle: Duration,
         config_answers: bool,
     ) -> Result<String, DriverError> {
+        self.still_open()?;
+        let cli = &self.platform.profile.cli;
+        self.budget = Some(Budget {
+            command: first_line(command).to_string(),
+            until: Instant::now() + Duration::from_secs(cli.longest_s.clamp(1, 86_400)).max(idle),
+            bytes: cli.most_mb.clamp(1, 1024) * 1024 * 1024,
+        });
+        let result = self.run(command, idle, config_answers).await;
+        self.budget = None;
+        if let Err(err) = &result
+            && err.ends_session()
+        {
+            let first = first_line(command);
+            let (why, running) = match err {
+                DriverError::Timeout { .. } => (format!("`{first}` got no answer"), true),
+                DriverError::Endless { limit, .. } => {
+                    (format!("`{first}` had not ended after {limit}"), true)
+                }
+                _ => (format!("the connection broke during `{first}`"), false),
+            };
+            self.end(&why, running).await;
+        }
+        result
+    }
+
+    async fn run(
+        &mut self,
+        command: &str,
+        idle: Duration,
+        config_answers: bool,
+    ) -> Result<String, DriverError> {
         self.drain().await;
         self.screen.clear_current_line();
         self.send_line(command, false).await?;
@@ -736,6 +888,26 @@ impl CliSession {
             .await?;
         self.adopt_prompt(&seen.line, false);
         Ok(strip_echo(seen.lines, command))
+    }
+
+    /// What the running command has used up, if it is over its limit.
+    fn over_budget(&mut self, received: usize) -> Result<(), DriverError> {
+        let cli = &self.platform.profile.cli;
+        let Some(budget) = &mut self.budget else {
+            return Ok(());
+        };
+        let limit = match budget.bytes.checked_sub(received) {
+            None => format!("{} MB of output", cli.most_mb),
+            Some(_) if Instant::now() >= budget.until => format!("{} seconds", cli.longest_s),
+            Some(left) => {
+                budget.bytes = left;
+                return Ok(());
+            }
+        };
+        Err(DriverError::Endless {
+            command: budget.command.clone(),
+            limit,
+        })
     }
 
     /// Read until the line being drawn satisfies one of `targets`.
@@ -830,6 +1002,7 @@ impl CliSession {
                             text: String::from_utf8_lossy(&data).into_owned(),
                         });
                     }
+                    self.over_budget(data.len())?;
                     self.screen.feed(&data);
                 }
             }
@@ -878,8 +1051,10 @@ impl CliSession {
 
     /// Swallow output that arrived between commands (log messages, redrawn prompts).
     async fn drain(&mut self) {
-        while let Ok(Ok(Some(data))) =
-            tokio::time::timeout(Duration::from_millis(2), self.channel.recv()).await
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until
+            && let Ok(Ok(Some(data))) =
+                tokio::time::timeout(Duration::from_millis(2), self.channel.recv()).await
         {
             if let Some(tap) = &self.tap {
                 let _ = tap.send(Transcript::Received {

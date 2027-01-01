@@ -193,12 +193,18 @@ policy:
     # configuration mode `show` displays the candidate. `show configuration`
     # is also how this profile fetches a backup. A writing output modifier
     # (`| save`, `| tee`) is caught by the policy engine, not by this pattern.
-    - '^show\s+\S'
+    - '^sh(?:o(?:w)?)?(?:\s|$)'
     # Diagnostics. They send packets and change nothing.
     - '^(?:ping|traceroute)\s+\S'
     # Reading the file system. `file copy`, `file delete`, `file rename` and
-    # `file archive` are deliberately not here.
-    - '^file\s+(?:list|show|compare|checksum)\s+\S'
+    # `file archive` are deliberately not here. What is shown is a log, or a
+    # file named without wildcards: `file show /etc/mast*` shows the passwords
+    # without naming them, and `file show ftp://…` calls another machine
+    # ("file show" and "Format for Specifying Filenames and URLs", juniper.net).
+    - '^file\s+list(?:\s+(?:detail|recursive)|\s+(?:re\d:|fpc\d+:|node\d:)?/?[\w.\-]+(?:/[\w.\-]+)*/?)*$'
+    - '^file\s+show\s+(?:(?:re\d:|fpc\d+:|node\d:)?/(?:var/(?:log|tmp)|config)/|\w)[\w.\-]*(?:/[\w.\-]+)*(?:\s+encoding\s+(?:raw|base64))?$'
+    - '^file\s+compare\s+files(?:\s+(?:/(?:var/(?:log|tmp)|config)/|\w)[\w.\-]*(?:/[\w.\-]+)*){2}(?:\s+(?:context|ignore-white-space))*$'
+    - '^file\s+checksum\s+[\w\-]+\s+/?[\w.\-]+(?:/[\w.\-]+)*$'
     # The only `set` that is a read: these are CLI settings of this session,
     # and this is how `cli.init` turns the pager off. Anchored so that it can
     # never be confused with `set interfaces …`, which is a configuration
@@ -229,12 +235,27 @@ policy:
     - '^(?:start\s+shell\b|op\b)'
     - '^file\s+(?:delete|copy|rename|archive)\b'
     - '^test\s+\S'
+  runs:
+    - '^run\s+'
   change:
-    - match: '^ping\s(?:.*\s)?count\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    # The CLI completes an option at the blank after it, so `cou 5` is
+    # `count 5`, and every one is compared by its beginning.
+    - match: '^ping\s'
+      unless: '^ping\s.*\s(?:cou?n?t?\s+\d+|ra\w*)(?:\s|$)'
+      says: 'goes on until somebody stops it; `ping 10.0.0.1 count 5` is a read'
+    - match: '^ping\s(?:.*\s)?co\w*\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
-    - match: '^(?:ping|traceroute)\s(?:.*\s)?(?:interval|wait)\s+(?:0+(?:\.\d*)?|\.\d+)(?:\s|$)'
+    - match: '^(?:ping|traceroute)\s(?:.*\s)?(?:in\w*|w\w*)\s+(?:0+(?:\.\d*)?|\.\d+)(?:\s|$)'
       says: 'sends packets without waiting between them; a second or more is a read'
-    - match: '^file\s+\S+\s.*(?:master\.passwd|spwd\.db|/\.ssh\b|ssh_host_|_key\b|\.(?:pem|key|p12)\b)'
+    # "traceroute monitor": a screen that is drawn again and again.
+    - match: '^traceroute\s+m(?:o(?:n(?:i(?:t(?:o(?:r)?)?)?)?)?)?(?:\s|$)'
+      says: 'is a screen that goes on until somebody stops it; `traceroute 10.0.0.1` is a read'
+    - match: '^file\s.*\.\.'
+      says: 'climbs out of a folder with `..`; name the file from the top'
+    - match: '^file\s.*\w:/?/'
+      unless: '^file\s+\S+(?:\s+\S+)*\s+(?:re|fpc|node)\d+:/[^:]*$'
+      says: 'makes the device call another machine; it may take a saved login along'
+    - match: '^file\s+\S+\s.*(?:master\.passwd|spwd\.db|[\s/]\.ssh\b|[\s/]id_[a-z]|ssh_host_|_key\b|\.(?:pem|key|p12)\b)'
       says: 'reads a file that holds keys or passwords'
   # "Filtering Operational Command Output" (Junos OS CLI User Guide): which
   # filters there are, that they combine, and that an expression with "any
@@ -245,19 +266,21 @@ policy:
     quotes: {'"': ''}
     escape: '\'
     short_filters: true
+    # From configuration mode, a command of the operational mode.
+    lead: 'run'
     filters:
       compare: '(?:rollback\s+\d+)?'
       count: ''
       display: '[\w\-]+(?:\s+[\w\-]+)*'
       except: {}
       find: {}
-      hold: ''
       last: '\d*'
       match: {}
       no-more: ''
       resolve: '(?:full-names)?'
       trim: '\d+'
       append: {does: writes a file}
+      hold: {does: waits at the end of the output for a key}
       clipboard: {does: changes the clipboard of the session}
       refresh: {does: goes on until somebody stops it}
       request: {does: sends what is printed to the terminals of other people}

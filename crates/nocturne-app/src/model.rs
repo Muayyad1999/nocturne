@@ -108,6 +108,30 @@ pub struct DeviceState {
     pub facts_at: Option<i64>,
     /// Profile chosen by auto-detection when the device's own is empty.
     pub detected_profile: Option<String>,
+    /// What the device showed when it was asked what it is. A device that
+    /// shows something else may be another one, and is asked again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected_from: Option<Greeting>,
+}
+
+impl DeviceState {
+    /// Nothing says any more what type this device is.
+    pub fn forget_type(&mut self) {
+        self.detected_profile = None;
+        self.detected_from = None;
+    }
+}
+
+/// What a device shows before anything is asked of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Greeting {
+    /// How its SSH server names itself.
+    pub server: Option<String>,
+    /// The type its banner and first screen look like.
+    pub looks_like: Option<String>,
+    /// The name in its prompt.
+    pub hostname: String,
 }
 
 /// A device together with its state, as lists show it.

@@ -712,12 +712,7 @@ impl Outputs<'_> {
         let result = match self.runner.run(command).await {
             Ok(output) => Ok(output),
             Err(err) => {
-                if matches!(
-                    err,
-                    DriverError::Timeout { .. }
-                        | DriverError::Closed { .. }
-                        | DriverError::Channel(_)
-                ) {
+                if err.ends_session() {
                     self.lost = Some(command.to_string());
                 }
                 Err(match err {

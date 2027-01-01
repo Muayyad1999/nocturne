@@ -164,6 +164,10 @@ pub struct Cli {
     pub unsolicited: Vec<String>,
     /// Seconds without output before a command is considered hung.
     pub timeout_s: u64,
+    /// Seconds a command may take in all, however much it prints meanwhile.
+    pub longest_s: u64,
+    /// Megabytes a command may print.
+    pub most_mb: usize,
 }
 
 impl Default for Cli {
@@ -182,6 +186,10 @@ impl Default for Cli {
             answers: Vec::new(),
             unsolicited: Vec::new(),
             timeout_s: 30,
+            // `show tech-support` of a large chassis takes minutes, and a
+            // configuration of 30 MB has not been seen yet.
+            longest_s: 900,
+            most_mb: 32,
         }
     }
 }
@@ -1120,6 +1128,7 @@ impl Platform {
         origin: Origin,
         source: String,
         expressions: &Expressions,
+        unknown: Option<&Policy>,
     ) -> Result<Platform, ProfileError> {
         let mut problems: Vec<String> = Vec::new();
         let fallback = || Regex::new("$^").expect("never-matching pattern");
@@ -1217,8 +1226,23 @@ impl Platform {
                         "detect.probes[{index}].command: a probe must be read-only, and {}",
                         verdict.reason
                     ));
+                } else if let Some(unknown) = unknown {
+                    // Nor do they have this type yet, so its own policy says
+                    // nothing about them: what reads here can reboot there.
+                    let verdict = unknown.classify(command);
+                    if verdict.class != crate::policy::CommandClass::ReadOnly {
+                        problems.push(format!(
+                            "detect.probes[{index}].command: a probe is sent to devices of any \
+                             make, so it must be a read on an unknown device (`{}`) as well, and {}",
+                            crate::detect::GENERIC,
+                            verdict.reason
+                        ));
+                    }
                 }
             }
+        }
+        if policy_usable {
+            crate::own_lines::check(&profile, &policy, &mut problems);
         }
         if origin == Origin::User && profile.maturity == Maturity::Verified {
             problems.push(
@@ -1544,7 +1568,8 @@ impl Registry {
                 ))
             })
             .collect();
-        pending.sort();
+        // The type of an unknown device comes first: every probe is judged by it.
+        pending.sort_by_key(|(path, _)| (!path.starts_with(crate::detect::GENERIC), path.clone()));
 
         // Parents must load before children; keep sweeping until nothing more loads.
         let mut errors = Vec::new();
@@ -1673,11 +1698,16 @@ impl Registry {
 
         let profile: Profile =
             serde_yaml_ng::from_value(merged.clone()).map_err(|err| fail(&id, err.to_string()))?;
+        let unknown = self.get(crate::detect::GENERIC).filter(|_| {
+            // The type of an unknown device is not judged by what it replaces.
+            id != crate::detect::GENERIC
+        });
         let platform = Arc::new(Platform::compile(
             profile,
             origin,
             yaml.to_string(),
             &self.expressions,
+            unknown.as_deref().map(Platform::policy),
         )?);
         self.merged.insert(id.clone(), Arc::new(merged));
         self.platforms.insert(id, platform.clone());

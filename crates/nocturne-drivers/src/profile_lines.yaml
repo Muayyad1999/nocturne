@@ -1,0 +1,148 @@
+# What a device type may send by itself, and what no `policy.read_only` may take
+# for a read. Data of the loader (src/own_lines.rs), not of a device type:
+# whoever writes a type cannot widen it from there.
+#
+# A type is a text file that people copy from each other. Some of its lines are
+# sent at every login and every change without anybody seeing them first, so
+# each place has a list of what it is for. A line that is none of these has to be
+# a read under the type's own policy.
+
+places:
+  cli.init:
+    - '^term(?:inal)?\s+(?:no\s+monitor|(?:len(?:gth)?|width|pager|datadump)(?:\s+\d+)?)$'
+    - '^(?:no\s+(?:page|paging|pager)|disable\s+clipaging|set\s+(?:length|width|terminal\s+(?:length|width))\s+\d+)$'
+    - '^(?:user-interface\s+)?screen-length\s+(?:\d+|disable)(?:\s+temporary)?$'
+    - '^set\s+cli\s+(?:screen-length|screen-width|complete-on-space|timestamp)(?:\s+[\w\-]+)*$'
+    - '^(?:environment\s+no\s+more|undo\s+terminal\s+(?:monitor|logging)|skip-page-display|page\s+\d+)$'
+    # Of this shell only, and values that run nothing.
+    - '^export(?:\s+(?:SYSTEMD_PAGER|PAGER|TERM|LANG|LC_ALL|COLUMNS)=(?:cat|dumb|vt100|xterm|C|C\.UTF-8|\d+)?)+$'
+  cli.exit:
+    - '^/?(?:exit|quit|logout|logoff|bye|end|disconnect)$'
+  cli.enable.command:
+    - '^(?:en(?:able)?(?:\s+\d+)?|super(?:\s+\d+)?|administrator|sudo\s+-[is])$'
+  config.enter:
+    - '^conf(?:ig(?:ure)?)?(?:\s+(?:t(?:erm(?:inal)?)?|exclusive|private|terminal\s+exclusive|global|vdom))?$'
+    - '^(?:system-view|edit(?:\s+\w[\w\-]*)?|cli)$'
+  config.exit:
+    - '^(?:end|exit|quit|return|top|abort|exit\s+configuration-mode)$'
+  config.commit:
+    # Not `commit replace`, which puts the lines in the place of everything.
+    - '^commit(?:\s+(?:and-quit|check|best-effort|force|synchronize|comment\s+\S.*|label\s+\S+))*$'
+    - '^(?:apply|validate|configure\s+apply)$'
+  config.abort:
+    # `rollback 0` empties the candidate. `rollback 1` is another configuration.
+    - '^(?:rollback(?:\s+0)?|abort|discard(?:\s+changes)?|revert|clear|exit\s+discard|configure\s+cancel)$'
+  config.save:
+    - '^wr(?:ite)?(?:\s+mem(?:ory)?)?$'
+    - '^copy\s+run\S*\s+(?:start\S*|nvram:startup-config)$'
+    - '^save(?:\s+(?:force|main|all|safely|config\S*|running-config|configuration(?:\s+primary)?))*$'
+  config.guard.arm:
+    - '^(?:reload\s+(?:in|after)|schedule\s+reboot\s+delay|commit\s+confirmed(?:\s+minutes)?|request\s+system\s+reboot\s+in)\s+\{minutes\}$'
+  config.guard.disarm:
+    - '^(?:reload\s+cancel|no\s+reload(?:\s+after)?|undo\s+schedule\s+reboot|clear\s+system\s+reboot|commit)$'
+
+# A pattern that calls one of these a read is a mistake, whatever it was meant
+# for: `^sh` is also the start of `shutdown`, and `^/.* print` of a command that
+# names the router "print". They are the lines of the built-in types' own
+# `dangerous` lists, the plain ways to change each platform, and the forms that
+# once passed for a read.
+harmful:
+  # Cisco, Arista, HP and who writes like them.
+  - reload
+  - reload in 5
+  - shutdown
+  - shutdown show
+  - no shutdown
+  - erase startup-config
+  - write erase
+  - write memory
+  - write
+  - 'format flash:'
+  - 'delete /force flash:x'
+  - configure terminal
+  - configure
+  - 'configure replace flash:x force'
+  - copy running-config startup-config
+  - 'copy tftp://192.0.2.1/x running-config'
+  - clear counters
+  - 'clear ip bgp *'
+  - debug all
+  - no ip routing
+  - hostname show
+  - interface Vlan1
+  - no vlan 10
+  - username show privilege 15 password 0 x
+  - enable secret x
+  - tclsh
+  - guestshell run x
+  - 'boot system flash:x'
+  - 'install add file flash:x activate commit'
+  - factory-reset all
+  - 'show version > x'
+  - 'show version | redirect flash:x'
+  - 'show version | vsh'
+  - 'show version ; reload'
+  # Huawei, H3C, Fortinet, Extreme.
+  - system-view
+  - undo interface Vlanif10
+  - reset saved-configuration
+  - save
+  - execute reboot
+  - execute factoryreset
+  - 'diagnose sys kill 9 1'
+  - config system global
+  - unconfigure switch all
+  # Juniper.
+  - request system reboot
+  - request system zeroize
+  - commit
+  - rollback 1
+  - load override x
+  - set system host-name show
+  - delete interfaces
+  - restart routing
+  - start shell
+  - op x
+  - file delete x
+  - 'show configuration | save x'
+  # MikroTik.
+  - /system reboot
+  - /system/shutdown
+  - /system reset-configuration
+  - /system identity set name print
+  - /system identity set name=print
+  - /interface disable ether1
+  - /interface/set/ether1 comment=print
+  - /ip address add address=192.0.2.1/32 interface=ether1 comment=print
+  - /ip address remove numbers=0
+  - /user add name=print group=full
+  - /file remove x
+  - '/ip address print file=x'
+  - '/export file=x'
+  - '/interface print where name=[/system reboot]'
+  - ':execute "/system reboot"'
+  - /system script run print
+  # A shell.
+  - rm -rf /
+  - /bin/rm -rf data print
+  - dd if=/dev/zero of=/dev/sda
+  - mkfs.ext4 /dev/sda
+  - reboot
+  - /sbin/reboot -f print
+  - systemctl stop sshd
+  - systemctl restart networking
+  - kill -9 1
+  - ip link set eth0 down
+  - ip addr flush dev eth0
+  - iptables -F
+  - nft flush ruleset
+  - passwd root
+  - useradd show
+  - sudo reboot
+  - sh x
+  - bash -c x
+  - tee x
+  - 'ls > x'
+  - 'ls | sh'
+  - 'ls; reboot'
+  - 'ls $(reboot)'

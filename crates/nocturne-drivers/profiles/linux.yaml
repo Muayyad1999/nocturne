@@ -73,9 +73,10 @@ cli:
     username_prompt: '(?i)^\s*(?:login|user ?name):\s*$'
     password_prompt: "(?i)^\\s*(?:[\\w.\\-]+@[\\w.\\-]+'s )?password:\\s*$"
     failure: '(?i)(?:permission denied|authentication failure|login incorrect|access denied)'
-  # Nothing is sent after login. Setting PS1 or TERM would change the
-  # shell's environment, and this profile only reads.
-  init: []
+  # `systemctl` and its like hand a long answer to a pager, which waits for a
+  # key at the end of it. These two names are known to this session only.
+  init:
+    - export SYSTEMD_PAGER=cat PAGER=cat
   # If the login shell starts a pager for something, space pages on.
   pager:
     pattern: '(?i)^\s*(?:--More--|\(END\)|lines \d+-\d+)\s*$'
@@ -119,6 +120,11 @@ config:
   secrets:
     - '(?i)\b(?:password|passwd|secret|token|api[_-]?key)\s*[=:]\s*(?P<secret>\S+)'
     - '(?i)\bPSK="(?P<secret>[^"]*)"'
+    - '(?i)\bwpa-(?:psk|passphrase|password)\s+(?P<secret>\S+)'
+    # Keys of the kernel: `sysctl -a` as root, and `ss -ti`, which shows the
+    # one a BGP session is signed with.
+    - '\b(?:tcp_fastopen_key|stable_secret)\s*=\s*(?P<secret>\S+)'
+    - '\bmd5keys:(?P<secret>\S+)'
 
 policy:
   # The command line is a shell line, read by the shell's own rules: every
@@ -156,16 +162,17 @@ policy:
     - '^dmidecode(?:\s+(?:-q|-t\s*[\w,]+|-s\s*[\w\-]+))*$'
     - '^lsb_release(?:\s+-[acdirsv]+)*$'
     # A delay without a count goes on for ever, and so does `free -s`.
-    - '^free(?:\s+-(?:[bghklmtvw]+|-(?:human|mega|giga|mebi|gibi|total|wide|si)))*$'
+    - '^free(?:\s+-(?:[bghklmtvw]+|-(?:human|mega|giga|mebi|gibi|total|wide|si)))*(?:\s+-s\s*\d{1,2}\s+-c\s*\d{1,3})?$'
     - '^vmstat(?:\s+-(?:[admnstwy]+|[DS]\s*\w*))*(?:\s+\d{1,2}\s+\d{1,3})?$'
-    - '^iostat(?:\s+-(?:[cdhkmNstxyz]+|p\s*[\w,]+|o\s*JSON))*(?:\s+[a-z]\w*)*(?:\s+\d{1,2}\s+\d{1,3})?$'
+    - '^iostat(?:\s+-(?:[cdhkmNstxyz]+|p\s*[a-zA-Z]\w*(?:,[a-zA-Z]\w*)*|o\s*JSON))*(?:\s+[a-z]\w*)*(?:\s+\d{1,2}\s+\d{1,3})?$'
     - '^mpstat(?:\s+-(?:[AnTu]+|[IP]\s*[\w,\-]+|o\s*JSON))*(?:\s+\d{1,2}\s+\d{1,3})?$'
     - '^df(?:\s+(?:-[ahHiklPT]+|-[tx]\s*\w+|--(?:total|human-readable|inodes|local|print-type|output(?:=[\w,]+)?)))*(?:\s+/[\w./\-]*)*$'
     - '^du(?:\s+(?:-[abchklmsSx]+|-[abchklmsSx]*d\s*\d+|--max-depth=\d+|--apparent-size))*(?:\s+[\w./][\w./\-]*)*$'
     # One picture of it; without `-b` it is a screen that waits for keys.
-    - '^top(?:\s+-[cHiSw]+)*\s+(?:-b\s+-n\s*\d{1,2}|-bn\s*\d{1,2}|-n\s*\d{1,2}\s+-b)(?:\s+(?:-[cHiS]+|-w\s*\d*|-o\s*[+\-]?%?\w+|-p\s*[\d,]+|-u\s*\w+|-d\s*\d+))*$'
-    # `-s` sets the limits, `-c` reads another configuration.
-    - '^sensors(?:\s+-[Afju]+)*(?:\s+[\w.\-]+)*$'
+    - '^top(?:\s+-[cHiSw]+)*\s+(?:-b\s+-n\s*[1-9]\d?|-bn\s*[1-9]\d?|-n\s*[1-9]\d?\s+-b)(?:\s+(?:-[cHiS]+|-w\s*\d*|-o\s*[+\-]?%?\w+|-p\s*[\d,]+|-u\s*\w+|-d\s*\d{1,2}))*$'
+    # `-s` sets the limits, `-c` reads another configuration. The name of a chip
+    # has dashes in it (`coretemp-isa-0000`), but not at its start.
+    - '^sensors(?:\s+-[Afju]+)*(?:\s+\w[\w.\-]*)*$'
     # A bare `e` among the options without a dash shows the environment of every
     # process, and passwords stand in those.
     - '^ps(?:\s+(?:-[AadefFHjlLTw]+|-aux[wf]*|[aflrSTuvwxXjL]+|-[AadefFHjlLTw]*[oO]\s*[\w,=%:\-]+|[aflrSTuvwxXjL]*o\s+[\w,=%:]+|-[pqCgGtuU]\s*[\w,.\-]+|--(?:forest|no-headers?|headers?)|--(?:sort|pid|ppid|user|format)[= ][\w,=%:+\-]+))*$'
@@ -173,16 +180,17 @@ policy:
     - '^systemctl(?:\s+(?:--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state)=[\w,\-]+|-t\s*[\w,]+))*\s+(?:status|is-active|is-enabled|is-failed|is-system-running|get-default|list-units|list-unit-files|list-timers|list-sockets|list-jobs|list-dependencies|show\s+(?:-p\s*|--property=)[\w,]+)(?:\s+(?:\w[\w.@:\-]*|--no-pager|--no-legend|--plain|--failed|--all|--full|--user|-a|-l|--(?:type|state|property|lines)=[\w,\-]+|-[tp]\s*[\w,]+|-n\s*\d+))*$'
     # `-f` goes on for ever; `--vacuum-*`, `--rotate`, `--flush`, `--sync`,
     # `--setup-keys` and `--cursor-file` write.
-    - '^journalctl(?:\s+(?:-[abemqrx]+|-k|-b\s*-?\d+|-n\s*\d+|-u\s*[\w.@:\-]+|-t\s*[\w.@:\-]+|-p\s*[\w.]+|-o\s*[\w\-]+|-g\s*[^\s\-]\S*|-[SU]\s*\S+|--(?:since|until)(?:=|\s+)\S+|--(?:unit|identifier|priority|output|lines|grep|boot)=\S+|--(?:no-pager|no-hostname|utc|reverse|quiet|all|dmesg|boot|list-boots|disk-usage)))+$'
+    - '^journalctl(?:\s+(?:-[abemqrx]+|-k|-b\s*-?\d+|-n\s*\d+|-u\s*[\w.@:\-]+|-t\s*[\w.@:\-]+|-p\s*[\w.]+|-o\s*[\w\-]+|-g\s*[^\s\-]\S*|-[SU]\s*\S+|--(?:since|until)(?:=|\s+)\S+|_[A-Z_]+=[\w.@:/\-]+|--(?:unit|identifier|priority|output|lines|grep|boot)=\S+|--(?:no-pager|no-hostname|utc|reverse|quiet|all|dmesg|boot|list-boots|disk-usage)))+$'
     # `-c`, `-C` clear the buffer, `-D`, `-E`, `-n` set the console, `-w` waits.
     - '^dmesg(?:\s+(?:-[dekPpTtux]+|-[lf]\s*[\w,+]+|--(?:level|facility)=[\w,+]+|--(?:since|until)(?:=|\s+)\S+|--(?:ctime|nopager|decode|kernel|reltime)))*$'
     # Reading files that cannot hurt. `/proc/<number>`, `/proc/self` (somebody's
     # environment) and `/proc/kmsg` (reading it empties it) are not among them,
     # and no part of a path may climb out with `..`.
-    - '^(?:cat(?:\s+-[AbeEnstTuv]+)*|tac|(?:head|tail)(?:\s+(?:-[nc]\s*\+?\d+|-\d+|--(?:lines|bytes)=\+?\d+|-q))*|wc(?:\s+-[clLmw]+)*|[ef]?grep(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*\s+(?:-[abcEFGhHiInoPqsTvwxyz]*e\s*\S+(?:\s+-e\s*\S+)*|[^\s\-]\S*)(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*)(?:\s+(?:/proc/(?:buddyinfo|cmdline|cpuinfo|crypto|devices|diskstats|filesystems|interrupts|iomem|ioports|loadavg|locks|mdstat|meminfo|misc|modules|mounts|partitions|schedstat|slabinfo|softirqs|stat|swaps|uptime|version|vmstat|zoneinfo|net/[\w\-:@+]+(?:\.[\w\-:@+]+)*|sys(?:/[\w\-:@+]+(?:\.[\w\-:@+]+)*)+)|/sys/(?:block|bus|class|dev|devices|fs|hypervisor|module)(?:/[\w\-:@+]+(?:\.[\w\-:@+]+)*)+|/etc/(?:os-release|lsb-release|hostname|hosts|networks|resolv\.conf|nsswitch\.conf|host\.conf|debian_version|redhat-release|system-release|alpine-release|timezone|issue|motd|protocols|services|passwd|group)|/var/log/(?:syslog|messages|kern\.log|daemon\.log|boot\.log|dmesg|auth\.log|secure|frr/[\w\-]+\.log)(?:\.1)?))+$'
-    - '^(?:ls|ll)(?:\s+-[a-zA-Z1]+|\s+--[a-z\-]+(?:=[\w\-]+)?)*(?:\s+[\w./][\w./\-:@+,]*)*$'
+    - '^(?:cat(?:\s+-[AbeEnstTuv]+)*|tac|(?:head|tail)(?:\s+(?:-[nc]\s*\+?\d+|-\d+|--(?:lines|bytes)=\+?\d+|-q))*|wc(?:\s+-[clLmw]+)*|[ef]?grep(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*\s+(?:-[abcEFGhHiInoPqsTvwxyz]*e\s*\S+(?:\s+-e\s*\S+)*|[^\s\-]\S*)(?:\s+(?:-[abcEFGhHiInoPqsTvwxyz]+|-[abcEFGhHiInoPqsTvwxyz]*[ABCm]\s*\d+|-\d+|--colou?r(?:=\w+)?|--line-buffered|--(?:ignore-case|invert-match|count|only-matching|line-number|word-regexp|extended-regexp|fixed-strings|perl-regexp)))*)(?:\s+(?:/proc/(?:buddyinfo|cmdline|cpuinfo|crypto|devices|diskstats|filesystems|interrupts|iomem|ioports|loadavg|locks|mdstat|meminfo|misc|modules|mounts|partitions|schedstat|slabinfo|softirqs|stat|swaps|uptime|version|vmstat|zoneinfo|net/[\w\-:@+]+(?:\.[\w\-:@+]+)*|sys(?:/[\w\-:@+]+(?:\.[\w\-:@+]+)*)+)|/sys/(?:block|bus|class|dev|devices|fs|hypervisor|module)(?:/[\w\-:@+]+(?:\.[\w\-:@+]+)*)+|/etc/(?:network/interfaces|fstab|hosts\.(?:allow|deny)|(?:chrony/)?chrony\.conf|systemd/timesyncd\.conf|ssh/sshd_config|sysctl\.conf|os-release|lsb-release|hostname|hosts|networks|resolv\.conf|nsswitch\.conf|host\.conf|debian_version|redhat-release|system-release|alpine-release|timezone|issue|motd|protocols|services|passwd|group)|/var/log/(?:syslog|messages|kern\.log|daemon\.log|boot\.log|dmesg|auth\.log|secure|frr/[\w\-]+\.log)(?:\.1)?))+$'
+    - '^(?:ls|ll)(?:\s+-[aAbBcCdfFgGhHiklLmnNopqQrRsStuUvxXZ1]+|\s+--(?:all|almost-all|color(?:=\w+)?|full-time|group-directories-first|human-readable|inode|recursive|reverse|size|directory|numeric-uid-gid|(?:sort|time|time-style)=[\w\-]+))*(?:\s+[\w./][\w./\-:@+,]*)*$'
     - '^stat(?:\s+-[fLt]+)*(?:\s+[\w./][\w./\-:@+,]*)+$'
     - '^(?:which(?:\s+-a)?|type|command\s+-v)\s+[\w.][\w.\-]*$'
+    # `-a` shows the keys of the kernel to root: `config.secrets` hides those.
     - '^sysctl(?:\s+(?:-n|-e))*(?:\s+(?:-a|[\w.][\w./\-]*))$'
     # Networking. No verb, or one that shows: `ip addr add …` is a change, and
     # `ip link s` is short for `set`.
@@ -195,7 +203,7 @@ policy:
     # one and `-E` goes on for ever.
     - '^ss(?:\s+(?:-[0146HMOSTZabdeilmnoprstuwxz]+|-f\s*\w+|--(?:tcp|udp|listening|all|numeric|processes|extended|info|summary|no-header|ipv4|ipv6|memory|options)|[^\s\-]\S*))*$'
     # `-c` goes on for ever.
-    - '^netstat(?:\s+(?:-[46aeglMnoprstuvWwx]+|--(?:tcp|udp|listening|all|numeric|program|programs|extend|interfaces|route|statistics|groups)))*$'
+    - '^netstat(?:\s+(?:-[46aegilMnoprstuvWwx]+|--(?:tcp|udp|listening|all|numeric|program|programs|extend|interfaces|route|statistics|groups)))*$'
     # `-s`, `-d` and `-f` write the table.
     - '^arp(?:\s+(?:-[aenv]+|-i\s*[\w.\-]+))*(?:\s+\w[\w.:\-]*)?$'
     - '^route(?:\s+(?:-[46nevCF]+|-A\s*\w+))*$'
@@ -216,10 +224,41 @@ policy:
     - '^ethtool(?:\s+--json)?(?:\s+(?:-[acgiklmnPSTux]|--(?:show-[a-z\-]+|driver|statistics|module-info|phy-statistics)))?\s+\w[\w.@\-]*$'
     - '^(?:iptables|ip6tables)(?:\s+(?:-t\s*\w+|-[nvx]+|--line-numbers))*\s+(?:-[nvx]*[LS][nvx]*|--list|--list-rules)(?:\s+[A-Za-z][\w\-]*)?(?:\s+(?:-t\s*\w+|-[nvx]+|--line-numbers))*$'
     - '^nft(?:\s+-[ajnsy]+)*\s+list\s+(?:ruleset|tables|table|chains|chain|sets|set|maps|map|counters|hooks)(?:\s+\w[\w.\-]*)*$'
-    - '^nmcli(?:\s+-(?:[tp]|[fc]\s*[\w,.\-]+))*\s+(?:g|general|n|networking|r|radio|c|con|connection|d|dev|device)(?:\s+(?:status|show)(?:\s+\w[\w.:\-]*)*)?$'
+    - '^nmcli(?:\s+-(?:[tp]|[fc]\s*[\w,.\-]+))*\s+(?:g|general|n|networking|r|radio|c|con|connection|d|dev|device)(?:\s+(?:status|show)(?:\s+--active)?(?:\s+\w[\w.:\-]*)*)?$'
     - '^chronyc(?:\s+-n)?\s+(?:tracking|sources|sourcestats|activity|ntpdata|clients)(?:\s+-[av])*$'
     - '^ntpq\s+-[np]+$'
-    - '^resolvectl(?:\s+(?:status|dns|domain|statistics)(?:\s+\w[\w.\-]*)*|\s+query(?:\s+\w[\w.:\-]*)+)?$'
+    # After `dns` or `domain` one word is a link to show, and a second one is
+    # what the link gets from now on.
+    - '^resolvectl(?:\s+(?:status(?:\s+\w[\w.\-]*)*|statistics|(?:dns|domain|llmnr|mdns|dnssec|nta|default-route|dnsovertls)(?:\s+\w[\w.\-]*)?)|\s+query(?:\s+\w[\w.:\-]*)+)?$'
+    - '^networkctl(?:\s+--no-pager)?(?:\s+(?:list|status|lldp)(?:\s+\w[\w.\-@]*)*)?$'
+    # `-b` and `-batch` read commands from a file.
+    - '^tc(?:\s+-(?:s|d|p|j|statistics|details|pretty|json))*\s+(?:qdisc|class|filter)(?:\s+(?:show|list|ls)(?:\s+dev\s+\w[\w.\-@]*)?(?:\s+(?:root|ingress|egress|parent\s+[\w:]+))?)?$'
+    - '^brctl\s+(?:show(?:\s+\w[\w.\-]*)*|show(?:macs|stp)\s+\w[\w.\-]*)$'
+    # `-z` sets the counters to zero, `-F` empties the table.
+    - '^conntrack\s+(?:-C|-S|--count|--stats|-L(?:\s+(?:-p\s*\w+|-[sd]\s*[\w.:/]+))*)$'
+    - '^iw\s+(?:dev(?:\s+\w[\w.\-]*\s+(?:info|link|station\s+dump))?|list|phy|reg\s+get)$'
+    - '^ufw\s+status(?:\s+(?:verbose|numbered))?$'
+    - '^firewall-cmd(?:\s+--zone=\w[\w\-]*)?\s+--(?:state|list-all|list-all-zones|list-ports|list-services|get-active-zones|get-default-zone)$'
+    # Routing daemons. BIRD's `show` and FRR's are the whole of what they say
+    # without changing anything ("BIRD User's Guide", Remote control; "FRR User
+    # Guide", VTY shell). `-c` of `vtysh` takes one command.
+    - '^birdc6?\s+show\s+(?:protocols|route|status|interfaces|memory)(?:\s+\w[\w.:/\-]*)*$'
+    - '^vtysh\s+-c\s*(?:do\x{2423})?sh(?:o(?:w)?)?\x{2423}(?:ip|ipv6|bgp|ospf6?|isis|rip|interface|route|run|running-config|version|vrf|evpn|mpls|bfd|pim|logging|memory|thread|arp|neighbor|history|daemons|zebra|nexthop-group|startup-config)(?:\x{2423}[\w.:/\-]+)*$'
+    # Disks, sockets, packages, services, virtual machines.
+    - '^findmnt(?:\s+(?:-[abDilnrRsu]+|-[otT]\s*[\w,./\-]+|--(?:real|all|json)))*(?:\s+/[\w./\-]*)?$'
+    - '^mount(?:\s+-l)?(?:\s+-t\s*\w[\w,.]*)?$'
+    # `-t` starts a test, `-s` and `-X` switch something.
+    - '^smartctl(?:\s+(?:-[HiAac]+|-d\s*\w[\w,+]*))+\s+/dev/[\w/]+$'
+    # `-r` goes on for ever, `-D` writes a file.
+    - '^lsof(?:\s+(?:-[nPlt]+|-[nPlt]*i(?:\s*(?:[46]?(?:tcp|udp|TCP|UDP)?(?::\w[\w,\-]*)?))?|-sTCP:LISTEN|-[nPt]*p\s*\d+|-u\s*\w[\w\-]*))*$'
+    - '^getent\s+(?:hosts|ahosts|ahostsv4|ahostsv6|services|protocols|networks)(?:\s+\w[\w.:\-]*)*$'
+    - '^(?:dpkg\s+-l|rpm\s+-q[ail]?)(?:\s+\w[\w.+\-]*)*$'
+    - '^apt\s+list(?:\s+--(?:installed|upgradable))*(?:\s+\w[\w.+\-]*)*$'
+    - '^service\s+\w[\w.@\-]*\s+status$'
+    - '^pgrep(?:\s+-[aflxu]+)*\s+\w[\w.\-]*$'
+    - '^lastlog(?:\s+-[tbu]\s*\w+)*$'
+    - '^docker\s+(?:ps|images)(?:\s+(?:-[aqsnl]+|--(?:all|no-trunc|size|digests)))*$|^docker\s+(?:version|network\s+ls|volume\s+ls|stats\s+--no-stream)$'
+    - '^(?:qm|pct)\s+(?:list|status\s+\d+)$|^pveversion(?:\s+-v)?$|^pvesm\s+status$|^pvecm\s+(?:status|nodes)$'
     - '^echo(?:\s+[\w .:,/\-]*)?$'
   # What may stand after a `|`: programs that read what the command before them
   # wrote. Only options are listed and no file, since the second file of `uniq`
@@ -227,6 +266,9 @@ policy:
   # commands or write files, and are no reads.
   line:
     filters:
+      # One or two columns and nothing else of its language, which can run
+      # commands and write files.
+      awk: '(?:-F\s*[^\s\\]\s+)?\{print\x{2423}\$\d{1,2}(?:,\x{2423}?\$\d{1,2})?\}'
       cat: '(?:-[AbeEnstTuv]+(?:\s+|$))*'
       column: '(?:(?:-[etxJL]+|-[csoNR]\s*\S+)(?:\s+|$))*'
       cut: '(?:(?:-[dfcb]\s*\S+|--complement|-s)(?:\s+|$))+'
@@ -236,7 +278,7 @@ policy:
       head: '(?:(?:-[nc]\s*-?\d+|-\d+|--lines=-?\d+)(?:\s+|$))*'
       # Only a path: `env` and `input` of its language read more than the output.
       jq: '(?:-[rcSMC]+\s+)*(?:\.|(?:\.\w+|\.?\[\d*\])+)'
-      nl: '(?:-[bwsvin]\s*\S+(?:\s+|$))*'
+      nl: '(?:(?:-[bsvin]\s*\S+|-w\s*\d{1,3})(?:\s+|$))*'
       rev: ''
       # `-o` writes a file and `--compress-program` runs one.
       sort: '(?:(?:-[bdfghiMnRrsuVz]+|-[bdfghiMnRrsuVz]*k\s*[\d.,bdfghiMnRrV]+|-[bdfghiMnRrsuVz]*t\s*\S)(?:\s+|$))*'
@@ -275,7 +317,20 @@ policy:
     - match: '^(?:top(?:\s+(?:-[cHiSw]+|-[dnopu]\s*\S+))*$|(?:htop|less|more|watch|vi|vim|nano)\b)'
       says: 'is a screen that waits for keys; `top -b -n 1` is a read'
     - match: '^(?:awk|gawk|mawk|sed|perl|python3?|xargs|sh|bash|dash|find)\b'
+      unless: '^awk\s+(?:-F\s*[^\s\\]\s+)?\{print\x{2423}\$\d{1,2}(?:,\x{2423}?\$\d{1,2})?\}$'
       says: 'can run commands and write files'
+    - match: '^(?:sudo|doas|su)\b'
+      says: 'can wait for a password, and makes every secret on the machine readable; sign in with an account that may read this, or run it in the terminal'
+    # A width of its own for every number, and no end to how wide.
+    - match: '^date\s.*%\S*\d{4}|^ps\s.*:\d{4}'
+      says: 'prints millions of blanks; a width of three digits is a read'
+    # Each of these multiplies the one before it, and the memory of the machine
+    # goes on it.
+    - match: '^[ef]?grep\s.*\{[\d,]*\}.*\{\d|^[ef]?grep\s.*\{(?:\d*,)?\d{3}|^[ef]?grep\s.*\\[1-9]'
+      says: 'can take all of the memory for its search; one `{…}` with up to 99 and no `\1` is a read'
+    # Keys that the kernel keeps in files of their own.
+    - match: '^(?:(?:cat|tac|head|tail|[ef]?grep|wc)\s.*/sys/|sysctl\s).*(?:passw|secret|psk|[_/.]keys?\b)'
+      says: 'shows a key or a password'
     # Passwords are handed to a service in its environment.
     - match: '^systemctl\s(?:.*\s)?show(?:\s+(?:[^\s\-]|-[^p\-]|--[^p])\S*)*$|^systemctl\s.*[Ee]nviron'
       says: 'shows the environment of a service, where passwords stand; `systemctl show -p ActiveState ssh` is a read'

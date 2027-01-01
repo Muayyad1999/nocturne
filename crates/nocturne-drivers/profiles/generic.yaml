@@ -48,28 +48,46 @@ config:
 
 policy:
   # What an unknown device gets: a network CLI of any make, or a Linux shell.
-  # So a line is read as strictly as the strictest of them would (there is no
-  # `line` here), and the commands are the ones that read on all of them.
+  # So a line is read as strictly as the strictest of them would, and the
+  # commands are the ones that read on all of them.
   read_only:
-    - '^(?:show|display)\s+\S'
-    - '^get(?:\s+[\w\-./:]+)+$'
-    - '^(?:print|list)(?:\s+[\w\-]+)*$'
-    - '^(?:dir|ls)(?:\s+-[a-zA-Z1]+)*(?:\s+[\w\-./:]+)*$'
-    - '^more\s+(?:[\w\-]+:[\w\-./]*|[\w\-.]+)$'
-    - '^(?:cat|more)\s+(?:/proc/(?:cmdline|cpuinfo|devices|diskstats|filesystems|interrupts|loadavg|mdstat|meminfo|modules|mounts|partitions|softirqs|stat|swaps|uptime|version|vmstat)|/etc/(?:os-release|lsb-release|hostname|debian_version|redhat-release|system-release|issue|hosts|resolv\.conf))$'
-    - '^(?:pwd|whoami|uptime)$'
+    - '^(?:show|dis(?:p(?:l(?:a(?:y)?)?)?)?)\s+\S'
+    # On a Linux machine `sh` runs the file that is named after it, so here
+    # only the words people write after it on a switch.
+    - '^sh(?:o)?\s+(?:ver(?:s\w*)?|run(?:n\w*)?|sta(?:r\w*|t\w*|c\w*)?|ip|ipv6|int(?:e\w*)?|inv(?:e\w*)?|vl(?:an\w*)?|mac|arp|cdp|lldp|log(?:g\w*)?|clo(?:c\w*)?|env(?:i\w*)?|proc(?:e\w*)?|mem(?:o\w*)?|cpu|ntp|span(?:n\S*)?|eth\S*|po|port-channel|trunk|mod(?:u\w*)?|user(?:s)?|vrf|bgp|ospf|access-l\w*|snmp|conf(?:i\w*)?|sys(?:t\w*)?)(?:\s|$)'
+    # Small letters: `GET` on a Linux machine calls a web address.
+    - '^(?-i:get)(?:\s+[\w.:][\w.:\-]*(?:/[\w.:\-]+)*)+$'
+    - '^(?:print|list)(?:\s+(?:detail|terse|brief|all|stats|status|count-only|without-paging|value-list))*$'
+    - '^(?:dir|ls|ll)(?:\s+-[aAcdFghiklnopqrRsStuUX1]+|\s+/(?:all|recursive))*(?:\s+[\w./][\w\-./:]*)*$'
+    - '^(?:more|cat)\s+(?:(?:bootflash|flash|flash\d|disk\d|harddisk|nvram|slot\d|usb\d|volatile|system|logflash):[\w./][\w./\-]*|\w[\w\-.]*)$'
+    - '^(?:cat|more)\s+(?:/proc/(?:cmdline|cpuinfo|devices|diskstats|filesystems|interrupts|loadavg|mdstat|meminfo|modules|mounts|partitions|softirqs|stat|swaps|uptime|version|vmstat|net/(?:dev|route|arp))|/etc/(?:os-release|lsb-release|hostname|debian_version|redhat-release|system-release|issue|hosts|resolv\.conf)|/var/log/(?:messages|syslog))$'
+    - '^(?:pwd|whoami|uptime|who|where|id|hostname|dmesg|lsmod)$'
     - '^(?:uname|df|free)(?:\s+-[a-zA-Z]+)*$'
-    - '^(?:ping|traceroute|tracert)6?(?:\s+[\w\-.:/%]+)+$'
+    - '^ps(?:\s+(?:aux|auxww|-ef|-e|-A|ax|-w+))*$'
+    # `ip link s` is short for `set`.
+    - '^ip(?:\s+-(?:br|s|d|4|6|c|o))*\s+(?:(?:a|addr|address|r|route|n|neigh)(?:\s+(?:s|sh|show|list|ls)(?:\s+(?:dev\s+)?[\w.\-@]+)?)?|(?:l|link)(?:\s+(?:sh|show|list|ls)(?:\s+(?:dev\s+)?[\w.\-@]+)?)?)$'
+    - '^ifconfig(?:\s+(?:-a|\w[\w.:\-]*))?$'
+    # A count is asked for below, as half of them never stop without one.
+    - '^/?(?:tool\s+)?ping6?(?:\s+(?:-[46nq]+|-[acstWI]\s*[\w.:/\-]+|(?:count|repeat|repetitions|size|data-size|ttl|dscp)[\s=]+\d+|(?:source|interface|vrf|routing-instance|routing-table|src-address|src|-?vpn-instance)[\s=]+[\w.:/\-]+|(?:timeout|interval)[\s=]+[\d.]+\w*|rapid|do-not-fragment|df-bit))*\s+\w[\w.:%\-]*(?:\s+(?:-[46nq]+|-[acstWI]\s*[\w.:/\-]+|(?:count|repeat|repetitions|size|data-size|ttl|dscp)[\s=]+\d+|(?:source|interface|vrf|routing-instance|routing-table|src-address|src|-?vpn-instance)[\s=]+[\w.:/\-]+|(?:timeout|interval)[\s=]+[\d.]+\w*|rapid|do-not-fragment|df-bit))*$'
+    - '^(?:traceroute|tracert|tracepath)6?(?:\s+(?:-[46nI]+|-[wmq]\s*\d+|-a\s+[\w.:]+|(?:source|vrf|interface|routing-instance|-vpn-instance)\s+[\w.:/\-]+|(?:timeout|port|ttl)\s+\d+))*\s+\w[\w.:%\-]*(?:\s+(?:source|vrf|interface|routing-instance)\s+[\w.:/\-]+|\s+(?:timeout|port|ttl)\s+\d+)*$'
+    # FortiOS ("FortiOS CLI Reference"): five packets, and status reports.
+    - '^exec(?:ute)?\s+(?:ping6?|traceroute)\s+\w[\w.:%\-]*$'
+    - '^diag(?:nose)?\s+(?:ip\s+address\s+list|hardware\s+deviceinfo\s+nic(?:\s+[\w.\-]+)?|sys\s+session\s+stat|sys\s+ha\s+status)$'
+    # Of this session only: the pager, and the end of it.
     - '^terminal (?:length|width|pager)(?:\s+\w+)*$'
     - '^(?:screen-length|set cli screen-length|set cli screen-width)(?:\s+\w+)*$'
-    # RouterOS and other menu-driven CLIs: a path, then a read-only action.
-    # `/system resource print`, `/ip address print detail`, `/interface monitor ether1`.
-    # Nothing may follow but more bare words (`detail`, `terse`,
-    # `without-paging`): `print file=routes` writes a file.
-    - '^/[\w\-/]+(?:\s+[\w\-]+)*\s+(?:print|get|monitor)(?:\s+[\w\-]+)*$'
-    - '^/[\w\-/]+/(?:print|get|monitor)(?:\s+[\w\-]+)*$'
+    - '^(?:no\s+page|no\s+paging|set\s+length\s+0|undo\s+terminal\s+monitor|terminal\s+no\s+monitor)$'
+    - '^(?:exit|quit|logout|help|\?)$'
+    # The old way to show the running configuration of a Cisco device.
+    - '^wr(?:i(?:t(?:e)?)?)?\s+t(?:e(?:r(?:m(?:i(?:n(?:a(?:l)?)?)?)?)?)?)?$'
+    # RouterOS: the menus by name, and then an action that reads. On a Linux
+    # machine `/bin/rm -rf data print` is a path too, and on RouterOS
+    # `/ip address set 0 comment print` ends in `print`.
+    - '^/(?:ip|ipv6|address|route|routes|arp|neighbor|neighbors|dhcp-server|dhcp-client|lease|network|pool|dns|cache|static|service|firewall|filter|nat|mangle|raw|connection|address-list|interface|ethernet|bridge|port|host|vlan|bonding|wireless|wifi|registration-table|security|lte|gre|eoip|ipip|pppoe-client|pppoe-server|l2tp-client|l2tp-server|wireguard|peers|ppp|active|profile|queue|simple|tree|type|system|resource|identity|clock|routerboard|package|health|license|history|ntp|client|server|scheduler|script|logging|action|user|group|log|snmp|community|routing|ospf|bgp|rip|instance|peer|session|area|tool|netwatch|certificate|file|disk|radius|caps-man|configuration|interfaces|settings)(?:[\s/]+(?:ip|ipv6|address|route|routes|arp|neighbor|neighbors|dhcp-server|dhcp-client|lease|network|pool|dns|cache|static|service|firewall|filter|nat|mangle|raw|connection|address-list|interface|ethernet|bridge|port|host|vlan|bonding|wireless|wifi|registration-table|security|lte|gre|eoip|ipip|pppoe-client|pppoe-server|l2tp-client|l2tp-server|wireguard|peers|ppp|active|profile|queue|simple|tree|type|system|resource|identity|clock|routerboard|package|health|license|history|ntp|client|server|scheduler|script|logging|action|user|group|log|snmp|community|routing|ospf|bgp|rip|instance|peer|session|area|tool|netwatch|certificate|file|disk|radius|caps-man|configuration|interfaces|settings))*[\s/]+print(?:\s+(?:detail|terse|brief|stats|stats-detail|count-only|without-paging|value-list|all))*$'
+    - '^/(?:ip|ipv6|address|route|routes|arp|neighbor|neighbors|dhcp-server|dhcp-client|lease|network|pool|dns|cache|static|service|firewall|filter|nat|mangle|raw|connection|address-list|interface|ethernet|bridge|port|host|vlan|bonding|wireless|wifi|registration-table|security|lte|gre|eoip|ipip|pppoe-client|pppoe-server|l2tp-client|l2tp-server|wireguard|peers|ppp|active|profile|queue|simple|tree|type|system|resource|identity|clock|routerboard|package|health|license|history|ntp|client|server|scheduler|script|logging|action|user|group|log|snmp|community|routing|ospf|bgp|rip|instance|peer|session|area|tool|netwatch|certificate|file|disk|radius|caps-man|configuration|interfaces|settings)(?:[\s/]+(?:ip|ipv6|address|route|routes|arp|neighbor|neighbors|dhcp-server|dhcp-client|lease|network|pool|dns|cache|static|service|firewall|filter|nat|mangle|raw|connection|address-list|interface|ethernet|bridge|port|host|vlan|bonding|wireless|wifi|registration-table|security|lte|gre|eoip|ipip|pppoe-client|pppoe-server|l2tp-client|l2tp-server|wireguard|peers|ppp|active|profile|queue|simple|tree|type|system|resource|identity|clock|routerboard|package|health|license|history|ntp|client|server|scheduler|script|logging|action|user|group|log|snmp|community|routing|ospf|bgp|rip|instance|peer|session|area|tool|netwatch|certificate|file|disk|radius|caps-man|configuration|interfaces|settings))*[\s/]+get(?:\s+[a-z][a-z\-]*)?$'
+    - '^/interface(?:[\s/]+ethernet)?[\s/]+monitor(?:-traffic)?\s+\w[\w\-]*\s+once$'
     # `/export`, `/export verbose` — but not `/export file=backup`, which writes a file.
-    - '^/?export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
+    - '^/?(?:(?:ip|ipv6|address|route|routes|arp|neighbor|neighbors|dhcp-server|dhcp-client|lease|network|pool|dns|cache|static|service|firewall|filter|nat|mangle|raw|connection|address-list|interface|ethernet|bridge|port|host|vlan|bonding|wireless|wifi|registration-table|security|lte|gre|eoip|ipip|pppoe-client|pppoe-server|l2tp-client|l2tp-server|wireguard|peers|ppp|active|profile|queue|simple|tree|type|system|resource|identity|clock|routerboard|package|health|license|history|ntp|client|server|scheduler|script|logging|action|user|group|log|snmp|community|routing|ospf|bgp|rip|instance|peer|session|area|tool|netwatch|certificate|file|disk|radius|caps-man|configuration|interfaces|settings)[\s/]+)*export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
   dangerous:
     - '^(reload|reboot|restart|shutdown|halt|poweroff|format|erase|delete|rm|mkfs|dd)\b'
     - '^write erase\b'
@@ -79,21 +97,57 @@ policy:
   runs:
     - '^(?:do|sudo|nohup|xargs|vsh|bash|sh)(?:\s+-\S+)*\s+'
   change:
-    - match: '^ping\S*\s(?:.*\s)?(?:-[cn]\s*|[cr]\w*\s+)0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    - match: '^/?(?:tool\s+)?ping6?\s'
+      unless: '\s(?:-c\s*0*[1-9]\d*|(?:count|repeat|repetitions)[\s=]+0*[1-9]\d*)(?:\s|$)'
+      says: 'may go on until somebody stops it; say how many, the way this device writes it: `count 5`, `repeat 5` or `-c 5`'
+    - match: '^/?(?:tool\s+)?ping\S*\s(?:.*\s)?(?:-c\s*|[cr]\w*[\s=]+)0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
-    - match: '^ping\S*\s(?:.*\s)?-(?:\w*f|(?-i:\w*A))'
-      says: 'sends packets as fast as it can on some devices; without it this is a read'
-    - match: '^(?:ping|trace)\S*\s(?:.*\s)?(?:-i\s*|[it]\w*\s+)(?:0+(?:\.\d*)?|\.\d+)(?:\s|$)'
+    - match: '^/?(?:tool\s+)?(?:ping|trace)\S*\s(?:.*\s)?(?:-i\s*|[it]\w*[\s=]+)(?:0+(?:\.\d*)?|\.\d+|\d{1,3}ms|\d+us)(?:\s|$)'
       says: 'sends packets without waiting between them; a second or more is a read'
-    - match: '^ping\S*\s(?:.*\s)?-m\s*\d{1,2}(?:\s|$)'
-      says: 'sends packets almost without waiting between them on some devices'
-    - match: '^trace\S*\s(?:.*\s)?(?:-q\s*|p(?:r\w*)?\s+)0*[1-9]\d'
+    - match: '^trace\S*\s(?:.*\s)?-q\s*0*[1-9]\d'
       says: 'sends ten packets and more to every hop'
+    - match: '^(?:traceroute|ping)\s+(?:monitor|m|mo|mon|ip|ipv6|vrf|bulk)(?:\s+(?:count|repeat)\s+\d+)?$'
+      says: 'asks for an address, or never ends, on some devices'
+    # An archive of everything: it writes a file, and keeps the processor busy
+    # for minutes, on VyOS, SONiC, ExtremeXOS, AlliedWare and ArubaOS-CX alike.
+    - match: '^sh(?:o(?:w)?)?\s(?:.*\s)?tec\S*(?:\s|$)'
+      says: 'writes an archive on many devices; tell the type of this device first'
+    # Huawei VRP and H3C Comware do the same, and ask for the name of the file.
+    - match: '^dis\w*\s+dia\S*'
+      says: 'writes a file on some devices'
+    # ExtremeXOS ("ExtremeXOS Command Reference", `show ports`) draws these
+    # again and again, and so does ProCurve.
+    - match: '^sh(?:o(?:w)?)?\s+por(?:ts?)?(?:\s|$)'
+      unless: '\sno-refresh$'
+      says: 'is a screen that goes on until somebody stops it on some devices; with `no-refresh` at the end it is a read'
+    - match: '^sh(?:o(?:w)?)?\s+in\S*\s(?:.*\s)?di\w*$'
+      says: 'is a screen that goes on until somebody stops it on some devices'
+    - match: '^(?:sh(?:o(?:w)?)?|/|print\b).*[\s/](?:f|fo\w*|tail|refresh|continuous)$'
+      says: 'goes on until somebody stops it on some devices'
+    # FortiOS: `get test <daemon> 99` restarts one, and the other is a screen.
+    - match: '^get\s+te?(?:s(?:t)?)?(?:\s|$)'
+      says: 'restarts services on some devices'
+    - match: '^get\s+sy\S*\s+p\S*\s+t\S*'
+      says: 'is a screen that goes on until somebody stops it'
+    # Options that do more than show, on one make or another.
+    - match: '^sh(?:o(?:w)?)?\s(?:.*\s)?(?:cl(?:e(?:a(?:r)?)?)?|clear[_\-]\S*)(?:\s|$)'
+      says: 'clears the counters it shows on some devices'
+    - match: '^(?:sh(?:o(?:w)?)?|dis\w*)\s(?:.*\s)?(?:to-\S*|f(?:i(?:l)?)?\s+[^\s\d]\S*|file|binary|save|outfile|local-file|logto|overwrite|append|redirect)(?:\s|$)'
+      unless: '^sh(?:o(?:w)?)?\s+file(?:\s+(?:systems?|descriptors|information)(?:\s.*)?)?$'
+      says: 'writes a file on some devices'
+    - match: '^sh(?:o(?:w)?)?\s(?:.*\s)?(?:diagsh\w*|debugsh\w*|bcm-?sh\w*)(?:\s|$)|^sh(?:o(?:w)?)?\s+event-m\S*\s+sq'
+      says: 'hands the text to another program on some devices'
+    - match: '^sh(?:o(?:w)?)?\s+mem\w*\s+deb\w*'
+      says: 'searches all of the memory, which can take the processor away from the ports'
+    - match: '^(?:sh(?:o(?:w)?)?|dis\w*|dir|ls|ll|more|cat|get)\s(?:.*[\s"])?(?:t?ftps?|s?ftp|scp|rcp|https?|smb|cns|xmodem|ymodem):'
+      says: 'makes the device call another machine; it may take a saved login along'
+    - match: '^(?:more|cat|dir)\s.*(?:\.\.|private-config|shadow|master\.passwd|\.ssh\b|[\s/:]id_[a-z]|_key\b|\.(?:pem|key|p12|pfx)\b)'
+      says: 'can show keys or passwords'
     # RouterOS takes a short form and a blank for `file=` and `do=`.
     - match: '^(?:/|print\b|ping\b).*\s(?:f(?:i(?:le?)?)?|do|i(?:n\w*)?|follow\S*)\s'
       says: 'writes a file, runs a script or never ends on some devices'
-    # Huawei VRP and H3C Comware: with a name after it, the archive is written.
-    - match: '^display\s+diagnostic-information\s+\S'
-      says: 'writes a file on some devices'
-    - match: '^show\s+tech\S*\s.*\b(?:local-file|file)\b'
-      says: 'writes a file on some devices'
+  # There is nothing here that makes a character harmless, since it is not
+  # known which CLI reads the line. Only a `|` between two quotation marks is
+  # text, and only where the pattern stays one if the marks mean nothing.
+  line:
+    quotes: {'"': ';&<>`$()[]{}!'}

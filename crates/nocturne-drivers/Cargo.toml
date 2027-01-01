@@ -16,6 +16,8 @@ serde_json.workspace = true
 serde_yaml_ng.workspace = true
 indexmap.workspace = true
 regex.workspace = true
+# What a pattern can match, without matching it: `regex` is built on it.
+regex-syntax = "0.8"
 minijinja.workspace = true
 similar.workspace = true
 thiserror.workspace = true

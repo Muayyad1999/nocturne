@@ -264,6 +264,7 @@ fn save(
     input: DeviceInput,
     others: Option<&[Device]>,
 ) -> AppResult<Device> {
+    let before = device.clone();
     if let Some(name) = input.name {
         device.name = name.trim().to_string();
     }
@@ -396,7 +397,43 @@ fn save(
 
     device.updated_at = now_ms();
     app.store().put(DEVICES, &device.id, &device)?;
+    // What probing found was found at the other end of the old address. What a
+    // read is depends on the type, so the wrong one is worse than none.
+    if !same_machine(&before, &device) {
+        forget_types_behind(app, &device.id)?;
+    }
     Ok(device)
+}
+
+/// Forget what probing found of this device and of those that are reached
+/// through it: the same address is another machine behind another jump host.
+fn forget_types_behind(app: &App, device_id: &str) -> AppResult<()> {
+    let devices: Vec<Device> = app.store().list(DEVICES)?;
+    let mut reached = vec![device_id.to_string()];
+    let mut next = 0;
+    while let Some(id) = reached.get(next).cloned() {
+        next += 1;
+        if state_of(app, &id)?.detected_profile.is_some() {
+            update_state(app, &id, DeviceState::forget_type)?;
+        }
+        for device in &devices {
+            if device.jump_device_id.as_deref() == Some(&id) && !reached.contains(&device.id) {
+                reached.push(device.id.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the same machine answers for both, and is asked the same way what it
+/// is. Everything that reaches a device is compared.
+pub fn same_machine(one: &Device, other: &Device) -> bool {
+    one.address == other.address
+        && one.port == other.port
+        && one.transport == other.transport
+        && one.jump_device_id == other.jump_device_id
+        && one.lab == other.lab
+        && one.profile == other.profile
 }
 
 fn clean_tags(tags: Vec<String>) -> Vec<String> {

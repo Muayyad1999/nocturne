@@ -923,6 +923,10 @@ export interface CliSpec {
   answers: { prompt: string; answer: string }[];
   unsolicited: string[];
   timeout_s: number;
+  /** Seconds a command may take in all, however much it prints meanwhile. */
+  longest_s: number;
+  /** Megabytes a command may print. */
+  most_mb: number;
 }
 
 /**

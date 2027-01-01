@@ -348,10 +348,7 @@ fn sha256(text: &str) -> String {
 
 /// Was the session lost, rather than the command refused?
 fn session_lost(err: &DriverError) -> bool {
-    matches!(
-        err,
-        DriverError::Closed { .. } | DriverError::Channel(_) | DriverError::Timeout { .. }
-    )
+    err.ends_session()
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -485,6 +482,17 @@ async fn apply_device(
             (true, false) => baseline.notes.join("; "),
         },
     );
+
+    if let Some(why) = cli.session().ended().map(str::to_string) {
+        // Nothing has been sent yet, and what cannot be read now cannot be
+        // compared afterwards either.
+        run.fail(
+            TargetState::Failed,
+            format!("nothing was sent: a read before the change ended the session ({why})"),
+        );
+        finish(&mut run, cli, settings).await;
+        return run.result;
+    }
 
     // 4. Backup, pinned so retention cannot remove what a rollback needs.
     match app.store().config_insert(
@@ -625,6 +633,26 @@ async fn apply_device(
                     &run.hide,
                 )
                 .await;
+                // A check that got no answer ended its session. The change
+                // itself went through, so what follows (undoing it, or
+                // disarming and saving) is done in another one.
+                if let Some(why) = cli.session().ended().map(str::to_string) {
+                    take_transcript(&mut run, &mut cli, settings);
+                    drop(cli);
+                    cli = match connect::cli(app, device_id, again(settings)).await {
+                        Ok(fresh) => fresh,
+                        Err(error) => {
+                            run.result.verification = checks;
+                            run.step("reconnect", false, error.message);
+                            return unreachable(run, plan, armed, &DriverError::Ended(why));
+                        }
+                    };
+                    run.step(
+                        "reconnect",
+                        true,
+                        format!("a check ended the session ({why}), so a new one was opened"),
+                    );
+                }
                 let bad: Vec<String> = checks
                     .iter()
                     .filter(|check| !check.ok)
@@ -921,6 +949,41 @@ async fn roll_back(
     false
 }
 
+/// How a session is opened again after one was lost.
+fn again(settings: &Settings) -> CliOptions {
+    CliOptions {
+        wait: Duration::from_secs(settings.connect_wait_s.clamp(1, 600) as u64),
+        ..CliOptions::default()
+    }
+}
+
+/// The session was lost and there is no other: say what the device is about to
+/// do by itself.
+fn unreachable(mut run: Run<'_>, plan: &Plan, armed: bool, err: &DriverError) -> TargetResult {
+    let device_name = run.device_name.clone();
+    if armed {
+        let guard = plan.guard.as_ref();
+        let message = format!(
+            "`{device_name}` could not be reached again after the session was lost ({err}). Its {} will fire in up to {} minutes: {}. Nothing has been saved, so the device comes back as it was.",
+            guard
+                .map(|guard| guard.name.as_str())
+                .unwrap_or("dead-man switch"),
+            guard.map(|guard| guard.minutes).unwrap_or_default(),
+            guard
+                .map(|guard| guard.effect.as_str())
+                .unwrap_or("it undoes the change by itself"),
+        );
+        run.step("guard", true, message.clone());
+        run.fail(TargetState::GuardFired, message);
+    } else {
+        let message = format!(
+            "the session to `{device_name}` was lost while the change was being made ({err}), the device is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed."
+        );
+        run.fail(TargetState::Failed, message);
+    }
+    run.result
+}
+
 /// The session died in the middle of the change: reconnect and undo it, or
 /// report what the device is about to do by itself.
 #[allow(clippy::too_many_arguments)]
@@ -945,16 +1008,7 @@ async fn lost(
     let mut reconnected = None;
     for attempt in 1..=attempts {
         tokio::time::sleep(interval).await;
-        match connect::cli(
-            app,
-            &device_id,
-            CliOptions {
-                wait: Duration::from_secs(settings.connect_wait_s.clamp(1, 600) as u64),
-                ..CliOptions::default()
-            },
-        )
-        .await
-        {
+        match connect::cli(app, &device_id, again(settings)).await {
             Ok(cli) => {
                 run.step(
                     "reconnect",
@@ -973,27 +1027,7 @@ async fn lost(
     }
 
     let Some(mut cli) = reconnected else {
-        if armed {
-            let guard = plan.guard.as_ref();
-            let message = format!(
-                "`{device_name}` could not be reached again after the session was lost ({err}). Its {} will fire in up to {} minutes: {}. Nothing has been saved, so the device comes back as it was.",
-                guard
-                    .map(|guard| guard.name.as_str())
-                    .unwrap_or("dead-man switch"),
-                guard.map(|guard| guard.minutes).unwrap_or_default(),
-                guard
-                    .map(|guard| guard.effect.as_str())
-                    .unwrap_or("it undoes the change by itself"),
-            );
-            run.step("guard", true, message.clone());
-            run.fail(TargetState::GuardFired, message);
-        } else {
-            let message = format!(
-                "the session to `{device_name}` was lost while the change was being made ({err}), the device is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed."
-            );
-            run.fail(TargetState::Failed, message);
-        }
-        return run.result;
+        return unreachable(run, plan, armed, &err);
     };
 
     let restored = roll_back(&mut run, &mut cli, plan, before, syntax).await;

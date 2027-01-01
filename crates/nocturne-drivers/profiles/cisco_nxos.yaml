@@ -104,8 +104,10 @@ policy:
   # Understanding the Command-Line Interface. Here a `|` always begins the next
   # filter, and some of those are programs that run others.
   line:
-    # Only the `|` and what a pattern needs is known to be safe between quotes.
-    quotes: {'"': '$`;&<>', "'": '$`;&<>'}
+    # Only the `|` and what a pattern needs is known to be safe between quotes,
+    # and only between these: of `'…'` the guide says nothing, and if they were
+    # two ordinary characters, `| include ' | vsh '` would open a shell.
+    quotes: {'"': '$`;&<>'}
     filters:
       begin: {to_end: false}
       count: {to_end: false}

@@ -173,7 +173,7 @@ policy:
     # the profile fetches a backup (`show running-config`, `show config`). A
     # writing output modifier (`| tee`, `copy command-output`) is caught by
     # the policy engine, not by this pattern.
-    - '^show\s+\S'
+    - '^sh(?:o(?:w)?)?\s+\S'
     # Diagnostics. They put packets on the wire and change nothing.
     - '^ping\s+\S'
     - '^traceroute\s+\S'
@@ -185,6 +185,9 @@ policy:
     # consulting the policy.
     - '^no page$'
     - '^page$'
+    - '^terminal\s+(?:length|width)\s+\d+$'
+    # The files of the switch, which take no name here.
+    - '^dir$'
     # Ending the session. `end`, which leaves configuration mode, is a mode
     # change and is not here.
     - '^(?:exit|logout|quit)$'
@@ -204,8 +207,19 @@ policy:
     - '^copy\s+(?:tftp|sftp|scp|usb|xmodem|flash|command-output)\S*\s+\S'
     - '^update\s+\S'
   change:
-    - match: '^ping\s(?:.*\s)?repetitions\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    # An option may be shortened as long as it means one.
+    - match: '^ping6?\s(?:.*\s)?r\w*\s+0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; up to 1000 are a read'
+    - match: '^(?:ping|traceroute)6?\s(?:.*\s)?(?:i|in\w*|t|ti\w*)\s+0+(?:\s|$)'
+      says: 'sends packets without waiting between them; a second or more is a read'
+    - match: '^traceroute6?\s(?:.*\s)?p\w*\s+0*[1-9]\d+(?:\s|$)'
+      says: 'sends ten packets and more to every hop; up to 9 are a read'
+    # "show interfaces display" in the Management and Configuration Guide: the
+    # counters, drawn again and again.
+    - match: '^sh(?:o(?:w)?)?\s+in\S*\s(?:.*\s)?di\w*$'
+      says: 'is a screen that goes on until somebody stops it; `show interfaces` is a read'
+    - match: '^sh(?:o(?:w)?)?\s(?:.*\s)?(?:t?ftp|sftp|scp|usb|xmodem)(?:\s|:|$)'
+      says: 'writes what it prints to another place; without that it is a read'
   # "HP ProVision Basic Operation Guide": `include`, `exclude` and `begin` may
   # follow a `|`. Nothing was found about short forms of them or about a second
   # text after another `|`, so neither is taken for a read.

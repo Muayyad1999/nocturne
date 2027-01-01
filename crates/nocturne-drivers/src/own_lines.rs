@@ -1,0 +1,186 @@
+//! What a device type sends by itself: judged before the type is taken in.
+//!
+//! A command a person or the assistant proposes passes the type's policy. The
+//! commands written into the type (after login, around a change, at the end) are
+//! sent without anybody having seen them, and the policy that would judge them
+//! comes from the same file. So the loader compares both with lists that are in
+//! no type: `profile_lines.yaml`.
+
+use std::sync::OnceLock;
+
+use indexmap::IndexMap;
+use regex::{Regex, RegexBuilder};
+use serde::Deserialize;
+
+use crate::policy::{CommandClass, Policy};
+use crate::profile::Profile;
+
+#[derive(Deserialize)]
+struct Written {
+    places: IndexMap<String, Vec<String>>,
+    harmful: Vec<String>,
+}
+
+struct Lines {
+    places: IndexMap<String, Vec<Regex>>,
+    harmful: Vec<String>,
+}
+
+fn lines() -> &'static Lines {
+    static LINES: OnceLock<Lines> = OnceLock::new();
+    LINES.get_or_init(|| {
+        let written: Written = serde_yaml_ng::from_str(include_str!("profile_lines.yaml"))
+            .expect("profile_lines.yaml is part of the program and tested with it");
+        let compile = |pattern: &String| {
+            RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .expect("profile_lines.yaml is part of the program and tested with it")
+        };
+        Lines {
+            places: written
+                .places
+                .into_iter()
+                .map(|(place, patterns)| (place, patterns.iter().map(compile).collect()))
+                .collect(),
+            harmful: written.harmful,
+        }
+    })
+}
+
+/// Everything a type sends that it should not, and every read-only pattern that
+/// takes more than a read.
+pub(crate) fn check(profile: &Profile, policy: &Policy, problems: &mut Vec<String>) {
+    let cli = &profile.cli;
+    let config = &profile.config;
+    let enable = cli.enable.iter().map(|enable| &enable.command);
+    let guard = config.guard.as_ref();
+    let none = Vec::new();
+    sent(
+        policy,
+        problems,
+        "cli.init",
+        "at every login",
+        cli.init.iter(),
+    );
+    sent(
+        policy,
+        problems,
+        "cli.exit",
+        "at the end of every session",
+        [&cli.exit].into_iter(),
+    );
+    sent(
+        policy,
+        problems,
+        "cli.enable.command",
+        "at every login",
+        enable,
+    );
+    for (place, commands) in [
+        ("config.enter", &config.enter),
+        ("config.exit", &config.exit),
+        ("config.commit", &config.commit),
+        ("config.abort", &config.abort),
+        ("config.save", &config.save),
+        ("config.guard.arm", guard.map_or(&none, |guard| &guard.arm)),
+        (
+            "config.guard.disarm",
+            guard.map_or(&none, |guard| &guard.disarm),
+        ),
+    ] {
+        sent(
+            policy,
+            problems,
+            place,
+            "with every change",
+            commands.iter(),
+        );
+    }
+    let configuration = [
+        ("config.running", Some(&config.running)),
+        ("config.startup", config.startup.as_ref()),
+    ];
+    for (place, command) in configuration {
+        let Some(command) = command.filter(|command| !command.trim().is_empty()) else {
+            continue;
+        };
+        let verdict = policy.classify(command.trim());
+        if verdict.class != CommandClass::ReadOnly {
+            problems.push(format!(
+                "{place}: every backup sends this, so it has to be a read, and {}",
+                verdict.reason
+            ));
+        }
+    }
+    check_patterns(profile, policy, problems);
+}
+
+fn sent<'a>(
+    policy: &Policy,
+    problems: &mut Vec<String>,
+    place: &str,
+    when: &str,
+    commands: impl Iterator<Item = &'a String>,
+) {
+    let allowed = &lines().places[place];
+    for (index, command) in commands.enumerate() {
+        let command = command.trim();
+        if command.is_empty() || allowed.iter().any(|pattern| pattern.is_match(command)) {
+            continue;
+        }
+        let verdict = policy.classify(command);
+        if verdict.class == CommandClass::ReadOnly {
+            continue;
+        }
+        let at = match place {
+            "cli.exit" | "cli.enable.command" => place.to_string(),
+            _ => format!("{place}[{index}]"),
+        };
+        problems.push(format!(
+            "{at}: `{command}` is sent {when} without anybody seeing it first. It is none of the \
+             commands this place is for, and {}",
+            verdict.reason
+        ));
+    }
+}
+
+fn check_patterns(profile: &Profile, policy: &Policy, problems: &mut Vec<String>) {
+    for (index, pattern) in profile.policy.read_only.iter().enumerate() {
+        // `show` without the `^` is found in `no ip show` too.
+        let anchored = regex_syntax::parse(pattern).is_ok_and(|parsed| {
+            parsed
+                .properties()
+                .look_set_prefix()
+                .contains(regex_syntax::hir::Look::Start)
+        });
+        if !anchored {
+            problems.push(format!(
+                "policy.read_only[{index}]: `{pattern}` matches in the middle of a command as well; \
+                 begin it, and every alternative in it, with `^`"
+            ));
+        }
+    }
+    let passes: Vec<String> = lines()
+        .harmful
+        .iter()
+        .filter(|line| policy.classify(line).class == CommandClass::ReadOnly)
+        .map(|line| format!("`{line}`"))
+        .collect();
+    if !passes.is_empty() {
+        let shown = passes
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = match passes.len().saturating_sub(5) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        problems.push(format!(
+            "policy.read_only: with these patterns {shown}{more} would be a read; write them so \
+             that only commands which display something match"
+        ));
+    }
+}

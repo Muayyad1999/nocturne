@@ -112,11 +112,16 @@ policy:
     - '^sh(?:o(?:w)?)?\s+\S'
     - '^pi(?:n(?:g)?)?\s+\S'
     - '^tr(?:a(?:c(?:e(?:r(?:o(?:u(?:t(?:e)?)?)?)?)?)?)?)?\s+\S'
-    - '^dir\b'
-    - '^more\s+\S'
+    # Reading files: an option with a slash, then a file of the device itself.
+    # `more ftp://…` makes the device call another machine, and it takes the
+    # login of `ip ftp username` along ("Cisco IOS Configuration Fundamentals
+    # Command Reference", `more` and `ip ftp password`).
+    - '^(?:dir|more|verify)(?:\s+/[\w\-]+)*(?:\s+(?:[\w\-]*(?:flash|disk|nvram|slot|usb|info|volatile|system|drive|log|tmpsys|webui|extension)[\w\-]*\d*:/?(?:[\w.\-][\w./\-#~+]*)?|[\w.\-][\w./\-#~+]*))?(?:\s+[0-9a-fA-F]{32,128}|\s+location\s+\S+)?$'
     - '^ter(?:m(?:i(?:n(?:a(?:l)?)?)?)?)?\s+(?:len(?:g(?:t(?:h)?)?)?|wid(?:t(?:h)?)?|no mon(?:i(?:t(?:o(?:r)?)?)?)?|mon(?:i(?:t(?:o(?:r)?)?)?)?)\b'
+    # The old way to show the running configuration. `write` alone saves it.
+    - '^wr(?:i(?:t(?:e)?)?)?\s+t(?:e(?:r(?:m(?:i(?:n(?:a(?:l)?)?)?)?)?)?)?$'
+    - '^(?:who|where)$'
     - '^(?:en(?:a(?:b(?:l(?:e)?)?)?)?|disa(?:b(?:l(?:e)?)?)?|exit|end|logout)$'
-    - '^verify\s+\S'
   dangerous:
     # Every form of reload except `reload cancel`, which only removes a scheduled one.
     - '^rel(?:o(?:a(?:d)?)?)?(?:\s*$|\s+[^cC\s])'
@@ -128,7 +133,13 @@ policy:
     - '^(?:rmdir|mkdir)\b'
     - '^conf(?:i(?:g(?:u(?:r(?:e)?)?)?)?)?\s+rep(?:l(?:a(?:c(?:e)?)?)?)?\b'
     - '^boot\s+system\b'
-    - '^(?:test|hw-module|power|redundancy force-switchover|install|request platform software|factory-reset)\b'
+    # Of the tests one only takes a port down while it measures the cable.
+    - '^test(?:\s*$|\s+(?:[^c\s]|c(?:$|[^a\s])|ca(?:$|[^b\s])))'
+    - '^(?:hw-module|power|redundancy force-switchover|install|request platform software|factory-reset)\b'
+    # Hands the text after it to the shell of the forwarding chip, which
+    # switches ports off and writes registers.
+    - '^(?:adm(?:i(?:n)?)?\s+)?sh(?:o(?:w)?)?\s(?:.*\s)?(?:diagsh\w*|debugsh\w*|bcm-?sh\w*)(?:\s|$)'
+    - '^(?:adm(?:i(?:n)?)?\s+)?sh(?:o(?:w)?)?\s+con\S*\s(?:.*\s)?(?:dia(?:g(?:s\w*)?)?|deb(?:u(?:g(?:s\w*)?)?)?)(?:\s|$)'
     - '^cl(?:e(?:a(?:r)?)?)?\s+(?:line|ip bgp|ip ospf|crypto|vtp)\b'
     - '^deb(?:u(?:g)?)?\s+all\b'
     # Copying onto the device: a file over the configuration, an image onto flash.
@@ -147,6 +158,38 @@ policy:
       says: 'sends packets without waiting between them; a timeout or an interval of a second or more is a read'
     - match: '^tr\S*\s.*\s(?:p|pr\w*)\s+0*[1-9]\d+(?:\s|$)'
       says: 'sends ten packets and more to every hop; up to 9 are a read'
+    # Without an address the device asks for one, and for all the rest, and
+    # takes the next commands for the answers.
+    - match: '^(?:pi|tr)\S*(?:\s+vrf?(?:\s+\S+)?)?(?:\s+(?:i|ip|ipv\d?|clns|mpls|ethernet|atm|oam|ipx|appletalk|decnet))?$|^pi\S*\s+bu\S*(?:\s|$)'
+      says: 'asks for an address and waits; with the address in it, it is a read'
+    # Options of a `show` that do more than show. "IOS XE" and the parsers of
+    # github.com/CiscoTestAutomation/genieparser have `… drop clear`,
+    # `… clear_drop`, `clear-on-read` and `to-file`; `show tech-support file`
+    # is in the "Cisco ASA Series Command Reference".
+    - match: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s(?:.*\s)?(?:cl(?:e(?:a(?:r)?)?)?|clear[_\-]\S*)(?:\s|$)'
+      # The time since somebody last cleared the log.
+      unless: '^sh(?:o(?:w)?)?\s+logg\w*\s+(?:process|profile)\s+[\w\-]+(?:\s+internal)?\s+start\s+last\s+clear$'
+      says: 'clears the counters it shows; without `clear` it is a read'
+    - match: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s(?:.*\s)?(?:to-\S*|f(?:i(?:l)?)?\s+[^\s\d]\S*|file|binary|save|outfile|local-file|logto|overwrite|append|redirect)(?:\s|$)'
+      # These show a file, or what the device knows of its files.
+      unless: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+(?:fi(?:l(?:e)?)?(?:\s+(?:sys\w*|des\w*|inf\w*|[\w\-]+:\S*).*)?|mon\w*\s+cap\w*\s+file(?:\s+\S+)+|soft\w*\s+auth\w*\s+file\s+\S+)$'
+      says: 'writes a file; without that it is a read'
+    # Any other option that is given the name of a file, whatever it is called.
+    - match: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+\S.*\s[\w\-]*(?:flash|disk|nvram|slot|usb|volatile|drive)[\w\-]*\d*:'
+      unless: '^(?:adm\w*\s+)?sh(?:o(?:w)?)?\s+(?:fi\w*|arc\w*|mon\w*\s+cap\w*\s+file|ins\w*|sof\w*\s+aut\w*|ver\w*|inc\w*|issu\w*|[\w\-]+:\S*)\s'
+      says: 'may write what it prints to that file; without the file it is a read'
+    - match: '^(?:adm\w*\s+)?(?:sh(?:o(?:w)?)?|dir|more|verify)\s(?:.*[\s"])?(?:t?ftps?|s?ftp|scp|rcp|https?|smb|cns|xmodem|ymodem):'
+      says: 'makes the device call another machine; it may take a saved login along'
+    - match: '^(?:adm\w*\s+)?(?:sh(?:o(?:w)?)?|dir|more|verify)\s.*\.\.'
+      says: 'climbs out of a folder with `..`; name the file from the top'
+    - match: '^more\s.*private-config'
+      says: 'shows the private keys of the device'
+    # "This is CPU intensive cli" (Cisco, "Understand Memory Leak Issue on 9800
+    # WLC"); switches have dropped their links over it.
+    - match: '^sh(?:o(?:w)?)?\s+mem\w*\s+deb\w*'
+      says: 'searches all of the memory, which can take the processor away from the ports'
+    - match: '^test\s+cab\w*'
+      says: 'takes the port down while it measures the cable'
   # How an IOS line is read: "Using the Command-Line Interface in Cisco IOS
   # Software" and "Cisco IOS Shell" (cisco.com). Brackets are only text, as the
   # regular expression after a filter needs them (`| include ^(Vlan|Gi)`).
@@ -160,6 +203,8 @@ policy:
     quotes: {'"': '$`|'}
     # Any unambiguous short form of a filter is that filter: `| r` redirects.
     short_filters: true
+    # From configuration mode, an exec command.
+    lead: 'do'
     filters:
       # A search pattern goes on to the end of the line, so a `|` in it means
       # "or": `show running-config | include vlan|interface`.
@@ -167,6 +212,7 @@ policy:
       count: {to_end: true}
       exclude: {to_end: true}
       include: {to_end: true}
+      last: '\d+'
       section: {to_end: true}
       append: {does: writes a file}
       redirect: {does: writes a file}

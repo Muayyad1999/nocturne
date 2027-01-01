@@ -92,9 +92,9 @@ impl From<nocturne_drivers::session::DriverError> for AppError {
     fn from(err: nocturne_drivers::session::DriverError) -> Self {
         use nocturne_drivers::session::DriverError as E;
         let code = match &err {
-            E::Timeout { .. } => "timeout",
+            E::Timeout { .. } | E::Endless { .. } => "timeout",
             E::AuthFailed(_) | E::EnableFailed(_) => "unauthorized",
-            E::Channel(_) | E::Closed { .. } => "unavailable",
+            E::Channel(_) | E::Closed { .. } | E::Ended(_) => "unavailable",
             E::Unsupported(_) => "invalid",
             E::ConfigModeFailed(_) | E::Parse { .. } | E::Rejected { .. } => "device_error",
         };

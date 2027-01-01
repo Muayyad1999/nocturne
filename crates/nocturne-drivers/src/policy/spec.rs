@@ -121,7 +121,10 @@ impl<'de> Deserialize<'de> for Menus {
             type Value = Menus;
 
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                write!(f, "names of menus, or a mapping from names to the menus below")
+                write!(
+                    f,
+                    "names of menus, or a mapping from names to the menus below"
+                )
             }
 
             fn visit_unit<E: serde::de::Error>(self) -> Result<Menus, E> {

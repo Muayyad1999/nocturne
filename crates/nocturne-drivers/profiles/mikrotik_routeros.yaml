@@ -157,63 +157,357 @@ config:
     - '\b(?:key|auth-key|encryption-key)=(?P<secret>"[^"]*"|\S+)'
 
 policy:
-  # Default-deny. A RouterOS command is a menu path and then an action, so
-  # the read-only patterns name the actions that only display things and
-  # list every argument such an action may have. Anything with `file=` writes a
-  # file and is therefore not read-only.
+  # Default-deny. A RouterOS command is a path of menus and then an action, and
+  # everything after the action belongs to it: `/system identity set name print`
+  # names the router "print". So the menus are listed (`line.menus`), the first
+  # word that is none of them is the action, and the patterns see the two apart:
+  # `/ip address print detail`, `/ip/address/print detail` and `/ip ad pr detail`
+  # are all `/ip/address/ print detail` here. The actions that only display
+  # things are named with every argument they may have.
   #
-  # Written with blanks: `/ip/address/print` is the same as `/ip address print`
-  # (`line.path`). `[]` stands for a `[find …]`, which `line.inside` judges.
+  # All of it was tried on RouterOS 7.16.2 and 6.49.17 (CHR, January 2027):
+  # every read of tests/profiles/mikrotik_routeros/policy.yml left `/export` as
+  # it was. `[]` stands for a command in brackets, which `line.inside` judges.
   read_only:
     # /ip address print detail, /interface print terse without-paging,
     # /ip route print where dst-address=0.0.0.0/0, print at the current menu.
-    - '^/?(?:[\w\-]+\s+)*print(?:\s+(?:detail|terse|brief|stats|stats-detail|all|count-only|without-paging|show-ids|oid|value-list|as-value|status|proplist=[\w,.\-]+|from=(?:\[\]|[\w*,.\-]+)))*(?:\s+where(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\d[\w.:/\-]*|&&|\|\|))+)?$'
+    - '^/\S* pr(?:i(?:n(?:t)?)?)?(?:\s+(?:detail|terse|brief|stats|stats-detail|all|count-only|without-paging|show-ids|oid|value-list|as-value|status|proplist=[\w,.\-]+|from=(?:\[\]|[\w*,.\-]+)))*(?:\s+where(?:\s+(?:!?\(+)*(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\[\]|\d[\w.:/\-]*|&&|\|\|)\)*)+)?$'
     # /export, /ip firewall export terse — but not `export file=backup`.
-    - '^/?(?:[\w\-]+\s+)*export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
+    - '^/\S* export(?:\s+(?:verbose|terse|compact|hide-sensitive|show-sensitive))*$'
     # /system resource get uptime, /interface get ether1 running,
     # /interface get [find name=ether1] name
-    - '^/?(?:[\w\-]+\s+)+get(?:\s+(?:number=|value-name=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.\-*]+))*$'
-    # /interface ethernet monitor ether1 once, /interface monitor-traffic ether1
-    - '^/?(?:[\w\-]+\s+)+monitor(?:-traffic)?\s+(?:numbers=|interface=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w\-,.*]+)(?:\s+(?:once|aggregate|duration=[\w:.]+|interval=[\w:.]+))*$'
+    - '^/\S+ get(?:\s+(?:number=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w\-.*]+))?(?:\s+(?:value-name=)?[\w\-]+)?$'
+    - '^/\S+ find(?:\s+where)?(?:(?:\s+(?:!?\(+)*(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\[\]|\d[\w.:/\-]*|&&|\|\|)\)*)+)?$'
+    # /interface ethernet monitor ether1 once, /system resource monitor once
+    - '^/\S+ monitor(?:-traffic)?(?:\s+(?:numbers=|interface=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w\-,.*]+))?(?:\s+(?:once|aggregate|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?)))*$'
     # "Ping" and "Traceroute" in the RouterOS manual name the arguments.
     # One address and no other bare word: a blank may stand for the `=`, so
     # `ping 10.0.0.1 c 99999 i 0` is a flood.
-    - '^/?(?:tool\s+)?ping(?:\s+(?:(?:count|size|ttl|dscp)=\d+|interval=[\w:.]+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))*\s+(?:address=)?[\w.:%\-]+(?:\s+(?:(?:count|size|ttl|dscp)=\d+|interval=[\w:.]+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))*$'
-    - '^/?tool\s+traceroute(?:\s+(?:(?:count|size|max-hops|port|dscp)=\d+|(?:duration|timeout)=[\w:.]+|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))*\s+(?:address=)?[\w.:%\-]+(?:\s+(?:(?:count|size|max-hops|port|dscp)=\d+|(?:duration|timeout)=[\w:.]+|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))*$'
-    - '^(?:\?|quit|exit)$'
+    - '^/(?:tool/)? ping(?:\s+(?:(?:count|size|ttl|dscp)(?:=|\s+)\d+|interval(?:=|\s+)(?:0*[1-9]\d*s?|[1-9]\d\dms|0?\.[1-9]\d*s?|00?:00?:0*[1-9]\d*)|(?:src-address|interface|vrf|routing-table)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))*\s+(?:address=)?[\w.:%\-]+(?:\s+(?:(?:count|size|ttl|dscp)(?:=|\s+)\d+|interval(?:=|\s+)(?:0*[1-9]\d*s?|[1-9]\d\dms|0?\.[1-9]\d*s?|00?:00?:0*[1-9]\d*)|(?:src-address|interface|vrf|routing-table)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))*$'
+    - '^/tool/ traceroute(?:\s+(?:(?:count|size|max-hops|port|dscp)(?:=|\s+)\d+|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?)|timeout=\d+(?:\.\d+)?m?s?|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))*\s+(?:address=)?[\w.:%\-]+(?:\s+(?:(?:count|size|max-hops|port|dscp)(?:=|\s+)\d+|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?)|timeout=\d+(?:\.\d+)?m?s?|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))*$'
+    - '^/tool/ (?:profile|torch\s+(?:interface=)?[\w\-.]+)(?:\s+duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?))$'
+    # Shows what it is given: a text, or what a read in brackets answers.
+    - '^/ :?put\s+(?:\[\]|"(?:[^"\\]|\\.)*")$'
+    - '^/ (?:\?|quit|exit)$'
   change:
+    - match: '^/\S* (?:set|add|remove|enable|disable|comment|move|unset|edit|reset\S*)\s.*\s(?:pr\w*|get|export|find|monitor)(?:\s|$)'
+      says: 'changes the device: what stands after the first action is a value, whatever it is called'
     # The console takes short forms of an argument, with a `=` or a blank after
     # it ("Command line interface": `pi 10.1 c 3 si 100`).
-    - match: '[\s(!]f(?:i(?:l(?:e)?)?)?(?:\s*=|\s|$)'
+    - match: '[\s(!)"\]]f(?:i(?:l(?:e)?)?)?(?:\s*=|\s|$)'
       says: 'writes what it prints to a file'
-    - match: '[\s(]do\s*='
+    - match: '[\s(!)"\]]do\s*='
       says: 'runs the script after `do=`'
-    - match: '\sprint\s(?:.*\s)?(?:follow|follow-only|interval=\S*)(?:\s|$)'
+    - match: '^/\S* pr\w*\s(?:.*\s)?(?:fo\w*|in\w*(?:\s*=\S*|\s+\d\S*))(?:\s|$)'
+      # `where dst-address in 10.0.0.0/8` asks for a network.
+      unless: '\swhere\s(?:[^"]*\s)?[\w.\-]+\s+in\s+\d+\.\S+$'
       says: 'goes on until somebody stops it; without `follow` or `interval=` it is a read'
-    - match: '^/?tool\s+flood-ping\b'
+    - match: '^/\S+ monitor(?:-traffic)?(?:\s|$)'
+      unless: '\s(?:once|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?))(?:\s|$)'
+      says: 'goes on until somebody stops it; with `once` at the end it is a read'
+    - match: '^/tool/ (?:profile|torch)(?:\s|$)'
+      unless: '\sduration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?)(?:\s|$)'
+      says: 'is a screen that goes on until somebody stops it; with `duration=5s` it is a read'
+    - match: '^/tool/ flood-ping\b'
       says: 'sends packets as fast as the router can; `/ping 10.0.0.1 count=5` is a read'
-    - match: '^/?(?:tool\s+)?ping\s(?:.*\s)?count=0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
+    # `count=0` never ends either.
+    - match: '^/(?:tool/)? ping\s'
+      unless: '\sc(?:o(?:u(?:n(?:t)?)?)?)?(?:=|\s+)0*[1-9]\d*(?:\s|$)'
+      says: 'goes on until somebody stops it; `/ping 10.0.0.1 count=5` is a read'
+    - match: '^/(?:tool/)? ping\s(?:.*\s)?c\w*(?:=|\s+)0*(?:\d{5,}|[2-9]\d{3}|1(?:[1-9]\d\d|0[1-9]\d|00[1-9]))(?:\s|$)'
       says: 'sends more than a thousand packets; `count=1000` and less is a read'
-    - match: '^/?(?:tool\s+)?ping\s(?:.*\s)?interval=(?:0*(?:\.0\d*|\.)?s?|0*\d{1,2}ms|\d*us|[0:]+(?:\.0\d*)?)(?:\s|$)'
+    - match: '^/(?:tool/)? ping\s(?:.*\s)?i\w*(?:=|\s+)(?:0*(?:\.0\d*|\.)?s?|(?:0*s)?0*\d{1,2}ms|\d*us|[0:]+(?:\.0\d*)?)(?:\s|$)'
       says: 'sends packets without waiting between them; `interval=100ms` and more is a read'
-    - match: '^/?interface\s+wireless\s+align\b'
+    - match: '^/tool/ traceroute\s'
+      unless: '\s(?:count(?:=|\s+)0*[1-9]\d?|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?))(?:\s|$)'
+      says: 'goes on until somebody stops it; `/tool traceroute 10.0.0.1 count=3` is a read'
+    - match: '^/interface/wireless/ align\b'
       says: 'takes the radio out of service while it runs'
   # "Scripting" and "Command line interface" in the RouterOS manual. `<`, `>`,
-  # `!`, `&` and `|` are operators of a condition here, not redirections; a
+  # `!`, `&`, `|` and round brackets are operators of a condition here; a
   # single quote is no quotation mark; and between two double quotes `$[…]` is
   # run all the same.
   line:
-    plain: "!<>&|'"
+    plain: "!<>&|'()"
     separators: ';'
     quotes: {'"': '$'}
     escape: '\'
     path: '/'
+    # The menus of RouterOS 7.16.2 and 6.49.17, as the routers themselves list
+    # them (`/console inspect request=child`), and those that need hardware,
+    # from the manual. A `*` stands after the letters that no other menu or
+    # action beside it begins with. A menu that is missing here costs a read; an
+    # action that stood here would let the words after it pass for one.
+    menus:
+      en*vironment fil*e log sp*ecial-login ta*sk te*rminal:
+      ca*ps-man:
+        aa*a acc*ess-list act*ual-interface-configuration ch*annel co*nfiguration da*tapath:
+        in*terface pr*ovisioning rad*io rat*es reg*istration-table rem*ote-cap se*curity:
+        ma*nager:
+          in*terface:
+      ce*rtificate:
+        crl sett*ings:
+        scep-s*erver:
+          ot*p ra req*uests:
+      cons*ole:
+        se*ttings:
+      di*sk:
+        sett*ings:
+      du*de:
+        ag*ent device device-*type no*tification pro*be ser*vice sett*ings:
+        ro*s:
+          ad*dress ar*p he*alth in*terface le*ase ne*ighbor qu*eue reg*istration-table:
+          res*ource route router*board:
+      in*terface:
+        6t*o4 bo*nding eoip eoipv*6 gre gre6 ipip ipipv*6 l2tp-c*lient l2tp-e*ther macv*lan:
+        ovpn-c*lient ppp-c*lient ppp-s*erver pppoe-c*lient pptp-c*lient sstp-c*lient:
+        tr*affic-eng ve*th vl*an vr*rp:
+        br*idge:
+          ca*lea fil*ter ho*st md*b ms*ti na*t port-e*xtender sett*ings:
+          port:
+            ms*t-override:
+          port-c*ontroller:
+            de*vice:
+            po*rt:
+              po*e:
+          vl*an:
+            mv*rp:
+        de*tect-internet:
+          st*ate:
+        do*t1x:
+          cl*ient:
+          se*rver:
+            ac*tive st*ate:
+        et*hernet:
+          po*e:
+            sett*ings:
+          sw*itch:
+            ac*l egress-vlan-ta*g egress-vlan-tr*anslation ho*st in*gress-vlan-translation:
+            mu*lticast-fdb port port-*isolation ru*le tr*unk un*icast-fdb vl*an:
+            l3*hw-settings:
+              adv*anced:
+            qo*s:
+              ma*p po*rt pro*file sett*ings:
+        l2tp-s*erver ovpn-s*erver pppoe-s*erver pptp-s*erver sstp-s*erver:
+          ser*ver:
+        li*st:
+          me*mber:
+        lt*e:
+          ap*n es*im sett*ings:
+        macs*ec:
+          pro*file:
+        me*sh:
+          fd*b po*rt:
+        vp*ls:
+          bg*p-vpls ci*sco-bgp-vpls:
+        vx*lan:
+          fd*b vt*eps:
+        w6*0g:
+          st*ation:
+        wifi:
+          aa*a ac*cess-list cap ch*annel con*figuration da*tapath in*terworking:
+          pro*visioning ra*dio reg*istration-table sec*urity:
+          caps*man:
+            re*mote-cap:
+          st*eering:
+            ne*ighbor-group:
+        wifiw*ave2:
+          aa*a ac*cess-list cap ch*annel con*figuration da*tapath in*terworking:
+          pro*visioning ra*dio reg*istration-table sec*urity:
+          caps*man:
+            remot*e-cap:
+          st*eering:
+            ne*ighbor-group:
+        wireg*uard:
+          pe*ers:
+        wirel*ess:
+          ac*cess-list al*ign ca*p ch*annels con*nect-list inf*o int*erworking-profiles:
+          ma*nual-tx-power-table nstreme nstreme-*dual reg*istration-table:
+          sec*urity-profiles sno*oper wd*s:
+          sni*ffer:
+            pa*cket:
+      ip:
+        ad*dress ar*p dhcp-r*elay pa*cking ser*vice set*tings ss*h vr*f:
+        ac*counting:
+          sn*apshot un*counted we*b-access:
+        cl*oud:
+          ad*vanced:
+        dhcp-c*lient:
+          op*tion:
+        dhcp-s*erver:
+          al*ert con*fig le*ase ma*tcher ne*twork ve*ndor-class-id:
+          op*tion:
+            sets:
+        dn*s:
+          ad*list st*atic:
+          ca*che:
+            al*l:
+        fi*rewall:
+          ad*dress-list ca*lea fi*lter la*yer7-protocol ma*ngle na*t ra*w se*rvice-port:
+          co*nnection:
+            tr*acking:
+        ho*tspot:
+          ac*tive co*okie ho*st ip*-binding pro*file ser*vice-port:
+          us*er:
+            pro*file:
+          wa*lled-garden:
+            ip:
+        ip*sec:
+          ac*tive-peers id*entity in*stalled-sa ke*y mo*de-config pe*er prof*ile prop*osal:
+          se*ttings st*atistics:
+          po*licy:
+            gr*oup:
+        ki*d-control:
+          de*vice:
+        me*dia tf*tp:
+          sett*ings:
+        na*t-pmp up*np:
+          in*terfaces:
+        ne*ighbor:
+          di*scovery-settings:
+        po*ol:
+          us*ed:
+        pr*oxy:
+          ac*cess cache cache-*contents co*nnections di*rect in*serts lo*okups ref*reshes:
+        ro*ute:
+          ca*che ne*xthop ru*le vr*f:
+        sm*b:
+          sh*ares us*ers:
+        so*cks:
+          ac*cess co*nnections us*ers:
+        tr*affic-flow:
+          ip*fix ta*rget:
+      ipv*6:
+        ad*dress dhcp-r*elay ne*ighbor ro*ute se*ttings:
+        dhcp-c*lient:
+          op*tion:
+        dhcp-s*erver:
+          bi*nding:
+          op*tion:
+            sets:
+        fi*rewall:
+          ad*dress-list co*nnection fi*lter ma*ngle na*t ra*w:
+        nd:
+          pre*fix:
+            de*fault:
+        po*ol:
+          us*ed:
+      mp*ls:
+        fo*rwarding-table in*terface lo*cal-bindings re*mote-bindings sett*ings:
+        ld*p:
+          ac*cept-filter adv*ertise-filter in*terface lo*cal-mapping ne*ighbor:
+          remot*e-mapping:
+        tr*affic-eng:
+          fl*ow in*terface path path-*state re*sv-state tunnel tunnel-*path:
+      po*rt:
+        fir*mware remot*e-access:
+      pp*p:
+        aa*a ac*tive l2*tp-secret pr*ofile se*cret:
+      que*ue:
+        in*terface si*mple tr*ee ty*pe:
+      ra*dius:
+        in*coming:
+      ro*uting:
+        fa*ntasy gm*p id ne*xthop pr*efix-lists ru*le se*ttings ta*ble:
+        bf*d:
+          co*nfiguration in*terface ne*ighbor se*ssion:
+        bg*p:
+          ad*vertisements ag*gregate co*nnection ne*twork pe*er se*ssion te*mplate vpl*s vpn:
+          vpnv*4-route:
+          in*stance:
+            vr*f:
+        fi*lter:
+          ch*ain community-e*xt-list community-la*rge-list community-li*st nu*m-list ru*le:
+          sel*ect-rule:
+        ig*mp-proxy:
+          in*terface mf*c:
+        is*is:
+          ins*tance interface interface-*template ls*p ne*ighbor:
+        mm*e:
+          in*terface ne*twork or*iginators:
+        os*pf:
+          area-*border-router as*-border-router ins*tance interface interface-*template ls*a:
+          nb*ma-neighbor nei*ghbor net*work ro*ute sh*am-link st*atic-neighbor vi*rtual-link:
+          area:
+            ra*nge:
+        pi*msm:
+          ig*mp-interface-template ins*tance interface interface-*template ne*ighbor:
+          st*atic-rp uib-g uib-s*g:
+          bs*r:
+            ca*ndidate rp-c*andidate rp-s*et:
+        ri*p:
+          ins*tance interface interface-*template ke*ys nei*ghbor net*work ro*ute:
+          st*atic-neighbor:
+        ro*ute:
+          ru*le:
+        rp*ki:
+          ses*sion:
+        st*ats:
+          me*mory or*igin pc*ap pr*ocess st*ep:
+      sn*mp:
+        co*mmunity:
+      sy*stem:
+        dev*ice-mode gp*s ha*rdware hi*story id*entity li*cense no*te rt*race sch*eduler ups:
+        wa*tchdog:
+        ba*ckup:
+          cl*oud:
+        cl*ock:
+          ma*nual:
+        co*nsole:
+          sc*reen:
+        def*ault-configuration:
+          ca*ps-mode-script cu*stom-script sc*ript:
+        he*alth le*ds:
+          sett*ings:
+        lo*gging:
+          ac*tion:
+        nt*p:
+          ke*y se*rver:
+          cl*ient:
+            ser*vers:
+        pa*ckage:
+          up*date:
+        reso*urce:
+          cp*u ir*q pc*i:
+          us*b:
+            sett*ings:
+        ro*uterboard:
+          bi*os mo*de-button re*set-button se*ttings us*b wp*s-button:
+        scr*ipt:
+          en*vironment jo*b:
+        upg*rade:
+          mi*rror up*grade-package-source:
+      too*l:
+        e-*mail ne*twatch si*gwatch traffic-m*onitor:
+        bandwidth-s*erver:
+          ses*sion:
+        gr*aphing:
+          in*terface qu*eue re*source:
+        mac-se*rver:
+          ma*c-winbox pi*ng ses*sions:
+        ro*mon:
+          po*rt:
+        sm*s:
+          in*box:
+        sni*ffer:
+          co*nnection ho*st pa*cket pro*tocol:
+        traffic-g*enerator:
+          pa*cket-template po*rt ra*w-packet-template str*eam:
+          stat*s:
+            la*tency-distribution po*rt ra*w st*ream:
+      us*er:
+        aa*a ac*tive gr*oup sett*ings:
+        ss*h-keys:
+          priv*ate:
     inside:
-      - 'find(?:\s+where)?(?:\s+(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\d[\w.:/\-]*|&&|\|\|))*'
+      - '/\S* find(?:\s+where)?(?:(?:\s+(?:!?\(+)*(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\[\]|\d[\w.:/\-]*|&&|\|\|)\)*)+)?'
+      - '/\S+ get(?:\s+(?:number=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w\-.*]+))?(?:\s+(?:value-name=)?[\w\-]+)?'
+      - '/\S+ pr\w*\s+count-only(?:\s+where(?:\s+(?:!?\(+)*(?:!?[\w.\-]+(?:(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?)?|(?:!=|<=|>=|[=~<>])(?:"(?:[^"\\]|\\.)*"|\[\]|[\w.:/\-,*+%@]+)?|"(?:[^"\\]|\\.)*"|\[\]|\d[\w.:/\-]*|&&|\|\|)\)*)+)?'
+      - '/ :len\s+\[\]'
     filters: {}
   dangerous:
     # Everything that takes the device, its configuration or its software away.
-    - '^/?system\s+(?:reset-configuration|reboot|shutdown)\b'
+    - '^/?system\s+(?:reset-c\w*|reb\w*|sh\w*)\b'
     - '^/?system\s+(?:package|routerboard)\s+(?:downgrade|upgrade|uninstall|reinstall)\b'
     - '^/?system\s+backup\s+load\b'
     - '^/?system\s+script\s+run\b'
