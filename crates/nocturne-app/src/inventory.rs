@@ -81,7 +81,14 @@ pub fn get(app: &App, id: &str) -> AppResult<Device> {
 }
 
 /// Find a device by id, or failing that by name (case-insensitive) or address.
+///
+/// An empty text finds nothing. Devices without an address are ordinary (an
+/// unmanaged switch, a camera only its recorder can reach), and an empty
+/// field on its way here would otherwise find whichever of them came first.
 pub fn find(app: &App, reference: &str) -> AppResult<Device> {
+    if reference.trim().is_empty() {
+        return Err(AppError::not_found("a device without a name"));
+    }
     if let Some(device) = app.store().get::<Device>(DEVICES, reference)? {
         return Ok(device);
     }
@@ -318,11 +325,20 @@ fn save(
     if device.lab.is_some() {
         device.transport = Transport::Sim;
     }
-    if device.address.is_empty() && !matches!(device.transport, Transport::Sim) {
-        return Err(AppError::invalid(format!(
-            "`{}` needs an address (hostname or IP)",
-            device.name
-        )));
+    if device.address.is_empty() {
+        match device.transport {
+            Transport::Sim => {}
+            // Nothing signs in to it, so it need not have one: an unmanaged
+            // switch, a camera behind its recorder. There is nobody to ask
+            // either, and a poll of an empty address would report it down.
+            Transport::None => device.monitor.enabled = false,
+            _ => {
+                return Err(AppError::invalid(format!(
+                    "`{}` needs an address (hostname or IP)",
+                    device.name
+                )));
+            }
+        }
     }
     if device.address.chars().any(char::is_whitespace) {
         return Err(AppError::invalid(format!(
@@ -644,7 +660,9 @@ pub fn import_preview(app: &App, format: &str, text: &str) -> AppResult<ImportPr
         if name.trim().is_empty() {
             row.status = "invalid".into();
             row.problem = Some("no name or address".into());
-        } else if address.trim().is_empty() && row.input.transport != Some(Transport::Sim) {
+        } else if address.trim().is_empty()
+            && !matches!(row.input.transport, Some(Transport::Sim | Transport::None))
+        {
             row.status = "invalid".into();
             row.problem = Some("no address".into());
         } else if seen
@@ -1763,6 +1781,52 @@ mod tests {
                 .code,
             "not_found"
         );
+    }
+
+    /// An unmanaged switch and a camera behind its recorder have no address,
+    /// and an empty field is a question without a subject: it must not be
+    /// answered with whichever of them was added first.
+    #[tokio::test]
+    async fn an_empty_text_finds_no_camera_without_an_address() {
+        let app = app();
+        let camera = add(
+            &app,
+            "Gate 3",
+            "",
+            json!({"transport": "none", "role": "camera"}),
+        )
+        .await;
+        assert_eq!(camera["address"], "");
+        // There is nobody to ask, so nothing asks, and nothing reports it down.
+        assert_eq!(camera["monitor"]["enabled"], false);
+        add(&app, "ATTIC-B", "", json!({"transport": "none"})).await;
+
+        for empty in ["", "   "] {
+            assert_eq!(find(&app, empty).unwrap_err().code, "not_found");
+            assert_eq!(
+                app.rpc("devices.get", json!({"id": empty}))
+                    .await
+                    .unwrap_err()
+                    .code,
+                "not_found"
+            );
+        }
+        assert_eq!(find(&app, "gate 3").unwrap().id, camera["id"]);
+
+        // A device that is signed in to still needs one.
+        let refused = app
+            .rpc("devices.create", json!({"name": "sw1", "transport": "ssh"}))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.message.contains("needs an address"),
+            "{}",
+            refused.message
+        );
+
+        let preview =
+            import_preview(&app, "csv", "name,transport\nNORTH-BOX,none\nsw2,ssh\n").unwrap();
+        assert_eq!((preview.new, preview.invalid), (1, 1));
     }
 
     #[tokio::test]

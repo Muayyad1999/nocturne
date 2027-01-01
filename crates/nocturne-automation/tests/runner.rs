@@ -69,6 +69,10 @@ async fn a_run_records_every_device_it_selected_including_the_ones_it_could_not_
     let run_id = started["run_id"].as_str().expect("a run id").to_string();
     let job = common::finished(&lab.app, &started).await;
     assert_eq!(job.state, nocturne_app::jobs::JobState::Succeeded);
+    assert_eq!(
+        job.message, "1 of 3 failed",
+        "and its job does not hide the one"
+    );
 
     let results = results(&lab.app, &run_id).await;
     assert_eq!(results.len(), 3, "a selected device always has a result");
@@ -131,7 +135,23 @@ async fn one_device_that_rejects_a_command_does_not_spoil_the_others() {
         .await
         .expect("the run starts");
     let run_id = started["run_id"].as_str().expect("run id").to_string();
-    common::finished(&lab.app, &started).await;
+    let job = common::finished(&lab.app, &started).await;
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (nocturne_app::jobs::JobState::Failed, Some("all 2 failed")),
+        "a run that worked on no device has not succeeded"
+    );
+    let said: Vec<&str> = job
+        .log
+        .iter()
+        .filter(|line| line.level == "error")
+        .filter_map(|line| line.device_id.as_deref())
+        .collect();
+    assert_eq!(said.len(), 2, "once for each device: {:?}", job.log);
+    assert_eq!(
+        job.result.expect("the tally is kept")["run_id"],
+        json!(run_id)
+    );
 
     let results = results(&lab.app, &run_id).await;
     assert_eq!(results.len(), 2);
@@ -453,6 +473,28 @@ async fn a_device_already_in_another_run_is_skipped_and_says_which_run_has_it() 
     assert!(
         lab.fake("SW1").seen().is_empty(),
         "no second session was opened on the busy device"
+    );
+
+    // While it is busy, a run that fails on the other one worked for nobody.
+    let lease = state
+        .claim(&lab.id("SW1"), "run-earlier", "Nightly health check")
+        .expect("the device is free again");
+    let started = lab
+        .app
+        .rpc(
+            "runner.run",
+            json!({"filter": {}, "commands": ["show frobnicate"]}),
+        )
+        .await
+        .expect("the run starts");
+    let job = common::finished(&lab.app, &started).await;
+    drop(lease);
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (
+            nocturne_app::jobs::JobState::Failed,
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        )
     );
 }
 

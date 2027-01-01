@@ -776,13 +776,71 @@ test.describe('the list', () => {
     await expect(table.locator('tbody tr')).toHaveCount(1);
 
     await page.getByRole('searchbox', { name: 'Search changes' }).fill('nothing matches this');
-    await expect(page.getByText('No change matches')).toBeVisible();
+    await expect(page.getByText('No finished change does either.')).toBeVisible();
     await page.getByRole('button', { name: 'Clear the search' }).click();
 
     // The row is a way in.
     await page.getByRole('link', { name: 'A listed change' }).click();
     await pageLoaded(page);
     await expect(page.getByRole('heading', { level: 1, name: 'A listed change' })).toBeVisible();
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('opens the change the keyboard is on with Enter, and with a double click', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const device = await startLab(rpc, 'Opened');
+    await planned(rpc, 'Opened with a key', device, ['interface FastEthernet0/3', 'description three', 'exit']);
+
+    await openApp(page, '/changes', { backend });
+    const row = page.getByRole('table', { name: 'Changes' }).locator('tbody tr').filter({ hasText: 'Opened with a key' });
+    const heading = page.getByRole('heading', { level: 1, name: 'Opened with a key' });
+    await row.getByText('Low risk').click();
+    await page.keyboard.press('Enter');
+    await expect(heading).toBeVisible();
+
+    await page.goBack();
+    await row.getByText('Low risk').dblclick();
+    await expect(heading).toBeVisible();
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('finds a finished change from the list of open ones', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const device = await startLab(rpc, 'Finished');
+    for (const port of [7, 8]) {
+      const id = await planned(rpc, `Customer Karwan, port ${port}`, device, [
+        `interface FastEthernet0/${port}`,
+        `description number ${port}`,
+        'exit',
+      ]);
+      await rpc('changes.cancel', { id });
+    }
+
+    await openApp(page, '/changes', { backend });
+    const table = page.getByRole('table', { name: 'Changes' });
+    const search = page.getByRole('searchbox', { name: 'Search changes' });
+    await search.fill('Karwan');
+    await expect(page.getByText('Nothing open matches')).toBeVisible();
+    await expect(page.getByText('2 finished changes do.')).toBeVisible();
+
+    await search.fill('Karwan, port 7');
+    await expect(page.getByText('1 finished change does.')).toBeVisible();
+    await search.fill('Karwan');
+    await expect(page.getByText('2 finished changes do.')).toBeVisible();
+
+    // One more is made and given up meanwhile, and is counted at once.
+    const id = await planned(rpc, 'Customer Karwan, port 9', device, ['interface FastEthernet0/9', 'description number 9']);
+    await expect(table.locator('tbody tr').filter({ hasText: 'Karwan, port 9' })).toHaveCount(1);
+    await rpc('changes.cancel', { id });
+    await expect(page.getByText('3 finished changes do.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Show them' }).click();
+    await expect(table.locator('tbody tr')).toHaveCount(3);
+    await expect(page.getByRole('combobox', { name: 'Filter by state' })).toHaveValue('');
 
     expect(console.messages).toEqual([]);
   });

@@ -83,6 +83,14 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   again while this page was open". Re-planning an unchanged device gives the
   same `plan_hash`, so that case correctly keeps the review: it is the same
   plan, and the person did read it.
+* **What is announced is read after the end.** The job and the change are
+  refreshed by two events side by side, and the record at hand is often from
+  before the job ended: `useChangeJob` reads `changes.get` once more and
+  speaks from that answer. The message names the change and opens it, because
+  the person may be on another page by then.
+* **The list opens on what is open, and a search in it asks further.** When
+  nothing open matches, all states are asked once: "5 finished changes do",
+  with a button that shows them.
 * **Refusals are quoted, never paraphrased.** Every engine message (drift,
   `forbidden` from the autonomy gate, a rejected line, a failed check) is
   rendered as it arrived. Only the engine knows why it said no; the screen's

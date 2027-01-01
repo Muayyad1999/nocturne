@@ -6,7 +6,7 @@ mod support;
 use nocturne_app::jobs::{self, JobState};
 use nocturne_app::testing::Lab;
 use nocturne_drivers::policy::DISRUPTIVE_REFUSAL;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{Events, audits, backup, backup_device, lab, load};
 
 #[tokio::test]
@@ -260,6 +260,101 @@ async fn a_monitor_only_device_is_skipped_with_its_reason() {
 }
 
 #[tokio::test]
+async fn a_backup_in_which_nothing_was_backed_up_has_failed() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let silent = |name: &str| {
+        lab.fake(name).with(|state| {
+            state
+                .outputs
+                .insert("show running-config".into(), String::new());
+        });
+    };
+    silent("SW2");
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.message.as_str()),
+        (JobState::Succeeded, "1 of 2 failed")
+    );
+    assert_eq!(job.failed, [lab.id("SW2")]);
+
+    silent("SW1");
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (JobState::Failed, Some("all 2 failed"))
+    );
+    // Why, device by device, is still in what it returned.
+    let result = job.result.expect("the result is kept");
+    assert_eq!(result["backed_up"], 0);
+    assert_eq!(result["failed"].as_array().map(Vec::len), Some(2));
+    assert_eq!(result["failed"][0]["name"], "SW1");
+}
+
+/// A device that has no configuration to give was not backed up either.
+#[tokio::test]
+async fn a_backup_that_skipped_one_and_failed_for_the_rest_has_failed() {
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "devices.create",
+            json!({"name": "UPS", "address": "192.0.2.9", "transport": "none"}),
+        )
+        .await
+        .expect("a monitor-only device");
+    lab.fake("SW1").with(|state| {
+        (state.outputs).insert("show running-config".into(), String::new());
+    });
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (
+            JobState::Failed,
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        )
+    );
+    assert_eq!(job.failed, [lab.id("SW1")]);
+    let result = job.result.expect("the result is kept");
+    assert_eq!(result["skipped"][0]["name"], "UPS", "{result}");
+}
+
+/// The devices that need no stored password go on; the others are refused.
+#[tokio::test]
+async fn a_backup_the_vault_was_locked_under_is_no_success_and_says_why() {
+    let lab = lab(&["SW1", "SW2", "SW3"]).await;
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("SW1"), "credential_id": ""}),
+        )
+        .await
+        .expect("SW1 asks for no password");
+    lab.app
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("a master password");
+    lab.app
+        .rpc("vault.lock", json!({}))
+        .await
+        .expect("the vault is locked");
+
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (
+            JobState::Failed,
+            Some(
+                "2 of 3 failed: the credential vault is locked; enter the master password to continue"
+            )
+        )
+    );
+    let result = job.result.expect("the result is kept");
+    assert_eq!(result["backed_up"], 1, "{result}");
+}
+
+#[tokio::test]
 async fn a_device_type_without_a_configuration_command_is_skipped_not_failed() {
     let lab = lab(&["SW1"]).await;
     // `generic` is the profile for a device nobody has identified: it has no
@@ -394,6 +489,59 @@ async fn backing_up_nothing_is_refused_rather_than_reported_as_success() {
         .expect_err("no device matches");
     assert_eq!(err.code, "invalid");
     assert!(err.message.contains("nothing to back up"), "{err}");
+}
+
+/// The same while the backup is under way: what was read before the lock is
+/// stored, and every device after it is refused for the one reason.
+#[tokio::test]
+async fn a_vault_locked_in_the_middle_of_a_backup_stops_it_there() {
+    let names = ["SW1", "SW2", "SW3", "SW4", "SW5", "SW6"];
+    let lab = lab(&names).await;
+    let rpc = async |method: &str, params: Value| {
+        let answer = lab.app.rpc(method, params).await;
+        answer.unwrap_or_else(|err| panic!("{method}: {err:?}"))
+    };
+    rpc(
+        "settings.set",
+        json!({"section": "config", "value": {"concurrency": 1}}),
+    )
+    .await;
+    rpc(
+        "vault.set_password",
+        json!({"new": "correct horse battery"}),
+    )
+    .await;
+    // Somebody is at work on the third, so the backup stands there and waits.
+    let busy = nocturne_app::connect::cli(
+        &lab.app,
+        &lab.id("SW3"),
+        nocturne_app::connect::CliOptions::default(),
+    )
+    .await
+    .expect("a session of somebody else");
+    let ids: Vec<String> = names.iter().map(|name| lab.id(name)).collect();
+    let started = rpc("config.backup", json!({"device_ids": ids})).await;
+    let job_id = started["job_id"].as_str().unwrap();
+    while jobs::get(&lab.app, job_id).unwrap().done < 2 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    rpc("vault.lock", json!({})).await;
+    busy.close().await;
+
+    let job = jobs::wait(&lab.app, job_id).await.expect("the job ends");
+    assert_eq!(job.state, JobState::Failed);
+    let result = job.result.expect("the result is kept");
+    let done = result["backed_up"].as_u64().unwrap();
+    // The third may have had its password in hand when the vault was locked.
+    assert!((2..=3).contains(&done), "{result}");
+    assert_eq!(
+        job.error,
+        Some(format!(
+            "{} of 6 failed: the credential vault is locked; enter the master password to continue",
+            6 - done
+        ))
+    );
+    assert_eq!(job.failed, ids[done as usize..]);
 }
 
 #[tokio::test]
@@ -783,7 +931,9 @@ async fn a_type_that_would_read_the_configuration_with_something_else_backs_up_n
         .unwrap();
     nocturne_app::profiles::save(&lab.app, "id: other\nname: Other\nextends: test_ios\n").unwrap();
     lab.fake("AP1").clear_seen();
-    let result = backup_device(&lab, "AP1").await;
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(job.state, JobState::Failed, "a backup of nothing");
+    let result = job.result.expect("the tally is kept");
     assert_eq!(result["backed_up"], 0, "{result}");
     let said = result["failed"][0]["error"]
         .as_str()

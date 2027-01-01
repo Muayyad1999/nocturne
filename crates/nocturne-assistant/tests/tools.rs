@@ -54,6 +54,8 @@ fn calls() -> Vec<(String, Value)> {
         ("topology_neighbors".into(), json!({"device": "SW1"})),
         ("find_path".into(), json!({"from": "SW1", "to": "10.0.0.1"})),
         ("locate_host".into(), json!({"query": "10.0.10.37"})),
+        ("look_up_cameras".into(), json!({"query": "gate"})),
+        ("look_up_cameras".into(), json!({"camera": "cam-14"})),
         ("ipam_search".into(), json!({"query": "10.0.10.0/24"})),
         (
             "next_free_address".into(),
@@ -151,6 +153,40 @@ const ELSEWHERE: &[&str] = &[
 ];
 
 #[tokio::test]
+async fn a_collection_that_failed_for_every_device_still_says_why_for_each() {
+    let harness = Harness::new().await;
+    for name in ["GHOST1", "GHOST2"] {
+        harness
+            .app()
+            .rpc(
+                "devices.create",
+                json!({"name": name, "address": "192.0.2.9", "transport": "none"}),
+            )
+            .await
+            .expect("a device nobody can reach");
+    }
+    harness.script(vec![
+        Step::Tools(
+            None,
+            vec![(
+                "collect_data".into(),
+                json!({"devices": ["GHOST1", "GHOST2"], "kinds": ["facts"]}),
+            )],
+        ),
+        Step::text("Neither could be read."),
+    ]);
+    harness.send("read both").await;
+    let (read, _) = harness.results_sent_to_model().remove(0);
+    for name in ["GHOST1", "GHOST2"] {
+        let row = read.lines().find(|line| line.contains(name));
+        assert!(
+            row.is_some_and(|row| row.contains("failed: ") && row.contains("monitor-only")),
+            "{read}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn every_tool_answers_with_something_shaped_for_a_model() {
     let harness = Harness::with(Options {
         devices: vec!["SW1", "SW2"],
@@ -165,7 +201,9 @@ async fn every_tool_answers_with_something_shaped_for_a_model() {
         .iter()
         .map(|tool| tool.name.to_string())
         .collect();
-    let covered: Vec<String> = calls.iter().map(|(name, _)| name.clone()).collect();
+    // A tool may be called twice: for its list and for one of it.
+    let covered: std::collections::BTreeSet<String> =
+        calls.iter().map(|(name, _)| name.clone()).collect();
     for name in &offered {
         if ELSEWHERE.contains(&name.as_str()) {
             continue;
@@ -213,6 +251,16 @@ async fn every_tool_answers_with_something_shaped_for_a_model() {
         ("NOERROR", "the DNS answer"),
         ("days left: 12", "the certificate"),
         ("CORE1.lab.example", "the neighbour table"),
+        (
+            "Silent, last answer 17:42",
+            "the state of a camera in its own words",
+        ),
+        (
+            "Behind SW1 Gi0/8 with 8 others; nobody has named what is there",
+            "why the place of a camera is not known",
+        ),
+        ("Only 1 of 2 switches were read", "how much was read at all"),
+        ("nobody has signed in to it", "a reading nobody has"),
         ("no route data collected", "the honest stop in find_path"),
         ("10.20.0.0/23", "the address plan"),
         ("voice", "the VLAN table collected from the device"),

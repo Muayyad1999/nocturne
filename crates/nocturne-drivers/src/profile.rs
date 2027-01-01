@@ -68,7 +68,8 @@ pub struct Profile {
     #[serde(skip_serializing_if = "Operations::is_empty")]
     pub operations: Operations,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
-    /// What is particular to the platform's radios, per radio stack.
+    /// What is particular to the platform's radios, per radio stack, and the
+    /// revert that guards a change of one.
     #[serde(skip_serializing_if = "RadioSpec::is_empty")]
     pub radio: RadioSpec,
     pub snmp: SnmpSpec,
@@ -1699,6 +1700,13 @@ impl Platform {
         }
 
         for (index, kind) in profile.unverified.iter().enumerate() {
+            if matches!(kind, Kind::Radio | Kind::RadioPeers) {
+                // One recording of one stack would take the caveat off all.
+                problems.push(format!(
+                    "unverified[{index}]: `{kind}` is labelled per radio stack and role; list the roles in `radio.stacks.<stack>.unverified.reads`"
+                ));
+                continue;
+            }
             if profile.unverified[..index].contains(kind) {
                 problems.push(format!("unverified[{index}]: `{kind}` is listed twice"));
             } else if !profile
@@ -1748,7 +1756,13 @@ impl Platform {
         if let Some(apart) = &profile.config.apart {
             check_apart(&mut problems, apart, expressions);
         }
-        radio::check_section(&mut problems, &profile.radio);
+        radio::check_section(
+            &mut problems,
+            &profile,
+            policy_usable.then_some(&policy),
+            origin,
+            expressions,
+        );
         check_snmp(&mut problems, &profile.snmp);
 
         if !problems.is_empty() {
@@ -1942,30 +1956,7 @@ fn check_step(
         }
     }
 
-    match &step.parser {
-        Parser::Regex(pattern) => {
-            if let Some(regex) = compile_one(problems, &format!("{at}.parser.regex"), pattern)
-                && regex.capture_names().flatten().next().is_none()
-            {
-                problems.push(format!(
-                    "{at}.parser.regex: the pattern has no named groups, so its rows would have no fields; name what you capture, e.g. `(?P<name>\\S+)`"
-                ));
-            }
-        }
-        Parser::Ntc(name) if !command.is_empty() => {
-            if let Err(reason) =
-                parse::ntc_templates(profile.ntc_platform.as_deref(), command, name)
-            {
-                problems.push(format!("{at}.parser.ntc: {reason}"));
-            }
-        }
-        Parser::Textfsm(source) => {
-            if let Err(err) = nocturne_textfsm::Template::parse(source) {
-                problems.push(format!("{at}.parser.textfsm: {err}"));
-            }
-        }
-        Parser::Ntc(_) | Parser::Kv | Parser::Colon | Parser::Json(_) | Parser::Raw => {}
-    }
+    check_parser(problems, at, &step.parser, command, profile);
 
     let model = kind.empty_row();
     for (field, expression) in &step.map {
@@ -1993,6 +1984,41 @@ fn check_step(
                 field_list(&model)
             ));
         }
+    }
+}
+
+/// What can be wrong with the parser of a command, a collector's or an
+/// operation's of the `radio:` section.
+pub(crate) fn check_parser(
+    problems: &mut Vec<String>,
+    at: &str,
+    parser: &Parser,
+    command: &str,
+    profile: &Profile,
+) {
+    match parser {
+        Parser::Regex(pattern) => {
+            if let Some(regex) = compile_one(problems, &format!("{at}.parser.regex"), pattern)
+                && regex.capture_names().flatten().next().is_none()
+            {
+                problems.push(format!(
+                    "{at}.parser.regex: the pattern has no named groups, so its rows would have no fields; name what you capture, e.g. `(?P<name>\\S+)`"
+                ));
+            }
+        }
+        Parser::Ntc(name) if !command.is_empty() => {
+            if let Err(reason) =
+                parse::ntc_templates(profile.ntc_platform.as_deref(), command, name)
+            {
+                problems.push(format!("{at}.parser.ntc: {reason}"));
+            }
+        }
+        Parser::Textfsm(source) => {
+            if let Err(err) = nocturne_textfsm::Template::parse(source) {
+                problems.push(format!("{at}.parser.textfsm: {err}"));
+            }
+        }
+        Parser::Ntc(_) | Parser::Kv | Parser::Colon | Parser::Json(_) | Parser::Raw => {}
     }
 }
 
@@ -2246,6 +2272,11 @@ impl Registry {
         // A profile is only as checked as its own author says: a child does
         // not become `verified` because its parent is.
         let own_maturity = document.get("maturity").cloned();
+        // Nor are its radios the simulator's because its parent's are.
+        let own_simulated = document
+            .get("radio")
+            .and_then(|radio| radio.get("simulated"))
+            .cloned();
         let mut merged = match document.get("extends").and_then(Yaml::as_str) {
             Some(parent) if parent == id => {
                 return Err(fail(&id, "extends: a profile cannot extend itself".into()));
@@ -2289,6 +2320,12 @@ impl Registry {
                 Some(maturity) => map.insert("maturity".into(), maturity),
                 None => map.remove("maturity"),
             };
+            if let Some(Yaml::Mapping(radio)) = map.get_mut("radio") {
+                match own_simulated {
+                    Some(simulated) => radio.insert("simulated".into(), simulated),
+                    None => radio.remove("simulated"),
+                };
+            }
         }
 
         // A camera's blocks are read by their own module, which knows the place

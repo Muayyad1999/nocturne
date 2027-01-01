@@ -433,7 +433,7 @@ async fn nothing_secret_leaves_when_verification_fails_and_the_change_is_rolled_
         });
     });
     let job = outside.job(app, "changes.apply", json!({"id": id})).await;
-    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(job.state, JobState::Failed, "{:?}", job.error);
     let after = outside
         .call(app, "changes.get", json!({"id": id}))
         .await
@@ -666,7 +666,7 @@ async fn nothing_secret_leaves_when_a_change_made_of_secrets_is_applied_and_late
     let job = outside
         .job(app, "changes.apply", json!({"id": undo_id}))
         .await;
-    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(job.state, JobState::Failed, "{:?}", job.error);
     let undone = outside
         .call(app, "changes.get", json!({"id": undo_id}))
         .await
@@ -769,7 +769,7 @@ async fn a_refused_line_is_named_without_the_secret_in_it() {
         .await
         .expect("approve");
     let job = outside.job(app, "changes.apply", json!({"id": id})).await;
-    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(job.state, JobState::Failed, "{:?}", job.error);
     let after = outside
         .call(app, "changes.get", json!({"id": id}))
         .await
@@ -1586,7 +1586,7 @@ async fn nothing_secret_leaves_a_change_written_in(style: &Style) {
         .await
         .expect("approve");
     let job = outside.job(app, "changes.apply", json!({"id": id})).await;
-    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(job.state, JobState::Failed, "{:?}", job.error);
     let after = outside
         .call(app, "changes.get", json!({"id": id}))
         .await
