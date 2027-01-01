@@ -1,0 +1,1 @@
+[{"name": "what is kept apart is left out of the check", "file": "crates/nocturne-changes/src/verify.rs", "old": "        } => Some(apart::whole(config, apart.as_deref())),", "new": "        } => Some(apart::whole(config, apart.as_deref().filter(|_| false))),", "test": "cargo test -p nocturne-changes --lib only_an_exact"}]
