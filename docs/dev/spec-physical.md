@@ -515,8 +515,11 @@ becomes a record. Without any it is the maker and the last four digits, "HP
 …4f:21", never a bare address, and *What is this?* beside it opens the page
 that names things, where the build has it.
 
-**`offers`** repair a poor answer where it stands: *Name what is there*, *Read
-SW-9*, *Set its place*, *It is SW-9's port 3*. In Find they come first behind
+**`offers`** `{do, label, to?, ops?}` repair a poor answer where it stands:
+*Name what is there* (`name_box`, `to` the port), *Read SW-9* (`read`), *Set its
+place* (`set_place`), *The cable stays in the building* (`same_building`, for
+glass), *Say what it is* (`say_kind`), *Write it down* (`make_thing`), *It is
+SW-9's port 3*. With `ops` it needs nothing more than `places.apply`. In Find they come first behind
 the right arrow.
 
 ### The nearest port: one rule, in topology
@@ -594,6 +597,13 @@ hangs where the thing is learnt. The first row whose condition fits (tried on
 | `behind` | others are there, unexplained | Behind SW-CORE Gi1/0/8 with 8 others; nobody has named what is there | **not known** |
 | `last` | in no table now, but remembered | Not seen now. Until Tuesday 14:10 on SW-B2 port 7 | was |
 | `never` | anything else | In no table. 12 of 14 switches were read; not SW-9 (since Tuesday), SW-12 (never) | no |
+| `no_such` | it is no address, and nothing is called that | Nothing is called “SW-COER”, and it is no address. SW-CORE? (`candidates`: the nearest names) | no |
+| `not_looked` | there was no time for it, or no map in this build | There was no time to look for it. Ask again | only what is written |
+
+`last` is also said of a table older than a day: nobody should walk to a port
+by what was so the day before yesterday. An address only a lab has is answered
+from the lab when somebody types the address, and never for a thing of the real
+network.
 
 **Explained** is one function (`c/rules`), used here, by the shadow of a box
 and by D1's first answers: a phone and one computer; an access point (it says
@@ -1447,7 +1457,7 @@ said, never an error:
 | `devices.changed`, an event | `{ids, change}`: deleted, or `retired` by *Put aside…*, and back | what was put aside is "gone from the inventory" | is there; `swap` |
 | `locate.host` | until D2 is in; then `locate.hosts`, `.history` | no answers from the network, and it says so | is there; D2 |
 | `config.latest`, `collect.run` | descriptions; `{device_ids, kinds}` → a job | those notes are missing; *Read now* is off | is there |
-| `ipam.names` (new, in `nocturne-ipam`) | `{ips, macs}` ≤ 1,000 → `[{ip, mac?, name, from: 'written'\|'lease'\|'dns', at, network?: {cidr, site?}}]` | maker and last four digits | D1; its leases with `leases` |
+| `ipam.names` (new, in `nocturne-ipam`) | `{ips, macs, lab_id?}` ≤ 1,000 → `[{ip, mac?, name?, from?: 'written'\|'lease'\|'dns', at?, network?: {cidr, site?}}]`; without a name the row is there for its network; DNS is what a scan of Discovery found | maker and last four digits | D1; its leases with `leases` |
 | `identity.of` | `{macs? \| device_ids?}` ≤ 1,000 → `[{of, ref, kind, name, word, maker?}]`: what a thing is that stands in no inventory | maker and last four digits; its kind is *unknown* | the cameras' plan, S7 |
 | `monitor.interfaces`, `monitor.outages` | live values; what is out now | "no live values" | is there; `parents` |
 | `metrics.query_many` | a port's errors since its cord was touched, a closet's temperatures, broadcasts, an uplink's busiest hour | those remarks are missing | is there; broadcasts with `readings` |
@@ -1500,7 +1510,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.of` | `{refs? \| device_ids? \| macs?}` 2,000 at most → `{rows: [{ref?, device_id?, mac?, place?, nowhere?}], total}` in the order asked, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
 | `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, keep_off, basis}]`, `keep_off` whether, not why | s | thing | 1 |
 | `places.summary` | `{level: 'building'\|'closet', in?}` → `[{ref, worst, lines: [{text, ref}], devices: {answers, silent, not_asked, unknown}, ports?: {up, down, unknown}, findings?, not_written?, unnamed?, tickets?}]`; a count nobody can make yet is absent | s | narrow | 1 |
-| `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
+| `places.search` | `{q, kinds?, in?, near?, limit?}` → `{hits: [{ref?, kind, title, line, tone, place?, matched: {by, text}, offers?}], partial: ['map'\|'ipam']}`; `line` is the answer, looked up for the first five things; without `ref` it is an address nobody wrote a thing for | s* | narrow | 1 |
 | `places.apply`, `.undo`, `.read` | "One door", "Text that becomes operations"; another person's step: `a` | by op, d, d | thing | 1 |
 | `places.read.rest`, `.readings` | "Text that becomes operations" | d | own | 1 |
 | `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
@@ -1509,8 +1519,8 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.contacts` | `{q?}` → `[{ref, name, phone?, private?, doors, rev}]`, by name, or a number with any gaps | f | narrow | 1 |
 | `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec 2026" stands there instead → `{instead, steps, kept_in?, lists?}`: where it still stands, because the audit trail is never rewritten, and how many pasted lists that waited had it and were let go | a | thing | 1 |
 | `places.secret.set`, `.names`, `.show` | `{ref, name?, text, wifi?}`, `text: null` takes it away → as `apply`; `{ref}` → `[{name, wifi, changed_at, by, of?}]`, never a text; `{ref, name?}` → `{text, hide_at, of?, scan?}`, 30 s, written down with what and which | d, s, f | thing | 1 |
-| `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs, written, seen, leans, since, story, offers: [Offer]}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
-| `review.settle` | `{keys, do, story?, why?, until?, dry_run?}` → as `apply`; 20 at once, more are shown first | d | thing | 1 |
+| `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs: [{ref, name}], more?, written?, seen?, leans?, since, story?, offers: [{label, ops}], rests?: {do, why?, until?, by, at}}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
+| `review.settle` | `{keys, do, story?, why?, until?, dry_run?, hash?}` → as `apply`; `story` is the number of the offer taken; 20 at once, more are shown first and sent with the `hash`, 500 at most; a key nobody has any more is `conflict` | d | thing | 1 |
 | `locate.hosts`, `.history` | `{queries, lab_id?}` → `[{query, macs, ips, sightings: [{device_id, interface, members?, vlan?, others, at, nearest}], word, not_read}]`; `{mac, lab_id?}` → `[{device_id, interface, vlan?, from, until?, crowd}]`, of something that is no inventory device with `field` | s | narrow | 2 |
 | `monitor.silences` | `{device_ids?, since}` → `[{device_id, from, to?, round_s, restarted?}]`, one row a silence, kept 400 days; `restarted` by its uptime when it came back, absent where it tells none | s | narrow | 2 |
 | `places.where`, `.coverage` | "Where is it" | s* | narrow | 1, 3 |
@@ -2292,7 +2302,8 @@ it is known to lead to a switch; else "behind" the port, building not known. In
 the trial that is said of a quarter of all things and was wrong once in 19,000
 with 5 % of the entries missing; without the last condition once in 1,400. It
 follows one written cable: a box written on that port gives `box` (or `one_of`)
-and the box's building.
+and the box's building. Until D2 it says neither `conflict` nor `recorder`, and
+of `seen` only when it was last seen: nobody keeps sightings yet.
 
 **What can be shared out**, each piece merged by itself: D1: `read` with the
 paste page · D2: what is read (drivers, monitor), the rule with its memory

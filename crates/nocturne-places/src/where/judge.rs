@@ -810,6 +810,10 @@ impl Judge<'_> {
         // Of a box that hangs on another one, the way up is through that.
         let (gear, port) = match (&written, boxes.as_slice()) {
             (Some((gear, port, cable)), _) => {
+                let on = match boxes.first() {
+                    Some(first) if first != gear => format!("{on}, through {}", view.name(first)),
+                    _ => on,
+                };
                 if let Some(port) = port {
                     draft.row.word = Word::BoxPort;
                     let said = match tree::basis_of(view, cable) {
@@ -864,8 +868,20 @@ impl Judge<'_> {
             return;
         }
         let place = self.building(gear, true, &format!("it is on {name}"), From::Box);
-        if place.is_none() && draft.row.place.is_none() {
-            self.ask_for_its_place(draft, gear);
+        if draft.row.place.is_none() {
+            match &place {
+                None => self.ask_for_its_place(draft, gear),
+                // Its Site is a hint; its place would be an answer.
+                Some(place) if place.from == From::SiteText => {
+                    Self::offer(
+                        draft,
+                        Do::SetPlace,
+                        format!("Set the place of {name}"),
+                        gear,
+                    );
+                }
+                Some(_) => {}
+            }
         }
         self.put_place(draft, place);
     }
@@ -1094,13 +1110,16 @@ impl Judge<'_> {
                 ));
                 self.done(draft, target)
             }
+            // Nobody looked, which is not the same as in no table.
             Look::NoMap => {
+                draft.row.word = Word::NotLooked;
                 draft
                     .says
                     .push("This build cannot look for addresses: it has no map".into());
                 self.done(draft, target)
             }
             Look::Failed(why) => {
+                draft.row.word = Word::NotLooked;
                 draft.says.push(format!(
                     "The map could not say: {}",
                     why.trim_end_matches('.')

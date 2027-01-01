@@ -172,6 +172,27 @@ async fn a_camera_behind_a_box_has_its_building_and_no_port() {
     );
     assert!(text(&row["text"]).contains("which hangs on SW-B2 Gi1/0/12. In Building C, because"));
     assert_eq!(row["on"]["port"], "3");
+
+    // And behind a second box, which hangs on the first.
+    world
+        .write(json!([
+            {"op": "gear.save", "tmp": "d", "name": "ATTIC-D", "kind": "unmanaged_switch", "ports": "8", "place": "Building B"},
+            {"op": "cable.connect", "a": "tmp:d 8", "b": "ATTIC-B 7"},
+            {"op": "gear.save", "tmp": "c", "name": "CAM-YARD", "kind": "camera", "macs": [&many[0]]},
+            {"op": "cable.connect", "a": "tmp:c", "b": "tmp:d 2"},
+        ]))
+        .await;
+    let row = world.whereis("CAM-YARD").await;
+    assert!(
+        text(&row["text"])
+            .contains("which hangs on SW-B2 Gi1/0/12, through ATTIC-B. In Building B, because"),
+        "{}",
+        row["text"]
+    );
+    // The first one is no longer the only one there, and its port is written.
+    let row = world.whereis("CAM-GATE").await;
+    assert_eq!(row["word"], "box_port");
+    assert_eq!(place(&row), Some(("Building C".into(), true)));
     assert_eq!(row["thing"]["name"]["text"], "CAM-GATE");
 }
 
@@ -695,6 +716,7 @@ async fn without_a_map_it_says_so_and_keeps_what_is_written() {
             });
     });
     let row = failing.whereis(CAM).await;
+    assert_eq!(row["word"], "not_looked", "nobody looked into a table");
     assert_eq!(row["text"], "The map could not say: the tables are locked.");
 }
 

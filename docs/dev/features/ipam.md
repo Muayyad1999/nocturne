@@ -37,6 +37,7 @@ struct Vlan { id /* doc id */, vid: u16, name, site?, description, prefix_ids: [
 | `ipam.next_address` | `{prefix_id, count?: 1, skip_first?: n}` → free addresses, skipping network/broadcast/gateway/DHCP range and anything seen in ARP within the last 30 days |
 | `ipam.address.save` / `.delete` / `.reserve {prefix_id, ip?, hostname, description}` | manual records; reserving an address that is in use is a `conflict` naming who has it |
 | `ipam.search` | `{query}` → `{prefixes, addresses, vlans}` — an IP finds its address record **and** the prefix containing it; a MAC or hostname fragment finds addresses |
+| `ipam.names` | `{ips, macs, lab_id?}`, 1,000 together → `[{ip, mac?, name?, from?: 'written' \| 'dns', at?, network?: {cidr, site?}}]`, in the order asked, then the addresses of the cards — what an address is called, who says so and since when: an entry somebody wrote here, else what the name service told Discovery's youngest scan that has one. Nothing is asked of the network. An address nobody has a name for is a row only for its network; the name of a whole pool is nobody's |
 | `ipam.sync` | `{device_ids?}` → `{prefixes_added, addresses_updated, vlans_updated, conflicts}` — pull from collected data now (also runs, debounced, on `collect.updated`) |
 | `ipam.conflicts` | → `[{kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch, subject, detail, involved: [..]}]` |
 | `ipam.vlans` / `ipam.vlan.save` / `.delete` | |

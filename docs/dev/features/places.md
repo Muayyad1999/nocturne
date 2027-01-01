@@ -39,6 +39,8 @@ shared file.
 | `out` | the only way an answer leaves: the right a method takes, which parameters name records, what is about people |
 | `tree` | `places.list`, `.get`, `.of`, `.contents`, `.summary` |
 | `read` | text that becomes operations; what a list means is worked out in the engine's `read` |
+| `where`, `search` | where something is, and the one box for everything |
+| `review` | where the record and the inventory say two things, and settling it |
 | `contacts`, `mine`, `secret`, `settings` | people to call; the caller's own stars and views; codes and passwords; the section `places` |
 
 ## One door for every write (contract)
@@ -177,6 +179,75 @@ CSV. A list of 10,000 rows is read in under two seconds and written in under
 three. A step takes 20,000 operations, and a cable or a new place of a row is
 one of its own.
 
+## Where something is (contract)
+
+```ts
+places.where { queries?: [anything one would type], refs?, lab_id? }   // 1,000 at most
+  -> { at, reading: {read, of, oldest_at?, not_read}, rows: [Where] }   // the refs first, each in its order
+```
+
+`word` says how good the answer is, `text` is the whole of it in one line, `how`
+the way there step by step; the fields stand in
+`ui/src/api/types/places/where.ts`, the words in `spec-physical.md`.
+
+* **The ports come from the map** (`locate.host`, asked by name; without it the
+  answer is what is written, and says so). Which of them is the one is worked out
+  here (`where/ports.rs`): a port that is known to lead to another switch is the
+  way there, because that switch names itself on it, because an address of its
+  own is learnt there, or because somebody wrote the cable. If one port is left it
+  is that one. If several are, all are named and nothing is claimed.
+* **Port and building only where everybody is accounted for**: alone on the
+  port, or a reason for the others (`rules::explained`: a phone and its computer,
+  an access point, one machine with virtual ones, a recorder, a use somebody
+  wrote). Else it is *behind* that port, and the building is not known.
+* **One written cable is followed**: to a box nobody can read, with the boxes
+  behind it, to an access point, over a radio link to its far side. The building
+  is then that of the box, never that of the switch above it.
+* **Sure or not** (`place.sure`): copper stays in the building. Glass may not, and
+  of a cage nobody knows what is in it: *probably*, until the port is marked with
+  one tap (`same_building`). What hands on the traffic of others, and a thing
+  nobody has said what it is, inherits no building at all.
+* **Its name** is the first of: written, the inventory's, its own word to the
+  switch, IPAM's (`ipam.names`), the maker with the last four digits. None of them
+  becomes a record, and what is worked out gives nobody a right.
+* **Old is said**: a table of more than a day is no answer for today (`last`), and
+  `reading` stands beside every claim with the switches that were not read.
+
+Tables and the map's answers are kept in memory and dropped when something new
+is collected; what there is no time for within eight seconds is `not_looked`.
+
+`places.search {q, kinds?, in?, near?, limit?}` finds places, things, cables and
+people by every name they have or had, by address, MAC (a part of it is enough),
+serial and number. The whole name comes first, then what begins so, then a word
+in it. The first five things get the line `places.where` gives them; whoever
+cannot answer within 60 ms is named in `partial`, goes on, and has it ready for
+the next letter. What only IPAM knows comes last and has no `ref`. A text from
+the vault is never found.
+
+## Review (contract)
+
+Worked out from the picture with every question; only what was decided is kept.
+This version compares with the inventory, of the real network alone:
+
+| `word` | When | Offers |
+|---|---|---|
+| `site_differs` | the Site names a place that is neither above nor below the written one | put it there · write the place's Site into the inventory |
+| `device_gone` | a record of a device that is no longer in the inventory | put it aside, its cables out, or left |
+| `same_name` | two things of one name; of panels and the like only at one place | *They are one thing*, where one was written by hand and nothing is written about the other |
+| `site_without_building` | a Site no place is called by | another name of the building its devices stand in · a building of that name, with those that have no place |
+
+* `review.list` has the open ones, or with `state: resting` those somebody
+  decided about and who, why and until when. `review.summary` counts the open
+  ones by word. Proposals are none until cables are compared (D8).
+* `review.settle` ends in the door: one step, its Undo, its line in the audit
+  trail. *Take* writes the offer `story`, the first if none is named. *Keep* rests
+  until one of the two sides says something else: the key has both in it. *Ignore*
+  needs a reason and ends by itself, after `ignore_days` or a year at most. More
+  than twenty are shown first (`dry_run`, then the `hash`).
+* To write a Site over one a person typed happens here and nowhere else, because
+  here both are seen; from then on it follows the place.
+* `review.changed {place_ids}` comes half a second after what changed the list.
+
 ## Codes and passwords people type (contract)
 
 A door code, a printer's PIN, the visitors' Wi-Fi: up to twenty for a place, a
@@ -213,6 +284,11 @@ away. Logins Nocturne itself uses are not among them.
 | `places.contents` | `{ref? \| tray?, deep?, kinds?, q?, limit?, cursor?}` → `{rows, next?, total}` | see | thing |
 | `places.summary` | `{level: 'building' \| 'closet', in?, limit?, cursor?}` → `{rows, next?, total}`, trouble first | see | narrow |
 | `places.contacts` | `{q?, limit?, cursor?}` → `{rows, next?, total}` | field | narrow |
+| `places.where` | above | see | narrow |
+| `places.search` | above → `{hits, partial}` | see | narrow |
+| `review.list` | `{words?, proposals?, in?, state?: 'open' \| 'resting', limit?, cursor?}` → `{rows, next?, total}` | see | narrow |
+| `review.summary` | `{}` → `{findings, proposals, words}` | see | narrow |
+| `review.settle` | `{keys, do: 'take' \| 'keep' \| 'ignore', story?, why?, until?, dry_run?, hash?}` → as `apply` | document | thing |
 | `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own | see | own |
 | `places.secret.set` | `{ref, name?, text, wifi?}`; `text: null` takes it away → as `apply` | document | thing |
 | `places.secret.names` | `{ref}` → `{rows, total}`, never a text | see | thing |
@@ -228,7 +304,7 @@ Every write is a line in the audit trail, with one exception: `places.mine` is
 what somebody has on their own screen, their stars, views and columns. It changes
 nothing anybody else sees and nothing of the record.
 
-The assistant reaches none of them: all fifteen are on the never-reachable list
+The assistant reaches none of them: all are on the never-reachable list
 (`nocturne-assistant/src/tools/boundary.rs`). Those that only read move to the
 allowed list together with the tool that looks places up.
 
@@ -237,7 +313,7 @@ allowed list together with the tool that looks places up.
 Section `places`, checked when it is written, unknown keys refused; the whole
 list stands in `spec-physical.md`. This version acts on `fill_site`, `uses` (a
 port or a thing has one of them, by id or name), `fields` (own fields and what
-each takes) and `keep_steps_days`; the others wait for their delivery.
+each takes), `keep_steps_days` and `ignore_days`; the others wait for their delivery.
 
 ## Tables
 

@@ -110,6 +110,25 @@ async fn a_campus_answers_while_somebody_waits() {
     )
     .await;
 
+    for q in ["sw-3", "panel", "nothing like it"] {
+        within(
+            &format!("places.search, “{q}”"),
+            ms(100),
+            ask("places.search", json!({ "q": q })),
+        )
+        .await;
+    }
+    within(
+        "places.where, 500 names",
+        ms(200),
+        ask(
+            "places.where",
+            json!({"queries": (0..500).map(|n| format!("SW-{n}")).collect::<Vec<_>>()}),
+        ),
+    )
+    .await;
+    within("review.summary", ms(50), ask("review.summary", json!({}))).await;
+
     // One cord, on a campus that has twenty thousand of them.
     within(
         "one cable written",
