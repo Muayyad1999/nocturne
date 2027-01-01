@@ -1,0 +1,23 @@
+[
+ {
+  "name": "W04 an empty frame is a picture",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "match (request.answer, heard.outcome) {",
+  "new": "match (Answers::Words, heard.outcome) {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W13 a shorter list keeps its old end",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "for n in there.into_iter().filter(|n| *n as usize >= wanted.len()) {",
+  "new": "for n in there.into_iter().filter(|n| *n as usize >= wanted.len() + 9_999) {",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ },
+ {
+  "name": "W14 a day says another number of pieces than it has",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "as_there(&old, Value::from(today.len()))",
+  "new": "as_there(&old, Value::from(today.len() + 1))",
+  "test": "cargo test -p nocturne-drivers --lib -- web::tests"
+ }
+]
