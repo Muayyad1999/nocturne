@@ -792,8 +792,11 @@ export interface ProfileSummary {
   can_configure: boolean;
   syntax: Syntax;
   /** Only on a camera's or a recorder's type: it has no command line. */
-  kind?: 'camera' | 'recorder' | 'encoder' | 'intercom';
+  kind?: CameraKind;
 }
+
+/** What a type without a command line is for. */
+export type CameraKind = 'camera' | 'recorder' | 'encoder' | 'intercom';
 
 /** A row of `profiles.list`. */
 export interface ProfileRow extends ProfileSummary {
@@ -969,6 +972,11 @@ export interface Profile {
   /** Kind → the steps that collect it. A kind that is absent cannot be collected. */
   collect: Partial<Record<Kind, CollectStep[]>>;
   snmp: SnmpSpec;
+  /**
+   * Only on a camera's or a recorder's type. `cli`, `config` and `policy` are
+   * then nobody's: they hold what a type has that says nothing of its own.
+   */
+  kind?: CameraKind;
 }
 
 export interface ProfileDetail {

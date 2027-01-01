@@ -560,11 +560,21 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <pa
 * **What a good answer looks like** is `dialect.done`, or the request's own.
   Where it is a text (`OK`), that text is a good answer to a read too: opening
   and closing a search is answered with it. An error inside an answer with
-  status 200 is an error also where a picture or a film was asked for. Without
+  status 200 is an error also where a picture or a film was asked for, and
+  whatever else comes instead of one is *broken*, never done. Without
   any `done` the status alone decides, and the guide says so.
-* **A login that was refused is not offered again in the same visit**, whatever
-  is still to be asked. Only what a person does with the camera right now
-  (`use`) tries it once more.
+* **A login that was refused is not offered again**, whatever is still to be
+  asked. Only what a person does with the camera right now (`use`) tries it once
+  more, and then no more either. The engine counts the refusals in
+  `web::Refusals`, which whoever implements `web::Device` has to hand out. It is
+  kept **beside the login**, for that device and that login, over every visit
+  and every restart of the program: out of the ledger and back into it. One that
+  is made anew for each visit lets a poller offer a wrong password every minute,
+  until the camera locks. Only another login or a person (`logins.forget`)
+  empties it, never an answer of the device.
+* **What a list adds to another** (`merge_on`) is asked only where that other
+  one gave a row, and a reading with nothing in it is *empty* only where nothing
+  that was asked for it failed (`optional` ones aside).
 * **A field can always be read backwards.** `as` is a table one to one; `at`
   with several paths fills them all from one row; `at` with words chooses the
   path, `by` another of our fields or by `which` of theirs. `scale: 60`: theirs
@@ -577,8 +587,8 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <pa
   (`1920x1080` from "1920 x 1080", from a name in `as`, or from two paths whose
   widths and heights belong together by their place) and `range` (lowest and
   highest, from "448,2560" or from two paths). Never an expression. A
-  combination that is in no row is shown as the maker says it, and cannot be
-  chosen. `as` on a list read with `[*]` translates each entry; in a setting
+  combination that is in no row, and a place off the `grid`, is shown as the
+  maker says it, and cannot be chosen. `as` on a list read with `[*]` translates each entry; in a setting
   that is refused, because there the entries are written as they are.
 * **What a way does stands beside it**: `then`. The risk, the order in a plan
   and the waiting time come from here. **`needs_restart`** means *written, works
@@ -592,9 +602,10 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <pa
   is the file's own and is sent even where the device did not answer that field;
   an entry of a list that is sent back alone carries its other fields as they
   were read, beside those of `with`. When a way of several requests, of a
-  setting or an operation, breaks off after the first was sent, the step has
-  failed and says that a part of it is written: it is never "the device does not
-  have it", and no other way is tried.
+  setting or an operation, breaks off after the first was sent, the step says
+  that a part of it is written, whatever ended it (a refused login, an answer
+  that was lost): it is never "the device does not have it", and no other way is
+  tried.
 * **A `move` sends 0** for an axis nobody pushed. A `stop` is told no values:
   where its request carries some, the file says them in `with`.
 
@@ -799,13 +810,15 @@ line only for a mistake of YAML itself, because a merged file has no lines):
    password and report success.
 10. `limits` that is not read; a maker or a finder the packs do not have.
 11. `proven` without the recording it names, or in a file a person wrote.
-12. A policy that is not anchored at both ends; a `read` whose line or whose
+12. A policy that is not anchored at both ends; a `read` sent with `PUT` or
+    `DELETE`, a `use` sent with `DELETE`; a `read` or a `use` whose line or whose
     `action` is, or begins with, one of `set, reboot, reset, delete, add,
-    modify, restore, format, upload` (followed by a capital letter or its end),
-    or is `getCameraAll`, which answers every camera's password in clear and is
+    modify, restore, format, upload, shutdown, remove, erase, clear` (followed
+    by a capital letter or its end), or is `getCameraAll`, which answers every
+    camera's password in clear and is
     refused in every class: this list is the program's own and no file lifts it.
-    The word is looked for in the path, behind `action, method, cmd, command, op,
-    operation, function`, in a JSON body and among the names of the elements of
+    The word is looked for in the path, behind `action, code, method, cmd,
+    command, op, operation, function`, in a JSON body and among the names of the elements of
     an XML one. `empty` or `broken` meant for anything but a read; a line with
     two slashes at its beginning, one name twice, a blank, a control sign, `@`,
     `#` or a backslash; `;` in `dialect.plain`.

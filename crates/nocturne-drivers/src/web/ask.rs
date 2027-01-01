@@ -59,6 +59,64 @@ pub struct Standard {
 /// thing, a list for several.
 pub trait Device: Send {
     fn ask(&mut self, question: Question, purpose: Purpose) -> impl Future<Output = Heard> + Send;
+
+    /// What this device said to this login so far: see [`Refusals`], and above
+    /// all how long it has to be kept.
+    fn refusals(&mut self) -> &mut Refusals;
+}
+
+/// How often a device refused the login it is asked with.
+///
+/// **It is kept beside the login, for that device and that login, and lives
+/// longer than a [`Visit`]**: in one place for everybody who asks this device,
+/// and over a restart of the program. Whoever makes a new one for each visit
+/// tries a wrong password again with each of them: a poller that looks every
+/// minute uses up the few tries a camera gives within minutes, and then nobody
+/// gets in. In the application it comes out of the ledger of logins and goes
+/// back into it. It is emptied (`Refusals::default()`) only when another login
+/// is chosen or a person says *try again*, and by nothing a device answers: some
+/// answer a question without looking at the login at all.
+///
+/// A picture that is asked for outside a visit ([`super::From::Picture`])
+/// counts as well: [`Refusals::may_try`] before, [`Refusals::heard`] after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refusals {
+    /// From the accounts of the page and the maker's own requests.
+    pub maker: u32,
+    /// From the standard's own list, where a make keeps a second one.
+    pub standard: u32,
+}
+
+impl Refusals {
+    fn of(&mut self, make: &Make, question: &Question) -> &mut u32 {
+        match question {
+            Question::Standard(_) if make.api.login.own_onvif_accounts => &mut self.standard,
+            _ => &mut self.maker,
+        }
+    }
+
+    /// Whether a question may go out with the login. After one refusal nothing
+    /// is asked any more; what a person does with the camera right now is tried
+    /// once again, for a dome must stop.
+    pub fn may_try(mut self, make: &Make, question: &Question, purpose: Purpose) -> bool {
+        let most = if purpose == Purpose::Use { 1 } else { 0 };
+        !signs_in(make, question) || *self.of(make, question) <= most
+    }
+
+    /// Writes down what came back.
+    pub fn heard(&mut self, make: &Make, question: &Question, outcome: Outcome) {
+        if signs_in(make, question) && outcome == Outcome::LoginRefused {
+            let refused = self.of(make, question);
+            *refused = refused.saturating_add(1);
+        }
+    }
+}
+
+fn signs_in(make: &Make, question: &Question) -> bool {
+    match question {
+        Question::Ours(ask) => make.request(&ask.name).is_none_or(|one| one.login),
+        Question::Standard(standard) => standard.login,
+    }
 }
 
 /// Something that was asked and not learned.
@@ -90,9 +148,10 @@ impl Reading {
         }
         // Of two that were asked for one thing, the one that failed may be the
         // one that has it: that is not "there is none".
-        let failed = self.gaps.iter().any(|gap| {
-            !gap.optional && !matches!(gap.word, Word::NotSupported | Word::NotAsked)
-        });
+        let failed = self
+            .gaps
+            .iter()
+            .any(|gap| !gap.optional && !matches!(gap.word, Word::NotSupported | Word::NotAsked));
         if self.answered && !failed {
             return Word::Empty;
         }
@@ -141,9 +200,6 @@ pub struct Visit<'v, D> {
     /// keeps a second list of accounts for it.
     pub standard_login: bool,
     heard: Vec<(Ask, Heard)>,
-    /// Lists of accounts whose login was refused during this visit: `true` is
-    /// the standard's own one.
-    refused: Vec<bool>,
 }
 
 impl<'v, D: Device> Visit<'v, D> {
@@ -154,31 +210,23 @@ impl<'v, D: Device> Visit<'v, D> {
             zone: None,
             standard_login: false,
             heard: Vec::new(),
-            refused: Vec::new(),
         }
     }
 
     /// The one door to the device. A topic is several questions, and a device
     /// counts each of them as a try: after the first refusal the same login is
     /// not offered again, or five readings lock the account for everybody.
-    /// What somebody does by hand goes out all the same: a dome must stop.
     pub(super) async fn ask(&mut self, question: Question, purpose: Purpose) -> Heard {
-        let signs_in = match &question {
-            Question::Ours(ask) => self.make.request(&ask.name).is_none_or(|one| one.login),
-            Question::Standard(standard) => standard.login,
-        };
-        let list =
-            matches!(question, Question::Standard(_)) && self.make.api.login.own_onvif_accounts;
-        if signs_in && purpose != Purpose::Use && self.refused.contains(&list) {
+        let make = self.make;
+        if !self.device.refusals().may_try(make, &question, purpose) {
             return Heard::of(
                 Outcome::LoginRefused,
-                "the login was refused a moment ago and was not tried again",
+                "the login was refused before and was not tried again",
             );
         }
-        let heard = self.device.ask(question, purpose).await;
-        if signs_in && heard.outcome == Outcome::LoginRefused {
-            self.refused.push(list);
-        }
+        let heard = self.device.ask(question.clone(), purpose).await;
+        let refusals = self.device.refusals();
+        refusals.heard(make, &question, heard.outcome);
         heard
     }
 

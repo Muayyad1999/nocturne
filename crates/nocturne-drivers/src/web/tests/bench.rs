@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::super::fill::{Know, Rendered, Sent};
 use super::super::spec::{Language, Make, Request, Verb};
-use super::super::{Device, Heard, Outcome, Question, Reply, Standard};
+use super::super::{Device, Heard, Outcome, Question, Refusals, Reply, Standard};
 use super::chance::{Dice, spoilt};
 use crate::camera::{Class, Purpose};
 use serde_json::{Value, json};
@@ -167,6 +167,8 @@ pub struct Bench {
     /// What was written, by the line that reads it.
     kept: BTreeMap<String, Documented>,
     pub refused: Vec<String>,
+    /// How often it refused the login, over every visit.
+    pub logins: Refusals,
 }
 
 impl Bench {
@@ -194,6 +196,7 @@ impl Bench {
             mangle: None,
             kept: BTreeMap::new(),
             refused: Vec::new(),
+            logins: Refusals::default(),
         }
     }
 
@@ -364,6 +367,10 @@ impl Bench {
 }
 
 impl Device for Bench {
+    fn refusals(&mut self) -> &mut Refusals {
+        &mut self.logins
+    }
+
     async fn ask(&mut self, question: Question, purpose: Purpose) -> Heard {
         match question {
             Question::Ours(ask) => match self.make.clone().render(purpose, &ask, &self.know) {

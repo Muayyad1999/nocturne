@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::super::spec::known;
-use super::super::{Device, Heard, Outcome, Question, Reply, Target, Visit};
+use super::super::{Device, Heard, Outcome, Question, Refusals, Reply, Target, Visit};
 use super::bench::now;
 use super::files::zone;
 use crate::camera::{self, Is, Purpose};
@@ -40,9 +40,14 @@ fn blocks(text: &str) -> Vec<(String, String)> {
 struct Printed {
     make: std::sync::Arc<super::super::Make>,
     answers: BTreeMap<String, String>,
+    logins: Refusals,
 }
 
 impl Device for Printed {
+    fn refusals(&mut self) -> &mut Refusals {
+        &mut self.logins
+    }
+
     async fn ask(&mut self, question: Question, purpose: Purpose) -> Heard {
         let Question::Ours(ask) = question else {
             return Heard::of(Outcome::Absent, "");
@@ -97,6 +102,7 @@ fn every_example_in_the_guide_loads() {
                 let mut device = Printed {
                     make: make.clone(),
                     answers: answers.clone(),
+                    logins: Refusals::default(),
                 };
                 let mut visit = Visit::new(&make, &mut device);
                 visit.zone = Some(zone());

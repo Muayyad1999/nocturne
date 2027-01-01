@@ -1484,7 +1484,8 @@ holds: many cameras send `200 OK` with the error inside. `absent` says how a
 camera tells that it does not have something: only then is the next way tried,
 and never after a refusal or silence. And `login.refused` is the status after
 which Nocturne stops asking: three wrong passwords in a row lock a camera for
-everybody. A login that was refused once is not offered again in the same visit.
+everybody. So a login that was refused once is not offered again until a person
+chooses another one or says *try again*.
 Without any `done` the status alone decides whether an order was carried out, so
 leave it out only where you know that this maker never hides an error.
 
@@ -2033,10 +2034,11 @@ place in the file. All of a file's mistakes are told together.
    success.
 10. `limits` that nothing reads; a maker or finder nobody knows.
 11. `proven` without the recording.
-12. A pattern that does not hold the whole text; a `read` that is called, or
-    does, something like `set`, `reboot`, `delete` or `modify`, whether the word
-    stands in the path, behind `action`, `method`, `cmd`, `command`, `op`,
-    `operation` or `function`, or in the body; the question that makes a
+12. A pattern that does not hold the whole text; a `read` or a `use` that does
+    something like `set`, `reboot`, `delete`, `modify`, `clear` or `shutdown`,
+    whether the word stands in the path, behind `action`, `code`, `method`,
+    `cmd`, `command`, `op`, `operation` or `function`, or in the body; a `read`
+    that goes out with `put` or `delete`; the question that makes a
     recorder answer the password of each of its cameras, in any class; a line
     with a blank, a control sign, `@`, `#` or a backslash in it, and `;` among
     the signs left `plain`.

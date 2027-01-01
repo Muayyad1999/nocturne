@@ -69,8 +69,21 @@ pub struct Profile {
     pub radio: RadioSpec,
     pub snmp: SnmpSpec,
     /// What a camera's or a recorder's file says, for a file with a `kind`.
-    #[serde(skip)]
+    /// Whoever is shown the profile reads that kind, and nothing else of it.
+    #[serde(
+        rename = "kind",
+        skip_deserializing,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "only_its_kind"
+    )]
     pub web: Option<Arc<crate::web::Make>>,
+}
+
+fn only_its_kind<S: serde::Serializer>(
+    web: &Option<Arc<crate::web::Make>>,
+    to: S,
+) -> Result<S::Ok, S::Error> {
+    web.as_ref().map(|make| make.kind).serialize(to)
 }
 
 impl Profile {

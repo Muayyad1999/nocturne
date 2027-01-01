@@ -47,7 +47,7 @@ use crate::camera::Class;
 use crate::profile::Origin;
 
 pub use answer::{Heard, Outcome, Reply};
-pub use ask::{Device, Gap, Question, Reading, Span, Standard, Visit};
+pub use ask::{Device, Gap, Question, Reading, Refusals, Span, Standard, Visit};
 pub use deed::{Acted, Deed, Told, Wish};
 pub use field::Target;
 pub use fill::{Ask, Hidden, Know, Rendered, Unasked};

@@ -590,6 +590,85 @@ fn rule_12_a_pattern_open_at_one_end_and_an_order_in_a_question() {
 }
 
 #[test]
+fn rule_12_a_question_is_not_asked_with_a_verb_that_changes() {
+    for verb in ["put", "delete"] {
+        let file = eye("ask:     {get:", &format!("ask:     {{{verb}:")).replace(
+            "'^GET /v1/(ask",
+            &format!("'^{} /v1/(ask", verb.to_uppercase()),
+        );
+        let told = mistakes(&file);
+        assert!(
+            told.iter()
+                .any(|line| line.contains("called a read, and its verb changes")),
+            "{verb}: {told:#?}"
+        );
+    }
+    // A dome is turned with `PUT`; nothing is ever used by being deleted.
+    let turned = |verb: &str| {
+        mistakes(
+            &eye("turn:    {post:", &format!("turn:    {{{verb}:")).replace(
+                "'^POST /v1/turn$'",
+                &format!("'^{} /v1/turn$'", verb.to_uppercase()),
+            ),
+        )
+    };
+    assert_eq!(turned("put"), Vec::<String>::new());
+    let told = turned("delete");
+    assert!(
+        told.iter()
+            .any(|line| line.contains("called a use, and its verb changes")),
+        "{told:#?}"
+    );
+}
+
+#[test]
+fn rule_12_reaches_the_orders_of_other_makes_and_a_use_as_well() {
+    for order in ["clear", "shutdown", "removeUser", "eraseAll", "Upload"] {
+        let asked = eye(
+            "?what={doc}\", class: read",
+            &format!("?action={order}\", class: read"),
+        )
+        .replace(r"(ask|list)\?what=[a-z]+", r"ask\?action=\w+");
+        let used = eye(
+            "?lens={channel}",
+            &format!("?lens={{channel}}&action={order}"),
+        )
+        .replace(r"lens=\d{1,4}$", r"lens=\d{1,4}&action=\w+$");
+        for (file, called) in [(asked, "a read"), (used, "a use")] {
+            let told = mistakes(&file);
+            assert!(
+                told.iter()
+                    .any(|line| line
+                        .contains(&format!("called {called}, and its line gives an order"))),
+                "{order}: {told:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rule_1_a_word_that_a_closed_table_does_not_have() {
+    refused(
+        "onvif_accounts: own",
+        "onvif_accounts: own\n    tells_tries_left: {request: ask, tries: left, locked: {at: state, as: {\"true\": shut, \"false\": open, maybe: ajar}}}",
+        "api.login.tells_tries_left.locked.as.maybe",
+        "unknown key",
+    );
+    refused(
+        "limits: {streams: 2",
+        "events: [{request: ask, read: multipart_xml, map: {what: kind, state: {at: state, as: {start: on, begin: up}}}, names: {move: motion}}]\nlimits: {streams: 2",
+        "events[0].map.state.as.begin",
+        "unknown key",
+    );
+    refused(
+        "limits: {streams: 2",
+        "recordings: [{find: ask, rows: \"r[*]\", clock: utc, map: {from: a, to: b}, days: [{request: ask, at: d, as: {none: 0, event: 1, some: 2, many: 3}}]}]\nlimits: {streams: 2",
+        "recordings[0].days[0].as.many",
+        "unknown key",
+    );
+}
+
+#[test]
 fn rule_2_a_request_that_takes_every_answer_for_success() {
     refused(
         "restart: {get: \"/v1/restart\",",
@@ -615,6 +694,14 @@ fn rule_7_reaches_a_document_that_no_doc_names() {
         (
             "restart: {get: \"/v1/restart\"",
             "restart: {post: \"/v1/renew\", json: {what: [{of: clock}]}",
+        ),
+        (
+            "restart: {get: \"/v1/restart\"",
+            "restart: {post: \"/v1/renew\", xml: \"<renew><what>clock</what></renew>\"",
+        ),
+        (
+            "restart: {get: \"/v1/restart\"",
+            "restart: {post: \"/v1/renew\", xml: \"<renew><clock/></renew>\"",
         ),
     ] {
         let file =

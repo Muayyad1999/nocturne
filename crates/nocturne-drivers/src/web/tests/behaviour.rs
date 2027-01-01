@@ -11,7 +11,10 @@ use super::super::ask::{Film, MAX_PAGES, MAX_ROWS};
 use super::super::deed::{From, Progress, without_login};
 use super::super::fill::Sent;
 use super::super::spec::{By, Make};
-use super::super::{Ask, Device, Outcome, Question, Reply, Span, Target, Told, Visit, Wish, seal};
+use super::super::{
+    Ask, Device, Gap, Outcome, Question, Reading, Refusals, Reply, Span, Standard, Target, Told,
+    Visit, Wish, seal,
+};
 use super::bench::{Bench, documented, now, query};
 use super::files::{docs, zone};
 use super::refused::{EYE, mistakes};
@@ -551,10 +554,10 @@ fn an_error_inside_a_good_answer_is_an_error() {
         (
             "application/json",
             r#"{"error": {"code": 1}}"#,
-            Outcome::Unknown,
+            Outcome::Broken,
         ),
-        ("", r#" {"error": {"code": 1}}"#, Outcome::Unknown),
-        ("video/mp4", "<html>Login</html>", Outcome::Unknown),
+        ("", r#" {"error": {"code": 1}}"#, Outcome::Broken),
+        ("video/mp4", "<html>Login</html>", Outcome::Broken),
     ] {
         let heard = dahua.judge(
             dahua.request("fetch").expect("a request for film"),
@@ -1427,6 +1430,9 @@ fn a_value_outside_what_a_field_can_hold_is_told_by_its_name() {
         ("picture.look", "brightness", json!("50")),
         ("picture.look", "colour", json!(5)),
         ("network.ipv4", "address", json!("camera.example.net")),
+        // A device with one line there gets one, also where the second is empty.
+        ("name.device", "text", json!("Gate\n")),
+        ("name.device", "text", json!("Gate\nDoor")),
         ("network.ipv4", "prefix", json!(33)),
         ("picture.turn", "turn", json!("upside")),
         ("motion", "area", json!(["01"])),
@@ -1473,6 +1479,27 @@ fn what_has_no_word_of_ours_is_shown_as_it_came_and_not_rounded() {
         let mut visit = Visit::new(&make, &mut bench);
         let quality = now(visit.setting("video.main", ONE)).ours["quality"].clone();
         assert_eq!(super::super::field::as_said(&quality), Some(theirs));
+    }
+
+    // And a place off the grid stands at neither edge of the picture.
+    for (theirs, ours) in [
+        ("0", Some(0.0)),
+        ("8191", Some(1.0)),
+        ("8192", None),
+        ("-1", None),
+    ] {
+        let mut bench = Bench::new(make.clone());
+        bench.answers(
+            "config",
+            200,
+            &format!("table.VideoWidget[0].TimeTitle.Rect[0]={theirs}"),
+        );
+        let clock = now(Visit::new(&make, &mut bench).setting("text.clock", ONE));
+        let left = &clock.ours["left"];
+        assert_eq!(left.as_f64(), ours, "{left}");
+        if ours.is_none() {
+            assert_eq!(super::super::field::as_said(left), Some(theirs));
+        }
     }
 }
 
@@ -1711,11 +1738,165 @@ fn a_refused_login_is_not_offered_again() {
     assert_eq!(setting.word, Word::Refused);
     let written = now(visit.write("name.device", ONE, &want("text", "Gate".into()), 0));
     assert_eq!((written.outcome, written.sent), (Outcome::LoginRefused, 0));
-    // A dome that turns is stopped all the same.
+    // A dome that turns is stopped all the same, and once: whoever goes on
+    // pushing would lock the camera as surely as a program.
     let stopped = now(visit.act("stop", &wish(None, &[])));
     assert!(stopped.way.is_some());
+    now(visit.act("stop", &wish(None, &[])));
     assert_eq!(bench.sent.len(), 2, "{:?}", bench.sent);
     assert_eq!(bench.classes, [Class::Read, Class::Use]);
+}
+
+#[test]
+fn a_look_every_minute_offers_a_refused_login_once_and_not_every_minute() {
+    let make = make("dahua_camera");
+    let mut bench = Bench::new(make.clone());
+    for name in make.api.requests.keys() {
+        bench.answers(name, 401, "");
+    }
+    for _ in 0..60 {
+        let reading = now(Visit::new(&make, &mut bench).topic("facts", ONE, None));
+        assert_eq!(reading.word(), Word::Refused);
+    }
+    assert_eq!(bench.sent.len(), 1, "{:?}", bench.sent);
+    // A good answer to something that needs no login changes nothing of it.
+    let free = Question::Ours(Ask::new("model"));
+    bench.logins.heard(&make, &free, Outcome::Done);
+    assert!(!bench.logins.may_try(&make, &free, Purpose::Read));
+    // Where the standard has accounts of its own they are still unharmed.
+    let standard = Question::Standard(Standard {
+        login: true,
+        ..Standard::default()
+    });
+    assert!(make.api.login.own_onvif_accounts);
+    assert!(bench.logins.may_try(&make, &standard, Purpose::Read));
+    // Another login was chosen, or a person said "try again".
+    bench.logins = Refusals::default();
+    now(Visit::new(&make, &mut bench).topic("facts", ONE, None));
+    assert_eq!(bench.sent.len(), 2);
+}
+
+#[test]
+fn what_comes_instead_of_a_picture_is_no_picture() {
+    let heard = |make: &Arc<Make>, name: &str, body: &[u8]| {
+        make.judge(
+            make.request(name).expect("a request"),
+            &Reply {
+                status: 200,
+                kind: "image/jpeg",
+                body,
+            },
+        )
+        .outcome
+    };
+    let plain = eye_with(&[("    done: {ok: true}\n", "")]);
+    for body in ["", "<html>Login</html>", "GIF89a", r#"{"ok": true}"#] {
+        // A make that knows no word for success, and one that does.
+        for make in [&plain, &make("dahua_camera"), &make("uniview_camera")] {
+            let name = if make.id == "acme_eye" {
+                "picture"
+            } else {
+                "still"
+            };
+            assert_eq!(
+                heard(make, name, body.as_bytes()),
+                Outcome::Broken,
+                "{body}"
+            );
+        }
+    }
+    assert_eq!(heard(&plain, "picture", b"\xff\xd8\xff\xe0"), Outcome::Done);
+}
+
+#[test]
+fn a_list_that_could_not_be_read_is_not_called_empty() {
+    // The list of the cameras is refused, and the list of their names is
+    // answered: "this recorder has no cameras" would be a lie.
+    let make = make("dahua_recorder");
+    for (status, word) in [(500, Word::Refused), (403, Word::Refused)] {
+        let mut bench = Bench::new(make.clone());
+        bench.answers("channel_list", status, "");
+        let reading = now(Visit::new(&make, &mut bench).channels());
+        assert!(reading.rows.is_empty());
+        assert_eq!(reading.word(), word, "{:?}", reading.gaps);
+        assert_eq!(bench.sent.len(), 1, "names of nothing: {:?}", bench.sent);
+    }
+    // And where the recorder does say that there are none, there are none.
+    let mut bench = Bench::new(make.clone());
+    bench.answers("channel_list", 200, "table.RemoteDevice.x=1");
+    let reading = now(Visit::new(&make, &mut bench).channels());
+    assert_eq!(reading.word(), Word::Empty, "{:?}", reading.gaps);
+    // Two lists of one thing: one failed, the other has nothing in it.
+    let reading = Reading {
+        answered: true,
+        gaps: vec![Gap {
+            what: "first".into(),
+            word: Word::Timeout,
+            why: String::new(),
+            optional: false,
+        }],
+        ..Reading::default()
+    };
+    assert_eq!(reading.word(), Word::Timeout);
+}
+
+#[test]
+fn a_change_that_breaks_off_says_what_became_of_its_first_half() {
+    let make = make("uniview_camera");
+    let wanted = json!({"kind": "manual", "server": "198.51.100.9"})
+        .as_object()
+        .cloned()
+        .expect("a map");
+    let good = r#"{"Response":{"ResponseCode":0,"StatusCode":0,"Data":null}}"#;
+    for (status, outcome) in [
+        (401, Outcome::LoginRefused),
+        (403, Outcome::NotAllowed),
+        (500, Outcome::Failed),
+        (200, Outcome::Unknown),
+    ] {
+        let mut bench = Bench::new(make.clone());
+        bench.answers("put_thing", 200, good);
+        bench.answers("put_thing", status, "");
+        let written = now(Visit::new(&make, &mut bench).write("time.source", ONE, &wanted, 0));
+        assert_eq!((written.outcome, written.sent), (outcome, 1), "{status}");
+        let why = written.why.expect("a sentence");
+        assert!(
+            why.starts_with("a part of it is written, and then: "),
+            "{why}"
+        );
+
+        let mut bench = Bench::new(make.clone());
+        bench.answers("upgrade", status, "");
+        let deed = now(Visit::new(&make, &mut bench).operate("firmware", &Told::default()));
+        assert_eq!((deed.heard.outcome, deed.sent), (outcome, 1), "{status}");
+        let why = deed.heard.why.expect("a sentence");
+        assert!(why.starts_with("a part of it is done, and then: "), "{why}");
+    }
+}
+
+#[test]
+fn a_use_is_held_against_the_orders_as_a_question_is() {
+    // A policy as wide as a hand can write it, and a preset that is deleted
+    // where one is only gone to.
+    let make = eye_with(&[
+        ("/v1/picture?lens={channel}", "/v1/picture?code={doc}"),
+        (r"/v1/picture\?lens=\d{1,4}", r"/v1/picture\?code=.+"),
+        ("is: '^[a-z]{1,20}$'", "is: '^[A-Za-z]{1,20}$'"),
+    ]);
+    let know = Bench::new(make.clone()).know;
+    let write = |doc: &str| make.render(Purpose::Use, &Ask::new("picture").with("doc", doc), &know);
+    for use_ in ["GotoPreset", "Cleared", "settle"] {
+        assert!(write(use_).is_ok(), "{use_}");
+    }
+    for order in [
+        "ClearPreset",
+        "SetPreset",
+        "removePreset",
+        "erase",
+        "Shutdown",
+    ] {
+        assert!(write(order).is_err(), "{order}");
+    }
 }
 
 #[test]
@@ -2020,6 +2201,17 @@ fn the_login_never_stands_in_the_address_of_a_stream() {
             "http://192.0.2.9/pic",
             true,
         ),
+        // The name of the field escaped, and a `;` inside the password.
+        (
+            "http://192.0.2.9/pic?p%61ssword=hunter2&channel=1",
+            "http://192.0.2.9/pic?channel=1",
+            true,
+        ),
+        (
+            "http://192.0.2.9/pic?pwd=hunter;2&channel=1",
+            "http://192.0.2.9/pic?channel=1",
+            true,
+        ),
     ] {
         assert_eq!(
             without_login(given),
@@ -2045,6 +2237,9 @@ fn the_login_never_stands_in_the_address_of_a_stream() {
         "rtsp://admin%3Ahunter2%40192.0.2.9/live",
         "rtsp://192.0.2.9:554/user=admin&password=x&channel=1&stream=0.sdp",
         "rtsp://192.0.2.9:554/user=admin_password=x_channel=1_stream=0.sdp?real",
+        "rtsp://192.0.2.9:554/user%3Dadmin_password%3Dx_channel=1.sdp",
+        "rtsp://192.0.2.9:554/live?channel=1;password=x",
+        "rtsp://192.0.2.9:554/live?channel=1%3Buser=admin",
     ] {
         assert_eq!(without_login(none), None, "{none}");
     }
