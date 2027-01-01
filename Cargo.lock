@@ -3860,6 +3860,7 @@ dependencies = [
  "nocturne-netprobe",
  "nocturne-snmp",
  "nocturne-tools",
+ "nocturne-transport",
  "parking_lot",
  "pretty_assertions",
  "serde",

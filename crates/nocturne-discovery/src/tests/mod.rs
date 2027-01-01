@@ -6,8 +6,10 @@
 mod adding;
 mod crawling;
 mod live;
+mod naming;
 mod over_snmp;
 mod records;
+mod suggesting;
 mod support;
 mod sweeping;
 mod targets;
