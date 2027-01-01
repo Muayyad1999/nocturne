@@ -291,7 +291,10 @@ Rules they share:
   of `interfaces` the description, MTU, MAC, addresses, kind, parent, members,
   mode and VLANs, of `facts` the vendor, model, serial number and system. The
   document says which, for which interfaces, from where and when (`kept`), and
-  that time stays as it goes from one document to the next. Nothing is kept of
+  that time stays as it goes from one document to the next. Whoever dates a
+  value or compares it with another device's goes by its own read: the address
+  plan for when an address was seen, the checks for versions and MTUs
+  (`Stored::read_of`). Nothing is kept of
   an interface that is gone or has another MAC, of a device with another serial
   number, of two interfaces of one name, of what the same way no longer says,
   or of what moves by itself (states, speed); nor the version over a restart.
