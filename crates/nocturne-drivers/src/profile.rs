@@ -1261,11 +1261,14 @@ impl Platform {
         )
     }
 
-    /// Whether a line is a prompt that holds the device's name in brackets, or
-    /// can be the beginning of one that is still being drawn. Whatever else
-    /// such a line reads like is a part of the name.
+    /// Whether a line is a prompt of the kind `[user@name] >`, or can be the
+    /// beginning of one that is still being drawn. Whatever else such a line
+    /// reads like is a part of the name.
     pub(crate) fn names_the_device(&self, line: &str) -> bool {
-        line.trim_start().starts_with('[')
+        line.trim_start()
+            .strip_prefix('[')
+            .and_then(|rest| rest.split(['[', ']', ' ']).next())
+            .is_some_and(|user| user.contains('@'))
             && ["", "] >", "]>", "]$", "]#"]
                 .iter()
                 .any(|rest| self.is_prompt(&format!("{line}{rest}")))
@@ -2435,6 +2438,49 @@ mod tests {
         let login = suffixed("nocolor");
         assert_eq!(login.login_name("anna"), "annanocolor");
         assert_eq!(login.login_name("annanocolor"), "annanocolor");
+    }
+
+    #[test]
+    fn who_signed_in_tells_where_the_name_of_the_device_begins() {
+        let platform = Registry::builtin().0.get("mikrotik_routeros").unwrap();
+        for (line, user, name) in [
+            ("[noc@corp@core] >", Some("noc"), "corp@core"),
+            ("[noc@corp@core] >", Some("noc@corp"), "core"),
+            ("[noc@corp@core] >", None, "core"),
+            // It signed in with options, which the prompt does not show.
+            ("[noc@corp@core] >", Some("noc+ct511w4098h"), "corp@core"),
+            ("[noc@a] > b] /ip/address>", Some("noc"), "a] > b"),
+            // Somebody else's prompt, in output.
+            ("[admin@core] >", Some("noc"), "core"),
+            ("[noc@] >", Some("noc"), ""),
+        ] {
+            let shown = platform.prompt_name(line, user);
+            assert_eq!(shown.unwrap_or_default(), name, "{line} for {user:?}");
+        }
+    }
+
+    #[test]
+    fn a_question_in_brackets_is_no_name_of_a_device() {
+        let registry = Registry::builtin().0;
+        for id in ["generic", "mikrotik_routeros"] {
+            let platform = registry.get(id).unwrap();
+            for line in [
+                "[admin@reboot? [y/N]:",
+                "[admin@password:",
+                "[admin@core] >",
+            ] {
+                assert!(platform.names_the_device(line), "{id}: {line}");
+            }
+            for line in [
+                "[sudo] password for admin:",
+                "[yes/no]:",
+                "[confirm]",
+                "admin@core's password:",
+                "Reset? [admin@core] [y/N]:",
+            ] {
+                assert!(!platform.names_the_device(line), "{id}: {line}");
+            }
+        }
     }
 
     const BASE: &str = r#"

@@ -127,7 +127,7 @@ async fn an_answer_is_whole_however_often_the_line_stops() {
             .wrapping_add(1442695040888963407);
         (state >> 33) % limit
     };
-    for round in 0..1500 {
+    for round in 0..3000 {
         let version = [Version::Seven, Version::SevenPlain, Version::Six][round % 3];
         let name = ["core", "core] > core", "x [y/N]:", "[admin@b] >"][below(4) as usize];
         // Of a name that holds a prompt, a piece looks like all of it until
