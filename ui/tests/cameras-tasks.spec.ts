@@ -33,6 +33,7 @@ const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const WALKS = resolve(UI_DIR, 'tests/cameras');
 
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
+test.use({ actionTimeout: 10_000 });
 
 let world: World;
 let uiDir: string;

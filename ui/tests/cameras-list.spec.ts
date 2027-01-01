@@ -24,6 +24,7 @@ const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
+test.use({ actionTimeout: 10_000 });
 
 let backend: Backend;
 let rpc: Rpc;
@@ -92,7 +93,7 @@ test('an empty page begins with the switches and their buildings', async ({ page
   await expect(buildings.getByRole('row')).toHaveCount(3);
 
   // A column out of a spreadsheet, into the first cell. SW-B2 stands first.
-  await pasteInto(buildings.getByRole('combobox', { name: 'Building, SW-B2' }), 'Building B\r\nMain building\r\n');
+  await pasteInto(buildings.getByLabel('Building, SW-B2'), 'Building B\r\nMain building\r\n');
   await page.getByRole('button', { name: 'Save 2 buildings' }).click();
   await expect(page.getByText('2 buildings written')).toBeVisible();
   const devices = await rpc<{ name: string; site: string }[]>('devices.list');
@@ -193,7 +194,7 @@ test('one saved name is right on every open page within the second, and can be t
 
   await page.keyboard.press('ControlOrMeta+z');
   await expect(rowOf(other, 'Gate B')).toBeVisible({ timeout: 2_000 });
-  await expect(page.getByText(/^Gate B \(camera 1\)/)).toBeVisible();
+  await expect(page.getByText(/^Camera 1, Gate B\b/)).toBeVisible();
   await other.close();
 });
 
@@ -206,9 +207,9 @@ test('the sentence for a ticket is copied with one press, and the arrows walk on
   expect(copied).toBe(rows[0]?.sentence);
   expect(copied).toContain('ATTIC-B');
   await page.getByRole('button', { name: /^The one after: Attic 4/ }).click();
-  await expect(page.getByText(/^Attic 4 \(camera 16\)/)).toBeVisible();
+  await expect(page.getByText(/^Camera 16, Attic 4\b/)).toBeVisible();
   await page.getByRole('button', { name: /^The one before: Attic 3/ }).click();
-  await expect(page.getByText(/^Attic 3 \(camera 15\)/)).toBeVisible();
+  await expect(page.getByText(/^Camera 15, Attic 3\b/)).toBeVisible();
 });
 
 test('ports read off a box are pasted beside its cameras', async ({ page }) => {
@@ -278,7 +279,7 @@ test('a name that wants to be code stands there as a name', async ({ page }) => 
   await open(page, '/cameras?q=901');
   await expect(grid(page).getByRole('link', { name })).toBeVisible();
   await grid(page).getByRole('link', { name }).click();
-  await expect(page.getByText(/^<img src=x/).first()).toBeVisible();
+  await expect(page.getByText(/^Camera 901, <img src=x/).first()).toBeVisible();
   expect(await page.title()).not.toBe('1');
   expect(await page.locator('main img').count()).toBe(0);
 });

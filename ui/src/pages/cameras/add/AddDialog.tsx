@@ -346,6 +346,8 @@ export function AddDialog({ onClose }: AddDialogProps) {
                         </span>
                         <Select
                           size="sm"
+                          // The label would read out every choice as well.
+                          aria-label={ADD.column(index, column.heading)}
                           value={column.field ?? ''}
                           onChange={(event) => {
                             const field = (event.target.value || null) as ImportField | null;

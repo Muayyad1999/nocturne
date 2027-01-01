@@ -59,7 +59,7 @@ export const tasks: Task[] = [
     presses: 5,
     run: async (hands) => {
       await hands.click('Cameras', 'link');
-      await hands.click(/^Name what is there/);
+      await hands.click(/^Name SW-CORE Gi1\/0\/8/);
       await hands.write('HALL-BOX');
       await hands.key('Enter');
     },
@@ -83,7 +83,7 @@ export const tasks: Task[] = [
       await hands.key('Enter');
     },
     done: async (page) => {
-      await expect(page.getByText(/^Attic 2 \(camera 14\), .*ATTIC-B, port 2/)).toBeVisible();
+      await expect(page.getByText(/^Camera 14, Attic 2\b.*ATTIC-B port 2/)).toBeVisible();
     },
   },
 ];
