@@ -1,0 +1,23 @@
+[
+ {
+  "name": "bridge ports are always preferred to ifIndexes",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "    port > index\n",
+  "new": "    port >= index\n",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "a clock that ran off its end is a restart",
+  "file": "crates/nocturne-monitor/src/rates.rs",
+  "old": "due.abs_diff(as_wrapped) > slack",
+  "new": "due.abs_diff(as_wrapped) > 0 || slack == 0",
+  "test": "cargo test -p nocturne-monitor --lib -- rates"
+ },
+ {
+  "name": "QoS goes by the type somebody chose alone",
+  "file": "crates/nocturne-monitor/src/qos.rs",
+  "old": ".then(|| connect::which_platform(app, device).ok().flatten())",
+  "new": ".then(|| (!device.profile.is_empty()).then(|| connect::which_platform(app, device).ok().flatten()).flatten())",
+  "test": "cargo test -p nocturne-monitor --lib -- qos"
+ }
+]
