@@ -857,7 +857,8 @@ fn units_of_sound_that_are_all_alike_do_not_become_one() {
 }
 
 /// Some programs write the sound first. Which track a unit is of must not
-/// depend on whether somebody has looked for a moment before.
+/// depend on that, nor on whether somebody has looked for a moment before; and
+/// the sound follows the picture one comes to, not the moment asked for.
 #[test]
 fn a_track_keeps_its_number_wherever_one_goes() {
     let units = units(H264, true, 60);
@@ -871,9 +872,18 @@ fn a_track_keeps_its_number_wherever_one_goes() {
         }
         numbers
     };
-    let before = numbers(&mut film);
+    assert_eq!(numbers(&mut film), [Some(0), Some(1)]);
     film.go_to(1_500_000);
-    assert_eq!(numbers(&mut film), before);
+    assert_eq!(numbers(&mut film), [Some(0), Some(1)]);
+    film.go_to(1_500_000);
+    let first = film.next_unit().unwrap().unwrap();
+    assert_eq!(first.kind, Kind::Key);
+    while let Some(unit) = film.next_unit().unwrap() {
+        if unit.kind == Kind::Sound {
+            assert!((unit.stream_us - first.stream_us).abs() < 100_000);
+            break;
+        }
+    }
 }
 
 /// Small boxes can claim what no memory holds: two runs of six million

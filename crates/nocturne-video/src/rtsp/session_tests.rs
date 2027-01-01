@@ -902,11 +902,22 @@ async fn what_was_asked_for_before_the_jump_is_known_by_its_number() {
 }
 
 /// The film is ten seconds long and arrives in none; what is live after it
-/// must not wait until ten seconds have passed.
+/// must not wait until ten seconds have passed. The film had no sound: what
+/// is heard after it has to be in step with what is seen.
 #[tokio::test(start_paused = true)]
 async fn what_is_live_after_a_film_is_seen_at_once() {
-    let camera = recorder(0);
-    let mut session = open(connect(&camera), film()).await.unwrap();
+    let at = |seconds: i64| noon() + TimeDelta::seconds(seconds);
+    let heard = Stream {
+        sound: true,
+        ..stream(H264)
+    };
+    let camera = Camera::new(Setup {
+        recorded: vec![(at(-3530), at(-3520))],
+        ..Setup::new(heard, noon())
+    });
+    let mut all = film();
+    all.tracks.sound = true;
+    let mut session = open(connect(&camera), all).await.unwrap();
     session.play(from(-3530)).await.unwrap();
     let mut last = 0;
     while let Some(unit) = session.next().await {
@@ -915,10 +926,21 @@ async fn what_is_live_after_a_film_is_seen_at_once() {
     assert_eq!(last / 1_000_000, 9);
     session.play(Play::default()).await.unwrap();
     let asked = Instant::now();
-    let unit = picture(&mut session).await;
-    assert_eq!(unit.kind, Kind::Key);
-    assert!(unit.behind.is_some() && unit.stream_us >= last);
-    assert!(asked.elapsed() < Duration::from_secs(1));
+    let (mut seen, mut sounds) = (0, 0);
+    while seen < 50 || sounds < 50 {
+        let unit = session.next().await.unwrap().unwrap();
+        let most = if seen + sounds == 0 { 200 } else { 5000 };
+        assert!(asked.elapsed() < Duration::from_millis(most));
+        assert!(unit.behind.is_some());
+        let passed = last + asked.elapsed().as_micros() as i64;
+        let off = (unit.stream_us - passed).abs();
+        assert!(off < 200_000, "{:?} is off by {off} us", unit.kind);
+        if unit.kind == Kind::Sound {
+            sounds += 1;
+        } else {
+            seen += 1;
+        }
+    }
 }
 
 /// A camera that changes over to the other coding it offered: what comes then
@@ -937,7 +959,7 @@ async fn another_coding_begins_with_its_description_whenever_it_comes() {
         let packet = Packet::read(&bytes).unwrap();
         let read = reader.packet(&packet, Instant::now(), &mut line, &mut out);
         read.unwrap();
-        tokio::time::advance(Duration::from_millis(900)).await;
+        tokio::time::advance(Duration::from_millis(300)).await;
     }
     let described: Vec<_> = out
         .iter()
