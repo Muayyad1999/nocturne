@@ -1,0 +1,163 @@
+[
+ {
+  "name": "a port is a member of an aggregate it is not in",
+  "file": "crates/nocturne-app/src/snmp/details.rs",
+  "old": "                && port != aggregate\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a list of ports begins with port nought",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "map(move |bit| before + bit + 1)",
+  "new": "map(move |bit| before + bit)",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "lists written as text are read as bits",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "as_text * of > found * of_text",
+  "new": "false && as_text * of > found * of_text",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a PVID the same for every port is believed",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "if says_one_thing && !borne_out {",
+  "new": "if false && says_one_thing && !borne_out {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "one VLAN in and another out is an access port",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "(1, 0) if !self.is_at_odds() => \"access\"",
+  "new": "(1, 0) => \"access\"",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "the VLANs in effect are never looked at",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "        if !any_ports {",
+  "new": "        if false && !any_ports {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a switch with no VLAN does not serve the table",
+  "file": "crates/nocturne-app/src/snmp/vlans.rs",
+  "old": "return Ok(any.then(Arc::default));",
+  "new": "let _ = any;\n            return Ok(None);",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a router is asked for the whole Internet",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": ".filter(|count| *count > MOST_ROUTES as u64)",
+  "new": ".filter(|count| *count > u64::MAX - 1)",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a route by local with a next hop is connected",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "listed.kind == Some(3) && (listed.learned == Some(2) || listed.next_hop.is_none());",
+  "new": "listed.learned == Some(2) || listed.next_hop.is_none();",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a next hop of its own makes a network a remote one",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "(listed.learned == Some(2) || listed.next_hop.is_none())",
+  "new": "listed.next_hop.is_none()",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "the table before the newest is not asked for",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "                self.route(&mut table, newer(&row));",
+  "new": "                let _ = newer(&row);",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "the oldest table is not asked for",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "                self.route(&mut table, oldest(&row));",
+  "new": "                let _ = oldest(&row);",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a route that is no longer valid is kept",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "if row.number(1) == Some(2) {",
+  "new": "if row.number(1) == Some(99) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "routes to the device itself are listed",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "if !leads_somewhere(listed.to, listed.length) {",
+  "new": "if false && !leads_somewhere(listed.to, listed.length) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "an interface nobody knows is not mentioned",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "                    table.elsewhere += 1;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a device that counts routes and lists none has none",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "Some(0) => Some(Vec::new()),",
+  "new": "Some(0..) => Some(Vec::new()),\n                #[allow(unreachable_patterns)]",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a policy is taken to be two numbers long",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "let rest = rest.get(usize::try_from(*policy).ok()?..)?;",
+  "new": "let _ = policy;\n    let rest = rest.get(2..)?;",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "net-snmp's local is called connected",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "        3 => \"static\",",
+  "new": "        2 => \"connected\",\n        3 => \"static\",",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "without interfaces nothing is said of the device",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": ".filter(|_| !matches!(kind, Kind::Facts | Kind::Inventory))",
+  "new": ".filter(|_| true)",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "the row of a powered port is the first of its group",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "group.map(|group| PoeRow { group, port })",
+  "new": "group.map(|group| PoeRow { group, port: 1 + port * 0 })",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "an aggregate of neighbours is a port for hosts",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "        ports.extend(above);",
+  "new": "        let _ = above;",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "an aggregate is known by its name alone",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "    if is_aggregate\n        ||",
+  "new": "    if false && is_aggregate\n        ||",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "a link-local route by a gateway is dropped",
+  "file": "crates/nocturne-app/src/snmp/routes.rs",
+  "old": "IpAddr::V4(to) => to.is_broadcast(),",
+  "new": "IpAddr::V4(to) => to.is_broadcast() || to.is_link_local(),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ }
+]
