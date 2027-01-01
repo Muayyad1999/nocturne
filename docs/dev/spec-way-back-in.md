@@ -280,6 +280,9 @@ Enter changes nothing.
   goes when it opens, whatever opened it.
 * **Settings → Security → Refused host keys** lists what waits, each with [Look at
   it…]. *Test connection* offers [Look at the key…] where the refusal is shown.
+  That answer stays for as long as the form is open. A device is read again after
+  every poll and every test, and the form used to be filled anew each time: what
+  somebody had typed was gone, and the button with it.
 
 ## 6. A device that is only logged in to
 
@@ -307,6 +310,7 @@ try. Reports measure such a device against its logins, not against its polls
 | `a_changed_key_is_refused_until_it_is_trusted`, `under_strict_a_new_device_can_be_accepted`, `trusting_one_key_does_not_trust_another_shown_since_it_was_judged` | `crates/nocturne-app/src/connect/hostkeys.rs` |
 | What waits goes on | `crates/nocturne-monitor/src/tests/locked.rs`, `crates/nocturne-logs/tests/forwarding.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-automation/tests/{schedules,triggers}.rs`, `crates/nocturne-assistant/tests/secrets.rs` |
 | What a screen says of a channel, a forwarder, a schedule or a login that waits, and its way to the password | `ui/src/pages/{monitoring,logs,automation,devices}/*.test.ts(x)`; a channel in the browser test too |
+| "keeps what was typed and what the test came back with when the device is read again" | `ui/src/pages/devices/rereadDevice.test.tsx` |
 | `a_password_file_others_can_read_is_refused` | `crates/nocturne-server/tests/it/binary.rs`: the program itself, with access lists on Windows and modes on Linux. How an answer of `icacls` is read: `src/vault_password/access.rs` |
 | `a_locked_vault_is_said_by_the_system_once_when_no_window_is_on_the_screen` | `apps/desktop/src-tauri/src/locked.rs`; the notification and its click by hand, on Linux (`docs/dev/spec-desktop.md`, "Validation") |
 | `a_poll_that_asked_nobody_is_no_verdict`, `a_device_read_only_over_the_cli_every_five_minutes_stays_up_in_between`, `a_device_read_only_over_the_cli_that_stops_answering_is_called_down` | `crates/nocturne-monitor/src/tests/only_cli.rs` |
