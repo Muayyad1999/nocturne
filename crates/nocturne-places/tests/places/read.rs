@@ -742,7 +742,7 @@ async fn a_step_that_cannot_be_written_leaves_no_login_and_no_code_behind() {
     let reading = world
         .read(
             list,
-            json!({"columns": {"3": "credentials"}, "answers": {"held:4": "vault"}}),
+            json!({"columns": {"3": "credentials", "4": "vault:Remarks"}}),
         )
         .await;
     let sql = |sql: &'static str| {
