@@ -1,0 +1,58 @@
+[
+ {
+  "name": "a step is written although somebody was quicker",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "if now.records.step != prepared.base.records.step",
+  "new": "if false",
+  "test": "cargo test -p nocturne-places --test places door::"
+ },
+ {
+  "name": "the same once writes twice after a restart",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "Some(once) => step::answered(app.store(), once, step.ops_hash()),",
+  "new": "Some(once) => step::answered(app.store(), once, step.ops_hash()).map(|_| None),",
+  "test": "cargo test -p nocturne-places --test places sent_twice"
+ },
+ {
+  "name": "a row that cannot be read is written over",
+  "file": "crates/nocturne-places/src/door/write.rs",
+  "old": "if there != record.before {",
+  "new": "if record.before.is_some() && there != record.before {",
+  "test": "cargo test -p nocturne-places --test places door::a_row_written_from_outside"
+ },
+ {
+  "name": "a broken operation leaves half of itself in the draft",
+  "file": "crates/nocturne-places/src/ops/mod.rs",
+  "old": "pass.draft.back_to(mark);",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places door::"
+ },
+ {
+  "name": "what was written is not in the picture",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "    app.state::<Pictures>().replace(records);\n",
+  "new": "    let _ = records;\n",
+  "test": "cargo test -p nocturne-places --test places door::what_was_just"
+ },
+ {
+  "name": "a text that was taken away stays in the vault",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "    texts.clear(app);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-places --test places secret::"
+ },
+ {
+  "name": "a write is not in the audit trail",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "    app.audit(prepared.action, None, prepared.title.clone(), detail);\n",
+  "new": "    let _ = detail;\n",
+  "test": "cargo test -p nocturne-places --test places door::a_step_is_in"
+ },
+ {
+  "name": "a deleted lab leaves its records",
+  "file": "crates/nocturne-places/src/door/follow.rs",
+  "old": "(\"labs.changed\", what) if what[\"reason\"] == \"deleted\" => clear_up(&app).await,",
+  "new": "(\"labs.changed\", what) if what[\"reason\"] == \"gone\" => clear_up(&app).await,",
+  "test": "cargo test -p nocturne-places --test places labs::"
+ }
+]
