@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a column of another interface with the same name is kept",
+  "file": "crates/nocturne-app/src/collect/kept.rs",
+  "old": "if from == source || is_another(kind, row, was) || is_over",
+  "new": "if from == source || is_over",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "of two interfaces of one name the first lends its columns",
+  "file": "crates/nocturne-app/src/collect/kept.rs",
+  "old": ".and_modify(|one| *one = None)",
+  "new": ".and_modify(|_| ())",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "a device behind the locked vault has failed to answer",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "            if !err.is_vault_locked() {\n                record_failures(app, &device.id, &failed, OVER_SNMP)",
+  "new": "            if true {\n                record_failures(app, &device.id, &failed, OVER_SNMP)",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "a command line behind the locked vault has failed",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "if !err.is_vault_locked() {\n                        record_failures",
+  "new": "if true {\n                        record_failures",
+  "test": "cargo test -p nocturne-app --lib -- collect"
+ },
+ {
+  "name": "a kept version is compared as if the agent had said it",
+  "file": "crates/nocturne-insights/src/checks/fleet.rs",
+  "old": "facts.source_of(\"os_version\", \"\") == \"snmp\"",
+  "new": "facts.source == \"snmp\"",
+  "test": "cargo test -p nocturne-insights --lib"
+ },
+ {
+  "name": "a kept MTU is compared as if the command line had said it",
+  "file": "crates/nocturne-insights/src/checks/physical.rs",
+  "old": "read.source_of(\"mtu\", &port.name) == \"snmp\"",
+  "new": "read.source == \"snmp\" && !port.name.is_empty()",
+  "test": "cargo test -p nocturne-insights --lib"
+ },
+ {
+  "name": "a kept address is seen anew with every poll",
+  "file": "crates/nocturne-ipam/src/collected.rs",
+  "old": "let v6 = stored.read_of(\"ipv6\", &interface.name);",
+  "new": "let v6 = (stored.source.as_str(), stored.collected_at);",
+  "test": "cargo test -p nocturne-ipam --test rpc"
+ },
+ {
+  "name": "a login behind the locked vault counts as a wrong password",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "err.is_vault_locked() || err.details",
+  "new": "err.details",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "tables are asked for behind the locked vault",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "turn.filter(|_| !waits_for_the_vault(app, device))",
+  "new": "turn.filter(|_| !waits_for_the_vault(app, device) || true)",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "an agent nobody could ask has been silent",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "if !behind_the_vault(error) {",
+  "new": "if !error.is_empty() {",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "a device without a policy is logged in to every five minutes",
+  "file": "crates/nocturne-monitor/src/qos.rs",
+  "old": "} else if no_policy {",
+  "new": "} else if no_policy && last_mono.is_none() {",
+  "test": "cargo test -p nocturne-monitor --lib -- qos"
+ },
+ {
+  "name": "nobody can ask whether there is a policy now",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "(on_request && no_policy ||",
+  "new": "(on_request && no_policy && last_qos.is_none() ||",
+  "test": "cargo test -p nocturne-monitor --lib -- qos"
+ },
+ {
+  "name": "the SNMP credential of a device is not the one that is waited for",
+  "file": "crates/nocturne-app/src/snmp/session.rs",
+  "old": "own.or(device.credential_id.as_deref())",
+  "new": "device.credential_id.as_deref().or(own)",
+  "test": "cargo test -p nocturne-app --lib; a=$?; cargo test -p nocturne-monitor --lib && exit $a"
+ },
+ {
+  "name": "one route is several",
+  "file": "crates/nocturne-app/src/snmp/text.rs",
+  "old": "        1 => format!(\"1 {of_what} is\")",
+  "new": "        0 => format!(\"1 {of_what} is\")",
+  "test": "cargo test -p nocturne-app --lib -- snmp"
+ },
+ {
+  "name": "why a table grows old is not said",
+  "file": "ui/src/pages/devices/ReadTrouble.tsx",
+  "old": "{absence && !failure && <Absent",
+  "new": "{absence && failure && <Absent",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ }
+]
