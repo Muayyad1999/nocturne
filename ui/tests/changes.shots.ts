@@ -32,6 +32,7 @@ let uiDir: string;
 /** Change ids, filled in by the seed below. */
 const ids: Record<string, string> = {};
 let device = '';
+const byHand = 'Campus/yard-sw-1';
 
 async function rpcOf(request: Parameters<typeof rpcFor>[0]): Promise<Rpc> {
   return rpcFor(request, backend);
@@ -70,6 +71,7 @@ test.beforeAll(async ({ request }) => {
 
   const lab = await rpc<{ id: string }>('labs.create', { name: 'Campus' });
   await rpc('labs.node.add', { lab_id: lab.id, model: 'switch', name: 'access-sw-3' });
+  await rpc('labs.node.add', { lab_id: lab.id, model: 'switch', name: 'yard-sw-1' });
   await rpc('labs.start', { id: lab.id });
   device = 'Campus/access-sw-3';
 
@@ -150,6 +152,57 @@ test.beforeAll(async ({ request }) => {
     })
     .toBe('planned');
 
+  // A device type nothing is worked out for: one change waiting, and one the
+  // device refused in the middle.
+  await rpc('profiles.save', {
+    yaml: [
+      'id: shots_by_hand',
+      'name: Switch done by hand',
+      'extends: cisco_ios',
+      'config:',
+      '  syntax: flat',
+      '  guard: null',
+      '  save: []',
+      '  saves_itself: true',
+      '  computed: false',
+      '  computed_why: Nothing is worked out for this switch. Type the lines you want, or compare the two versions and do it by hand.',
+      '',
+    ].join('\n'),
+  });
+  const campus = device;
+  device = byHand;
+  // Nobody checked this one on hardware, and the lab is none.
+  await rpc('settings.set', { section: 'changes', value: { allow_unverified_writes: true } });
+  const inventory = await rpc<{ id: string; name: string }[]>('devices.list');
+  await rpc('devices.update', {
+    id: inventory.find((entry) => entry.name === device)?.id,
+    profile: 'shots_by_hand',
+  });
+  ids.byHand = await plan(rpc, 'Time servers for the yard', [
+    'ntp server 192.0.2.1',
+    'ntp server 192.0.2.2',
+  ]);
+  ids.leftAsIs = await plan(rpc, 'Three lines, one of them wrong', [
+    'ntp server 192.0.2.10',
+    'frobnicate the lights',
+    'ntp server 192.0.2.11',
+  ]);
+  const partly = await rpc<{ targets: { plan: { plan_hash: string } }[] }>('changes.get', {
+    id: ids.leftAsIs,
+  });
+  await rpc('changes.approve', {
+    id: ids.leftAsIs,
+    plan_hashes: [partly.targets[0]?.plan.plan_hash],
+    confirm: { [device]: device },
+  });
+  await rpc('changes.apply', { id: ids.leftAsIs });
+  await expect
+    .poll(async () => (await rpc<{ state: string }>('changes.get', { id: ids.leftAsIs })).state, {
+      timeout: 180_000,
+    })
+    .toBe('partially_applied');
+  device = campus;
+
   // And one the assistant drafted, so the list shows the AI tint.
   ids.assistant = await plan(
     rpc,
@@ -190,6 +243,19 @@ for (const theme of THEMES) {
     await page.getByRole('textbox', { name: `Type ${device} to confirm` }).scrollIntoViewIfNeeded();
     await shoot(page, theme, 'protected');
 
+    // A device type with no way back: before, at the signature, and after a
+    // line was refused.
+    await openApp(page, `/changes/${ids.byHand}`, { backend, theme });
+    await expect(page.getByTestId('no-dead-man-switch')).toBeVisible();
+    await shoot(page, theme, 'by-hand');
+    await page.getByRole('textbox', { name: `Type ${byHand} to confirm` }).scrollIntoViewIfNeeded();
+    await shoot(page, theme, 'by-hand-approve');
+    await openApp(page, `/changes/${ids.leftAsIs}`, { backend, theme });
+    await expect(page.getByTestId('left-as-is')).toBeVisible();
+    await shoot(page, theme, 'left-as-is');
+    await page.getByTestId('left-as-is').scrollIntoViewIfNeeded();
+    await shoot(page, theme, 'left-as-is-below');
+
     // What it looks like afterwards.
     await openApp(page, `/changes/${ids.applied}`, { backend, theme });
     await expect(page.getByTestId('apply-step').first()).toBeVisible();
@@ -228,6 +294,10 @@ for (const theme of THEMES) {
     await openApp(page, `/changes/${ids.protectedChange}`, { backend, theme, dock: true });
     await expect(page.getByTestId('protected-hit').first()).toBeVisible();
     await shoot(page, theme, 'protected-1280-dock');
+
+    await openApp(page, `/changes/${ids.leftAsIs}`, { backend, theme, dock: true });
+    await expect(page.getByTestId('left-as-is')).toBeVisible();
+    await shoot(page, theme, 'left-as-is-1280-dock');
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await openApp(page, '/changes', { backend, theme, dock: true });

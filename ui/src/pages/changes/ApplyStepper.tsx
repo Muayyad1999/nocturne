@@ -22,6 +22,8 @@ export interface ApplyStepperProps {
   save?: boolean;
   /** `false`: there may have been more steps than these, so none is said to come next. */
   known?: boolean;
+  /** Nothing is sent to undo it on this device, so no roll back is expected. */
+  noWayBack?: boolean;
   label: string;
   /** Instead of the pipeline's own rows: a radio change has steps of its own. */
   rows?: readonly StepperRow[];
@@ -32,8 +34,9 @@ export function ApplyStepper({
   guard,
   save,
   known,
+  noWayBack,
   label,
-  rows = stepper(result, { guard, save, known }),
+  rows = stepper(result, { guard, save, known, noWayBack }),
 }: ApplyStepperProps) {
   if (rows.length === 0) return null;
   return (
@@ -99,7 +102,7 @@ export function Checks({ checks, label }: ChecksProps) {
             <li
               key={`${index}-${check.name}`}
               className={styles.check}
-              data-ok={check.ok}
+              data-ok={check.not_run ? 'not-run' : check.ok}
               data-state={state}
               data-testid="verify-check"
             >

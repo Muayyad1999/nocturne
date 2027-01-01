@@ -32,6 +32,10 @@
   color: var(--ok);
 }
 
+.check[data-state='not run'] .icon {
+  color: var(--warn);
+}
+
 .step[data-status='failed'] .icon,
 .check[data-state='failed'] .icon {
   color: var(--crit);

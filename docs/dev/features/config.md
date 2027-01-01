@@ -118,13 +118,20 @@ Events: `compliance.finished {run_id, summary}`.
 * `config.intended.get/set/clear {device_id, text}` — the configuration (or
   the part of it) the device should have. Stored as a document; full files or
   fragments are both fine.
-* `config.drift {device_id}` → `{supported, commands: [..], warnings, diff}`:
-  `hier::remediate(latest running, intended, syntax)` — what would have to be
-  sent to make the device match. `config.drift.fix {device_id}` →
+* `config.drift {device_id}` → `{in_sync, supported, commands: [..], warnings,
+  diff, …}`: `ConfigSpec::remediate(latest running, intended)` — what would
+  have to be sent to make the device match. `config.drift.fix {device_id}` →
   `{change_id}` via `changes.create` (intent `intended`).
+* Lines of a list the device type calls ordered (`config.ordered`: firewall
+  rules) that are all there in another order are **not** `in_sync`: a warning
+  names the list and `diff` shows the line that moved.
 * `config.restore {version_id}` → `{change_id}`: a change whose intent is
   "make the running-config equal to this stored version" — computed by diff,
   reviewed and applied by the change pipeline; never a blind overwrite.
+* A device type Nocturne works nothing out for (`config.computed: false`,
+  RouterOS) has `supported: false`, no `commands` and the reason as a warning
+  in `config.drift`, and `config.drift.fix` and `config.restore` are
+  `unsupported` with the same sentence. No change is created.
 
 ## Tests
 

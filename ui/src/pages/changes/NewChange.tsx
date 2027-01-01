@@ -36,7 +36,7 @@ import { Select } from '@/design/Select';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { plural } from '@/lib/format';
-import { RISK_LABEL, riskTone } from './change';
+import { RISK_LABEL, riskTone, touchedHits, withoutSwitch } from './change';
 import { CommandList } from './CommandList';
 import { useHasMethod } from '@/api/hooks';
 import { TemplatePicker, type TemplateChoice } from './TemplatePicker';
@@ -393,9 +393,10 @@ export function NewChange({ open, onClose, deviceId }: NewChangeProps) {
                     <StatusPill tone={riskTone(preview.plan.risk.level)}>
                       {RISK_LABEL[preview.plan.risk.level]}
                     </StatusPill>
-                    {preview.plan.protected_hits.length > 0 && (
+                    {withoutSwitch(preview.plan) && <Badge tone="crit">No dead-man switch</Badge>}
+                    {touchedHits(preview.plan).length > 0 && (
                       <Badge tone="crit">
-                        {plural(preview.plan.protected_hits.length, 'protected resource')}
+                        {plural(touchedHits(preview.plan).length, 'protected resource')}
                       </Badge>
                     )}
                   </div>
@@ -446,7 +447,8 @@ export function NewChange({ open, onClose, deviceId }: NewChangeProps) {
                   checked={options.save ?? true}
                   onChange={(event) => setOptions((was) => ({ ...was, save: event.target.checked }))}
                 >
-                  Write to the startup configuration once it has verified
+                  Write to the startup configuration once it has verified (devices that keep every line by
+                  themselves have nothing to write)
                 </Checkbox>
                 <Checkbox
                   checked={options.stop_on_failure ?? true}

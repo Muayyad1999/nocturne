@@ -11,6 +11,7 @@ import type {
   ChangeState,
   DiffLine,
   Plan,
+  ProtectedHit,
   RiskLevel,
   Step,
   TargetResult,
@@ -33,35 +34,115 @@ export const STATE_LABEL: Record<ChangeState, string> = {
   cancelled: 'Cancelled',
 };
 
-/**
- * What the state means for the person reading it: one sentence under the
- * title, so nobody has to know the pipeline to know where they are.
- */
 export const STATE_SENTENCE: Record<ChangeState, string> = {
   draft: 'Nothing has been worked out yet. Plan it to see the exact commands.',
   planned: 'The commands below are what will be sent. Read them, then approve.',
   approved: 'Approved and bound to these exact plans. It has not been applied yet.',
   applying: 'Being applied now: backup, drift check, send, settle, verify.',
   applied: 'Applied and verified on every device.',
-  failed: 'Nothing was left changed on the devices that failed.',
-  rolled_back: 'Undone: every device is back to the configuration it had before.',
+  failed: 'It did not go through, and nothing of it was left on a device.',
+  rolled_back: 'Undone: every device it reached is back to the configuration it had before.',
   partially_applied: 'Some devices were changed and some were not. Read each one.',
   cancelled: 'Cancelled before it reached a device.',
 };
 
 /**
- * The same for this change as it ended. The state alone does not say that a
- * device may still hold a change that failed, or that one that was applied is
- * not saved, and "nothing was left changed" over a device left to its dead-man
- * switch sends nobody to look at it.
+ * Whether a device that did not take the change as planned holds some of it,
+ * or may. Lines were on their way once the engine's step `apply` is there.
  */
-export function stateSentence(change: Pick<Change, 'state' | 'targets'>): string {
+function mayHoldTheChange(result: TargetResult | null | undefined): boolean {
+  switch (result?.state) {
+    case 'rollback_failed':
+    case 'guard_fired':
+    case 'left_as_is':
+      return true;
+    case 'failed': {
+      if (!result.steps.some((step) => step.name === 'apply')) return false;
+      // Only a configuration read afterwards, and found the same, says that
+      // none of them stayed.
+      const read = result.difference;
+      return !(read && read.added + read.removed === 0);
+    }
+    default:
+      return false;
+  }
+}
+
+/** Whether the device's configuration was held against a prediction (or the one asked for) and was right. */
+function configurationChecked(result: TargetResult | null | undefined): boolean {
+  return (
+    result?.verification.some(
+      (check) => check.name === 'configuration' && check.ok && !check.not_run,
+    ) ?? false
+  );
+}
+
+/**
+ * What the state means for the person reading it: one sentence under the
+ * title, so nobody has to know the pipeline to know where they are. It says
+ * of the devices what their own results say, and no more: "nothing was left
+ * changed" over a device left to its dead-man switch sends nobody to look at it.
+ */
+export function stateSentence(change: Pick<Change, 'state' | 'targets' | 'undoes'>): string {
   const results = change.targets.map((target) => target.result);
-  if (change.state === 'failed' && results.some(mayHoldTheChange))
-    return 'It did not go through, and what was sent may still be on a device. Read each one.';
-  if (change.state === 'applied' && results.some((result) => result?.error))
-    return 'Applied and verified on every device, and something is left for you to do. Read each one.';
-  return STATE_SENTENCE[change.state];
+  switch (change.state) {
+    case 'applied':
+      if (results.some((result) => result?.error))
+        return results.every(configurationChecked)
+          ? 'Applied and verified on every device, and something is left for you to do. Read each one.'
+          : 'Applied on every device, and something is left for you to do. Read each one.';
+      if (results.every(configurationChecked)) return STATE_SENTENCE.applied;
+      return results.some((result) =>
+        result?.verification.some((check) => check.name === 'configuration' && check.not_run),
+      )
+        ? 'Applied: every line was accepted. Not every configuration could be checked against a prediction; what is different is shown with each device.'
+        : 'Applied on every device. The configuration was not checked afterwards.';
+    case 'failed':
+      return results.some(mayHoldTheChange)
+        ? 'It did not go through, and what was sent may still be on a device. Read each one below.'
+        : STATE_SENTENCE.failed;
+    case 'partially_applied':
+      return results.some((result) => result?.state === 'left_as_is')
+        ? 'It did not go through on every device, and nothing was sent to undo it where that could not be worked out: what such a device took of it is still on it. Read each one below.'
+        : STATE_SENTENCE.partially_applied;
+    case 'rolled_back':
+      return change.undoes
+        ? 'This undo did not go through: every device it reached is back to what it had before the undo.'
+        : STATE_SENTENCE.rolled_back;
+    default:
+      return STATE_SENTENCE[change.state];
+  }
+}
+
+// ------------------------------------------------ what a plan cannot promise
+
+/** Nothing predicts what the lines of this plan do. */
+export function notPredicted(plan: Plan | undefined): boolean {
+  return plan !== undefined && plan.predicted_sha256 === '';
+}
+
+/** Why nothing is sent by itself when this goes wrong, or undefined where it is. */
+export function noWayBack(plan: Plan | null | undefined): string | undefined {
+  return plan?.no_way_back || undefined;
+}
+
+const NO_SWITCH = 'no_dead_man_switch';
+
+/** The protected resources a plan really touches. */
+export function touchedHits(plan: Plan | undefined): ProtectedHit[] {
+  return (plan?.protected_hits ?? []).filter((hit) => hit.kind !== NO_SWITCH);
+}
+
+/** The name has to be typed because nothing takes a typed line back. */
+export function withoutSwitch(plan: Plan | undefined): boolean {
+  return (plan?.protected_hits ?? []).some((hit) => hit.kind === NO_SWITCH);
+}
+
+/** What becomes of a device that is being configured when its change is stopped, or fails. */
+export function ifItFails(change: Change): string {
+  return change.targets.some((target) => noWayBack(target.plan))
+    ? 'finishes or, where Nocturne can work out how, is rolled back; otherwise it keeps what it took'
+    : 'finishes or is rolled back';
 }
 
 export const TARGET_STATE_LABEL: Record<TargetState, string> = {
@@ -71,6 +152,7 @@ export const TARGET_STATE_LABEL: Record<TargetState, string> = {
   failed: 'Failed',
   rolled_back: 'Rolled back',
   rollback_failed: 'Rollback failed',
+  left_as_is: 'Left as it is',
   skipped: 'Skipped',
   guard_fired: 'Dead-man switch will fire',
 };
@@ -118,6 +200,7 @@ const HIT_KIND_LABEL: Record<string, string> = {
   spanning_tree: 'Spanning tree',
   routing_removal: 'Routing',
   hostname: 'Hostname',
+  no_dead_man_switch: 'No dead-man switch',
   radio_management_path: 'Reached through its own link',
   radio_unverified_write: 'Never checked on a real device',
   radio_link_down_return: 'The link may be down when this is sent',
@@ -179,6 +262,7 @@ export function targetStateTone(state: TargetState): StatusTone {
     case 'failed':
     case 'rollback_failed':
     case 'guard_fired':
+    case 'left_as_is':
       return 'crit';
     case 'rolled_back':
       return 'warn';
@@ -229,18 +313,21 @@ export function canCancel(state: ChangeState): boolean {
  * the device. A result alone does not mean that they were sent: a device can
  * fail at the drift check, and an apply that was cut off wrote down no answers.
  */
-export function sendingWords(result: TargetResult | undefined): { title: string; caption: string } {
+export function sendingWords(
+  result: TargetResult | undefined,
+  byHand = false,
+): { title: string; caption: string } {
   if (result?.state === 'applying')
     return {
       title: 'What is sent',
-      caption:
-        'In configuration mode, in this order, one line at a time. What the device answered is shown here once it is done with.',
+      caption: `${byHand ? 'In' : 'In configuration mode, in'} this order, one line at a time. What the device answered is shown here once it is done with.`,
     };
   if (!result || result.state === 'pending')
     return {
       title: 'What will be sent',
-      caption:
-        'In configuration mode, in this order, one line at a time. A line the device rejects stops it there and the change is rolled back.',
+      caption: byHand
+        ? 'In this order, one line at a time. A line the device rejects stops it there; the lines before it stay on the device.'
+        : 'In configuration mode, in this order, one line at a time. A line the device rejects stops it there and the change is rolled back.',
     };
   if (result.sent.length > 0)
     return {
@@ -256,22 +343,12 @@ export function sendingWords(result: TargetResult | undefined): { title: string;
   };
 }
 
-/** Whether a device that did not take the change as planned may hold some of it. */
-function mayHoldTheChange(result: TargetResult | undefined): boolean {
-  return (
-    result?.state === 'rollback_failed' ||
-    result?.state === 'guard_fired' ||
-    (result?.state === 'failed' && result.steps.some((step) => step.name === 'apply'))
-  );
-}
-
 /**
  * The devices an undo can be asked for: the ones the change left changed, or
- * may have (its own rollback failed, a dead-man switch was left to fire, or it
- * failed once sending had begun: the engine's step `apply` is there), with a
- * backup of what they had before. None on an undo: the engine does not
- * undo an undo (to have the change back, it is planned again). The engine's
- * own rule (`rollback::undo_of`).
+ * may have ({@link mayHoldTheChange}), with a backup of what they had before.
+ * None on an undo: the engine does not undo an undo (to have the change back,
+ * it is planned again), and none where nothing is worked out for the device
+ * type. The engine's own rule (`rollback::undo_of`).
  */
 export function rollbackCandidates(change: Change): string[] {
   if (change.undoes) return [];
@@ -279,6 +356,7 @@ export function rollbackCandidates(change: Change): string[] {
     .filter(
       (target) =>
         target.result?.before_version_id != null &&
+        !noWayBack(target.plan) &&
         (target.result.state === 'applied' || mayHoldTheChange(target.result)),
     )
     .map((target) => target.device_id);
@@ -361,7 +439,7 @@ function undoSentence(state: ChangeState): string {
     case 'cancelled':
       return 'Cancelled before it reached a device: the change it undoes still stands.';
     default:
-      return 'It did not go through on every device: read each one below. Where it was rolled back, the change it undoes still stands.';
+      return 'It did not go through on every device: read each one below. Where it did not, the change it undoes still stands.';
   }
 }
 
@@ -452,6 +530,7 @@ export const STEP_LABEL: Record<string, string> = {
   apply: 'Send',
   verify: 'Verify',
   rollback: 'Roll back',
+  'way back': 'Not undone',
   /** On the change an undo put back, once that undo has been applied. */
   undone: 'Undone',
   reconnect: 'Reconnect',
@@ -485,7 +564,12 @@ export interface StepperRow {
  */
 export function stepper(
   result: TargetResult | undefined,
-  { guard = false, save = true, known = true }: { guard?: boolean; save?: boolean; known?: boolean } = {},
+  {
+    guard = false,
+    save = true,
+    known = true,
+    noWayBack = false,
+  }: { guard?: boolean; save?: boolean; known?: boolean; noWayBack?: boolean } = {},
 ): StepperRow[] {
   const steps: Step[] = result?.steps ?? [];
   const running = result?.state === 'applying' || result === undefined;
@@ -509,6 +593,7 @@ export function stepper(
   // follows a switch that would not be cancelled depends on the device.
   if (
     names.includes('rollback') ||
+    names.includes('way back') ||
     names.includes('guard') ||
     failed('connect', 'drift check', 'backup', 'record', 'arm guard', 'disarm guard')
   ) {
@@ -516,7 +601,9 @@ export function stepper(
   }
   // After a failure from there on the pipeline rolls back instead of carrying
   // on. No other step stops it: a snapshot with a gap costs the checks it was for.
+  // Where nothing is worked out for the device, it is only looked at once more.
   if (failed('apply', 'verify')) {
+    if (noWayBack) return rows;
     return [...rows, { name: 'rollback', label: stepLabel('rollback'), status: 'running' }];
   }
 

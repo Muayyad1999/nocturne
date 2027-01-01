@@ -150,17 +150,26 @@ export function describeOutcome(change: Change): Outcome {
     results.filter((result) => result && states.includes(result.state)).length;
   const applied = count('applied');
   const rolled = count('rolled_back');
+  const kept = count('left_as_is');
   const bad = count('failed', 'rollback_failed', 'guard_fired');
   const first = change.targets.find((target) =>
-    ['failed', 'rollback_failed', 'guard_fired'].includes(target.result?.state ?? ''),
+    ['failed', 'rollback_failed', 'guard_fired', 'left_as_is'].includes(target.result?.state ?? ''),
   );
 
   if (change.state === 'applied') {
     // Applied, with something left for a person to do: it could not be saved.
     const left = results.find((result) => result?.error)?.error;
+    const unchecked = results.some((result) =>
+      result?.verification.some((check) => check.name === 'configuration' && check.not_run),
+    );
+    const detail =
+      left ??
+      (unchecked
+        ? 'Every line was accepted. Not every configuration could be checked against a prediction: read what is different.'
+        : undefined);
     return {
-      title: `Applied and verified on ${plural(applied, 'device')}`,
-      ...(left ? { detail: left } : {}),
+      title: `${unchecked ? 'Applied' : 'Applied and verified'} on ${plural(applied, 'device')}`,
+      ...(detail ? { detail } : {}),
       tone: left ? 'warn' : 'ok',
     };
   }
@@ -169,6 +178,13 @@ export function describeOutcome(change: Change): Outcome {
       title: `Rolled back on ${plural(rolled, 'device')}`,
       detail: first?.result?.error ?? results.find((result) => result?.error)?.error ?? undefined,
       tone: 'warn',
+    };
+  }
+  if (kept > 0) {
+    return {
+      title: `Did not go through: ${plural(kept, 'device')} ${kept === 1 ? 'keeps' : 'keep'} what was accepted`,
+      detail: first?.result?.error ?? undefined,
+      tone: 'crit',
     };
   }
   if (change.state === 'partially_applied') {

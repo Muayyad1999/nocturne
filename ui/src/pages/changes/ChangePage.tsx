@@ -77,8 +77,10 @@ import {
   canApprove,
   canCancel,
   canPlan,
+  ifItFails,
   isFinished,
   linkedFrom,
+  noWayBack,
   openUndo,
   ORIGIN_LABEL,
   planRefusal,
@@ -88,6 +90,7 @@ import {
   STATE_LABEL,
   stateSentence,
   stateTone,
+  touchedHits,
   undoNotices,
 } from './change';
 import { DeviceCard } from './DeviceCard';
@@ -395,7 +398,7 @@ export default function ChangePage({ id }: ChangePageProps) {
         level && (!worst || RISK_ORDER.indexOf(level) > RISK_ORDER.indexOf(worst)) ? level : worst,
       undefined,
     );
-  const hits = targets.reduce((total, entry) => total + (entry.plan?.protected_hits.length ?? 0), 0);
+  const hits = targets.reduce((total, entry) => total + touchedHits(entry.plan).length, 0);
 
   return (
     <Page>
@@ -449,7 +452,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                 description: running
                   ? radio
                     ? stopSentence(radio)
-                    : 'The device being configured right now finishes or is rolled back; the ones after it are skipped. No device is left half-configured.'
+                    : `The device being configured right now ${ifItFails(data)}. The ones after it are skipped.`
                   : 'The change is kept as a record, but it will not be applied.',
                 confirmLabel: running ? 'Stop' : 'Cancel the change',
                 cancelLabel: 'Keep going',
@@ -629,7 +632,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                   title: 'Stop applying this change?',
                   description: radio
                     ? stopSentence(radio)
-                    : 'The device being configured right now finishes or is rolled back; the ones after it are skipped.',
+                    : `The device being configured right now ${ifItFails(data)}. The ones after it are skipped.`,
                   confirmLabel: 'Stop',
                   cancelLabel: 'Keep going',
                   tone: 'danger',
@@ -810,7 +813,11 @@ export default function ChangePage({ id }: ChangePageProps) {
                   ? bound.reason
                   : radio
                     ? applyLead(radio, lapse)
-                    : `Bound to ${plural(data.approval?.plan_hashes.length ?? 0, 'plan')}. Applying connects to each device, backs it up, checks it has not drifted, sends the commands and verifies — and rolls back if it does not verify.`}
+                    : `Bound to ${plural(data.approval?.plan_hashes.length ?? 0, 'plan')}. Applying connects to each device, backs it up, checks it has not drifted, sends the commands and verifies${
+                        data.targets.some((target) => noWayBack(target.plan))
+                          ? '. Where Nocturne cannot work out how to undo it, a device keeps what it took if that fails.'
+                          : ' — and rolls back if it does not verify.'
+                      }`}
               </span>
             </div>
             <ToolbarSpacer />

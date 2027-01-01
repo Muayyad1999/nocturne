@@ -252,11 +252,18 @@ fn render_change(ctx: &ToolCtx, change: &Value, with_plan: bool) -> String {
                 )
             ));
             let diff = &plan["diff"];
-            out.push_str(&format!(
-                "\npredicted difference: +{} / -{} line(s)",
-                diff["added"].as_u64().unwrap_or_default(),
-                diff["removed"].as_u64().unwrap_or_default()
-            ));
+            // Nothing predicted is not the same as nothing changing.
+            out.push_str(&if plan["predicted_sha256"] == "" {
+                "\npredicted difference: none could be worked out on this device type, so what \
+                 these lines change is not known"
+                    .to_string()
+            } else {
+                format!(
+                    "\npredicted difference: +{} / -{} line(s)",
+                    diff["added"].as_u64().unwrap_or_default(),
+                    diff["removed"].as_u64().unwrap_or_default()
+                )
+            });
             let rollback = plan["rollback"]
                 .as_array()
                 .map(Vec::len)
@@ -311,11 +318,36 @@ fn render_change(ctx: &ToolCtx, change: &Value, with_plan: bool) -> String {
                     error => format!(" — {error}"),
                 }
             ));
+            if let Some(lines) = result["difference"]["lines"].as_array() {
+                let shown: Vec<String> = lines
+                    .iter()
+                    .map(|line| {
+                        format!(
+                            "{}{}",
+                            shape::text_of(line, "tag"),
+                            shape::text_of(line, "text")
+                        )
+                    })
+                    .collect();
+                out.push_str(&if shown.is_empty() {
+                    "\nconfiguration read before and after: no difference".to_string()
+                } else {
+                    format!(
+                        "\nconfiguration read before and after, what is different:\n{}",
+                        shape::data_block(
+                            &format!("{device}: difference"),
+                            &shape::cap_text(&shown.join("\n"), ctx.caps().chars / 4)
+                        )
+                    )
+                });
+            }
             for check in result["verification"].as_array().unwrap_or(&Vec::new()) {
                 out.push_str(&format!(
                     "\n  check {}: {} {}",
                     shape::text_of(check, "name"),
-                    if check["ok"].as_bool() == Some(true) {
+                    if check["not_run"].as_bool() == Some(true) {
+                        "not run:"
+                    } else if check["ok"].as_bool() == Some(true) {
                         "ok"
                     } else {
                         "FAILED"

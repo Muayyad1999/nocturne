@@ -19,6 +19,8 @@ export interface CommandListProps {
   commands: readonly string[];
   /** The device's answer per line, once it has been sent. */
   sent?: readonly CommandOutput[];
+  /** What an empty list means here. */
+  nothing?: string;
   /** Index into `commands` of the line the device rejected. */
   failedLine?: number;
   label: string;
@@ -38,7 +40,14 @@ function ordering(command: string): string | undefined {
   return undefined;
 }
 
-export function CommandList({ commands, sent, failedLine, label, className }: CommandListProps) {
+export function CommandList({
+  commands,
+  sent,
+  failedLine,
+  label,
+  nothing = 'This plan sends nothing: the device already has what the change asks for.',
+  className,
+}: CommandListProps) {
   return (
     <div className={cx(styles.wrap, className)}>
       <ol className={styles.list} aria-label={label}>
@@ -72,7 +81,7 @@ export function CommandList({ commands, sent, failedLine, label, className }: Co
       </ol>
       {commands.length === 0 && (
         <p className={styles.empty}>
-          This plan sends nothing: the device already has what the change asks for.
+          {nothing}
         </p>
       )}
     </div>

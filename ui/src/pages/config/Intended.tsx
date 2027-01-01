@@ -33,6 +33,7 @@ import { DevicePicker } from './DevicePicker';
 import styles from './Intended.module.css';
 import { RedactedLine } from './Redacted';
 import { VersionDiff } from './VersionDiff';
+import { driftLabel } from './vocab';
 
 const IntendedEditor = lazy(() => import('./IntendedEditor'));
 
@@ -221,15 +222,14 @@ function Drift({
     <div className={styles.drift}>
       <div className={styles.driftHead}>
         <StatusPill tone={drift.in_sync ? 'ok' : 'warn'}>
-          {drift.in_sync ? 'In step' : `${plural(drift.commands.length, 'line')} out of step`}
+          {driftLabel(drift)}
         </StatusPill>
         <span className={styles.quiet}>
           judged from version {drift.version_id}, captured <TimeAgo at={drift.fetched_at} />
         </span>
         {!drift.supported && (
           <Badge tone="warn">
-            The grammar of this device type is not modelled: the difference is shown, the commands cannot
-            be derived
+            The difference is shown; no commands are worked out for this device type
           </Badge>
         )}
       </div>

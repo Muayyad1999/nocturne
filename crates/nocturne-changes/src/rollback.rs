@@ -32,12 +32,16 @@ use crate::redact::Hider;
 use crate::verify;
 
 /// A device the change left changed, or may have: one whose own rollback did
-/// not finish, whose dead-man switch was left to fire, or that failed once
-/// sending had begun (the session was lost and no switch was armed, or
-/// Nocturne was closed). Before that a failure leaves a device as it was.
+/// not finish, one that nothing was sent back to, one whose dead-man switch
+/// was left to fire, or one that failed once sending had begun (the session
+/// was lost and no switch was armed, or Nocturne was closed). Before that a
+/// failure leaves a device as it was.
 fn changed_by(result: &TargetResult) -> bool {
     match result.state {
-        TargetState::Applied | TargetState::RollbackFailed | TargetState::GuardFired => true,
+        TargetState::Applied
+        | TargetState::RollbackFailed
+        | TargetState::GuardFired
+        | TargetState::LeftAsIs => true,
         TargetState::Failed => result.steps.iter().any(|step| step.name == "apply"),
         _ => false,
     }
@@ -124,6 +128,7 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
     let mut targets: Vec<Target> = Vec::new();
     let mut restored: Vec<String> = Vec::new();
     let mut left_out: Vec<String> = Vec::new();
+    let mut by_hand: Option<String> = None;
     for target in &original.targets {
         let named = device_ids.contains(&target.device_id);
         if !device_ids.is_empty() && !named {
@@ -151,6 +156,21 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
             ))?;
             continue;
         };
+        // Refused here and not when it is planned: an undo that can never be
+        // planned would stay a draft, and while it waits the change it undoes
+        // can be neither undone nor planned again.
+        let platform = inventory::get(app, &target.device_id)
+            .and_then(|device| profiles::platform(app, &device.profile));
+        if let Ok(platform) = platform
+            && let Some(why) = platform.profile.config.why_not_computed()
+        {
+            if named {
+                return Err(AppError::invalid(why));
+            }
+            left_out.push(format!("`{device}`: {why}"));
+            by_hand = Some(why.to_string());
+            continue;
+        }
         let Some(before_id) = result.before_version_id else {
             let why = "no backup of the configuration it had before was kept".to_string();
             unavailable(why.clone())?;
@@ -184,6 +204,12 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
         restored.push(format!("`{device}` (version {before_id})"));
     }
 
+    if targets.is_empty()
+        && left_out.len() == 1
+        && let Some(why) = by_hand
+    {
+        return Err(AppError::invalid(why));
+    }
     if targets.is_empty() {
         return Err(AppError::invalid(format!(
             "there is nothing to roll back in `{}`: no device of it was applied with a backup of what it had before{}",
@@ -211,8 +237,14 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
         origin: Origin::Restore,
         state: ChangeState::Draft,
         targets,
-        // The checks the change had to pass, the way back has to pass too.
-        options: original.options.clone(),
+        // The checks the change had to pass, the way back has to pass too —
+        // and the one that says the device is back whether or not the change
+        // was asked to check its configuration.
+        options: {
+            let mut options = original.options.clone();
+            options.verify.config = true;
+            options
+        },
         approval: None,
         created_at: now,
         updated_at: now,

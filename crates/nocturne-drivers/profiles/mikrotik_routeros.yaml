@@ -16,8 +16,7 @@
 # `cli.login.username_suffix` to the user name when it authenticates
 # (`admin+ct511w4098h`): `c` no colour, `t` no terminal detection (so no
 # paging), `511w` 511 columns, `4098h` 4098 rows. Without it — a console
-# cable, a transport that does not do this — the pager below is the fallback:
-# `d` dumps the rest of the output in one go.
+# cable, a transport that does not do this — the pager below is the fallback.
 #
 # Listings are read with the `kv` parser rather than ntc-templates: RouterOS
 # `print detail` / `print terse` output is already `key=value`, and the kv
@@ -88,22 +87,30 @@ cli:
   # Nothing to send: there is no RouterOS command that turns paging off for
   # the session. It is a property of the terminal, set at login.
   init: []
-  # The pager of an interactive terminal. `d` (dump) prints the rest at once,
-  # which is what a parser needs; space would only show the next page.
+  # The pager of an interactive terminal, one page at a time. Never `d`: on
+  # 7.16.2 "dump" does not print the rest, it writes what was shown to the
+  # file `console-dump.txt` on the router, and the listing never ends.
+  # A listing wider than the terminal can be moved sideways too, and says so:
+  # `-- [Q quit|D dump|right|down]`.
   pager:
-    pattern: '-- \[Q quit\|D dump\|(?:down|up)\]'
-    key: 'd'
+    pattern: '-- \[Q quit\|D dump\|(?:(?:left|right|up|down)\|?)+\]'
+    key: ' '
   # RouterOS sends a bare carriage return; a line feed leaves the line unsent.
   newline: "\r"
   exit: quit
+  # Without a count a ping goes on until somebody stops it (7.16.2, 6.49.17).
+  ping: /ping {address} count=4
   errors:
     # The parser's own complaints, with the position it stopped at.
     - '^\s*(?:bad command name|expected end of command|syntax error|ambiguous command name|invalid command name)\b'
     - '^\s*no such (?:item|command|argument)\b'
     - '^\s*(?:invalid value|input does not match|value of \S+ is invalid)\b'
+    # A value it will not take, in the words real routers used (7.16.2 and
+    # 6.49.17). A line refused like this changed nothing.
+    - '^\s*(?:value of \S+ out of range|expected value of|expected closing brace|invalid or unexpected argument)\b'
     # What a command says when the device refuses to do it:
     # "failure: already have such address", "action failed", "couldn't ...".
-    - '(?i)^\s*(?:failure|error):\s+\S'
+    - '(?i)^\s*(?:failure|(?:script )?error):\s+\S'
     # `cannot` on its own is left out on purpose: it is a word that turns up
     # in an interface or firewall comment, and a comment is not a refusal.
     - "(?i)^\\s*(?:action failed|not enough permissions|couldn't|unable to)\\b"
@@ -133,11 +140,35 @@ config:
   running: /export terse
   # There is no startup configuration: RouterOS writes every change straight
   # into the configuration store, which is also why `save` is empty — nothing
-  # needs persisting, and `/system backup save` writes a file instead.
+  # needs persisting, and `/system backup save` writes a file instead. Seen on
+  # 7.16.2 and 6.49.17: lines sent just before a reboot are there after it.
   startup: null
   enter: []
   exit: []
   save: []
+  saves_itself: true
+  # What the engine works out for this grammar compares lines of text: it
+  # takes away what it was only asked to add to, finds other rules than it
+  # means, loses the order of a firewall and writes accounts back without
+  # their passwords (tried on 7.16.2 and 6.49.17). Until it reads a
+  # configuration as the items it is, nothing it works out is sent.
+  computed: false
+  computed_why: >-
+    Nocturne cannot yet work out by itself how to bring a MikroTik to a given
+    configuration. Type the lines you want, or compare the two versions and do
+    it by hand.
+  # Lists RouterOS works through from the first line to the last: the same
+  # lines in another order let other traffic through.
+  ordered:
+    - '^/ip(?:v6)? firewall (?:filter|nat|mangle|raw) add\b'
+    - '^/interface bridge (?:filter|nat) add\b'
+    - '^/interface ethernet switch (?:rule|acl) add\b'
+    - '^/interface (?:wireless|wifi|wifiwave2) access-list add\b'
+    - '^/caps-man (?:access-list|provisioning) add\b'
+    - '^/queue simple add\b'
+    - '^/routing (?:filter(?: rule)?|rule) add\b'
+    - '^/ip route rule add\b'
+    - '^/ip ipsec policy add\b'
   ignore:
     # The header RouterOS puts on every export, with the time it ran:
     #   "# jan/02/1970 03:04:05 by RouterOS 6.48.6"   (v6)
