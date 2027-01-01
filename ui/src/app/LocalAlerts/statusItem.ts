@@ -89,11 +89,11 @@ export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemI
 }
 
 /**
- * Whether the item asked for a click when the press now on it began. The gate hears a press
- * before the item does, at its very start, and turns sound on inside it: by
- * the time the click arrives the item says "Sound on", and would take the
- * press that turned sound on for one that asks for the settings. Read on the
- * window, which hears a press before anything on the page.
+ * Whether the item asked for a click when the press now on it began. The gate
+ * hears a press before the item does, at its very start, and turns sound on
+ * inside it: by the time the click arrives the item says "Sound on", and would
+ * take the press that turned sound on for one that asks for the settings. Read
+ * on the window, which hears a press before anything on the page.
  */
 function useAskedAtPress(asks: boolean): () => boolean {
   const now = useRef(asks);

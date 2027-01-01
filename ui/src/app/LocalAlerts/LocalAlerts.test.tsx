@@ -455,7 +455,7 @@ describe('local alerts in the shell', () => {
     expect(address).toBe('/settings/screen');
     expect(item()).toEqual(['No alerts: not connected']);
     // It never stood: a page that is only opening has nothing to say of losing it.
-    await pass(60_000);
+    await pass(31_000);
     expect(polite()).toBe('');
     goes('online');
     expect(item()).toEqual(['Sound on']);

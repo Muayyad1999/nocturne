@@ -148,6 +148,8 @@ test('on a phone the page is no wider than the glass, so the strip stays on it, 
   await expect(strip).toBeVisible();
   await settle(page);
   expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([390, 800]);
+  // A press in the half second after the strip has come does nothing, by design.
+  await page.waitForTimeout(600);
   await strip.getByRole('button', { name: 'Acknowledge…' }).tap();
   await expect(page.getByRole('dialog', { name: 'Acknowledge this alert?' })).toContainText('Device down — CORE-SW1');
   expect(console.messages).toEqual([]);
