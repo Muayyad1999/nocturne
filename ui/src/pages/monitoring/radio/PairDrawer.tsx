@@ -207,6 +207,10 @@ function End({
                 options={[
                   { value: '', label: 'Choose a radio' },
                   ...found.map((radio) => ({ value: radio.interface, label: `${radio.interface} (${radio.role})` })),
+                  // The one this form was opened for can be missing from the monitor's list: it is chosen all the same.
+                  ...(value.interface && !found.some((radio) => radio.interface === value.interface)
+                    ? [{ value: value.interface, label: value.interface }]
+                    : []),
                 ]}
               />
             ) : (

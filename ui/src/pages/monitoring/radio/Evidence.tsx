@@ -16,6 +16,7 @@ import { formatDateTime } from '@/lib/time';
 import shared from '../Monitoring.module.css';
 import { whyNoSurvey, type Names, type Side } from './can';
 import type { useSurveys } from './data';
+import { NotRead } from './parts';
 import styles from './Radio.module.css';
 import { SurveyDrawer } from './SurveyDrawer';
 import { WeekStrip } from './WeekStrip';
@@ -135,6 +136,7 @@ export function EvidencePanel({
             <Skeleton shape="block" height={64} />
           ) : (
             <>
+              <NotRead what="The surveys" query={surveys} />
               {rows.length > 0 && (
                 <Table
                   aria-label="Surveys of this link"
@@ -149,7 +151,7 @@ export function EvidencePanel({
               )}
               {surveys.data?.next_cursor && <p className={styles.quiet}>Only the latest {rows.length} are shown.</p>}
               {([0, 1] as const).map((side) => (
-                <NeverSurveyed key={side} detail={detail} side={side} names={names} surveys={rows} />
+                <NeverSurveyed key={side} detail={detail} side={side} names={names} surveys={rows} more={Boolean(surveys.data?.next_cursor)} />
               ))}
             </>
           )}
@@ -170,11 +172,14 @@ function NeverSurveyed({
   side,
   names,
   surveys,
+  more,
 }: {
   detail: LinkDetail;
   side: Side;
   names: Names;
   surveys: readonly Survey[];
+  /** There are older ones, which were not asked for. */
+  more: boolean;
 }) {
   const mine = surveys.filter((survey) => survey.end === (side === 0 ? 'master' : 'slave'));
   const good = mine.find((survey) => survey.ok);
@@ -186,10 +191,10 @@ function NeverSurveyed({
       <strong>
         {failed ? (
           <>
-            {names[side]} has no survey that worked; the last try was <TimeAgo at={failed.started_at} />.
+            {names[side]} has no survey that worked{more && ` among the latest ${surveys.length}`}; the last try was <TimeAgo at={failed.started_at} />.
           </>
         ) : (
-          `${names[side]} was never surveyed.`
+          more ? `None of the latest ${surveys.length} surveys is of ${names[side]}.` : `${names[side]} was never surveyed.`
         )}
       </strong>{' '}
       What is on other channels there is unknown, which is not the same as quiet.

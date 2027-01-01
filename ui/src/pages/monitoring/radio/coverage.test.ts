@@ -6,6 +6,8 @@ function devices(...states: RadioReadState[]): RadioDeviceCoverage[] {
   return states.map((state, index) => ({ device_id: `d${index}`, state, at: null, unverified: false, error: null }));
 }
 
+const after = (pair_after_reads: number) => ({ enabled: true, pair_after_reads });
+
 describe('how far the radio reads got', () => {
   it('names every state that occurs, each in its own words', () => {
     const sentence = coverageSentence(countStates(devices('ok', 'ok', 'failed', 'held', 'held', 'never', 'no_radio', 'unsupported')));
@@ -63,17 +65,25 @@ describe('an empty list of links', () => {
     [['held'], 'The radios have not been read yet', null],
     [['ok', 'failed'], 'No point-to-point link was found', 'pair'],
   ] as [RadioReadState[], string, string | null][])('of devices that are %j says “%s”', (states, title, next) => {
-    expect(whyNoLinks(devices(...states), 3)).toMatchObject({ title, next });
+    expect(whyNoLinks(devices(...states), after(3))).toMatchObject({ title, next });
   });
 
   it('says how many reads a pair takes, as the settings have it, and does not guess when they were not read', () => {
-    expect(whyNoLinks(devices('ok'), 5).description).toContain('on 5 reads running');
-    expect(whyNoLinks(devices('ok'), 1).description).toContain('on 1 read running');
+    expect(whyNoLinks(devices('ok'), after(5)).description).toContain('on 5 reads running');
+    expect(whyNoLinks(devices('ok'), after(1)).description).toContain('on 1 read running');
     expect(whyNoLinks(devices('ok'), undefined).description).toContain('on several reads running');
   });
 
+  it('promises no link by itself where the feature is switched off', () => {
+    const { description, next } = whyNoLinks(devices('ok'), { enabled: false, pair_after_reads: 3 });
+    expect(description).toBe(
+      'Radios were read on 1 device. Radio links are switched off in the settings, so none is listed by itself. Any two radios can be paired by hand.',
+    );
+    expect(next).toBe('pair');
+  });
+
   it('tells a person what the devices that were not asked are', () => {
-    expect(whyNoLinks(devices('no_radio', 'unsupported', 'unsupported'), 3).description).toBe(
+    expect(whyNoLinks(devices('no_radio', 'unsupported', 'unsupported'), after(3)).description).toBe(
       'One device was read, and it has none. 2 are of a type whose radios Nocturne cannot read.',
     );
   });

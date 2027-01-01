@@ -49,7 +49,7 @@ const widths = (page: Page) =>
     return { beyond: scroller.scrollWidth - scroller.clientWidth, window: document.documentElement.scrollWidth };
   });
 
-const link0 = (page: Page) => page.getByRole('link', { name: 'TOWER-A to TOWER-B' });
+const link0 = (page: Page) => page.getByRole('link', { name: 'TOWER-A – TOWER-B' });
 
 test('a build without radio links offers no tab, and says so at the address of one', async ({ page }) => {
   for (const method of RADIO_METHODS) world.methods.delete(method);
@@ -69,14 +69,14 @@ test('a link opens from the list, and Back returns to the list it was opened fro
 
   await page.getByLabel('State').selectOption('held');
   await expect(link0(page)).toHaveCount(0);
-  await page.getByRole('link', { name: 'MAST-2 to SCHOOL-ROOF' }).click();
+  await page.getByRole('link', { name: 'MAST-2 – SCHOOL-ROOF' }).click();
   await expect(page.getByText('Held: nothing is done with this link')).toBeVisible();
   // The header names the link, and leads back to the list.
-  await expect(page.getByRole('banner')).toContainText('MAST-2 to SCHOOL-ROOF');
+  await expect(page.getByRole('banner')).toContainText('MAST-2 – SCHOOL-ROOF');
 
   await page.goBack();
   await expect(page.getByLabel('State')).toHaveValue('held');
-  await expect(page.getByRole('link', { name: 'MAST-2 to SCHOOL-ROOF' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'MAST-2 – SCHOOL-ROOF' })).toBeVisible();
   expect(route(page)).toBe('/monitoring/radio?state=held');
 });
 
@@ -88,7 +88,7 @@ test('the list is worked with the keyboard: a row is reached, read and opened', 
   await page.keyboard.press('ArrowDown');
   await expect(rows.nth(1)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'GATE-N to barn-cpe' }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'GATE-N wlan1 – barn-cpe' }).first()).toBeVisible();
   expect(route(page)).toBe('/monitoring/radio?link=rl-barn');
 });
 
@@ -162,7 +162,7 @@ test('a link is deleted after a question, and the list is without it', async ({ 
   await expect(question).toContainText('The radios are not touched.');
   await question.getByRole('button', { name: 'Delete the link' }).click();
   await expect(link0(page)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'GATE-N to barn-cpe' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'GATE-N wlan1 – barn-cpe' })).toHaveCount(0);
 });
 
 test('the week is read hour by hour with the arrow keys', async ({ page }) => {
@@ -236,6 +236,17 @@ test.describe('a narrow window', () => {
     await expect(page.getByTestId('week-readout')).toContainText('of 168 hours');
     expect(await widths(page)).toEqual(elsewhere);
 
+    // The actions of a panel go under its title where there is no room beside it.
+    const head = page.locator('header', { has: page.getByRole('heading', { name: 'History of the signal' }) });
+    const title = await head.getByRole('heading').evaluate((element) => {
+      const words = document.createRange();
+      words.selectNodeContents(element);
+      const { right, bottom } = words.getBoundingClientRect();
+      return { right, bottom };
+    });
+    const range = await head.getByRole('combobox', { name: 'Time range' }).boundingBox();
+    expect(title.right <= (range?.x ?? 0) || title.bottom <= (range?.y ?? 0), 'the title and the control do not touch').toBe(true);
+
     // The widest the head of the page gets: what a reading says stands beside the buttons.
     await page.getByRole('button', { name: 'Read again…' }).click();
     await page.getByRole('button', { name: 'Read now' }).click();
@@ -257,9 +268,9 @@ test('a thousand links are one list: found, sorted and scrolled to the end', asy
 
   await table.locator('tbody tr[data-row]').first().focus();
   await page.keyboard.press('End');
-  await expect(page.getByRole('link', { name: 'BTS-0999 to CPE-0999' })).toBeInViewport();
+  await expect(page.getByRole('link', { name: 'BTS-0999 – CPE-0999' })).toBeInViewport();
 
   await page.getByLabel('Search radio links').fill('cpe-0423');
   await expect(page.getByText(/^1 of 1\s000 links$/)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'BTS-0423 to CPE-0423' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'BTS-0423 – CPE-0423' })).toBeVisible();
 });

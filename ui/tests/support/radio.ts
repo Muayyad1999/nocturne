@@ -266,8 +266,12 @@ export function link({ slave: slaveSeed, ...rest }: LinkSeed): StoredLink {
   const state = seed.state ?? 'observing';
   const confidence = seed.confidence ?? (seed.slave.device_id ? 'confirmed' : 'one_sided');
   const evaluation = seed.evaluation ?? null;
-  const name = seed.name ?? `${seed.master.name} to ${seed.slave.name}`;
+  const name = seed.name ?? `${seed.master.name} – ${seed.slave.name}`;
   const radio = master.radio ?? null;
+  // What the real feature calls a radio in a sentence.
+  const title = ({ device_id, interface: radioName = 'wlan1', name: called, mac }: EndSeed) =>
+    device_id ? `${called} ${radioName}` : `${called} (${mac})`;
+  const [here, there] = [title(seed.master), title(seed.slave)];
 
   const brief = (status: EndStatus, end: EndSeed, way: Reach): EndBrief => ({
     device_id: status.end.device_id,
@@ -295,11 +299,12 @@ export function link({ slave: slaveSeed, ...rest }: LinkSeed): StoredLink {
           confidence,
           evidence:
             confidence === 'confirmed'
-              ? [
-                  `${seed.master.name} has one peer, ${seed.slave.mac}, which is the radio of ${seed.slave.name}`,
-                  `${seed.slave.name} is connected to ${seed.master.mac}, which is the radio of ${seed.master.name}`,
-                ]
-              : [`${seed.master.name} has had one peer, ${seed.slave.mac}, on 3 reads running`],
+              ? [`${there} is the one station registered on ${here}`, `${there} says it is connected to ${here}`]
+              : [
+                  `${there} is the one station registered on ${here}`,
+                  `${here} takes one station only`,
+                  `seen from one end only: ${seed.slave.name} is known by its address alone`,
+                ],
           seen_many_at: null,
           at: NOW - 40 * DAY,
         },
@@ -320,8 +325,8 @@ export function link({ slave: slaveSeed, ...rest }: LinkSeed): StoredLink {
         ladder(
           null,
           'neither end has been surveyed',
-          `the revert has not been tested on ${seed.master.name}`,
-          'the revert has to be tested first',
+          `the revert has not been tested on ${here}`,
+          `the revert has to be tested on ${here} first`,
         ),
       gaps: seed.gaps ?? [],
     },
@@ -569,7 +574,7 @@ export function towerLink(): StoredLink {
       peer: { signal_dbm: -61, signal_chains: '-64,-65', remote_signal_dbm: -58, snr_db: 41, tx_quality_pct: 84, rx_quality_pct: 90, tx_rate_bps: 243_000_000, rx_rate_bps: 270_000_000 },
       reach: {
         reach: 'through_link',
-        via: 'TOWER-A to TOWER-B',
+        via: 'TOWER-A – TOWER-B',
         evidence: ['the MAC of TOWER-B is learned on wlan1 of TOWER-A, which is this link'],
       },
     },
@@ -587,13 +592,13 @@ export function towerLink(): StoredLink {
     ladder: ladder(
       null,
       null,
-      'the revert has not been tested on TOWER-A since its upgrade to 7.16',
-      'no move has been made since that upgrade',
+      'the revert test on TOWER-A wlan1 no longer counts: the software of TOWER-A is 7.16 now, and it was tested on 7.15.3',
+      'the revert has to be tested on TOWER-A wlan1 first',
     ),
     moves: [
-      { at: NOW - 13 * HOUR, from: channel(5795), to: channel(5745), by: 'outside', change_id: null, note: 'the configuration of TOWER-A changed at the same read', from_mhz: 5795, to_mhz: 5745 },
-      { at: NOW - 9 * DAY, from: channel(5745), to: channel(5795), by: 'person', change_id: 'ch-77', predicted_gain: 0.18, realised_gain: 0.11, outcome: 'held up over 48 hours', from_mhz: 5745, to_mhz: 5795 },
-      { at: NOW - 40 * DAY, from: null, to: channel(5745), by: 'unknown', from_mhz: null, to_mhz: 5745 },
+      { at: NOW - 13 * HOUR, from: channel(5795), to: channel(5745), by: 'outside', change_id: null, note: 'its configuration changed, and not through Nocturne', from_mhz: 5795, to_mhz: 5745 },
+      { at: NOW - 9 * DAY, from: channel(5745), to: channel(5795), by: 'person', change_id: 'ch-77', note: 'a channel change approved in Nocturne: Move TOWER-A to 5805/40', predicted_gain: 0.18, realised_gain: 0.11, outcome: 'held up over 48 hours', from_mhz: 5745, to_mhz: 5795 },
+      { at: NOW - 40 * DAY, from: null, to: channel(5745), by: 'unknown', note: "the first read that shows this link's channel", from_mhz: null, to_mhz: 5745 },
     ],
     surveys: [
       survey('sv-1', 'rl-tower'),
@@ -619,9 +624,10 @@ export function smallWorld(): StoredLink[] {
     towerLink(),
     link({
       id: 'rl-barn',
+      name: 'GATE-N wlan1 – barn-cpe',
       master: { name: 'GATE-N', device_id: 'd-gate', mac: '48:8f:5a:00:00:03', site: 'gate north' },
       slave: { name: 'barn-cpe', mac: '48:8f:5a:00:00:04' },
-      moves: [{ at: NOW - 12 * DAY, from: null, to: channel(5745), by: 'unknown', to_mhz: 5745 }],
+      moves: [{ at: NOW - 12 * DAY, from: null, to: channel(5745), by: 'unknown', note: "the first read that shows this link's channel", to_mhz: 5745 }],
     }),
     link({
       id: 'rl-school',
@@ -634,7 +640,7 @@ export function smallWorld(): StoredLink[] {
         site: 'school',
         radio: { auto_channel: true, configured_frequency: 'auto', frequency_mhz: 5500 },
         peer: { signal_dbm: -79, snr_db: 17, tx_quality_pct: 41, rx_quality_pct: 38 },
-        reach: { reach: 'behind_link', via: 'TOWER-A to TOWER-B' },
+        reach: { reach: 'behind_link', via: 'TOWER-A – TOWER-B' },
       },
       slave: {
         name: 'SCHOOL-ROOF',
@@ -646,11 +652,13 @@ export function smallWorld(): StoredLink[] {
         read_error: 'the session to SCHOOL-ROOF timed out after 10 s',
         reach: { reach: 'unknown', not_seen: ['no device has learned the MAC of SCHOOL-ROOF'] },
       },
-      problems: ['SCHOOL-ROOF does not answer.'],
-      moves: [{ at: NOW - 3 * HOUR, from: channel(5560), to: channel(5500), by: 'device', from_mhz: 5560, to_mhz: 5500, note: 'its configuration did not change' }],
+      problems: ['SCHOOL-ROOF does not answer', 'the last read of SCHOOL-ROOF did not work: the session to SCHOOL-ROOF timed out after 10 s'],
+      moves: [{ at: NOW - 3 * HOUR, from: channel(5560), to: channel(5500), by: 'device', from_mhz: 5560, to_mhz: 5500, note: "the radio's configuration did not change" }],
     }),
     link({
       id: 'rl-depot',
+      // A device with two radios is called by the one this link is on.
+      name: 'HQ-ROOF wlan1 – DEPOT wlan1',
       state: 'settled',
       master: { name: 'HQ-ROOF', device_id: 'd-hq', mac: '48:8f:5a:00:00:07', site: 'headquarters', unverified: false },
       slave: { name: 'DEPOT', device_id: 'd-depot', mac: '48:8f:5a:00:00:08', site: 'depot', unverified: false },
@@ -837,8 +845,8 @@ export class RadioWorld {
     { device_id: 'd-gate', device_name: 'GATE-N', interface: 'wlan2', peers: 4 },
   ];
   unpaired: UnpairedRadio[] = [
-    { device_id: 'd-hq', device_name: 'HQ-ROOF', interface: 'wlan2', role: 'other', why: 'wlan2 is in a mode that is neither a master nor a slave (sniffer).' },
-    { device_id: 'd-depot', device_name: 'DEPOT', interface: 'wlan2', role: 'master', why: 'one station, and nothing says that this access point serves only one' },
+    { device_id: 'd-hq', device_name: 'HQ-ROOF', interface: 'wlan2', role: 'other', why: "it is in a mode (sniffer) that is neither a master's nor a slave's" },
+    { device_id: 'd-depot', device_name: 'DEPOT', interface: 'wlan2', role: 'master', why: 'one station, and nothing says that this access point serves only one: save the link by hand if guard-hut (4c:5e:0c:00:07:01) is its other end' },
   ];
   /** Radios that were read and are no end of a link, for `monitor.radio`. */
   lone: RadioStatus[] = [loneMaster()];
@@ -1057,7 +1065,7 @@ export class RadioWorld {
       const saved: RadioLink = {
         ...detail.link,
         // An empty name takes a given one away.
-        ...(name === undefined ? {} : { name: name || `${master} to ${slave}` }),
+        ...(name === undefined ? {} : { name: name || `${master} – ${slave}` }),
         ...(sync_group === undefined ? {} : { sync_group }),
         ...(policy === undefined ? {} : { policy }),
         // Whoever saves a link has looked at it: what was seen of its master until now is answered.
@@ -1073,7 +1081,7 @@ export class RadioWorld {
       this.devices.find((entry) => entry.id === end.device_id)?.name ?? end.seen_as ?? end.mac ?? '?';
     const made = link({
       id: 'rl-made',
-      name: name ?? `${nameOf(ends[0])} to ${nameOf(ends[1])}`,
+      name: name ?? `${nameOf(ends[0])} – ${nameOf(ends[1])}`,
       confidence: 'manual',
       master: { name: nameOf(ends[0]), device_id: ends[0].device_id, interface: ends[0].interface, mac: ends[0].mac ?? '48:8f:5a:00:01:01' },
       slave: { name: nameOf(ends[1]), device_id: ends[1].device_id, interface: ends[1].interface, mac: ends[1].mac ?? '48:8f:5a:00:01:02' },

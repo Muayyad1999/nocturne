@@ -253,6 +253,20 @@
   overflow-wrap: anywhere;
 }
 
+/* A question that failed, in the place of its answer. */
+.notRead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-12);
+}
+
+.notRead > span {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* "This read has not been checked": on its own line above what it is about,
    in the page's text colours. It is a fact about every figure below it and
    not an alarm. */

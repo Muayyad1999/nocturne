@@ -42,7 +42,7 @@ for (const theme of ['dark', 'light'] as const) {
     const world = new RadioWorld();
     const backend = await world.serve(page);
     await openApp(page, '/monitoring/radio', { backend, theme });
-    await page.getByRole('link', { name: 'TOWER-A to TOWER-B' }).waitFor();
+    await page.getByRole('link', { name: 'TOWER-A – TOWER-B' }).waitFor();
     await shoot(page, theme, 'list-1440', 1000);
     await page.setViewportSize({ width: 1100, height: 900 });
     await shoot(page, theme, 'list-1100', 1000);
@@ -67,7 +67,7 @@ test('a phone', async ({ page }) => {
   await linkPage(page);
   await shoot(page, 'dark', 'link-420', 6400);
   await openApp(page, '/monitoring/radio', { backend, theme: 'dark', navCollapsed: true });
-  await page.getByRole('link', { name: 'TOWER-A to TOWER-B' }).waitFor();
+  await page.getByRole('link', { name: 'TOWER-A – TOWER-B' }).waitFor();
   await shoot(page, 'dark', 'list-420', 1400);
 });
 
@@ -95,7 +95,7 @@ test('the other links', async ({ page }) => {
     await shoot(page, 'dark', `link-${name}`, 3200);
   }
   await openApp(page, '/monitoring/radio', { backend, theme: 'dark' });
-  await page.getByRole('link', { name: 'TOWER-A to TOWER-B' }).first().waitFor();
+  await page.getByRole('link', { name: 'TOWER-A – TOWER-B' }).first().waitFor();
   await shoot(page, 'dark', 'list-notices', 1100);
 });
 

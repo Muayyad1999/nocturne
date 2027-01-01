@@ -44,7 +44,7 @@ function told(id: string, over: Partial<LinkSummary>): void {
 describe('a row of the list', () => {
   it('has both ends, how each is reached, the channel, and every figure at the two of them', async () => {
     await open();
-    const [name, state, ends, channel, signal, snr, quality, moved] = row('TOWER-A to TOWER-B');
+    const [name, state, ends, channel, signal, snr, quality, moved] = row('TOWER-A – TOWER-B');
     expect(name).toMatch(/Controls both ends$/);
     expect(state).toContain('5795/40, a trial');
     expect(ends).toBe('Master: TOWER-A wlan1 · directlySlave: TOWER-B wlan1 · through its own link');
@@ -57,7 +57,7 @@ describe('a row of the list', () => {
 
   it('never has a recommendation without what it is worth, in the same cell', async () => {
     await open();
-    expect(row('TOWER-A to TOWER-B')[1]).toMatch(/one end, assumptions, unchecked, 8h ago$/);
+    expect(row('TOWER-A – TOWER-B')[1]).toMatch(/one end, assumptions, unchecked, 8h ago$/);
     const said = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title') ?? '');
     expect(said).toContain(
       'A trial of 5795/40, with an expected gain of +22% of the link’s need, or of its top rate where that is not known. Computed from one end only. It rests on assumptions. It was computed from reads that have not been checked against a real device. Evaluated 8h ago.',
@@ -75,12 +75,12 @@ describe('a row of the list', () => {
 
   it('says why nothing is done with a link that is held', async () => {
     await open();
-    expect(row('MAST-2 to SCHOOL-ROOF')[1]).toContain('MAST-2 chooses its own channel, so Nocturne watches this link');
+    expect(row('MAST-2 – SCHOOL-ROOF')[1]).toContain('MAST-2 chooses its own channel, so Nocturne watches this link');
   });
 
   it('says that a link is seen from one end, and what the other is, as far as anybody knows', async () => {
     await open();
-    const [name, , ends, , signal, , quality] = row('GATE-N to barn-cpe');
+    const [name, , ends, , signal, , quality] = row('GATE-N wlan1 – barn-cpe');
     expect(name).toContain('Controls the master · one end seen');
     expect(ends).toContain('Slave: barn-cpe · not found in the inventory');
     // Its signal is known, because the master is told of it; its quality is not.
@@ -91,7 +91,7 @@ describe('a row of the list', () => {
   it('says of figures that are old how old they are, in words and at the figure', async () => {
     await open();
     // SCHOOL-ROOF was last read five hours ago; its figures are of then.
-    expect(row('MAST-2 to SCHOOL-ROOF')[2]).toBe('Master: MAST-2 wlan1 · across another linkSlave: SCHOOL-ROOF wlan1 · last read 5h ago');
+    expect(row('MAST-2 – SCHOOL-ROOF')[2]).toBe('Master: MAST-2 wlan1 · across another linkSlave: SCHOOL-ROOF wlan1 · last read 5h ago');
     const cells = [...document.querySelectorAll('[data-row="rl-school"] [title^="At the "]')].map((cell) => cell.getAttribute('title'));
     expect(cells).toEqual(['At the master', 'At the slave, read 5h ago', 'At the master', 'At the slave, read 5h ago', 'At the master', 'At the slave, read 5h ago']);
   });
@@ -100,19 +100,19 @@ describe('a row of the list', () => {
     told('rl-barn', { channel: null, frequency_mhz: 5500 });
     told('rl-depot', { channel: null, frequency_mhz: null });
     await open();
-    expect(row('GATE-N to barn-cpe')[3]).toMatch(/^5500\sMHz.*width not read$/);
-    expect(row('HQ-ROOF to DEPOT')[3]).toBe('—');
+    expect(row('GATE-N wlan1 – barn-cpe')[3]).toMatch(/^5500\sMHz.*width not read$/);
+    expect(row('HQ-ROOF wlan1 – DEPOT wlan1')[3]).toBe('—');
   });
 
   it('does not call the read that found a link a move', async () => {
     await open();
-    expect(row('GATE-N to barn-cpe')[7]).toBe('None seensince 12d ago');
-    expect(row('lab-w1 to lab-w2')[7]).toBe('Nonerecorded');
+    expect(row('GATE-N wlan1 – barn-cpe')[7]).toBe('None seensince 12d ago');
+    expect(row('lab-w1 – lab-w2')[7]).toBe('Nonerecorded');
   });
 
   it('opens its link and keeps the filters it was opened from', async () => {
     await open('?state=held');
-    await press('MAST-2 to SCHOOL-ROOF');
+    await press('MAST-2 – SCHOOL-ROOF');
     expect(where()).toBe('/monitoring/radio?state=held&link=rl-school');
   });
 });
@@ -126,7 +126,7 @@ describe('a backend whose rows do not carry the last move', () => {
     await open();
     expect(world.asked('radio.history')).toHaveLength(world.links.length);
     expect(new Set(world.asked('radio.history').map((params) => params['limit']))).toEqual(new Set([1]));
-    expect(row('TOWER-A to TOWER-B')[7]).toMatch(/^13h ago/);
+    expect(row('TOWER-A – TOWER-B')[7]).toMatch(/^13h ago/);
   });
 
   it('leaves the others alone when one link has moved', async () => {
@@ -142,7 +142,7 @@ describe('a backend whose rows do not carry the last move', () => {
       throw new Refusal('internal', 'the store is busy');
     };
     await open();
-    expect(row('TOWER-A to TOWER-B')[7]).toBe('Not read');
+    expect(row('TOWER-A – TOWER-B')[7]).toBe('Not read');
   });
 });
 
@@ -177,14 +177,14 @@ describe('the filters', () => {
     await fill('State', 'held');
     expect(where()).toBe('/monitoring/radio?state=held');
     expect(world.asked('radio.links').at(-1)).toMatchObject({ state: 'held' });
-    expect(names()).toEqual(['MAST-2 to SCHOOL-ROOF']);
+    expect(names()).toEqual(['MAST-2 – SCHOOL-ROOF']);
     expect(text()).toContain('1 of 5 links');
   });
 
   it('are taken from an address that was opened, except what is no filter', async () => {
     await open('?control=master_only&state=broken&site=gate%20north');
     expect(world.asked('radio.links').at(-1)).toEqual({ control: 'master_only', site: 'gate north', limit: 500 });
-    expect(names()).toEqual(['GATE-N to barn-cpe']);
+    expect(names()).toEqual(['GATE-N wlan1 – barn-cpe']);
   });
 
   it('keep a site in sight that no device has any more: it is why the list is empty', async () => {
@@ -199,9 +199,9 @@ describe('the filters', () => {
   it('find a link by a radio’s address and by the name only the other end knows', async () => {
     await open();
     await fill('Search radio links', '48:8F:5A:00:00:04');
-    expect(names()).toEqual(['GATE-N to barn-cpe']);
+    expect(names()).toEqual(['GATE-N wlan1 – barn-cpe']);
     await fill('Search radio links', 'school');
-    expect(names()).toEqual(['MAST-2 to SCHOOL-ROOF']);
+    expect(names()).toEqual(['MAST-2 – SCHOOL-ROOF']);
     expect(text()).toContain('1 of 5 links');
   });
 
@@ -246,6 +246,20 @@ describe('what stands beside the links', () => {
     expect(text()).toContain('Could not be planned: move HQ-ROOF back to 5190/40');
     expect(text()).toContain('Choose another channel by hand.');
   });
+
+  it('is not silently nothing when it could not be asked: a move back may be waiting', async () => {
+    world.overrides['radio.status'] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+    await open();
+    expect(names()).toHaveLength(5);
+    expect(text()).toContain('Whether a move back was planned, and waits for you in Changes, could not be read (the store is busy).');
+    delete world.overrides['radio.status'];
+    world.status = { ...world.status, planned: [{ link_id: 'rl-tower', change_id: 'ch-9', what: 'move TOWER-A back to 5795/40', why: 'the link did worse' }] };
+    await press('Try again');
+    expect(text()).not.toContain('could not be read (the store');
+    expect(control('Open the plan')).toBeDefined();
+  });
 });
 
 describe('a radio that is no end of a link', () => {
@@ -259,7 +273,7 @@ describe('a radio that is no end of a link', () => {
   it('is there with its reason, and can be paired from its own row', async () => {
     await open();
     expect(rowsOf('Radios that are no end of a link').map((cells) => cells[3])).toContain(
-      'One station, and nothing says that this access point serves only one.',
+      'One station, and nothing says that this access point serves only one: save the link by hand if guard-hut (4c:5e:0c:00:07:01) is its other end.',
     );
     await act(async () => offers('DEPOT')[0]?.click());
     await later();
@@ -277,6 +291,17 @@ describe('a radio that is no end of a link', () => {
     world.links = [];
     await open();
     expect(shown()).toBe(true);
+  });
+
+  it('stays chosen in the form where the monitor’s list of that device lacks it', async () => {
+    world.lone = [{ ...world.lone[0]!, interface: 'wlan9' }];
+    await open();
+    await act(async () => offers('DEPOT')[0]?.click());
+    await later();
+    await press('Pair by hand…', document.querySelector('[role="menu"]')!);
+    // What is in sight is what would be saved.
+    const shown = [...document.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')].map((entry) => entry.selectedOptions[0]?.textContent);
+    expect(shown).toContain('wlan2');
   });
 
   it('offers nothing in a build that cannot save a pair', async () => {
@@ -301,6 +326,13 @@ describe('a list with nothing in it', () => {
     expect(offered, 'the button in the middle of the empty list').toBeDefined();
     // Filters over nothing are in the way of the one thing there is to do.
     expect(document.querySelector('input[aria-label="Search radio links"]')).toBeNull();
+  });
+
+  it('promises no link by itself where the settings switch the feature off', async () => {
+    world.settings = { ...world.settings, enabled: false };
+    await open();
+    expect(text()).toContain('Radio links are switched off in the settings, so none is listed by itself.');
+    expect(text()).not.toContain('A link is listed by itself when');
   });
 
   it('does not offer to read it once more while that is being done', async () => {
@@ -422,7 +454,7 @@ describe('a name from the air', () => {
     ];
     await open();
     expect(text()).not.toContain('\u202e');
-    expect(row('A to cpe')[2]).toContain('cpe\ufffdtxt.exe');
+    expect(row('A – cpe')[2]).toContain('cpe\ufffdtxt.exe');
   });
 });
 
@@ -432,9 +464,9 @@ describe('an evaluation of a link that proposes nothing', () => {
       last_evaluation: { at: NOW - 3_600_000, ok: false, decision: 'stay', best: null, gain: null, one_sided: true, assumed: false, trial: false, unverified: true },
     });
     await open();
-    expect(row('HQ-ROOF to DEPOT')[1]).toContain('Evaluated 8h ago: stay on this channel');
-    expect(row('GATE-N to barn-cpe')[1]).toContain('Evaluated 1h ago: it failed');
-    expect(row('lab-w1 to lab-w2')[1]).toContain('Not evaluated');
+    expect(row('HQ-ROOF wlan1 – DEPOT wlan1')[1]).toContain('Evaluated 8h ago: stay on this channel');
+    expect(row('GATE-N wlan1 – barn-cpe')[1]).toContain('Evaluated 1h ago: it failed');
+    expect(row('lab-w1 – lab-w2')[1]).toContain('Not evaluated');
   });
 
   it('is made on request from the row, and one that failed is not told as one that was made', async () => {
@@ -445,7 +477,7 @@ describe('an evaluation of a link that proposes nothing', () => {
     await press('Evaluate now');
     expect(world.asked('radio.evaluate')).toEqual([{ link_id: 'rl-0' }]);
     expect(useToasts.getState().history.map(({ tone, title, description }) => [tone, title, description])).toEqual([
-      ['error', 'BTS-0000 to CPE-0000 could not be evaluated', 'no traffic was read'],
+      ['error', 'BTS-0000 – CPE-0000 could not be evaluated', 'no traffic was read'],
     ]);
   });
 
@@ -466,9 +498,9 @@ describe('an evaluation of a link that proposes nothing', () => {
     expect(said).toHaveLength(3);
     expect(said).toEqual(
       expect.arrayContaining([
-        ['success', 'BTS-0000 to CPE-0000 was evaluated', undefined],
-        ['success', 'BTS-0001 to CPE-0001 was evaluated', undefined],
-        ['error', 'BTS-0002 to CPE-0002 could not be evaluated', 'the store is busy'],
+        ['success', 'BTS-0000 – CPE-0000 was evaluated', undefined],
+        ['success', 'BTS-0001 – CPE-0001 was evaluated', undefined],
+        ['error', 'BTS-0002 – CPE-0002 could not be evaluated', 'the store is busy'],
       ]),
     );
   });

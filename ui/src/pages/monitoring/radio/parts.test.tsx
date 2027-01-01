@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RadioStatusSummary } from '@/api/types/radio';
 import { control, mount, press, text, unmount } from '../../../../tests/support/radioScreen';
-import { AskButtons, HeldBy, Notices } from './parts';
+import { AskButtons, HeldBy, Notices, type Asking } from './parts';
 
 vi.mock('@/api/client', async () => (await import('../../../../tests/support/radioClient')).client);
 
@@ -46,6 +46,7 @@ describe('a button that is not available', () => {
 });
 
 describe('what the feature cannot do by itself', () => {
+  const answered = (data: RadioStatusSummary): Asking<RadioStatusSummary> => ({ data, error: null, dataUpdatedAt: 0, refetch: () => undefined });
   const status: RadioStatusSummary = {
     links: 2,
     proposals: 0,
@@ -58,23 +59,23 @@ describe('what the feature cannot do by itself', () => {
   };
 
   it('is told on the page of the link it is about, and not on another’s', async () => {
-    await mount(<Notices status={status} linkId="a" />);
+    await mount(<Notices status={answered(status)} linkId="a" />);
     expect(text()).toContain('Planned, and waiting for you: move A back to 5755/40');
     expect(text()).not.toContain('Could not be planned');
     unmount();
-    await mount(<Notices status={status} linkId="b" />);
+    await mount(<Notices status={answered(status)} linkId="b" />);
     expect(text()).toContain('Could not be planned: move B back to 5190/40Its list does not allow that channel now.Choose another channel by hand.');
     expect(text()).not.toContain('Planned, and waiting');
   });
 
   it('includes the alerts of a build that raises none: they would be told nowhere else', async () => {
-    await mount(<Notices status={status} nameOf={(id) => id} />);
+    await mount(<Notices status={answered(status)} nameOf={(id) => id} />);
     expect(text()).toContain('This build raises no alerts, so these are told here and nowhere else');
     expect(text()).toContain('The slave has not come back since the move.');
   });
 
   it('is nothing where there is nothing to say', async () => {
-    await mount(<Notices status={{ ...status, planned: [], refused: [], alerts: undefined }} />);
+    await mount(<Notices status={answered({ ...status, planned: [], refused: [], alerts: undefined })} />);
     expect(text()).toBe('');
   });
 });

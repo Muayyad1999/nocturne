@@ -18,6 +18,7 @@ import {
   Refusal,
   scored,
   SEEN_WITH_MORE,
+  survey,
   unprepared,
   type RadioWorld,
 } from '../../../../tests/support/radio';
@@ -187,7 +188,7 @@ describe('the recommendation', () => {
     await open();
     const move = control('Move to 5795/40…') as HTMLButtonElement;
     expect(move.disabled).toBe(true);
-    expect(reason(move)).toBe('A move waits for a passed test of the revert: the revert has not been tested on TOWER-A since its upgrade to 7.16.');
+    expect(reason(move)).toBe('A move waits for a passed test of the revert: the revert test on TOWER-A wlan1 no longer counts: the software of TOWER-A is 7.16 now, and it was tested on 7.15.3.');
     expect(controls('Add 5785 MHz to the slave’s list…')).toEqual([]);
   });
 
@@ -348,6 +349,45 @@ describe('the charts', () => {
     expect(text(panel('History of the signal'))).toContain('Nothing is recorded of this link yet');
   });
 
+  const refuse = (wanted: (device: unknown) => boolean) => {
+    world.overrides['metrics.series'] = (params) => {
+      if (wanted(params['device_id'])) throw new Refusal('internal', 'the store is busy');
+      // What the world itself would say.
+      const { ['metrics.series']: mine, ...others } = world.overrides;
+      world.overrides = others;
+      const answer = world.reply('metrics.series', params);
+      world.overrides = { ...others, 'metrics.series': mine! };
+      return answer;
+    };
+  };
+
+  it('say that one end’s records could not be read, and claim nothing of what it has', async () => {
+    refuse((device) => device === 'd-tower-b');
+    await open();
+    const history = panel('History of the signal');
+    // The slave's signal is still drawn, from what the master is told of it.
+    expect(drawn.get('Signal')?.lines.map((line) => line.label)).toEqual(['TOWER-A', 'TOWER-B (reported)']);
+    expect(text(history)).toContain('What TOWER-B recorded could not be read (the store is busy).');
+    expect(text(history)).toContain('TOWER-B (reported): what TOWER-A records of it.');
+    expect(text(history)).not.toContain('no such series');
+    delete world.overrides['metrics.series'];
+    await press('Try again', history);
+    expect(text(history)).not.toContain('could not be read');
+    expect(drawn.get('Signal')?.lines.map((line) => line.label)).toEqual(['TOWER-A', 'TOWER-B']);
+  });
+
+  it('do not say that nothing is recorded of a figure which the end that was not read may have', async () => {
+    refuse((device) => device === 'd-tower-a');
+    // The slave has its frequency and no more: every other chart hangs on the master.
+    const { detail } = world.find('rl-tower');
+    detail.ends[1].peer = null;
+    await open();
+    const history = text(panel('History of the signal'));
+    expect([...drawn.keys()]).toEqual(['Frequency']);
+    expect(history).toContain('signal (what was recorded of it could not be read)');
+    expect(history).not.toContain('nothing recorded yet');
+  });
+
   it('are read again when one of the two radios was, and not for another', async () => {
     await open();
     const reads = () => world.asked('metrics.series').length;
@@ -390,6 +430,54 @@ describe('the evidence', () => {
     );
   });
 
+  it('does not say never of an end when only the latest surveys were asked for', async () => {
+    world.overrides['radio.surveys'] = () => ({ rows: world.find('rl-tower').surveys, next_cursor: 'older' });
+    await open();
+    expect(text(panel('Evidence'))).toContain('Only the latest 2 are shown.');
+    expect(text(panel('Evidence'))).toContain('None of the latest 2 surveys is of TOWER-B.');
+    expect(text(panel('Evidence'))).not.toContain('was never surveyed');
+  });
+
+  it('keeps the surveys it had when they could not be read again, and says how old they are', async () => {
+    await open();
+    world.overrides['radio.surveys'] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+    emit('radio.survey.stored', { link_id: 'rl-tower', survey_id: 'sv-9', ok: true });
+    await later(3_000);
+    expect(rowsOf('Surveys of this link')).toHaveLength(2);
+    expect(text(panel('Evidence'))).toMatch(/The surveys could not be read again \(the store is busy\)\. What is shown is from /);
+  });
+
+  it.each([
+    ['its networks are missing from it', { rows: [{ ...survey('sv-1', 'rl-tower'), networks: undefined }], next_cursor: null }],
+    ['it is not in it at all', { rows: [], next_cursor: null }],
+  ])('does not say that a survey heard nothing when %s: the answer is short, not the air quiet', async (_, answer) => {
+    await open();
+    world.overrides['radio.surveys'] = () => answer;
+    await press(rowsOf('Surveys of this link')[0]?.[0] ?? '');
+    expect(text()).toContain('What this survey heard is not in the answer, so it is not known here.');
+    expect(text()).not.toMatch(/No network was decoded|Nothing was decoded/);
+  });
+
+  it('says that a survey decoded nothing where that is what it answered', async () => {
+    await open();
+    world.overrides['radio.surveys'] = () => ({ rows: [{ ...survey('sv-1', 'rl-tower'), networks: [] }], next_cursor: null });
+    await press(rowsOf('Surveys of this link')[0]?.[0] ?? '');
+    expect(text()).toContain('No network was decoded. Nothing was decoded on 5745, 5765, 5785, 5795 MHz.');
+  });
+
+  it('shows a transmitter that was heard twice on one frequency twice', async () => {
+    const [once] = survey('sv-1', 'rl-tower').networks ?? [];
+    await open();
+    world.overrides['radio.surveys'] = () => ({ rows: [{ ...survey('sv-1', 'rl-tower'), networks: [once, { ...once, signal_dbm: -60 }] }], next_cursor: null });
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await press(rowsOf('Surveys of this link')[0]?.[0] ?? '');
+    expect(rowsOf('Networks this survey decoded')).toHaveLength(2);
+    expect(complaints.mock.calls.flat().join(' ')).not.toContain('same key');
+    complaints.mockRestore();
+  });
+
   it('opens a survey, and does not call a channel quiet on which nothing was decoded', async () => {
     await open();
     await press(rowsOf('Surveys of this link')[0]?.[0] ?? '');
@@ -414,7 +502,7 @@ describe('the ladder', () => {
     expect(rungs()).toHaveLength(4);
     expect(rungs()[0]).toMatch(/^Observedone/);
     expect(rungs()[2]).toMatch(/^Test the revertnext/);
-    expect(rungs()[2]).toContain('The revert has not been tested on TOWER-A since its upgrade to 7.16.');
+    expect(rungs()[2]).toContain('The revert test on TOWER-A wlan1 no longer counts: the software of TOWER-A is 7.16 now, and it was tested on 7.15.3.');
     expect(rungs()[3]).toMatch(/^Supervised movesnot yet/);
     expect(rungs()[3]).toContain('There is no step after this one: nothing is changed without a person.');
   });
@@ -447,7 +535,7 @@ describe('the history of moves', () => {
     await open();
     expect(rowsOf('Moves of this link')).toEqual([
       ['13h ago', '5805/40 to 5755/40', expect.stringContaining('outside Nocturne'), 'Not planned here', 'Not planned here', ''],
-      ['9d ago', '5755/40 to 5805/40', 'a change approved in Nocturne', '+18%', '+11%', 'held up over 48 hours'],
+      ['9d ago', '5755/40 to 5805/40', expect.stringMatching(/^a change approved in Nocturne/), '+18%', '+11%', 'held up over 48 hours'],
       ['1mo ago', 'First seen on 5755/40', '', '', '', ''],
     ]);
     expect(text(panel('Moves'))).toContain('A gain is a share of the link’s need, or of its top rate where that is not known.');
@@ -496,6 +584,40 @@ describe('a page that cannot be brought up to date', () => {
     world.find('rl-tower').detail.gaps = ['the ladder: this build has no change engine'];
     await open();
     expect(text()).toContain('What could not be asked, and is therefore not known here:The ladder: this build has no change engine.');
+  });
+});
+
+describe('what stands beside the link and could not be read', () => {
+  const refuse = (method: string) => {
+    world.overrides[method] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+  };
+
+  it('is said of the reverts that may still be armed: none shown is not none left', async () => {
+    world.ledger = [
+      { device_id: 'd-tower-b', mac: '48:8f:5a:00:00:02', name: 'nocturne-guard-7f3a', change_id: 'ch-70', restores: [], armed_at: NOW - 86_400_000, due_at: NOW - 86_000_000, open: true },
+    ];
+    refuse('changes.guards');
+    await open();
+    expect(text()).toContain('Whether a revert was left armed on one of these radios could not be read (the store is busy).');
+    expect(controls('Remove the leftover revert…')).toEqual([]);
+    delete world.overrides['changes.guards'];
+    await press('Try again');
+    expect(text()).not.toContain('Whether a revert was left armed');
+    expect(controls('Remove the leftover revert…')).toHaveLength(1);
+  });
+
+  it('is said of the moves back that may be waiting', async () => {
+    refuse('radio.status');
+    await open();
+    expect(text()).toContain('Whether a move back was planned, and waits for you in Changes, could not be read (the store is busy).');
+    expect(text(panel('Master: TOWER-A'))).toBeTruthy();
+  });
+
+  it('is nothing where everything was read', async () => {
+    await open();
+    expect(text()).not.toMatch(/Whether a (revert|move back)/);
   });
 });
 
@@ -726,10 +848,10 @@ describe('what a person says about the link', () => {
       return world.asked('radio.link.save').at(-1);
     };
     await open();
-    expect(await save('TOWER-A to TOWER-B')).not.toHaveProperty('name');
+    expect(await save('TOWER-A – TOWER-B')).not.toHaveProperty('name');
     expect(await save(' over the lake ')).toMatchObject({ name: 'over the lake' });
     expect(text(document.querySelector('h1, h2') as HTMLElement)).toBe('over the lake');
     expect(await save('')).toMatchObject({ name: '' });
-    expect(text(document.querySelector('h1, h2') as HTMLElement)).toBe('TOWER-A to TOWER-B');
+    expect(text(document.querySelector('h1, h2') as HTMLElement)).toBe('TOWER-A – TOWER-B');
   });
 });

@@ -26,6 +26,7 @@ import type {
   LinkSummary,
   NotPointToPoint,
   RadioLinksParams,
+  RadioSettings,
   UnpairedRadio,
 } from '@/api/types/radio';
 import { Button } from '@/design/Button';
@@ -166,7 +167,7 @@ export function LinksTab() {
   return (
     <>
       <Notices
-        status={status.data}
+        status={status}
         nameOf={(id) => {
           const row = links.rows.find((entry) => entry.id === id);
           return (
@@ -257,7 +258,7 @@ export function LinksTab() {
         <Card>
           <NoLinks
             coverage={coverage}
-            readsRunning={settings.data?.pair_after_reads}
+            settings={settings.data}
             onRead={canRead && !readAgain.pending ? () => void readAgain.run('every device') : undefined}
             onPair={canPair ? () => setPairing({ from: null }) : undefined}
           />
@@ -705,16 +706,16 @@ function Missing({
 
 function NoLinks({
   coverage,
-  readsRunning,
+  settings,
   onRead,
   onPair,
 }: {
   coverage: readonly RadioDeviceCoverage[];
-  readsRunning: number | undefined;
+  settings: RadioSettings | undefined;
   onRead?: () => void;
   onPair?: () => void;
 }) {
-  const { title, description, next } = whyNoLinks(coverage, readsRunning);
+  const { title, description, next } = whyNoLinks(coverage, settings);
   return (
     <EmptyState
       size="compact"

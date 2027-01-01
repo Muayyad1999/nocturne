@@ -44,7 +44,7 @@ import { HistoryPanel } from './History';
 import { Ladder } from './Ladder';
 import { LinkCharts } from './LinkCharts';
 import { LinkSettings } from './LinkSettings';
-import { HeldBy, Notices, ReadButton, Unverified } from './parts';
+import { HeldBy, Notices, NotRead, ReadButton, Unverified } from './parts';
 import styles from './Radio.module.css';
 import { RecommendationPanel } from './Recommendation';
 import { airText, CONTROL, endName, ONE_SIDED, sentence, STATE, stateDetail } from './words';
@@ -235,7 +235,7 @@ function LinkView({
             This page could not be brought up to date ({stale.message}). What it shows is from <TimeAgo at={stale.at} />.
           </p>
         )}
-        <Notices status={status.data} linkId={link.id} />
+        <Notices status={status} linkId={link.id} />
         {link.state === 'held' && (
           <HeldBy reasons={link.held_by} action={canSave && mayAccept(detail) ? <AcceptLink id={link.id} /> : undefined} />
         )}
@@ -249,6 +249,7 @@ function LinkView({
           </div>
         )}
 
+        <NotRead what="Whether a revert was left armed on one of these radios" query={ledger} />
         <div className={styles.ends}>
           <EndCard detail={detail} side={0} names={names} ledger={ledger.data} onAsk={setAsked} />
           <EndCard detail={detail} side={1} names={names} ledger={ledger.data} onAsk={setAsked} />

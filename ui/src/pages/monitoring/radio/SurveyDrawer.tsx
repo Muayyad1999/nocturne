@@ -104,6 +104,8 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
   const whole = query.data?.rows.find((row) => row.id === survey.id);
   const networks = useMemo(() => whole?.networks ?? [], [whole]);
   const rows = whole?.rows ?? [];
+  // A document without its rows is no survey that heard nothing.
+  const heard = survey.measures === 'networks' ? whole?.networks : whole?.rows;
 
   const silent = useMemo(() => nothingDecodedOn(survey, networks), [networks, survey]);
 
@@ -162,7 +164,12 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
         ) : query.isPending ? (
           <Skeleton shape="block" height={160} />
         ) : (
-          survey.ok && (
+          survey.ok &&
+          (heard == null ? (
+            <p className={styles.text}>
+              What this survey heard is not in the answer, so it is not known here. That is not the same as nothing heard.
+            </p>
+          ) : (
             <>
               {survey.measures === 'networks' ? (
                 <>
@@ -171,7 +178,8 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
                       aria-label="Networks this survey decoded"
                       columns={NETWORKS}
                       rows={networks}
-                      rowKey={(row) => `${row.address}:${row.control_mhz}`}
+                      // One transmitter can be heard twice, and nothing in a row tells the two apart.
+                      rowKey={(row) => String(networks.indexOf(row))}
                       defaultSort={{ columnId: 'signal', direction: 'desc' }}
                       maxHeight={420}
                       empty={null}
@@ -191,14 +199,14 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
                   aria-label="Channels this survey measured"
                   columns={ROWS}
                   rows={rows}
-                  rowKey={(row) => String(row.control_mhz)}
+                  rowKey={(row) => String(rows.indexOf(row))}
                   defaultSort={{ columnId: 'frequency', direction: 'asc' }}
                   maxHeight={480}
                   empty={<p className={styles.quiet}>It gave no row.</p>}
                 />
               )}
             </>
-          )
+          ))
         )}
       </div>
     </Drawer>

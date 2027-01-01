@@ -4,6 +4,7 @@ import { ChartLine } from 'lucide-react';
 import { useState } from 'react';
 import type { SeriesSummary } from '@/api/types/monitor';
 import type { LinkDetail, Move } from '@/api/types/radio';
+import type { RpcError } from '@/api/errors';
 import { useHasMethod, useRpc } from '@/api/hooks';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
@@ -15,8 +16,9 @@ import { useNow } from '@/lib/useNow';
 import { MetricChart } from '../MetricChart';
 import shared from '../Monitoring.module.css';
 import { range, RANGES } from '../series';
-import type { Names } from './can';
+import type { Names, Side } from './can';
 import { linkCharts, reportedSides, type LinkChart, type Recorded } from './lines';
+import { NotRead } from './parts';
 import styles from './Radio.module.css';
 import { doesNotExist, isFirstSeen, movedTo, stackText, type Figure } from './words';
 
@@ -37,14 +39,22 @@ export function moveMarks(moves: readonly Move[] | undefined): ChartMark[] {
   return (moves ?? []).filter((move) => !isFirstSeen(move)).map((move) => ({ at: move.at, label: `to ${movedTo(move)}` }));
 }
 
-export function useRecorded(detail: LinkDetail): { recorded: Recorded; pending: boolean; error: Error | null; refetch: () => void } {
+export function useRecorded(detail: LinkDetail): {
+  recorded: Recorded;
+  pending: boolean;
+  /** The ends of which it is not known what was recorded. */
+  unread: Side[];
+  error: RpcError | null;
+  refetch: () => void;
+} {
   const [master, slave] = detail.ends.map(({ end }) => end.device_id ?? null) as [string | null, string | null];
   const first = useRpc<SeriesSummary[]>('metrics.series', { device_id: master }, { enabled: master !== null });
   const second = useRpc<SeriesSummary[]>('metrics.series', { device_id: slave }, { enabled: slave !== null });
   return {
     recorded: [first.data, second.data],
     pending: (master !== null && first.isPending) || (slave !== null && second.isPending),
-    error: first.error ?? second.error,
+    unread: ([0, 1] as const).filter((side) => [first, second][side]?.data === undefined && [master, slave][side] !== null),
+    error: (first.data ? null : first.error) ?? (second.data ? null : second.error),
     refetch: () => {
       if (master !== null) void first.refetch();
       if (slave !== null) void second.refetch();
@@ -61,7 +71,7 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
   // a start that moved with every read would be a new question each time,
   // and the picture would blink. New samples come into the same one.
   const since = useNow(span.span / 24) - span.span;
-  const { recorded, pending, error, refetch } = useRecorded(detail);
+  const { recorded, pending, unread, error, refetch } = useRecorded(detail);
   const charts = linkCharts(detail, names, recorded);
   const drawn = charts.filter((chart) => chart.lines.length > 0);
   const marks = moveMarks(moves);
@@ -114,12 +124,17 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
               />
             ))}
           </div>
+          <NotRead
+            what={`What ${unread.map((side) => names[side]).join(' and ')} recorded`}
+            query={{ data: undefined, error, dataUpdatedAt: 0, refetch }}
+          />
           {reportedSides(charts).map((side) => (
             <p key={side} className={styles.quiet}>
-              {names[side]} (reported): what {names[side === 0 ? 1 : 0]} records of it. It has no such series of its own.
+              {names[side]} (reported): what {names[side === 0 ? 1 : 0]} records of it.
+              {!unread.includes(side) && ' It has no such series of its own.'}
             </p>
           ))}
-          <NotDrawn charts={charts} detail={detail} />
+          <NotDrawn charts={charts} detail={detail} unread={unread.length > 0} />
         </div>
       )}
     </Panel>
@@ -127,7 +142,7 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
 }
 
 /** The charts that are not there, each with the reason: an absent chart looks like a page that forgot it. */
-function NotDrawn({ charts, detail }: { charts: readonly LinkChart[]; detail: LinkDetail }) {
+function NotDrawn({ charts, detail, unread }: { charts: readonly LinkChart[]; detail: LinkDetail; unread: boolean }) {
   // One of the two quality figures is always missing: a protocol has one or the other.
   const quality = charts.some((chart) => (chart.id === 'quality' || chart.id === 'per') && chart.lines.length > 0);
   const missing = charts.filter((chart) => chart.lines.length === 0 && chart.id !== 'per' && !(chart.id === 'quality' && quality));
@@ -138,7 +153,8 @@ function NotDrawn({ charts, detail }: { charts: readonly LinkChart[]; detail: Li
     const figure = FIGURE[chart.id];
     const none = figure && radios.length > 0 && radios.every((status) => doesNotExist(figure, status.not_available));
     const [first] = radios;
-    return none && first?.radio ? `no such figure on ${stackText(first.radio)}` : 'nothing recorded yet';
+    if (none && first?.radio) return `no such figure on ${stackText(first.radio)}`;
+    return unread ? 'what was recorded of it could not be read' : 'nothing recorded yet';
   };
   return (
     <p className={styles.quiet}>

@@ -7,6 +7,7 @@
  */
 
 import type { RadioDeviceCoverage, RadioReadState } from '@/api/types/monitor';
+import type { RadioSettings } from '@/api/types/radio';
 import { formatCount, plural } from '@/lib/format';
 
 export type Counts = Record<RadioReadState, number>;
@@ -78,8 +79,11 @@ export interface WhyEmpty {
   next: 'add_devices' | 'read' | 'pair' | 'device_types' | null;
 }
 
-/** Why no link is listed when no filter hides one. `readsRunning`: `radio.pair_after_reads`. */
-export function whyNoLinks(devices: readonly RadioDeviceCoverage[], readsRunning: number | undefined): WhyEmpty {
+/** Why no link is listed when no filter hides one. */
+export function whyNoLinks(
+  devices: readonly RadioDeviceCoverage[],
+  settings: Pick<RadioSettings, 'enabled' | 'pair_after_reads'> | undefined,
+): WhyEmpty {
   const counts = countStates(devices);
   if (devices.length === 0) {
     return {
@@ -91,9 +95,12 @@ export function whyNoLinks(devices: readonly RadioDeviceCoverage[], readsRunning
   if (counts.ok > 0) {
     return {
       title: 'No point-to-point link was found',
-      description: `Radios were read on ${plural(counts.ok, 'device')}. A link is listed by itself when a master has had the same single peer ${
-        readsRunning === undefined ? 'on several reads' : `on ${plural(readsRunning, 'read')}`
-      } running, and that peer is a radio Nocturne knows or the only one the master can serve. Any other two radios can be paired by hand.`,
+      description:
+        settings?.enabled === false
+          ? `Radios were read on ${plural(counts.ok, 'device')}. Radio links are switched off in the settings, so none is listed by itself. Any two radios can be paired by hand.`
+          : `Radios were read on ${plural(counts.ok, 'device')}. A link is listed by itself when a master has had the same single peer ${
+              settings?.pair_after_reads == null ? 'on several reads' : `on ${plural(settings.pair_after_reads, 'read')}`
+            } running, and that peer is a radio Nocturne knows or the only one the master can serve. Any other two radios can be paired by hand.`,
       next: 'pair',
     };
   }

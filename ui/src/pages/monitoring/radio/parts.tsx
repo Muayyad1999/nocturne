@@ -4,6 +4,7 @@ import { Bell, CalendarClock, CircleAlert, OctagonAlert, RefreshCw, TriangleAler
 import { useId, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Job } from '@/api/types/core';
+import type { RpcError } from '@/api/errors';
 import type { RadioStatusSummary } from '@/api/types/radio';
 import { Badge } from '@/design/Badge';
 import { Button, type ButtonProps } from '@/design/Button';
@@ -85,6 +86,39 @@ function Notice({
   );
 }
 
+/** As much of a query as is needed to say that it failed. */
+export interface Asking<T = unknown> {
+  data: T | undefined;
+  error: RpcError | null;
+  dataUpdatedAt: number;
+  refetch: () => unknown;
+}
+
+/**
+ * Said where something would stand if it could have been read: with nothing
+ * in its place a question that failed looks like the answer "there is none".
+ * `what` is what is not known, as the beginning of a sentence.
+ */
+export function NotRead({ what, query: { data, error, dataUpdatedAt, refetch } }: { what: string; query: Asking }) {
+  if (!error) return null;
+  return (
+    <div className={cx(shared.error, styles.notRead)} role="status">
+      <span>
+        {what} could not be read{data !== undefined && ' again'} ({airText(error.message)}).
+        {data !== undefined && (
+          <>
+            {' '}
+            What is shown is from <TimeAgo at={dataUpdatedAt} />.
+          </>
+        )}
+      </span>
+      <Button size="sm" onClick={() => void refetch()}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 /** Why nothing is done with a link, and what a person can do about it. */
 export function HeldBy({ reasons, action }: { reasons: readonly string[]; action?: ReactNode }) {
   return (
@@ -103,7 +137,7 @@ export function HeldBy({ reasons, action }: { reasons: readonly string[]; action
 }
 
 export interface NoticesProps {
-  status: RadioStatusSummary | undefined;
+  status: Asking<RadioStatusSummary>;
   /** Only what is about this link. */
   linkId?: string;
   /** Names a link where they are listed together. */
@@ -116,8 +150,10 @@ export interface NoticesProps {
  * what to do instead, and, in a build with no alerting, the alerts that have
  * nowhere else to go.
  */
-export function Notices({ status, linkId, nameOf }: NoticesProps) {
-  if (!status) return null;
+export function Notices({ status: asked, linkId, nameOf }: NoticesProps) {
+  const unread = <NotRead what="Whether a move back was planned, and waits for you in Changes," query={asked} />;
+  const status = asked.data;
+  if (!status) return unread;
   const about = <T extends { link_id: string }>(entries: readonly T[]) =>
     linkId === undefined ? entries : entries.filter((entry) => entry.link_id === linkId);
   const planned = about(status.planned);
@@ -126,6 +162,7 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
 
   return (
     <>
+      {unread}
       {planned.map((entry) => (
         <Notice
           key={`${entry.link_id}:${entry.change_id}`}
