@@ -39,14 +39,14 @@ tests/common/network.rs  routers whose tables were read at a time the test choos
 tests/rpc.rs         the surface and its failure modes (15)
 tests/arithmetic.rs  /31, /32, /30, /126, /127, /64, /0, splits, VLSM, next free (5)
 tests/reconcile.rs   reconciliation against genuinely configured devices (20)
-tests/holders.rs     hand-overs, quarrels, gaps, who had it when, the alert, putting aside (22)
+tests/holders.rs     hand-overs, quarrels, gaps, who had it when, the alert, putting aside (23)
 tests/taken.rs       HSRP, shut interfaces, pools, translations, reserving several, gone labs (11)
 tests/reread.rs      devices that answer, that do not, and that are not asked (6)
 tests/performance.rs 50,000 addresses in 200 prefixes, timed (1)
 ui/src/api/types/ipam.ts
 ```
 
-76 unit tests and 80 through `App::rpc`; no `unsafe`.
+76 unit tests and 81 through `App::rpc`; no `unsafe`.
 
 ## The one distinction
 

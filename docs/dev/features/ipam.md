@@ -219,7 +219,8 @@ It is over when the table has shown one holder for the window without a change
 
 A conflict names every holder: MAC, maker, name (the inventory's, or the one
 somebody wrote beside that MAC), since when, and the switch and port from
-`locate.host`, or the reason why there is none.
+`locate.host`, or the reason why there is none. A port in a lab is never given
+for a holder of the real network.
 
 **Who says it.** One alert for each conflict (rule `ipam: duplicate_ip`,
 `critical` when both have it configured, else `high`), raised once when it
