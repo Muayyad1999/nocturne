@@ -1,0 +1,44 @@
+[
+ {
+  "name": "1 the terminal is focused at the yes, not after the sheet",
+  "file": "ui/src/pages/terminal/index.tsx",
+  "old": "    terminals.focus(sessionId);\n  }, [pasteQuestion]);",
+  "new": "  }, [pasteQuestion]);",
+  "test": "pnpm --dir ui exec playwright test tests/terminal.spec.ts --project=e2e --retries=0 -g 'the old way'"
+ },
+ {
+  "name": "10 a job the vault was locked under is a success",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "} else if entry.locked_out > 0 {",
+  "new": "} else if entry.locked_out > usize::MAX - 1 {",
+  "test": "cargo test -p nocturne-config --test backups"
+ },
+ {
+  "name": "10 the lock is blamed for every device",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "_ if locked_out >= failed =>",
+  "new": "_ if locked_out > 0 =>",
+  "test": "cargo test -p nocturne-app jobs"
+ },
+ {
+  "name": "10 the lock is not recognised behind a name",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "message.contains(&AppError::vault_locked().message)",
+  "new": "message == AppError::vault_locked().message",
+  "test": "cargo test -p nocturne-app jobs"
+ },
+ {
+  "name": "10 all refused by the lock does not say why",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "None => behind_the_lock(format!(\"all {failed} failed\"), failed, locked_out)",
+  "new": "None => behind_the_lock(format!(\"all {failed} failed\"), failed, locked_out * 0)",
+  "test": "cargo test -p nocturne-app jobs"
+ },
+ {
+  "name": "10 page: a lock half way reads as nothing saved",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "data.failed?.length && data.failed.length >= data.device_ids.length",
+  "new": "data.failed?.length",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/useBackup.test.tsx"
+ }
+]
