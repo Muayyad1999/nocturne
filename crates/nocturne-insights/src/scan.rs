@@ -169,25 +169,30 @@ pub(crate) fn to_insight(
     }
 }
 
+const SWITCHED_OFF: &str = "the check is switched off";
+
 /// The row of a check that did not run in this scan, for one reason given
 /// for every device.
-fn not_run(check: &Check, world: &World, enabled: bool, reasons: Vec<String>) -> CheckCoverage {
+fn not_run(
+    check: &Check,
+    devices: usize,
+    now: i64,
+    enabled: bool,
+    reasons: Vec<String>,
+) -> CheckCoverage {
     CheckCoverage {
         check: check.id.to_string(),
         title: check.title.to_string(),
         category: check.category,
         enabled,
         evaluated: 0,
-        skipped: world.devices.len(),
+        skipped: devices,
         findings: 0,
         reasons: reasons
             .into_iter()
-            .map(|reason| Reason {
-                reason,
-                devices: world.devices.len(),
-            })
+            .map(|reason| Reason { reason, devices })
             .collect(),
-        scanned_at: world.now,
+        scanned_at: now,
     }
 }
 
@@ -199,7 +204,7 @@ fn could_not_run(check: &Check, world: &World, problems: &[Problem]) -> CheckCov
         .iter()
         .map(|problem| format!("{COULD_NOT_RUN}: {}", problem.message))
         .collect();
-    not_run(check, world, true, reasons)
+    not_run(check, world.devices.len(), world.now, true, reasons)
 }
 
 /// What a check said the last time a scan ran it, in a coverage from before
@@ -333,8 +338,8 @@ fn coverage_of(
             let part = part_of(check, settings, only);
             match &part {
                 Part::SwitchedOff => {
-                    let reasons = vec!["the check is switched off".into()];
-                    return not_run(check, world, false, reasons);
+                    let reasons = vec![SWITCHED_OFF.into()];
+                    return not_run(check, world.devices.len(), world.now, false, reasons);
                 }
                 Part::Unusable(problems) => return could_not_run(check, world, problems),
                 Part::Runs | Part::LeftOut => {}
@@ -343,7 +348,8 @@ fn coverage_of(
                 return last_said(check, previous).unwrap_or_else(|| {
                     not_run(
                         check,
-                        world,
+                        world.devices.len(),
+                        world.now,
                         true,
                         vec!["not part of this scan, which was limited to other checks".into()],
                     )
@@ -643,7 +649,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
     }
     let external = ask_other_features(app, &device_ids).await;
     // Read under the lock, so it is the coverage of the scan before this one.
-    let previous = coverage(app).ok().flatten();
+    let previous = last_coverage(app).ok().flatten();
 
     let app_for_scan = app.clone();
     let for_scan = settings.clone();
@@ -788,7 +794,8 @@ async fn settings_changed(app: &App) -> AppResult<()> {
         let settings = settings::load(app)?;
         let now = nocturne_app::util::now_ms();
         let ended = end_switched_off(app, &settings, i64::MAX, now)?;
-        if ended > 0 {
+        let marked = mark_switched_off(app, &settings, now)?;
+        if ended > 0 || marked {
             app.publish(
                 "insights.changed",
                 &json!({"device_id": null, "opened": 0, "resolved": ended}),
@@ -927,7 +934,7 @@ async fn watcher(app: App) {
                 let batch = waiting.take();
                 // Until one scan has covered everything there are devices
                 // nobody has looked at, and no event need ever name them.
-                let first = coverage(&app)
+                let first = last_coverage(&app)
                     .ok()
                     .flatten()
                     .is_none_or(|coverage| coverage.full_at.is_none());
@@ -993,8 +1000,47 @@ async fn watcher(app: App) {
     }
 }
 
-/// The coverage of the last scan, from memory or from the store.
+/// What the scans have covered, with the findings there are now: one that was
+/// ended with its check or left with its device since the
+/// last scan would otherwise still be counted beside a list without it.
 pub fn coverage(app: &App) -> AppResult<Option<Coverage>> {
+    let Some(mut coverage) = last_coverage(app)? else {
+        return Ok(None);
+    };
+    let findings = db::findings_by_check(app.store())?;
+    for row in &mut coverage.checks {
+        row.findings = findings.get(&row.check).copied().unwrap_or(0);
+    }
+    Ok(Some(coverage))
+}
+
+/// Checks that were switched off say so from then on, and not from the next
+/// scan: with their findings ended, the row would read as clear until then.
+fn mark_switched_off(app: &App, settings: &Settings, now: i64) -> AppResult<bool> {
+    let Some(mut coverage) = last_coverage(app)? else {
+        return Ok(false);
+    };
+    let devices = coverage.devices;
+    let mut marked = false;
+    for check in catalogue::CHECKS {
+        if !matches!(part_of(check, settings, &[]), Part::SwitchedOff) {
+            continue;
+        }
+        let row = coverage.checks.iter_mut().find(|row| row.check == check.id);
+        if let Some(row) = row.filter(|row| row.enabled) {
+            *row = not_run(check, devices, now, false, vec![SWITCHED_OFF.into()]);
+            marked = true;
+        }
+    }
+    if marked {
+        app.store().kv_set("insights.coverage", &coverage)?;
+        *app.state::<ScanState>().last_coverage.lock() = Some(Arc::new(coverage));
+    }
+    Ok(marked)
+}
+
+/// The coverage of the last scan, from memory or from the store.
+fn last_coverage(app: &App) -> AppResult<Option<Coverage>> {
     if let Some(coverage) = app.state::<ScanState>().last_coverage.lock().clone() {
         return Ok(Some((*coverage).clone()));
     }

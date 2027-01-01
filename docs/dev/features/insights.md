@@ -175,7 +175,10 @@ or whose row since said it was switched off or could not run (which is about
 settings that may have changed), says `not part of this scan, which was limited
 to other checks` (on, nothing evaluated). Only a check that is switched off
 says `the check is switched off`, whichever scan ran. What was said of a device
-that is not in the inventory any more is not counted. A coverage stored by an
+that is not in the inventory any more is not counted. Between scans the
+rows follow what people decide: `findings` is always the number there is now,
+and a check that is switched off says so at once, not as "clear" until the next
+scan. A coverage stored by an
 earlier version has `scanned: 0` and no `full_at`; its rows without a time get
 the coverage's.
 

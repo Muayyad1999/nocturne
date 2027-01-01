@@ -510,22 +510,30 @@ impl Examined {
                 Some(reason) => entry.reasons.push((reason, devices)),
             }
         }
-        // `clean_scans`: one that the last scan of its device did not see is
-        // on its way out, and not something that scan found. One of a device
-        // the scans leave out (`include_lab`) is not theirs either.
-        examined.findings = conn
-            .prepare_cached(
-                "SELECT check_id, COUNT(*) FROM insights
-                 WHERE state != 'resolved' AND clean_scans = 0
-                   AND device_id IN (SELECT device_id FROM insight_coverage)
-                 GROUP BY check_id",
-            )?
-            .query_map([], |row| {
-                Ok((row.get(0)?, row.get::<_, i64>(1)?.max(0) as usize))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        examined.findings = count_findings(conn)?;
         Ok(examined)
     }
+}
+
+/// How many findings each check has, dismissed ones too.
+pub(crate) fn findings_by_check(store: &Store) -> AppResult<BTreeMap<String, usize>> {
+    store.with(count_findings)
+}
+
+fn count_findings(conn: &Connection) -> rusqlite::Result<BTreeMap<String, usize>> {
+    // `clean_scans`: one that the last scan of its device did not see is on
+    // its way out, and not something that scan found. One of a device the
+    // scans leave out (`include_lab`) is not theirs either.
+    conn.prepare_cached(
+        "SELECT check_id, COUNT(*) FROM insights
+         WHERE state != 'resolved' AND clean_scans = 0
+           AND device_id IN (SELECT device_id FROM insight_coverage)
+         GROUP BY check_id",
+    )?
+    .query_map([], |row| {
+        Ok((row.get(0)?, row.get::<_, i64>(1)?.max(0) as usize))
+    })?
+    .collect()
 }
 
 pub(crate) fn get(store: &Store, id: &str) -> AppResult<Insight> {

@@ -462,6 +462,45 @@ async fn settings_switch_checks_off_and_move_the_thresholds() {
 }
 
 #[tokio::test]
+async fn between_two_scans_the_coverage_counts_what_the_list_shows() {
+    let lab = mismatched(With::all()).await;
+    let app = &lab.app;
+    let duplex = async || {
+        let coverage = app.rpc("insights.coverage", json!({})).await.unwrap();
+        coverage["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["check"] == "duplex_mismatch")
+            .unwrap()
+            .clone()
+    };
+    scan(app, json!({})).await;
+    assert_eq!(duplex().await["findings"], 1);
+
+    // Its finding ends with the switch, before any scan. A row that went on
+    // counting it would contradict the list beside it, and one that only
+    // stopped counting would read as "clear".
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"enabled_checks": {"duplex_mismatch": false}}}),
+    )
+    .await
+    .unwrap();
+    for _ in 0..250 {
+        if duplex().await["enabled"] == false {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let row = duplex().await;
+    assert_eq!(row["enabled"], false, "{row}");
+    assert_eq!(row["reasons"][0]["reason"], "the check is switched off");
+    assert_eq!(row["findings"], 0);
+    assert!(open_subjects(app, "duplex_mismatch").await.is_empty());
+}
+
+#[tokio::test]
 async fn a_scan_of_one_check_leaves_what_the_others_last_said_and_calls_none_of_them_switched_off()
 {
     let lab = mismatched(With::all()).await;
@@ -727,6 +766,10 @@ async fn deleting_a_device_forgets_its_findings() {
         all_open(app).await.is_empty(),
         "the findings of a deleted device were never forgotten"
     );
+    let coverage = app.rpc("insights.coverage", json!({})).await.unwrap();
+    for row in coverage["checks"].as_array().unwrap() {
+        assert_eq!(row["findings"], 0, "the list has none: {row}");
+    }
 }
 
 #[tokio::test]
