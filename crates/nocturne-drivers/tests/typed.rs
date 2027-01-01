@@ -222,6 +222,38 @@ async fn a_text_that_only_looks_like_a_banner_does_not_bring_a_command_with_it()
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_text_with_a_command_in_it_is_not_typed() {
+    for (profile, habits, line, harmless) in [
+        (
+            "cisco_nxos",
+            Habits::ios(),
+            "description uplink ; no shutdown",
+            "description uplink, no shutdown",
+        ),
+        (
+            "mikrotik_routeros",
+            Habits::routeros(),
+            r#"/interface set ether1 comment="$[/system reboot]""#,
+            r#"/interface set ether1 comment="\$[/system reboot]""#,
+        ),
+        // The console completes the word, and what follows is a text to it.
+        ("cisco_ios", Habits::ios(), "bann motd #", "bandwidth 1000"),
+        ("arista_eos", Habits::ios(), "bann motd", "bandwidth 1000"),
+    ] {
+        let (mut session, seen) = session(profile, habits).await;
+        let result = session.configure(&lines(&[line])).await;
+        let (bytes, ran) = typed(&seen);
+        assert!(
+            matches!(result, Err(DriverError::Untypable { .. })),
+            "{line}: {result:?}"
+        );
+        assert!(ran.is_empty() && bytes.is_empty(), "the device ran {ran:?}");
+        session.configure(&lines(&[harmless])).await.unwrap();
+        assert!(typed(&seen).1.iter().any(|ran| ran == harmless));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_echo_of_a_text_is_not_taken_for_the_prompt_of_the_device() {
     let (mut session, seen) = session("cisco_ios", Habits::ios()).await;
     // Echoed letter by letter, each of these is `Desk#` for a moment.

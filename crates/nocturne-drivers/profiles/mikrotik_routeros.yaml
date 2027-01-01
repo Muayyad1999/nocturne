@@ -98,6 +98,11 @@ cli:
     # `م` to whoever reads the value as UTF-8: `name="\D9\85x"` is shown as
     # `name: مx` by `/system identity print` of 6 and 7.
     byte_escapes: true
+    # Between quotation marks `$` is still the sign of a value or a command:
+    # `comment="a $[/system identity set name=x] b"` renamed the router and was
+    # stored as `a  b`, `"$foo $(1+2)"` became ` 3`. As `\$` it is stored as
+    # `$`. Brackets alone, `"[/system reboot]"`, are text there.
+    evaluates: '$'
     # The manual gives no longest line. One of 4096 letters was stored whole by
     # 6, and one of 9000 by 7, so the real end lies somewhere beyond this.
     longest_line: 4096
