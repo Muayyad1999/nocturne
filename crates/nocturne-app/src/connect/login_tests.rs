@@ -31,6 +31,11 @@ struct Router {
     /// A router recorded whole: the directory of its captures, which answers
     /// every command it has a file for, and its prompt.
     whole: Option<(&'static str, &'static str)>,
+    /// Lets in one session at a time, as a device with one line does.
+    one_at_a_time: bool,
+    inside: Arc<Mutex<bool>>,
+    /// Somebody locks the vault of this app while a session is being ended.
+    locks: Option<App>,
 }
 
 impl Router {
@@ -99,6 +104,9 @@ impl SessionHandler for Router {
             kind: Some(TransportKind::Sim),
             ..ConnectionInfo::default()
         };
+        if std::mem::replace(&mut *self.inside.lock(), true) && self.one_at_a_time {
+            return None;
+        }
         let (connection, backend) = Connection::pair(info, 64);
         tokio::spawn(self.clone().console(backend));
         Some(connection)
@@ -127,6 +135,11 @@ impl Router {
                 }
                 let command = std::mem::take(&mut line);
                 if command == "quit" {
+                    if let Some(app) = &self.locks {
+                        app.rpc("vault.lock", Value::Null).await.unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    *self.inside.lock() = false;
                     let _ = backend.output.send(Output::Closed { reason: None }).await;
                     return;
                 }
@@ -140,6 +153,9 @@ impl Router {
                 let _ = say(text).await;
             }
         }
+        // Whoever goes without a word is missed a while later.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        *self.inside.lock() = false;
     }
 }
 
@@ -289,6 +305,42 @@ async fn a_device_that_refuses_the_options_after_it_was_identified_says_so_and_s
     let refused = cli(&app, &id, CliOptions::default()).await.err().unwrap();
     assert_eq!(refused.code, "auth");
     assert!(refused.message.contains(WITH_OPTIONS), "{refused:?}");
+    let known = inventory::state_of(&app, &id).unwrap().detected_profile;
+    assert_eq!(known.as_deref(), Some("mikrotik_routeros"));
+}
+
+#[tokio::test]
+async fn a_device_that_lets_in_one_at_a_time_is_left_before_it_is_entered_again() {
+    let router = Router {
+        one_at_a_time: true,
+        ..Router::default()
+    };
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let (app, credential) = app_as("admin").await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+    let mut session = cli(&app, &id, CliOptions::default()).await.unwrap();
+    session.read("/system identity print").await.unwrap();
+    session.close().await;
+    assert_eq!(router.signed_in(), ["admin", WITH_OPTIONS]);
+}
+
+#[tokio::test]
+async fn a_vault_locked_between_the_two_logins_is_what_the_error_says() {
+    let (app, credential) = app_as("admin").await;
+    app.rpc("vault.set_password", json!({"new": "correct horse"}))
+        .await
+        .unwrap();
+    let router = Router {
+        locks: Some(app.clone()),
+        ..Router::default()
+    };
+    let server = router.serve(&["admin", WITH_OPTIONS]).await;
+    let id = device(&app, &credential, &server, json!({"profile": ""})).await;
+
+    let err = cli(&app, &id, CliOptions::default()).await.err().unwrap();
+    assert!(err.message.contains("vault is locked"), "{err:?}");
+    assert_eq!(router.signed_in(), ["admin"]);
+    // Nothing is left half done: the next session is an ordinary one.
     let known = inventory::state_of(&app, &id).unwrap().detected_profile;
     assert_eq!(known.as_deref(), Some("mikrotik_routeros"));
 }

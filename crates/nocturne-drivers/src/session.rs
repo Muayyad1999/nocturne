@@ -520,6 +520,19 @@ impl CliSession {
         }
     }
 
+    /// [`CliSession::close`] for somebody about to sign in again: wait until
+    /// the device has ended the session too, for `within` at most. A device
+    /// that lets in one at a time refuses the next one until then, and a line
+    /// dropped before the last command was read leaves the session behind.
+    pub async fn close_and_wait(mut self, within: Duration) {
+        let exit = self.platform.profile.cli.exit.clone();
+        if exit.is_empty() || self.send_line(&exit, false).await.is_err() {
+            return;
+        }
+        let ended = async { while let Ok(Some(_)) = self.channel.recv().await {} };
+        let _ = tokio::time::timeout(within, ended).await;
+    }
+
     /// From now on Enter is `enter`, until the session is bound to another profile.
     pub(crate) fn set_enter(&mut self, enter: Option<String>) {
         self.enter = enter;
@@ -2196,10 +2209,14 @@ mod tests {
                 "Enter TEXT message.  End with the character '^'.\nAuthorised access only\nCall the NOC\n^C",
             ),
         ];
+        let ios = crate::profile::Registry::builtin()
+            .0
+            .get("cisco_ios")
+            .unwrap();
         for (what, command, packets, output) in &cases {
             let packets: Vec<&str> = packets.iter().map(String::as_str).collect();
             let mut session = Canned::session(
-                platform(),
+                ios.clone(),
                 "SW1#",
                 &[
                     (*command, &packets[..]),
@@ -2207,8 +2224,10 @@ mod tests {
                 ],
             )
             .await;
+            // Only configuration takes a text of several lines.
+            let (wait, several) = (session.default_timeout(), command.contains('\n'));
             assert_eq!(
-                session.exec(command).await.unwrap().output,
+                session.roundtrip(command, wait, several).await.unwrap(),
                 *output,
                 "{what}"
             );

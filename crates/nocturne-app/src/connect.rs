@@ -863,7 +863,7 @@ async fn cli_staged(
                 && matches!(device.transport, Transport::Ssh | Transport::Telnet)
                 && login.login_name(&credential.username) != credential.username
             {
-                session.close().await;
+                session.close_and_wait(SIGN_OUT_WAIT).await;
                 let (session, info) = sign_in(platform).await?;
                 (session, info, Some(detection))
             } else {
@@ -887,6 +887,10 @@ async fn cli_staged(
         _permit: permit,
     })
 }
+
+/// How long a device gets to end the session that identified it, before it is
+/// signed in to again.
+const SIGN_OUT_WAIT: Duration = Duration::from_secs(3);
 
 /// Whether probing found out what the device is, rather than that nothing fits.
 fn is_identified(detection: &Detection) -> bool {
