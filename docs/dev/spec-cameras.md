@@ -321,12 +321,12 @@ pub struct Unit { track: u8, kind: Key|Picture|Sound|Metadata, stream_us: i64, f
     behind: Option<Duration> /* how far arriving has fallen behind the stream's own clock */, description: Option<Arc<Description>>, body: Bytes }
 pub enum Error { Refused { realm }, OnlyBasic { realm }, NotAllowed /* 403: locked, or not this account; no password was refused */, Full, NotFound, NotOffered(String), Elsewhere { ours, named }, TooLarge { width, height }, Silent, Closed, Garbled { lost: usize } }
 // core
-connect::stream(app, &device, port, tls, Lane::{Question, Stream, Events, Now}) -> ByteStream   // direct, through a jump host, or into the lab
+stream::stream(app, &device, port, tls, Lane::{Question, Stream, Events, Now}) -> ByteStream    // direct, through a jump host, or into the lab; inside the core only (`features/sign-in.md`)
 connect::api(app, &device, Purpose::{Read, Use, Change(&ChangeKey)}) -> Api
 impl Api { async fn ask(&self, name: &str /* a request of the profile, or an operation of the standard */, values: &Values) -> Said; }
 pub struct Said { word: Word /* one of the nine */, why: Option<String>, value: Value, at: i64, way: maker|standard, raw: Option<Bytes> /* stills only */ }
 builder.change_key() -> ChangeKey                                              // once, in `init`: a second caller stops the start
-logins::{may_try, worked, refused, locked, state, forget}                      // the ledger; every sign-in of every protocol asks it
+logins::{recognise, place, state}; Place::{worked, refused, doubted, not_allowed, unclear, unsent}      // the ledger: a place in the count before the request leaves, and what became of it
 media::{source, open_view, set, take, close}                                   // tickets, one source for many viewers
 app.media().register("cameras", Box<dyn SourceMaker>)                          // the server and the shell know no cameras
 #[async_trait] pub trait SourceMaker { async fn make(&self, app: &App, what: &Value /* {device_id, channel, stream} */) -> AppResult<Source>; }
@@ -336,7 +336,7 @@ trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, p
     async fn ask(&self, app, lab_id, to: Everybody|IpAddr, udp_port, bytes, for_s) -> AppResult<Vec<(IpAddr, Vec<u8>)>>; }
 ```
 
-* **One door for every byte.** `connect::stream` goes direct, through the
+* **One door for every byte.** `stream::stream` goes direct, through the
   device's jump host, or to `SimConnector::stream` for a device with `lab` set;
   it remembers a certificate the first time and says when it changed. HTTP,
   ONVIF, RTSP and a maker's search answer over TCP all use it. A search or a
@@ -367,7 +367,9 @@ trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, p
   (`Session::set`) needs the same key. The log holds the *name* of a request
   ("dahua_camera/network"), never its line.
 * **No request is repeated by itself.** The one exception is a digest answered
-  with a fresh nonce, which is no refusal.
+  with a fresh nonce, which is no refusal. That it was the nonce is only what the
+  device says, so the second question takes a place of its own in the count, and
+  where one try is left no nonce is used a second time.
 * **Who is asked before anything is signed.** At a new address, or one that
   changed, nothing signs in by itself until a switch or a router shows this MAC
   there, and the realm of its challenge and its certificate are the remembered
@@ -375,7 +377,9 @@ trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, p
   192.0.2.14 now."
 * **How it is signed.** The scheme that worked is remembered for each device,
   HTTPS tried before HTTP; there is no falling back by itself, least of all
-  after another certificate. The first certificate of a device is shown with its
+  after another certificate: one that was refused closes every way in to the
+  device, those in clear as well. HTTP is asked when a person said so for this
+  device. The first certificate of a device is shown with its
   fingerprint in the dialog or plan that signs in there first. Basic sign-in
   gives the password itself away: it needs a person's yes for this one device,
   with TLS or without.
@@ -390,7 +394,8 @@ locked_until?, lock_from: device|assumed}`. Four rules:
 
 1. **What a refusal is.** A 401 to a request signed with a nonce never used
    before, or the maker's own word for it: some answer 200 with the refusal
-   inside. A 401 to a nonce used before is signed once anew. A 403, or "no
+   inside. A 401 to a nonce used before is signed once anew. A 403 from a login
+   that never worked here counts as a refusal. A 403, or "no
    permission", for a login that has worked here means *not allowed for this
    account*: that reading ends, nothing else.
 2. **What it ends**: everything automatic that signs in from the same list of
@@ -405,7 +410,11 @@ locked_until?, lock_from: device|assumed}`. Four rules:
    the last one before the lock. So a person may try once more by hand, and the
    page says what is known: "our 2nd try; the manual says it locks at 5; what
    other programs tried we cannot see". `logins.forget` lifts the stop, never
-   the count. A device that says how many tries are left is believed.
+   the count; only where a count never ends, or the device said that it is
+   locked, a person who unlocked it there can say so, and it begins anew. A
+   device that says how many tries are left is believed. Where it does not say
+   how long it remembers a try, that is half an hour, or the lock time of the
+   manual where that is longer.
 4. **Locked.** Where a make does not say so, the word is *Refused or locked: it
    does not say which*, and a login that has worked here before is tried once
    more when the lock time is over.
@@ -2254,7 +2263,8 @@ Standing { id, change_id, switch: { device_id, interface }, camera: device_id, b
 | `cameras.add` | `{things?: [ref], channels?: [{recorder_id, channel}], rows?: [{name, address?, stream?, maker?, model?, number?, building?, hangs_on?, credential_id?}], credential_id?, site?, dry_run?}` → `{job_id}`, its result `{added, joined: [{device_id, by}], refused: [{row, field?, why}]}`; with `dry_run` that at once | arrange | whole | 8a |
 | `cameras.import.read` | `{text \| path \| piece: Piece, columns?}` → `{columns: [{heading, field?, sure}], rows, problems, passwords: int}`: passwords in a list are dropped unless the person ticks *put them into the vault*; the list itself is deleted as soon as it is read, whatever came of it, and the page says so | arrange, logins | whole | 8a |
 | `cameras.sign_in` | `{device_ids, credential_id, for: 'everyday'\|'changes'\|'onvif', reason?}` → `{job_id}`; per device `{word: 'took_it'\|'refused'\|'locked'\|'refused_or_locked'\|'not_tried', why?, tries_left?}`: one try each, two devices first and the others only when one of them took it, and the entry is set where it took it | logins | thing | 8b |
-| `logins.state`, `logins.forget` | `{device_ids?}` → [LoginState and `who_else: [{from, device_id?, since}]`, that part for `logins` only]; `{device_id}`: tried again from now on, the count stays | see*, logins | narrow, thing | 6a |
+| `logins.state`, `logins.forget` | `{device_ids?}` → [LoginState and `who_else: [{from, device_id?, since}]`, that part for `logins` only]; `{device_id, unlocked?}`: tried again from now on, the count stays (`features/sign-in.md` has all of it) | see*, logins | narrow, thing | 6a |
+| `logins.try`, `logins.allow` | `{device_id, credential_id? or username and password, way?, http?, port?, path?, this_one?}` → `{ended, why, way, reached, certificate, state}`: one try by hand; `{device_id, basic}`: the password itself may be sent to this device | logins | thing | 6a |
 | `profiles.record` | `{device_id, topics?}` → `{job_id}`: "Record a device", a folder with questions and answers, secrets and names of accounts replaced, for a person to read before it leaves | logins | thing | 6b |
 | `certificates.list`, `.refused`, `.trust`, `.forget` | as `hostkeys.*` of `spec-way-back-in.md`, by device: `{device_ids?}` → `[{device_id, port, sha256, subject, until, first_seen}]`; → `[{device_id, port, known, presented: {sha256, subject, issuer, until}, since, at}]`; `{device_id, port, sha256}`: exactly this one; `{device_id, port?}` | see; the last two logins | narrow, thing | 6a |
 | `cameras.read` | `{device_ids, topics?}` → `{job_id}`; `accounts` and `sessions` only with `logins` and never for the assistant, else named in `left_out` | ask* | thing | 8b |

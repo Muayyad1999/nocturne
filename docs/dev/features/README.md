@@ -15,7 +15,9 @@ Two engines have their documents here too, because features of cameras and a
 person who writes a device type both need them: `onvif.md`
 (`crates/nocturne-onvif`, the open standard of cameras) and `video.md`
 (`crates/nocturne-video`, streams of cameras and recorders, clips, and the lab's
-camera). They are no features: they have no `init` and no RPC.
+camera). They are no features: they have no `init` and no RPC. `sign-in.md` is
+part of the core: the one door to cameras and everything else with a web page,
+and the count that keeps it from locking them.
 
 ## Shape of a feature crate
 
@@ -79,6 +81,12 @@ Cli::{read(cmd) -> CommandOutput   // refuses anything the platform policy does 
      hostname(), take_transcript(), close().await, device, platform, info}
 connect::exec(app, device_id, &[commands]) -> AppResult<Vec<CommandOutput>>    // read-only batch;  connect::verifier(app) for ad-hoc SSH
 // one automated session per device at a time (configurable): a second `cli()` waits, then fails with `unavailable`.
+
+// logins/, certificates/, stream/ — the one door to devices with a web page (sign-in.md). Never open a connection to one of your own:
+// it would not be in the count, and the next wrong try could lock the device for everybody
+logins::state(app, device_ids: Option<&[String]>) -> AppResult<Vec<LoginState>>;   logins::lock_was_read(app, device_id, Lock)   // its own numbers, once they were read
+credentials::Users                                                  // register here if your documents name credentials: one in use is not deleted in silence
+builder.change_key() -> ChangeKey                                   // for the change engine, in its `init`, and for nobody else: a second caller stops the start
 
 // jobs.rs — anything longer than a click
 let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").devices(&ids).origin("user"), |ctx| async move {
