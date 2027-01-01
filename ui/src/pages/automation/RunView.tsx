@@ -452,7 +452,12 @@ function SearchOutput({ runId, inClear }: { runId: string; inClear: boolean }) {
               size="compact"
               icon={Search}
               title="No line matches"
-              description={`Nothing in this run’s output contains “${asked.query}”.`}
+              // Said of every search alike: it must not hint at a hidden value.
+              description={
+                inClear
+                  ? `Nothing in this run’s output contains “${asked.query}”.`
+                  : `Nothing in this run’s output, as it is shown, contains “${asked.query}”.`
+              }
             />
           }
         />

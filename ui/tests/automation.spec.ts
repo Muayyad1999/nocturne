@@ -591,3 +591,108 @@ test('the palette reaches the screen, and the screen\'s own commands', async ({ 
 
   expect(console.messages).toEqual([]);
 });
+
+// Last, because it needs a lab of its own and the counts above are of Campus.
+test.describe('what a device answered with a password in it', () => {
+  const startup = (host: string, password: string) =>
+    [
+      `hostname ${host}`,
+      `username netops privilege 15 password 0 ${password}`,
+      'no aaa new-model',
+      'snmp-server community Juniper-Moss-41 RO',
+      'line vty 0 4',
+      ' login',
+      'end',
+      '',
+    ].join('\n');
+
+  test('is hidden on every tab and in an export, until somebody asks, and that is written down', async ({
+    page,
+    request,
+  }) => {
+    const rpc = rpcFor(request, backend);
+    for (const lab of await rpc<{ id: string }[]>('labs.list', {})) await rpc('labs.stop', { id: lab.id });
+    const lab = await rpc<{ id: string }>('labs.create', { name: 'Keys' });
+    for (const name of ['SW1', 'SW2', 'SW3']) await rpc('labs.node.add', { lab_id: lab.id, model: 'switch', name });
+    await rpc('labs.start', { id: lab.id });
+    // Three switches that differ in nothing but a name and one password.
+    for (const [node, password] of [
+      ['SW1', 'Cedar-Fallow-88'],
+      ['SW2', 'Cedar-Fallow-88'],
+      ['SW3', 'Harbor-Quill-27'],
+    ] as const) {
+      const set = await rpc<{ rejected: unknown[] }>('labs.node.config_set', {
+        lab_id: lab.id,
+        node,
+        startup: startup(node, password),
+      });
+      expect(set.rejected).toEqual([]);
+    }
+    const started = await rpc<{ run_id: string }>('runner.run', {
+      device_ids: ['Keys/SW1', 'Keys/SW2', 'Keys/SW3'],
+      commands: ['show running-config | include username'],
+    });
+    await expect
+      .poll(async () => (await rpc<{ run: { ok: number } }>('runner.get', { run_id: started.run_id })).run.ok, {
+        timeout: 60_000,
+      })
+      .toBe(3);
+    const audited = async () =>
+      (await rpc<unknown[]>('audit.list', { limit: 200 })).filter((entry) =>
+        JSON.stringify(entry).includes('config.view_unredacted'),
+      ).length;
+    const before = await audited();
+
+    const console = watchConsole(page);
+    await openApp(page, `/automation/run?run=${started.run_id}`, { backend });
+    const body = page.locator('body');
+
+    // The comparison sees that a password is different and shows neither.
+    const odd = page.getByRole('listitem').filter({ hasText: 'Differs' }).first();
+    await expect(odd).toContainText('A hidden value is different');
+    await odd.getByRole('button').first().click();
+    await expect(odd).toContainText('<secret:');
+    await expect(body).not.toContainText('Cedar-Fallow-88');
+    await expect(body).not.toContainText('Harbor-Quill-27');
+
+    await page.getByRole('tab', { name: 'Devices' }).click();
+    await page.getByRole('button', { name: 'Keys/SW3' }).click();
+    await expect(page.getByTitle(/A secret was taken out here/).first()).toBeVisible();
+    await expect(body).not.toContainText('Harbor-Quill-27');
+
+    await page.getByRole('tab', { name: 'Search output' }).click();
+    const field = page.getByRole('textbox', { name: 'Find in everything this run collected' });
+    await field.fill('Harbor-Quill');
+    await field.press('Enter');
+    await expect(page.getByText('No line matches')).toBeVisible();
+    expect(await audited()).toBe(before);
+
+    // The same question as for a configuration, and the same entry after it.
+    await page.getByRole('button', { name: 'Show secrets…' }).click();
+    const question = page.getByRole('dialog');
+    await expect(question).toContainText('audit trail');
+    await question.getByRole('button', { name: 'Show secrets' }).click();
+    await page.getByRole('tab', { name: 'Devices' }).click();
+    await page.getByRole('button', { name: 'Keys/SW3' }).click();
+    await expect(body).toContainText('Harbor-Quill-27');
+    await expect.poll(audited).toBeGreaterThanOrEqual(before + 3);
+
+    // An export is hidden all the same, and its own question is always asked.
+    await page.getByRole('button', { name: /^Export/ }).click();
+    await page.getByRole('menuitem', { name: 'as TEXT' }).click();
+    const file = page.getByRole('dialog');
+    await expect(file).toContainText('<secret:');
+    await expect(file).not.toContainText('Harbor-Quill-27');
+    await file.getByRole('button', { name: 'Show secrets…' }).click();
+    const again = page.getByRole('dialog', { name: /Put the secrets/ });
+    await again.getByRole('button', { name: 'Export with secrets' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Harbor-Quill-27');
+    await page.keyboard.press('Escape');
+
+    // Another look at it starts hidden.
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Show secrets…' })).toBeVisible();
+    await expect(body).not.toContainText('Harbor-Quill-27');
+    expect(console.messages).toEqual([]);
+  });
+});

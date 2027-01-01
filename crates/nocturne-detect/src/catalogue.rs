@@ -57,9 +57,9 @@ pub const CATALOGUE: [Detection; 8] = [
     Detection {
         id: UNREDACTED_CONFIG_VIEWS,
         name: "Repeated unredacted configuration views",
-        description: "Configurations were read with their secrets showing, several times in a short while.",
+        description: "Configurations, or what devices answered in automation runs, were read with their secrets showing, several times in a short while.",
         severity: Severity::Medium,
-        decided_from: "The audit trail: `config.view_unredacted` entries, counted over a window.",
+        decided_from: "The audit trail: `config.view_unredacted` entries, one for each device whose secrets were shown, counted over a window.",
         cannot_see: "Who: Nocturne has one operator identity, not users. An unredacted export to disk, which is one audit entry (`config.export`) however many devices it covers.",
     },
     Detection {

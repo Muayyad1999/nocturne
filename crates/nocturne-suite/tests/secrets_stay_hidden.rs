@@ -343,7 +343,8 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
         &ask(app, "runner.runs", json!({})).await,
         &all,
     );
-    // As with the search of configurations: no value is confirmed.
+    // As with the search of configurations: no value is confirmed. Many at
+    // once: each search reads the whole run again.
     let values: Vec<String> = all
         .iter()
         .flat_map(|entry| &entry.values)
@@ -351,7 +352,7 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
         .filter(|value| value.chars().all(|ch| ch.is_ascii_alphanumeric()))
         .cloned()
         .collect();
-    for some in values.chunks(50) {
+    for some in values.chunks(300) {
         let query = json!({"run_id": run, "query": some.join("|"), "regex": true});
         let found = ask(app, "runner.search", query).await;
         assert_eq!(found, json!([]), "one of them was confirmed: {some:?}");

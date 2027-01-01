@@ -86,6 +86,8 @@ let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").d
 });
 return Ok(jobs::started(&job));                                                 // RPC result {job_id}; UI follows `jobs.changed` / `jobs.log`
 
+jobs::shown_through(builder, "automation.", show)               // a feature whose stored jobs may hold secrets: `show` runs on each before it leaves
+
 // collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers)
 collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over a new CLI session; stores what it read, publishes `collect.updated`
 collect::run_on(app, &mut cli, &[Kind]) -> AppResult<Snapshot>     // over a session you already hold
@@ -132,7 +134,9 @@ collectors), `nocturne-transport`, `nocturne-snmp`, `nocturne-textfsm`,
    output, error messages or anything sent to an AI model. Device output that
    may contain secrets (configurations!) is redacted with
    `nocturne_ai::Redactor` before it is shown to a model, and by default
-   before it is shown at all (`redact: false` must be asked for explicitly).
+   before it is shown at all (`redact: false` must be asked for explicitly,
+   and is audited). An event, a job's log and an error have no such switch:
+   they never hold one. What an older version stored counts as well.
 4. **Everything a user can do is an RPC method**; everything they should see
    happen is an event. No hidden state the UI cannot reach. Method names are
    `area.verb` / `area.thing.verb`, snake_case fields, timestamps in ms since

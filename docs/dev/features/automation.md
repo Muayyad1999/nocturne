@@ -17,12 +17,12 @@ Engines: `minijinja` (as configured in the workspace), `nocturne-drivers`
 
 | Method | Params → Result |
 |---|---|
-| `runner.run` | `{device_ids?, filter?, commands: [..], name?, parse?: bool}` → `{job_id, run_id}` — read-only commands (enforced by `connect::exec`; the whole run is refused up front if any command is not read-only on any target's platform, saying which) |
+| `runner.run` | `{device_ids?, filter?, commands: [..], name?, parse?: bool}` → `{job_id, run_id}` — read-only commands (enforced by `connect::exec`; the whole run is refused up front if any command is not read-only on any target's platform, saying which; refused the same way, `invalid`, if a command holds a `<secret:N>` or `<hidden>`, which stands for a value and is not one) |
 | `runner.runs` | `{limit?}` → `[{id, name, commands, started_at, finished_at, devices, ok, failed}]` |
-| `runner.get` | `{run_id, device_id?}` → `{run, results: [{device_id, name, ok, error?, outputs: [{command, output, error?, elapsed_ms, parsed?: [rows]}]}]}` |
-| `runner.compare` | `{run_id, command}` → groups of devices by identical output (after trimming volatile lines such as timestamps/uptime — configurable regex list), largest group first, with a diff of each other group against it: "47 switches say X, these 3 differ" |
-| `runner.search` | `{run_id, query, regex?}` → matching lines per device |
-| `runner.export` | `{run_id, format: csv|json|text}` → `{text}` |
+| `runner.get` | `{run_id, device_id?, redact?: true}` → `{run, results: [{device_id, name, ok, error?, outputs: [{command, output, error?, elapsed_ms, parsed?: [rows]}]}], redacted, hidden}` — `redacted` says whether the secrets are placeholders, `hidden` how many different ones there are, in what was answered ("Secrets in what devices answered", below) |
+| `runner.compare` | `{run_id, command, redact?: true}` → `redacted` and groups of devices by identical output (after trimming volatile lines such as timestamps/uptime — configurable regex list), largest group first, with a diff of each other group against it: "47 switches say X, these 3 differ"; the devices' own words are compared, so two that differ in nothing but a password are two groups, and `hidden_differs` on a group says that a line of its diff differs only in hidden values |
+| `runner.search` | `{run_id, query, regex?, redact?: true}` → matching lines per device — of the text as it is shown: a hidden value is never found, and the answer is the one for a value that is not there |
+| `runner.export` | `{run_id, format: csv|json|text, redact?: true}` → `{text, redacted, hidden}` — text and JSON say in themselves which they are |
 | `runner.delete` | `{run_ids}` |
 
 `parse: true` runs each output through the device profile's ntc-templates
@@ -49,6 +49,34 @@ not kept". The task it came from, if this was the task's last run and no
 outcome was recorded, gets `last_ok: false`. (An Ansible run is stored only
 when it ends, so a cut-short one leaves no run record; its job says what
 happened.)
+
+### Secrets in what devices answered
+
+`show running-config` is a command like any other, so a run can hold whole
+configurations, and is treated as they are (`config.get`):
+
+* **Stored as the device wrote it**, in the documents `automation.runs` and
+  `automation.run_results`: a comparison has to see that a password changed.
+  They are in the database file in clear (`docs/ARCHITECTURE.md`, "What is
+  encrypted and what is not").
+* **Hidden whenever it is read**, by the redactor configurations go through
+  (`nocturne_ai::Redactor`), with the rules of each device's type: a value is
+  `<secret:N>`, the same one the same `N` within one answer, a well-known one
+  `<secret:N:weak>`. That covers outputs, parsed rows, errors, steps, the
+  commands and the name of the run, and a value one device printed where
+  another names it. What older versions stored is read the same way; nothing
+  stored is rewritten.
+* **In clear only for who asks**: `redact: false` on `runner.get`, `.compare`,
+  `.search`, `.export` and `playbooks.run_get`. Each such answer writes
+  `config.view_unredacted` to the audit trail for every device whose part of
+  it holds a hidden value, with `{run_id, method}`. The assistant's tools never
+  pass it.
+* **Never in clear at all**: what has no switch. Job titles and logs (an
+  Ansible run's streamed lines too), job results, `automation.runs.changed`,
+  `runner.runs`, `playbooks.runs` and a schedule's `last_error` say `<hidden>`.
+
+Where the redactor knows no rule, nothing is hidden: a password somebody
+typed as the description of an interface is a description.
 
 ## Templates (contract)
 
@@ -406,7 +434,7 @@ policy of each device it runs on.
 | `playbooks.list` / `.get` / `.save` / `.delete` | `{id?, name, yaml, updated_at}` |
 | `playbooks.validate` | `{yaml}` → `{ok, problems: [{step?, message}]}` (unknown keys, bad expressions, unknown templates, non-read-only commands) |
 | `playbooks.run` | `{playbook_id | yaml, device_ids?, filter?, vars?}` → `{job_id, run_id}` |
-| `playbooks.runs` / `playbooks.run_get` | history; per device per step `{name, state: ok|failed|skipped, detail, outputs?}` + `change_id?` |
+| `playbooks.runs` / `playbooks.run_get` | history; `run_get {run_id, redact?: true}` answers as `runner.get`: per device per step `{name, state: ok|failed|skipped, detail, outputs?}` + `change_id?` |
 
 ## Schedules (contract)
 
@@ -541,7 +569,7 @@ node — so this is interop, not a dependency.
 |---|---|
 | `ansible.status` | → `{installed, version?, path?, collections?: [..]}` (looks for `ansible-playbook` on PATH; local access only) |
 | `ansible.export_playbook` | `{change_id}` or `{template_id, device_ids, vars}` → `{playbook: yaml, inventory: yaml}` — an Ansible playbook that pushes the same lines with the platform's config module (`cisco.ios.ios_config` with `lines`/`parents`, `community.routeros.command`, `arista.eos.eos_config`, `junipernetworks.junos.junos_config`, … only for platforms you can map correctly; others return `unsupported` naming the platform) plus the matching inventory (the core's `devices.export` in `ansible` format). No passwords in either. A change that holds a hidden value (the change engine answers passwords, keys and communities as `<secret:N>` or `<hidden>`, and says how many in `hidden`) is refused `invalid`, never exported: a playbook would carry the value in clear or the placeholder as the value itself; such a change is applied through the change pipeline. |
-| `ansible.run` | `{playbook_path, device_ids?, limit?, check?: true, extra_args?: [..]}` → `{job_id}` — runs `ansible-playbook` with a generated temporary inventory, streaming its output as job log lines; credentials are passed **only through the environment** (`ansible_password: "{{ lookup('env', 'NOCTURNE_PW_<n>') }}"`), temp files are `0600` and removed; `--check` by default. Local access only. |
+| `ansible.run` | `{playbook_path, device_ids?, limit?, check?: true, extra_args?: [..]}` → `{job_id}` — runs `ansible-playbook` with a generated temporary inventory, streaming its output as job log lines (passwords, keys and communities in them as `<hidden>`, a private key over several lines too); credentials are passed **only through the environment** (`ansible_password: "{{ lookup('env', 'NOCTURNE_PW_<n>') }}"`), temp files are `0600` and removed; `--check` by default. Local access only. |
 
 ## Tests
 
@@ -551,7 +579,13 @@ survey in its own words, with no change suggested, however it is written, also
 when a switch comes before the radio and when a `commands` template renders
 it), per-device
 failures isolated, compare grouping with volatile-line trimming, parse with
-and without a template, output cap, retention. Templates: strict undefined,
+and without a template, output cap, retention. Secrets (`tests/secrets.rs`,
+through `App::rpc`): every way out hides them, each in clear is audited once
+per device, a search for a value answers as for one that is not there, a
+comparison says that a hidden value is different, events, job log, an Ansible
+run's lines and a run stored by an older version; `src/redact.rs` reads every
+maker's values of `nocturne-ai`'s corpus; the suite's
+`secrets_stay_hidden.rs` asks every method that can carry a run. Templates: strict undefined,
 each variable kind's validation, render context from collected data and the
 "collect first" error, every built-in renders to the expected lines,
 `templates.apply` → the right `changes.create` call (stub it), `fail` (the

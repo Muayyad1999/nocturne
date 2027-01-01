@@ -33,6 +33,8 @@ let backend: Backend;
 let uiDir: string;
 /** The run with three answers, one unreachable device and a real difference. */
 let comparison = '';
+/** The run whose answers hold passwords. */
+let secrets = '';
 
 async function rpc<T = unknown>(method: string, params?: unknown): Promise<T> {
   const response = await fetch(`${backend.url}/api/rpc`, {
@@ -109,6 +111,31 @@ test.beforeAll(async () => {
   });
   await runCommands({ device_ids: ['Campus/AS1'], commands: ['show clock'], name: 'Clock check' });
   await rpc('jobs.cancel', { id: holder.job_id });
+
+  // Answers with a password in them, one of them another than the rest.
+  await rpc('labs.stop', { id: lab.id });
+  const keys = await rpc<{ id: string }>('labs.create', { name: 'Keys' });
+  for (const name of ['SW1', 'SW2', 'SW3-in-the-closet-behind-the-reception-desk']) {
+    await rpc('labs.node.add', { lab_id: keys.id, model: 'switch', name });
+  }
+  await rpc('labs.start', { id: keys.id });
+  for (const [node, password] of [
+    ['SW1', 'Cedar-Fallow-88'],
+    ['SW2', 'Cedar-Fallow-88'],
+    ['SW3-in-the-closet-behind-the-reception-desk', 'Harbor-Quill-27'],
+  ] as const) {
+    await rpc('labs.node.config_set', {
+      lab_id: keys.id,
+      node,
+      startup: `hostname SW\nusername netops privilege 15 password 0 ${password}\nsnmp-server community public RO\nend\n`,
+    });
+  }
+  secrets = await runCommands({
+    device_ids: ['Keys/SW1', 'Keys/SW2', 'Keys/SW3-in-the-closet-behind-the-reception-desk'],
+    commands: ['show running-config'],
+  });
+  await rpc('labs.stop', { id: keys.id });
+  await rpc('labs.start', { id: lab.id });
 
   // Something saved in every tab that has a list.
   const task = await rpc<{ id: string }>('tasks.save', {
@@ -227,6 +254,40 @@ for (const theme of THEMES) {
       await page.setViewportSize({ width: 1280, height: 720 });
       await shoot(page, theme, 'automation-devices-1280');
       await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    test('answers with passwords in them, hidden and shown', async ({ page }) => {
+      await openApp(page, `/automation/run?run=${secrets}`, { backend, theme });
+      const odd = page.getByRole('listitem').filter({ hasText: 'A hidden value is different' }).first();
+      await odd.getByRole('button').first().click();
+      await shoot(page, theme, 'automation-secrets-compare');
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await shoot(page, theme, 'automation-secrets-compare-phone');
+      await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
+      await shoot(page, theme, 'automation-secrets-compare-phone-rtl');
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await shoot(page, theme, 'automation-secrets-compare-rtl');
+      await page.evaluate(() => document.documentElement.removeAttribute('dir'));
+
+      await page.getByRole('tab', { name: 'Search output' }).click();
+      await shoot(page, theme, 'automation-secrets-search');
+      await page.getByRole('tab', { name: 'Devices' }).click();
+      await page.getByRole('button', { name: 'Keys/SW1' }).click();
+      await page.getByTitle(/A secret was taken out here/).first().scrollIntoViewIfNeeded();
+      await shoot(page, theme, 'automation-secrets-device');
+
+      await page.getByRole('button', { name: /^Export/ }).click();
+      await page.getByRole('menuitem', { name: 'as TEXT' }).click();
+      await page.getByRole('dialog').waitFor();
+      await shoot(page, theme, 'automation-secrets-export');
+      await page.keyboard.press('Escape');
+
+      await page.getByRole('button', { name: 'Show secrets…' }).click();
+      await shoot(page, theme, 'automation-secrets-question');
+      await page.getByRole('button', { name: 'Show secrets', exact: true }).click();
+      await page.getByRole('button', { name: 'Hide secrets' }).waitFor();
+      await shoot(page, theme, 'automation-secrets-shown');
     });
 
     test('tasks and the task editor', async ({ page }) => {

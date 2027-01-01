@@ -33,6 +33,7 @@ Playbooks.tsx      the YAML editor, its validation, and playbook runs
 Schedules.tsx      schedules and triggers, with the firing preview
 Ansible.tsx        status, the caveats, export, run
 Caveat.tsx         the caveats, as a banner and as a line
+Secrets.tsx        the note, the questions and the markers for hidden values
 ```
 
 Methods used: `runner.run/.runs/.get/.compare/.search/.export/.delete`;
@@ -57,6 +58,16 @@ one run view reads runs one way.
 
 ## Decisions
 
+* **Secrets in what devices answered are hidden as a configuration's are.**
+  The note, the question (once per session) and the markers are Config's own
+  (`pages/config/Redacted.tsx`, `reveal.ts`), so a marker looks and reads the
+  same in both places. The note is there only when there is something to hide.
+  *Show secrets…* belongs to the run that is open and is forgotten with it;
+  every read in clear is an entry of the audit trail, so `useStored` makes it
+  once per look, never again because of an event, and keeps nothing after. An
+  export is hidden whatever the screen shows, and putting the secrets into it
+  is asked every time. *Run again…* is off while a command of the run holds a
+  marker. Copying copies what is shown.
 * **Four outcomes, four words, three of which are not "it broke".** `ok`,
   `failed`, `unreached` and `skipped` have their own label, tone, icon and
   one-sentence explanation in `vocab.ts`, and the per-device view groups by

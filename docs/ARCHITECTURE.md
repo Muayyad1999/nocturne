@@ -102,8 +102,9 @@ coverage.
 
 **Secrets stay in the vault.** Credentials are encrypted at rest; Nocturne
 puts none of them into documents, events, logs, job output or anything sent
-to a model. Device configuration is redacted (stable placeholders) before a
-model sees it, and by default before a human does. What a person types to the
+to a model. Device configuration, and what devices answered to commands and
+playbooks, is redacted (stable placeholders) before a model sees it, and by
+default before a human does. What a person types to the
 assistant is theirs and goes to the model as it was typed.
 
 A vault with a master password is locked after every start. That is a state to
@@ -210,6 +211,28 @@ its keys in and stores the result under one lock, and a feature that
 decides its change from what is stored does so under that lock
 (`settings::update`, used by `detections.set_enabled`), so two writes at
 once cannot both start from the same value.
+
+### What is encrypted and what is not
+
+The vault encrypts what Nocturne logs in with and what it was given to keep:
+the passwords, keys and communities of credentials, tokens, webhook addresses.
+Nothing else in the database is encrypted. Configurations (compressed, which
+hides nothing from anybody), what devices answered to commands and playbooks,
+planned changes, collected data, received log lines and the audit trail stand
+in it as they came, with every password a device printed; so do templates,
+tasks and playbooks as somebody typed them. They are hidden when they are
+*read*, not when they are stored: a comparison has to see that a password
+changed, and a roll-back has to send the line as it was. So whoever can read
+`nocturne.db` can read those secrets, and the master password does not change
+that. What protects them is the file: on Unix it, its `-wal` and `-shm` and
+every copy an upgrade keeps are readable by their owner only (0600), whatever
+the umask, files from older versions included; on Windows the data directory
+lies in the user's profile, whose access list keeps other users out (not
+administrators). A data directory put elsewhere with `--data-dir` has
+whatever that place allows on Windows. Session logs of the terminal are plain
+text files beside the database, with the mode the umask gives them. Whoever
+copies any of it away, a backup of the machine included, copies the secrets:
+encrypt the disk and the backup.
 
 ## Process model
 
