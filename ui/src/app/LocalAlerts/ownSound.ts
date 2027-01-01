@@ -225,8 +225,20 @@ export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApi
   if (!chosen) return Promise.resolve(null);
   const file = `${looks(chosen)} ${chosen.again}`;
   if (decoded?.context === context && decoded.file === file) return decoded.buffer;
-  const buffer = (async () => {
-    const stored = await apis.store?.get().catch(() => null);
+  const reading: NonNullable<typeof decoded> = { context, file, buffer: Promise.resolve(null) };
+  reading.buffer = (async () => {
+    let stored: StoredSound | null | undefined;
+    try {
+      stored = await apis.store?.get();
+    } catch {
+      // It may be there all the same, so nobody is told to choose it again,
+      // and the next alert asks for it again.
+      if (decoded === reading) decoded = null;
+      useOwnSoundProblem.setState({
+        problem: `This browser could not read “${chosen.name}” just now, so the channel's sound plays instead.`,
+      });
+      return null;
+    }
     if (!stored) {
       useOwnSoundProblem.setState({
         problem: `This browser no longer has “${chosen.name}”, so the channel's sound plays instead. Choose the file again.`,
@@ -244,6 +256,6 @@ export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApi
       return null;
     }
   })();
-  decoded = { context, file, buffer };
-  return buffer;
+  decoded = reading;
+  return reading.buffer;
 }

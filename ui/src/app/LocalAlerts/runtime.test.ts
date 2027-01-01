@@ -84,7 +84,8 @@ describe('quiet hours, mute and silence here', () => {
     expect(await ended('high', {})).toEqual(heard);
     expect(await ended('critical', { quiet: quietAroundT0('none') })).toEqual(nothing);
     expect(await ended('high', { quiet: quietAroundT0('critical') })).toEqual(nothing);
-    expect(await ended('critical', { quiet: quietAroundT0('critical') })).toEqual(heard);
+    // Kept for critical alerts, quiet hours let one wake somebody: once, and not again to say that it is over.
+    expect(await ended('critical', { quiet: quietAroundT0('critical') })).toEqual(nothing);
     expect(await ended('critical', { resolved: 'none' })).toEqual(nothing);
   });
 
@@ -995,6 +996,113 @@ describe('what goes wrong around it', () => {
     await started(screenHarness({ desktop: true, storage, skewMs: -5 * MINUTE, firing: [alert], election }));
     await pass(3_000);
     expect(JSON.parse(storage.getItem(HEARD_KEY) ?? '{}')[alert.id]).toEqual({ slot: 5, rang: 6, at: T0 });
+  });
+
+  it('a clock an hour behind, until the first event tells it, does not take every open alert for a new one', async () => {
+    const open = () => [firing({ notified_at: T0 - 50 * MINUTE }), firing({ notified_at: T0 - 20 * MINUTE, severity: 'high' })];
+    const screen = await started(screenHarness({ desktop: true, skewMs: -60 * MINUTE, firing: open() }));
+    await pass(5_000);
+    expect(screen.frequencies()).toEqual([]);
+    expect(screen.lines()).toHaveLength(2);
+    // Nor in a browser, where a click would bring out what had waited for it.
+    const browser = await started(screenHarness({ skewMs: -60 * MINUTE, firing: open() }));
+    await pass(1_000);
+    browser.emit('monitor.polled', {});
+    browser.click();
+    await pass(5_000);
+    expect(browser.frequencies()).toEqual([]);
+
+    // One announced half a minute ago sounds as soon as the time is known, and one that comes as an event at once.
+    const late = firing({ notified_at: Date.now() - 30_000 });
+    const fresh = await started(screenHarness({ desktop: true, skewMs: -60 * MINUTE, firing: [late] }));
+    await pass(1_000);
+    fresh.emit('monitor.polled', {});
+    // The next look, and a burst's two seconds.
+    await pass(3_000);
+    expect(fresh.sirens()).toBe(1);
+    fresh.announce(firing({ severity: 'high' }));
+    await pass(2_000);
+    expect(fresh.frequencies().slice(-3)).toEqual([880, 880, 880]);
+  });
+
+  it('a clock set back an hour while an alert rings neither rings what is old nor the slot that has sounded', async () => {
+    const ringing = firing({ notified_at: T0 - 10_000 });
+    const old = firing({ notified_at: T0 - 50 * MINUTE });
+    const screen = await started(screenHarness({ desktop: true, firing: [old, ringing] }));
+    screen.emit('monitor.polled', {});
+    await pass(MINUTE);
+    expect(screen.sirens()).toBe(2);
+    screen.setSkew(-60 * MINUTE);
+    await pass(5_000);
+    expect(screen.sirens()).toBe(2);
+    expect(screen.status(ringing.id)).toMatch(/^Rang here 2 of 10 times/);
+    screen.emit('monitor.polled', {});
+    await pass(5_000);
+    expect(screen.sirens()).toBe(2);
+    // Slots 2 and 3 at their own moments.
+    await pass(2 * MINUTE);
+    expect(screen.sirens()).toBe(4);
+  });
+
+  it('a laptop that wakes asks what still rings before anything from before its sleep sounds again', async () => {
+    const asleep = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+      await pass(1_000);
+    };
+    const night = async () => {
+      const screen = await started(screenHarness({ desktop: true }));
+      const alert = firing();
+      screen.announce(alert);
+      await pass(5_000);
+      expect(screen.sirens()).toBe(1);
+      return { screen, alert };
+    };
+    // A colleague had acknowledged it meanwhile.
+    const answered = await night();
+    answered.screen.setList([], 3_000);
+    await asleep(4 * MINUTE);
+    await pass(10_000);
+    expect(answered.screen.sirens()).toBe(1);
+    expect(answered.screen.lines()).toEqual([]);
+
+    // Also when the lid closed in the two seconds before the sound, and its slot is not over yet.
+    const closed = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { repeat_every_s: 600 })] }));
+    closed.announce(firing());
+    await pass(1_500);
+    closed.setList([], 5_000);
+    vi.setSystemTime(Date.now() + 90_500);
+    await pass(10_000);
+    expect(closed.sirens()).toBe(0);
+
+    // One announced as it wakes, before this screen has looked at anything, is not held up by the question.
+    const waking = await night();
+    waking.screen.setList([], 8_000);
+    await pass(500);
+    vi.setSystemTime(Date.now() + 4 * MINUTE);
+    waking.screen.announce(firing({ severity: 'high' }));
+    await pass(3_000);
+    expect(waking.screen.sirens()).toBe(1);
+    expect(waking.screen.frequencies().slice(-3)).toEqual([880, 880, 880]);
+
+    // Nobody had: it goes on once that is known, whatever else has sounded meanwhile.
+    const still = await night();
+    still.screen.setList([still.alert], 3_000);
+    await asleep(4 * MINUTE);
+    still.screen.announce(firing({ severity: 'high' }));
+    await pass(2_000);
+    expect(still.screen.sirens()).toBe(1);
+    expect(still.screen.frequencies().slice(-3)).toEqual([880, 880, 880]);
+    await pass(3_500);
+    expect(still.screen.sirens()).toBe(2);
+
+    // The engine does not answer: what was known stands, after a moment.
+    const alone = await night();
+    alone.screen.setList(null);
+    await asleep(4 * MINUTE);
+    await pass(5_000);
+    expect(alone.screen.sirens()).toBe(1);
+    await pass(10_000);
+    expect(alone.screen.sirens()).toBe(2);
   });
 
   it('a clock that is set while the screen is open silences no alert: not this screen\'s, not the engine\'s', async () => {
