@@ -223,21 +223,27 @@ fn a_line_that_is_refused_ends_the_run_and_not_the_entry() {
     lab.advance(5 * SECOND);
     assert!(lab.running_config(node).unwrap().contains("hostname MOVED"));
     assert!(marks(&mut lab, node).ends_with(": done\n"));
-    // One that stops in configuration mode leaves it as a person would, and
-    // whoever shows the node hears that an entry ran.
+    // One that stops in configuration mode leaves it as a person would.
     exec(&mut lab, node, "schedule remove e");
     let entry = "schedule add e startup interval 5 run \"configure terminal; hostname LEFT\"";
     exec(&mut lab, node, entry);
     lab.take_events();
     lab.advance(5 * SECOND);
     let events = lab.take_events();
-    assert!(events.contains(&LabEvent::NodeChanged { node }));
     assert!(
         events
             .iter()
             .any(|event| matches!(event, LabEvent::Syslog { message, .. }
         if message == "Configured from console by console"))
     );
+    // Whoever shows the node hears that an entry ran, whatever it did.
+    exec(&mut lab, node, "schedule remove e");
+    let entry = "schedule add e startup interval 5 run \"show clock\"";
+    exec(&mut lab, node, entry);
+    lab.advance(SECOND);
+    lab.take_events();
+    lab.advance(4 * SECOND);
+    assert_eq!(lab.take_events(), [LabEvent::NodeChanged { node }]);
 }
 
 #[test]
@@ -1452,6 +1458,55 @@ fn a_copy_lost_on_another_cable_does_not_fail_a_ping() {
     assert!(lab.probe_ping(from, "10.0.0.3".parse().unwrap()).ok);
 }
 
+/// The switch floods the ping, and the router gets its copy: from there on there
+/// is one frame, and one that is lost is lost. Only where another copy may have
+/// got through is there anything to try again.
+#[test]
+fn a_loss_behind_a_router_is_not_one_of_several_copies() {
+    let (mut lab, _, bad) = lossy_side();
+    lab.remove_link(bad).unwrap();
+    let router = lab.add_node("router", Some("RT"), 0.0, 0.0).unwrap();
+    let switch = lab.node_by_name("SW").unwrap();
+    let snapshot = lab.snapshot();
+    let ports = |node: NodeId| -> Vec<String> {
+        let view = snapshot.nodes.iter().find(|n| n.id == node).unwrap();
+        view.interfaces
+            .iter()
+            .filter(|port| port.name.contains("Ethernet"))
+            .map(|port| port.name.clone())
+            .collect()
+    };
+    let (near, far) = (&ports(router)[0], &ports(router)[1]);
+    link(&mut lab, router, near, switch, &ports(switch)[2]);
+    cfg(
+        &mut lab,
+        router,
+        &format!(
+            "interface {near}\nip address 10.0.0.254 255.255.255.0\nno shutdown\n\
+             interface {far}\nip address 10.0.1.254 255.255.255.0\nno shutdown"
+        ),
+    );
+    let from = pc(&mut lab, "NEAR", "10.0.0.9", Some("10.0.0.254"));
+    let to = pc(&mut lab, "BEHIND", "10.0.1.1", Some("10.0.1.254"));
+    link(&mut lab, from, "Ethernet0", switch, &ports(switch)[3]);
+    let last = link(&mut lab, to, "Ethernet0", router, far);
+    lab.settle(5 * MINUTE);
+    exec(&mut lab, from, "ping 10.0.1.1");
+    lab.inject(Fault::PacketLoss {
+        link: last,
+        percent: 50,
+    })
+    .unwrap();
+    let mut answered = 0;
+    for _ in 0..40 {
+        exec(&mut lab, switch, "clear mac address-table dynamic");
+        lab.advance(SECOND);
+        answered += usize::from(lab.probe_ping(from, "10.0.1.1".parse().unwrap()).ok);
+    }
+    // Half of the requests and half of the answers get over that cable.
+    assert!((1..20).contains(&answered), "{answered} of 40");
+}
+
 /// How a trace of a connection ended, and whether a cable ate a frame of it.
 fn connect(lab: &mut Lab, from: NodeId, to: &str) -> (String, bool) {
     lab.take_events();
@@ -1522,6 +1577,11 @@ fn a_command_that_was_cut_says_so() {
     assert_eq!(lab.now(), began + 10 * MINUTE);
     let printed = exec(&mut lab, station, "ping 10.9.9.9 repeat 100000");
     assert!(printed.ends_with(&format!("\n{cut}")), "{printed}");
+    // It had its ten minutes in full, also where nothing happens at their end.
+    let began = lab.now();
+    let printed = exec(&mut lab, station, "ping 10.9.9.9 repeat 1000 timeout 7");
+    assert!(printed.ends_with(cut), "{printed}");
+    assert_eq!(lab.now(), began + 10 * MINUTE);
     // One that came to its end has nothing to add.
     for command in ["radio Dot11Radio0 scan rounds 1", "ping 10.9.9.9 repeat 2"] {
         let printed = exec(&mut lab, station, command);
