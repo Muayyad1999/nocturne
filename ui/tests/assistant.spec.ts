@@ -402,7 +402,7 @@ test.describe('with no model configured', () => {
 
     await expect(page.getByRole('heading', { name: 'No model is connected yet' })).toBeVisible();
     // The backend's own sentence, which names all three doors.
-    await expect(page.getByText(/Add one under Settings/)).toContainText(
+    await expect(page.getByText(/Add one under Assistant → Models/)).toContainText(
       'Claude, any OpenAI-compatible endpoint, or a local model with Ollama or LM Studio',
     );
     await expect(page.getByRole('button', { name: 'Add a key' })).toBeVisible();

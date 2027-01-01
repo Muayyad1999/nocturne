@@ -57,6 +57,8 @@ async fn partial_loss_is_recorded_without_calling_the_device_down() {
 async fn down_takes_two_failures_and_up_takes_one_success() {
     let harness = Harness::new().await;
     let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    assert!(harness.poll(&id).await.ok);
+    tokio::time::sleep(Duration::from_secs(60)).await;
     harness.probe.down("10.0.0.1");
 
     // One failure: still up, because one lost poll is not an outage.
@@ -153,6 +155,7 @@ async fn a_probe_this_machine_cannot_send_is_not_a_measurement() {
         "10.0.0.1",
         HostState {
             error: Some("permission denied: raw sockets need CAP_NET_RAW".into()),
+            refused_here: true,
             tcp_up: false,
             ..HostState::default()
         },
@@ -164,7 +167,7 @@ async fn a_probe_this_machine_cannot_send_is_not_a_measurement() {
         None,
         "nothing was sent, so nothing was lost"
     );
-    assert_eq!(poll.measure("up", ""), Some(0.0));
+    assert_eq!(poll.measure("up", ""), None, "nor was it seen to be down");
     assert!(
         poll.error.as_deref().unwrap().contains("CAP_NET_RAW"),
         "{:?}",
@@ -348,5 +351,131 @@ async fn a_device_with_nothing_to_probe_it_with_is_refused_clearly() {
             .iter()
             .any(|problem| problem["kind"] == "no_probe" && problem["device_id"] == id.as_str()),
         "{problems:#?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ping_program_for_every_echo_is_a_problem_and_the_echo_call_of_windows_is_none() {
+    let harness = Harness::new().await;
+    for (method, expected) in [
+        ("icmp_datagram", 0),
+        ("icmp_helper", 0),
+        ("system_command", 1),
+    ] {
+        *harness.probe.method.lock() = method.into();
+        let status = harness.rpc("monitor.status", json!({})).await;
+        assert_eq!(status["ping_method"], method);
+        let problems = status["problems"].as_array().unwrap();
+        let told = problems
+            .iter()
+            .filter(|problem| problem["kind"] == "ping_method")
+            .count();
+        assert_eq!(told, expected, "{method}: {problems:#?}");
+    }
+}
+
+/// A rule of this machine's firewall that refuses echoes to a device; `port`
+/// is whether its management port answers.
+fn refused_here(port: bool) -> HostState {
+    HostState {
+        error: Some("permission denied: a local firewall rule".into()),
+        refused_here: true,
+        tcp_up: port,
+        ..HostState::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_firewall_of_this_machine_never_raises_the_alert_that_a_device_is_down() {
+    let harness = Harness::new().await;
+    let id = harness.device("PRN1", "10.0.0.9", json!({})).await;
+    assert!(harness.poll_and_evaluate(&id).await.ok);
+
+    // Ten minutes: longer than any refusal is remembered.
+    harness.probe.set("10.0.0.9", refused_here(false));
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let poll = harness.poll_and_evaluate(&id).await;
+        assert!(poll.unknown && !poll.ok && !poll.down, "{poll:?}");
+        assert_eq!(poll.measure("up", ""), None);
+    }
+    assert!(
+        harness.all_alerts().is_empty(),
+        "{:?}",
+        harness.all_alerts()
+    );
+    assert!(harness.events_of(&id).is_empty());
+    let view = harness
+        .rpc("monitor.device", json!({"device_id": id}))
+        .await;
+    assert_eq!(view["state"]["reachable"], json!(null), "unknown");
+    let said = view["state"]["last_error"].as_str().unwrap();
+    assert!(
+        said.starts_with("this machine did not send the echo requests")
+            && said.contains("a local firewall rule"),
+        "{said}"
+    );
+
+    // And one that was asked and is silent is down as ever.
+    harness.probe.down("10.0.0.9");
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        harness.poll_and_evaluate(&id).await;
+    }
+    assert_eq!(harness.open_alerts().len(), 1);
+    // Refused again: what was measured stays, the alert with it.
+    harness.probe.set("10.0.0.9", refused_here(false));
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let poll = harness.poll_and_evaluate(&id).await;
+    assert!(poll.unknown && poll.down);
+    assert_eq!(harness.open_alerts().len(), 1);
+    let state = nocturne_app::inventory::state_of(&harness.app, &id).unwrap();
+    assert_eq!(state.reachable, Some(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_outage_behind_a_firewall_of_this_machine_is_seen_by_what_else_falls_silent() {
+    let harness = Harness::new().await;
+    let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    harness.probe.set("10.0.0.1", refused_here(true));
+    let poll = harness.poll_and_evaluate(&id).await;
+    assert_eq!(poll.via.as_deref(), Some("tcp/22"));
+
+    harness.probe.set("10.0.0.1", refused_here(false));
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(!harness.poll_and_evaluate(&id).await.unknown);
+    }
+    let alerts = harness.open_alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!(
+        nocturne_app::inventory::state_of(&harness.app, &id)
+            .unwrap()
+            .reachable,
+        Some(false)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_poll_by_hand_does_not_say_that_a_device_it_could_not_ask_did_not_answer() {
+    let harness = Harness::new().await;
+    let id = harness.device("PRN1", "10.0.0.9", json!({})).await;
+    harness.probe.set("10.0.0.9", refused_here(false));
+    let started = harness
+        .rpc("monitor.poll_now", json!({"device_ids": [id]}))
+        .await;
+    let job = nocturne_app::jobs::wait(&harness.app, started["job_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        job.result.unwrap(),
+        json!({"polled": 1, "up": 0, "down": 0, "unknown": 1, "failed": 0})
+    );
+    assert!(
+        !job.log
+            .iter()
+            .any(|line| line.message.contains("did not answer: ")),
+        "{:?}",
+        job.log
     );
 }

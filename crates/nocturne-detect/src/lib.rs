@@ -93,6 +93,13 @@ impl DetectState {
         true
     }
 
+    /// Report the findings that begin with this again when they are met again.
+    fn forget_sightings(&self, beginning: &str) {
+        self.sightings
+            .lock()
+            .retain(|finding, _| !finding.starts_with(beginning));
+    }
+
     /// Whether this state of this change has not been judged yet; if so it
     /// is now.
     fn first_judgement(&self, change_id: &str, updated_at: i64) -> bool {

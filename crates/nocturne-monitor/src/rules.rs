@@ -22,11 +22,12 @@ use serde_json::{Value, json};
 
 use crate::alerts::{self, AlertSpec};
 use crate::checks::model::CheckStatus;
+use crate::checks::run::VAULT_LOCKED;
 use crate::db::collections::RULES;
 use crate::metrics::{self, glob};
 use crate::model::{
-    AlertRule, CheckAlertState, Condition, DeviceRecord, IfStatus, InterfaceSelector, Op, Scope,
-    Severity,
+    Alert, AlertRule, CheckAlertState, Condition, DeviceRecord, IfStatus, InterfaceSelector, Op,
+    Scope, Severity,
 };
 use crate::poll::Poll;
 use crate::state::MonitorState;
@@ -590,6 +591,15 @@ pub fn evaluate_rule(
                     (_, CheckStatus::Unknown) => Verdict::Unknown,
                     (CheckAlertState::Down, CheckStatus::Down) => Verdict::Active,
                     (CheckAlertState::Warning, CheckStatus::Warning) => Verdict::Active,
+                    // One cause, one alert. A locked vault stops every SNMP
+                    // check at once and is an alert of its own
+                    // (`held::watch`), which one more for each check would
+                    // bury.
+                    (CheckAlertState::CannotRun, CheckStatus::CannotRun)
+                        if current.code == VAULT_LOCKED =>
+                    {
+                        Verdict::Unknown
+                    }
                     (CheckAlertState::CannotRun, CheckStatus::CannotRun) => Verdict::Active,
                     // A check that cannot run has not found the service
                     // healthy — it has found nothing. Resolving a
@@ -731,7 +741,7 @@ fn evaluate_checks_inner(app: &App, device_id: &str) -> AppResult<()> {
         let (findings, complete) = evaluate_rule(app, &rule, &facts, now)?;
         apply_findings(app, &state, &rule, &device, &findings, complete, now)?;
     }
-    Ok(())
+    stand_down(app, &inventory::get(app, device_id)?, state.now())
 }
 
 fn evaluate_inner(app: &App, poll: &Poll) -> AppResult<()> {
@@ -743,6 +753,13 @@ fn evaluate_inner(app: &App, poll: &Poll) -> AppResult<()> {
     // condition anybody is watching.
     if !device.monitor.enabled {
         return stand_down(app, &device, now);
+    }
+    // It asked nothing, or could not: it has found out neither that anything
+    // is wrong nor that anything is over. Judged all the same, the verdict
+    // from before would count as another sighting, and an alert from before
+    // the start as looked at again.
+    if poll.unknown {
+        return Ok(());
     }
     let facts = Facts::Live(poll);
     for rule in list(app)? {
@@ -757,59 +774,104 @@ fn evaluate_inner(app: &App, poll: &Poll) -> AppResult<()> {
         let (findings, complete) = evaluate_rule(app, &rule, &facts, now)?;
         apply_findings(app, &state, &rule, &device, &findings, complete, now)?;
     }
+    // On the device and the rules as they are by now: the rule that has just
+    // raised an alert may have been switched off meanwhile.
+    let stood_down =
+        inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));
     // From here on what the device's alerts say is from this run of the
     // application, and a notice they still owe may go out on it.
     state.device(&device.id, |runtime| runtime.evaluated = true);
-    Ok(())
+    stood_down
 }
 
-/// Close what the rules have open on a device whose monitoring is switched
-/// off, and say nothing new about it.
+/// Why nothing looks any more at what a rule's alert says of a device, as a
+/// note for whoever was told of it; `None` while the rule still does.
+///
+/// A configuration-change alert records something that happened, not a state
+/// somebody has to keep watching for it to stay true: it stays open until
+/// somebody has seen it, or until the rule itself is deleted.
+fn unwatched(rule: Option<&AlertRule>, device: &Device, alert: &Alert) -> Option<&'static str> {
+    let Some(rule) = rule else {
+        return Some("The alert rule was deleted, so this is no longer being watched.");
+    };
+    let instance = alert.instance.as_deref();
+    if rule.condition == Condition::ConfigChanged {
+        // Keyed by its version, a configuration change is told from what the
+        // rule found by looking, before it was made into this kind.
+        let looked_at = alert.dedup_key == dedup_key(&rule.id, &device.id, instance);
+        looked_at.then_some(
+            "The alert rule now watches something else, so this is no longer being watched.",
+        )
+    } else if !device.monitor.enabled {
+        Some("Monitoring was switched off for this device, so this is no longer being watched.")
+    } else if !rule.enabled {
+        Some("The alert rule was switched off, so this is no longer being watched.")
+    } else if !scope::matches(&rule.scope, device, true) {
+        Some("The alert rule no longer covers this device, so this is no longer being watched.")
+    } else if let Condition::Threshold {
+        instance: Some(wanted),
+        ..
+    } = &rule.condition
+        && !glob(wanted, instance.unwrap_or_default())
+    {
+        // An evaluation closes this too, but only on a device that still has
+        // something the rule looks at: where nothing is left, it cannot tell
+        // that from a poll which measured nothing.
+        Some("The alert rule no longer covers this, so it is no longer being watched.")
+    } else {
+        None
+    }
+}
+
+/// Close what the rules have open on a device and no longer look at there.
 ///
 /// An alert is a claim that something is wrong *now*, kept true by the next
-/// poll or the next run. With monitoring off for the device there is no next
-/// one: nothing would ever resolve the alert, and the screen would go on
-/// saying "web on SW9 is down" about a switch somebody unplugged on purpose
-/// last month. So the rules stand down: whatever they raised on the device is
-/// resolved, with a note that says why, when the switch is thrown
-/// (`devices.changed`, in the scheduler's event task) and again at any
-/// evaluation that still comes its way.
+/// poll or the next run. Once monitoring is off for the device, or the rule
+/// is switched off, deleted or made to look elsewhere, there is no next
+/// one: nothing would ever resolve the alert, and the screens would go on
+/// ringing about a switch somebody unplugged on purpose last month, or for a
+/// rule somebody switched off to have quiet. So the rules stand down:
+/// whatever they raised and do not watch is resolved, with a note that says
+/// why, when it happens (`devices.changed` and `monitor.status_changed`, in
+/// the scheduler's event task) and again at the end of every evaluation.
 ///
-/// Two kinds of alert are left alone. One raised by another feature through
-/// `alerts.raise` is not the rules' to close. And a configuration-change
-/// alert records something that happened, not a state somebody has to keep
-/// watching for it to stay true.
+/// An alert raised by another feature through `alerts.raise` is left alone:
+/// it is not the rules' to close.
 pub fn stand_down(app: &App, device: &Device, now: i64) -> AppResult<()> {
-    let state = app.state::<MonitorState>();
-    let rules = list(app)?;
-    for alert in alerts::open_of_device(app, &device.id)? {
-        let Some(rule_id) = alert.rule_id.as_deref() else {
-            continue;
-        };
-        let rule = rules.iter().find(|rule| rule.id == rule_id);
-        if rule.is_some_and(|rule| matches!(rule.condition, Condition::ConfigChanged)) {
-            continue;
+    let open = alerts::open_of_device(app, &device.id)?;
+    if open.iter().any(|alert| alert.rule_id.is_some()) {
+        // Read after the alerts. The other way round, a rule made in
+        // between would pass for one that has been deleted.
+        let rules = list(app)?;
+        for alert in open {
+            let Some(rule_id) = alert.rule_id.as_deref() else {
+                continue;
+            };
+            let rule = rules.iter().find(|rule| rule.id == rule_id);
+            let Some(why) = unwatched(rule, device, &alert) else {
+                continue;
+            };
+            alerts::resolve_key(
+                app,
+                &alert.dedup_key,
+                now,
+                None,
+                Some(why),
+                rule.map(|rule| rule.notify.as_slice()).unwrap_or_default(),
+            )?;
         }
-        alerts::resolve_key(
-            app,
-            &alert.dedup_key,
-            now,
-            None,
-            Some(
-                "Monitoring was switched off for this device, so this is no longer being watched.",
-            ),
-            rule.map(|rule| rule.notify.as_slice()).unwrap_or_default(),
-        )?;
     }
-    // Conditions that were waiting out their `for_s` start again from
-    // nothing if monitoring comes back: the wait is for a condition that
-    // has been *seen* to hold, and nobody has been looking.
-    let ours = format!(":{}:", device.id);
-    state
-        .runtime
-        .lock()
-        .pending
-        .retain(|key, _| !key.contains(&ours));
+    if !device.monitor.enabled {
+        // Conditions that were waiting out their `for_s` start again from
+        // nothing if monitoring comes back: the wait is for a condition that
+        // has been *seen* to hold, and nobody has been looking.
+        let ours = format!(":{}:", device.id);
+        app.state::<MonitorState>()
+            .runtime
+            .lock()
+            .pending
+            .retain(|key, _| !key.contains(&ours));
+    }
     Ok(())
 }
 
@@ -1029,6 +1091,16 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<AlertRule> {
         updated_at: now,
     };
     app.store().put(RULES, &rule.id, &rule)?;
+    if !rule.enabled {
+        // Switched on again, its conditions wait out their `for_s` from
+        // nothing, as they do on a device whose monitoring comes back.
+        let ours = format!("rule:{}:", rule.id);
+        app.state::<MonitorState>()
+            .runtime
+            .lock()
+            .pending
+            .retain(|key, _| !key.starts_with(&ours));
+    }
     app.audit(
         "alert.rule.save",
         None,
@@ -1095,6 +1167,7 @@ pub fn register(router: &mut Router) {
                     rule.name
                 )));
             }
+            alerts::keep_audience(&app, &rule)?;
             app.store().delete(RULES, &params.id)?;
             app.audit(
                 "alert.rule.delete",

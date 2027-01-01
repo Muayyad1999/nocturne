@@ -1,0 +1,19 @@
+source: LAPI for cameras and recorders, PTZCapInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/PTZ/Capabilities",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "IsSupportPTZ": 1,
+   "IsSupportRecordPatrol": 0
+  }
+ }
+}

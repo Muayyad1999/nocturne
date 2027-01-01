@@ -34,8 +34,9 @@ silent.
   alert's title, and a rise in severity reaches no channel, so a removed
   master password raised under the key of an open "was set" alert would
   read "was set" and tell nobody. The alert is
-  raised as `{rule: "Detection: <name>", device_id?, severity, title, detail,
-  dedup_key}`; `detail` is the sentence saying what it was decided from.
+  raised as `{rule: "Detection: <name>", device_id?, instance?, severity,
+  title, detail, dedup_key}`; `detail` is the sentence saying what it was
+  decided from, and `instance` the address, where it is about one.
 * It never changes a device, never drafts a change by itself, and never
   triggers a write. A person who wants to act on one opens the device.
 * It says what it was decided from. Syslog and v1/v2c traps are
@@ -90,7 +91,18 @@ something that is not so, it was corrected:
   there is exactly one; with none or several it is filed under no device and
   the evidence lists the candidates. The core publishes the event on every
   connection attempt, so the same key from the same host is one hit per
-  24 hours (remembered in memory: a restart can repeat it once).
+  24 hours (remembered in memory: a restart can repeat it once). The audit
+  trail has one entry for each key that was refused, not one an attempt.
+  The alert is the address's: its dedup key has `-` for the device and it
+  carries `<host>:<port>` as its `instance`, so a second device entered with
+  the same address is no second alert.
+* A host key alert ends with the decision: on `hostkeys.changed {host, port,
+  decided: true}` (a key was trusted for the host, or the old one forgotten)
+  the alerts of all its hits are ended with `alerts.clear`, and a key that is
+  refused after that is a new hit. Not when the host shows the right key
+  again (`decided: false`): somebody who steps in now and then looks like
+  that. The other detections say what was done, which nothing ends; their
+  alerts are for a person to close.
 * `credential.save` used to be written for a new credential and for a
   replaced one alike, with no detail, so the detection fired on both and
   every first device anybody added came with an alert. The entry now carries
@@ -121,13 +133,14 @@ A device the change skipped or never reached (target state `skipped` or
 still `applying` it explains every device it names, including ones it has
 finished with or not yet reached: the summary carries no time per device,
 so "the pipeline has left this one" cannot be told from "it is on it now",
-and the definition leans towards not accusing. A device the change lost and left to its
-dead-man switch (target state `guard_fired`) is explained for an hour
-longer after the change, and no longer before it: the switch — a timed
-reload, a commit that undoes itself — fires up to its minutes after the
+and the definition leans towards not accusing. A device the change left to its
+dead-man switch (target state `guard_fired`, or `rollback_failed`, which
+leaves the switch armed because it is the way back that is left) is explained
+for an hour longer after the change, and no longer before it: the switch — a
+timed reload, a commit that undoes itself — fires up to its minutes after the
 change has been written up as failed, a device that reloads takes minutes
-more to say so, and the summary does not carry the minutes (the default is
-ten). Without this the pipeline's own safety net is reported as an
+more to say so, and the summary carries neither the minutes (the default is
+ten) nor whether a failed rollback had a switch. Without this the pipeline's own safety net is reported as an
 unplanned restart.
 
 The time of a syslog line is the time it was received, so the window needs
@@ -279,13 +292,15 @@ Without `id`, refetch the list.
   setting `notify_for_lab` is switched on. `monitor.ifindex {device_id}` →
   `{at?, interfaces: [{index, name}]}`, the index map of the last SNMP poll,
   kept across restarts.
-* The core (`nocturne-app/src/system.rs`): a wrong vault password is
+* The core (`nocturne-app/src/vault/rpc.rs`): a wrong vault password is
   audited as `vault.wrong_password {method: "vault.unlock" |
-  "vault.set_password"}`, never with the password that was tried. A locked
-  vault refuses `vault.set_password` before looking at the current password,
-  so `vault.unlock` is the one place a locked vault tests a guess — and that
-  place is audited. `vault.set_password` carries `{change: set | changed |
-  removed | unchanged}`.
+  "vault.set_password"}`, never with the password that was tried. Both
+  methods test a guess on a locked vault, both take their turn behind the
+  same slowing-down, and both record a wrong one, so neither is a quiet way
+  around the other. `vault.set_password` carries `{change: set | changed |
+  removed | unchanged}`, and `vault.unlock {method}` is the entry for a vault
+  that was opened, whichever method opened it (`spec-way-back-in.md`,
+  section 1).
 * The server (`nocturne-server/src/auth.rs`): requests refused for a wrong
   or missing token are counted, and each minute that had any becomes one
   audit entry, `server.token_refused {count, bad_token, missing_token, from:

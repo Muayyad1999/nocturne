@@ -629,6 +629,7 @@ pub(crate) fn vtp_status(node: &Node) -> String {
         VtpMode::Server => "Server",
         VtpMode::Client => "Client",
         VtpMode::Transparent => "Transparent",
+        VtpMode::Off => "Off",
     };
     let mut out = String::new();
     out.push_str("VTP Version capable             : 1 to 3\nVTP version running             : 1\n");

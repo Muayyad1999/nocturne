@@ -6,6 +6,7 @@ use nocturne_app::{App, AppResult, Router, inventory};
 use serde::Serialize;
 
 use crate::db::collections;
+use crate::held::Blind;
 use crate::interfaces::{self, InterfaceQuery};
 use crate::model::{Channel, DeviceHealth, DeviceRecord, IfStatus, Sources};
 use crate::poll::{self, PollNowParams};
@@ -17,8 +18,9 @@ use crate::{maintenance, snmp};
 /// device: a credential that is not set, a channel that cannot be reached.
 #[derive(Debug, Serialize)]
 pub struct Problem {
-    /// `unreachable`, `no_probe`, `snmp_credential`, `channel`, `ping_method`,
-    /// `maintenance`, `interfaces`, `checks`, `checks_blind`.
+    /// `vault_locked`, `unreachable`, `no_probe`, `snmp_credential`,
+    /// `channel`, `ping_method`, `maintenance`, `interfaces`, `checks`,
+    /// `checks_blind`.
     pub kind: &'static str,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,6 +54,19 @@ pub fn status(app: &App) -> AppResult<Status> {
 
     let mut monitored = 0u64;
     let mut problems = Vec::new();
+    // One problem for the one cause, before everything that follows from it
+    // and in the place of a line for each device it is the cause for.
+    if app.vault().is_locked() {
+        let blind = Blind::of(app)?;
+        if let Some(message) = blind.sentence() {
+            problems.push(Problem {
+                kind: "vault_locked",
+                message,
+                device_id: None,
+                count: Some(blind.devices as u64),
+            });
+        }
+    }
     let mut down: Vec<String> = Vec::new();
     for row in &devices {
         let device = &row.device;
@@ -74,6 +89,7 @@ pub fn status(app: &App) -> AppResult<Status> {
         monitored += 1;
         if plan.snmp
             && let Err(err) = snmp::target(app, device)
+            && !err.is_vault_locked()
         {
             problems.push(Problem {
                 kind: "snmp_credential",
@@ -201,8 +217,7 @@ pub fn status(app: &App) -> AppResult<Status> {
     if ping_method == "system_command" {
         problems.push(Problem {
             kind: "ping_method",
-            message: "ICMP sockets are not available to this process, so echoes go through the system `ping` program: slower, and round-trip times are less precise. On Linux, `sysctl -w net.ipv4.ping_group_range='0 2147483647'` fixes it."
-                .into(),
+            message: ping_advice(cfg!(windows)).into(),
             device_id: None,
             count: None,
         });
@@ -238,6 +253,15 @@ pub struct DeviceView {
     pub down: bool,
     pub last_poll_at: Option<i64>,
     pub lab: bool,
+}
+
+/// What to do about a machine on which only the `ping` program is left to send an echo.
+fn ping_advice(windows: bool) -> &'static str {
+    if windows {
+        "Windows refuses this process its echo call and raw sockets, so echoes go through the system's `ping` program: slower, and round-trip times are whole milliseconds. The call needs no administrator's rights, so look whether security software or a policy on this computer holds it back; started as an administrator, Nocturne can use raw sockets instead."
+    } else {
+        "ICMP sockets are not available to this process, so echoes go through the system `ping` program: slower, and round-trip times are less precise. On Linux, `sysctl -w net.ipv4.ping_group_range='0 2147483647'` fixes it."
+    }
 }
 
 pub fn device_view(app: &App, device_id: &str) -> AppResult<DeviceView> {
@@ -288,4 +312,18 @@ pub fn register(router: &mut Router) {
         "monitor.poll_now",
         |app: App, params: PollNowParams| async move { poll::poll_now(&app, params) },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ping_advice;
+
+    #[test]
+    fn whoever_has_only_the_ping_program_left_is_told_what_helps_on_this_system() {
+        let (windows, others) = (ping_advice(true), ping_advice(false));
+        assert!(windows.contains("security software"), "{windows}");
+        assert!(!windows.contains("sysctl"), "{windows}");
+        assert!(others.contains("sysctl"), "{others}");
+        assert!(!others.contains("Windows"), "{others}");
+    }
 }

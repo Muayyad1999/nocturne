@@ -72,6 +72,12 @@ crates/
                        hierarchical config diff and remediation, command policy
   nocturne-transport   SSH (legacy crypto, jump hosts, SFTP), Telnet, serial
   nocturne-snmp        v1/v2c/v3 client, trap decoding, OID names
+  nocturne-onvif       the open standard of cameras: writes its questions, reads its
+                       answers, opens no socket
+  nocturne-video       streams of cameras and recorders, clips and .dav files, and a
+                       camera for tests and the lab; decodes nothing, opens no socket
+  nocturne-identify    what a thing on the network is, how sure, and why: rules and
+                       makers as data, opens no socket
   nocturne-textfsm     TextFSM engine + bundled ntc-templates
   nocturne-netprobe    ping, sweep, traceroute, port scan, DNS, TLS, HTTP, NTP…
   nocturne-tools       subnet maths, MAC/OUI, secret decoders, converters

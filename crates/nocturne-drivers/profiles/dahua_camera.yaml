@@ -1,0 +1,138 @@
+id: dahua_camera
+name: Dahua camera
+kind: camera
+extends: _dahua
+description: >-
+  Cameras, domes and door stations with Dahua's firmware, whatever the label on them says. Read and set over the maker's
+  published HTTP interface, over ONVIF where that says more. Not checked against a real device yet.
+maturity: community
+
+detect: {identity: {builder: dahua, kind: [camera, encoder, intercom]}}
+
+values:
+  code: {is: '^(Continuously|GotoPreset|ZoomTele|ZoomWide|IrisLarge|IrisSmall|StartTour|StopTour)$', like: GotoPreset}
+  io:   {is: '^[12]$', like: "1"}
+  num:  {is: '^-?\d{1,5}(\.\d{1,4})?$', like: "0.5"}
+  place: {is: '^\d{1,4}$', like: "4096"}
+
+policy:                            # saving and clearing a preset go by the same address: there the code decides
+  use:
+    - '^GET /cgi-bin/ptz\.cgi\?action=start&channel=\d{1,4}&code=(Continuously|GotoPreset|ZoomTele|ZoomWide|IrisLarge|IrisSmall|StartTour|StopTour)(&arg[1-4]=-?\d{1,5}(\.\d{1,4})?){4}$'
+    - '^GET /cgi-bin/ptz\.cgi\?action=stop&channel=\d{1,4}&code=(Continuously|ZoomTele|ZoomWide|IrisLarge|IrisSmall)&arg1=0&arg2=0&arg3=0&arg4=0$'
+    - '^GET /cgi-bin/ptzBase\.cgi\?action=moveDirectly&channel=\d{1,4}(&(start|end)Point\[[01]\]=\d{1,5}){4}$'
+    - '^GET /cgi-bin/devVideoInput\.cgi\?action=adjustFocus&channel=\d{1,4}&focus=\d(\.\d{1,4})?&zoom=\d(\.\d{1,4})?$'
+    - '^GET /cgi-bin/devVideoInput\.cgi\?action=autoFocus&channel=\d{1,4}$'
+    - '^GET /cgi-bin/coaxialControlIO\.cgi\?action=control&channel=\d{1,4}&info\[0\]\.Type=[12]&info\[0\]\.IO=[12]&info\[0\]\.TriggerMode=2$'
+    - '^GET /cgi-bin/rainBrush\.cgi\?action=moveOnce&channel=\d{1,4}$'
+
+api:
+  requests:
+    encode_caps: {get: "/cgi-bin/encode.cgi?action=getConfigCaps&channel={channel}",     class: read, from: doc}
+    video_caps:  {get: "/cgi-bin/devVideoInput.cgi?action=getCaps&channel={channel}",    class: read, from: doc}
+    lens:        {get: "/cgi-bin/devVideoInput.cgi?action=getFocusStatus&channel={channel}", class: read, from: doc}
+    can_move:    {get: "/cgi-bin/ptz.cgi?action=getCurrentProtocolCaps&channel={channel}", class: read, from: doc}
+    presets:     {get: "/cgi-bin/ptz.cgi?action=getPresets&channel={channel}",           class: read, from: doc}
+    lamp_state:  {get: "/cgi-bin/coaxialControlIO.cgi?action=getstatus&channel={channel}", class: read, from: doc}
+    ptz:         {get: "/cgi-bin/ptz.cgi?action=start&channel={channel}&code={code}&arg1={num:1}&arg2={num:2}&arg3={num:3}&arg4={num:4}", class: use, from: doc}
+    ptz_stop:    {get: "/cgi-bin/ptz.cgi?action=stop&channel={channel}&code={code}&arg1=0&arg2=0&arg3=0&arg4=0", class: use, from: doc}
+    ptz_centre:  {get: "/cgi-bin/ptzBase.cgi?action=moveDirectly&channel={channel}&startPoint[0]={place:x1}&startPoint[1]={place:y1}&endPoint[0]={place:x2}&endPoint[1]={place:y2}", class: use, from: doc}
+    focus:       {get: "/cgi-bin/devVideoInput.cgi?action=adjustFocus&channel={channel}&focus={num:focus}&zoom={num:zoom}", class: use, from: doc}
+    focus_auto:  {get: "/cgi-bin/devVideoInput.cgi?action=autoFocus&channel={channel}",  class: use, from: doc}
+    lamp:        {get: "/cgi-bin/coaxialControlIO.cgi?action=control&channel={channel}&info[0].Type=1&info[0].IO={io}&info[0].TriggerMode=2", class: use, from: doc}
+    siren:       {get: "/cgi-bin/coaxialControlIO.cgi?action=control&channel={channel}&info[0].Type=2&info[0].IO={io}&info[0].TriggerMode=2", class: use, from: doc}
+    wiper:       {get: "/cgi-bin/rainBrush.cgi?action=moveOnce&channel={channel}",       class: use, from: doc}
+    preset_save: {get: "/cgi-bin/ptz.cgi?action=start&channel={channel}&code=SetPreset&arg1=0&arg2={num:preset}&arg3=0", class: change, from: doc}
+    preset_del:  {get: "/cgi-bin/ptz.cgi?action=start&channel={channel}&code=ClearPreset&arg1=0&arg2={num:preset}&arg3=0", class: change, from: doc}
+
+reads:
+  video_limits:                    # one row a stream
+    - request: encode_caps         # its sizes come as "2048 x 1536,1080,SXGA,720,D1": numbers, or names from the document's table
+      set: {stream: main}
+      map:
+        codecs: {at: "caps.MainFormat[0].Video.CompressionTypes", form: list, as: &codecs {h264: H.264, h265: H.265, mjpeg: MJPG}}
+        sizes: {at: "caps.MainFormat[0].Video.ResolutionTypes", form: sizes, as: &sizes {352x288: [CIF], 640x360: [NHD], 640x480: [VGA], 704x576: [D1], 1280x720: [720P, "720"], 1280x960: [1_3M],
+                1280x1024: [SXGA], 1600x1200: [UXGA], 1920x1080: [1080P, "1080"], 2048x1536: [3M], 2560x1920: [5_1M], 3840x2160: [QFHD]}}     # CIF and D1 as where the mains has 50 Hz
+        kbps: {at: "caps.MainFormat[0].Video.BitRateOptions", form: range}
+        fps_max: "caps.MainFormat[0].Video.FPSMax"
+    - request: encode_caps
+      set: {stream: light}
+      map:
+        codecs: {at: "caps.ExtraFormat[0].Video.CompressionTypes", form: list, as: *codecs}
+        sizes: {at: "caps.ExtraFormat[0].Video.ResolutionTypes", form: sizes, as: *sizes}
+        kbps: {at: "caps.ExtraFormat[0].Video.BitRateOptions", form: range}
+        fps_max: "caps.ExtraFormat[0].Video.FPSMax"
+      optional: true
+  lens:         [{request: video_caps, map: {motor_focus: caps.ElectricFocus, masks: caps.CoverCount}}, {request: lens, map: {focus: status.Focus, zoom: status.Zoom}, optional: true}]
+
+settings:                          # {set} is 0 day, 1 night, 2 normal
+  text.name:    [{doc: VideoWidget, base: "VideoWidget[{index}].ChannelTitle", keys: {enabled: EncodeBlend, left: {at: "Rect[0]", grid: 8191}, top: {at: "Rect[1]", grid: 8191}}}]
+  text.clock:   [{doc: VideoWidget, base: "VideoWidget[{index}].TimeTitle", keys: {enabled: EncodeBlend, left: {at: "Rect[0]", grid: 8191}, top: {at: "Rect[1]", grid: 8191}, week_day: ShowWeek}}]
+  text.own:     [{doc: VideoWidget, base: "VideoWidget[{index}].UserDefinedTitle[{slot}]", keys: {enabled: EncodeBlend, text: {at: Text, line_break: "|"}, left: {at: "Rect[0]", grid: 8191}, top: {at: "Rect[1]", grid: 8191}}}]
+  picture.masks: [{doc: VideoWidget, base: "VideoWidget[{index}].Covers[{slot}]", keys: {enabled: EncodeBlend, left: {at: "Rect[0]", grid: 8191}, top: {at: "Rect[1]", grid: 8191}, right: {at: "Rect[2]", grid: 8191}, bottom: {at: "Rect[3]", grid: 8191}}}]
+  video.main:
+    - doc: Encode
+      base: "Encode[{index}].MainFormat[0]"
+      keys: &stream                # the same names in every stream
+        enabled: VideoEnable
+        codec: {at: Video.Compression, as: {h264: H.264, h265: H.265, mjpeg: MJPG}}
+        width: Video.Width
+        height: Video.Height
+        fps: Video.FPS
+        kbps: Video.BitRate
+        rate: {at: Video.BitRateControl, as: {cbr: CBR, vbr: VBR}}
+        quality: {at: Video.Quality, scale: [1, 6]}
+        key_every: Video.GOP
+        sound: AudioEnable
+      together: [codec, width, height, fps, kbps]
+      limits: video_limits
+      then: {may_restart: true, breaks_streams: true}
+  video.light:  [{doc: Encode, base: "Encode[{index}].ExtraFormat[0]", keys: *stream, together: [codec, width, height, fps, kbps], limits: video_limits, then: {breaks_streams: true}}]
+  video.third:  [{doc: Encode, base: "Encode[{index}].ExtraFormat[1]", keys: *stream, together: [codec, width, height, fps, kbps], limits: video_limits, then: {breaks_streams: true}}]
+  video.smart:  [{doc: SmartEncode, keys: {main: "SmartEncode[{index}].Enable"}, then: {may_restart: true}, clashes: "a key frame distance of its own, a region of interest, a quarter turn"}]
+  video.hz:     [{doc: VideoStandard, keys: {hz: {at: VideoStandard, as: {"50": PAL, "60": NTSC}}}, then: {may_restart: true}}]
+  picture.hz:   [{doc: VideoInExposure, keys: {hz: {at: "VideoInExposure[{index}][{set}].AntiFlicker", as: {"0": 0, "50": 1, "60": 2}}}}]
+  picture.look: [{doc: VideoColor, base: "VideoColor[{index}][{set}]", keys: {brightness: Brightness, contrast: Contrast, saturation: Saturation, hue: Hue, gamma: Gamma}}]
+  picture.sharp: [{doc: VideoInSharpness, keys: {sharpness: "VideoInSharpness[{index}][{set}].Sharpness"}}]
+  picture.white: [{doc: VideoInWhiteBalance, base: "VideoInWhiteBalance[{index}][{set}]", keys: {mode: {at: Mode, as: {auto: Auto, indoor: Indoor, outdoor: Outdoor, natural: Natural, street: StreetLamp, manual: Manual}}, red: GainRed, blue: GainBlue}}]
+  picture.backlight: [{doc: VideoInBacklight, base: "VideoInBacklight[{index}][{set}]", keys: {mode: {at: Mode, as: {none: "Off", blc: Backlight, wdr: WideDynamic, hlc: GlareInhibition, auto: SSA}}, level: WideDynamicRange}}]
+  picture.daynight:  [{doc: VideoInDayNight, base: "VideoInDayNight[{index}][{set}]", keys: {mode: {at: Mode, as: {colour: Color, auto: Brightness, bw: BlackWhite}}, delay_s: Delay}}]
+  picture.lamps:     [{doc: Lighting, keys: {mode: {at: "Lighting[{index}][{set}].Mode", as: {auto: Auto, none: "Off", manual: Manual}}}}]
+  picture.turn:                    # one value of ours, three fields of theirs; another combination is shown as it is, never guessed
+    - doc: VideoImageControl
+      base: "VideoImageControl[{index}]"
+      keys: {turn: {at: [Mirror, Flip, Rotate90], as: {none: [false, false, 0], mirror: [true, false, 0], flip: [false, true, 0],
+                                                       half: [true, true, 0], right: [false, false, 1], left: [false, false, 2]}}}
+      then: {may_restart: true}
+  picture.set:                     # which of the three sets is live
+    - {doc: VideoInMode, base: "VideoInMode[{index}]", keys: {mode: {at: Mode, as: {fixed: 0, by_clock: 1, by_light: 2}}, set: {at: "Config[0]", as: {day: 0, night: 1, normal: 2}}}, from: seen}
+  picture.hours:                   # the document shows the form with a 0 in front and does not say which set the hours belong to: look at the first camera
+    - {doc: VideoInMode, keys: {week: {at: "VideoInMode[{index}].TimeSection", form: week_lines, line: "{kinds} {from}-{to}", days: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}, kinds: {always: 0}, max: 6}}}
+  motion:       [{doc: MotionDetect, base: "MotionDetect[{index}]", keys: {enabled: Enable, sensitivity: "MotionDetectWindow[0].Sensitive", area: {at: "MotionDetectWindow[0].Region", form: rows_18x22}}}]
+  motion.week:
+    - {doc: MotionDetect, keys: {week: {at: "MotionDetect[{index}].EventHandler.TimeSection", form: week_lines, line: "{kinds} {from}-{to}", days: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}, kinds: {always: 1}, max: 6}}}
+  motion.smart: [{doc: SmartMotionDetect, base: "SmartMotionDetect[{index}]", keys: {enabled: Enable, people: ObjectTypes.Human, vehicles: ObjectTypes.Vehicle}}]
+  covered:      [{doc: BlindDetect, keys: {enabled: "BlindDetect[{index}].Enable"}}]
+  record.fill_in: [{doc: RecordStoragePoint, base: "RecordStoragePoint[{index}].TimingRecord", keys: {enabled: LocalForEmergency, send_later: AutoSync}}]
+
+operations:
+  preset_save:   {ways: [{request: preset_save}], way_back: old_position}
+  preset_remove: {ways: [{request: preset_del}], way_back: old_position}
+
+streams:                           # main, light, still and playback stand in `_dahua`
+  third: [{rtsp: "/cam/realmonitor?channel={channel}&subtype=2"}]
+
+use:
+  move:                            # which field of the answer says "it turns" is not recorded: a refusal or an empty answer means no
+    - {request: ptz, code: Continuously, args: [pan, tilt, zoom, seconds], range: [-8, 8], stops_itself: true, can: {request: can_move}}
+  stop:   [{request: ptz_stop, code: Continuously, only: true}]
+  goto:   [{request: ptz, code: GotoPreset, args: [0, preset, 0, 0]}]
+  iris:   [{request: ptz, codes: {open: IrisLarge, close: IrisSmall}, args: [0, 0, 0, 0], stop: {request: ptz_stop}}]
+  patrol: [{request: ptz, codes: {start: StartTour, stop: StopTour}, args: [patrol, 0, 0, 0]}]
+  presets: [{request: presets, rows: "presets[*]", map: {number: Index, name: Name}}]
+  centre: [{request: ptz_centre, grid: 8192}]
+  focus:  [{request: focus, always_send_both: true}]          # -1 resets the motor: the value just read is sent
+  focus_auto: [{request: focus_auto}]
+  lamp:   [{request: lamp, start: {io: 1}, stop: {io: 2}, state: {request: lamp_state, at: status.whitelight}}]
+  siren:  [{request: siren, start: {io: 1}, stop: {io: 2}, state: {request: lamp_state, at: status.speaker}, ask_each_time: true}]
+  wiper:  [{request: wiper}]
+  talk:   [{rtsp_back: true, codec: pcma, rate: 8000, from: seen}]

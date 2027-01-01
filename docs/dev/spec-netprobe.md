@@ -10,7 +10,8 @@ All result types derive `Serialize, Deserialize, Clone, Debug` (`snake_case`
 enums) — they go to the UI as JSON. One error enum, `ProbeError`
 (`thiserror`), with messages written for end users. Every operation takes
 explicit timeouts and is cancel-safe (dropping the future stops the work and
-releases sockets). Nothing may panic on hostile network input: every decoder
+releases sockets; the one thing that outlives it, and for how long, is under
+"Ping without privileges"). Nothing may panic on hostile network input: every decoder
 has a test that feeds it truncated and random datagrams.
 
 Must build on Linux, macOS and Windows. Platform-specific code lives behind
@@ -25,18 +26,23 @@ needed) and report the result.
 // -------------------------------------------------------------------- ping
 pub mod ping {
     /// How echo requests are sent on this machine.
-    pub enum Method { IcmpDatagram, IcmpRaw, SystemCommand }
+    pub enum Method { IcmpDatagram, IcmpRaw, IcmpHelper /* the echo call of Windows */, SystemCommand }
     #[derive(Clone)]
     pub struct Pinger { /* cheap to clone; safe to use from many tasks at once */ }
     impl Pinger {
-        /// Detect the best available method once: unprivileged ICMP datagram sockets
-        /// (Linux with ping_group_range, macOS), raw sockets (root/CAP_NET_RAW/Administrator),
-        /// otherwise the operating system's `ping` program.
+        /// Detect the best available method once. Windows: its echo call, then raw sockets. Elsewhere:
+        /// unprivileged ICMP datagram sockets (Linux with ping_group_range, macOS), then raw sockets
+        /// (root/CAP_NET_RAW). Otherwise the operating system's `ping` program.
         pub fn new() -> Pinger;
+        /// This one, without asking whether it is open; a closed one hands each echo to the next.
+        pub fn with_method(method: Method) -> Pinger;
         pub fn method(&self) -> Method;
         /// One echo. `Ok(rtt)` on a reply; errors distinguish timeout, unreachable (with the ICMP reason), and local failures.
         pub async fn ping_once(&self, target: std::net::IpAddr, timeout: std::time::Duration, payload: usize) -> Result<PingReply, ProbeError>;
+        /// The same with a time to live and a source address of the caller's choice.
+        pub async fn echo(&self, target: std::net::IpAddr, options: &EchoOptions) -> Result<PingReply, ProbeError>;
     }
+    pub struct EchoOptions { pub timeout_ms: u64 /*1000*/, pub payload: usize /*56*/, pub ttl: Option<u8>, pub source: Option<std::net::IpAddr> }
     pub struct PingReply { pub rtt_ms: f64, pub ttl: Option<u8>, pub bytes: usize }
     pub struct PingOptions { pub count: u32 /*4*/, pub interval_ms: u64 /*1000*/, pub timeout_ms: u64 /*1000*/, pub payload: usize /*56*/ }
     pub struct PingEcho { pub seq: u32, pub rtt_ms: Option<f64>, pub ttl: Option<u8>, pub error: Option<String> }
@@ -328,12 +334,51 @@ Every options struct implements `Default` with the defaults noted and is `#[serd
 
 * **Ping without privileges.** Linux allows `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)` when
   `net.ipv4.ping_group_range` covers the user (the kernel rewrites the identifier and demultiplexes per
-  socket — one socket per in-flight echo is fine); macOS allows the same. Windows has no such socket: use the
-  system `ping` there (the fallback must exist anyway), or `IcmpSendEcho2` through `windows-sys` if you can do it
-  cleanly on a blocking thread — optional. The system-command fallback must parse output without depending on the
-  UI language (match on `time[=<]\s*[\d.,]+\s*ms`, `TTL=`/`ttl=` and the exit status), never interpolate
-  untrusted text into a shell (spawn the binary with arguments), and bound concurrency.
-  IPv6 echo is supported on the socket paths (`IPPROTO_ICMPV6`) and through `ping -6`/`ping6`.
+  socket — one socket per in-flight echo is fine); macOS allows the same. Windows has no such socket, but a
+  call that asks for no rights, `IcmpSendEcho2Ex` / `Icmp6SendEcho2` (its "ICMP helper", on which its own `ping`
+  is built). The `ping` program is the last way everywhere, one process per echo and at most 32 at once; the
+  other ways have no such limit, so a search may ask as many addresses at once as it is told to.
+  * *The order on Windows* is the call, a raw socket, the program. The call comes first also for an
+    administrator: behind the firewall Windows is delivered with, a raw socket hears echo replies but no
+    router's error, and "host unreachable" would be silence (seen on Windows Server 2025 behind a Linux
+    router).
+  * *The crate* is `winping-rs` 0.11.0 (MIT or Apache-2.0, needs only `windows-sys`), for Windows only. One
+    thread of its own hands over all echoes and is told of the answers. `ping-async` was read first and is not
+    enough: it always sends 32 bytes, calls "time to live exceeded" a time-out and names nobody who reported a
+    failure. `winping-rs` does not hand out the time to live of a reply, nor who reported a failure in
+    IPv6; both are read from the bytes its `Debug` prints (`ping/answer.rs`). That is why the version is pinned
+    to the letter. In any other form the bytes say "unknown", never a guess, and a test on Windows fails.
+  * *Whoever calls gets the same from every way.* What none can send is refused before any is asked (too much
+    data, a time to live of 0, 0.0.0.0 and the like, a source that is not this machine's). The largest payload on
+    Windows is the 65500 bytes of its program. A round trip runs from the moment the request is handed to the
+    system until the reply is in. The reason of a failure has one set of words (`ping/icmp.rs`), followed by
+    "(reported by 10.0.0.1)", and for an echo that is too large by what would pass, where that is known.
+  * *What Windows does not tell*, and is not made up: the hop limit of an IPv6 reply; whether a router said
+    "unreachable" or "prohibited" (it folds both into one number, so the words are "network unreachable or
+    prohibited"); how large a packet would have passed; the size of an IPv6 reply that is not the size of
+    the request. It has one number ("general failure") for an echo it did not send and for an answer with
+    more data than was sent, as devices give that pad their packets: so, where there is a way to the address,
+    its program is asked as well, with the whole waiting time once more, and only a reply it tells of
+    counts. Where the program has twice in a row ended at once without a reply, it is not asked about that
+    address again for five minutes (`ping/refused.rs`): behind a firewall that refuses all echoes it would
+    otherwise be started for every echo of every watched device. An echo that gets out to an address where none
+    did ends that for all addresses, because the rule is gone. Its program, in IPv6, names the target
+    in the place of the router or nobody: there nobody is named. In another language than English the
+    sentence of `ping.exe` stays as it is, but it is never taken for silence: the program has to have waited
+    for the whole time before that is said.
+  * *A cancelled ping* wakes nobody and is over at once. Sockets and programs go with it. An echo by the
+    call of Windows cannot be taken back: one handle and the reply's buffer stay inside the system until the
+    waiting time of that echo is over, and 1.1 seconds more. No thread waits for them.
+  * *The waiting time* that counts is ours. Windows counts its own in ticks of 500 ms, rounds down, and the
+    first tick is the one already running: told 999 ms it was seen to give up after 9, told 1000 after
+    anything between 505 and 996. So it is told 1100 ms more than the caller asked for, and so is its
+    program, which then takes that much longer to say that nobody answered.
+  * *The program* must be read without depending on the UI language (match on `time[=<]\s*[\d.,]+\s*ms`,
+    `TTL=`/`ttl=` and the exit status), never interpolate untrusted text into a shell (spawn the binary with
+    arguments), and bound concurrency.
+  * *When no way is left* the error is `Unsupported` and says that this program may not send echo requests
+    itself, what became of the `ping` program (not found, not allowed to start, not allowed to send), and what
+    helps on this system.
 * **Sweeps** are how inventory discovery starts; a /16 must not open 65k sockets at once or take an hour.
   Bounded concurrency, per-host timeout, early results.
 * **TLS inspection** needs a custom `rustls` `ServerCertVerifier` that accepts anything; that verifier is
@@ -353,8 +398,9 @@ Every options struct implements `Default` with the defaults noted and is `#[serd
    message shapes), NetFlow v5/v9/IPFIX datagrams built by hand per the RFCs, `traceroute`/`tracert`/`ping`
    outputs from Linux, macOS and Windows (including a non-English Windows sample), neighbour tables from each
    OS, target and port expressions, whois referral parsing, SNTP packets.
-2. Loopback integration tests that run anywhere: `Pinger` against 127.0.0.1 and ::1 with whatever method
-   the machine allows, plus a forced system-command run; port scan against listeners the test opens (open /
+2. Loopback integration tests that run anywhere: `Pinger` against 127.0.0.1 and ::1 by every method the
+   machine allows, which have to say the same (`tests/ping.rs`; on Linux also through two routers,
+   `tests/lab/run.sh`); what a cancelled ping leaves behind (`tests/ping_cancel.rs`); port scan against listeners the test opens (open /
    closed / banner grab / HTTP HEAD); TFTP read + write + options + block wraparound (use a small blksize) +
    path-escape attempts against the crate's own minimal test client; syslog over UDP and both TCP framings;
    TLS inspection against a local `tokio-rustls` server with a self-signed and an expired certificate

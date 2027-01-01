@@ -289,7 +289,8 @@ pub(crate) fn table(role: Role) -> Table {
     ];
     if role == Role::Radio {
         // A bridge managed on BVI1: who it is, who may log in, where it logs
-        // and what it says over SNMP, its default gateway, and its radio.
+        // and what it says over SNMP, its default gateway, its radio and its
+        // schedule.
         const RADIO_CONFIG: [&str; 28] = [
             "hostname",
             "enable secret",
@@ -322,6 +323,7 @@ pub(crate) fn table(role: Role) -> Table {
         ];
         t.retain(|cmd| RADIO_CONFIG.iter().any(|p| cmd.pattern.starts_with(p)));
         t.extend(crate::device::ios::radio::config_table());
+        t.extend(crate::device::ios::schedule::config_table());
         return t;
     }
     t.extend(crate::device::ios::config_qos::global_table());
@@ -356,7 +358,7 @@ pub(crate) fn table(role: Role) -> Table {
     if role != Role::Router {
         t.extend(vec![
             n("vlan <word:list;VLAN IDs 1-4094, e.g. 10,20,30-35>", "Vlan commands", vlan),
-            n("vtp mode ~ (server | client | transparent)", "Configure VTP device mode", vtp_mode),
+            n("vtp mode ~ (server | client | transparent | off)", "Configure VTP device mode", vtp_mode),
             n("vtp domain ~ <word:name;The ascii name for the VTP administrative domain>", "Set the name of the VTP administrative domain", |cx, a| {
                 cx.cfg().vtp.domain = if a.no { String::new() } else { a.text("name").unwrap_or("").to_string() };
             }),
@@ -1155,6 +1157,8 @@ fn vtp_mode(cx: &mut Cx, a: &Args) {
         VtpMode::Server
     } else if a.has("client") {
         VtpMode::Client
+    } else if a.has("off") {
+        VtpMode::Off
     } else {
         VtpMode::Transparent
     };
@@ -1162,6 +1166,7 @@ fn vtp_mode(cx: &mut Cx, a: &Args) {
         VtpMode::Server => "SERVER",
         VtpMode::Client => "CLIENT",
         VtpMode::Transparent => "TRANSPARENT",
+        VtpMode::Off => "OFF",
     };
     if cx.n.cfg.vtp.mode == mode {
         cx.say(format!("Device mode already VTP {word}."));

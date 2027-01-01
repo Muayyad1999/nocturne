@@ -1,0 +1,13 @@
+source: HTTP API 3.35, 4.8.1
+mark: doc
+status: 200
+type: text/plain
+
+netInterface[0].Name=eth0
+netInterface[0].Type=Normal
+netInterface[0].Valid=true
+netInterface[0].NetCardName=eth0
+netInterface[0].ConnStatus=Connected
+netInterface[0].Speed=100
+netInterface[0].PhysicalAddress=3C:EF:8C:00:2B:04
+netInterface[0].SupportLongPoE=true

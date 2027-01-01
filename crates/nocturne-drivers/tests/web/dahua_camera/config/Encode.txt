@@ -1,0 +1,44 @@
+source: HTTP API 3.35, 4.5.4
+mark: doc
+status: 200
+type: text/plain
+
+table.Encode[0].MainFormat[0].AudioEnable=true
+table.Encode[0].MainFormat[0].Audio.Compression=G.711A
+table.Encode[0].MainFormat[0].Video.BitRate=4096
+table.Encode[0].MainFormat[0].Video.BitRateControl=CBR
+table.Encode[0].MainFormat[0].Video.Compression=H.265
+table.Encode[0].MainFormat[0].Video.FPS=25
+table.Encode[0].MainFormat[0].Video.GOP=50
+table.Encode[0].MainFormat[0].Video.Height=1440
+table.Encode[0].MainFormat[0].Video.Quality=4
+table.Encode[0].MainFormat[0].Video.QualityRange=6
+table.Encode[0].MainFormat[0].Video.Width=2560
+table.Encode[0].MainFormat[0].Video.resolution=2560x1440
+table.Encode[0].MainFormat[0].VideoEnable=true
+table.Encode[0].ExtraFormat[0].AudioEnable=false
+table.Encode[0].ExtraFormat[0].Audio.Compression=G.711A
+table.Encode[0].ExtraFormat[0].Video.BitRate=512
+table.Encode[0].ExtraFormat[0].Video.BitRateControl=CBR
+table.Encode[0].ExtraFormat[0].Video.Compression=H.265
+table.Encode[0].ExtraFormat[0].Video.FPS=25
+table.Encode[0].ExtraFormat[0].Video.GOP=50
+table.Encode[0].ExtraFormat[0].Video.Height=576
+table.Encode[0].ExtraFormat[0].Video.Quality=4
+table.Encode[0].ExtraFormat[0].Video.QualityRange=6
+table.Encode[0].ExtraFormat[0].Video.Width=704
+table.Encode[0].ExtraFormat[0].Video.resolution=704x576
+table.Encode[0].ExtraFormat[0].VideoEnable=true
+table.Encode[0].ExtraFormat[1].AudioEnable=false
+table.Encode[0].ExtraFormat[1].Audio.Compression=G.711A
+table.Encode[0].ExtraFormat[1].Video.BitRate=1024
+table.Encode[0].ExtraFormat[1].Video.BitRateControl=CBR
+table.Encode[0].ExtraFormat[1].Video.Compression=H.265
+table.Encode[0].ExtraFormat[1].Video.FPS=12
+table.Encode[0].ExtraFormat[1].Video.GOP=24
+table.Encode[0].ExtraFormat[1].Video.Height=720
+table.Encode[0].ExtraFormat[1].Video.Quality=4
+table.Encode[0].ExtraFormat[1].Video.QualityRange=6
+table.Encode[0].ExtraFormat[1].Video.Width=1280
+table.Encode[0].ExtraFormat[1].Video.resolution=1280x720
+table.Encode[0].ExtraFormat[1].VideoEnable=false

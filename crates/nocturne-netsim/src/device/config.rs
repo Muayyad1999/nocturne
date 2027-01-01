@@ -97,6 +97,16 @@ pub(crate) enum VtpMode {
     Server,
     Client,
     Transparent,
+    /// As transparent, and VTP messages are not even passed on. The lab sends
+    /// none in any mode.
+    Off,
+}
+
+impl VtpMode {
+    /// In these the VLANs are the switch's own, and its configuration has them.
+    pub(crate) fn prints_vlans(self) -> bool {
+        matches!(self, VtpMode::Transparent | VtpMode::Off)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1046,6 +1056,8 @@ pub(crate) struct DeviceConfig {
     pub(crate) stored: Vec<(Slot, String)>,
     /// The lab radio's settings, by radio port.
     pub(crate) radios: BTreeMap<IfId, crate::device::radio::RadioSettings>,
+    /// The lab radio's schedule, by entry name.
+    pub(crate) schedules: BTreeMap<String, crate::device::schedule::Schedule>,
 }
 
 impl DeviceConfig {
@@ -1135,6 +1147,7 @@ impl DeviceConfig {
             ssh_version: None,
             stored: Vec::new(),
             radios,
+            schedules: BTreeMap::new(),
         }
     }
 
