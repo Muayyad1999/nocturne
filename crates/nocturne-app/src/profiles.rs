@@ -142,6 +142,18 @@ pub fn expressions(app: &App) -> Arc<Expressions> {
 /// The compiled platform for a profile id.
 pub fn platform(app: &App, id: &str) -> AppResult<Arc<Platform>> {
     registry(app).get(id).ok_or_else(|| {
+        // It is there and was not taken, perhaps since an upgrade that looks
+        // closer: whoever uses it is told what to repair.
+        if let Some(why) = problems(app)
+            .iter()
+            .find(|problem| problem.id == id)
+            .and_then(|problem| problem.problems.first())
+        {
+            return AppError::invalid(format!(
+                "the device type `{id}` cannot be used: {why}"
+            ))
+            .with_details(json!({"hint": "Repair it under Settings → Device types, or choose another type for this device."}));
+        }
         AppError::not_found(format!("device type `{id}`"))
             .with_details(json!({"hint": "Choose another device type for this device, or add a profile with this id under Settings → Device types."}))
     })
