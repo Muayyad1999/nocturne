@@ -226,6 +226,14 @@ describe('a leftover revert', () => {
     expect(world.asked('radio.guard.remove.propose')).toEqual([{ device_id: 'd-tower-b', name: 'nocturne-guard-7' }]);
   });
 
+  it('is removed from the device that is there now, when the one that armed it was deleted and added anew', async () => {
+    world.ledger = [{ ...entry, device_id: 'd-of-before' }];
+    await open();
+    await press('Remove the leftover revert…');
+    await press('Make the plan');
+    expect(world.asked('radio.guard.remove.propose')).toEqual([{ device_id: 'd-tower-b', name: 'nocturne-guard-7' }]);
+  });
+
   it('is said to change nothing when it is one of a test', async () => {
     world.ledger = [{ ...entry, restores: [] }];
     await open();

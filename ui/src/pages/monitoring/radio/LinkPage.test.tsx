@@ -10,6 +10,7 @@ import type { Job } from '@/api/types/core';
 import type { ChartMark } from '@/design/TimeSeriesChart';
 import { useToasts } from '@/design/Toast';
 import {
+  channel,
   evaluation,
   ladder,
   link,
@@ -116,6 +117,26 @@ describe('the two ends', () => {
     await open('rl-barn');
     expect(text()).not.toContain('\u202e');
     expect(text(panel('Slave: cpe\ufffdtxt.exe'))).toBeTruthy();
+  });
+
+  it('say how the radio is set, in its own words, and what of that was not read', async () => {
+    const { detail } = world.find('rl-tower');
+    Object.assign(detail.ends[0].radio ?? {}, { configured_width: '20\u202e', country: null, ssid: '', tx_power_dbm: null });
+    Object.assign(detail.ends[1].radio ?? {}, { scan_list: '5745,default', scan_numbers: '5745', scan_opaque: 'default' });
+    await open();
+    const facts = (title: string) =>
+      Object.fromEntries(
+        [...panel(title).querySelectorAll('details dt')].map((label) => [text(label), text(label.nextElementSibling as HTMLElement)]),
+      );
+    expect(facts('Master: TOWER-A')).toMatchObject({
+      'Network name': 'None set',
+      'Set to': '5745, 20\ufffd',
+      Country: 'Not read',
+      Power: 'Not read',
+    });
+    // Only a slave looks for its master.
+    expect(facts('Master: TOWER-A')).not.toHaveProperty('Looks on');
+    expect(facts('Slave: TOWER-B')).toMatchObject({ 'Looks on': '5745, “default”', 'Set to': 'Not read' });
   });
 });
 
@@ -539,6 +560,28 @@ describe('the history of moves', () => {
       ['1mo ago', 'First seen on 5755/40', '', '', '', ''],
     ]);
     expect(text(panel('Moves'))).toContain('A gain is a share of the link’s need, or of its top rate where that is not known.');
+  });
+
+  it('says that there are older ones, and shows them on request', async () => {
+    const shown = world.find('rl-tower');
+    shown.moves = Array.from({ length: 205 }, (_, index) => ({ at: NOW - (index + 1) * 60_000, from: channel(5755), to: channel(5805), by: 'unknown' as const }));
+    await open();
+    expect(text(panel('Moves'))).toContain('The latest 200 are shown.');
+    await press('Show older moves', panel('Moves'));
+    expect(world.asked('radio.history')).toHaveLength(2);
+    expect(text(panel('Moves'))).not.toContain('are shown.');
+    expect(controls('Show older moves')).toEqual([]);
+  });
+
+  it('keeps what it had when it could not be read again, and says so', async () => {
+    await open();
+    world.overrides['radio.history'] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+    emit('radio.moved', { link_id: 'rl-tower' });
+    await later(3_000);
+    expect(rowsOf('Moves of this link')).toHaveLength(3);
+    expect(text(panel('Moves'))).toContain('The history could not be read again (the store is busy).');
   });
 
   it('explains no figure where there is none', async () => {

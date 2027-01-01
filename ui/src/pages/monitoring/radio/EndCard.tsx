@@ -280,7 +280,7 @@ function RadioFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
     { label: 'Country', value: radio.country ? airText(radio.country) : 'Not read' },
     { label: 'Installed', value: radio.installation ? airText(radio.installation) : 'Not read' },
     { label: 'Power', value: radio.tx_power_dbm == null ? 'Not read' : dbm(radio.tx_power_dbm) },
-    ...(radio.managed_by && radio.managed_by !== 'none' ? [{ label: 'Managed by', value: radio.managed_by }] : []),
+    ...(radio.managed_by && radio.managed_by !== 'none' ? [{ label: 'Managed by', value: airText(radio.managed_by) }] : []),
   ];
   return (
     <details className={styles.disclosure}>
@@ -292,5 +292,5 @@ function RadioFacts({ detail, side }: { detail: LinkDetail; side: Side }) {
 
 function configured(frequency: string | null | undefined, width: string | null | undefined): string {
   if (!frequency && !width) return 'Not read';
-  return [frequency, width].filter(Boolean).join(', ');
+  return airText([frequency, width].filter(Boolean).join(', '));
 }
