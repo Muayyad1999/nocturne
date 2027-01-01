@@ -483,7 +483,10 @@ fn place_told(all: &Claims<'_>) -> Option<PlaceTold> {
     all.claims
         .iter()
         .filter(|claim| claim.question == Question::PlaceTold)
-        .min_by(|a, b| in_order(a, b))
+        .min_by(|a, b| {
+            let key = |claim: &Claim<'_>| (claim.strength, Reverse(claim.seen.at));
+            key(a).cmp(&key(b)).then_with(|| in_order(a, b))
+        })
         .map(|claim| PlaceTold {
             text: claim.answers[0].clone().into_owned(),
             at: claim.seen.at,

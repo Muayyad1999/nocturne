@@ -6,6 +6,7 @@
 
 use crate::claims::Claims;
 use crate::identity::{Do, Identity, Question, Said, Step, Word};
+use crate::kind::Kind;
 use crate::observation::{Observation, State};
 use crate::packs::Packs;
 use crate::say::{called, list};
@@ -34,15 +35,20 @@ pub(crate) fn step(packs: &Packs, identity: &Identity, all: &Claims<'_>) -> Opti
         })
     };
     if identity.careful {
-        let kinds = identity.kind.values();
-        let names: Vec<&str> = kinds
+        // Only those that ask for the care: of "a printer or a controller"
+        // nobody has to be careful with the printer.
+        let names: Vec<String> = identity
+            .kind
+            .values()
             .iter()
-            .map(|kind| packs.name_of(Question::Kind, kind))
+            .filter_map(|kind| Kind::from_id(kind))
+            .filter(|kind| kind.careful())
+            .map(Kind::a)
             .collect();
         let looks = if names.is_empty() {
             "a machine or a building may depend on it".to_owned()
         } else {
-            format!("it may be a {}", list(&names, "or a "))
+            format!("it may be {}", list(&names, "or"))
         };
         return step(
             Do::SayWhatItIs,

@@ -12,7 +12,9 @@ use std::sync::Arc;
 use serde_yaml_ng::Value;
 
 use super::sheet::{Node, Sheet, nearest};
-use super::{Case, Expect, FieldSource, Maker, Mark, ModelNames, Parts, RULES_MAX, Source};
+use super::{
+    Case, Expect, FieldSource, Maker, Mark, ModelNames, PATTERNS_MAX, Parts, RULES_MAX, Source,
+};
 use crate::finder::{
     Answer as AnswerForm, AnswerExample, As, Ask, Finder, Form, Head, Hear, Spot, StateWords, Take,
     To, WebQuestion, mac,
@@ -490,12 +492,29 @@ fn kind(node: &Node<'_>, text: &str) -> Option<Kind> {
 
 fn pattern(node: &Node<'_>, any_case: bool) -> Option<Pattern> {
     let text = node.text("a pattern")?;
-    let pattern = Pattern::new(&text, any_case);
+    usable(node, Pattern::new(&text, any_case))
+}
+
+fn usable(node: &Node<'_>, pattern: Pattern) -> Option<Pattern> {
     if node.is_proven() {
         return Some(pattern);
     }
+    if node.patterns() > PATTERNS_MAX {
+        // Told once; the rest would only take the time to find it out again.
+        return None;
+    }
     match pattern.check() {
-        Ok(_) => Some(pattern),
+        Ok(size) => {
+            if node.add_pattern(size) > PATTERNS_MAX {
+                node.wrong(format!(
+                    "up to here its patterns take more than {} MiB together: write them shorter, `[a-z]` takes \
+                     a hundredth of `\\w`",
+                    PATTERNS_MAX / 1024 / 1024
+                ));
+                return None;
+            }
+            Some(pattern)
+        }
         Err(why) => {
             node.wrong(format!("the pattern cannot be used: {why}"));
             None
@@ -753,10 +772,8 @@ fn one_test(at: &Node<'_>, name: &str, any_case: bool) -> Option<Test> {
         "re_table" => {
             let mut rows = Vec::new();
             for (text, row) in at.pairs("a table of patterns") {
-                let pattern = Pattern::new(&text, any_case);
-                match pattern.check() {
-                    Ok(_) => rows.push((pattern, row.texts("an answer"))),
-                    Err(why) => row.wrong(format!("the pattern `{text}` cannot be used: {why}")),
+                if let Some(pattern) = usable(&row, Pattern::new(&text, any_case)) {
+                    rows.push((pattern, row.texts("an answer")));
                 }
             }
             if rows.is_empty() {
@@ -1060,10 +1077,8 @@ fn read_finder(parts: &Parts, node: &Node<'_>, from: From<'_>) -> Option<Finder>
     let text = match node.get("text") {
         Some(at) => {
             let text = at.text("the words of the question")?;
-            if let Some(word) = carries_a_login(&text) {
-                at.wrong(format!(
-                    "a question carries no login, and this one holds `{word}`"
-                ));
+            if let Some(why) = not_to_be_asked(&text) {
+                at.wrong(why);
                 return None;
             }
             text
@@ -1114,6 +1129,14 @@ fn read_finder(parts: &Parts, node: &Node<'_>, from: From<'_>) -> Option<Finder>
         return None;
     };
     let bytes_are = bytes(&at)?;
+    // The whole packet and not only its `text`: `head` is bytes as well, and
+    // nobody reads a password in them.
+    if let Some(word) = carries_a_login(&String::from_utf8_lossy(&bytes_are)) {
+        at.wrong(format!(
+            "a question carries no login, and this one holds `{word}`"
+        ));
+        return None;
+    }
     let Some(at) = node.get("example") else {
         node.wrong("a finder shows an answer and what is read from it: `example` is missing");
         return None;
@@ -1523,10 +1546,8 @@ fn read_web_question(parts: &Parts, node: &Node<'_>, from: From<'_>) -> Option<W
     let body = match node.get("body") {
         Some(at) => {
             let body = at.text("a body")?;
-            if let Some(word) = carries_a_login(&body) {
-                at.wrong(format!(
-                    "a question carries no login, and this one holds `{word}`"
-                ));
+            if let Some(why) = not_to_be_asked(&body) {
+                at.wrong(why);
                 return None;
             }
             if !post {
@@ -1580,12 +1601,16 @@ fn is_harmless_path(path: &str) -> Result<(), String> {
     if let Some(odd) = odd {
         return Err(format!("a path does not hold {odd:?}"));
     }
-    if let Some((_, query)) = path.split_once('?')
-        && let Some(word) = carries_a_login(query)
-    {
+    if let Some(hidden) = hides_letters(path) {
         return Err(format!(
-            "a question carries no login, and this one holds `{word}`"
+            "a path is written so that a person can read what is asked: `{hidden}` hides a letter"
         ));
+    }
+    // Behind the question mark only: `/Security/users` is a page and no login.
+    if let Some((_, query)) = path.split_once('?')
+        && let Some(why) = not_to_be_asked(query)
+    {
+        return Err(why);
     }
     Ok(())
 }
@@ -1622,6 +1647,39 @@ fn carries_a_login(text: &str) -> Option<String> {
     text.split(|letter: char| !letter.is_ascii_alphanumeric())
         .map(str::to_ascii_lowercase)
         .find(|word| WORDS.contains(&word.as_str()))
+}
+
+/// What the other end reads otherwise than a person who looks a question over:
+/// `%70`, `\u0070` and `&#112;` are all a `p`. Nothing a question needs has to
+/// be written so, and a login could hide behind it.
+fn hides_letters(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let hidden = bytes.iter().enumerate().find_map(|(at, _)| {
+        let rest = &bytes[at..];
+        match rest {
+            [b'%', high, low, ..] => {
+                let letter = *hex::decode([*high, *low]).ok()?.first()?;
+                (letter.is_ascii_alphanumeric() || matches!(letter, b'%' | b'?'))
+                    .then_some(&rest[..3])
+            }
+            [b'\\', b'u' | b'x', ..] => Some(&rest[..2]),
+            [b'&', b'#', ..] => Some(&rest[..2]),
+            _ => None,
+        }
+    })?;
+    Some(String::from_utf8_lossy(hidden).into_owned())
+}
+
+/// Why this must not be sent to a device nobody chose a login for.
+fn not_to_be_asked(text: &str) -> Option<String> {
+    if let Some(word) = carries_a_login(text) {
+        return Some(format!(
+            "a question carries no login, and this one holds `{word}`"
+        ));
+    }
+    hides_letters(text).map(|hidden| {
+        format!("a question is written so that a person can read what is asked: `{hidden}` hides a letter")
+    })
 }
 
 // ------------------------------------------------------------- whole devices

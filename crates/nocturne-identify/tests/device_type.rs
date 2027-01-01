@@ -152,6 +152,34 @@ fn what_was_asked_and_does_not_speak_it_is_not_offered_it() {
     );
 }
 
+/// Port 80 says no and port 8080 says yes, and which was asked last is chance.
+#[test]
+fn what_speaks_it_on_one_port_is_offered_it_whatever_the_others_say() {
+    let on = |port: &str, answers: bool, ago: i64| {
+        Observation::value(
+            "onvif.answers",
+            answers,
+            NOW - ago,
+            &format!("192.0.2.31:{port}"),
+        )
+    };
+    let camera = seen("onvif.scope.hardware", "M1065-LW");
+    for (offers, answers) in [
+        (true, [on("8080", true, 1000), on("80", false, 0)]),
+        (true, [on("80", false, 0), on("8080", true, 1000)]),
+        (false, [on("8080", true, 1000), on("8080", false, 0)]),
+        // Two answers of one moment: the same whoever comes first.
+        (true, [on("80", false, 0), on("80", true, 0)]),
+        (true, [on("80", true, 0), on("80", false, 0)]),
+    ] {
+        let person = seen("person.kind", "camera");
+        let all = [&answers[..], &[camera.clone(), person]].concat();
+        let choice = chosen(&all);
+        let found = offered(&choice).contains(&"onvif_camera");
+        assert_eq!(found, offers, "{answers:?}: {choice:?}");
+    }
+}
+
 #[test]
 fn signs_are_no_reason_to_choose() {
     let signs = [

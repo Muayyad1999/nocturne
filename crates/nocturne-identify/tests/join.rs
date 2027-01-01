@@ -192,9 +192,9 @@ fn the_shared_address_of_two_routers_joins_nothing() {
 
 #[test]
 fn a_name_joins_within_its_network_unless_it_is_everybodys() {
-    let reverse = [seen("dns.reverse", "Kasse-3.shop.example")];
+    let windows = [seen("snmp.sys_name", "Kasse-3.shop.example")];
     let lease = [seen("dhcp.host_name", "kasse-3")];
-    let here = [at(None, &reverse), at(None, &lease)];
+    let here = [at(None, &windows), at(None, &lease)];
     assert_eq!(groups(&join(&here)), [vec![0, 1]]);
     let elsewhere = Sighting {
         network: "10.9.0.0/16",
@@ -206,6 +206,32 @@ fn a_name_joins_within_its_network_unless_it_is_everybodys() {
         let any = [seen("dhcp.host_name", name)];
         let joined = join(&[at(None, &any), at(None, &any)]);
         assert_eq!(groups(&joined), [vec![0], vec![1]], "{name}");
+    }
+}
+
+/// The name server names an address and not a thing. A till that took over the
+/// address of an old printer also took over its name there.
+#[test]
+fn the_name_of_an_address_joins_nothing() {
+    let printer = [
+        seen("dns.reverse", "drucker-2.shop.example"),
+        seen("ipp.make_and_model", "Kyocera ECOSYS M2040dn"),
+    ];
+    let till = [
+        seen("dns.reverse", "drucker-2.shop.example"),
+        seen("dhcp.host_name", "kasse-3"),
+    ];
+    let joined = join(&[at(None, &printer), at(None, &till)]);
+    assert_eq!(groups(&joined), [vec![0], vec![1]]);
+}
+
+/// Boxes that were never given a number all say the same one.
+#[test]
+fn a_serial_number_of_zeros_joins_nothing() {
+    for none in ["000000000000", "0", "XXXXXXXX", "To be filled by O.E.M."] {
+        let it = [seen("maker.brand", "Dahua"), seen("maker.serial", none)];
+        let joined = join(&[at(None, &it), at(None, &it)]);
+        assert_eq!(groups(&joined), [vec![0], vec![1]], "{none}");
     }
 }
 
@@ -226,6 +252,19 @@ fn what_is_simulated_is_never_joined_with_what_is_real() {
     };
     let joined = join(&[real, in_lab, in_another, in_lab]);
     assert_eq!(groups(&joined), [vec![0], vec![1, 3], vec![2]]);
+
+    // Not even when somebody calls a real network like a lab.
+    let name = [seen("dhcp.host_name", "kasse-3")];
+    let real = Sighting {
+        network: "lab lab_1/office",
+        ..at(None, &name)
+    };
+    let in_lab = Sighting {
+        network: "office",
+        lab: Some("lab_1"),
+        ..real
+    };
+    assert_eq!(groups(&join(&[real, in_lab])), [vec![0], vec![1]]);
 }
 
 #[test]
@@ -257,6 +296,42 @@ fn a_list_joins_only_what_it_calls_connected() {
     let it = at(Some("3c:ef:8c:00:00:01"), &camera);
     assert_eq!(groups(&join(&[it, at(None, &yes)])), [vec![0, 1]]);
     assert_eq!(groups(&join(&[it, at(None, &no)])), [vec![0], vec![1]]);
+
+    // What holds is the last it said, and only for what it said with it.
+    let told = |field: &str, value: serde_json::Value, ago: i64| {
+        Observation::value(field, value, NOW - ago, "NVR-1").told()
+    };
+    let mac = |ago| told("told.mac", "3c:ef:8c:00:00:01".into(), ago);
+    let connected = |yes: bool, ago| told("told.connected", yes.into(), ago);
+    for (joins, list) in [
+        (
+            true,
+            [mac(DAY), connected(true, DAY), connected(false, 2 * DAY)],
+        ),
+        (false, [mac(DAY), connected(true, DAY), connected(false, 0)]),
+        // The channel has another camera since.
+        (
+            false,
+            [
+                mac(DAY),
+                connected(true, DAY),
+                told("told.mac", "3c:ef:8c:00:00:02".into(), 0),
+            ],
+        ),
+        (false, [mac(DAY), connected(true, 0), connected(false, DAY)]),
+        // A source that writes the word and not the value.
+        (
+            true,
+            [
+                mac(0),
+                told("told.connected", "true".into(), 30_000),
+                connected(false, DAY),
+            ],
+        ),
+    ] {
+        let joined = join(&[it, at(None, &list)]);
+        assert_eq!(joined.things.len() == 1, joins, "{list:?}");
+    }
 }
 
 #[test]

@@ -47,6 +47,11 @@ pub const PACK_MAX: usize = 2 * 1024 * 1024;
 /// The most rules one pack may hold.
 pub const RULES_MAX: usize = 20_000;
 
+/// How much memory the patterns of one pack may take together when all of
+/// them are in use, in bytes. One alone is held small, and thousands of small
+/// ones would still fill a machine. The bundled ones stay below a tenth.
+pub const PATTERNS_MAX: usize = 512 * 1024 * 1024;
+
 /// The bundled files, by the names they have in `data/`.
 const BUNDLED: &[(&str, &str)] = &[
     ("fields.yaml", include_str!("../../data/fields.yaml")),
@@ -301,6 +306,12 @@ pub fn load(folder: &Path) -> Result<Packs, Refused> {
     // A folder gives its files in any order; the first rule of two that say
     // the same must be the same one on every machine.
     files.sort();
+    if files.is_empty() {
+        // The wrong folder, and not a pack with nothing in it: everything
+        // would be unknown from here on, and nobody would be told why.
+        let says = "it holds no pack: there is no `.yaml` file in it".to_owned();
+        return Err(Refused::whole(&name, says));
+    }
     let mut sheets = Vec::new();
     for (file, path) in files {
         let size = std::fs::metadata(&path)

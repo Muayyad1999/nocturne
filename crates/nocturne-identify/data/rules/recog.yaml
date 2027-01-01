@@ -365,10 +365,10 @@ rules:
      gives: {brand: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS XR Software',
      match: ['Cisco IOS XR Software (Cisco IOS XRv Series),  Version 4.3.2[Default]', 'Cisco IOS XR Software (ASR9K), Version 7.4.1  Copyright (c) 2013-2021 by Cisco Systems, Inc.']}
   - {id: recog_sysdescr_4d14bba5, see: snmp.sys_descr, re: '^Cisco IOS Software.*(?:Virtual XE Software|IOS-XE Software|IOSXE).*Version (?:[\w.()]*)',
-     gives: {brand: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS XE Software',
+     gives: {brand: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS XE Software',
      match: ['Cisco IOS Software [Everest], Virtual XE Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 16.6.8, RELEASE SOFTWARE (fc3)', 'Cisco IOS Software, IOS-XE Software (PPC_LINUX_IOSD-ADVENTERPRISEK9-M), Version 15.1(3)S2, RELEASE SOFTWARE (fc1)', 'Cisco IOS Software [Dublin], Catalyst L3 Switch Software (CAT9K_LITE_IOSXE), Version 17.12.5, RELEASE SOFTWARE (fc5)']}
   - {id: recog_sysdescr_522c897b, see: snmp.sys_descr, re: '^Cisco (?:Internetwork Operating System|IOS) Software,? (?:\r|\n|.)+Version\s+(?:[^,]+),',
-     gives: {brand: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS',
+     gives: {brand: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS',
      match: ["Cisco Internetwork Operating System Software \r\nIOS (tm) C1700 Software (C1700-Y-M), Version 12.2(4)YB, EARLY DEPLOYMENT RELEASE SOFTWARE (fc1)\r\nSynched to technology version 12.2(6.8)T2\r\nTAC Support: http://www.cisco.com/tac\r\nCopyright (c) 1986-2002 by ci\n", "Cisco Internetwork Operating System Software \r\nIOS (tm) C2600 Software (C2600-I-M), Version 12.0(3)T3,  RELEASE SOFTWARE (fc1)\r\nCopyright (c) 1986-1999 by cisco Systems, Inc\r\n\nCompiled Thu 15-Apr-99 15:41 by kpma\n", "Cisco IOS Software, C1700 Software (C1700-ADVSECURITYK9-M), Version 12.3(11)YZ2, RELEASE SOFTWARE (fc2)\r\nTechnical Support: http://www.cisco.com/techsupport\r\nCopyright (c) 1986-2007 by Cisco Systems, Inc\r\nCompiled Wed 08-Aug-07 19:22 by dchih\n"]}
   - {id: recog_sysdescr_2ce13e72, see: snmp.sys_descr, re: '^Cisco Systems, Inc\. \S+[\r\n]+Cisco Catalyst Operating System Software, Version (?:\S+)[\r\n]+Copyright \(c\)',
      gives: {brand: cisco, kind: switch}, strength: C, from: recog, note: 'Cisco Catalyst - Inc variant',
@@ -728,10 +728,10 @@ rules:
      gives: {brand: juniper, kind: firewall, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper NetScreen ScreenOS Firewall',
      match: [{v: 'NetScreen-5GT version 6.2.0r4.0 (SN: 0064082005002928, Firewall+VPN)', model: '5GT', firmware: '6.2.0r4.0'}, {v: 'NetScreen-5GT version 5.4.0r3a.0 (SN: 0064092007003281, Firewall+VPN)', model: '5GT', firmware: '5.4.0r3a.0'}, {v: 'NetScreen-5GT version 5.4.0r2.0 (SN: 0064092005010968, Firewall+VPN)', model: '5GT', firmware: '5.4.0r2.0'}]}
   - {id: recog_sysdescr_6ea20449, see: snmp.sys_descr, re: '^Juniper (?P<g1>\S+) : (?P<g2>\d+\S+)$',
-     gives: {brand: juniper, kind: router, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router',
+     gives: {brand: juniper, kind: [router, switch, firewall], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router',
      match: [{v: 'Juniper WXC-1800 : 5.6.4.0', model: 'WXC-1800', firmware: '5.6.4.0'}, {v: 'Juniper WXC-1800 : 5.7.7.0', model: 'WXC-1800', firmware: '5.7.7.0'}, {v: 'Juniper WXC-250 : 5.7.7.0', model: 'WXC-250', firmware: '5.7.7.0'}]}
   - {id: recog_sysdescr_dec6c89f, see: snmp.sys_descr, re: '^Juniper Networks,Inc,(?P<g1>[^,]+),(?P<g2>[^,]+) \(build (?:\d+)\)$',
-     gives: {brand: juniper, kind: router, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router - build variant',
+     gives: {brand: juniper, kind: [router, switch, firewall], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router - build variant',
      match: [{v: 'Juniper Networks,Inc,MAG-4610,7.1R6 (build 20169)', model: 'MAG-4610', firmware: '7.1R6'}, {v: 'Juniper Networks,Inc,MAG-4610,7.1R7:HF2 (build 21415)', model: 'MAG-4610', firmware: '7.1R7:HF2'}, {v: 'Juniper Networks,Inc,MAG-4610,7.3R1:B2 (build 21317)', model: 'MAG-4610', firmware: '7.3R1:B2'}]}
   - {id: recog_sysdescr_6bd5255b, see: snmp.sys_descr, re: '^Juniper Standalone IDP device$',
      gives: {brand: juniper}, strength: C, from: recog, note: 'Juniper IDP',
@@ -740,10 +740,10 @@ rules:
      gives: {brand: juniper, kind: router, model: '${g1}'}, strength: B, from: recog, note: 'Juniper SRX',
      match: [{v: 'Juniper SRX', model: SRX}, {v: 'Juniper SRX 210H', model: 'SRX 210H'}, {v: 'Juniper SRX 240', model: 'SRX 240'}]}
   - {id: recog_sysdescr_8fce5c2f, see: snmp.sys_descr, re: '^Juniper Networks, Inc\. (?:(?:Dell|DELL) )?(?P<g1>\S+) internet router, kernel JUNOS (?P<g2>\S+?),? ',
-     gives: {brand: juniper, kind: router, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router - build path variant',
+     gives: {brand: juniper, kind: [router, switch, firewall], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router - build path variant',
      match: [{v: 'Juniper Networks, Inc. DELL J-EX4200-24T internet router, kernel JUNOS 11.1R3.5 #0: 2011-06-25 01:18:46 UTC builder@briath.juniper.net:/volume/build/junos/11.1/release/11.1R3.5/obj-powerpc/bsd/kernels/JUNIPER-EX/kernel Build date: 2011-06-25 01:01:37', model: 'J-EX4200-24T', firmware: '11.1R3.5'}, {v: 'Juniper Networks, Inc. ex4200-48p internet router, kernel JUNOS 11.4R1.6 #0: 2011-11-15 11:14:01 UTC builder@evenath.juniper.net:/volume/build/junos/11.4/release/11.4R1.6/obj-powerpc/bsd/kernels/JUNIPER-EX/kernel Build date: 2011-11-15 10:35:08 UTC C', model: 'ex4200-48p', firmware: '11.4R1.6'}, {v: 'Juniper Networks, Inc. t640 internet router, kernel JUNOS 9.2R4.4 #0: 2009-05-27 07:54:10 UTC builder@amalath.juniper.net:/volume/build/junos/9.2/release/9.2R4.4/obj-i386/sys/compile/JUNIPER Build date: 2009-05-27 08:11:51 UTC Copyright (c) 1996-2009', model: t640, firmware: '9.2R4.4'}]}
   - {id: recog_sysdescr_09da2232, see: snmp.sys_descr, re: '^Juniper Networks, Inc\. (?:\S+) \[(?P<g1>\S+)\] internet router, kernel JUNOS (?P<g2>\S+?),? ',
-     gives: {brand: juniper, kind: router, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router - bracketed model variant',
+     gives: {brand: juniper, kind: [router, switch, firewall], model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Router - bracketed model variant',
      match: [{v: 'Juniper Networks, Inc. JNP10003 [MX10003] internet router, kernel JUNOS 23.4R2.13, Build date: 2024-07-05 17:12:30 UTC Copyright (c) 1996-2024 Juniper Networks, Inc.', model: MX10003, firmware: '23.4R2.13'}]}
   - {id: recog_sysdescr_434c31c2, see: snmp.sys_descr, re: '^Juniper Networks, Inc\. (?P<g1>\S+) Ethernet Switch, kernel JUNOS (?P<g2>\S+?),? ',
      gives: {brand: juniper, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Juniper Ethernet Switch',
@@ -1222,8 +1222,8 @@ rules:
   - {id: recog_sysdescr_3a378583, see: snmp.sys_descr, re: '^TOSHIBA TEC (?P<g1>B\S+)$',
      gives: {brand: toshiba, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Toshiba TEC Printer',
      match: [{v: 'TOSHIBA TEC B-FV4', model: 'B-FV4'}]}
-  - {id: recog_sysdescr_845a7251, see: snmp.sys_descr, re: '^(?P<g1>TrueNAS|FreeNAS)-(?P<g2>\S+) \((?:\S+)\)\. Hardware: (?:\S+) ',
-     gives: {brand: ixsystems, kind: storage, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'TrueNAS/FreeNAS Device',
+  - {id: recog_sysdescr_845a7251, see: snmp.sys_descr, re: '^(?:TrueNAS|FreeNAS)-(?P<g2>\S+) \((?:\S+)\)\. Hardware: (?:\S+) ',
+     gives: {brand: ixsystems, kind: storage, firmware: '${g2}'}, strength: B, from: recog, note: 'TrueNAS/FreeNAS Device',
      match: [{v: 'FreeNAS-11.3-U3.2 (1e9dd3b3e2). Hardware: amd64 Intel(R) Xeon(R) CPU E3-1230 v6 @ 3.50GHz running at 3504. Software: FreeBSD 11.3-RELEASE-p9 (revision 199506)', firmware: '11.3-U3.2'}, {v: 'TrueNAS-12.0-U4.1 (fb0389beb0). Hardware: amd64 Intel(R) Xeon(R) CPU E5-1620 v3 @ 3.50GHz running at 3491 MHz. Software: FreeBSD 12.2-RELEASE-p6 (revision 199506)', firmware: '12.0-U4.1'}]}
   - {id: recog_sysdescr_cc9c177c, see: snmp.sys_descr, re: '^(?P<g1>UAP-[^\s]+) (?:[0-9][.a-zA-Z0-9\-]+)$',
      gives: {brand: ubiquiti, kind: access_point, model: '${g1}'}, strength: B, from: recog, note: 'Ubiquiti Wireless UAP',
@@ -3885,13 +3885,13 @@ rules:
      match: ['FbxWSD/1.0']}
   # ---- http_wwwauth: 54 rules
   - {id: recog_realm_bd8a8784, see: http.realm, re: '^(?:access)$',
-     gives: {builder: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS 11.x',
+     gives: {builder: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS 11.x',
      match: [access]}
   - {id: recog_realm_59b7dcc7, see: http.realm, re: '^(?:level[ _]15[ _]or[ _]view[ _]access)$',
-     gives: {builder: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS 12.x - view access variant',
+     gives: {builder: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS 12.x - view access variant',
      match: ['level_15 or view_access', level_15_or_view_access]}
   - {id: recog_realm_91fb35f6, see: http.realm, re: '^(?:level[ _]\d\d?[ _]access)$',
-     gives: {builder: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS 12.x',
+     gives: {builder: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS 12.x',
      match: [level_15_access, 'level 15 access']}
   - {id: recog_realm_6aaddf42, see: http.realm, re: '^(?:(?:NetVanta [^"]+))$',
      gives: {builder: adtran, kind: router}, strength: C, from: recog, note: 'ADTRAN Netvanta Router',
@@ -4455,7 +4455,7 @@ rules:
      gives: {builder: vmware}, strength: C, from: recog, note: 'VMware SRM',
      match: ['CN=SRM01,OU=SRM,O=VMware\, Inc.,L=Palo Alto,ST=California,C=US']}
   - {id: recog_subject_74f0b43a, see: tls.subject, re: '^CN=IOS-Self-Signed-Certificate-',
-     gives: {builder: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS Default Certificate',
+     gives: {builder: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS Default Certificate',
      match: ['CN=IOS-Self-Signed-Certificate-4163115936']}
   - {id: recog_subject_f72f5ad5, see: tls.subject, re: '^CN=default(?: [A-Z]+)?,OU=NS Internal,O=Citrix ANG,L=San Jose,ST=California,C=US$',
      gives: {builder: citrix}, strength: C, from: recog, note: 'Citrix Netscaler (later renamed to Citrix ADC)',

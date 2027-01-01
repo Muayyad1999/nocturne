@@ -27,6 +27,9 @@ pub(crate) fn reason(packs: &Packs, claim: &Claim<'_>, outweighed: bool) -> Reas
         says.push_str(": ");
         says.push_str(&meaning);
     }
+    if claim.unchecked {
+        says.push_str("; not checked: it does not say that this one is connected");
+    }
     if outweighed {
         says.push_str("; something seen since then says otherwise");
     }
@@ -175,7 +178,9 @@ fn mark(text: &str) -> String {
     if is_number {
         quote(text, QUOTED)
     } else {
-        format!("“{}”", quote(text, QUOTED))
+        // Our own quotation marks inside it would end the quotation early, and
+        // what stands behind them would read as ours.
+        format!("“{}”", quote(text, QUOTED).replace(['“', '”'], "\""))
     }
 }
 
@@ -202,9 +207,6 @@ fn meaning(packs: &Packs, claim: &Claim<'_>) -> Option<String> {
     };
     Some(match (&claim.how, claim.question) {
         (How::Says | How::NamesMaker | How::Belongs, _) => return None,
-        (How::SaysUnchecked, _) => {
-            "not checked, it does not say that this one is connected".to_owned()
-        }
         (How::Mostly(maker), _) => {
             format!("{} makes above all {}", maker.name, many(&maker.mostly))
         }

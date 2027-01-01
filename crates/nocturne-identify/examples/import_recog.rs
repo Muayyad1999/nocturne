@@ -120,6 +120,10 @@ const SYSTEMS: &[&str] = &[
     "screenos",
 ];
 
+/// Programs Recog puts where the product stands. A person may have put one on
+/// any computer: it is no model, and rules of our own make a name of it.
+const PROGRAMS: &[&str] = &["TrueNAS", "FreeNAS", "pfSense", "OPNsense"];
+
 /// What Recog calls a product where it knows only what sort of thing it is.
 const NO_MODEL: &[&str] = &[
     "SIP Gateway",
@@ -689,7 +693,17 @@ fn gives(file: &File, from: &Fingerprint, packs: &Packs, groups: usize, told: &m
         answers.push(("kind", kinds));
     }
     if strength == Strength::B {
-        answers.extend(model.map(|model| ("model", vec![model])));
+        let program = from.examples.iter().any(|(_, said)| {
+            ["hw.product", "os.product"].iter().any(|name| {
+                said.get(*name)
+                    .is_some_and(|name| PROGRAMS.contains(&name.as_str()))
+            })
+        });
+        answers.extend(
+            model
+                .filter(|model| !program && !PROGRAMS.contains(&model.as_str()))
+                .map(|model| ("model", vec![model])),
+        );
         let own = |name: &str| match from.params.get(name) {
             Some(Param::Group(group)) if *group <= groups => Some(format!("${{g{group}}}")),
             _ => None,
@@ -828,6 +842,15 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
                 .and_then(|id| packs.maker(id))
                 .is_some_and(|maker| maker.mostly.contains(&LabelPrinter));
             vec![if labels { LabelPrinter } else { Printer }]
+        }
+        // Recog calls a system by what it ran on first. IOS runs switches and
+        // access points as well, and Junos tells the world that an EX4200 and
+        // an SRX are an "internet router".
+        "Router" if maker == Some("cisco") && has(&["cisco ios"]) && !has(&["ios xr", "sip"]) => {
+            vec![Router, Switch, AccessPoint]
+        }
+        "Router" if maker == Some("juniper") && has(&["juniper router"]) => {
+            vec![Router, Switch, Firewall]
         }
         "Router" | "Broadband Router" | "ADSL Router" | "ADSL Modem" | "DSL Modem"
         | "Cable Modem" | "DOCSIS Cable Modem" | "SD-WAN Appliance" | "WAN Accelerator" => {

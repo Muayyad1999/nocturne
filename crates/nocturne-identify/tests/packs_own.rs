@@ -157,6 +157,149 @@ finders:
     );
 }
 
+/// A finder that says gate? to port 4321, with something in it changed.
+fn finder(change: &[(&str, &str)]) -> String {
+    let mut text = "
+finders:
+  - id: gate_search
+    name: Search of the gates
+    finds: gates
+    from: idea
+    ask: {udp: 4321, to: [broadcast], again_ms: [1000], for_s: 5}
+    head: '00'
+    text: gate?
+    answer: {form: json}
+    one_is: maker.mac
+    fields: {maker.mac: mac}
+    bytes_are: '00676174653f'
+    example: {in: '{\"mac\":\"3c:ef:8c:00:00:01\"}', gives: {maker.mac: '3c:ef:8c:00:00:01'}}
+"
+    .to_owned();
+    for (from, to) in change {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    text
+}
+
+/// A question is one packet to a device nobody has chosen a login for. None
+/// may sign in, whatever it is dressed up as, and none goes to a printer.
+#[test]
+fn a_question_that_signs_in_or_prints_is_refused() {
+    let bundled = Packs::built_in();
+    bundled
+        .lay_over(&own(&finder(&[])))
+        .unwrap_or_else(|no| panic!("{no}"));
+    let web = |path: &str| {
+        format!("questions:\n  - {{id: gate_page, for: dahua, from: idea, get: '{path}'}}")
+    };
+    bundled
+        .lay_over(&own(&web("/cgi/info?action=users&of=%20")))
+        .unwrap_or_else(|no| panic!("{no}"));
+    let post = |body: &str| {
+        format!(
+            "questions:
+  - {{id: gate_page, for: dahua, from: idea, post: /info, body: '{body}'}}"
+        )
+    };
+    for (pack, word) in [
+        (
+            finder(&[("text: gate?", "text: 'gate password=1'")]),
+            "`password`",
+        ),
+        // The same in the bytes in front, where nobody reads it.
+        (
+            finder(&[
+                ("head: '00'", "head: '00 70617373776f7264 00'"),
+                ("'0067", "'0070617373776f72640067"),
+            ]),
+            "`password`",
+        ),
+        (finder(&[("udp: 4321", "udp: 9100")]), "9100"),
+        (finder(&[("udp: 4321", "udp: 9107")]), "9107"),
+        (web("/cgi/info?usr=admin"), "`usr`"),
+        (web("/cgi/info?a=1&%75s%72=admin"), "`%75` hides"),
+        (web("/cgi/info?%2575sr=admin"), "`%25` hides"),
+        (web("/cgi/info%3fusr=admin"), "`%3f` hides"),
+        (web("//elsewhere.example/info"), "no host"),
+        (web("http://elsewhere.example/info"), "no host"),
+        (web("/info HTTP/1.1"), "does not hold"),
+        (web("/@elsewhere.example"), "does not hold"),
+        (post(r#"{"login": "x"}"#), "`login`"),
+        (post(r#"{"p\u0061ssword": "x"}"#), "hides a letter"),
+        (post("<p&#97;ssword>x</p&#97;ssword>"), "hides a letter"),
+    ] {
+        let told = mistakes(&pack).join("\n");
+        assert!(told.contains(word), "{pack}\n{told}");
+    }
+}
+
+/// Of two makers under one name the first would answer for both, and nobody
+/// would know why the second never comes up.
+#[test]
+fn a_name_that_belongs_to_another_maker_is_told() {
+    for (claim, known) in [
+        ("says: [AXIS]", "axis"),
+        ("mac: [Zhejiang Dahua Technology]", "dahua"),
+        ("numbers: [14988]", "mikrotik"),
+    ] {
+        let told = mistakes(&format!(
+            "makers:\n  - {{id: gatewell, name: Gatewell, {claim}}}"
+        ));
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains("line 2") && told[0].contains(&format!("`{known}`")),
+            "{told:?}"
+        );
+    }
+}
+
+/// One short line each, and together as much memory as the machine has.
+#[test]
+fn patterns_that_would_fill_the_memory_are_refused() {
+    let rules: String = (0..300)
+        .map(|at| {
+            format!(
+                "  - {{id: big_{at}, see: http.title, re: '^(?:a{{300}}){{200}}{at}$', gives: {{kind: camera}}, \
+                 strength: E, from: idea, match: [x], reject: [y]}}\n"
+            )
+        })
+        .collect();
+    let told = mistakes(&format!("rules:\n{rules}"));
+    assert_eq!(told.len(), 1, "told once: {told:?}");
+    assert!(told[0].contains("take more than 512 MiB"), "{told:?}");
+}
+
+/// A wrong folder must not become a set of packs in which nothing is known.
+#[test]
+fn a_folder_without_a_pack_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("readme.txt"), "nothing here").unwrap();
+    let refused = packs::load(folder.path()).unwrap_err();
+    assert!(refused.to_string().contains("holds no pack"), "{refused}");
+}
+
+/// After an update a pack of one's own may no longer fit. It is left out and
+/// told, and the others work.
+#[test]
+fn at_the_start_a_pack_that_no_longer_fits_is_left_out_and_told() {
+    let shelf = Shelf::default();
+    let old = Own {
+        name: "old.yaml".to_owned(),
+        ..own("off: [a_rule_of_last_year]")
+    };
+    let refused = shelf.fill(vec![old, own(GATE)]);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].pack, "old.yaml");
+    let title = [seen("http.title", "Gatewell GW-20")];
+    assert_eq!(shelf.used().identify(&title, NOW).model.word, Word::Sure);
+    // And it does not come back with the next pack that is taken.
+    shelf
+        .remove("ours.yaml")
+        .unwrap_or_else(|no| panic!("{no}"));
+    assert_eq!(shelf.used().version(), Packs::built_in().version());
+}
+
 /// A rule that is switched off says nothing, and everything else goes on.
 #[test]
 fn a_rule_can_be_switched_off_by_its_name() {

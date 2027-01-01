@@ -24,7 +24,7 @@ use crate::spelling::{plain, tidy};
 /// Fields of one answer carry one time. This much apart they are still taken
 /// for one, so that a caller who asks the clock for each of them loses
 /// nothing: no channel of a recorder gets another camera within a minute.
-const ONE_ANSWER_MS: i64 = 60_000;
+const ONE_ANSWER_MS: u64 = 60_000;
 
 /// One observation's answer to one question: one of `answers`, and which of
 /// them is left open.
@@ -38,6 +38,9 @@ pub(crate) struct Claim<'a> {
     /// The parts of the value that count.
     pub shown: Vec<String>,
     pub how: How<'a>,
+    /// It comes from a device that keeps a list of others and does not say
+    /// that it checked this entry.
+    pub unchecked: bool,
 }
 
 /// How a claim follows from what was seen.
@@ -45,9 +48,6 @@ pub(crate) struct Claim<'a> {
 pub(crate) enum How<'a> {
     /// It says so itself.
     Says,
-    /// The same, by a device that keeps a list of others and does not say
-    /// that it checked this entry.
-    SaysUnchecked,
     /// The name is a maker's, or begins with one.
     NamesMaker,
     /// The MAC block or the number belongs to it.
@@ -100,9 +100,16 @@ pub(crate) fn claims<'a>(packs: &'a Packs, seen: &'a [Observation]) -> Claims<'a
     let mut all = Claims::default();
     sort_out(seen, &mut all);
     for seen in all.values.clone() {
+        let begin = all.claims.len();
         plain_statement(packs, seen, &mut all);
         registers(packs, seen, &mut all);
         rules(packs, seen, &mut all);
+        if let Some(weaker) = unchecked(packs, seen, &all.values) {
+            for claim in &mut all.claims[begin..] {
+                claim.strength = claim.strength.max(weaker);
+                claim.unchecked = true;
+            }
+        }
     }
     own_brands(packs, &mut all);
     model_names(packs, &mut all);
@@ -198,10 +205,6 @@ fn plain_statement<'a>(packs: &'a Packs, seen: &'a Observation, all: &mut Claims
             None => return,
         },
     };
-    let (strength, how) = match &source.holds_while {
-        Some((field, weaker)) if !holds(seen, field, &all.values) => (*weaker, How::SaysUnchecked),
-        _ => (strength, How::Says),
-    };
     let texts: Vec<String> = seen.texts().iter().map(|text| tidy(text)).collect();
     say(
         packs,
@@ -210,9 +213,22 @@ fn plain_statement<'a>(packs: &'a Packs, seen: &'a Observation, all: &mut Claims
         strength,
         source.family,
         seen,
-        how,
+        How::Says,
         all,
     );
+}
+
+/// What an entry of another device's list is worth at most, as long as that
+/// device does not say in the same answer that it is connected.
+fn unchecked(packs: &Packs, seen: &Observation, values: &[&Observation]) -> Option<Strength> {
+    let source = packs.parts().from.get(seen.source())?;
+    let (field, weaker) = source.holds_while.as_ref()?;
+    (!holds(seen, field, values)).then_some(*weaker)
+}
+
+/// Whether two observations of one way are parts of one answer.
+pub(crate) fn is_one_answer(a: &Observation, b: &Observation) -> bool {
+    a.at.abs_diff(b.at) <= ONE_ANSWER_MS
 }
 
 /// Whether another field of the same answer says `true`.
@@ -220,8 +236,8 @@ fn holds(seen: &Observation, field: &str, values: &[&Observation]) -> bool {
     values.iter().any(|other| {
         other.field == field
             && other.via == seen.via
-            && other.at.abs_diff(seen.at) <= ONE_ANSWER_MS.unsigned_abs()
-            && other.texts().iter().any(|text| text == "true")
+            && is_one_answer(other, seen)
+            && other.is_true()
     })
 }
 
@@ -255,12 +271,15 @@ fn say<'a>(
                 seen,
                 shown: vec![text.clone()],
                 how: How::NamesMaker,
+                unchecked: false,
             });
         };
         let answer: Cow<'a, str> = match question {
             Question::Kind => match Kind::from_id(&text) {
+                // "Unknown" is no answer, not even a person's: it would stand
+                // there as confirmed, and nobody would look any further.
+                Some(Kind::Unknown) | None => continue,
                 Some(kind) => Cow::Borrowed(kind.id()),
-                None => continue,
             },
             Question::Brand | Question::Builder => match packs.maker_of(&text) {
                 Some(maker) => Cow::Borrowed(maker.id.as_str()),
@@ -306,6 +325,7 @@ fn say<'a>(
             seen,
             shown,
             how,
+            unchecked: false,
         });
     }
 }
@@ -325,6 +345,13 @@ pub(crate) fn says_nothing(packs: &Packs, question: Question, text: &str) -> boo
     } else {
         question
     };
+    // "000000000000" is what a box says that was never given a number. Two of
+    // them would be one thing.
+    let mut letters = text.chars().filter(|letter| letter.is_alphanumeric());
+    let first = letters.next();
+    if question == Question::Serial && letters.all(|letter| Some(letter) == first) {
+        return true;
+    }
     packs
         .parts()
         .nothing
@@ -364,9 +391,7 @@ fn registers<'a>(packs: &'a Packs, seen: &'a Observation, all: &mut Claims<'a>) 
             // A private address was made up by the thing itself; whoever its
             // first letters are registered to has nothing to do with it.
             let private = all.values.iter().any(|other| {
-                other.field == "mac.local"
-                    && other.via == seen.via
-                    && other.texts().iter().any(|text| text == "true")
+                other.field == "mac.local" && other.via == seen.via && other.is_true()
             });
             if private {
                 return;
@@ -397,6 +422,7 @@ fn registers<'a>(packs: &'a Packs, seen: &'a Observation, all: &mut Claims<'a>) 
                 seen,
                 shown: shown.clone(),
                 how: How::Belongs,
+                unchecked: false,
             });
         }
         if !maker.mostly.is_empty() && family == Family::Mac {
@@ -412,6 +438,7 @@ fn registers<'a>(packs: &'a Packs, seen: &'a Observation, all: &mut Claims<'a>) 
                 seen,
                 shown,
                 how: How::Mostly(maker),
+                unchecked: false,
             });
         }
     }
@@ -494,6 +521,7 @@ fn answers<'a>(packs: &'a Packs, seen: &'a Observation, found: &Found<'a>, all: 
                     seen,
                     shown: Vec::new(),
                     how: How::Rule(rule),
+                    unchecked: false,
                 });
             }
         } else {

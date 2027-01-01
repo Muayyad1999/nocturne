@@ -34,6 +34,28 @@ rules:
      match: [{v: 'APC Switched Rack PDU (MB:v3.6.4 PF:v2.2.7 PN:apc_hw02_aos_227.bin AF1:v2.2.0 AN1:apc_hw02_rpdu_220.bin MN:AP7900 HR:B2 SN: JA0410012030 MD:03/02/2004)', model: AP7900}],
      reject: ['APC Web/SNMP Management Card (MB:v3.6.4 PF:v2.5.0 PN:apc_hw02_aos_250.bin AF1:v2.5.1 AN1:apc_hw02_sy_251.bin MN:AP9619 HR:A10 SN: ZA0435001769 MD:08/30/2004)']}
 
+  # Cisco's IOS runs routers, switches and access points, and the word IOS tells nothing. The name of the image in brackets does.
+  - {id: cisco_switch_image, see: snmp.sys_descr,
+     re: '^Cisco (?:Internetwork Operating System|IOS) Software[^(]*(?:\(tm\)[^(]*)?\((?:C2(?:9[4567]|35)[0-9]|C3(?:5[56]|75)[0-9]|C1000|CAT[349])[0-9A-Z_]*-',
+     case: any, gives: {brand: cisco, kind: switch}, strength: C, from: known,
+     note: 'C2900 and C3825 are routers, and CAT9K_IOSXE also runs the controllers of its access points',
+     match: ['Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3, RELEASE SOFTWARE (fc3)',
+        'Cisco IOS Software, IOS-XE Software, Catalyst L3 Switch Software (CAT3K_CAA-UNIVERSALK9-M), Version 03.06.08E, RELEASE SOFTWARE (fc1)',
+        'Cisco Internetwork Operating System Software IOS (tm) C2950 Software (C2950-I6Q4L2-M), Version 12.1(22)EA4, RELEASE SOFTWARE (fc1)'],
+     reject: ['Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), Version 15.2(4)M3, RELEASE SOFTWARE (fc2)',
+        'Cisco IOS Software, C1240 Software (C1240-K9W7-M), Version 12.4(21a)JA1, RELEASE SOFTWARE (fc1)']}
+
+  # A program that anybody may put on any computer. Its maker is the brand; its own name is at least something to call the box by until
+  # it says a better one.
+  - {id: program_in_snmp, see: snmp.sys_descr, re: '^(?P<program>TrueNAS|FreeNAS)-[0-9]', gives: {label: '${program}'}, strength: E,
+     from: recog, match: [{v: 'FreeNAS-11.3-U3.2 (1e9dd3b3e2). Hardware: amd64 Intel(R) Xeon(R) CPU', label: FreeNAS}],
+     reject: ['Linux nas 5.10.0']}
+  - {id: program_in_certificate, see: tls.subject, re: '^CN=(?P<program>pfSense)-|^O=(?P<other>OPNsense)[,.]',
+     gives: {label: '${program}${other}'}, strength: E, from: recog,
+     match: [{v: 'CN=pfSense-58fb5b0b06777,O=pfSense webConfigurator Self-Signed Certificate,L=Locality,ST=State,C=US', label: pfSense},
+        {v: 'O=OPNsense,L=Middelharnis,ST=Zuid-Holland,C=NL', label: OPNsense}],
+     reject: ['CN=shop.example,O=Shop']}
+
   # ---- what it says to its neighbours
 
   - {id: lldp_telephone, see: lldp.capabilities, contains: telephone, gives: {kind: [phone, conference, intercom]}, strength: B,

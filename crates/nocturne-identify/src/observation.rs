@@ -157,6 +157,16 @@ impl Observation {
         self.field.split('.').next().unwrap_or_default()
     }
 
+    /// A field that says yes, in whatever form its source writes that.
+    pub(crate) fn is_true(&self) -> bool {
+        self.texts().iter().any(|text| text == "true")
+    }
+
+    /// The same for no.
+    pub(crate) fn is_false(&self) -> bool {
+        self.texts().iter().any(|text| text == "false")
+    }
+
     /// The texts a rule looks at: one for a plain value, one an entry for a
     /// list, none when there is no value.
     pub(crate) fn texts(&self) -> Vec<Cow<'_, str>> {

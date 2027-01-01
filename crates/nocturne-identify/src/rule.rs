@@ -17,6 +17,10 @@ use crate::identity::{Question, Strength};
 /// bundled packs stays below a third of it.
 const PATTERN_MAX: usize = 4 * 1024 * 1024;
 
+/// The sizes a pattern is measured in: the library tells only whether one
+/// stays below a limit.
+const SIZES: &[usize] = &[16 * 1024, 64 * 1024, 256 * 1024, 1024 * 1024, PATTERN_MAX];
+
 /// One rule of a pack.
 #[derive(Debug)]
 pub struct Rule {
@@ -128,28 +132,43 @@ impl Pattern {
         }
     }
 
-    /// Compiles it and says what is wrong with it.
-    pub fn check(&self) -> Result<Regex, String> {
+    /// Compiles it and says what is wrong with it, or how much memory it takes
+    /// at most.
+    pub fn check(&self) -> Result<usize, String> {
+        for size in SIZES {
+            match self.build(*size) {
+                Ok(_) => return Ok(*size),
+                Err(regex::Error::CompiledTooBig(_)) => {}
+                Err(_) => break,
+            }
+        }
+        self.compile().map(|_| PATTERN_MAX)
+    }
+
+    fn build(&self, limit: usize) -> Result<Regex, regex::Error> {
         RegexBuilder::new(&self.text)
             .case_insensitive(self.any_case)
-            .size_limit(PATTERN_MAX)
+            .size_limit(limit)
             .build()
-            .map_err(|error| match error {
-                regex::Error::CompiledTooBig(_) => "it would grow too large".to_owned(),
-                other => {
-                    // The reader draws the pattern with a mark below it; its
-                    // last line is the sentence.
-                    let text = other.to_string();
-                    let last = text.lines().last().unwrap_or_default();
-                    last.trim().trim_start_matches("error: ").to_owned()
-                }
-            })
+    }
+
+    fn compile(&self) -> Result<Regex, String> {
+        self.build(PATTERN_MAX).map_err(|error| match error {
+            regex::Error::CompiledTooBig(_) => "it would grow too large".to_owned(),
+            other => {
+                // The reader draws the pattern with a mark below it; its
+                // last line is the sentence.
+                let text = other.to_string();
+                let last = text.lines().last().unwrap_or_default();
+                last.trim().trim_start_matches("error: ").to_owned()
+            }
+        })
     }
 
     /// Ready for use. A pattern that does not compile never gets past the
     /// loading of its pack.
     pub fn regex(&self) -> Option<&Regex> {
-        self.compiled.get_or_init(|| self.check().ok()).as_ref()
+        self.compiled.get_or_init(|| self.compile().ok()).as_ref()
     }
 
     pub fn is_match(&self, text: &str) -> bool {

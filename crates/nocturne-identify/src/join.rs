@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::certainty::FRESH_MS;
+use crate::claims::is_one_answer;
 use crate::finder::mac;
 use crate::identity::{Identity, Word};
 use crate::observation::{Asked, Observation, State};
@@ -147,9 +148,10 @@ const OWN_MACS: &[&str] = &[
 /// worked out from the same observations.
 pub fn keys(sighting: &Sighting<'_>, identity: &Identity, now: i64) -> Vec<Key> {
     let mut keys = BTreeSet::new();
+    // Both worlds are named, so that no name of a network can look like a lab.
     let world = sighting
         .lab
-        .map_or(String::new(), |lab| format!("lab {lab}/"));
+        .map_or("real/".to_owned(), |lab| format!("lab {lab}/"));
     let mut add = |kind, text: String, shown: &str| {
         keys.insert(Key {
             kind,
@@ -213,9 +215,11 @@ pub fn keys(sighting: &Sighting<'_>, identity: &Identity, now: i64) -> Vec<Key> 
             "ssh.key" => add(KeyKind::SshKey, text.to_owned(), text),
             "tls.sha256" => add(KeyKind::TlsKey, letters(text), text),
             "dhcp.host_name" | "mdns.host" | "netbios.name" | "lldp.system_name"
-            | "cdp.system_name" | "snmp.sys_name" | "dns.reverse" => {
+            | "cdp.system_name" | "snmp.sys_name" => {
                 // The name without its domain: one source says it with, the
-                // next without.
+                // next without. What the name server says (`dns.reverse`) is no
+                // name of the thing but of its address, and the next box at
+                // that address inherits it.
                 let host = low.split('.').next().unwrap_or_default();
                 let is_address = host.bytes().all(|byte| byte.is_ascii_digit());
                 if host.len() >= 3 && !is_address && !COMMON_NAMES.contains(&host) {
@@ -347,19 +351,11 @@ fn counts(seen: &Observation) -> bool {
 }
 
 fn macs_of(sighting: &Sighting<'_>) -> BTreeSet<String> {
-    // What a list says of another device holds while the same list says that
-    // the device is connected.
-    let is_connected = |via: &str| {
-        sighting
-            .seen
-            .iter()
-            .any(|seen| seen.field == "told.connected" && seen.via == via && seen.value == true)
-    };
     let own = sighting
         .seen
         .iter()
         .filter(|seen| seen.state == State::Value && OWN_MACS.contains(&seen.field.as_str()))
-        .filter(|seen| seen.source() != "told" || is_connected(&seen.via))
+        .filter(|seen| seen.source() != "told" || is_connected(sighting.seen, seen))
         // A device with several lists them all in one answer.
         .flat_map(Observation::texts);
     sighting
@@ -370,6 +366,28 @@ fn macs_of(sighting: &Sighting<'_>) -> BTreeSet<String> {
         .filter_map(|text| mac(&text))
         .filter(|mac| !SHARED_MACS.iter().any(|shared| mac.starts_with(shared)))
         .collect()
+}
+
+/// What a list says of another device holds while the same list says in the
+/// same answer that the device is connected, and until it says something
+/// newer: a channel gets another camera.
+fn is_connected(all: &[Observation], told: &Observation) -> bool {
+    let newest = |field: &str| {
+        all.iter()
+            .filter(|seen| seen.field == field && seen.via == told.via)
+            .filter(|seen| seen.state == State::Value)
+            .map(|seen| seen.at)
+            .max()
+    };
+    let last = newest("told.connected");
+    newest(&told.field) == Some(told.at)
+        && all.iter().any(|seen| {
+            seen.field == "told.connected"
+                && seen.via == told.via
+                && Some(seen.at) == last
+                && seen.is_true()
+                && is_one_answer(seen, told)
+        })
 }
 
 /// Whether an address was made up by the thing itself: the second bit of its

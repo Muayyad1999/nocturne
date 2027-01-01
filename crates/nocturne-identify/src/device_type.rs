@@ -7,6 +7,8 @@
 //! wrong one would read nonsense for months; both are offered with their
 //! reasons, and the first signed-in reading or a person decides.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{Identity, Question, Said, Word};
@@ -177,10 +179,23 @@ fn speaks(packs: &Packs, seen: &[Observation], protocol: Speaks) -> Option<Strin
         // login above all.
         Speaks::Rtsp => &["rtsp.status"],
     };
-    let heard = seen
+    // The newest answer of every way, because a thing that does not answer on
+    // one port may well do so on the next. Of two answers of one moment the
+    // one that is no `false` counts, whichever came first in the list.
+    let mut newest: BTreeMap<&str, (i64, bool, String)> = BTreeMap::new();
+    for one in seen
         .iter()
         .filter(|one| fields.contains(&one.field.as_str()) && one.state == State::Value)
-        .max_by_key(|one| one.at)?;
-    // `false` is the answer of something that was asked and does not.
-    (heard.value != serde_json::Value::Bool(false)).then(|| crate::say::seen(packs, heard))
+    {
+        // `false` is the answer of something that was asked and does not.
+        let does = !one.is_false();
+        let heard = (one.at, does, crate::say::seen(packs, one));
+        let known = newest.entry(&one.via).or_insert_with(|| heard.clone());
+        *known = heard.max(known.clone());
+    }
+    newest
+        .into_values()
+        .filter(|(_, does, _)| *does)
+        .max()
+        .map(|(_, _, says)| says)
 }

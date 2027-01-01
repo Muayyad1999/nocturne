@@ -8,7 +8,7 @@
 //! place then comes from the real reader, and not from counting lines beside
 //! it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 
 use serde::Deserialize;
@@ -69,6 +69,8 @@ pub(crate) struct Sheet {
     /// see that they compile would be most of the time of the start.
     proven: bool,
     found: RefCell<Vec<(Place, String)>>,
+    /// What its patterns take together, in bytes.
+    patterns: Cell<usize>,
 }
 
 impl Sheet {
@@ -79,6 +81,7 @@ impl Sheet {
             text: text.replace("\r\n", "\n"),
             proven: false,
             found: RefCell::new(Vec::new()),
+            patterns: Cell::new(0),
         }
     }
 
@@ -181,6 +184,17 @@ impl<'p> Node<'p> {
     /// Whether what takes long to check has been checked before.
     pub fn is_proven(&self) -> bool {
         self.sheet.proven
+    }
+
+    /// What the patterns of its sheet take so far.
+    pub fn patterns(&self) -> usize {
+        self.sheet.patterns.get()
+    }
+
+    /// One pattern more, and what all of them take now.
+    pub fn add_pattern(&self, size: usize) -> usize {
+        self.sheet.patterns.set(self.patterns() + size);
+        self.patterns()
     }
 
     pub fn place(&self) -> Place {

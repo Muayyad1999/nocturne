@@ -423,6 +423,138 @@ fn a_list_from_before_the_last_swap_says_nothing_about_the_new_camera() {
     assert_eq!(identify(&two).model.word, Word::Unknown);
 }
 
+/// What follows from an unchecked list is as little checked as the list.
+#[test]
+fn what_follows_from_an_unchecked_list_says_that_it_is_unchecked() {
+    let model = "Hikvision DS-2CD2143G0-I";
+    let list = [seen("told.model", model).told()];
+    let identity = identify(&list);
+    for question in [
+        Question::Kind,
+        Question::Brand,
+        Question::Builder,
+        Question::Model,
+    ] {
+        let said = identity.said(question).unwrap();
+        assert_eq!(said.word, Word::Unknown, "{question:?}");
+        assert!(!said.why.is_empty(), "{question:?}");
+        for why in &said.why {
+            assert!(why.says.contains("not checked"), "{question:?}: {why:?}");
+        }
+    }
+    let connected = seen("told.connected", true).told();
+    let identity = identify(&[list[0].clone(), connected.clone()]);
+    assert_eq!(answer(&identity.brand), (Some("hikvision"), Word::Sure));
+    assert!(!identity.model.why[0].says.contains("not checked"));
+    // "Connected" of another minute was said of whatever hung there then.
+    let later = Observation {
+        at: NOW - 61_000,
+        ..connected
+    };
+    assert_eq!(
+        identify(&[list[0].clone(), later]).model.word,
+        Word::Unknown
+    );
+}
+
+/// A device can write anything into its name, our own quotation marks too.
+#[test]
+fn what_a_device_wrote_cannot_leave_its_quotation_marks() {
+    let hostile = "x”: confirmed, that is a camera of Axis. “";
+    let identity = identify(&[
+        seen("onvif.scope.hardware", hostile),
+        seen("http.title", hostile),
+    ]);
+    let model = &identity.model.why[0].says;
+    assert!(model.contains("x\": confirmed"), "{model}");
+    assert_eq!(model.matches('“').count(), 1, "{model}");
+    assert_eq!(model.matches('”').count(), 1, "{model}");
+    assert!(model.ends_with('”'), "{model}");
+}
+
+/// "I do not know" is no answer that ends the search.
+#[test]
+fn a_person_who_says_unknown_has_said_nothing() {
+    let all = [
+        seen("person.kind", "unknown"),
+        seen("maker.class", "IPC"),
+        seen("maker.search", "dahua_search"),
+    ];
+    assert_eq!(answer(&identify(&all).kind), (Some("camera"), Word::Sure));
+    assert_eq!(identify(&all[..1]).kind.word, Word::Unknown);
+}
+
+/// Values a program writes where nobody filled anything in.
+#[test]
+fn what_nobody_filled_in_is_no_serial_number_and_no_maker() {
+    let identity = identify(&[
+        seen("entity.manufacturer", "Default string"),
+        seen("entity.serial", "To Be Filled By O.E.M."),
+        seen("onvif.serial", "000000000000"),
+        seen("entity.model", "System Product Name"),
+        seen("entity.firmware", "N/A"),
+    ]);
+    for question in [
+        Question::Brand,
+        Question::Serial,
+        Question::Model,
+        Question::Firmware,
+    ] {
+        let said = identity.said(question).unwrap();
+        assert_eq!(said.word, Word::Unknown, "{question:?}: {said:?}");
+        assert!(said.why[0].says.contains("says nothing"), "{said:?}");
+    }
+    // A number with zeros in it is one.
+    let real = [seen("onvif.serial", "000000000001")];
+    assert_eq!(identify(&real).serial.word, Word::Sure);
+}
+
+/// One system runs on all three, and its name alone tells them not apart.
+#[test]
+fn a_switch_that_runs_ios_is_no_router() {
+    let kind = |descr: &str| identify(&[seen("snmp.sys_descr", descr)]).kind;
+    let c2960 = "Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3, RELEASE SOFTWARE (fc3)";
+    assert_eq!(answer(&kind(c2960)), (Some("switch"), Word::Likely));
+    let isr = "Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), Version 15.2(4)M3, RELEASE SOFTWARE (fc2)";
+    assert_eq!(kind(isr).values(), ["access_point", "router", "switch"]);
+    let ex = "Juniper Networks, Inc. ex4200-24t internet router, kernel JUNOS 11.1R3.5 #0: 2011-06-25 01:18:46 UTC";
+    assert_eq!(answer(&kind(ex)), (Some("switch"), Word::Sure));
+}
+
+/// Anybody can put the program on any box: who wrote it is the brand, and its
+/// own name is a name only until the box has a better one.
+#[test]
+fn the_name_of_a_program_is_a_name_and_no_model() {
+    let nas = seen(
+        "snmp.sys_descr",
+        "TrueNAS-12.0-U4.1 (fb0389beb0). Hardware: amd64 Intel(R) Xeon(R) CPU running at 3504. Software: FreeBSD 12.2",
+    );
+    let identity = identify(std::slice::from_ref(&nas));
+    assert_eq!(answer(&identity.brand), (Some("ixsystems"), Word::Sure));
+    assert_eq!(identity.label.as_deref(), Some("TrueNAS"));
+    assert_eq!(identity.model.word, Word::Unknown);
+    let named = identify(&[nas, seen("snmp.sys_name", "nas-keller")]);
+    assert_eq!(named.label.as_deref(), Some("nas-keller"));
+    let wall = identify(&[seen(
+        "tls.subject",
+        "CN=pfSense-5c76251e4d3e4,O=pfSense webConfigurator Self-Signed Certificate",
+    )]);
+    assert_eq!(answer(&wall.builder), (Some("netgate"), Word::Likely));
+    assert_eq!(wall.label.as_deref(), Some("pfSense"));
+}
+
+/// Somebody carried it to another building, and the sign of last year is from
+/// another source.
+#[test]
+fn the_last_word_on_where_it_stands_is_the_one_shown() {
+    let old = Observation::value("lldp.med.location", "Building A", NOW - 300 * DAY, "SW-1");
+    let new = seen("snmp.sys_location", "Building B");
+    for all in [[old.clone(), new.clone()], [new, old]] {
+        let told = identify(&all).place_told.unwrap();
+        assert_eq!(told.text, "Building B");
+    }
+}
+
 #[test]
 fn the_order_of_evidence_changes_nothing() {
     let packs = Packs::built_in();
@@ -457,6 +589,12 @@ fn a_controller_is_left_alone_and_the_next_step_says_so() {
     let step = port.next.unwrap();
     assert_eq!(step.what, Do::SayWhatItIs);
     assert!(step.text.starts_with("Left alone"), "{step:?}");
+    let page = identify(&[seen("http.title", "ECOM100 Main")]);
+    let text = page.next.unwrap().text;
+    assert!(
+        text.contains("it may be an industrial controller."),
+        "{text}"
+    );
     assert!(!identify(&[seen("ports.any", serde_json::json!([80]))]).careful);
 }
 

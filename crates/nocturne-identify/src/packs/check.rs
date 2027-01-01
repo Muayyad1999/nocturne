@@ -38,6 +38,7 @@ pub(super) fn all(
                 }
             }
         }
+        names_of(packs, &top);
         models_of(packs, &top);
         rules_of(packs, &top);
         each(&top, "cases", |node| {
@@ -60,6 +61,7 @@ pub(super) fn own(
     already: usize,
 ) -> Result<(), Refused> {
     let top = Node::top(sheet, tree);
+    names_of(packs, &top);
     models_of(packs, &top);
     rules_of(packs, &top);
     let by_name = nodes_of_rules(&top);
@@ -138,6 +140,42 @@ fn entry_of(top: &Node<'_>, at: usize, look: impl FnOnce(&Node<'_>)) {
     {
         look(node);
     }
+}
+
+/// One name stands for one maker. Of two that claim it the first is taken, so
+/// the second would never be heard of again, and nobody would know why.
+fn names_of(packs: &Packs, top: &Node<'_>) {
+    each(top, "makers", |node| {
+        let Some(id) = node.get("id").and_then(|id| super::sheet::plain(id.value)) else {
+            return;
+        };
+        for key in ["name", "says", "mac", "numbers"] {
+            let Some(list) = node.get(key) else {
+                continue;
+            };
+            for entry in list.one_or_more(key) {
+                let Some(text) = super::sheet::plain(entry.value) else {
+                    continue;
+                };
+                let found = match key {
+                    "mac" => packs.index.registered(&text),
+                    "numbers" => text
+                        .parse()
+                        .ok()
+                        .and_then(|number| packs.index.enterprise(number)),
+                    _ => packs.index.spelled(&text),
+                };
+                if let Some(other) = found.map(|at| &packs.parts.makers[at])
+                    && other.id != id
+                {
+                    entry.wrong(format!(
+                        "`{text}` already stands for the maker `{}`",
+                        other.id
+                    ));
+                }
+            }
+        }
+    });
 }
 
 /// Tries every model a pattern is meant for. Of several patterns that fit the

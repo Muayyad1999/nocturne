@@ -227,9 +227,13 @@ from:
 
 # Values that answer nothing, compared whole and without case.
 nothing:
-  brand: [general, generic, oem, unknown, none, n/a, '-', manufacturer, onvif, ip camera, ipcamera, to be filled by o.e.m.]
+  brand: [general, generic, oem, unknown, none, n/a, '-', manufacturer, onvif, ip camera, ipcamera, to be filled by o.e.m.,
+    default string, system manufacturer, not specified]
   model: [general, generic, ipc, ipcamera, ip camera, ip-camera, network camera, camera, nvr, dvr, device, unknown, none, n/a, '-',
-    onvif, embedded net dvr, linux]
-  serial: ['0', '00000000', '0123456789', '123456789', unknown, none, n/a, '-', default string]
+    onvif, embedded net dvr, linux, to be filled by o.e.m., default string, system product name, not specified]
+  # One letter over and over (000000000000) is never a serial number and need not stand here.
+  serial: ['0123456789', '123456789', '1234567890', unknown, none, n/a, '-', default string, to be filled by o.e.m.,
+    system serial number, not specified, not available]
+  firmware: [unknown, none, n/a, '-', not available]
   label: [ipc, camera, ip camera, network camera, ipcamera, nvr, hvr, device, localhost, unknown, none, root, '(none)', admin]
   place_told: [country/china, city/hangzhou, '0', unknown, none]
