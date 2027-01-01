@@ -189,9 +189,11 @@ what they answer.
   change is read once more before anything is said (`readAfter` in `live.ts`).
   Until it is marked the page says that it was broken off, names what is read,
   and offers no "Stop": there is nothing left to stop.
-* **A way back is announced only for a failure that has one.** Once the move
-  is decided (`disarmed`, `witness`, `final backup` in `order.ts`) a step that
-  fails leaves the link where it is.
+* **A way back is announced only for a failure that has one.** A far end's
+  uptime that could not be read, or a last backup that failed, comes after the
+  decision and takes nothing back. Of a dead-man that no read shows gone
+  (`disarmed` failed) only the engine knows what follows, so nothing is said
+  to come next.
 * **The typed name stands for everything the plan found**, a move home's too:
   its own sentences come first, and what else was found is named after them.
 * **A figure only one side has is not a difference.** It is called that, and
