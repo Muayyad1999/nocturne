@@ -1,0 +1,134 @@
+[
+ {
+  "name": "alerts: an alert on two screens is counted twice",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "edits": [
+   [
+    "crates/nocturne-monitor/src/alerts.rs",
+    "WHERE state = 'firing' AND EXISTS (\n                 SELECT 1 FROM json_each(monitor_alerts.body, '$.screens') AS rang\n                 WHERE rang.value IN (\n                     SELECT docs.id FROM docs\n                     WHERE docs.collection = ?1 AND json_extract(docs.body, '$.enabled')))\"",
+    "WHERE state = 'firing' AND rang.value IN (\n                     SELECT docs.id FROM docs\n                     WHERE docs.collection = ?1 AND json_extract(docs.body, '$.enabled'))\""
+   ],
+   [
+    "crates/nocturne-monitor/src/alerts.rs",
+    "SELECT COUNT(*), MAX(severity) FROM monitor_alerts\n",
+    "SELECT COUNT(*), MAX(severity) FROM monitor_alerts, json_each(monitor_alerts.body, '$.screens') AS rang\n"
+   ]
+  ]
+ },
+ {
+  "name": "alerts: the floor is held against the severity of the sighting before",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "edits": [
+   [
+    "crates/nocturne-monitor/src/alerts.rs",
+    "                alert.severity = spec.severity;\n",
+    ""
+   ],
+   [
+    "crates/nocturne-monitor/src/alerts.rs",
+    "announce_if_due(&mut alert, &look, &rule_channels);\n        write(tx, &alert)?;",
+    "announce_if_due(&mut alert, &look, &rule_channels);\n        alert.severity = spec.severity;\n        write(tx, &alert)?;"
+   ]
+  ]
+ },
+ {
+  "name": "alerts: a raise about no device pays the notice of a device's alert",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "|alert: &Alert| about(alert) && (alert.rule_id.is_none() || alert.rule_id == rule);",
+  "new": "|alert: &Alert| (alert.rule_id.is_none() || alert.rule_id == rule);"
+ },
+ {
+  "name": "notify: a screen channel may be marked as on the own network",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "    if params.own_network == Some(true) {\n        return Err(refused(\"own_network\", SENDS_NOTHING));\n    }\n",
+  "new": ""
+ },
+ {
+  "name": "notify: an edit without a floor puts it back to high",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .or(existing.as_ref().map(|channel| channel.min_severity))\n",
+  "new": "            .or(existing.as_ref().filter(|channel| channel.kind != ChannelKind::Screen).map(|channel| channel.min_severity))\n"
+ },
+ {
+  "name": "notify: an edit that does not say so switches the channel on",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .or(existing.as_ref().map(|channel| channel.enabled))\n",
+  "new": ""
+ },
+ {
+  "name": "notify: a tested channel is named by its id",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "&json!({\"channel_id\": channel.id, \"name\": channel.name}),",
+  "new": "&json!({\"channel_id\": channel.id, \"name\": channel.id}),"
+ },
+ {
+  "name": "notify: a screen channel claims a secret",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        ChannelKind::Screen => false,",
+  "new": "        ChannelKind::Screen => true,"
+ },
+ {
+  "name": "notify: the screens' mark says nothing to anybody",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "    app.publish(\n        \"monitor.status_changed\",\n        &json!({\"what\": \"channel\", \"channel_id\": channel.id, \"ok\": outcome.is_ok()}),\n    );",
+  "new": "    if channel.kind != ChannelKind::Screen {\n        app.publish(\n            \"monitor.status_changed\",\n            &json!({\"what\": \"channel\", \"channel_id\": channel.id, \"ok\": outcome.is_ok()}),\n        );\n    }"
+ },
+ {
+  "name": "model: silence is spelled another way in quiet hours",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/model.rs",
+  "old": "    #[default]\n    #[serde(rename = \"none\")]\n    Nothing,",
+  "new": "    #[default]\n    Nothing,"
+ },
+ {
+  "name": "model: a screen notifies with its window in front",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/model.rs",
+  "old": "            system_notification: SystemNotification::Away,",
+  "new": "            system_notification: SystemNotification::Always,"
+ },
+ {
+  "name": "rules: everybody hears the end of what a switched-off rule said",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "                rule.map(|rule| rule.notify.as_slice()).unwrap_or_default(),",
+  "new": "                &[],"
+ },
+ {
+  "name": "rules: switched-off monitoring is blamed on the rule",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "edits": [
+   [
+    "crates/nocturne-monitor/src/rules.rs",
+    "    } else if !device.monitor.enabled {\n        Some(",
+    "    } else if !device.monitor.enabled && rule.enabled && false {\n        Some("
+   ],
+   [
+    "crates/nocturne-monitor/src/rules.rs",
+    "    } else if !rule.enabled {\n",
+    "    } else if !rule.enabled || !device.monitor.enabled {\n"
+   ]
+  ]
+ },
+ {
+  "name": "scheduler: a deleted device's alerts end in 1970",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "alerts::forget_device(app, id, now)",
+  "new": "alerts::forget_device(app, id, now * 0)"
+ },
+ {
+  "name": "scheduler: what a deletion leaves is ended and the next device forgotten about",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens tests::check_watching tests::routing tests::owed tests::notifications tests::delivery tests::lifecycle tests::rpc model::tests",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "        let Some(id) = id.as_str() else { continue };\n        state.forget(id);",
+  "new": "        let Some(id) = id.as_str() else { continue };\n        if payload[\"ids\"][0] != id { continue }\n        state.forget(id);"
+ }
+]
