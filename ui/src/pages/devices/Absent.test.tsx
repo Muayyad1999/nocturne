@@ -85,6 +85,12 @@ it('says who was asked and what it does not have, and offers nothing where there
   expect(backend.rpc, 'the setting is nobody’s question here').not.toHaveBeenCalled();
 });
 
+it('says that the command line was tried in vain, and sends nobody there', async () => {
+  const text = await shown(absence({ nor_over_cli: Date.now() - 3_600_000 }));
+  expect(text).toContain('MAC address table. Its command line had none either, ');
+  expect(offer()).toBeNull();
+});
+
 it('says that the command line has it, and what it costs to have it read there', async () => {
   const text = await shown(absence({ over_cli: true }));
   expect(text).toContain('Its command line can say it. Collect it to sign in once.');

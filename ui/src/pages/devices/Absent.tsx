@@ -46,6 +46,12 @@ export function Absent({ absence }: { absence: CollectAbsence }) {
         The device was asked <TimeAgo at={absence.at} /> over{' '}
         {SOURCE_LABEL[absence.source] ?? absence.source}, and has none to give:{' '}
         {absence.message.replace(/\.$/, '')}.
+        {absence.nor_over_cli !== undefined && (
+          <>
+            {' '}
+            Its command line had none either, <TimeAgo at={absence.nor_over_cli} />.
+          </>
+        )}
       </span>
       {absence.over_cli && <OtherWay />}
     </span>

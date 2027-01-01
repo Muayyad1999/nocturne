@@ -417,6 +417,53 @@ async fn what_a_device_does_not_have_is_kept_with_its_reason_until_it_is_read_af
 }
 
 #[tokio::test]
+async fn nobody_is_sent_to_a_command_line_that_has_just_been_asked_in_vain() {
+    // The type of the switch has the command, and this one does not know it.
+    let mut both = Both::new().await;
+    profiles::save(&both.app, &format!("{WITH_MACS}{AND_POWER}")).unwrap();
+    let poe = async |both: &Both| {
+        let params = json!({"id": both.id, "kind": "poe"});
+        let absent = both.app.rpc("collect.absent", params).await.unwrap();
+        (
+            absent[0]["source"].clone(),
+            absent[0]["over_cli"].clone(),
+            absent[0]["nor_over_cli"].clone(),
+        )
+    };
+    let round = async |both: &Both| {
+        let unattended = Reach {
+            line: Line::Unwanted,
+            unattended: true,
+        };
+        run_within(&both.app, &both.id, &[Kind::Poe], unattended)
+            .await
+            .unwrap();
+    };
+    round(&both).await;
+    assert_eq!(poe(&both).await, (json!("snmp"), json!(true), Value::Null));
+    both.collect(json!(["poe"])).await;
+    assert_eq!(both.typed("show power inline"), 1);
+    assert_eq!(poe(&both).await, (json!("cli"), json!(false), Value::Null));
+    // The agent is asked again and again, and that stays known.
+    for _ in 0..2 {
+        round(&both).await;
+        let (source, over_cli, nor_over_cli) = poe(&both).await;
+        assert_eq!((source, over_cli), (json!("snmp"), json!(false)));
+        assert!(nor_over_cli.as_i64().is_some_and(|at| at <= now_ms()));
+    }
+    // Once it has been read, what was said before is over.
+    both.agent_measures();
+    round(&both).await;
+    assert_eq!(both.source(Kind::Poe).as_deref(), Some("snmp"));
+    let stored: Option<Absence> = both
+        .app
+        .store()
+        .get(&absent_collection(Kind::Poe), &both.id)
+        .unwrap();
+    assert_eq!(stored, None);
+}
+
+#[tokio::test]
 async fn what_a_port_draws_is_the_agents_to_say_although_a_command_has_a_picture_of_its_own() {
     let mut both = Both::powered().await;
     both.agent_measures();

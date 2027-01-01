@@ -816,11 +816,13 @@ impl FakeDevice {
 }
 
 /// Join a TCP connection to a console session, leaving out what the client
-/// says about itself (Telnet option negotiation), which no fake answers.
+/// says about itself (Telnet option negotiation), which no fake answers. A
+/// line ends with CR LF or CR NUL here, which is one Enter and not two.
 async fn carry_telnet(mut socket: tokio::net::TcpStream, mut console: Connection) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     const IAC: u8 = 255;
     let mut buffer = [0u8; 4096];
+    let mut after_cr = false;
     loop {
         tokio::select! {
             read = socket.read(&mut buffer) => {
@@ -828,10 +830,12 @@ async fn carry_telnet(mut socket: tokio::net::TcpStream, mut console: Connection
                 let mut typed = Vec::with_capacity(length);
                 let mut bytes = buffer[..length].iter().copied();
                 while let Some(byte) = bytes.next() {
+                    let ended = std::mem::replace(&mut after_cr, byte == b'\r');
                     match byte {
                         // WILL, WONT, DO or DONT, and the option.
                         IAC => { bytes.nth(1); }
                         0 => {}
+                        b'\n' if ended => {}
                         byte => typed.push(byte),
                     }
                 }

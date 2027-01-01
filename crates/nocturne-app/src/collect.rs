@@ -353,8 +353,13 @@ pub struct Absence {
     pub at: i64,
     /// What exactly it does not have.
     pub message: String,
+    /// When the command line last had none to give, where the agent was asked
+    /// after that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nor_over_cli: Option<i64>,
     /// The agent has no such table, and the command line might: the device's
-    /// type reads the kind there, and the device has a login.
+    /// type reads the kind there, the device has a login, and nobody has
+    /// looked there in vain.
     #[serde(default, skip_deserializing)]
     pub over_cli: bool,
 }
@@ -378,16 +383,26 @@ fn record_absences(
         if messages.is_empty() || snapshot.has(kind) || its_own.contains(&kind) {
             continue;
         }
+        let collection = absent_collection(kind);
+        let before: Option<Absence> = app.store().get(&collection, device_id)?;
+        // The agent is asked every few minutes, and nobody is to be sent to a
+        // command line that has just said that it has none.
+        let nor_over_cli = before
+            .as_ref()
+            .filter(|_| source == OVER_SNMP)
+            .and_then(|before| match before.source.as_str() {
+                OVER_SNMP => before.nor_over_cli,
+                _ => Some(before.at),
+            });
         let absence = Absence {
             device_id: device_id.to_string(),
             kind,
             source: source.to_string(),
             at,
             message: messages.join("; "),
+            nor_over_cli,
             over_cli: false,
         };
-        let collection = absent_collection(kind);
-        let before: Option<Absence> = app.store().get(&collection, device_id)?;
         app.store().put(&collection, device_id, &absence)?;
         if before.is_none_or(|before| before.message != absence.message) {
             news.push(kind);
@@ -429,7 +444,8 @@ pub fn absences(app: &App, device_id: Option<&str>, kind: Option<Kind>) -> AppRe
                 }
                 // A device of a type that is not installed any more is read
                 // over no command line.
-                absence.over_cli = has_login(app, &device)?
+                absence.over_cli = absence.nor_over_cli.is_none()
+                    && has_login(app, &device)?
                     && connect::which_platform(app, &device)
                         .ok()
                         .flatten()

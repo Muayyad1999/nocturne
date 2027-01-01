@@ -722,7 +722,12 @@ export interface CollectAbsence {
   at: number;
   /** What exactly it does not have. */
   message: string;
-  /** The agent has none, and the command line might: the device's type reads it there, and there is a login. */
+  /** When the command line last had none to give, where the agent was asked after that. */
+  nor_over_cli?: number;
+  /**
+   * The agent has none, and the command line might: the device's type reads it
+   * there, there is a login, and nobody has looked there in vain.
+   */
   over_cli: boolean;
 }
 

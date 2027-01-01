@@ -105,9 +105,10 @@ collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind
 collect::failures(app, device_id?, Kind?) -> AppResult<Vec<Failure{device_id, kind, source, at, since, attempts, message, last_good_at?}>>
                                                                    // the kinds whose last read failed. A failed read never replaces what is stored. Over once the kind
                                                                    // is read, or the same way says that the device has no such thing, or SNMP is switched off for it
-collect::absences(app, device_id?, Kind?) -> AppResult<Vec<Absence{device_id, kind, source, at, message, over_cli}>>
+collect::absences(app, device_id?, Kind?) -> AppResult<Vec<Absence{device_id, kind, source, at, message, nor_over_cli?, over_cli}>>
                                                                    // what devices were asked for and do not have: no failure and no empty table. Over once the kind is
-                                                                   // read. `over_cli`: the agent has none, the device's type reads it over the command line, and there is a login
+                                                                   // read. `over_cli`: the agent has none, the device's type reads it over the command line, there is a login,
+                                                                   // and the command line has not said that it has none either (`nor_over_cli`: when it did)
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
