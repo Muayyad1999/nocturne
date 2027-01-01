@@ -171,14 +171,16 @@ const REACH_SHORT: Record<ReachValue, string> = {
 
 /**
  * How an end is reached, after its name in a cell. An end that was not found
- * in the inventory or does not answer has no way worth naming: that is what
+ * in the inventory, does not answer or cannot be written has no way worth naming: that is what
  * the cell says instead. Not found, because an end is looked for by the
  * address of its radio, and a device that was never read has none yet.
  */
 export function reachShort({ manageable, reach }: { manageable: Manageable; reach: ReachValue }): string {
   if (manageable === 'not_in_inventory') return 'not found in the inventory';
   if (manageable === 'unreachable') return 'does not answer';
-  return manageable === 'read_only' ? `${REACH_SHORT[reach]}, not writable` : REACH_SHORT[reach];
+  // Nothing is ever sent to it, so the way there decides nothing; the link page tells it.
+  if (manageable === 'read_only') return 'not writable';
+  return REACH_SHORT[reach];
 }
 
 /** What to call an end: its inventory name, else what the other end calls it, else its MAC. */

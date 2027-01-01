@@ -96,7 +96,7 @@ describe('an end of a link', () => {
 
   it('says how it is reached only where that is worth anything', () => {
     expect(reachShort({ manageable: 'yes', reach: 'through_link' })).toBe('through its own link');
-    expect(reachShort({ manageable: 'read_only', reach: 'direct' })).toBe('directly, not writable');
+    expect(reachShort({ manageable: 'read_only', reach: 'direct' })).toBe('not writable');
     expect(reachShort({ manageable: 'yes', reach: 'unknown' })).toBe('way not known');
     // A way that was worked out before the device fell silent is no comfort now.
     expect(reachShort({ manageable: 'unreachable', reach: 'direct' })).toBe('does not answer');
