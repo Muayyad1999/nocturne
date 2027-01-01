@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the small button is in every row",
+  "file": "ui/src/pages/cameras/frame/Place.tsx",
+  "old": "filter((offer) => offer.beside)",
+  "new": "filter(() => true)",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras"
+ },
+ {
+  "name": "what a stopped list had taken in is not said",
+  "file": "ui/src/pages/cameras/add/list.ts",
+  "old": "if (!job.result) throw",
+  "new": "if (job.state !== 'succeeded' || !job.result) throw",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras"
+ }
+]
