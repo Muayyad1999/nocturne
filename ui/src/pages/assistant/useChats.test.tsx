@@ -8,6 +8,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
 import type { AppEvent } from '@/api/events';
 import { INVALIDATION_WINDOW_MS } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
@@ -17,6 +18,8 @@ import { createQueryClient } from '@/api/queryClient';
 const engine = vi.hoisted(() => ({
   chats: [] as { id: string }[],
   made: 0,
+  /** `ai.chats.create` fails with this. */
+  broken: null as Error | null,
   /** The list goes on saying what it said before. */
   stuck: false,
   handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
@@ -26,6 +29,7 @@ vi.mock('@/api/client', async () => ({
   rpc: async (method: string) => {
     if (method === 'ai.chats.list') return engine.stuck ? [] : [...engine.chats];
     if (method === 'ai.chats.create') {
+      if (engine.broken) throw engine.broken;
       engine.made += 1;
       const chat = { id: `chat ${engine.made}` };
       engine.chats = [chat, ...engine.chats];
@@ -47,9 +51,16 @@ const { useChatBootstrap } = await import('./useChats');
 let root: Root;
 /** The conversation each window has open. */
 let open: (string | null)[];
+/** What each window says went wrong. */
+let wrong: (string | undefined)[];
+/** What *New chat* and Retry do, in each window. */
+let again: (() => Promise<void>)[];
 
 function Window({ at }: { at: number }) {
-  open[at] = useChatBootstrap().chatId;
+  const { chatId, error, newChat } = useChatBootstrap();
+  open[at] = chatId;
+  wrong[at] = error?.message;
+  again[at] = newChat;
   return null;
 }
 
@@ -58,6 +69,8 @@ const settle = () => act(() => vi.advanceTimersByTimeAsync(4 * INVALIDATION_WIND
 
 async function start(windows: number): Promise<void> {
   open = [];
+  wrong = [];
+  again = [];
   act(() =>
     root.render(
       <QueryClientProvider client={createQueryClient()}>
@@ -79,7 +92,7 @@ async function remove(id: string): Promise<void> {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(engine, { chats: [], made: 0, stuck: false });
+  Object.assign(engine, { chats: [], made: 0, stuck: false, broken: null });
   engine.handlers.clear();
   useCurrentChat.setState({ chatId: null });
   root = createRoot(document.createElement('div'));
@@ -105,6 +118,19 @@ describe('the conversation that is open', () => {
     await remove('chat 2');
     expect(open).toEqual(Array(windows).fill('chat 3'));
     expect(engine.made).toBe(3);
+  });
+
+  it('is there for both when one of them has got hold of it, after neither could', async () => {
+    engine.broken = new RpcError('internal', 'the disk is full');
+    await start(2);
+    expect(wrong).toEqual(['the disk is full', 'the disk is full']);
+    engine.broken = null;
+    act(() => void again[0]?.());
+    await settle();
+    expect(open).toEqual(['chat 1', 'chat 1']);
+    // The other one would stand there with an error and a Retry that makes a second.
+    expect(wrong).toEqual([undefined, undefined]);
+    expect(engine.made).toBe(1);
   });
 
   it('stays while the list does not have it yet', async () => {

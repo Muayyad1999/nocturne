@@ -63,8 +63,11 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
   const answering = !starting && isAnswering(chat.snapshot, chat.view?.chat.pending_turn);
   const provider = providers.data?.find((entry) => entry.id === chat.view?.chat.provider_id);
 
-  const send = (text: string): boolean | void => {
-    if (!configured) {
+  const send = (text: string): false | Promise<boolean> => {
+    // Known to have no model. While that is not known yet, the message is
+    // sent like any other: kept in the field it would be there to be sent
+    // once more, though the engine has it.
+    if (status.data && !configured) {
       // The composer explains itself rather than failing: the words are the
       // backend's own, and what was typed stays in the field.
       setRefused(unavailable?.message ?? null);
@@ -77,15 +80,19 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
       return false;
     }
     setSending(true);
-    void bootstrap
+    return bootstrap
       .ensureChat()
       .then((id) => startTurn(id, text))
-      .catch((failure: unknown) => {
-        if (failure instanceof RpcError) {
-          if (failure.code === 'unavailable') setRefused(failure.message);
-          else toast.error('That message was not sent', { description: failure.message });
-        }
-      })
+      .then(
+        () => true,
+        (failure: unknown) => {
+          if (failure instanceof RpcError) {
+            if (failure.code === 'unavailable') setRefused(failure.message);
+            else toast.error('That message was not sent', { description: failure.message });
+          }
+          return false;
+        },
+      )
       .finally(() => setSending(false));
   };
 

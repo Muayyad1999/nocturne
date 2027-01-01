@@ -814,7 +814,12 @@ async fn strays_do_not_make_the_client_wait_any_longer() {
         let mut request = [0u8; 1_500];
         // The request, and the one retry.
         for _ in 0..2 {
-            let (_, from) = device.recv_from(&mut request).await.unwrap();
+            // By the clock that stands still: it runs out only when that lets go, for a client
+            // that never asks again.
+            let (_, from) = tokio::time::timeout(TIMEOUT * 10, device.recv_from(&mut request))
+                .await
+                .expect("the client asks, and asks again")
+                .unwrap();
             for _ in 0..3 {
                 tokio::time::advance(TIMEOUT / 4).await;
                 device.send_to(b"nobody asked", from).await.unwrap();

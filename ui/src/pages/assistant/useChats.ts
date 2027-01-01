@@ -93,6 +93,9 @@ export function useChatBootstrap(): ChatBootstrap {
     if (!known) return;
     if (chatId && known.some((chat) => chat.id === chatId)) {
       listed.current = chatId;
+      // There is one to talk in, whichever window got hold of it. What went
+      // wrong before would otherwise stand in front of it in this one.
+      setError(null);
       return;
     }
     const newest = known[0];

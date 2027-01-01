@@ -31,6 +31,8 @@ const engine = vi.hoisted(() => ({
   list: [] as { id: string }[],
   /** `ai.chats.create`: answered when the test says so. */
   creates: [] as { answer: (chat: { id: string }) => void; refuse: (failure: Error) => void }[],
+  /** `ai.status`. */
+  status: null as unknown,
   handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
 }));
 
@@ -44,7 +46,7 @@ vi.mock('@/api/client', async () => ({
     if (method === 'ai.chats.create') {
       return new Promise((answer, refuse) => engine.creates.push({ answer, refuse }));
     }
-    if (method === 'ai.status') return { configured: true, redaction: true };
+    if (method === 'ai.status') return engine.status;
     return [];
   },
   subscribe: (topic: string, handler: (event: AppEvent<never>) => void) => {
@@ -157,13 +159,18 @@ const button = (name: string) =>
   [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === name);
 const transcript = () => host.querySelector('[role="log"]')?.textContent ?? '';
 
-function type(text: string): void {
+function write(text: string): void {
   const field = host.querySelector('textarea')!;
   act(() => {
     // The way React hears of it: through the prototype's own setter.
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, text);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
+}
+
+function type(text: string): void {
+  write(text);
+  const field = host.querySelector('textarea')!;
   act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
 }
 
@@ -172,6 +179,7 @@ beforeEach(() => {
   engine.sends = [];
   engine.list = [];
   engine.creates = [];
+  engine.status = { configured: true, redaction: true };
   useCurrentChat.setState({ chatId: null, starting: false });
   engine.chats.clear();
   engine.handlers.clear();
@@ -362,6 +370,79 @@ describe('the conversation', () => {
     type('the second question');
     expect(host.querySelector('textarea')!.value).toBe('the second question');
     expect(engine.calls.some((call) => call.method === 'ai.send')).toBe(false);
+  });
+
+  it('keeps the second thought open though the engine left out what was only line breaks between the two', async () => {
+    const asks = said('a', 't1', 'what is at HQ?');
+    engine.chats.set('a', async () => chat('a', [asks], 0, 't1'));
+    await show('a');
+    const call = { call_id: 'c1', name: 'list_devices', title: 'List devices' };
+    const events = [
+      { type: 'thinking', delta: 'First I look.' },
+      { type: 'text', delta: '\n\n' },
+      { type: 'tool_start', ...call, input_summary: '' },
+      { type: 'tool_end', call_id: 'c1', status: 'ok', result_summary: '1 device' },
+      { type: 'thinking', delta: 'Then I think.' },
+      { type: 'text', delta: 'One device.' },
+    ];
+    for (const [at, event] of events.entries()) {
+      await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: at + 1, event });
+    }
+    const thoughts = () => [...host.querySelectorAll('button')].filter((one) => one.textContent === 'Thinking');
+    act(() => thoughts()[1]!.click());
+    expect(transcript()).toContain('Then I think.');
+
+    const answer: UiMessage = {
+      ...said('a', 't1', ''),
+      id: 'a-t1-answer',
+      role: 'assistant',
+      blocks: [
+        { type: 'thinking', summary: 'First I look.' },
+        { type: 'tool', ...call, status: 'ok', input_summary: '', result_summary: '1 device' },
+        { type: 'thinking', summary: 'Then I think.' },
+        { type: 'text', text: 'One device.' },
+      ],
+    };
+    engine.chats.set('a', async () => chat('a', [asks, answer], 7));
+    await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: 7, event: { type: 'done', stop: 'end' } });
+    expect(thoughts().map((one) => one.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+    expect(transcript()).toContain('Then I think.');
+  });
+
+  it('puts a message that was not sent back into the field, above what was typed since', async () => {
+    engine.list = [{ id: 'a' }];
+    engine.chats.set('a', async () => chat('a', [], 0));
+    await draw(<Screen />);
+    const field = () => host.querySelector('textarea')!;
+    const refuse = async () => {
+      await act(async () => engine.creates.at(-1)?.refuse(new RpcError('internal', 'the disk is full')));
+      await settle();
+    };
+    act(() => button('New chat')?.click());
+    type('the first question');
+    expect(field().value).toBe('');
+    await refuse();
+    expect(field().value).toBe('the first question');
+
+    act(() => button('New chat')?.click());
+    type('the first question');
+    write('and the second');
+    await refuse();
+    expect(field().value).toBe('the first question\n\nand the second');
+    expect(engine.calls.some((call) => call.method === 'ai.send')).toBe(false);
+  });
+
+  it('does not leave a message in the field that went out before it was known whether there is a model', async () => {
+    engine.status = new Promise(() => undefined);
+    engine.chats.set('a', async () => chat('a', [], 0));
+    await show('a');
+    type('is Gi0/3 up?');
+    await settle();
+    expect(engine.sends).toHaveLength(1);
+    await act(async () => engine.sends[0]?.({ turn_id: 't1' }));
+    await settle();
+    expect(transcript()).toContain('is Gi0/3 up?');
+    expect(host.querySelector('textarea')!.value).toBe('');
   });
 
   it('says that a chat could not be read when there is nothing of it to show', async () => {

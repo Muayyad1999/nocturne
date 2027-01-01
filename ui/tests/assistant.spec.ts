@@ -34,8 +34,18 @@ type Chunk = Record<string, unknown>;
 
 /** One streamed assistant message. `gap` holds the stream open between chunks. */
 interface Reply {
-  chunks: Chunk[];
+  chunks: (Chunk | Promise<void>)[];
   gap: number;
+}
+
+/**
+ * A place in an answer where the model stops until the test lets it go on.
+ * A pause counted in milliseconds is over before a busy machine has looked.
+ */
+function held(): { here: Promise<void>; release: () => void } {
+  let release: () => void = () => {};
+  const here = new Promise<void>((done) => (release = done));
+  return { here, release };
 }
 
 export interface FakeModel {
@@ -43,8 +53,8 @@ export interface FakeModel {
   readonly url: string;
   /** Every `/chat/completions` body the engine sent, in order. */
   readonly requests: Record<string, unknown>[];
-  /** Queue the next answer. */
-  reply(chunks: Chunk[], gap?: number): void;
+  /** Queue the next answer. A promise in it is waited for (see `held`). */
+  reply(chunks: (Chunk | Promise<void>)[], gap?: number): void;
   /** What the connection test should find: a tool call, or only words. */
   toolCalling: 'native' | 'none';
   /** Models `/models` offers. */
@@ -116,6 +126,10 @@ async function startFakeModel(): Promise<FakeModel> {
           'cache-control': 'no-cache',
         });
         for (const chunk of reply.chunks) {
+          if (chunk instanceof Promise) {
+            await chunk;
+            continue;
+          }
           response.write(`data: ${JSON.stringify(chunk)}\n\n`);
           if (reply.gap > 0) await new Promise((done) => setTimeout(done, reply.gap));
         }
@@ -131,8 +145,10 @@ async function startFakeModel(): Promise<FakeModel> {
   return Object.assign(model, {
     url: `http://127.0.0.1:${address.port}/v1`,
     requests,
-    reply: (chunks: Chunk[], gap = 0) => queue.push({ chunks, gap }),
+    reply: (chunks: (Chunk | Promise<void>)[], gap = 0) => queue.push({ chunks, gap }),
     async stop() {
+      // A test that failed has let nothing go on, and its answer is still open.
+      server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
     },
   }) as FakeModel;
@@ -586,11 +602,9 @@ test.describe('a conversation', () => {
     await reset(rpc);
     await configure(rpc);
 
-    // A long, slow answer: the window has time to press Stop.
-    model.reply(
-      [text('one '), text('two '), text('three '), text('four '), text('five '), stopped()],
-      900,
-    );
+    // An answer that goes on until it is stopped.
+    const rest = held();
+    model.reply([text('one '), text('two '), rest.here, text('three '), stopped()]);
 
     await openApp(page, '/assistant', { backend });
     await ask(page, 'count slowly');
@@ -599,6 +613,7 @@ test.describe('a conversation', () => {
 
     await expect(page.getByText('Stopped by the user.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+    rest.release();
   });
 });
 
@@ -610,16 +625,17 @@ test.describe('the event stream', () => {
     await configure(rpc);
 
     const marker = 'ERR-DISABLED-MARKER';
-    model.reply(
-      [
-        text('The port is '),
-        text(`${marker} `),
-        text('because of a BPDU guard event '),
-        text('and the neighbour agrees.'),
-        stopped(),
-      ],
-      800,
-    );
+    const reloaded = held();
+    const told = held();
+    model.reply([
+      text('The port is '),
+      text(`${marker} `),
+      reloaded.here,
+      text('because of a BPDU guard event '),
+      told.here,
+      text('and the neighbour agrees.'),
+      stopped(),
+    ]);
 
     await openApp(page, '/assistant', { backend });
     await ask(page, 'why is Gi0/3 down?');
@@ -630,7 +646,13 @@ test.describe('the event stream', () => {
     await pageLoaded(page);
 
     // The window says it joined a turn already under way rather than pretending.
+    // It knows that from a piece in the middle, so it has to be listening when
+    // the next one comes.
+    await expect(log(page).getByText('why is Gi0/3 down?')).toBeVisible();
+    await expect(page.getByText('Engine online')).toBeVisible();
+    reloaded.release();
     await expect(page.getByText(/already being written/)).toBeVisible();
+    told.release();
 
     // When the turn ends, the whole answer is there — exactly once.
     await expect(page.getByText(/the neighbour agrees/)).toBeVisible();
@@ -1778,9 +1800,8 @@ test.describe('the chat history', () => {
     await configure(rpc);
     await seedDevice(rpc);
     model.reply([thinking('The inventory has it. '), calls('list_devices', { site: 'HQ' })]);
-    // Long enough to open something while it is being written, and to see the
-    // stored answer take its place.
-    model.reply([text('One device '), text('at HQ.'), stopped()], 1_500);
+    const opened = held();
+    model.reply([text('One device '), opened.here, text('at HQ.'), stopped()]);
 
     await openApp(page, '/assistant', { backend });
     await ask(page, 'what is at HQ?');
@@ -1790,6 +1811,7 @@ test.describe('the chat history', () => {
     await thought.click();
     await step.click();
     await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+    opened.release();
     await expect(log(page).getByText('One device at HQ.')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 30_000 });
     await expect(thought).toHaveAttribute('aria-expanded', 'true');
@@ -1798,7 +1820,8 @@ test.describe('the chat history', () => {
 
     // The old conversation is still being answered when the next question is
     // typed: it is for the new one, and Enter sends it.
-    model.reply([text('It runs '), text('IOS 15.'), stopped()], 1_500);
+    const asked = held();
+    model.reply([text('It runs '), asked.here, text('IOS 15.'), stopped()]);
     model.reply([text('None is down.'), stopped()]);
     await ask(page, 'and what does it run?');
     await expect(log(page).getByText('It runs')).toBeVisible();
@@ -1811,6 +1834,8 @@ test.describe('the chat history', () => {
 
     const rail = page.getByRole('complementary', { name: 'Conversations' });
     await rail.getByRole('button', { name: /^what is at HQ/ }).click();
+    await expect(log(page).getByText('and what does it run?')).toBeVisible();
+    asked.release();
     await expect(log(page).getByText('It runs IOS 15.')).toBeVisible({ timeout: 30_000 });
     await expect(log(page).getByText('is a port down?')).toHaveCount(0);
 

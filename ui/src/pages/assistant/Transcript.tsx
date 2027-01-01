@@ -38,10 +38,17 @@ function Notice({ children, tone = 'info' }: { children: ReactNode; tone?: 'info
 }
 
 function Blocks({ blocks }: { blocks: readonly LiveBlock[] }) {
+  // The second thought is the second thought, in the running answer and in
+  // the stored one. Its place among all the blocks is not the same in both:
+  // the engine leaves out a text of nothing but line breaks, and there is no
+  // mark in there for what this window missed.
+  const count = new Map<string, number>();
   return (
     <>
-      {blocks.map((block, index) => {
-        const key = `${index}-${block.type}`;
+      {blocks.map((block) => {
+        const nth = (count.get(block.type) ?? 0) + 1;
+        count.set(block.type, nth);
+        const key = `${block.type} ${nth}`;
         switch (block.type) {
           case 'text':
             return <AssistantText key={key} text={block.text} />;

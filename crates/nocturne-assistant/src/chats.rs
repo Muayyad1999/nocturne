@@ -333,14 +333,20 @@ pub fn repair_interrupted(app: &App) -> AppResult<()> {
         // got that far was not interrupted. A history that cannot be read (a
         // newer version wrote it) does not say so, and must not keep the
         // chats after this one from being looked at.
-        if let Ok(messages) = ui_messages(app, &chat.id)
-            && messages
-                .last()
-                .is_some_and(|last| last.role == UiRole::Assistant && last.turn_id == turn_id)
-        {
-            chat.messages = messages.len();
-            save(app, &chat)?;
-            continue;
+        match ui_messages(app, &chat.id) {
+            Ok(messages)
+                if messages.last().is_some_and(|last| {
+                    last.role == UiRole::Assistant && last.turn_id == turn_id
+                }) =>
+            {
+                chat.messages = messages.len();
+                save(app, &chat)?;
+                continue;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(%err, chat = %chat.id, "the history of a chat cannot be read");
+            }
         }
         append_ui(
             app,
