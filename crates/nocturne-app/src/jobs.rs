@@ -29,7 +29,7 @@ const ANNOUNCE_EVERY_MS: i64 = 150;
 /// The change engine says itself how each device ended, in the change. It
 /// writes a line of level `error` for every step that went wrong, also where
 /// the change held (the saving at the end, for instance), so its lines are no
-/// count of failed devices.
+/// count of failed devices: see [`JobCtx::judged`].
 const JUDGES_ITS_OWN_DEVICES: [&str; 2] = ["changes.plan", "changes.apply"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +70,7 @@ pub struct Job {
     pub origin: String,
     pub device_ids: Vec<String>,
     /// The devices it did not work for, each once: those an `error` line was
-    /// written about. Always empty for a change, which speaks for itself.
+    /// written about, and for a change those it did not take hold on.
     pub failed: Vec<String>,
     pub done: u64,
     /// `0` while the amount of work is unknown.
@@ -153,6 +153,8 @@ struct Running {
     locked_out: usize,
     /// The work ended early because it was cancelled, with a result all the same.
     cut_short: bool,
+    /// What the work says itself when nothing at all came of it.
+    nothing_done: Option<String>,
     cancel: CancellationToken,
     announced_at: i64,
 }
@@ -326,6 +328,23 @@ impl JobCtx {
         Ok(result)
     }
 
+    /// For work that judges its devices itself: `failed` are those it did not
+    /// work for. With `nothing_done` no device is the better for it, and the
+    /// job ends as failed for that reason and keeps `result`.
+    pub fn judged(
+        &self,
+        failed: Vec<String>,
+        nothing_done: Option<String>,
+        result: Value,
+    ) -> AppResult<Value> {
+        let state = self.app.state::<JobsState>();
+        if let Some(entry) = state.running.lock().get_mut(&self.id) {
+            entry.job.failed = failed;
+            entry.nothing_done = nothing_done;
+        }
+        Ok(result)
+    }
+
     /// Run `work` for every item with at most `concurrency` at a time,
     /// advancing the job after each. Results come back in input order; items
     /// not started because the job was cancelled are `Err(cancelled)`.
@@ -409,6 +428,7 @@ where
             job: job.clone(),
             locked_out: 0,
             cut_short: false,
+            nothing_done: None,
             cancel: cancel.clone(),
             announced_at: now_ms(),
         },
@@ -456,7 +476,10 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
             job.result = (!result.is_null()).then_some(result);
             let asked: HashSet<&String> = job.device_ids.iter().collect();
             let failed = (job.failed.iter().filter(|id| asked.contains(id))).count();
-            if failed > 0 && failed == asked.len() {
+            if let Some(reason) = entry.nothing_done.take() {
+                job.state = JobState::Failed;
+                job.error = Some(reason);
+            } else if failed > 0 && failed == asked.len() {
                 // The work ran to its end and did nothing. Schedules, tasks
                 // and triggers go by this word.
                 job.state = JobState::Failed;
