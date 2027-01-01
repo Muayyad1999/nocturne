@@ -1,0 +1,321 @@
+[
+ {
+  "name": "a character that is not ASCII passes",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "line.chars().find(|ch| !ch.is_ascii())",
+  "new": "line.chars().find(|_| false)",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a line of any length passes",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "if line.len() > LONGEST {",
+  "new": "if line.len() > usize::MAX - 1 {",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a short form of a filter that writes is taken for a filter",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "(Some(does), false) if self.short_filters => refuse(format!(\n                    \"`| {name}` is short for `| {full}` on this device, which {does}\"\n                )),",
+  "new": "(Some(_), false) if self.short_filters => Ok(filter),",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "in a search any text after a | is text",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "                && let Some((full, does)) = self.does(name)\n",
+  "new": "                && let Some((full, does)) = self.does(name).filter(|_| false)\n",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "any command may stand in square brackets",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": ".any(|allowed| readings.iter().any(|reading| allowed.is_match(reading)))",
+  "new": ".any(|_| !readings.is_empty())",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "what stands in brackets is not tried on the lists",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "pieces.push(scan.text(&cells[start..index]).to_string());",
+  "new": "let _ = scan.text(&cells[start..index]);",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a path with slashes is another command",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "        if words.is_empty() {\n            return None;\n        }\n        let root",
+  "new": "        if words.len() < 99 {\n            return None;\n        }\n        let root",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a quotation may stay open",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "if let Some(open) = scan.open {",
+  "new": "if let Some(open) = scan.open.filter(|_| false) {",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "the help key is taken for text",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "let kept = line.replace('?', \"\");",
+  "new": "let kept = line.to_string();",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a quotation mark the type does not name protects",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "(SPECIAL.contains(ch) || self.separators.contains(ch)) && !self.plain.contains(ch)",
+  "new": "(SPECIAL.contains(ch) || self.separators.contains(ch)) && !self.plain.contains(ch) && !matches!(ch, '>' | '<')",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a quotation with nothing in it hides an option",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "                index = quotation(&chars, index, ch, &mut view)",
+  "new": "                if matches!(next, Some('\\'' | '\"')) && !in_word {\n                    view.push(QUOTED_BLANK);\n                }\n                index = quotation(&chars, index, ch, &mut view)",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "the shell puts something in the place of a $, seen in real shells",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "'$' if !matches!(next, None | Some(' ' | '|')) => {",
+  "new": "'$' if matches!(next, Some('\\u{0}')) => {",
+  "test": "cargo test -p nocturne-drivers --test shells"
+ },
+ {
+  "name": "two double quotes protect a $ of a shell, seen in real shells",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "('\"', '$') if !matches!(next, Some('\"' | ' ' | '|' | ')')) => {",
+  "new": "('\"', '$') if matches!(next, Some('\\u{0}')) => {",
+  "test": "cargo test -p nocturne-drivers --test shells"
+ },
+ {
+  "name": "what follows a sudo is not looked at",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "&& found.start() == 0",
+  "new": "&& found.start() == usize::MAX",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "the configuration command is sent unjudged",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "if verdict.class != CommandClass::ReadOnly {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-drivers --lib session"
+ },
+ {
+  "name": "a flood is a read on IOS",
+  "file": "crates/nocturne-drivers/profiles/_cli_ios_like.yaml",
+  "old": "    - match: '^(?:pi\\S*)\\s.*",
+  "new": "    - match: '^(?:nothing)\\s.*",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "ss -K is a read",
+  "test": "cargo test -p nocturne-drivers --test gate shell_lines",
+  "edits": [
+   [
+    "crates/nocturne-drivers/profiles/linux.yaml",
+    "ss(?:\\s+(?:-[0146HMOSTZ",
+    "ss(?:\\s+(?:-[0146HKMOSTZ"
+   ],
+   [
+    "crates/nocturne-drivers/profiles/linux.yaml",
+    "    - match: '^ss\\s.*-\\w*K|^ss\\s.*--ki'",
+    "    - match: '^nothing$'"
+   ]
+  ]
+ },
+ {
+  "name": "a file= is an argument like others",
+  "test": "cargo test -p nocturne-drivers --test gate",
+  "edits": [
+   [
+    "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+    "|count-only|without-paging|show-ids",
+    "|count-only|file=\\S+|without-paging|show-ids"
+   ],
+   [
+    "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+    "    - match: '[\\s(!)\"\\]]f(?:i(?:l(?:e)?)?)?(?:\\s*=|\\s|$)'",
+    "    - match: '^nothing$'"
+   ]
+  ]
+ },
+ {
+  "name": "a type sends anything after login",
+  "file": "crates/nocturne-drivers/src/own_lines.rs",
+  "old": "if command.is_empty() || allowed.iter().any(|pattern| pattern.is_match(command)) {",
+  "new": "if command.is_empty() || !allowed.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --test own_lines"
+ },
+ {
+  "name": "a pattern need not begin where the command begins",
+  "file": "crates/nocturne-drivers/src/own_lines.rs",
+  "old": "        if !anchored {",
+  "new": "        if !anchored && index > 99 {",
+  "test": "cargo test -p nocturne-drivers --test own_lines"
+ },
+ {
+  "name": "a pattern may take a harmful command with it",
+  "file": "crates/nocturne-drivers/src/own_lines.rs",
+  "old": "    if !passes.is_empty() {",
+  "new": "    if passes.len() > 999 {",
+  "test": "cargo test -p nocturne-drivers --test own_lines"
+ },
+ {
+  "name": "the command of a backup may be anything",
+  "file": "crates/nocturne-drivers/src/own_lines.rs",
+  "old": "        if verdict.class != CommandClass::ReadOnly {",
+  "new": "        if verdict.class == CommandClass::Dangerous {",
+  "test": "cargo test -p nocturne-drivers --test own_lines"
+ },
+ {
+  "name": "a session goes on after a command without an answer",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "        self.ended = Some(why.to_string());\n        self.channel = Box::new(HungUp);",
+  "new": "        let _ = why;",
+  "test": "cargo test -p nocturne-drivers --lib session"
+ },
+ {
+  "name": "nothing stops a command that prints without end",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "budget.bytes.checked_sub(received)",
+  "new": "Some(budget.bytes)",
+  "test": "cargo test -p nocturne-drivers --lib session"
+ },
+ {
+  "name": "nothing stops a command that goes on answering",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "Some(_) if tokio::time::Instant::now() >= budget.until",
+  "new": "Some(0) if tokio::time::Instant::now() >= budget.until",
+  "test": "cargo test -p nocturne-drivers --lib session"
+ },
+ {
+  "name": "the first action of a RouterOS menu is not looked for",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "let slash = self.path.filter(|_| !self.menus.is_empty())?;",
+  "new": "let slash = self.path.filter(|_| false)?;",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "a filter behind ss may cut off what names a key",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "commands[at + 1..].iter().take_while(|next| next.piped)",
+  "new": "commands[at + 1..].iter().take_while(|next| next.piped && false)",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "a ping is written without its number of packets",
+  "file": "crates/nocturne-drivers/src/ping.rs",
+  "old": "Some(family) => ping_command(family, &target, count, None, None),",
+  "new": "Some(_) if count > 999 => unreachable!(),\n        Some(_) => Ok(format!(\"ping {target}\")),",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a moved device keeps its type",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "if !same_machine(&before, &device) {",
+  "new": "if !same_machine(&before, &device) && before.id.is_empty() {",
+  "test": "cargo test -p nocturne-app --lib inventory"
+ },
+ {
+  "name": "what is behind a moved jump host keeps its type",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "if device.jump_device_id.as_deref() == Some(&id) && !reached.contains(&device.id) {",
+  "new": "if device.jump_device_id.as_deref() == Some(&id) && device.id.is_empty() {",
+  "test": "cargo test -p nocturne-app --lib inventory"
+ },
+ {
+  "name": "a remembered type is not compared with what greets",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "if state.detected_from.as_ref() != Some(&greeting(&registry, &info, &session)) {",
+  "new": "if state.detected_from.is_none() {",
+  "test": "cargo test -p nocturne-app --lib connect"
+ },
+ {
+  "name": "a login screen decides the type for good",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "detected && detection.method == DetectMethod::Probe",
+  "new": "detected && detection.method != DetectMethod::Snmp",
+  "test": "cargo test -p nocturne-app --lib connect"
+ },
+ {
+  "name": "a version of another type is taken as it is",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "    let found = |platform: &Platform| {",
+  "new": "    if !command.is_empty() {\n        return None;\n    }\n    let found = |platform: &Platform| {",
+  "test": "cargo test -p nocturne-app --lib connect"
+ },
+ {
+  "name": "an old copy of a type is not named",
+  "file": "crates/nocturne-app/src/profiles.rs",
+  "old": "(apart != ReadsApart::default()).then(",
+  "new": "(apart.reads_more.len() > 999).then(",
+  "test": "cargo test -p nocturne-app --lib profiles"
+ },
+ {
+  "name": "a change is sent after a read that ended the session",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if let Some(why) = cli.session().ended().map(str::to_string) {\n        // Nothing has been sent yet",
+  "new": "if let Some(why) = cli.session().ended().map(str::to_string).filter(String::is_empty) {\n        // Nothing has been sent yet",
+  "test": "cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "a check that hangs leaves the change where it is",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if let Some(why) = cli.session().ended().map(str::to_string) {\n                    take_transcript",
+  "new": "if let Some(why) = cli.session().ended().map(str::to_string).filter(String::is_empty) {\n                    take_transcript",
+  "test": "cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "the next step types into the session that ended",
+  "file": "crates/nocturne-automation/src/playbooks.rs",
+  "old": "            && cli.session().ended().is_some()",
+  "new": "            && cli.session().ended() == Some(\"\")",
+  "test": "cargo test -p nocturne-automation --test playbooks"
+ },
+ {
+  "name": "a restart is sent to the change screen by the runner",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "if verdict.class == CommandClass::Dangerous {",
+  "new": "if verdict.class == CommandClass::ReadOnly {",
+  "test": "cargo test -p nocturne-automation --test runner"
+ },
+ {
+  "name": "a model is told to propose a restart",
+  "file": "crates/nocturne-assistant/src/tools/devices.rs",
+  "old": "if verdict.class == CommandClass::Dangerous {",
+  "new": "if verdict.class == CommandClass::ReadOnly {",
+  "test": "cargo test -p nocturne-assistant --test disruptive"
+ },
+ {
+  "name": "the keys in front of the header of ss stay",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "    r\"(?P<secret>\\S+?)(?:Netid\\s+)?State\\s+Recv-Q\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ },
+ {
+  "name": "sudo runs by itself",
+  "file": "crates/nocturne-drivers/profiles/linux.yaml",
+  "old": "    - match: '^(?:sudo|doas|su)\\b'",
+  "new": "    - match: '^(?:doas|su)\\b'",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "a question about an interface goes on without end",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "i(?:n(?:t(?:e(?:r(?:v(?:a(?:l)?)?)?)?)?)?)?(?:\\s*=\\S*",
+  "new": "in\\w*(?:\\s*=\\S*",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "a probe without an answer is sent again",
+  "file": "crates/nocturne-drivers/src/detect.rs",
+  "old": "                            silent.push(command.to_string());",
+  "new": "                            silent.push(String::new());",
+  "test": "cargo test -p nocturne-app --lib connect"
+ }
+]
