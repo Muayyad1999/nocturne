@@ -32,10 +32,9 @@ test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
 type Chunk = Record<string, unknown>;
 
-/** One streamed assistant message. `gap` holds the stream open between chunks. */
+/** One streamed assistant message. A promise in it holds the stream open (see `held`). */
 interface Reply {
   chunks: (Chunk | Promise<void>)[];
-  gap: number;
 }
 
 /**
@@ -54,7 +53,7 @@ export interface FakeModel {
   /** Every `/chat/completions` body the engine sent, in order. */
   readonly requests: Record<string, unknown>[];
   /** Queue the next answer. A promise in it is waited for (see `held`). */
-  reply(chunks: (Chunk | Promise<void>)[], gap?: number): void;
+  reply(chunks: (Chunk | Promise<void>)[]): void;
   /** What the connection test should find: a tool call, or only words. */
   toolCalling: 'native' | 'none';
   /** Models `/models` offers. */
@@ -117,9 +116,8 @@ async function startFakeModel(): Promise<FakeModel> {
                 model.toolCalling === 'native'
                   ? [calls('report_ok', { ok: true }, 'probe')]
                   : [text('Everything looks fine to me.'), stopped()],
-              gap: 0,
             }
-          : (queue.shift() ?? { chunks: [text('I have nothing to add.'), stopped()], gap: 0 });
+          : (queue.shift() ?? { chunks: [text('I have nothing to add.'), stopped()] });
 
         response.writeHead(200, {
           'content-type': 'text/event-stream',
@@ -131,7 +129,6 @@ async function startFakeModel(): Promise<FakeModel> {
             continue;
           }
           response.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          if (reply.gap > 0) await new Promise((done) => setTimeout(done, reply.gap));
         }
         response.end('data: [DONE]\n\n');
       })();
@@ -145,7 +142,7 @@ async function startFakeModel(): Promise<FakeModel> {
   return Object.assign(model, {
     url: `http://127.0.0.1:${address.port}/v1`,
     requests,
-    reply: (chunks: (Chunk | Promise<void>)[], gap = 0) => queue.push({ chunks, gap }),
+    reply: (chunks: (Chunk | Promise<void>)[]) => queue.push({ chunks }),
     async stop() {
       // A test that failed has let nothing go on, and its answer is still open.
       server.closeAllConnections();
