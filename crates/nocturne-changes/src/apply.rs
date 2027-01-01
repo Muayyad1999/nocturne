@@ -1316,6 +1316,14 @@ async fn roll_back(
             ))
         }
     };
+    if !from_the_plan {
+        run.step(
+            "rollback",
+            true,
+            "working out what is left to undo from what the device holds now",
+        );
+    }
+    let sent_before = !from_the_plan;
     let mut from_the_plan = from_the_plan && !plan.rollback.is_empty();
     let mut sent: Vec<String> = Vec::new();
     for pass in 0..=PASSES {
@@ -1388,7 +1396,7 @@ async fn roll_back(
                 run.step(
                     "rollback",
                     true,
-                    if pass == 0 {
+                    if pass == 0 && !sent_before {
                         format!(
                             "{} commands worked out from what the device holds now, which is not what the change was to make of it",
                             way.commands.len()

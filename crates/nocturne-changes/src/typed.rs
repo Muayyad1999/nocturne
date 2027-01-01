@@ -29,7 +29,7 @@ use crate::abbrev::{self, Look};
 use crate::model::Written;
 use crate::names::{Names, quoted};
 use crate::phrases::Mode;
-use crate::redact::Hider;
+use crate::redact::{HIDDEN, Hider};
 use crate::sections::Sections;
 
 /// Sub-commands that only mean something inside a section. Typing one at the
@@ -114,6 +114,17 @@ struct Refused {
     only_short: bool,
     #[serde(skip)]
     section: Option<String>,
+}
+
+impl Refused {
+    /// Why, with the line where the reason does not quote it itself.
+    fn said(&self) -> String {
+        if self.why.contains(&self.given) {
+            self.why.clone()
+        } else {
+            format!("`{}` cannot be planned: {}", self.given, self.why)
+        }
+    }
 }
 
 /// A word of a line and what it stands for.
@@ -727,9 +738,15 @@ fn refusal(refused: Vec<Refused>, hide: &Hider) -> AppError {
             } else {
                 "keyword"
             };
-            format!("{}; write the {words} out in full. {WHY}", one.why)
+            match &one.full {
+                // Taken over as it stands, it would send the placeholder.
+                Some(full) if !full.contains(HIDDEN) => {
+                    format!("{}; write `{full}`. {WHY}", one.why)
+                }
+                _ => format!("{}; write the {words} out in full. {WHY}", one.why),
+            }
         }
-        [one] => format!("{}.", one.why),
+        [one] => format!("{}.", one.said()),
         lines if lines.iter().all(|line| line.only_short) => format!(
             "{} of these lines are not written out in full. {}{} {WHY}",
             lines.len(),
@@ -750,7 +767,7 @@ fn refusal(refused: Vec<Refused>, hide: &Hider) -> AppError {
             lines
                 .iter()
                 .take(SHOWN)
-                .map(|line| format!("Line {}: {}.", line.index + 1, line.why))
+                .map(|line| format!("Line {}: {}.", line.index + 1, line.said()))
                 .collect::<Vec<_>>()
                 .join(" "),
             more(SHOWN)
@@ -1105,26 +1122,30 @@ mod tests {
                 .contains("lowercasebgppw")
         );
 
-        // …and where the keywords themselves were not understood, which is
-        // what a secret is known by, it points at the line and quotes nothing.
+        // …also where a secret is known by keywords that are cut short.
         let err = validate_lines(
             &lines(&["hostname SW1", "en sec lowercaseenablepw"]),
             Syntax::Ios,
         )
         .unwrap_err();
         assert!(
-            err.message.contains("`en` is an abbreviation"),
+            err.message
+                .contains("`en` and `sec` are abbreviations of `enable` and `secret`"),
             "{}",
             err.message
         );
         assert_eq!(
-            err.details.clone().unwrap(),
-            serde_json::json!({
+            err.details.clone().unwrap()["lines"],
+            json!([{
                 "index": 1,
-                "line": "en …",
-                "section": null,
-                "lines": [{"index": 1, "given": "en …", "full": null, "why": "x", "words": []}],
-            })
+                "given": "en sec <hidden>",
+                "full": "enable secret <hidden>",
+                "why": "`en` and `sec` are abbreviations of `enable` and `secret`",
+                "words": [
+                    {"at": 0, "given": "en", "full": "enable"},
+                    {"at": 1, "given": "sec", "full": "secret"},
+                ],
+            }])
         );
         assert!(
             !serde_json::to_string(&err)

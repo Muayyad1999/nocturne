@@ -16,6 +16,16 @@ async fn typed(app: &nocturne_app::App, id: &str, lines: &[&str]) -> Value {
     planned(app, id, json!({"type": "lines", "lines": lines}), json!({})).await
 }
 
+/// The error this plan is refused with.
+async fn refused(app: &nocturne_app::App, id: &str, lines: &[&str]) -> nocturne_app::AppError {
+    app.rpc(
+        "changes.preview",
+        json!({"device_id": id, "intent": {"type": "lines", "lines": lines}}),
+    )
+    .await
+    .expect_err(&format!("{lines:?}"))
+}
+
 /// Whether a line empties a port or deletes an interface.
 fn takes_an_interface_away(line: &str) -> bool {
     line.starts_with("default interface ") || line.starts_with("no interface ")
@@ -286,7 +296,12 @@ async fn a_header_with_its_keyword_cut_short_is_refused_and_never_a_new_section(
                 .await
                 .expect_err(header);
             assert_eq!(error.code, "invalid", "{header}: {error}");
-            assert!(error.message.contains("`interface`"), "{header}: {error}");
+            assert!(
+                error
+                    .message
+                    .contains(&header.replace("int ", "`interface ")),
+                "{header}: {error}"
+            );
         }
     }
 }
@@ -369,4 +384,775 @@ async fn an_interface_the_device_does_not_have_is_still_a_new_one() {
     )
     .await;
     assert_eq!(rollback(&change), ["no interface Vlan30"]);
+}
+
+/// A router and switch in one: everything that names a port, and every kind of
+/// section, the way Cisco IOS prints it.
+const MUCH: &str = "\
+hostname SW1
+ip domain-name lab.example
+vlan 10
+ name users
+vlan 20
+ name voice
+ip vrf BLUE
+ rd 65001:2
+vrf definition RED
+ rd 65001:1
+ address-family ipv4
+ exit-address-family
+track 1 interface GigabitEthernet0/1 line-protocol
+class-map match-any VOICE
+ match dscp ef
+policy-map WAN
+ class VOICE
+  priority percent 10
+interface Loopback0
+ ip address 10.255.0.1 255.255.255.255
+interface Port-channel1
+ switchport mode trunk
+interface FastEthernet0/1
+ description Staff PC1
+ switchport mode access
+ switchport access vlan 10
+interface FastEthernet0/2
+ description Staff PC2
+interface FastEthernet0/3
+interface GigabitEthernet0/1
+ description uplink
+ ip address 10.1.0.1 255.255.255.252
+interface GigabitEthernet0/2
+ description desk 12
+ switchport mode access
+interface Vlan1
+ ip address 10.0.0.2 255.255.255.0
+interface Vlan99
+ description Management
+ ip address 10.0.99.11 255.255.255.0
+router eigrp 100
+ network 10.0.0.0
+router ospf 1
+ passive-interface Vlan99
+ network 10.0.0.0 0.0.0.255 area 0
+router bgp 65001
+ neighbor 10.1.0.2 remote-as 65002
+ address-family ipv4
+  neighbor 10.1.0.2 activate
+ exit-address-family
+ip default-gateway 10.0.0.1
+ip route 10.9.0.0 255.255.0.0 GigabitEthernet0/1
+ip access-list standard ADMINS
+ permit 10.0.0.0 0.0.0.255
+ip access-list extended WEB
+ permit tcp any any eq www
+ip dhcp pool users
+ network 10.0.0.0 255.255.255.0
+key chain KEYS
+ key 1
+route-map OUT permit 10
+ match ip address WEB
+line con 0
+ exec-timeout 5 0
+line vty 0 4
+ transport input ssh
+line vty 5 15
+ transport input none
+monitor session 1 source interface Fa0/2
+monitor session 1 destination interface Fa0/3
+";
+
+/// The fake device prints this for its running configuration, whatever it knows
+/// of it: for plans that are not applied.
+fn prints(lab: &nocturne_app::testing::Lab, config: &str) {
+    lab.fake("SW1").with(|state| {
+        state
+            .outputs
+            .insert("show running-config".into(), config.to_string())
+    });
+}
+
+/// Where a line names a port as an argument it is the device's name for it
+/// too, and what somebody wrote as text stays what they wrote.
+#[tokio::test]
+async fn a_port_named_in_a_line_is_written_like_the_device_writes_it() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    prints(&lab, MUCH);
+    for (section, given, sent) in [
+        (
+            "router ospf 1",
+            "passive-interface gi0/1",
+            "passive-interface GigabitEthernet0/1",
+        ),
+        (
+            "router ospf 1",
+            "no passive-interface vlan 99",
+            "no passive-interface Vlan99",
+        ),
+        (
+            "router ospf 1",
+            "passive-interface lo0",
+            "passive-interface Loopback0",
+        ),
+        (
+            "",
+            "ip route 10.8.0.0 255.255.0.0 gi0/1",
+            "ip route 10.8.0.0 255.255.0.0 GigabitEthernet0/1",
+        ),
+        (
+            "",
+            "ip route 10.8.0.0 255.255.0.0 gi0/1 10.1.0.2",
+            "ip route 10.8.0.0 255.255.0.0 GigabitEthernet0/1 10.1.0.2",
+        ),
+        (
+            "",
+            "no ip route 10.9.0.0 255.255.0.0 gi 0/1",
+            "no ip route 10.9.0.0 255.255.0.0 GigabitEthernet0/1",
+        ),
+        (
+            "",
+            "ip nat inside source list 1 interface gi0/1 overload",
+            "ip nat inside source list 1 interface GigabitEthernet0/1 overload",
+        ),
+        (
+            "",
+            "ip radius source-interface lo0",
+            "ip radius source-interface Loopback0",
+        ),
+        (
+            "",
+            "logging source-interface vlan 99",
+            "logging source-interface Vlan99",
+        ),
+        (
+            "",
+            "snmp-server trap-source vlan99",
+            "snmp-server trap-source Vlan99",
+        ),
+        ("", "ntp source vl99", "ntp source Vlan99"),
+        (
+            "",
+            "track 2 interface fa0/2 line-protocol",
+            "track 2 interface FastEthernet0/2 line-protocol",
+        ),
+        (
+            "interface vlan 99",
+            "standby 1 track gi0/1",
+            "standby 1 track GigabitEthernet0/1",
+        ),
+        (
+            "interface vlan 99",
+            "ip unnumbered lo0",
+            "ip unnumbered Loopback0",
+        ),
+        // What is text is not a name.
+        (
+            "interface fa0/1",
+            "description to gi0/1 and fa 0/2",
+            "description to gi0/1 and fa 0/2",
+        ),
+        ("vlan 10", "name gi0/1", "name gi0/1"),
+        (
+            "",
+            "snmp-server location rack 3, gi0/1",
+            "snmp-server location rack 3, gi0/1",
+        ),
+    ] {
+        let lines: Vec<&str> = [section, given]
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect();
+        let change = typed(app, &lab.id("SW1"), &lines).await;
+        assert_eq!(
+            commands(&change).last().map(String::as_str),
+            Some(sent),
+            "{given}"
+        );
+        let told = plan(&change)["written"].as_array().expect("a list").clone();
+        let entry = told.iter().find(|entry| entry["given"] == given);
+        if given == sent {
+            assert!(entry.is_none(), "{given}: {told:?}");
+        } else {
+            assert_eq!(entry.expect(given)["sent"], json!([sent]), "{told:?}");
+        }
+    }
+}
+
+/// `interface range` is what every engineer types. A device answers it with a
+/// section for each port, and so does a plan.
+#[tokio::test]
+async fn a_range_is_a_section_for_each_of_its_ports() {
+    let devices = in_service(&[("AS1", "switch")]).await;
+    let app = devices.app();
+    devices.by_hand("AS1", &["vlan 10", "name staff"].map(String::from));
+    let id = devices.id("AS1");
+    let before = devices.running("AS1");
+    for range in [
+        "interface range fa0/1 - 4 , gi0/1",
+        "interface range fa0/1-4,gi0/1",
+        "interface range FastEthernet 0/1 - 4 , GigabitEthernet0/1",
+        "interface fa0/1-4,gi0/1",
+        "interface range fa0/1 , fa0/2 - 4 , gi0/1",
+    ] {
+        let change = typed(
+            app,
+            &id,
+            &[
+                range,
+                "switchport access vlan 10",
+                "exit",
+                "vlan 10",
+                "name clerks",
+            ],
+        )
+        .await;
+        let ports = [
+            "interface FastEthernet0/1",
+            "interface FastEthernet0/2",
+            "interface FastEthernet0/3",
+            "interface FastEthernet0/4",
+            "interface GigabitEthernet0/1",
+        ];
+        let sent: Vec<&str> = ports
+            .iter()
+            .flat_map(|port| [*port, "switchport access vlan 10"])
+            .chain(["exit", "vlan 10", "name clerks"])
+            .collect();
+        assert_eq!(commands(&change), sent, "{range}");
+        assert_eq!(
+            plan(&change)["written"],
+            json!([{"given": range, "sent": ports}])
+        );
+        assert!(
+            !rollback(&change)
+                .iter()
+                .any(|line| takes_an_interface_away(line)),
+            "{range}: {:?}",
+            rollback(&change)
+        );
+    }
+    let change = typed(
+        app,
+        &id,
+        &["interface range fa0/1 - 4", "switchport access vlan 10"],
+    )
+    .await;
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "applied", "{}", story(&change));
+    let running = devices.running("AS1");
+    assert_eq!(
+        running.matches("switchport access vlan 10").count(),
+        4,
+        "{running}"
+    );
+    let undone = undo_of(app, change["id"].as_str().unwrap(), json!([id])).await;
+    let undone = apply(app, &undone).await;
+    assert_eq!(target_state(&undone), "applied", "{}", story(&undone));
+    assert_eq!(devices.running("AS1"), before);
+
+    // VLAN interfaces, and a list without the word.
+    let change = typed(app, &id, &["interface range vlan 1", "description x"]).await;
+    assert_eq!(commands(&change)[0], "interface Vlan1");
+
+    for (range, why) in [
+        (
+            "interface range fa0/20 - 30",
+            "the last one there is `FastEthernet0/24`",
+        ),
+        ("interface range fa0/1 - gi0/1", ""),
+        ("interface range fa0/4 - 1", ""),
+        ("interface range fa0/1 -", ""),
+        (
+            "interface range macro DESKS",
+            "a list that is kept on the device by a name",
+        ),
+        ("interface range vlan 1 , vlan 77", "`Vlan77`"),
+    ] {
+        let error = refused(app, &id, &[range, "shutdown"]).await;
+        assert_eq!(error.code, "invalid", "{range}: {error}");
+        assert!(error.message.contains(why), "{range}: {error}");
+        assert!(
+            error.message.contains(range),
+            "the line is named: {range}: {error}"
+        );
+    }
+}
+
+/// A list of ports the way NX-OS and EOS take it, on a device that writes its
+/// ports the way they do.
+#[tokio::test]
+async fn a_list_of_ports_without_the_word_range_is_read_on_a_device_that_takes_it() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    load(
+        &lab,
+        "SW1",
+        "hostname SW1\ninterface Ethernet1/1\ninterface Ethernet1/2\n description b\ninterface Ethernet1/3\ninterface Ethernet1/4\ninterface Ethernet1/6\ninterface port-channel1\ninterface mgmt0\n",
+    );
+    let id = lab.id("SW1");
+    let change = typed(
+        app,
+        &id,
+        &["interface Ethernet1/1-4,Ethernet1/6", "shutdown"],
+    )
+    .await;
+    assert_eq!(
+        commands(&change)
+            .iter()
+            .filter(|line| line.starts_with("interface "))
+            .cloned()
+            .collect::<Vec<_>>(),
+        ["1/1", "1/2", "1/3", "1/4", "1/6"].map(|port| format!("interface Ethernet{port}"))
+    );
+    for (given, own) in [
+        ("interface eth1/2", "interface Ethernet1/2"),
+        ("interface e1/2", "interface Ethernet1/2"),
+        ("interface po1", "interface port-channel1"),
+        ("interface Port-Channel 1", "interface port-channel1"),
+        // A new one, like the others of its kind.
+        ("interface Port-channel2", "interface port-channel2"),
+        ("interface mgmt 0", "interface mgmt0"),
+    ] {
+        let change = typed(app, &id, &[given, "description x"]).await;
+        assert_eq!(commands(&change)[0], own, "{given}");
+    }
+}
+
+/// Five lines used to be five rounds: one word was refused at a time.
+#[tokio::test]
+async fn every_short_word_is_named_in_one_refusal_with_the_line_written_out() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    let short = [
+        "int gi0/2",
+        "desc desk 14",
+        "sw acc vl 20",
+        "no shut",
+        "switchport mode access",
+        "exit",
+        "username ann sec S3cretOfAnn",
+    ];
+    let error = refused(app, &id, &short).await;
+    let details = error.details.clone().expect("details");
+    let lines = details["lines"].as_array().expect("lines").clone();
+    let told: Vec<(u64, &str, &str)> = lines
+        .iter()
+        .map(|line| {
+            (
+                line["index"].as_u64().unwrap(),
+                line["given"].as_str().unwrap(),
+                line["full"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (0, "int gi0/2", "interface gi0/2"),
+            (1, "desc desk 14", "description desk 14"),
+            (2, "sw acc vl 20", "switchport access vlan 20"),
+            (3, "no shut", "no shutdown"),
+            (
+                6,
+                "username ann sec <hidden>",
+                "username ann secret <hidden>"
+            ),
+        ]
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line["why"].as_str().unwrap().is_empty())
+    );
+    assert!(
+        !serde_json::to_string(&error)
+            .unwrap()
+            .contains("S3cretOfAnn")
+    );
+
+    // The button: the words put in the lines the person has, and nothing else.
+    let mut full: Vec<String> = short.iter().map(|line| line.to_string()).collect();
+    for line in &lines {
+        let at = line["index"].as_u64().unwrap() as usize;
+        let mut words: Vec<String> = full[at].split_whitespace().map(String::from).collect();
+        for word in line["words"].as_array().unwrap() {
+            let place = word["at"].as_u64().unwrap() as usize;
+            assert_eq!(words[place], word["given"].as_str().unwrap());
+            words[place] = word["full"].as_str().unwrap().to_string();
+        }
+        full[at] = words.join(" ");
+    }
+    assert_eq!(full[6], "username ann secret S3cretOfAnn");
+    let full: Vec<&str> = full.iter().map(String::as_str).collect();
+    let change = typed(app, &id, &full).await;
+    assert_eq!(commands(&change)[0], "interface GigabitEthernet0/2");
+
+    // What can be read in two ways has no full form, and the others are still
+    // named beside it.
+    let error = refused(app, &id, &["interface Gi0/2", "s", "desc x"]).await;
+    let lines = error.details.expect("details")["lines"].clone();
+    assert_eq!(lines[0]["index"], 1);
+    assert_eq!(lines[0]["full"], Value::Null);
+    assert_eq!(lines[1]["full"], "description x");
+}
+
+/// A port the configuration does not have is most often a slip; it can also
+/// be a module that is not there yet. The plan says it and is never low.
+#[tokio::test]
+async fn a_port_the_device_does_not_have_is_said_and_is_never_of_low_risk() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    let known = typed(app, &id, &["interface gi0/2", "description desk 14"]).await;
+    assert_eq!(plan(&known)["risk"]["level"], "low");
+    assert!(plan(&known)["guard"].is_null());
+    for lines in [
+        ["interface gi0/99", "description desk 14"],
+        ["interface vlan 1", "ip unnumbered lo7"],
+    ] {
+        let change = typed(app, &id, &lines).await;
+        let name = if lines[0].ends_with("99") {
+            "GigabitEthernet0/99"
+        } else {
+            "Loopback7"
+        };
+        assert!(
+            warnings(&change).contains(&format!("`SW1` has no `{name}` in its configuration")),
+            "{}",
+            warnings(&change)
+        );
+        assert_ne!(plan(&change)["risk"]["level"], "low", "{lines:?}");
+        assert!(
+            plan(&change)["guard"].is_object(),
+            "{lines:?}: no dead-man switch"
+        );
+        assert!(
+            !rollback(&change)
+                .iter()
+                .any(|line| line.starts_with("default interface ")),
+            "{:?}",
+            rollback(&change)
+        );
+    }
+    // What a change makes is new, not missing.
+    for name in [
+        "Vlan30",
+        "Loopback7",
+        "Tunnel1",
+        "Port-channel1",
+        "GigabitEthernet0/1.10",
+    ] {
+        let header = format!("interface {name}");
+        let change = typed(app, &id, &[&header, "description new"]).await;
+        assert!(
+            !warnings(&change).contains("has no"),
+            "{name}: {}",
+            warnings(&change)
+        );
+        assert_eq!(rollback(&change), [format!("no interface {name}")]);
+    }
+}
+
+/// The rest of the grammar: a section the device has under other words is
+/// that section, and its way back is what was in it.
+#[tokio::test]
+async fn a_section_typed_in_other_words_is_the_section_the_device_has() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    prints(&lab, MUCH);
+    for (given, line, own) in [
+        ("vlan 0010", "name clerks", "vlan 10"),
+        ("router ospf 01", "router-id 10.255.0.1", "router ospf 1"),
+        ("line vty 00 04", "exec-timeout 5 0", "line vty 0 4"),
+        ("line console 0", "logging synchronous", "line con 0"),
+        (
+            "ip access-list WEB",
+            "permit tcp any any eq 443",
+            "ip access-list extended WEB",
+        ),
+        (
+            "class-map VOICE",
+            "match dscp cs5",
+            "class-map match-any VOICE",
+        ),
+        ("route-map OUT", "match tag 7", "route-map OUT permit 10"),
+        (
+            "interface GigabitEthernet 0/2",
+            "description x",
+            "interface GigabitEthernet0/2",
+        ),
+        (
+            "interface GIGABITETHERNET0/2",
+            "description x",
+            "interface GigabitEthernet0/2",
+        ),
+    ] {
+        let change = typed(app, &id, &[given, line]).await;
+        assert_eq!(commands(&change)[0], own, "{given}");
+        let spelled_out = typed(app, &id, &[own, line]).await;
+        for part in ["plan_hash", "risk", "protected_hits", "rollback", "guard"] {
+            assert_eq!(
+                plan(&change)[part],
+                plan(&spelled_out)[part],
+                "{given}: {part}"
+            );
+        }
+        assert_eq!(takes_away(&rollback(&change), MUCH), None, "{given}");
+    }
+
+    // The sixteen terminal lines are two groups here.
+    let change = typed(app, &id, &["line vty 0 15", "exec-timeout 5 0"]).await;
+    assert_eq!(
+        commands(&change),
+        [
+            "line vty 0 4",
+            "exec-timeout 5 0",
+            "line vty 5 15",
+            "exec-timeout 5 0"
+        ]
+    );
+
+    // What the device has as something else is not made a second time.
+    for (given, own) in [
+        ("ip vrf RED", "`vrf definition RED`"),
+        ("vrf definition BLUE", "`ip vrf BLUE`"),
+        ("line vty 0 7", "`line vty 0 4`"),
+        ("router bgp 65009", "`router bgp 65001`"),
+        (
+            "ip access-list standard WEB",
+            "`ip access-list extended WEB`",
+        ),
+    ] {
+        let error = refused(app, &id, &[given, "description x"]).await;
+        assert!(error.message.contains(own), "{given}: {error}");
+    }
+
+    // Two names that differ in capitals are two: said, and never low.
+    let change = typed(
+        app,
+        &id,
+        &["ip access-list extended web", "permit ip any any"],
+    )
+    .await;
+    assert!(
+        warnings(&change).contains("`ip access-list extended WEB`"),
+        "{}",
+        warnings(&change)
+    );
+    assert_ne!(plan(&change)["risk"]["level"], "low");
+    assert!(plan(&change)["guard"].is_object());
+}
+
+/// The headers of a configuration's sections.
+fn sections_of(config: &str) -> Vec<String> {
+    use nocturne_drivers::hier::{ConfigTree, Syntax, opens_section};
+    ConfigTree::parse(config, Syntax::Ios)
+        .roots
+        .iter()
+        .map(|node| node.text.clone())
+        .filter(|text| opens_section(text, Syntax::Ios))
+        .collect()
+}
+
+/// The line that takes away a whole section `before` has, or empties a port.
+///
+/// The maps of a QoS policy are the one exception, and only where they are
+/// typed again right after: a device takes a value out of every statement of
+/// a class map that lists it, so the map is not edited (`hier.rs`, what has
+/// to come off a device).
+fn takes_away(lines: &[String], before: &str) -> Option<String> {
+    let there = sections_of(before);
+    let mut left = lines.iter();
+    while let Some(line) = left.next() {
+        if line.starts_with("default interface ") {
+            return Some(line.clone());
+        }
+        let Some(own) = line
+            .strip_prefix("no ")
+            .filter(|what| there.iter().any(|own| own == what))
+        else {
+            continue;
+        };
+        let a_map = own.starts_with("class-map ") || own.starts_with("policy-map ");
+        if !(a_map && left.clone().any(|later| later == own)) {
+            return Some(line.clone());
+        }
+    }
+    None
+}
+
+/// The rule for every kind of section: a way back never takes one away that
+/// was there before the change.
+#[tokio::test]
+async fn a_way_back_takes_no_section_away_that_was_there_whatever_kind_it_is() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    prints(&lab, MUCH);
+    for header in sections_of(MUCH) {
+        // One line more in it, and one it has changed or gone.
+        let (more, less) = match header.split(' ').next().unwrap() {
+            "interface" => ("bandwidth 1000", "no description"),
+            "vlan" => ("name other", "no name"),
+            "ip" if header.starts_with("ip access-list") => {
+                ("remark seen", "no permit 10.0.0.0 0.0.0.255")
+            }
+            "ip" if header.starts_with("ip dhcp") => (
+                "default-router 10.0.0.1",
+                "no network 10.0.0.0 255.255.255.0",
+            ),
+            "ip" | "vrf" => ("description x", "no rd 65001:1"),
+            "class-map" => ("match dscp cs5", "no match dscp ef"),
+            "policy-map" => ("description x", "no class VOICE"),
+            "router" => ("distance 90", "no network 10.0.0.0"),
+            "key" => ("key 2", "no key 1"),
+            "route-map" => ("match tag 7", "no match ip address WEB"),
+            "line" => ("logging synchronous", "no transport input ssh"),
+            _ => continue,
+        };
+        for line in [more, less] {
+            let change = typed(app, &id, &[&header, line]).await;
+            let back = rollback(&change);
+            assert_eq!(takes_away(&back, MUCH), None, "{header} / {line}: {back:?}");
+        }
+    }
+}
+
+/// A device that did not take what the plan said it would is not put back
+/// with the plan's way back, which starts from what it never held: what to
+/// send is worked out from what it does hold.
+#[tokio::test]
+async fn where_the_device_holds_something_else_the_way_back_starts_from_that() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    let change = typed(
+        app,
+        &id,
+        &[
+            "vlan 30",
+            "name printers",
+            "exit",
+            "interface gi0/2",
+            "description desk 14",
+            "exit",
+            "ntp server 192.0.2.1",
+        ],
+    )
+    .await;
+    assert!(rollback(&change).contains(&"no ntp server 192.0.2.1".to_string()));
+    let before = lab.fake("SW1").running_config();
+    // The device took the lines and keeps them in its own way: one VLAN is
+    // not there, one server under another word, a name of its own.
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "apply", move || {
+        fake.with(|state| {
+            state
+                .apply(&[
+                    "no vlan 30",
+                    "no ntp server 192.0.2.1",
+                    "ntp peer 192.0.2.1",
+                ])
+                .unwrap();
+        });
+    });
+    lab.fake("SW1").clear_seen();
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    let seen = lab.fake("SW1").seen();
+    assert!(
+        seen.contains(&"no ntp peer 192.0.2.1".to_string()),
+        "{seen:#?}"
+    );
+    for never in ["no vlan 30", "no ntp server 192.0.2.1"] {
+        assert!(
+            !seen.contains(&never.to_string()),
+            "`{never}` undoes what the device does not have: {seen:#?}"
+        );
+    }
+    assert!(
+        story(&change).contains("worked out from what the device holds now"),
+        "{}",
+        story(&change)
+    );
+}
+
+/// The same for every kind of section, with the device losing or changing
+/// what was sent: nothing that was there before is taken away to put it back.
+#[tokio::test]
+async fn a_way_back_from_what_the_device_holds_takes_no_section_away_that_was_there() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    // The sections the fake device knows, one of each kind.
+    let config = "\
+hostname SW1
+vlan 10
+ name users
+interface GigabitEthernet0/2
+ description desk 12
+interface GigabitEthernet0/3
+interface Vlan1
+ ip address 10.0.0.2 255.255.255.0
+router ospf 1
+ network 10.0.0.0 0.0.0.255 area 0
+ip access-list extended WEB
+ permit tcp any any eq www
+line vty 0 4
+ transport input ssh
+";
+    load(&lab, "SW1", config);
+    let before = lab.fake("SW1").running_config();
+    let change = typed(
+        app,
+        &id,
+        &[
+            "vlan 0010",
+            "name clerks",
+            "exit",
+            "interface gi0/2",
+            "description desk 14",
+            "exit",
+            "interface gi0/3",
+            "description desk 15",
+            "exit",
+            "interface vlan1",
+            "description management",
+            "exit",
+            "router ospf 01",
+            "passive-interface vlan 1",
+            "exit",
+            "ip access-list WEB",
+            "permit tcp any any eq 443",
+            "exit",
+            "line vty 0 4",
+            "exec-timeout 5 0",
+        ],
+    )
+    .await;
+    let fake = lab.fake("SW1").clone();
+    when_step(app, "apply", move || {
+        fake.with(|state| {
+            state
+                .apply(&[
+                    "router ospf 1",
+                    "no passive-interface Vlan1",
+                    "passive-interface default",
+                    "interface GigabitEthernet0/3",
+                    "speed 100",
+                ])
+                .unwrap();
+        });
+    });
+    lab.fake("SW1").clear_seen();
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+    assert_eq!(
+        canonical(&lab.fake("SW1").running_config()),
+        canonical(&before)
+    );
+    assert_eq!(takes_away(&lab.fake("SW1").seen(), &before), None);
 }

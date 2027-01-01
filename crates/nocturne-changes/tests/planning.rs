@@ -318,17 +318,19 @@ async fn protected_resources_are_found_however_the_line_is_dressed_up() {
             .any(|warning| warning.as_str().unwrap().contains("resets the port"))
     );
 
-    // `interface range` cannot be predicted, so it is refused.
-    let err = app
-        .rpc(
-            "changes.preview",
-            json!({"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": [
-                "interface range GigabitEthernet0/1 - 2", "shutdown"
-            ]}}),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("several ports"), "{}", err.message);
+    // One port among several is the port it is.
+    let several = planned(
+        app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["interface range GigabitEthernet0/1 - 2", "shutdown"]}),
+        json!({}),
+    )
+    .await;
+    assert!(
+        hit_kinds(&several).contains(&"uplink".to_string()),
+        "{:?}",
+        hit_kinds(&several)
+    );
 
     // A protected device needs a confirmation whatever the change is.
     app.rpc(
@@ -413,7 +415,11 @@ async fn dangerous_commands_and_malformed_lines_are_refused_at_planning() {
 
     // Abbreviations are refused with the full form.
     let err = preview(vec!["int gi0/2", "desc x"]).await;
-    assert!(err.message.contains("`interface`"), "{}", err.message);
+    assert!(
+        err.message.contains("`interface gi0/2`") && err.message.contains("`description x`"),
+        "{}",
+        err.message
+    );
 
     // A global command inside an open section has to say so.
     let err = preview(vec!["interface GigabitEthernet0/2", "hostname OTHER"]).await;
