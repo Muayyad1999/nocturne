@@ -1,0 +1,2091 @@
+[
+ {
+  "name": "V01 a name from the air keeps its line breaks and control characters",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "_ if ch.is_control() || reorders_a_line(ch) => ' ',",
+  "new": "_ if reorders_a_line(ch) => ' ',",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V02 a name from the air may turn a line around",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": "_ if ch.is_control() || reorders_a_line(ch) => ' ',",
+  "new": "_ if ch.is_control() => ' ',",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V03 a name from the air is as long as it was sent",
+  "file": "crates/nocturne-radio/src/text.rs",
+  "old": ".take(LONGEST + 1)",
+  "new": ".take(usize::MAX)",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V04 a name goes into a sentence and the trail as it came",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "one_line(peer.peer_name.as_deref()?)",
+  "new": "peer.peer_name.clone()",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V05 an address that cannot be read is nobody",
+  "file": "crates/nocturne-radio/src/mac.rs",
+  "old": "octets(text).is_some_and(|octets| NOBODY.contains(&octets))",
+  "new": "octets(text).is_none_or(|octets| NOBODY.contains(&octets))",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V06 an address that was not understood is passed over in what a slave says",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "let meant = |text: &str| (!Mac::is_nobody(text)).then(|| Mac::parse(text));",
+  "new": "let meant = |text: &str| Mac::parse(text).map(Some);",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V07 a station on an interface that was not read is passed over",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": " || self.astray().is_some();",
+  "new": ";",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V08 where somebody cannot be placed several are not several",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "stations.count = stations.count.filter(|count| *count > 1);",
+  "new": "stations.count = None;",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V09 an interface nobody has counted has nobody on it",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "if anywhere || open.contains(on) {",
+  "new": "if anywhere && !on.is_empty() {",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V10 that somebody cannot be placed is told as rows nobody understood",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if let Some(interface) = reads.and_then(Reads::astray) {",
+  "new": "if let Some(interface) = reads.and_then(Reads::astray).filter(|it| it.is_empty()) {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V11 a phone that is alone on an access point is a link",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if slave.device_id.is_none() && !serves_one(self.air, &spot) {",
+  "new": "if slave.device_id.is_none() && spot.interface.is_empty() {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V12 a master that takes one station makes no link with somebody nobody knows",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if slave.device_id.is_none() && !serves_one(self.air, &spot) {",
+  "new": "if slave.device_id.is_none() {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V13 an ordinary access point makes no link with a radio Nocturne knows",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if slave.device_id.is_none() && !serves_one(self.air, &spot) {",
+  "new": "if !serves_one(self.air, &spot) {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V14 a radio that cannot tell how many it serves serves one",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": ".is_some_and(|radio| radio.single_peer == Some(true))",
+  "new": ".is_some_and(|radio| radio.single_peer != Some(false))",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V15 an access point on a radio serves as few as that radio",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if slave.device_id.is_none() && !serves_one(self.air, &spot) {",
+  "new": "if slave.device_id.is_none() && !serves_one(self.air, &Spot::new(self.device_id, physical)) {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V16 what made a link with somebody nobody knows is not said",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if slave_end.device_id.is_none() && alone {",
+  "new": "if slave_end.device_id.is_some() && alone {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V18 a radio whose row was left out is gone although somebody is on it",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if peers.is_some() && reads.peers_on(&spot.interface).next().is_some() {",
+  "new": "if peers.is_none() && reads.peers_on(&spot.interface).next().is_some() {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V19 a radio that is gone is there for the station it had before",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "reads.peers.as_ref().filter(|peers| peers.at >= table.at)",
+  "new": "reads.peers.as_ref().filter(|peers| peers.at >= 0 || table.at > 0)",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V20 a pair comes back when the interface of its master is renamed",
+  "file": "crates/nocturne-radio/src/links.rs",
+  "old": "&& (self.master.interface == master.interface || same_address)",
+  "new": "&& (self.master.interface == master.interface || (same_address && self.at < 0))",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V21 the twin of a pair a person took apart is taken apart as well",
+  "file": "crates/nocturne-radio/src/links.rs",
+  "old": "&& self.master.device_id == master.device_id",
+  "new": "&& (self.master.device_id == master.device_id || same_address)",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "V22 two masters without an address are one",
+  "file": "crates/nocturne-radio/src/links.rs",
+  "old": "let same_address = self.master_mac.is_some() && self.master_mac == master_mac;",
+  "new": "let same_address = self.master_mac == master_mac;",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V23 a clock that was put back keeps a link held that a person accepted",
+  "file": "crates/nocturne-radio/src/edit.rs",
+  "old": "link.accepted_at = link.seen_many_at.unwrap_or(now).max(now);",
+  "new": "link.accepted_at = now;",
+  "test": "cargo test -p nocturne-radio --test edit"
+ },
+ {
+  "name": "V24 a master that is not read any more hides where its slave is",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "since.count() >= LEFT_OUT",
+  "new": "since.count() >= LEFT_OUT * 1000",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V25 a slave is believed over its master at once",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "const LEFT_OUT: usize = 3;",
+  "new": "const LEFT_OUT: usize = 1;",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V26 what the slave said before its master was read counts as said since",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": ".iter().filter(|at| **at > last);",
+  "new": ".iter().filter(|at| **at > 0 && last > 0);",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V27 a channel the slave showed before its master was read is a later one",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "&& elsewhere.last > at\n",
+  "new": "&& elsewhere.last > 0\n",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V28 what a slave is set to is taken for its master's",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "text.clone().filter(|_| from_master)",
+  "new": "text.clone().filter(|_| at > 0 || from_master)",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V29 a change of Nocturne's explains nothing that only the slave has shown",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "let (Some(device_id), Some(interface)) = (&master.device_id, &master.interface) else {\n        return Reason::unknown(FROM_THE_SLAVE);\n    };\n",
+  "new": "let (Some(device_id), Some(interface)) = (&master.device_id, &master.interface) else {\n        return Reason::unknown(FROM_THE_SLAVE);\n    };\n    if !to.from_master {\n        return Reason::unknown(FROM_THE_SLAVE);\n    }\n",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V30 that only the slave has shown a move is not said",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "None if !to.from_master => Reason::unknown(FROM_THE_SLAVE),",
+  "new": "None if !to.from_master && from.since < 0 => Reason::unknown(FROM_THE_SLAVE),",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V31 a master read on another channel than its slave is taken for one left out",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "&& left_out(air, link, at) =>",
+  "new": "&& (left_out(air, link, at) || at > 0) =>",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "V40 a failure of the monitor that has no date is passed over",
+  "file": "crates/nocturne-radio/src/coverage.rs",
+  "old": "ReadState::Failed => theirs\n            .at\n            .is_none_or(",
+  "new": "ReadState::Failed => theirs\n            .at\n            .is_some_and(",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V41 an older good read of the monitor hides a newer one",
+  "file": "crates/nocturne-radio/src/coverage.rs",
+  "old": "ReadState::Ok | ReadState::NoRadio => theirs\n            .at\n            .is_some_and(|at| own.at.is_none_or(|own| at >= own)),",
+  "new": "ReadState::Ok | ReadState::NoRadio => theirs.at.is_some(),",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V42 what the other end was told has the date of the own read",
+  "file": "crates/nocturne-radio/src/ends.rs",
+  "old": "told().map(|signal| (signal, other.peers_at))",
+  "new": "told().map(|signal| (signal, self.peers_at))",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V43 the oldest record says why a rung no longer counts",
+  "file": "crates/nocturne-radio/src/ladder.rs",
+  "old": "found.sort_by_key(|proof| std::cmp::Reverse(proof[\"at\"].as_i64()));\n    found",
+  "new": "found.sort_by_key(|proof| proof[\"at\"].as_i64());\n    found",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V44 the list passes over how a link can be controlled",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "params.control.is_none_or(|it| shown.link.control == it)",
+  "new": "params.control.is_none_or(|_| shown.link.created_at > 0)",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V45 the coverage is of every device whatever was asked",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "air.devices.values().filter(|it| scope.holds(it)).collect()",
+  "new": "air.devices.values().collect()",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V46 the radios in no link are of every device whatever was asked",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "        .filter(|(device, _)| scope.holds(device))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V47 how a radio is reached is remembered for ever",
+  "file": "crates/nocturne-radio/src/reach.rs",
+  "old": "Some((at, value)) if at.elapsed() < GOOD_FOR => value,",
+  "new": "Some((at, value)) if at.elapsed() < GOOD_FOR * 1000 => value,",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V48 what the page of a link was told of a reach is not kept right",
+  "file": "crates/nocturne-radio/src/reach.rs",
+  "old": "known.insert(spot.clone(), (Instant::now(), value));",
+  "new": "known.entry(spot.clone()).or_insert((Instant::now(), value));",
+  "test": "cargo test -p nocturne-radio --test links"
+ },
+ {
+  "name": "V49 a device that is named twice is asked twice",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "if asked.contains(&device.id)\n            || skipped",
+  "new": "if false\n            || skipped",
+  "test": "cargo test -p nocturne-radio --test refresh"
+ },
+ {
+  "name": "V50 a failure is dated from when it was told",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "if let Some(failure) = device.failure(began) {",
+  "new": "if let Some(failure) = device.failure(now_ms()) {",
+  "test": "cargo test -p nocturne-radio --test refresh"
+ },
+ {
+  "name": "V51 a failed read of one kind is one of both",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "problem.code == \"failed\" && problem.kind == kind.as_str()",
+  "new": "problem.code == \"failed\" && !kind.as_str().is_empty()",
+  "test": "cargo test -p nocturne-radio --test refresh"
+ },
+ {
+  "name": "V52 two links of one name are one in the list",
+  "file": "crates/nocturne-radio/src/order.rs",
+  "old": "            id: id.to_string(),",
+  "new": "            id: id.chars().take(0).collect(),",
+  "test": "cargo test -p nocturne-radio --lib"
+ },
+ {
+  "name": "V53 an announcement of another section is taken for one of the radios'",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "\"settings.changed\" if said(\"section\") == Some(SECTION) => self.settings = true,",
+  "new": "\"settings.changed\" if said(\"section\") != Some(SECTION) => self.settings = true,",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "V54 a link that was let go is not announced",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "    if was.unwrap_or_default() != is {",
+  "new": "    if was.unwrap_or_default() != is && !link.held_by.is_empty() {",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "V56 the name the other end gives a radio is never brought up to date",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "if !theirs && let Some(name) = pairing::reported(air, link, end) {",
+  "new": "if !theirs && link.ends[end].seen_as.is_none() && let Some(name) = pairing::reported(air, link, end) {",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "V57 what a link was called in the inventory is never brought up to date",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "            record.device_name = Some(device.name.clone());",
+  "new": "            record.device_name.get_or_insert(device.name.clone());",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "V58 a masters own word of who it serves needs no date",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "borne_out_since(reads, physical(on.radio), slave, self.enough).or(on.stations.at)?;",
+  "new": "borne_out_since(reads, physical(on.radio), slave, self.enough).or(Some(0))?;",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "W03 a pair a person took apart is forgotten",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "if removed.any(|removed| removed.is(&spot, address, mac)) {",
+  "new": "if removed.any(|removed| removed.at < 0) {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "W07 only one way to print an address is known",
+  "file": "crates/nocturne-radio/src/mac.rs",
+  "old": "matches!(character, ':' | '-' | '.')",
+  "new": "matches!(character, ':')",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "W20 a save does not answer what was seen",
+  "file": "crates/nocturne-radio/src/edit.rs",
+  "old": "    link.accepted_at = link.seen_many_at.unwrap_or(now).max(now);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "W28 rows nobody understood leave the count as it is",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "self.peers.is_some_and(|peers| peers.unreadable > 0) || self.astray().is_some();",
+  "new": "self.astray().is_some();",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "W83 a radio that is gone goes unnoticed",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "} else if table.unreadable == 0 {",
+  "new": "} else if table.unreadable == usize::MAX {",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "W84 a row nobody understood is taken for a radio that is gone",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "} else if table.unreadable == 0 {",
+  "new": "} else if table.unreadable < usize::MAX {",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "W107 a pair saved by hand is still one that was taken apart",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": ".filter(|removed| removed.is(&pair.master, pair.master_mac, pair.slave))",
+  "new": ".filter(|removed| removed.id.is_empty())",
+  "test": "cargo test -p nocturne-radio --test pairing"
+ },
+ {
+  "name": "W180 where the master is read and off, its slave is believed",
+  "file": "crates/nocturne-radio/src/history.rs",
+  "old": "        _ => own,\n",
+  "new": "        _ => own.or_else(from_slave),\n",
+  "test": "cargo test -p nocturne-radio --test history"
+ },
+ {
+  "name": "W239 an address several devices have is said to be on none",
+  "file": "crates/nocturne-radio/src/pairing.rs",
+  "old": "Found::Several(_) => format!(\"an address several devices of {} have\", world.called()),",
+  "new": "Found::Several(_) => \"which nobody has\".to_string(),",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "W313 two counts are as old as the older",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "stations.counted_at = stations.counted_at.max(here.counted_at);",
+  "new": "stations.counted_at = stations.counted_at.min(here.counted_at);",
+  "test": "cargo test -p nocturne-radio "
+ },
+ {
+  "name": "01 a pair is made one read too soon",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        if reads < self.rules.reads {\n",
+    "        if reads + 1 < self.rules.reads {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "02 an address is looked for in every world",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        if let Some(spots) = self.radios.get(&(world, mac)) {\n",
+    "        let everywhere: Vec<Spot> = self.radios.iter().filter(|((_, it), _)| *it == mac).flat_map(|(_, spots)| spots.clone()).collect();\n        if let Some(spots) = Some(&everywhere).filter(|all| !all.is_empty()) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "04 a master with two stations is no sector",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    ".filter(|count| *count > 1);\n",
+    ".filter(|count| *count > 2);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "05 a sector seen at night is forgotten in the morning",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "        let seen_since = self.seen_many_at.is_some_and(|at| at > self.accepted_at);\n",
+    "        let seen_since = false;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "08 a link is deleted while a change of it is applying",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if let Some(change) = being_changed(app, &record).await? {\n",
+    "    if let Some(change) = being_changed(app, &record).await?.filter(|_| false) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "09 `device` and `outside` are swapped",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    if reconfigured == Some(false) {\n",
+    "    if reconfigured == Some(true) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "10 ends in two worlds are taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "        [Some((one, _)), Some((other, _))] if one.world != other.world => {\n",
+    "        [Some((one, _)), Some((other, _))] if one.id == other.id && one.world != other.world => {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "11 one later read settles whatever was said",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            Verdict::No(_) => enough as usize,\n",
+    "            Verdict::No(_) => 1,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "14 a link that could not be stored stays in memory",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            self.take_back(app, &id, before);\n",
+    "            drop(before);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "15 what a person now says of the same radios is dropped",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "            *kept = std::mem::take(kept).named_as(given);\n",
+    "            let _ = (kept, given);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "16 one failed answer speaks for every other move of the round",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "            if gap.is_lasting() {\n",
+    "            if gap.is_lasting() || !gap.is_absent() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "17 an address that was not read is another address",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        let same = is.zip(record.mac).is_none_or(|(is, was)| is == was);\n",
+    "        let same = is.zip(record.mac).is_some_and(|(is, was)| is == was);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "18 a lab's link goes without a word in the audit trail",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            self.drop_link(app, &id)?;\n            app.audit(\n",
+    "            self.drop_link(app, &id)?;\n            if title.is_some() {\n                continue;\n            }\n            app.audit(\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "19 the history grows without end",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    if moves.count(app)? > KEPT as u64 {\n",
+    "    if moves.count(app)? > u64::MAX - 1 {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "23 an announcement that was missed is not made up for",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                Err(TryRecvError::Lagged(_)) => self.due = Due::everything(),\n",
+    "                Err(TryRecvError::Lagged(_)) => {}\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "24 nobody asks whether the station is on another master by now",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        if agree[MASTER]\n            && let Some(why) = self.moved_on()\n",
+    "        if agree[MASTER]\n            && !agree[MASTER]\n            && let Some(why) = self.moved_on()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "25 a link a person made is rewritten like any other",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                link.source == Source::Auto && was != is && renamed\n",
+    "                was != is && renamed\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "26 a slave that looks for its master is believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    (working && slave_connected)\n",
+    "    working\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "27 a width that was not read is another width",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "            || matches!((before.channel, seen.channel), (Some(was), Some(is)) if was != is)\n",
+    "            || before.channel != seen.channel\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "29 a role that flipped is not looked at",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        if radio.role != role {\n",
+    "        if radio.role != role && radio.role == role {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "30 a lab's link outlives the lab",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            .filter(|link| link.lab_id.is_some())\n",
+    "            .filter(|link| link.lab_id.is_some() && link.id.is_empty())\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "34 links are made although the feature is switched off",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            if !settings.enabled {\n                break found;\n            }\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "35 a read that went by unseen does not start the count again",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                // What it said of the peers cannot be known any more.\n                self.serving.clear();\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "36 a station's own word is not asked for",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            Some(master) if !masters.contains(&master) && at >= since => {\n",
+    "            Some(master) if !masters.contains(&master) && at >= since.max(i64::MAX) => {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "37 a failure is never answered",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        (self.radios && unanswered(radios)) || (self.peers && unanswered(peers))\n",
+    "        unanswered(Some(i64::MIN)) || unanswered(radios) || unanswered(peers)\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test refresh --no-fail-fast"
+ },
+ {
+  "name": "38 a radio can be an end of two links",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "            && own != Some(link.id.as_str())\n",
+    "            && own == Some(\"\")\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "39 another change at the time is passed over",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    let other = meanwhile.first()?;\n",
+    "    let other = meanwhile.iter().find(|change| change.id.is_empty())?;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "40 the name a person gave an address is overwritten",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "        let theirs = link.ends[end].named && link.ends[end].device_id.is_none();\n",
+    "        let theirs = false;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "41 the interface tables are never asked for because of a radio",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "    pub fn needs_interfaces(&self) -> bool {\n        let index = self.index();\n",
+    "    pub fn needs_interfaces(&self) -> bool {\n        if !self.devices.contains_key(\"\") {\n            return false;\n        }\n        let index = self.index();\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "42 nor because of an address a person names",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if params.ends.iter().flatten().any(EndInput::is_an_address) {\n",
+    "    if params.ends.iter().flatten().any(|_| false) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "43 a slave can be named as the master",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if role(master) == Some(RadioRole::Slave) && role(slave) == Some(RadioRole::Master) {\n",
+    "    if role(master) == Some(RadioRole::Slave) && role(slave) == Some(RadioRole::Slave) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "44 a yes settles whatever was said, whenever it was said",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        since.count() >= needed\n",
+    "        since.count() >= needed || self.says == Verdict::Yes\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "45 a station that another master has as well is taken all the same",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            .registered_elsewhere(self.world, mac, &spot, since)\n",
+    "            .registered_elsewhere(self.world, mac, &spot, since.max(i64::MAX))\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "46 two radios of one device are a pair",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        if device_id == self.device_id {\n",
+    "        if device_id == self.device_id && device_id.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "47 what a slave said before an unseen read still counts",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            self.naming.clear();\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "48 the changes are opened by when they were made",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    sent.sort_by_key(|change| std::cmp::Reverse(change.updated_at));\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "49 changes that were not opened are denied",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "            if more {\n",
+    "            if more && changes.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "50 a radio that was exchanged goes by its new address alone",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        read.into_iter().chain(end.mac).collect()\n",
+    "        read.or(end.mac).into_iter().collect()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "51 a file beside calls.rs opens a device session",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "/// Keep up without being asked.\n",
+    "/// Nobody asked for this one.\npub async fn quietly(app: &App, id: &str) {\n    if let Ok(mut cli) = nocturne_app::connect::cli(app, id, Default::default()).await {\n        cli.read(\"show version\").await.ok();\n    }\n}\n\n/// Keep up without being asked.\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test boundaries --no-fail-fast"
+ },
+ {
+  "name": "54 a change is written straight into the store",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "pub fn entry_id(at: i64) -> String {\n",
+    "pub fn quietly(app: &App, id: &str) -> AppResult<()> {\n    app.store().put(\"changes\", id, &serde_json::json!({\"state\": \"approved\"}))\n}\n\npub fn entry_id(at: i64) -> String {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test boundaries --no-fail-fast"
+ },
+ {
+  "name": "60 rows that do not fit the model are dropped without a word",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            unreadable: stored.rows.len() - rows.len(),\n",
+    "            unreadable: 0,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "61 what detection finds overrides the type a person chose",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        if self.detects {\n",
+    "        if self.detects || state.detected_profile.is_some() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "62 `none` is taken for the name of a physical radio",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        None | Some(\"none\") => &radio.interface,\n",
+    "        None => &radio.interface,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "65 a slave's older word counts",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        let Some(at) = heard.iter().map(|(at, _)| *at).max() else {\n",
+    "        let Some(at) = heard.iter().map(|(at, _)| *at).min() else {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "66 a slave's peers count although not all could be read",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            && peers.unreadable == 0\n",
+    "            && peers.unreadable < usize::MAX\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "67 roles are those of the latest read and not of the moment",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                    .find(|table| table.at <= at);\n",
+    "                    .find(|table| table.at <= at.max(i64::MAX));\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "68 a read looked at twice is two reads",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "    if reads.last() != Some(&at) {\n",
+    "    if reads.last() != Some(&at) || !reads.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "69 a late failure hides a newer read",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        if self.devices.contains_key(device_id) && failure.stands(self.reads(device_id)) {\n",
+    "        if self.devices.contains_key(device_id) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test refresh --no-fail-fast"
+ },
+ {
+  "name": "70 a radio whose row gives no address has none",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                let interfaces = self.interfaces.as_ref()?.get(&spot.device_id)?;\n",
+    "                let interfaces = self.interfaces.as_ref()?.get(\"\")?;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "71 an access point on a radio makes its address ambiguous",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            if on != radio.interface && self.mac_of(&Spot::new(&device.id, on)) == Some(mac) {\n",
+    "            if on != radio.interface && self.mac_of(&Spot::new(&device.id, on)).is_none() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "72 an older read of another master counts against a pair",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            .find(|(spot, seen)| spot != master && *seen >= at)\n",
+    "            .find(|(spot, seen)| spot != master && *seen >= at.min(i64::MIN))\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "73 one of two devices with the same address is picked",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                        several => {\n                            Found::Several(several.iter().map(|id| id.to_string()).collect())\n                        }\n",
+    "                        several => Found::At {\n                            device_id: several[0].to_string(),\n                            interface: None,\n                        },\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "74 a name that fits two interfaces picks the first",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        (Some(only), None) => Some(only),\n",
+    "        (Some(only), _) => Some(only),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test edit --no-fail-fast"
+ },
+ {
+  "name": "80 another station in the old one's place is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                if slave.contains(&mac) {\n",
+    "                if slave.contains(&mac) || !slave.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "82 a radio with another address goes unnoticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            && was != is\n",
+    "            && was != is\n            && title.is_empty()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "85 a link that is down is held as another link",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                says: Verdict::Down(format!(\"no station is registered on {master}\")),\n",
+    "                says: Verdict::No(format!(\"no station is registered on {master}\")),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "86 a radio that is switched off is not told",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            self.out.problems.push(format!(\"{title} is switched off\"));\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "87 a failed read is not told with the link",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            if let Some(failure) = self.air.failure(&device.id) {\n",
+    "            if let Some(failure) = self.air.failure(\"\") {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test refresh --no-fail-fast"
+ },
+ {
+  "name": "88 a device that does not answer is not told",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            if device.reachable == Some(false) {\n",
+    "            if device.reachable.is_none() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "89 an access point nobody is on is listed as a radio of its own",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                    && master.stations.count == Some(0) =>\n",
+    "                    && master.stations.count.is_none() =>\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "90 a station that is no slave is taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                && radio.role != RadioRole::Slave\n",
+    "                && radio.role == RadioRole::Master\n                && radio.interface.is_empty()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "91 the station of another link is taken by its address",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        if let Some(link) = self.rules.taken.address(self.world, mac) {\n",
+    "        if let Some(link) = self.rules.taken.address(self.world, mac).filter(|_| false) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "92 the station of another link is taken by its place",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "            if let Some(link) = self.rules.taken.spot(&spot) {\n",
+    "            if let Some(link) = self.rules.taken.spot(&spot).filter(|_| false) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "93 a bridge with a radio's address is taken for the radio",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        Some(table) if table.rows.iter().all(|radio| radio.interface != *interface) => Found::At {\n",
+    "        Some(table) if table.rows.is_empty() && table.unreadable > 0 => Found::At {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test pairing --no-fail-fast"
+ },
+ {
+  "name": "100 the state is announced at every look",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    if was.unwrap_or_default() != is {\n",
+    "    if was.is_none_or(|was| was.0 == is.0 || was != is) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "101 a link a person made is audited as one that was found",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    if change == Some(\"created\") && link.source == Source::Auto {\n",
+    "    if change == Some(\"created\") {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "102 what speaks for a link is rewritten while something contradicts it",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    if !judged.against.is_empty() {\n        return;\n    }\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test edit --no-fail-fast"
+ },
+ {
+  "name": "103 an older read of the other end is a move",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        if link.on.as_ref().is_some_and(overtaken) {\n",
+    "        if link.on.as_ref().filter(|_| false).is_some_and(overtaken) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --test pairing --no-fail-fast"
+ },
+ {
+  "name": "104 a radio is taken from the link that has it",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    (lost && !elsewhere && !same_device).then_some((device_id, interface))\n",
+    "    (lost && !same_device).then_some((device_id, interface))\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test edit --no-fail-fast"
+ },
+ {
+  "name": "105 an end turns up on the device of the other end",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    (lost && !elsewhere && !same_device).then_some((device_id, interface))\n",
+    "    (lost && !elsewhere).then_some((device_id, interface))\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test edit --no-fail-fast"
+ },
+ {
+  "name": "106 pairs taken apart are kept after their master has gone",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            .filter(|removed| air.device(&removed.master.device_id).is_none())\n",
+    "            .filter(|removed| removed.id.is_empty())\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test edit --no-fail-fast"
+ },
+ {
+  "name": "109 one device whose reads fail hides all the others",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                // of all the others. It stays due.\n                Err(gap) => {\n                    let hopeless = gap.is_lasting();\n",
+    "                // of all the others. It stays due.\n                Err(gap) => {\n                    let hopeless = !gap.is_not_found();\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "110 a read that could not be looked at is not looked at again",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                // of all the others. It stays due.\n                Err(gap) => {\n                    let hopeless = gap.is_lasting();\n                    missed.get_or_insert(gap);\n                    if hopeless {\n                        break;\n                    }\n                    continue;\n                }\n",
+    "                Err(gap) => {\n                    missed.get_or_insert(gap);\n                }\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "111 what could not be found out is not told",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "        let mut gaps = self.missed.clone();\n",
+    "        let mut gaps: Vec<String> = Vec::new();\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "112 a link that was deleted is not announced",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "        if self.stored.remove(id).is_some() {\n",
+    "        if self.stored.remove(id).is_none() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test edit --no-fail-fast"
+ },
+ {
+  "name": "113 the history of a deleted link stays behind",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "        if let Err(err) = history::forget(app, id) {\n",
+    "        if let Err(err) = history::page(app, id, 1, None) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --test history --no-fail-fast"
+ },
+ {
+  "name": "114 a setting that changes is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            \"settings.changed\" if said(\"section\") == Some(SECTION) => self.settings = true,\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "115 a device type that changes is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            \"profiles.changed\" => self.types = true,\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "116 a device that stops answering is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                Ok(event) if event.topic == \"devices.state\" => {\n",
+    "                Ok(event) if event.topic == \"devices.state\" && event.payload.is_null() => {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "117 the inventory that changes is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            \"devices.changed\" => self.inventory = true,\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test links --no-fail-fast"
+ },
+ {
+  "name": "118 the row of a move does not say what explains it",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                    link.last_move = Some(row);\n",
+    "                    drop(row);\n                    link.last_move = None;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "120 a link within one device is taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if master.device_id.is_some() && master.device_id == slave.device_id {\n",
+    "    if master.device_id.is_none() && master.device_id != slave.device_id && master.mac.is_none() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "121 a link of a radio with itself is taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if master.mac.is_some() && master.mac == slave.mac {\n",
+    "    if master.mac.is_none() && master.mac != slave.mac && master.device_id.is_none() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "122 an address the radio does not have is taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "        && read != stated\n",
+    "        && read != stated\n        && device.name.is_empty()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "123 a word nobody knows is passed over",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "#[serde(default, deny_unknown_fields)]\npub struct SaveParams {\n",
+    "#[serde(default)]\npub struct SaveParams {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "124 null leaves a value as it is",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    Option::<T>::deserialize(deserializer).map(Some)\n",
+    "    Option::<T>::deserialize(deserializer).map(|given| given.map(Some))\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "125 that two other radios confirmed each other is kept",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    link.confirmed_at = None;\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "126 a change of another radio keeps the link from being deleted",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                    && radio.is_none_or(|radio| Some(radio) == record.interface.as_deref())\n",
+    "                    && radio.is_none_or(|radio| !radio.is_empty())\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "127 any change at all keeps the link from being deleted",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                    && kind.starts_with(\"radio_\")\n",
+    "                    && !kind.is_empty()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "128 a change engine that fails is taken for one with nothing to say",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "            Err(gap) if gap.is_absent() => return Ok(None),\n",
+    "            Err(gap) if !gap.is_not_found() => return Ok(None),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "129 saving a link is not in the audit trail",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "        \"radio.link.save\",\n        device_of(record),\n",
+    "        \"radio.link.saved\",\n        device_of(record),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "130 a commitment of nothing is taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                Some(Some(0)) => {\n",
+    "                Some(Some(0)) if which.is_empty() => {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "131 an interface without its device is passed over",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if let Some(interface) = text(\"the interface\", given.interface.as_deref())? {\n",
+    "    if let Some(interface) = text(\"the interface\", given.interface.as_deref())?.filter(|it| it.is_empty()) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "132 a radio the device does not have is taken",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                None if table.unreadable > 0 => Ok(given),\n",
+    "                None if !given.is_empty() => Ok(given),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "133 the only radio of a device has to be named",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                [only] if table.unreadable == 0 => Ok(only.interface.clone()),\n",
+    "                [only] if only.interface.is_empty() => Ok(only.interface.clone()),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "134 what a person leaves out of an end is forgotten",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "            mac: given.mac.or(self.mac),\n",
+    "            mac: given.mac,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "140 links of a device with several radios are named alike",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "                .is_some_and(|id| air.physical_radios(id) > 1);\n",
+    "                .is_some_and(|id| air.physical_radios(id) > 1_000);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "141 `master_only` and `slave_only` are swapped",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "        [true, false] => Control::MasterOnly,\n        [false, true] => Control::SlaveOnly,\n",
+    "        [true, false] => Control::SlaveOnly,\n        [false, true] => Control::MasterOnly,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test links --no-fail-fast"
+ },
+ {
+  "name": "142 a device that does not answer is manageable",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "        Some(device) if device.reachable == Some(false) => Manageable::Unreachable,\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "143 every read of a link is a write",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "        behind < SIGHTING_LAG_MS && same == *stored\n",
+    "        behind < 1 && same == *stored\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test history --test pairing --no-fail-fast"
+ },
+ {
+  "name": "144 the stored sighting is never brought up to date",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "        behind < SIGHTING_LAG_MS && same == *stored\n",
+    "        behind < i64::MAX && same == *stored\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test history --test pairing --no-fail-fast"
+ },
+ {
+  "name": "145 a pair both ends confirm reads as one-sided",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "                    (Source::Auto, Some(_)) => Confidence::Confirmed,\n",
+    "                    (Source::Auto, Some(_)) => Confidence::OneSided,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "146 a stored link nobody can read is not counted",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "    let unreadable = count - read.len();\n",
+    "    let unreadable = count.min(0);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "181 a radio of another role is believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        let working = radio.role == role && radio.enabled != Some(false) && same;\n",
+    "        let working = radio.enabled != Some(false) && same;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --test pairing --no-fail-fast"
+ },
+ {
+  "name": "182 a radio that is switched off is believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        let working = radio.role == role && radio.enabled != Some(false) && same;\n",
+    "        let working = radio.role == role && same;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --test pairing --no-fail-fast"
+ },
+ {
+  "name": "183 the configuration compared is the last read, not the one it began with",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        configured_frequency: before\n            .configured_frequency\n            .clone()\n            .or(seen.configured_frequency),\n",
+    "        configured_frequency: seen.configured_frequency.clone(),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "184 a width somebody set moved by itself",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        (Some(was), Some(is)) => Some(was != is),\n",
+    "        (Some(was), Some(is)) => Some(was != is && was.is_empty()),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "186 the change that named the channel is not looked for",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    if let Some(change) = changes.iter().find(meant) {\n",
+    "    if let Some(change) = changes.iter().find(meant).filter(|change| change.id.is_empty()) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "187 a page begins with the last row of the one before",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        found.retain(|(id, _)| id.as_str() < cursor);\n",
+    "        found.retain(|(id, _)| id.as_str() <= cursor);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "188 the oldest move comes first",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    entries.sort_by(|(a, _), (b, _)| b.cmp(a));\n",
+    "    entries.sort_by(|(a, _), (b, _)| a.cmp(b));\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "189 without a change engine nobody can tell who did it",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        Err(gap) if gap.is_absent() => {}\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "191 a channel change that did not stay explains nothing",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "    if let Some(change) = meanwhile.iter().find(|change| retunes(change, None)) {\n",
+    "    if let Some(change) = meanwhile.iter().find(|change| change.id.is_empty() && retunes(change, None)) {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "192 a change of another radio of the device explains the move",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "                && target.intent[\"interface\"] == *interface\n",
+    "                && !interface.is_empty()\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "194 one sighting of a move is written down twice",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                let row = history::record(app, &step, reason)?;\n",
+    "                let step = Step {\n                    entry_id: history::entry_id(step.to.since),\n                    ..step\n                };\n                let row = history::record(app, &step, reason)?;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "125b that two other radios were a sector is kept",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    link.seen_many_at = None;\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "125c the channel two other radios were on is kept",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    link.on = None;\n    link\n",
+    "    link\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "221 a change that was at work on another device was at work here",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "            target.device_id == device_id && result.is_some_and(|it| it.between(since, to.last))\n",
+    "            result.is_some_and(|it| it.between(since, to.last))\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "222 a channel change of another device explains the move",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "            target.device_id == device_id\n                && target.intent[\"type\"] == \"radio_retune\"\n",
+    "            target.intent[\"type\"] == \"radio_retune\"\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "223 the width compared is the last read, not the one it began with",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        configured_width: before.configured_width.clone().or(seen.configured_width),\n",
+    "        configured_width: seen.configured_width.clone(),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "224 a width nobody read leaves another frequency unexplained",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/history.rs",
+    "        _ => (from.frequency_mhz != to.frequency_mhz).then_some(false),\n",
+    "        _ => None,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "229 a sector is announced at every read",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            is.pairing.seen_many_at = is.pairing.seen_many_at.and(last.pairing.seen_many_at);\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "230 a link that is another now is not announced",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "        (Some(_), Some(last)) if !same(last) => Some(\"updated\"),\n",
+    "        (Some(_), Some(last)) if !same(last) && id.is_empty() => Some(\"updated\"),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --test edit --no-fail-fast"
+ },
+ {
+  "name": "231 without an inventory the list is empty",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            Err(gap) if !self.knows_devices => return Err(gap.into()),\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "232 that the devices are not up to date is not told",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                self.missed.push(format!(\n                    \"the devices are shown as they were before: {}\",\n                    gap.sentence()\n                ));\n",
+    "                drop(gap);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "233 interface tables that cannot be had are not told",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            self.missed.push(format!(\n                \"whose some addresses are may not be known: {}\",\n                gap.sentence()\n            ));\n",
+    "            drop(gap);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "234 an interface table that comes later is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "                if carries(Kind::Interfaces) {\n",
+    "                if carries(Kind::Interfaces) && id.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "235 a device that is deleted while nobody looks is not noticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            | \"devices.changed\"\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "238 a device that is in another world now goes unnoticed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                Some(device) if device.world != self.world => {\n",
+    "                Some(device) if device.world != self.world && place.is_empty() => {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "240 an address several devices have is taken as nobody's",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "        Found::Nowhere => Ok(bare),\n",
+    "        Found::Nowhere | Found::Several(_) => Ok(bare),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "241 an access point on a radio counts as a second one",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                .filter(|radio| physical(radio) == radio.interface)\n",
+    "                .filter(|radio| !physical(radio).is_empty())\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "242 the one radio that was understood is taken for the only one",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "                [only] if table.unreadable == 0 => Ok(only.interface.clone()),\n",
+    "                [only] => Ok(only.interface.clone()),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "243 a device without a radio is asked to have one named",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "    if table.rows.is_empty() && table.unreadable == 0 {\n",
+    "    if table.rows.is_empty() && table.unreadable == usize::MAX {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "244 a radio that was never read need not be named",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "        return given.ok_or_else(|| {\n            AppError::invalid(format!(\n                \"name the radio interface of {name}: its radios have not been read\"\n            ))\n        });\n",
+    "        return Ok(given.unwrap_or_default());\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "245 a device that was upgraded shows its old software",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "        before != (self.reachable, self.software.clone(), self.profile.clone())\n",
+    "        before.0 != self.reachable || before.2 != self.profile\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "248 a radio nobody can read is said not to have been read yet",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "    if supported == Some(false) {\n",
+    "    if supported == Some(false) && device_id.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "249 a read that failed is said never to have been made",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "    } else if air.failure(device_id).is_some() {\n",
+    "    } else if air.failure(device_id).is_some() && device_id.is_empty() {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test refresh --no-fail-fast"
+ },
+ {
+  "name": "250 a move is written down only once it is explained",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    link.last_move = Some(history::record(app, &step, reason)?);\n",
+    "    if step.from.is_none() {\n        link.last_move = Some(history::record(app, &step, reason)?);\n    }\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test history --no-fail-fast"
+ },
+ {
+  "name": "256 a pair a person took apart is forgotten at a restart",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "            (self.removed, self.unreadable_removed) = links::load_removed(app)?;\n",
+    "            self.unreadable_removed = links::load_removed(app)?.1;\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "301 a misspelt key of an end is nothing",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "#[serde(default, deny_unknown_fields)]\nstruct EndInput {\n",
+    "#[serde(default)]\nstruct EndInput {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "302 a master that is none is a radio that was not found",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                Some((radio, None)) => format!(\"which {}\", in_mode(radio)),\n",
+    "                Some((_, None)) => return format!(\"it is connected to {title}: {}\", unread(air, &device_id)),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "303 a slave is not told which link its master is in",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        Some(link) => format!(\"which is an end of {}\", link.title),\n        None => \"which has not been paired with it\".to_string(),\n",
+    "        _ => \"which has not been paired with it\".to_string(),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "304 the network and a lab are called by each other's name",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            World::Real => \"the network\",\n            World::Lab(_) => \"its lab\",\n",
+    "            World::Real => \"its lab\",\n            World::Lab(_) => \"the network\",\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "305 an address nobody is known to have has left the inventory",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "            None => format!(\"{place} is known by its address alone\"),\n",
+    "            None => format!(\"{place} is no longer in the inventory\"),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "306 a device that has left the inventory is only an address",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "            Some(_) => format!(\"{place} is no longer in the inventory\"),\n",
+    "            Some(_) => format!(\"{place} is known by its address alone\"),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "307 an interface named in another spelling is never found",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    (is != named && !elsewhere).then_some(is.interface)\n",
+    "    (is != named && !elsewhere && link.id.is_empty()).then_some(is.interface)\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "308 it is taken from the link that has it",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    let elsewhere = taken.spot(&is).is_some_and(|owner| owner.id != link.id);\n",
+    "    let elsewhere = taken.spot(&is).is_some_and(|owner| owner.id.is_empty());\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "309 a count has the time of the rows whoever counted",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            counted_at: counted.map(|(_, at)| at),\n",
+    "            counted_at: counted.and(self.peers.map(|peers| peers.at)),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "310 that a master has several is dated by the rows",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                self.out.many = Some((many, counted_at));\n",
+    "                self.out.many = Some((many, on.stations.at.unwrap_or(counted_at)));\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "311 that a master has none is dated by the rows",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                at: counted_at,\n                says: Verdict::Down(format!(\"no station is registered on {master}\")),\n",
+    "                at: on.stations.at.unwrap_or(counted_at),\n                says: Verdict::Down(format!(\"no station is registered on {master}\")),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "312 who the one station is is dated by the count",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                let at = on.stations.at?;\n                let slave = self.addresses(SLAVE);\n",
+    "                let at = counted_at;\n                let slave = self.addresses(SLAVE);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "314 a number that was counted without the rows is not believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            (only, None) | (None, only) => only,\n",
+    "            (only, None) => only,\n            (None, _) => None,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "315 the earlier of the two figures is believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                Ordering::Greater => (rows, at),\n                Ordering::Less => (figure, then),\n",
+    "                Ordering::Greater => (figure, then),\n                Ordering::Less => (rows, at),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "316 of two figures read together the smaller is",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                Ordering::Equal => (figure.max(rows), at),\n",
+    "                Ordering::Equal => (figure.min(rows), at),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ }
+]
