@@ -900,7 +900,8 @@ impl Guard<'_> {
         self.picks("armed.run_count", &guard.armed.run_count);
         self.picks("armed.next_run", &guard.armed.next_run);
         // The clock is read with it, and says the rest: RouterOS 6 prints
-        // `05:22:26` for today and `jan/02 11:20:43` for another day.
+        // `05:22:26` for today, `jan/02 11:20:43` for another day, and the
+        // year only when it is another one.
         self.formats(
             "armed.formats",
             &guard.armed.formats,

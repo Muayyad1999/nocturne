@@ -882,7 +882,7 @@ right is not on RouterOS:
   entry without a start time is due one interval after it was added, by the
   *calendar*. With the clock set back it came late by the whole step, and on a
   router that started again with its clock lost (many boards have no battery
-  for it) it was due days later (seen on 7.16). An entry with
+  for it) it was due days later. An entry with
   `start-time=startup` goes by the time since the router started, and neither
   moves it. But it runs at whole numbers of its interval after that start, so
   the first run can come a second after it was armed: the interval has to be

@@ -4,8 +4,9 @@
 //! No radio has been recorded. The stack of `ROUTER` is written from
 //! RouterOS's manual as `docs/dev/spec-radio.md` quotes it, and what it prints
 //! here was written for these tests. Its guard was tried on a real RouterOS
-//! 7.16.2 (Cloud Hosted Router, 1 January 2027), with a change of the router's
-//! name for the rollback: it armed, was read back, ran once and left its mark.
+//! 7.16.2 and 6.49.17 (Cloud Hosted Router, 1 January 2027), with a change of
+//! the router's name for the rollback: it armed, was read back, ran once and
+//! left its mark.
 //! It is no form to ship as it stands: with the clock set back while it is
 //! armed, or lost in a power cut, such an entry runs too late (`docs/profiles.md`).
 //!
@@ -128,7 +129,7 @@ radio:
     armed:
       run_count: 'run-count=(\d+)'
       next_run: 'next-run=(\S+( \S+)?)'
-      formats: ['%Y-%m-%d %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']
+      formats: ['%Y-%m-%d %H:%M:%S', '%b/%d/%Y %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']
     tolerance_s: 10
     mark_read:
       command: '/log print without-paging where message~"{name} ran"'
@@ -1563,9 +1564,10 @@ fn a_date_format_that_leaves_part_of_an_instant_out_is_refused() {
 
 #[test]
 fn only_a_next_run_may_leave_its_date_to_the_clock() {
-    // RouterOS 6 prints a next run as `05:22:26`, and as `jan/02 11:20:43`
-    // when it is not today.
-    let written = "formats: ['%Y-%m-%d %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']";
+    // RouterOS 6.49.17 prints a next run as `05:22:26`, as `jan/02 11:20:43`
+    // when it is not today, and as `jan/01/2027 00:00:27` when it is next year.
+    let written =
+        "formats: ['%Y-%m-%d %H:%M:%S', '%b/%d/%Y %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']";
     for (format, says) in [
         ("%H:%M", "does not give the second"),
         ("%d %H:%M:%S", "does not give the year, the month"),
