@@ -52,7 +52,7 @@ pub fn stretch(minutes: i64) -> String {
     }
 }
 
-/// The share of packets that were bad: `2.5 % of the packets` or, where a
+/// The share of packets that were bad: `3 % of the packets` or, where a
 /// percentage would be all zeros, `1 packet in 3,200`.
 pub fn share(bad: u64, of: u64) -> String {
     let of = of.max(1);

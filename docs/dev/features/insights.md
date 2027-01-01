@@ -118,7 +118,8 @@ or a device that was not part of the scan — nothing.
   nothing could judge for seven days is over, and `ended` says since when and
   why ("no scan since 2026-12-25 04:10 UTC could say whether it is still so (no
   interface data collected), so it is not kept open any longer; it comes back
-  if it is found again"). One that somebody dismissed stays dismissed.
+  if it is found again"). One that somebody dismissed stays dismissed, and one
+  that somebody reopened has a week again.
 
 And three things that are no scan:
 

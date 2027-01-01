@@ -588,7 +588,11 @@ pub(crate) fn save(store: &Store, insight: &Insight) -> AppResult<()> {
         // One that somebody opened again has the two scans before it that any
         // open finding has, whatever ended it the last time.
         let clean: u32 = match insight.state {
-            State::Open => 0,
+            State::Open => {
+                // And the week in which a scan may come to judge it.
+                judged(conn, &insight.id)?;
+                0
+            }
             _ => conn
                 .query_row(
                     "SELECT clean_scans FROM insights WHERE id = ?1",
@@ -1477,6 +1481,38 @@ mod tests {
             5,
         );
         assert_eq!((standing.state, standing.last_seen), (State::Open, 2_004));
+    }
+
+    /// Reopened by hand on the eighth day, it has a week again: the next scan
+    /// that cannot judge it must not undo what somebody has just decided.
+    #[test]
+    fn a_finding_that_is_opened_again_is_given_its_week_again() {
+        let store = store();
+        let found = insight("down_uplink", "a", "Gi0/1", Severity::High);
+        let id = found.id.clone();
+        let scan = |at: i64, found: Vec<Insight>| {
+            let outcome = Outcome {
+                check: "down_uplink",
+                found,
+                undecided: set(&[&id]),
+                ..Outcome::default()
+            };
+            reconcile(&store, at, &[outcome]).unwrap();
+            get(&store, &id).unwrap()
+        };
+        let day = 86_400_000;
+        scan(0, vec![found]);
+        let mut dismissed = scan(day, Vec::new());
+        dismissed.state = State::Dismissed;
+        save(&store, &dismissed).unwrap();
+        assert_eq!(scan(9 * day, Vec::new()).state, State::Dismissed);
+        let mut reopened = dismissed;
+        reopened.state = State::Open;
+        save(&store, &reopened).unwrap();
+        for at in [9, 12, 15] {
+            assert_eq!(scan(at * day + 1, Vec::new()).state, State::Open, "{at}");
+        }
+        assert_eq!(scan(17 * day, Vec::new()).state, State::Resolved);
     }
 
     /// What the next scan is told about a port that was missing: since which
