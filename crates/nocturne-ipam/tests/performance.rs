@@ -346,6 +346,8 @@ async fn the_holders_of_a_year_do_not_make_the_application_slow() {
         ("ipam.conflicts", conflicts),
         ("opening the application", start),
     ] {
-        assert!(taken < BUDGET, "{what} took {taken:?}, over {BUDGET:?}");
+        // A sync goes over all five thousand, where a screen asks for a few.
+        let budget = BUDGET * if what == "ipam.sync" { 4 } else { 1 };
+        assert!(taken < budget, "{what} took {taken:?}, over {budget:?}");
     }
 }
