@@ -67,8 +67,8 @@ mod secrets;
 #[cfg(test)]
 mod tests {
     use super::secrets::{
-        PLACES, Place, Wanted, corpus, corpus_of, hold, hold_together, leaves_ordinary_lines,
-        survivor,
+        PLACES, Place, Wanted, corpus, corpus_of, hides_what_routeros_prints, hold, hold_together,
+        leaves_ordinary_lines, survivor,
     };
     use super::*;
     use nocturne_drivers::profile::Registry;
@@ -94,6 +94,7 @@ mod tests {
             all.text(text)
         });
         leaves_ordinary_lines("every device type's rules", |text| all.text(text));
+        hides_what_routeros_prints("every device type's rules", |text| all.text(text));
         for id in [
             "cisco_ios",
             "cisco_nxos",

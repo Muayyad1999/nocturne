@@ -22,7 +22,10 @@ use std::time::Duration;
 use nocturne_app::testing::{self, Lab};
 use nocturne_changes::redact::Hider;
 use nocturne_suite::{App, AppBuilder, AppConfig};
-use secrets::{Entry, PLACES, Place, Wanted, corpus, hold, leaves_ordinary_lines, survivor};
+use secrets::{
+    Entry, PLACES, Place, Wanted, corpus, hides_what_routeros_prints, hold, leaves_ordinary_lines,
+    survivor,
+};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -382,6 +385,9 @@ async fn what_a_change_says_about_a_line_of_any_maker_holds_no_value() {
         |text| hider.transcript(text),
     );
     leaves_ordinary_lines("a change", |text| {
+        Hider::for_profiles(&lab.app, &types).text(text)
+    });
+    hides_what_routeros_prints("a change", |text| {
         Hider::for_profiles(&lab.app, &types).text(text)
     });
 }
