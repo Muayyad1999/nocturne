@@ -873,7 +873,9 @@ the same things: the alert's `screens` and the channels.
   taskbar button, and a window hidden in the tray comes back with a new one,
   so it is put on again whenever the window gains or loses the focus. At zero
   they go back. A count that cannot be read is not zero: the signs stay as
-  they are, and it is asked for again after ten seconds.
+  they are, and it is asked for again after ten seconds. The shell calls
+  the engine as the page does (`src/rpc.rs`), so a method that panics is one
+  that could not be read, and ends neither the notifications nor the count.
   The alert variants are drawn in code from the window's own icon
   (`default_window_icon`, `Image::new_owned`): a filled dot in the alert
   colour with a dark ring in the top-right quarter, and for the overlay a
