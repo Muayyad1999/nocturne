@@ -462,7 +462,8 @@ export default function TopologyPage() {
     if (!finished) return;
     setCollectJob(null);
     if (finished.state === 'succeeded') {
-      toast.success('Neighbour data collected', { description: finished.message });
+      const say = finished.failed?.length ? toast.warning : toast.success;
+      say('Neighbour data collected', { description: finished.message });
     } else if (finished.state === 'failed') {
       toast.error('The collection failed', { description: finished.error ?? finished.message });
     }

@@ -464,6 +464,59 @@ async fn backing_up_nothing_is_refused_rather_than_reported_as_success() {
     assert!(err.message.contains("nothing to back up"), "{err}");
 }
 
+/// The same while the backup is under way: what was read before the lock is
+/// stored, and every device after it is refused for the one reason.
+#[tokio::test]
+async fn a_vault_locked_in_the_middle_of_a_backup_stops_it_there() {
+    let names = ["SW1", "SW2", "SW3", "SW4", "SW5", "SW6"];
+    let lab = lab(&names).await;
+    let rpc = async |method: &str, params: Value| {
+        let answer = lab.app.rpc(method, params).await;
+        answer.unwrap_or_else(|err| panic!("{method}: {err:?}"))
+    };
+    rpc(
+        "settings.set",
+        json!({"section": "config", "value": {"concurrency": 1}}),
+    )
+    .await;
+    rpc(
+        "vault.set_password",
+        json!({"new": "correct horse battery"}),
+    )
+    .await;
+    // Somebody is at work on the third, so the backup stands there and waits.
+    let busy = nocturne_app::connect::cli(
+        &lab.app,
+        &lab.id("SW3"),
+        nocturne_app::connect::CliOptions::default(),
+    )
+    .await
+    .expect("a session of somebody else");
+    let ids: Vec<String> = names.iter().map(|name| lab.id(name)).collect();
+    let started = rpc("config.backup", json!({"device_ids": ids})).await;
+    let job_id = started["job_id"].as_str().unwrap();
+    while jobs::get(&lab.app, job_id).unwrap().done < 2 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    rpc("vault.lock", json!({})).await;
+    busy.close().await;
+
+    let job = jobs::wait(&lab.app, job_id).await.expect("the job ends");
+    assert_eq!(job.state, JobState::Failed);
+    let result = job.result.expect("the result is kept");
+    let done = result["backed_up"].as_u64().unwrap();
+    // The third may have had its password in hand when the vault was locked.
+    assert!((2..=3).contains(&done), "{result}");
+    assert_eq!(
+        job.error,
+        Some(format!(
+            "{} of 6 failed: the credential vault is locked; enter the master password to continue",
+            6 - done
+        ))
+    );
+    assert_eq!(job.failed, ids[done as usize..]);
+}
+
 #[tokio::test]
 async fn a_cancelled_job_stops_and_says_what_it_managed() {
     let lab = lab(&["SW1", "SW2", "SW3", "SW4", "SW5", "SW6"]).await;

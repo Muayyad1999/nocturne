@@ -765,6 +765,13 @@ export default function TerminalPage() {
                 // on the page, but their events come through here.
                 if (event.currentTarget.contains(event.target as Node)) event.preventDefault();
               }}
+              onPointerDown={(event) => {
+                // A button that is switched off gets no mouse event at all, and
+                // a press on it took the keyboard out of the terminal. This is
+                // the one event of the press it does let through.
+                const pressed = event.target as Element;
+                if (event.currentTarget.contains(pressed) && pressed.closest(':disabled')) event.preventDefault();
+              }}
             >
               <div className={styles.group}>
                 <IconButton

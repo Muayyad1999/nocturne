@@ -644,6 +644,38 @@ test('the job history keeps the backup that ran, with its log', async ({ page, r
   expect(console.messages).toEqual([]);
 });
 
+test('a job that did not work for every device is not drawn as one that went well', async ({ page, request }) => {
+  const console = watchConsole(page);
+  const rpc = rpcFor(request, backend);
+  const ghost = await rpc<{ id: string }>('devices.create', {
+    name: 'Nobody reaches this',
+    address: '192.0.2.9',
+    transport: 'none',
+  });
+  try {
+    const all = await rpc<{ job_id: string }>('collect.run', { device_ids: [world.switchId], kinds: ['facts'] });
+    expect(await finished(rpc, all.job_id)).toBe('succeeded');
+    const some = await rpc<{ job_id: string }>('collect.run', {
+      device_ids: [world.switchId, ghost.id],
+      kinds: ['facts'],
+    });
+    expect(await finished(rpc, some.job_id)).toBe('succeeded');
+
+    await openApp(page, '/ops/jobs', { backend });
+    const row = (id: string) => page.locator(`tr[data-row="${id}"]`);
+    await expect(row(some.job_id).locator('[data-tone="warn"]')).toHaveText('succeeded');
+    await expect(row(some.job_id)).toContainText('1 of 2 failed');
+    await expect(row(all.job_id).locator('[data-tone="ok"]')).toHaveText('succeeded');
+    await expect(row(all.job_id)).toContainText('1 of 1');
+
+    await openApp(page, `/ops/jobs?job=${some.job_id}`, { backend });
+    await expect(page.getByRole('dialog').locator('[data-tone="warn"]').first()).toHaveText('succeeded');
+  } finally {
+    await rpc('devices.delete', { ids: [ghost.id] });
+  }
+  expect(console.messages).toEqual([]);
+});
+
 test('a build without the alerting and change features says so rather than showing dead controls', async ({
   page,
 }) => {

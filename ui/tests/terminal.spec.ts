@@ -649,7 +649,15 @@ test.describe('Terminal', () => {
     await expect.poll(async () => (await screenText(page)).includes('[AFTER-NO]')).toBe(false);
     await page.keyboard.type('say AFTER-CLEAR\r', { delay: 15 });
     await expectOnScreen(page, '[AFTER-CLEAR]');
-    expect(engine.device.said).toEqual(['say AFTER-NO', 'say AFTER-CLEAR']);
+
+    // Neither does one that is switched off: with one pane there is nothing to
+    // broadcast to. By force, because the button itself takes no click.
+    const broadcast = page.getByRole('button', { name: 'Broadcast' });
+    await expect(broadcast).toBeDisabled();
+    await broadcast.click({ force: true });
+    await page.keyboard.type('say AFTER-OFF\r', { delay: 15 });
+    await expectOnScreen(page, '[AFTER-OFF]');
+    expect(engine.device.said).toEqual(['say AFTER-NO', 'say AFTER-CLEAR', 'say AFTER-OFF']);
 
     expect(console.messages, engine.backend.log()).toEqual([]);
   });

@@ -141,7 +141,12 @@ async fn fire(app: App, id: String, origin: &'static str, by_hand: bool) -> AppR
     let outcome = match (&result, &job_id) {
         (Ok(_), Some(job_id)) => match jobs::wait(&app, job_id).await {
             Ok(job) => match job.state {
-                jobs::JobState::Succeeded => (true, None),
+                // It ran, and not for every device: the schedule's page has to
+                // say so, or a backup that misses the same six every night
+                // looks like one that works.
+                jobs::JobState::Succeeded => {
+                    (true, (!job.failed.is_empty()).then_some(job.message))
+                }
                 jobs::JobState::Cancelled => (false, Some("the run was cancelled".to_string())),
                 _ => (
                     false,

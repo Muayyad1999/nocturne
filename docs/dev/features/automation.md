@@ -409,7 +409,7 @@ policy of each device it runs on.
 struct Schedule { id, name, enabled,
     when: When,            // {type: "interval", every_s} | {type: "daily", at: "02:30", days?: [mon..sun]} | {type: "cron", expr} (5-field, local time)
     action: Action,        // {method, params} from an allow-list
-    last_run_at, last_job_id, last_ok, next_run_at, created_at }
+    last_run_at, last_job_id, last_ok, last_error, next_run_at, created_at }
 ```
 
 Allow-listed methods (anything that changes a device is not on it, and
@@ -429,6 +429,13 @@ runs actions by `app.rpc`, records the outcome, never runs the same schedule
 twice concurrently, catches up at most once after downtime (a backup missed
 while the laptop was closed runs once at start, not seven times), and uses
 the local time zone for `daily`/`cron`. Time must be injectable for tests.
+
+**What a run came to.** `last_ok` is the state of the action's job: `true`
+when it succeeded, `false` with the job's error in `last_error` when it failed
+or was cancelled. A job that did not work for some of its devices succeeded
+(see `Job.failed`), and then `last_error` holds its words, "6 of 40 failed",
+beside `last_ok: true`: the page draws such a schedule as *Ran in part*, in
+amber.
 
 **A run in flight.** Before the action is called the stored schedule is
 moved on to its next slot and records the run as started (`last_run_at` set,
