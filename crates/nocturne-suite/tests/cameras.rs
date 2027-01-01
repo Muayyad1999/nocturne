@@ -201,6 +201,66 @@ async fn forty_pasted_cameras_have_the_place_the_real_tables_give_them() {
     );
 }
 
+/// Topology draws everything that speaks LLDP as a device of the network, and
+/// calls its port an uplink. A camera that speaks it is not on the way to
+/// anywhere, and neither is the telephone it is plugged into.
+#[tokio::test]
+async fn a_camera_that_speaks_lldp_to_a_real_switch_is_on_its_port() {
+    let campus = Campus::new();
+    let b2 = campus.switch("SW-B2", "198.51.100.2", "Building B").await;
+    let store = |kind: &str, rows: Vec<Value>| {
+        let kind = serde_json::from_value(json!(kind)).expect("a kind of table");
+        collect::store(&campus.app, &b2, kind, rows, "test").expect("stored");
+    };
+    campus.learnt(
+        &b2,
+        &[
+            (mac(1), "GigabitEthernet1/0/3"),
+            (mac(2), "GigabitEthernet1/0/4"),
+            (mac(200), "GigabitEthernet1/0/4"),
+            (mac(3), "GigabitEthernet1/0/5"),
+        ],
+    );
+    store(
+        "arp",
+        vec![json!({"ip": "192.0.2.1", "mac": mac(1), "interface": "Vlan30"})],
+    );
+    store(
+        "neighbors",
+        vec![
+            json!({"local_interface": "GigabitEthernet1/0/3", "device": "IPC-HFW",
+                   "address": "192.0.2.1", "protocol": "lldp", "capabilities": "B, W, R, S"}),
+            json!({"local_interface": "GigabitEthernet1/0/4", "device": "TEL-204",
+                   "protocol": "lldp", "capabilities": "B, T"}),
+            json!({"local_interface": "GigabitEthernet1/0/5", "device": "SW-SMALL",
+                   "protocol": "lldp", "capabilities": "B"}),
+        ],
+    );
+    campus
+        .add(json!({"rows": [
+            {"name": "Gate", "number": 1, "address": "192.0.2.1"},
+            {"name": "Yard", "number": 2, "mac": mac(2)},
+            {"name": "Roof", "number": 3, "mac": mac(3)},
+        ]}))
+        .await;
+    let list = campus.rpc("cameras.list", json!({"sort": "number"})).await;
+    let lines: Vec<&str> = list["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| row["where"]["line"].as_str().expect("a line"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "SW-B2 Gi1/0/3, alone there: directly, or through something nobody can read · \
+             Building B",
+            "SW-B2 Gi1/0/4, through TEL-204 · Building B",
+            "On SW-SMALL or behind it; SW-SMALL was never read",
+        ]
+    );
+}
+
 /// What a method of the cameras does to what somebody keeps. One that is in
 /// neither list fails the test below.
 const READS: [&str; 4] = [

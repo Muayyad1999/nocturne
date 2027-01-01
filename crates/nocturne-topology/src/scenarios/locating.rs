@@ -379,3 +379,40 @@ async fn many_hosts_are_found_in_one_call_and_one_unknown_spoils_no_other() {
         .unwrap_err();
     assert!(refused.message.contains("1000 at most"), "{refused:?}");
 }
+
+/// An address changes hands. Whoever builds on the answer has to see how old
+/// the word of the router is, and that another one disagrees.
+#[tokio::test]
+async fn who_had_an_address_comes_with_its_age_and_with_what_others_say() {
+    let net = three_switches();
+    let now = nocturne_app::util::now_ms();
+    let put = |device: &str, mac: &str, days: i64| {
+        let rows = vec![arp_entry(HOST_IP, mac, "Vlan10")];
+        store(&net.app, device, vec![(Kind::Arp, rows)]);
+        let mut stored = nocturne_app::collect::latest(&net.app, device, Kind::Arp)
+            .expect("the store answers")
+            .expect("a table");
+        stored.collected_at = now - days * 86_400_000;
+        net.app
+            .store()
+            .put("collected.arp", device, &stored)
+            .expect("stored");
+    };
+    put(&net.core, HOST_MAC, 2);
+    put(&net.acc1, "00:1b:21:aa:00:99", 9);
+    put(&net.acc2, HOST_MAC, 3);
+
+    let found = locate(&net.app, HOST_IP).await;
+    assert_eq!(found.mac.as_deref(), Some(HOST_MAC));
+    assert_eq!(found.mac_at, Some(now - 2 * 86_400_000));
+    let others: Vec<(&str, i64)> = found
+        .other_macs
+        .iter()
+        .map(|other| (other.mac.as_str(), other.at))
+        .collect();
+    assert_eq!(others, [("00:1b:21:aa:00:99", now - 9 * 86_400_000)]);
+
+    // A MAC address asked for is what it is, and no router had to say so.
+    let found = locate(&net.app, HOST_MAC).await;
+    assert_eq!((found.mac_at, found.other_macs.len()), (None, 0));
+}

@@ -69,8 +69,11 @@ async fn half_a_list_is_gone_at_the_next_start_with_its_passwords() {
     let net = net_in(AppConfig::at(folder.path()));
     let login = json!({"name": "Cameras out of a list", "username": "v", "password": "x"});
     let create = async |name: &str| {
-        net.rpc("devices.create", json!({"name": name, "role": "camera", "address": format!("{}.example", name.len())}))
-            .await;
+        net.rpc(
+            "devices.create",
+            json!({"name": name, "role": "camera", "address": format!("{}.example", name.len())}),
+        )
+        .await;
     };
     // Here before the list, and called like a row of it.
     create("Yard").await;

@@ -154,7 +154,7 @@ Camera {                     // table `camera`, one row per device_id
     onvif?: credential_id },                        // where the make keeps a second list of accounts for the open standard; without it the standard is not asked there
   through?: { recorder: device_id, channel },       // it has no address of its own
   on_box?: { box: device_id, port?, how: 'typed'|'test'|'photo'|'import', by, at },  // until Places is there, "Where it is"
-  direct?: { by, at },                              // a person said "plugged in directly": the port is its own
+  direct?: { switch: device_id, port, by, at },     // a person said "plugged in directly": that port is its own. Saved with switch and port, as they stood on the screen
   mount?: { height_m?, lens_mm?, note? }, before?: [{ serial?, mac?, model?, until, change_id? }] }
 Lens { device_id, channel }
 ```
@@ -233,7 +233,7 @@ this MAC there.
 Each module of the crate makes its own tables in its `init`, with `CREATE TABLE
 IF NOT EXISTS`, so that no two deliveries meet in the core's list of steps:
 `camera`, `camera_step` and `camera_edit` (what *Undo* takes back),
-`camera_last` (S8a); `camera_clock_day` (one
+`camera_doing` (a step that is being written), `camera_last` (S8a); `camera_clock_day` (one
 difference a device and day) (S8b); `camera_proof`, `camera_watched` (S10);
 `camera_usual`, `camera_witness` (S13); `camera_view` (S16a), `camera_tour`
 (S16b); `camera_span` (S17); `camera_clip`, `camera_copy`, `camera_case`,
@@ -901,20 +901,20 @@ how it is known.
 | `word` | The short line beside the camera | Building | Exact port | Offered first |
 |---|---|---|---|---|
 | `port`, with a proof | SW-B2 port 7 · Building B, floor 1 | yes | yes | – |
-| `port`, without one | SW-B2 port 7, alone there: directly, or through something nobody can read · Building B, floor 1 | yes | tilde | *Plugged in directly* · *There is a box: name it* |
+| `port`, without one | SW-B2 port 7, alone there: directly, or through something nobody can read · Building B, floor 1 | yes | tilde | *Plugged in directly* · *A small switch stands between: name it*, which opens the form of that switch with port and building filled in |
 | `shared` | SW-B2 port 7, through phone 204 · Building B | yes | yes | – |
 | `box_port` | ATTIC-B port 3 (port test, 4 Dec) · hangs on SW-B2 port 12 · Building B | the box's | yes | – |
-| `box_port`, doubted | ATTIC-B port 3, written 4 Dec, doubted since 10:42: the box moved | the box's | amber | *Still right* · *Test again* |
+| `box_port`, doubted | ATTIC-B port 3, written 4 Dec, doubted since 10:42: the box moved | the box's, tilde | amber | *Still right* · *Test again* |
 | `box` | On ATTIC-B, port not known · hangs on SW-B2 port 12 · Building B | the box's | no | *Find its port* |
 | `one_of` | On ATTIC-B or ATTIC-EAST · both hang on SW-B2 port 12 · Building B | only the one they share | no | *Which one?* |
 | `behind` | Behind SW-CORE Gi1/0/8 with 8 others; nobody has named what is there. Or: that port leads to SW-C1, which does not list it; or one MAC address answers for several cameras there | **not known** | no | *Name what is there* |
 | `recorder` | On port 5 of NVR-2 · Building B; or "on a port of NVR-2's own; it does not say which", also where the MAC address of NVR-2 answers at the address of the camera | the recorder's | if told | – · *Write the port* |
 | `air` | Behind the radio link HQ – Barn, on the Barn side | the far radio's | no | *Name what is there* |
 | `wifi` | On the wireless of AP-12 | near the access point | no | – |
-| `conflict` | On SW-B2 port 7 and on SW-C1 port 3; reading both again. Also on one of several crowded ports whose order nobody knows, and after a move for as long as the old switch still lists it | if both agree | no | *Read now* |
+| `conflict` | On SW-B2 port 7 and on SW-C1 port 3; reading both again. Also on one of several crowded ports whose order nobody knows, and after a move for as long as the old switch still lists it | if both agree and the nearer port is its own; tilde where the other has several or is glass | no | *Read now* |
 | `behind_switch` | Behind SW-C1, read at 14:02 without it | tilde | no | *Read SW-C1* |
 | `placed` | At Gate 3 (Sara, 3 March); no address to look for | the written one | no | *Set its port* |
-| `last` | Not seen now. Until Tuesday 14:10 on SW-B2 port 7 | the last one, grey; none where others were on that port too | grey | *Test now* |
+| `last` | Not seen now. Until Tuesday 14:10 on SW-B2 port 7 | the last one, grey; none where others were on that port too, or where the address it was found by has been corrected since | grey | *Test now* |
 | `never` | In no table. 12 of 14 switches were read; not SW-9 (since Tuesday), SW-12 (never) | not known | no | *Why SW-9?* |
 | `not_read` · `no_mac` | No switch has been read yet · No router that was read lists its address, so its MAC is not known; or what answers there is another device, by name | not known | no | *Read the switches* · *Give a login* |
 | `through` (ours) | Has no address of its own: channel 5 of NVR-2 | the recorder's, tilde, unless its port is known | as `recorder` | – |
@@ -924,7 +924,8 @@ how it is known.
   the port gives the camera its power (what it feeds, it can also restart), a
   port test, or a person's *Plugged in directly* (`direct`; for one camera, for
   what is selected, or for a whole building at once). A person's word falls when
-  a second device shows on that port.
+  a second device shows on that port, and it is said of one port: after a move
+  the line names the port it was said of, as a doubt.
 * The building is **not** carried past a port with several devices and no name:
   "Behind Gi1/0/8" says nothing about the building at the other end of that
   cable. *It is in Building C too* writes it as assumed by a person.
@@ -939,7 +940,18 @@ how it is known.
   way counts. Where two ports are not on one way, a table read more than five
   minutes after the other is believed, and else both are said.
 * An address is believed after a MAC address: what answers at the address of a
-  camera may be its recorder, or something else since yesterday.
+  camera may be its recorder, or something else since yesterday. Where nothing
+  but a router says which device it is, and that router was read more than a day
+  before the switch, or another one read with it says something else, that is
+  said and the building carries a tilde.
+* **Not every neighbour is a switch.** A camera, a telephone or a computer that
+  speaks LLDP or CDP is the end of its port: one of the cameras by name,
+  address or MAC address, or by what it says it is. Whatever else speaks leads
+  on.
+* **A camera on a box** is doubted where it is seen on a port that is neither
+  the box's nor on the way there, and the box's own port does not list it or
+  listed it earlier. A box without a written uplink hangs where more than half
+  of its cameras are seen; where no port has as many, each of them is doubted.
 * A table older than a day is named with its day in the line. Boxes that hang on
   one another are all on the port the first one hangs on.
 * Before a line says that a camera has gone from a port, that switch is read
@@ -2213,7 +2225,7 @@ Standing { id, change_id, switch: { device_id, interface }, camera: device_id, b
 | `cameras.get` | `{device_id}` → `{camera, row, identity, where /* Places' own */, names: {device?, picture?, recorder?, port?}, readings: [{topic, word, at, value?}], lenses: [{channel, name?, streams: [{stream, codec?, width?, height?, fps?, kbps?}], can: [use]}], logins: [LoginState], clock?: {off_ms, uncertain_ms, at}, page?: {url, needs?}, profile: {id, name, maturity, worked_here: [{what, model, firmware, count, first_at, change_id}]}, may: [right]}` | see* | thing | 8a |
 | `cameras.switches` | → `[{device_id, name, what: 'switch'\|'box', building, address?, cameras: int, read_at?, why?, login: bool, lab: bool}]`: what every place follows from; who fills in `building` has placed every camera | see | narrow | 8a |
 | `cameras.save` | `{rows: [{device_id, rev, set}], title?}` → `{step?, rows: [{device_id, rev}], conflicts: [{device_id, field, now, by}], login_left_out, removed, kept}`; `set` takes the written fields only. A step is done whole, but for its conflicts, or not at all. `login_left_out`: a login stood in an address and was not kept | arrange | thing | 8a |
-| `cameras.undo` | `{step}` → a new step, answered as `.save`; `removed` and `kept` say which added cameras went, and which stay because somebody has worked on them since. What was written goes back first, and only then is anything deleted | arrange | thing | 8a |
+| `cameras.undo` | `{step}` → a new step, answered as `.save`; `removed` and `kept` say which added cameras went, and which stay because somebody has worked on them since. What was written goes back first, and only then is anything deleted. Passwords the step had put into the vault go too; `logins_kept` names those that stay, because something else uses them or somebody changed them. A program ended in the middle of any step puts back at its next start what was written, and an undo it carries to its end (`camera_doing`) | arrange | thing | 8a |
 | `cameras.add` | `{things?: [ref], channels?: [{recorder_id, channel}], rows?: [{row?, name, kind?, address?, stream?, maker?, model?, serial?, mac?, number?, building?, hangs_on?, port?, looks_at?, tags?, notes?, credential_id?, login?}], boxes?: [{name, building?, hangs_on?, port?}], logins? /* the word of the import: the tick */, how?: 'typed'\|'import', credential_id?, site?, dry_run?}` → `{job_id}`, its result `{added, joined: [{row, device_id, by, differs: [{field, here, list}]}], refused: [{row, field?, word, why, device_id?, where?, propose?}], remarks: [{row, field, why}], boxes: [{name, rows, known, building?}], step?, logins: int}`; with `dry_run` that at once. Only the logins of cameras that are taken in go into the vault | arrange | whole | 8a |
 | `cameras.import.read` | `{text \| path \| piece: Piece, columns?}` → `{columns: [{heading, field?, sure}], rows, problems, passwords: int, logins?, notice?}`: passwords in a list are dropped unless the person ticks *put them into the vault*. They wait in memory for that, for ten minutes and for one use, under the word in `logins`. What cannot be read as an address is left out and not repeated: it may be a login. Cells that say nothing (`-`, `N/A`, six bytes of zero) are empty ones. The list itself is deleted as soon as it is read, whatever came of it, and the page says so. 16 MB, 20,000 lines and 200 columns at most; more is refused with a word and not cut | arrange, logins | whole | 8a |
 | `cameras.sign_in` | `{device_ids, credential_id, for: 'everyday'\|'changes'\|'onvif', reason?}` → `{job_id}`; per device `{word: 'took_it'\|'refused'\|'locked'\|'refused_or_locked'\|'not_tried', why?, tries_left?}`: one try each, two devices first and the others only when one of them took it, and the entry is set where it took it | logins | thing | 8b |
