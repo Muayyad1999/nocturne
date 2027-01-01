@@ -418,6 +418,31 @@ mod tests {
     }
 
     #[test]
+    fn what_a_change_left_on_one_device_does_not_cover_a_hand_on_another() {
+        // Version ids count through all devices. d2 took long, so its two ends
+        // lie around what somebody typed on d1 after the change was done there.
+        let both: ChangeDetail = serde_json::from_value(json!({
+            "id": "c", "title": "Add VLAN 20", "state": "applied",
+            "created_at": 1_000_000, "updated_at": 2_000_000,
+            "targets": [
+                {"device_id": "d1", "result":
+                    {"state": "applied", "before_version_id": 10, "after_version_id": 12}},
+                {"device_id": "d2", "result":
+                    {"state": "applied", "before_version_id": 11, "after_version_id": 15}},
+            ],
+        }))
+        .unwrap();
+        assert!(matches!(
+            verdict(&version(12, 10, 1_600_000), &both),
+            Verdict::Change(_)
+        ));
+        assert_eq!(
+            verdict(&version(14, 12, 1_610_000), &both),
+            Verdict::Outside
+        );
+    }
+
+    #[test]
     fn a_change_that_was_taken_back_is_named_and_not_called_in_force() {
         let undone = change(
             "Shut Gi0/3",
