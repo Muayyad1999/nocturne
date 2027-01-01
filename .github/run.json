@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-netprobe", "cargo test -p nocturne-discovery", "cargo test -p nocturne-monitor --lib", "(command -v traceroute || sudo apt-get install -y -q traceroute) >/dev/null && sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" crates/nocturne-netprobe/tests/lab/run.sh"], "tests": [], "keep": []}
