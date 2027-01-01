@@ -1,0 +1,108 @@
+/* What the pages of the phone are made of: rows one can hit with a thumb. */
+
+.section {
+  margin-bottom: var(--sp-20);
+}
+
+.section h2 {
+  margin-bottom: var(--sp-8);
+  color: var(--text-2);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-1);
+  list-style: none;
+}
+
+.rows > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--sp-8) var(--sp-12);
+  color: var(--text-1);
+  text-align: start;
+  text-decoration: none;
+}
+
+a.row:active {
+  background: var(--bg-3);
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.row > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-weight: var(--fw-medium);
+}
+
+.line {
+  color: var(--text-2);
+  font-size: var(--fs-14);
+}
+
+.quiet {
+  color: var(--text-3);
+  font-size: var(--fs-14);
+}
+
+.notice {
+  display: flex;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-8);
+  padding: var(--sp-12);
+  border-radius: var(--radius-card);
+  background: var(--info-soft);
+}
+
+.notice[data-tone='bad'] {
+  background: var(--crit-soft);
+}
+
+.notice > svg {
+  flex: none;
+  margin-top: 4px;
+}
+
+.big {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-8);
+  width: 100%;
+  min-height: 52px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--text-on-solid);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+}

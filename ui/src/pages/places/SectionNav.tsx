@@ -1,9 +1,11 @@
 /** The pages of Places on top of each of them. */
 
+import { Smartphone } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, useParams } from 'react-router';
 import { useRpc } from '@/api/hooks';
 import { Badge } from '@/design/Badge';
+import { Icon } from '@/design/Icon';
 import { formatCount } from '@/lib/format';
 import { PAGES, pagesOf } from './pages';
 import { useReviewCount } from './review/useReviewCount';
@@ -34,7 +36,13 @@ export function SectionNav({ children }: { children?: ReactNode }) {
           </NavLink>
         ))}
       </nav>
-      {children && <div className={styles.actions}>{children}</div>}
+      <div className={styles.actions}>
+        {children}
+        {/* Shown where the window is as narrow as a telephone. */}
+        <Link to="/go/find" className={styles.phone}>
+          <Icon icon={Smartphone} size={16} /> Find, large
+        </Link>
+      </div>
     </div>
   );
 }

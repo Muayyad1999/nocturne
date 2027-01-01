@@ -1,0 +1,25 @@
+.field {
+  margin-bottom: var(--sp-16);
+}
+
+.field input {
+  width: 100%;
+}
+
+.more {
+  margin-top: var(--sp-8);
+  color: var(--text-3);
+  font-size: var(--fs-14);
+}
+
+.port {
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-1);
+}
+
+.port p {
+  font-size: var(--fs-14);
+  overflow-wrap: anywhere;
+}

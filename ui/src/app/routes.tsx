@@ -32,6 +32,8 @@ function screen(path: string, load: () => ScreenModule): RouteObject {
 
 export function createAppRouter() {
   return createHashRouter([
+    // The pages of the phone have a frame of their own (`go/pages.ts` finds them).
+    screen('go/*', () => import('@/go')),
     {
       path: '/',
       Component: AppShell,

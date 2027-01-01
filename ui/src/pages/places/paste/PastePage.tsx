@@ -48,14 +48,17 @@ export function PastePage() {
     else void resume(wanted);
   }, [wanted, resume, clear]);
 
-  const show = (id: string | null) => {
-    shown.current = id;
+  const address = (id: string | null) =>
     setParams((before) => {
       const next = new URLSearchParams(before);
       if (id === null) next.delete('list');
       else next.set('list', id);
       return next;
     });
+  /** What is on the page already gets its address; another address is opened by the effect above. */
+  const show = (id: string | null) => {
+    shown.current = id;
+    address(id);
   };
   const read = async (source: Read) => {
     setOvertaken(false);
@@ -141,7 +144,7 @@ export function PastePage() {
                 All of it goes into <Name>{place.row.name}</Name>, where the list does not say more.
               </p>
             )}
-            <Source busy={list.busy} error={list.error?.message ?? null} onRead={(source) => void read(source)} onGoOn={show} />
+            <Source busy={list.busy} error={list.error?.message ?? null} onRead={(source) => void read(source)} onGoOn={address} />
           </>
         )}
       </Page>

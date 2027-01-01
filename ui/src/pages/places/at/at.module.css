@@ -39,3 +39,17 @@
   color: var(--crit);
   font-size: var(--fs-12);
 }
+
+.found {
+  display: flex;
+  gap: var(--sp-6);
+  margin: var(--sp-6) 0 0;
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.found > svg {
+  flex: none;
+  margin-top: 2px;
+}

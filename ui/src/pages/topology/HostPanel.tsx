@@ -23,6 +23,7 @@ import { EmptyState } from '@/design/EmptyState';
 import { Skeleton } from '@/design/Skeleton';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
+import { FoundPlace } from '@/pages/places/at/FoundPlace';
 import { Elsewhere } from './Elsewhere';
 import styles from './HostPanel.module.css';
 import { answerFromDetails } from './network';
@@ -157,6 +158,11 @@ function Answer({
             <b>{best.device}</b>
             <span className="mono">{best.interface}</span>
           </button>
+          <FoundPlace
+            query={located.mac ?? located.ip ?? best.device}
+            port={best}
+            isLab={located.network !== null}
+          />
           <div className={styles.meta}>
             <Badge tone="ok" variant="outline">
               {KIND_WORD[best.kind]}
