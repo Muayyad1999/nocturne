@@ -24,7 +24,7 @@ import { Tooltip } from '@/design/Tooltip';
 import { deviceStateLabel, deviceTone, type InventoryDevice } from './inventory';
 import { adhocFor, parseQuickConnect, targetLabel } from './quickconnect';
 import type { Recent } from './recents';
-import { findDevices } from './search';
+import { findDevices, isWholeAddress } from './search';
 import styles from './SessionList.module.css';
 
 export interface LocalAccess {
@@ -249,7 +249,9 @@ export function SessionList({
             <div ref={deviceRows} className={styles.rows} onKeyDown={onRowKeyDown}>
               {query.trim() !== '' && !entered && (
                 <p className={styles.note} role="status">
-                  No name holds “{query.trim()}”. These are like it: choose one with ↓ and Enter.
+                  {isWholeAddress(query)
+                    ? `No single device has the address “${query.trim()}”. Choose one with ↓ and Enter.`
+                    : `No name holds “${query.trim()}”. These are like it: choose one with ↓ and Enter.`}
                 </p>
               )}
               {matches.map((device) => {

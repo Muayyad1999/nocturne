@@ -25,6 +25,16 @@ function held(typed: string, name: string): number | null {
   return bare(name) === wanted ? 1 : 2;
 }
 
+/**
+ * Whether a whole address was typed. It is not a piece of a name then: what
+ * discovery found without one is called by its address, or carries it, and
+ * 10.0.0.1 is inside of 10.0.0.10.
+ */
+export function isWholeAddress(typed: string): boolean {
+  const text = typed.trim();
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(text) || (/^[\da-f:.]+$/i.test(text) && text.split(':').length > 2);
+}
+
 export interface Found {
   /** What to list: the names that hold what was typed, the best first, then the rest. */
   devices: InventoryDevice[];
@@ -37,13 +47,20 @@ export function findDevices(all: readonly InventoryDevice[], typed: string): Fou
 
   // A whole address is as good as a name, as long as it is one device's.
   const at = all.filter((device) => device.address.toLowerCase() === typed.trim().toLowerCase());
-  const named = all
+  const theOneAt = at.length === 1 ? at[0] : undefined;
+  const ranked = all
     .map((device) => ({ device, rank: held(typed, device.name) }))
     .filter((entry): entry is { device: InventoryDevice; rank: number } => entry.rank !== null)
     // Of two that begin alike the shorter one is closer to what was typed.
-    .sort((a, b) => a.rank - b.rank || a.device.name.length - b.device.name.length)
-    .map((entry) => entry.device);
-  const exact = new Set([...named, ...at]);
+    .sort((a, b) => a.rank - b.rank || a.device.name.length - b.device.name.length);
+  const named = ranked.map((entry) => entry.device);
+
+  let entered: InventoryDevice | undefined;
+  if (ranked[0]?.rank === 0) entered = named[0];
+  else if (isWholeAddress(typed)) entered = theOneAt;
+  else entered = named[0] ?? theOneAt;
+
+  const exact = new Set([...(entered ? [entered] : []), ...(isWholeAddress(typed) ? at : []), ...named, ...at]);
   const like = fuzzyFilter(all, typed, {
     text: (device) => device.name,
     keywords: (device) => [device.address, device.site, device.role, device.profile, ...device.tags],
@@ -52,6 +69,6 @@ export function findDevices(all: readonly InventoryDevice[], typed: string): Fou
     .filter((device) => !exact.has(device));
   return {
     devices: [...exact, ...like],
-    entered: named[0] ?? (at.length === 1 ? (at[0] ?? null) : null),
+    entered: entered ?? null,
   };
 }

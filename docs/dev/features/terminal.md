@@ -440,7 +440,9 @@ Terminal screen's toolbar takes no focus at all; Tab reaches its buttons.
 **Enter in the search of the device list** opens the device whose name holds
 what was typed: the name itself before one that begins with it, and that
 before one that has it inside, with spaces and dashes not counted, or the one
-device with exactly that address. A device that is only like what was typed
+device with exactly that address. A whole address is never taken for a piece of
+a name: what discovery found is often called by its address, and 10.0.0.1 is
+not 10.0.0.10. A device that is only like what was typed
 (SW102 for `sw12`) is listed and never opened by Enter alone; a line above
 the list says so, and Down and Enter choose it.
 

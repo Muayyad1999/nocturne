@@ -49,6 +49,19 @@ describe('what Enter in the search of the terminal opens', () => {
     expect(search('10.0.0.1', ...all, device('C', '10.0.0.1')).entered).toBeNull();
   });
 
+  it('takes a whole address for that address, and not for a piece of a name that has a longer one', () => {
+    // What discovery calls a device that gave no name, or one of several.
+    const found = [device('10.0.0.10', '10.0.0.10'), device('router (10.0.0.11)', '10.0.0.11')];
+    const core = device('CORE', '10.0.0.1');
+    expect(search('10.0.0.1', ...found, core).entered).toBe('CORE');
+    expect(search('10.0.0.1', ...found, core).listed[0]).toBe('CORE');
+    expect(search('10.0.0.1', ...found)).toEqual({ listed: ['10.0.0.10', 'router (10.0.0.11)'], entered: null });
+    expect(search('10.0.0.1', ...found, core, device('TWIN', '10.0.0.1')).entered).toBeNull();
+    expect(search('2001:db8::1', device('2001:db8::10', '2001:db8::10'))).toMatchObject({ entered: null });
+    // A piece of an address finds the names that begin with it, as any piece of a name does.
+    expect(search('10.0.0', ...found).entered).toBe('10.0.0.10');
+  });
+
   it('opens nothing for an empty field', () => {
     expect(search(' ', device('SW1'))).toEqual({ listed: ['SW1'], entered: null });
   });
