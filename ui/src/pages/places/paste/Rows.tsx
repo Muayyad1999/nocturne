@@ -2,7 +2,8 @@
  * The rows of a list, with what becomes of each, and a menu over each column.
  *
  * One stop for the Tab key: the arrows go from cell to cell, Enter or F2 puts
- * a cell right, Delete leaves a row out and takes it back.
+ * a cell right, Delete leaves a row out and takes it back. The buttons of the
+ * row one is in come next with Tab; those of the other rows do not.
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -117,7 +118,7 @@ export function Rows({ reading, rows, disabled, goTo, onColumn, onCell, onLeave,
                 tabIndex={here?.n === row.n && here.column === -1 ? 0 : -1}
                 onFocus={(event) => event.target === event.currentTarget && setAt({ n: row.n, column: -1 })}
               >
-                <What row={row} disabled={disabled} isTaken={taken.rows.has(row.n)} onLeave={onLeave} onTake={onTake} />
+                <What row={row} isHere={here?.n === row.n} disabled={disabled} isTaken={taken.rows.has(row.n)} onLeave={onLeave} onTake={onTake} />
               </th>
               {columns.length === 0 && <Cells row={row} />}
               {columns.map((column) => {
@@ -151,6 +152,7 @@ export function Rows({ reading, rows, disabled, goTo, onColumn, onCell, onLeave,
                       cell && (
                         <Cell
                           cell={cell}
+                          isHere={isHere}
                           disabled={disabled}
                           onBack={cell.from === 'you' ? () => onCell(row.n, column.index, null) : undefined}
                         />
@@ -264,12 +266,15 @@ export function offerLabel(as: ColumnAs, menu: PlacesReading['menu']): string {
 
 function What({
   row,
+  isHere,
   disabled,
   isTaken,
   onLeave,
   onTake,
 }: {
   row: ReadRow;
+  /** The arrows stand in this row. */
+  isHere: boolean;
   disabled: boolean;
   isTaken: boolean;
   onLeave: RowsProps['onLeave'];
@@ -307,12 +312,12 @@ function What({
       )}
       <span className={styles.rowButtons}>
         {!NOT_TO_LEAVE.includes(row.status) && (
-          <Button size="sm" variant="ghost" tabIndex={-1} disabled={disabled} onClick={() => onLeave(row.n, row.status !== 'left')}>
+          <Button size="sm" variant="ghost" tabIndex={isHere ? 0 : -1} disabled={disabled} onClick={() => onLeave(row.n, row.status !== 'left')}>
             {row.status === 'left' ? 'Take it after all' : 'Leave it out'}
           </Button>
         )}
         {(differs || isTaken) && (
-          <Button size="sm" variant="ghost" tabIndex={-1} disabled={disabled} onClick={() => onTake({ row: row.n }, !isTaken)}>
+          <Button size="sm" variant="ghost" tabIndex={isHere ? 0 : -1} disabled={disabled} onClick={() => onTake({ row: row.n }, !isTaken)}>
             {isTaken ? 'Keep what is written' : 'Take the list’s'}
           </Button>
         )}
@@ -332,7 +337,7 @@ function Cells({ row }: { row: ReadRow }) {
   );
 }
 
-function Cell({ cell, disabled, onBack }: { cell: ReadCell; disabled: boolean; onBack?: (() => void) | undefined }) {
+function Cell({ cell, isHere = false, disabled, onBack }: { cell: ReadCell; isHere?: boolean; disabled: boolean; onBack?: (() => void) | undefined }) {
   if (cell.held) {
     return <span className={styles.held}>held back: it reads like a password</span>;
   }
@@ -358,7 +363,7 @@ function Cell({ cell, disabled, onBack }: { cell: ReadCell; disabled: boolean; o
         </span>
       )}
       {onBack && (
-        <button type="button" className={styles.back} tabIndex={-1} disabled={disabled} onClick={onBack}>
+        <button type="button" className={styles.back} tabIndex={isHere ? 0 : -1} disabled={disabled} onClick={onBack}>
           as it came
         </button>
       )}

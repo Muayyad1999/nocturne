@@ -162,6 +162,9 @@ describe('a pasted list', () => {
     act(() => first?.focus());
     press(first, 'ArrowDown');
     expect(document.activeElement).toBe(at(4, -1));
+    // What can be done with the row one is in comes next with Tab, and only that.
+    const leave = [...document.querySelectorAll<HTMLButtonElement>('tbody button')].filter((button) => button.textContent === 'Leave it out');
+    expect(leave.filter((button) => button.tabIndex === 0).map((button) => button.closest('th')?.dataset.at)).toEqual(['4:-1']);
     press(document.activeElement, 'ArrowRight');
     press(document.activeElement, 'ArrowRight');
     press(document.activeElement, 'ArrowRight');
