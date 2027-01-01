@@ -1567,7 +1567,9 @@ edit, unlock; `M` move to…; `F` front, rear; `C` connect…; `T` path; `D` wha
 goes dark; `A` take what is seen; `K` keep; `I` ignore…; `V` as written, looked
 at; `J` ticket… (until D11: copy as text); `R` read now; `L` label…; `S` sheet;
 `Y` copy as a line; `[` `]` or `,` `.` previous, next; `mod+Z`, `mod+Shift+Z`;
-`mod+Enter` do it. With Shift a letter plans instead of doing. A letter held
+`mod+Enter` do it. In the tree F2 is `E` too, and Alt with an arrow moves a
+place among its neighbours, into the one above or out. With Shift a letter plans
+instead of doing. A letter held
 down writes once. A burst of characters faster than anybody types, ended by
 Enter, is a scanner's code wherever the focus is, and never a verb.
 
