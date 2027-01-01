@@ -10,7 +10,7 @@ use super::Error;
 use super::boxes::Take;
 use super::entry::{self, Entry};
 use super::index::{Index, Track};
-use crate::media::{Codec, Description, Kind, MAX_UNIT, Unit};
+use crate::media::{Description, Kind, MAX_UNIT, Unit};
 
 /// A film file from elsewhere may be this large. It is never read whole; the
 /// limit is for what a person waits for by mistake.
@@ -319,7 +319,7 @@ impl Part {
                 let measured = crate::jpeg::size(&body).unwrap_or(size);
                 let old = self.description.as_ref();
                 let same = old.is_some_and(|old| (old.width, old.height) == measured);
-                let description = jpeg(measured);
+                let description = crate::jpeg::describe(measured);
                 if description.too_large() {
                     let why = crate::Error::TooLarge {
                         width: measured.0,
@@ -354,21 +354,5 @@ impl Part {
             unit.description = self.description.clone();
         }
         Ok(Some(unit))
-    }
-}
-
-fn jpeg((width, height): (u32, u32)) -> Description {
-    Description {
-        epoch: 1,
-        codec: Codec::Jpeg,
-        name: "jpeg".to_owned(),
-        record: Bytes::new(),
-        own_record: Bytes::new(),
-        width,
-        height,
-        fps: None,
-        rate: 0,
-        channels: 0,
-        reordered: false,
     }
 }

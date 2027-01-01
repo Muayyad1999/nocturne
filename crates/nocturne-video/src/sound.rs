@@ -315,6 +315,25 @@ const RATES: [u32; 13] = [
     7_350,
 ];
 
+/// What there is to say about AAC that is set up with this.
+pub(crate) fn aac(setup: &[u8]) -> Result<Description, String> {
+    let mut description = Description {
+        epoch: 1,
+        codec: Codec::Aac,
+        name: String::new(),
+        record: Bytes::new(),
+        own_record: Bytes::new(),
+        width: 0,
+        height: 0,
+        fps: None,
+        rate: 0,
+        channels: 1,
+        reordered: false,
+    };
+    describe_aac(&mut description, setup)?;
+    Ok(description)
+}
+
 /// Reads what AAC is set up with (`AudioSpecificConfig`, 1.6.2.1). It is
 /// believed over what the stream's description says beside it.
 fn describe_aac(description: &mut Description, config: &[u8]) -> Result<(), String> {
