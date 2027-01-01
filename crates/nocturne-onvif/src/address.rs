@@ -60,7 +60,8 @@ impl Address {
         } else if let Some(at) = rest
             .match_indices('@')
             .map(|(at, _)| at)
-            .find(|at| hides_a_login(rest, end, *at)) {
+            .find(|at| hides_a_login(rest, end, *at))
+        {
             from = at + 1;
             end = from + ends(&rest[from..]);
         }

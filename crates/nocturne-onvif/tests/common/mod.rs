@@ -70,9 +70,20 @@ pub struct Asked {
     pub path: String,
     pub signed: &'static str,
     pub bytes: String,
+    /// What the camera's clock showed.
+    pub now: DateTime<Utc>,
 }
 
-type Said = Result<(u16, Vec<u8>), NoAnswer>;
+impl Asked {
+    /// The element in the body of the message.
+    pub fn body(&self) -> xml::Element {
+        let envelope = xml::read(self.bytes.as_bytes()).unwrap();
+        let body = envelope.child("Body").unwrap();
+        body.elements().next().unwrap().clone()
+    }
+}
+
+pub type Said = Result<(u16, Vec<u8>), NoAnswer>;
 type Script = Box<dyn FnMut(&Asked) -> Option<Said> + Send>;
 
 pub struct Camera {
@@ -88,6 +99,8 @@ pub struct State {
     pub ours: Option<String>,
     /// The camera's clock less ours.
     pub off: TimeDelta,
+    /// Somebody set our own clock by this much.
+    pub our_step: TimeDelta,
     /// What is added to our stopwatch and our clock.
     pub gone: Duration,
     pub answers: HashMap<Op, Said>,
@@ -115,6 +128,7 @@ impl Camera {
                 password: PASSWORD.to_owned(),
                 ours: Some(PASSWORD.to_owned()),
                 off: TimeDelta::zero(),
+                our_step: TimeDelta::zero(),
                 gone: Duration::ZERO,
                 answers: HashMap::new(),
                 script: None,
@@ -215,7 +229,7 @@ impl Call for Camera {
 
     fn now(&self) -> Now {
         self.with(|state| Now {
-            utc: start() + state.gone,
+            utc: start() + state.gone + state.our_step,
             steady: Duration::from_secs(1000) + state.gone,
         })
     }
@@ -248,9 +262,19 @@ impl Call for Camera {
             path: to.path().to_owned(),
             signed,
             bytes: String::from_utf8(body.as_bytes().to_vec()).unwrap(),
+            now: camera_now,
         };
         state.asked.push(asked.clone());
 
+        // What whoever carries the questions has to do with such a device.
+        if signed == "digest" && state.login == Login::Basic {
+            state.asked.pop();
+            return Err(NoAnswer::OnlyBasic);
+        }
+        if signed == "digest" && state.ours.is_none() {
+            state.asked.pop();
+            return Err(NoAnswer::NoLogin);
+        }
         let ours = state.ours.clone().unwrap_or_default();
         let mut went_out = body.secrets().clone();
         if signed == "digest" {
@@ -267,9 +291,7 @@ impl Call for Camera {
             || match (state.login, signed) {
                 (Login::Open, _) => true,
                 (Login::Digest, "digest") => ours == state.password,
-                (Login::Token, "token") => {
-                    token_is_good(&envelope, &state.password, camera_now)
-                }
+                (Login::Token, "token") => token_is_good(&envelope, &state.password, camera_now),
                 _ => false,
             };
         if !let_in {
@@ -303,12 +325,6 @@ impl Call for Camera {
         let ours = self.with(|state| state.ours.clone())?;
         Some(Token::new(USER, &ours, created))
     }
-}
-
-/// The secrets a log or a message must never hold.
-pub fn holds_no_secret(text: &str) {
-    assert!(!text.contains(PASSWORD), "{text}");
-    assert!(!text.contains(&PASSWORD[..8]), "{text}");
 }
 
 pub fn secrets(all: &[&str]) -> Secrets {

@@ -176,7 +176,12 @@ fn an_operation_of_another_class_is_refused_where_it_is_written() {
         }
     }
     assert!(refused > 50, "{refused}");
-    let why = question(Op::SetSystemFactoryDefault, &Args::none(), Purpose::Use, None);
+    let why = question(
+        Op::SetSystemFactoryDefault,
+        &Args::none(),
+        Purpose::Use,
+        None,
+    );
     assert_eq!(
         why.unwrap_err().to_string(),
         "SetSystemFactoryDefault is a request of the class \"dangerous\", which use does not allow"
@@ -211,7 +216,11 @@ fn every_change_names_the_question_that_reads_it_back() {
     for op in Op::all().filter(|op| op.class() == Class::Change) {
         let back = op.reads_back().unwrap_or_else(|| panic!("{op:?}"));
         assert_eq!(back.class(), Class::Read, "{op:?}");
-        assert_eq!(back.service(), op.service(), "{op:?} is read where it is written");
+        assert_eq!(
+            back.service(),
+            op.service(),
+            "{op:?} is read where it is written"
+        );
     }
 }
 
@@ -258,7 +267,10 @@ fn what_no_row_names_is_refused() {
     let args = Args::none().with("profile", "a").with("", "RTP-Multicast");
     assert!(question(Op::GetStreamUri, &args, Purpose::Read, None).is_err());
     let missing = question(Op::SetHostname, &Args::none(), Purpose::Change, None);
-    assert_eq!(missing.unwrap_err().to_string(), "SetHostname cannot be asked without \"text\"");
+    assert_eq!(
+        missing.unwrap_err().to_string(),
+        "SetHostname cannot be asked without \"text\""
+    );
 }
 
 #[test]
@@ -322,7 +334,11 @@ fn a_secret_goes_out_escaped_and_is_shown_by_its_name_only() {
         assert!(text.contains("{secret:new password}"), "{text}");
         assert!(!text.contains("a<b") && !text.contains("a&lt;b"), "{text}");
     }
-    assert!(bytes(&request).contains("<tt:Password>a&lt;b&amp;c"), "{}", bytes(&request));
+    assert!(
+        bytes(&request).contains("<tt:Password>a&lt;b&amp;c"),
+        "{}",
+        bytes(&request)
+    );
     assert!(!format!("{:?}", request).contains("a<b&c"));
 
     // Given by itself it is refused, without being repeated.
@@ -410,10 +426,18 @@ fn a_move_always_carries_its_end() {
     );
     for bad in [0.0, -1.0, 100_000.0] {
         let args = args.clone().with("for_s", bad);
-        assert!(question(Op::ContinuousMove, &args, Purpose::Use, None).is_err(), "{bad}");
+        assert!(
+            question(Op::ContinuousMove, &args, Purpose::Use, None).is_err(),
+            "{bad}"
+        );
     }
-    let request =
-        question(Op::ContinuousMove, &args.with("for_s", 1.5), Purpose::Use, None).unwrap();
+    let request = question(
+        Op::ContinuousMove,
+        &args.with("for_s", 1.5),
+        Purpose::Use,
+        None,
+    )
+    .unwrap();
     let sent = xml::read(bytes(&request).as_bytes()).unwrap();
     let end = sent.said("Body/ContinuousMove/Timeout").unwrap();
     assert_eq!(read_lasting(end).unwrap().as_millis(), 1500);

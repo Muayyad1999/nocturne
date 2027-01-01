@@ -153,7 +153,7 @@ impl Element {
     /// Puts `child` where the standard's order wants it: before the first
     /// child whose name is among `after`, else at the end. A device reads a
     /// sequence, not a set.
-    pub(crate) fn insert_before(&mut self, after: &[&str], child: Element) {
+    pub fn insert_before(&mut self, after: &[&str], child: Element) {
         let place = self
             .children
             .iter()
@@ -165,18 +165,18 @@ impl Element {
         self.children.insert(place, Node::Element(child));
     }
 
-    pub(crate) fn remove(&mut self, name: &str) {
+    pub fn remove(&mut self, name: &str) {
         self.children.retain(|node| match node {
             Node::Element(element) => &*element.local != name,
             _ => true,
         });
     }
 
-    pub(crate) fn set_text(&mut self, text: impl Into<String>) {
+    pub fn set_text(&mut self, text: impl Into<String>) {
         self.children = vec![Node::Text(text.into())];
     }
 
-    pub(crate) fn set_attribute(&mut self, local: &str, value: impl Into<String>) {
+    pub fn set_attribute(&mut self, local: &str, value: impl Into<String>) {
         let value = value.into();
         match self.attributes.iter_mut().find(|a| &*a.local == local) {
             Some(attribute) => attribute.value = value,
@@ -188,7 +188,7 @@ impl Element {
         }
     }
 
-    pub(crate) fn remove_attribute(&mut self, local: &str) {
+    pub fn remove_attribute(&mut self, local: &str) {
         self.attributes.retain(|a| &*a.local != local);
     }
 
@@ -202,7 +202,7 @@ impl Element {
         })
     }
 
-    pub(crate) fn elements_mut(&mut self) -> impl Iterator<Item = &mut Element> {
+    pub fn elements_mut(&mut self) -> impl Iterator<Item = &mut Element> {
         self.children.iter_mut().filter_map(|node| match node {
             Node::Element(element) => Some(element),
             _ => None,
@@ -223,7 +223,7 @@ impl Element {
         other
     }
 
-    pub(crate) fn child_mut(&mut self, name: &str) -> Option<&mut Element> {
+    pub fn child_mut(&mut self, name: &str) -> Option<&mut Element> {
         let standard = self
             .elements()
             .any(|e| &*e.local == name && ns::is_the_standards(&e.space));
@@ -242,7 +242,7 @@ impl Element {
             .try_fold(self, |element, name| element.child(name))
     }
 
-    pub(crate) fn at_mut(&mut self, path: &str) -> Option<&mut Element> {
+    pub fn at_mut(&mut self, path: &str) -> Option<&mut Element> {
         path.split('/')
             .try_fold(self, |element, name| element.child_mut(name))
     }
