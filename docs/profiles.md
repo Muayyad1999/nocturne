@@ -452,10 +452,10 @@ and `cisco_xr`, `motd` on `cisco_nxos` and `hp_procurve`, none on `arista_eos`,
 whose console asks for the text and ends it at a line `EOF`; there a banner is
 set by hand in the terminal.
 
-253 is measured on IOS, and 1024 is Cisco's own figure for IOS XR. For NX-OS,
-EOS, Junos and RouterOS no published limit was found, only longer lines that
-their makers have people type (an SSH key, a script): the numbers let those
-through and are not limits anybody has measured. A line that a console did cut
+253 is measured on IOS, 1024 is Cisco's own figure for IOS XR, and a RouterOS 6
+and 7 have stored a line of 4096 letters whole. For NX-OS, EOS and Junos no
+published limit was found, only longer lines that their makers have people type
+(an SSH key): 1024 lets those through and is not a limit anybody has measured. A line that a console did cut
 is found by the check of the configuration after the change. If yours takes
 longer lines, say so in a profile of your own:
 
