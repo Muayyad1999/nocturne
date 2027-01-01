@@ -21,6 +21,7 @@ import { useChecks, useDraftChange, useInsight, useReopen } from './data';
 import {
   categoryLabel,
   dismissal,
+  ending,
   severityLabel,
   severityTone,
   stateLabel,
@@ -71,12 +72,16 @@ export function FindingDrawer({
       value:
         insight.occurrences > 1
           ? `${formatCount(insight.occurrences)} separate times — it came back`
-          : 'Once, and it has not gone away since',
+          : insight.state === 'resolved'
+            ? 'Once'
+            : 'Once, and it has not gone away since',
     },
   ];
   if (insight.resolved_at != null) {
     facts.push({ label: 'Resolved', value: formatTimestamp(insight.resolved_at) });
   }
+  const ended = ending(insight);
+  if (ended !== null) facts.push({ label: 'How it ended', value: ended });
   if (insight.dismissed_at != null) {
     facts.push({ label: 'Dismissed', value: formatTimestamp(insight.dismissed_at) });
   }

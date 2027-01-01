@@ -18,8 +18,9 @@
  *    findings and no coverage has told you nothing.
  * 2. **A finding keeps its `id` across scans.** That is what makes its
  *    history, its dismissal and its alert stick to it. It resolves itself
- *    after two consecutive scans that evaluated its device and did not find
- *    it, and `occurrences` counts how many separate times it has come back.
+ *    after two consecutive scans that looked at it and did not find it, or at
+ *    once when what it was about is not there any more; `ended` says which,
+ *    and `occurrences` counts how many separate times it has come back.
  */
 
 // --------------------------------------------------------------------- model
@@ -90,6 +91,8 @@ export interface Insight {
   first_seen: number;
   last_seen: number;
   resolved_at?: number;
+  /** With `resolved`: how it ended, as the end of a sentence. Absent on findings that ended before this was recorded. */
+  ended?: string;
   /** When a dismissal ends; absent while `dismissed` means for good. */
   dismissed_until?: number;
   dismissed_at?: number;
@@ -125,7 +128,11 @@ export interface CoverageReason {
   devices: number;
 }
 
-/** What one check could and could not decide in the last scan. */
+/**
+ * What one check could and could not decide. An answer about a device stands
+ * until a scan asks the check about that device again, so the devices of one
+ * row need not all be from the same scan.
+ */
 export interface CheckCoverage {
   check: string;
   title: string;
@@ -134,17 +141,30 @@ export interface CheckCoverage {
   enabled: boolean;
   /** Devices the check reached a verdict for. */
   evaluated: number;
-  /** Devices it could not decide for. `evaluated + skipped` is every device scanned. */
+  /** Devices it could not decide for, those no scan has looked at yet included. `evaluated + skipped` is every device the scans cover. */
   skipped: number;
   findings: number;
   /** Worst first. */
   reasons: CoverageReason[];
+  /** When the newest answer in this row was given. */
+  scanned_at: number;
 }
 
-/** The last scan: what ran, over how much, and what it could not see. */
+/**
+ * What is known about the whole network: what every check could say about
+ * every device, the last time a scan asked it.
+ */
 export interface Coverage {
+  /** When the last scan ran, of whatever extent: after most collections, one device. */
   scanned_at: number;
+  /** Every device the scans cover. */
   devices: number;
+  /** How many of them the last scan looked at. 0 in a coverage stored by an older version. */
+  scanned: number;
+  /** When a scan last asked every enabled check about every device; `null` when none has. */
+  full_at: number | null;
+  /** The oldest answer in `checks`; `null` when there is none. */
+  oldest_at: number | null;
   /** How the links the link-based checks used were worked out: `topology` or `neighbors`. */
   link_source: string;
   links: number;

@@ -375,11 +375,11 @@ function Empty({ narrowed, scanned, skipped, considered, onClear, onScan, scanni
             <strong>
               {formatCount(skipped)} of {formatCount(considered)}
             </strong>{' '}
-            device-by-check answers were <strong>not evaluated</strong> in the last scan. The
+            device-by-check answers were <strong>not evaluated</strong>. The
             coverage band above says which, and why.
           </>
         ) : (
-          'Every enabled check reached a verdict for every device in the last scan, and none of them found anything.'
+          'Every enabled check reached a verdict for every device, and none of them found anything.'
         )
       }
       action={

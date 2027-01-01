@@ -313,8 +313,9 @@ test('insights — a real scan, so the rest of the pictures are true', async ({ 
 });
 
 for (const theme of THEMES) {
-  test(`insights — ${theme}`, async ({ page }) => {
+  test(`insights — ${theme}`, async ({ page, request }) => {
     test.setTimeout(300_000);
+    const rpc = rpcFor(request, backend);
 
     await openApp(page, '/insights', { backend, theme });
     await expect(card(page, DUPLEX_TITLE)).toBeVisible();
@@ -339,6 +340,29 @@ for (const theme of THEMES) {
     await page.getByRole('tab', { name: 'Coverage' }).click();
     await expect(page.getByRole('table', { name: 'Coverage of every check' })).toBeVisible();
     await shoot(page, theme, 'coverage');
+
+    // One device scanned again, which is what most scans are; then a finding
+    // that is over, with how it ended.
+    await finished(rpc, await rpc<{ job_id: string }>('insights.scan', { id: 'Campus/ACC2' }));
+    await expect(page.getByText(/what was said about the others stands/)).toBeVisible();
+    await shoot(page, theme, 'coverage-one-device');
+    const telnet = (on: boolean) =>
+      rpc('settings.set', {
+        section: 'insights',
+        value: { enabled_checks: { telnet_enabled: on } },
+      });
+    await telnet(false);
+    await page.getByRole('tab', { name: 'Findings' }).click();
+    await page.getByRole('combobox', { name: 'State' }).selectOption('resolved');
+    await expect(page.getByText(/Over:/).first()).toBeVisible();
+    await shoot(page, theme, 'finding-over');
+    await card(page, 'elnet').getByRole('button', { name: 'Details' }).click();
+    await page.getByText('How it ended').scrollIntoViewIfNeeded();
+    await shoot(page, theme, 'finding-over-record');
+    await page.keyboard.press('Escape');
+    await telnet(true);
+    await finished(rpc, await rpc<{ job_id: string }>('insights.scan', {}));
+    await page.getByRole('combobox', { name: 'State' }).selectOption('open');
 
     // The catalogue and the thresholds.
     await page.getByRole('tab', { name: 'Checks' }).click();

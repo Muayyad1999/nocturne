@@ -39,6 +39,7 @@ use crate::words;
 const RULE: &str = "insight: ";
 /// The mark that the alerts of versions that kept no list were taken over.
 const TAKEN_OVER: &str = "insights.alerts_taken_over";
+const DEVICE_GONE: &str = "The device it was about is not in the inventory any more.";
 /// Consecutive scans a finding has to stay below the level before its alert
 /// ends.
 const SCANS_BELOW: u32 = 2;
@@ -61,8 +62,9 @@ pub(crate) struct Alerts {
 /// What made the lists worth comparing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum After {
-    /// A scan: the one thing that says anew how severe a finding is.
-    Scan,
+    /// The scan of this time: the one thing that says anew how severe a
+    /// finding is, for the findings it saw.
+    Scan(i64),
     /// A person or a setting.
     Decision,
 }
@@ -170,11 +172,14 @@ async fn compare(app: &App, state: &Alerts, after: After) -> AppResult<()> {
             Err(err) => return Err(err),
         };
         let why = match finding {
-            None => "The finding is not there any more.".to_string(),
+            // Findings are kept when they are over, and deleted with their
+            // device only.
+            None => DEVICE_GONE.to_string(),
             Some(insight) => match why_not(&settings, &insight, told) {
                 Why::Ended(why) => why,
                 Why::LessSevere(why) => {
-                    let below = told.below + u32::from(after == After::Scan);
+                    let judged = matches!(after, After::Scan(at) if insight.last_seen >= at);
+                    let below = told.below + u32::from(judged);
                     if below < SCANS_BELOW {
                         db::tell(app.store(), id, Told { below, ..*told })?;
                         continue;
@@ -246,7 +251,7 @@ fn why_not(settings: &Settings, insight: &Insight, told: &Told) -> Why {
                 level.as_str()
             ));
         }
-        State::Open => "Its device is not in the inventory any more.".to_string(),
+        State::Open => DEVICE_GONE.to_string(),
     })
 }
 

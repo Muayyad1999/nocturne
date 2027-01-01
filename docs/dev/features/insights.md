@@ -13,7 +13,11 @@ Engines: core `collect` (`latest`, `latest_all`, `typed`), `store`
 (samples, logs, config versions), `inventory`; `nocturne-drivers`
 (`hier::ConfigTree`, `model::*`, `ifname`); `nocturne-tools` (subnet maths).
 Reads other features through RPC when present (`topology.get` for links,
-`config.latest`, `alerts.raise`). No device access.
+`changes.list` for the applied changes, `config.devices` and `config.unsaved`
+for what the last backup of each device read, `monitor.qos` for the classes a
+device has) and tells one of them (`alerts.raise`, `alerts.clear`,
+`alerts.list`). Each is asked by name and may be missing: what it would have
+said is then not known, never "no". No device access.
 
 ## A lab is another world
 
@@ -60,29 +64,130 @@ struct Insight { id,                               // stable: hash of (check, de
     suggestion: Option<{text, config_lines?: Vec<String>, commands?: Vec<String>}>,   // optional fix as config lines (for changes.create) or read-only commands to confirm
     related: Vec<{device_id, subject}>,            // the other end of the link, the other holder of the IP
     state: open|dismissed|resolved,
-    first_seen, last_seen, resolved_at?, dismissed_until?, lab: bool }
+    first_seen, last_seen, resolved_at?, dismissed_until?, lab: bool,
+    ended: Option<String> }                        // with `resolved`: how it ended, as the end of a sentence ("the class is not on WAN1 any more"); absent on findings that ended before it was recorded
 ```
 
 | Method | Params → Result |
 |---|---|
-| `insights.scan` | `{device_ids?, checks?}` → `{job_id}` (also runs automatically, debounced, after `collect.updated` and `config.changed` for the affected device). `checks` runs those checks, switched off or not; the job's result is `{devices, opened, resolved, open, findings, checks_run, took_ms, settings_problems}`, and the job's log has a warning for each setting that could not be used |
+| `insights.scan` | `{device_ids?, checks?}` → `{job_id}` (also runs automatically, after `collect.updated`, `config.changed` and `logs.signal`, for the affected device and for those whose findings it shares; see [When a scan runs by itself](#when-a-scan-runs-by-itself)). `checks` runs those checks, switched off or not; the job's result is `{devices, opened, resolved, open, findings, checks_run, took_ms, settings_problems}`, and the job's log has a warning for each setting that could not be used |
 | `insights.list` | `{state?: open, severity?, category?, check?, device_id?, query?, limit?, cursor?}` → `{insights, counts: {by_severity, by_category}}` |
 | `insights.get` | `{id}` |
 | `insights.dismiss` | `{id, days?: null /* forever */, note?}` / `insights.reopen {id}` |
 | `insights.checks` | → `[{id, title, category, default_severity, needs: [kinds], enabled, description, not_evaluated, thresholds: [names], problems?: [{key, value, message}]}]` — the catalogue, with what data each needs, the thresholds it compares against, and the settings it reads that cannot be used (absent when there are none; while there is one the check does not run) |
 | `insights.settings` | via settings section `insights`: `{enabled_checks: {id: bool}, thresholds: {.., qos_drop_ps: 10.0}, include_lab: true, raise_alerts_from: "high", auto_scan: true, auto_scan_delay_ms: 5000}` — see "Settings" below |
 | `insights.fix` | `{id}` → `{change_id}` — `changes.create` with the suggestion's config lines (origin `user`, titled from the insight); `invalid` when the insight has no config fix |
-| `insights.coverage` | → `null` before the first scan, then `{scanned_at, devices, link_source, links, checks: [{check, title, category, enabled, evaluated, skipped, findings, reasons: [{reason, devices}], scanned_at}], missing_sources, took_ms, settings_problems: [{key, value, message}]}` — per check: devices evaluated / skipped for missing data — so "no findings" is never mistaken for "checked". A scan limited by `checks` writes the rows of those checks; every other check keeps the row of the last scan that ran it, with that scan's `scanned_at`, or — if none ever did, or its row since said it was switched off or could not run, which is about settings that may have changed — says `not part of this scan, which was limited to other checks` (on, nothing evaluated). Only a check that is switched off says `the check is switched off`, whichever scan ran. A coverage stored before rows carried their own `scanned_at` gives each row the coverage's |
+| `insights.coverage` | → `null` before the first scan, then `{scanned_at, devices, scanned, full_at, oldest_at, link_source, links, checks: [{check, title, category, enabled, evaluated, skipped, findings, reasons: [{reason, devices}], scanned_at}], missing_sources, took_ms, settings_problems: [{key, value, message}]}` — what is known about the whole network, so "no findings" is never mistaken for "checked"; see [Coverage](#coverage) |
 
-Insights that disappear from two consecutive scans of their device become
-`resolved` — scans that evaluated the device *and could judge the
-insight's subject*. A check that decided for a device and could not judge
-one thing on it (a QoS class measured too briefly since a gap in its
-samples, or whose own samples stopped) holds that subject: its finding is
-neither seen again (`last_seen` stays) nor counted clean, so it is not
-resolved on no measurement and then opened again as a second occurrence.
-Open insights at or above `raise_alerts_from` call `alerts.raise` (dedup
-key = insight id) when the monitor is present.
+### How a finding ends
+
+A scan says one of five things about a finding that is open: it is there, it
+is not there, it cannot be judged, what it was about is gone, or — of a check
+or a device that was not part of the scan — nothing.
+
+* **Not there, twice in a row.** A finding that two consecutive scans looked
+  for and did not find is `resolved`: one clean reading can be a bad one.
+  `ended`: "two scans in a row looked and did not find it any more". *Looked
+  for* means judged: a check that decided for a device and could not judge one
+  thing on it (a QoS class measured too briefly since a gap in its samples, a
+  port whose samples stopped, one link of several whose far end was not
+  collected) holds that one thing. Its finding is neither seen again
+  (`last_seen` stays) nor counted clean, so it is not resolved on no
+  measurement and opened again as a second occurrence.
+* **Gone.** A finding about something that is not there any more is over at the
+  first scan that knows it, and says so: a port that is not among the
+  interfaces of its device, a class monitoring no longer lists on its port
+  (`monitor.qos`, where the last read of the device worked and placed every
+  class), a change made outside Nocturne that is older than it is reported for.
+  A list that came back empty is no news: a device that answered with no
+  interfaces at all has not lost them.
+* **Nothing to judge.** A check that has nothing to look at on a device — no
+  port in err-disabled, no VTY line, a device type that prints no configuration
+  — has not reached a verdict, and its findings there end like any other that
+  is not there, after two scans. In the coverage it counts as not evaluated,
+  with that reason.
+* **Still the same with less to show for it.** `down_uplink` and
+  `err_disabled` are found by something that ages: the neighbour of an earlier
+  collection, a line in the log. A port that is still enabled and still down
+  keeps its finding when that is gone.
+* **Not judged for a week.** A hold is for a gap and not for ever. A finding
+  nothing could judge for seven days is over, and `ended` says since when and
+  why ("nothing could judge it since 2026-12-25 04:10 UTC: no interface data
+  collected"). One that somebody dismissed stays dismissed.
+
+And three things that are no scan:
+
+* **A check is switched off.** Its open findings end when the setting is
+  written: nobody is going to look again. A check run by name while it is off
+  (`insights.scan {checks}`) is a question somebody asked: what it finds is
+  there to read, raises no alert, and ends a day after it was last seen.
+* **A device is deleted.** Its findings go with it. A finding of another device
+  that named it (the other end of a link, the other holder of an address) ends
+  when none of those it named is left: "SW2 is not in the inventory any more".
+* **A setting leaves simulated devices out** (`include_lab: false`). Their
+  findings stay and are not listed, as before; their alerts end.
+
+`occurrences` counts how often a finding has come back after any of these.
+
+### Alerts
+
+An alert about a finding ends with the finding. The monitor cannot know that a
+duplex mismatch was repaired, so this feature keeps its alerts as a *state*: a
+list of the findings an alert was raised for (`insight_alerts`), compared after
+every scan and every decision with the findings that should have one — open, at
+least `raise_alerts_from`, of a check that is switched on, about a device in
+the inventory that the scans cover. What is missing is raised (`alerts.raise`,
+dedup key = insight id, rule `insight: <check>`), what is too much is cleared
+(`alerts.clear`) with the reason in words. What was decided for each case:
+
+| What happens | The alert |
+|---|---|
+| The finding is resolved, in any of the ways above | ends: "The finding is over: …" |
+| It is dismissed | ends at once, with the end date and the note: somebody has looked and decided. Reopened, or its dismissal run out while the problem is still there, it raises a new one |
+| Its check is switched off | ends at once |
+| `raise_alerts_from` is raised above it | ends at once; lowered, it raises alerts for the findings already open |
+| Its severity falls below `raise_alerts_from` | ends at the second scan in a row that sees it so: one that sits at a boundary would ring at every other scan |
+| Its device, or the lab it is in, is deleted, or labs are left out of the scans | ends at once |
+| A person resolved the alert by hand | is not raised again by the same unbroken finding. A finding that ended and comes back is news, and raises a new one |
+| A raise or a clear fails | is tried again at the next scan |
+| The monitor has no `alerts.clear`, or no `alerts.list` | is raised as before; nothing waits for what is missing |
+
+Versions before this kept no list and ended nothing. At the first start of this
+one, findings already open count as having had their alert, so an update rings
+for nothing. And once per start, the first scan reads the open alerts to the
+end of their pages (`alerts.list`) and ends those under a name `insight: …`
+that no finding stands behind; alerts of an alert rule are never touched,
+whatever their name.
+
+### Coverage
+
+What a check last said about a device stands until a scan asks it about that
+device again. `evaluated + skipped` of every check that is on is therefore
+`devices`, every device the scans cover, whatever the last scan was of: after
+most collections it is of one device, and that must not read as a network of
+one. `scanned` is how many devices the last scan looked at, `full_at` when a
+scan last asked every enabled check about every device, `oldest_at` the time of
+the oldest answer in the rows, a row's `scanned_at` that of its newest.
+
+A device no scan has looked at yet counts as skipped, with that reason. A scan
+limited by `checks` writes the rows of those checks; a check none has run yet,
+or whose row since said it was switched off or could not run (which is about
+settings that may have changed), says `not part of this scan, which was limited
+to other checks` (on, nothing evaluated). Only a check that is switched off
+says `the check is switched off`, whichever scan ran. What was said of a device
+that is not in the inventory any more is not counted. A coverage stored by an
+earlier version has `scanned: 0` and no `full_at`; its rows without a time get
+the coverage's.
+
+### When a scan runs by itself
+
+`auto_scan_delay_ms` after the last event, and no later than twelve such delays
+after the first one, or a minute, whichever is shorter (never shorter than one
+delay): a network that is polled has an event every second, and a scan that
+waits for a pause never runs. Events are collected per device and the scan is
+of those; an event without a device, or events that were missed, make it one of
+everything, and so is the first automatic scan as long as none has been. A scan
+that failed leaves its devices to the next.
 
 **What counts as measured.** A metric is recorded for a device only while
 one of its series holds a sample. The core creates a series row the first
@@ -136,17 +241,26 @@ Physical / interface
   or one end half-duplex at ≥ 100 Mb/s; also late collisions > 0.
 * `speed_mismatch`, `mtu_mismatch` — the two ends of a link disagree.
 * `interface_errors` — input errors/CRC growing between the last two
-  collections (not merely non-zero since boot); rate over the threshold.
+  collections (not merely non-zero since boot); rate over the threshold. A rate
+  per million packets is made of a thousand packets or more. Below that the
+  title says what was counted ("22 errors and only 3 good packets in 5
+  minutes"), and where packets are not counted, errors a minute; neither is
+  ever **high**, which is a statement about the rate.
 * `interface_flapping` — ≥ N up/down transitions in an hour (from
   `if.oper` samples or `logs.signal` link events), default 4. Samples count
   only where monitoring took some in that hour; otherwise the device's link
-  log lines are counted, and with neither — or neither readable — the
-  device is not evaluated, never called stable.
+  log lines are counted. A device that logged a link change within
+  `history_hours` is known to log them, so an hour without one is a verdict:
+  not flapping. With neither — or neither readable — the device is not
+  evaluated, never called stable.
 * `err_disabled` — ports in err-disabled state (with the cause when the
   platform prints it).
-* `high_utilisation` — sustained > 80 % (samples), with the hours it peaks.
+* `high_utilisation` — sustained > 80 % (samples), with the hours it peaks;
+  "sustained" as in [Sustained](#sustained).
 * `half_duplex_uplink`, `down_uplink` — an interface with a known neighbour
-  (seen in an earlier collection) that is now down.
+  (seen in an earlier collection) that is now down. It stays open for as long
+  as the port is enabled and down, however many collections ago the neighbour
+  was.
 
 Layer 2
 * `native_vlan_mismatch` — trunk ends with different native VLANs.
@@ -163,14 +277,49 @@ Layer 2
 Layer 3
 * `duplicate_ip` — one IP on interfaces of two devices, or one IP with two
   MACs across ARP tables.
+  * *On purpose*, and never reported: an address on an interface of a
+    redundancy protocol (by its type, as RouterOS gives `vrrp`, or its name:
+    `vrrp1`, `carp0`, `hsrp…`), on one whose MAC address is that of a virtual
+    router (`00:00:5e:00:01:xx`, `00:00:0c:07:ac:xx`, …), a /32 on a loopback,
+    the near end of a tunnel session, an address the stored configuration names
+    as virtual (HSRP, VRRP, GLBP, EOS `ip address virtual` and `ip
+    virtual-router address`, NX-OS anycast gateway), one MAC address on two
+    devices with different serial numbers (an anycast gateway: a MAC address
+    that two machines have was given to them), and the same address in two
+    VRFs.
+  * *A clash* (**critical**) is said only where both holders could have shown
+    that they share it and did not: an IOS-style configuration is stored, or
+    the platform shows such a group as an interface.
+  * *Not known* (**medium**) is everything else: "10.0.0.1/24 is on both SW1
+    and SW2, and Nocturne could not read whether SW2 shares it on purpose", and
+    why it could not. Neither silence nor an accusation.
+  * *One device entered twice.* Entries of one network that share an address
+    **and** a serial number are one holder, and get one **low** finding of
+    their own (subject `serial <number>`): "Two entries are one device: AS-1
+    and AS-1 twice, serial NV03194105", with both to open. Neither half is
+    enough alone: a cloned virtual machine has the serial number of its
+    original, and a number shorter than four characters, one character
+    repeated, or a placeholder firmware ships with is nobody's. Nothing is merged;
+    deleting one entry does it.
+  * A holder whose data is older than `stale_data_hours` is neither a clash nor
+    the end of one.
 * `subnet_mask_mismatch` — interfaces in the same L2 segment (link) with
   overlapping but different prefixes.
 * `no_default_route` — a routed device with no default route (info on core).
 * `overlapping_subnets` on one device.
 
 Configuration (from the latest stored running-config)
-* `unsaved_config` — running differs from startup.
-* `no_recent_backup` — newest backup older than N days (default 7) or none.
+* `unsaved_config` — running differs from startup, as **one backup** read them.
+  The store keeps a text once, with the time it was new, so the times of two
+  versions do not say which were read together; `config.unsaved` does. Without
+  that method, two versions captured within `saved_pair_window_minutes` of each
+  other. A running configuration stored again since (after a change, say) is
+  compared with nothing, and the device is not evaluated.
+* `no_recent_backup` — newest backup older than N days (default 7) or none. The
+  age is that of the last backup that read the configuration
+  (`config.devices`), not of the last one that found it changed. A device whose
+  type has no command that prints a configuration, a simulated PC, is not
+  evaluated, with that reason.
 * `config_changed_outside_nocturne` — a `config.changed` event with no
   applied change covering that device and time (when the changes feature is
   present). Its list of applied changes is read to the end: what was applied in
@@ -190,6 +339,19 @@ Fleet
 * `uptime_reset` — uptime went backwards since the last collection
   (unexpected reboot), with the reboot reason when collected.
 * `high_cpu`, `high_memory`, `high_temperature` sustained (samples).
+
+### Sustained
+
+`high_utilisation`, `high_cpu`, `high_memory`, `high_temperature` and
+`qos_class_dropping` judge the samples of the last 4 × `sustained_minutes` (at
+least an hour) by the same rules: at least five samples that span
+`sustained_minutes`, 75 % of them over the threshold. Only the run since the
+last *hole* counts — two samples further apart than `sustained_minutes` (at
+least 15) have failed reads between them, and the minutes a title quotes must
+have been measured — and a series whose *newest* sample is older than that is
+not judged: a device that stopped answering is neither hot nor cool. A title
+says "for 44 minutes" only where every sample of them was over the threshold,
+else "for most of the last 44 minutes".
 
 Quality of service (contract: `docs/dev/spec-qos.md`, "Insights")
 * `qos_policy_missing` (config, medium) — an interface or a class
@@ -247,7 +409,7 @@ Quality of service (contract: `docs/dev/spec-qos.md`, "Insights")
   `thresholds.qos_drop_ps` (default 10/s, the figure of monitoring's
   built-in rule) for at least 75 % of the samples in the last
   4 × `sustained_minutes` (never less than an hour), with at least five
-  samples spanning `sustained_minutes`. Two rules keep it to what was
+  samples spanning `sustained_minutes`: see [Sustained](#sustained). Two rules keep it to what was
   measured, both with one length — `sustained_minutes`, at least 15:
   *holes* — two samples further apart than that have a failed read between
   them, and only the run of samples since the last hole is judged, so the
@@ -261,13 +423,12 @@ Quality of service (contract: `docs/dev/spec-qos.md`, "Insights")
   samples or `sustained_minutes` with a sample at or over the threshold in
   it. A run that short entirely under the threshold is judged: not
   dropping now. A device none of whose classes could be judged is not
-  evaluated ("no class could be judged yet …"). The hold lasts as long as
-  the class has a sample in the window: once its last one is older than
-  4 × `sustained_minutes` (at least an hour) the class is not seen at all,
-  and its finding resolves like any other, after two scans that evaluated
-  the device. That is how a class taken out of the policy stops being
-  reported; it is also what happens to one that is still configured but
-  no longer read. Read from the core's series tables,
+  evaluated ("no class could be judged yet …"). It is held for as long as
+  that lasts, also once its last sample is out of the window, and ends in one
+  of two ways. Where `monitor.qos` says that the last QoS read of the device
+  worked and placed every class, a class it does not list is not on its port
+  any more: the finding is over, and says so. Otherwise it ends with every
+  other finding that nothing could judge for a week. Read from the core's series tables,
   not from `nocturne-monitor`; instance
   `<interface>|<in|out>|<policy>/<class>`, the policy split from the class
   at the last `/`. The finding's subject is that name with spaces for the
@@ -302,12 +463,27 @@ Quality of service (contract: `docs/dev/spec-qos.md`, "Insights")
     children's drops and the series name carries no parent, so a congested
     child can be reported together with its parent.
 
+## Words
+
+A finding is read at 3 am by somebody who did not ask for it. A title names the
+device, and the port where there is one; a count agrees with its noun; a time
+is a time (`2026-12-25 04:10 UTC`), never a number of milliseconds; a rate over
+a handful of packets is not a rate. The commands offered to confirm it run on
+the device the finding is about: none for its far end, and none in IOS syntax
+for a device that does not speak it (`words.rs`, and the last step of every
+scan).
+
 ## Tests
 
 Table-driven per check with hand-built collected rows and configs; the
 "not enough data" path of each; stable ids across scans; resolve after two
-clean scans, and never on scans that could not judge the subject; dismiss
-with expiry; debounced auto-scan on events; coverage report, also after a
+clean scans, and never on scans that could not judge the subject; over at once
+when what it was about is gone, and after a week that could not judge it;
+every row of the table under [Alerts](#alerts), with a stand-in for the monitor
+(`tests/alerts.rs`) and once with the real one, from the cable to the change
+that repairs it (`nocturne-suite/tests/findings.rs`); dismiss
+with expiry; debounced auto-scan on events, also under a steady stream of
+them; coverage report, also after a scan of one device, also after a
 scan limited to some checks, after a check is switched back on or a setting
 it reads is put right, and as an earlier version stored it (rows with no
 time of their own); a QoS class back from a hole with nothing over the

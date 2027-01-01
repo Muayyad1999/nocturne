@@ -462,7 +462,7 @@ function Catalogue({
                       </StatusPill>
                     </Tooltip>
                     {words && (
-                      <Tooltip content={`In the last scan: ${words.detail}`}>
+                      <Tooltip content={`When it last ran: ${words.detail}`}>
                         <StatusPill tone={words.tone}>{words.label}</StatusPill>
                       </Tooltip>
                     )}

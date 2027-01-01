@@ -2,84 +2,12 @@
 
 mod common;
 
-use common::{With, all_open, collected, config, lab, open_subjects, scan};
+use common::{
+    With, all_open, collected, config, duplex, lab, mismatched, open_subjects, scan, tidy,
+};
 use nocturne_app::util::now_ms;
 use nocturne_drivers::model::Kind;
 use serde_json::json;
-
-/// A well-kept configuration, so that the only thing wrong with these two
-/// switches is the one fault each test is about.
-fn tidy(hostname: &str) -> String {
-    format!(
-        "hostname {hostname}\n\
-         no ip http server\n\
-         ntp server 192.0.2.1\n\
-         logging host 10.0.0.9\n\
-         snmp-server community n0t-a-gu3ss RO 10\n\
-         enable secret 9 $9$abcdefghij$klmnopqrstuvwxyz\n\
-         line vty 0 4\n transport input ssh\n access-class 10 in\n"
-    )
-}
-
-/// Two switches with a duplex mismatch between them and nothing else wrong.
-async fn mismatched(with: With) -> nocturne_app::testing::Lab {
-    let lab = lab(&["SW1", "SW2"], with).await;
-    let (app, one, two) = (&lab.app, lab.id("SW1"), lab.id("SW2"));
-    config(app.store(), &one, "running", &tidy("SW1"));
-    config(app.store(), &two, "running", &tidy("SW2"));
-    collected(
-        app,
-        &one,
-        Kind::Interfaces,
-        vec![json!({
-            "name": "GigabitEthernet0/1", "admin_up": true, "oper_up": true,
-            "speed_bps": 100_000_000u64, "duplex": "half"
-        })],
-    );
-    collected(
-        app,
-        &one,
-        Kind::Neighbors,
-        vec![json!({
-            "local_interface": "GigabitEthernet0/1", "device": "SW2",
-            "remote_interface": "GigabitEthernet0/2", "protocol": "cdp"
-        })],
-    );
-    collected(
-        app,
-        &two,
-        Kind::Interfaces,
-        vec![json!({
-            "name": "GigabitEthernet0/2", "admin_up": true, "oper_up": true,
-            "speed_bps": 100_000_000u64, "duplex": "a-full"
-        })],
-    );
-    collected(
-        app,
-        &two,
-        Kind::Neighbors,
-        vec![json!({
-            "local_interface": "GigabitEthernet0/2", "device": "SW1",
-            "remote_interface": "GigabitEthernet0/1", "protocol": "cdp"
-        })],
-    );
-    // Where the topology feature is present it is authoritative, so the stub
-    // has to know about the cable too.
-    if app.methods().contains(&"topology.get") {
-        *app.state::<common::Graph>().0.lock() = json!({
-            "nodes": [
-                {"id": "n1", "device_id": one, "name": "SW1"},
-                {"id": "n2", "device_id": two, "name": "SW2"},
-            ],
-            "links": [{
-                "a": {"node": "n1", "interface": "GigabitEthernet0/1"},
-                "b": {"node": "n2", "interface": "GigabitEthernet0/2"},
-                "kind": "lldp", "confidence": "confirmed"
-            }]
-        });
-    }
-    lab
-}
 
 #[tokio::test]
 async fn a_scan_is_a_job_and_its_findings_are_listed_filtered_and_counted() {
@@ -183,15 +111,7 @@ async fn a_finding_keeps_its_id_and_resolves_after_two_clean_scans() {
     assert!(again["last_seen"].as_i64().unwrap() >= first["last_seen"].as_i64().unwrap());
 
     // Somebody fixes the port. One clean scan is not enough.
-    collected(
-        app,
-        &one,
-        Kind::Interfaces,
-        vec![json!({
-            "name": "GigabitEthernet0/1", "admin_up": true, "oper_up": true,
-            "speed_bps": 100_000_000u64, "duplex": "a-full"
-        })],
-    );
+    duplex(app, &one, "a-full");
     scan(app, json!({})).await;
     assert_eq!(
         app.rpc("insights.get", json!({"id": id})).await.unwrap()["state"],
@@ -208,15 +128,7 @@ async fn a_finding_keeps_its_id_and_resolves_after_two_clean_scans() {
     );
 
     // It comes back: the same id, counted as a second occurrence.
-    collected(
-        app,
-        &one,
-        Kind::Interfaces,
-        vec![json!({
-            "name": "GigabitEthernet0/1", "admin_up": true, "oper_up": true,
-            "speed_bps": 100_000_000u64, "duplex": "half"
-        })],
-    );
+    duplex(app, &one, "half");
     scan(app, json!({})).await;
     let back = app.rpc("insights.get", json!({"id": id})).await.unwrap();
     assert_eq!(back["state"], "open");
@@ -644,6 +556,86 @@ async fn a_scan_of_one_check_leaves_what_the_others_last_said_and_calls_none_of_
     assert!(reason.contains("not part of this scan"), "{reason}");
 }
 
+/// After most collections the watcher scans one device. What the screen says
+/// of the network is still what every device was last found to be.
+#[tokio::test]
+async fn a_scan_of_one_device_does_not_make_the_last_full_scan_look_small() {
+    let lab = mismatched(With::all()).await;
+    let (app, one, two) = (&lab.app, lab.id("SW1"), lab.id("SW2"));
+    let coverage = || async { app.rpc("insights.coverage", json!({})).await.unwrap() };
+    let row = |coverage: &serde_json::Value, check: &str| {
+        let rows = coverage["checks"].as_array().unwrap();
+        rows.iter()
+            .find(|row| row["check"] == check)
+            .unwrap()
+            .clone()
+    };
+    scan(app, json!({})).await;
+    let full = coverage().await;
+    assert_eq!((&full["devices"], &full["scanned"]), (&json!(2), &json!(2)));
+    assert_eq!(full["full_at"], full["scanned_at"]);
+    assert_eq!(row(&full, "telnet_enabled")["evaluated"], 2);
+
+    // SW2 lost its configuration, and SW1 is the one that was collected.
+    app.store()
+        .with(|conn| conn.execute("DELETE FROM configs WHERE device_id = ?1", [&two]))
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let result = scan(app, json!({"device_ids": [one]})).await;
+    assert_eq!(result["devices"], 1, "the job says what it did");
+    let after = coverage().await;
+    assert_eq!(after["devices"], 2, "and the coverage what is known");
+    assert_eq!(after["scanned"], 1);
+    assert_eq!(after["full_at"], full["full_at"]);
+    assert_eq!(after["oldest_at"], full["scanned_at"], "SW2's");
+    assert!(after["scanned_at"].as_i64() > full["scanned_at"].as_i64());
+    for check in full["checks"].as_array().unwrap() {
+        let id = check["check"].as_str().unwrap();
+        let now = row(&after, id);
+        for what in ["evaluated", "skipped", "reasons", "findings"] {
+            assert_eq!(now[what], check[what], "{id}: {what}");
+        }
+    }
+
+    // Asked about SW2 itself, its answers are the ones replaced.
+    scan(app, json!({"device_ids": [two]})).await;
+    let telnet = row(&coverage().await, "telnet_enabled");
+    assert_eq!(
+        (&telnet["evaluated"], &telnet["skipped"]),
+        (&json!(1), &json!(1))
+    );
+
+    // A device nobody has looked at is not one with nothing wrong, and not
+    // one fewer.
+    let three = app
+        .rpc(
+            "devices.create",
+            json!({"name": "SW3", "profile": "test_ios", "address": "10.0.0.3"}),
+        )
+        .await
+        .unwrap();
+    scan(app, json!({"device_ids": [one]})).await;
+    let grown = coverage().await;
+    assert_eq!(grown["devices"], 3);
+    let telnet = row(&grown, "telnet_enabled");
+    assert_eq!(telnet["skipped"], 2);
+    assert!(
+        telnet["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["reason"] == "no scan has looked at the device yet"),
+        "{telnet}"
+    );
+
+    // And one that was deleted is not counted on.
+    app.rpc("devices.delete", json!({"ids": [three["id"]]}))
+        .await
+        .unwrap();
+    scan(app, json!({"device_ids": [one]})).await;
+    assert_eq!(coverage().await["devices"], 2);
+}
+
 #[tokio::test]
 async fn a_coverage_stored_before_its_rows_carried_a_time_dates_them_by_the_scan_it_was() {
     let lab = lab(&["SW1", "SW2"], With::default()).await;
@@ -823,5 +815,144 @@ async fn collections_and_configuration_changes_start_a_debounced_scan() {
         app.rpc("insights.coverage", json!({})).await.unwrap()["scanned_at"]
             .as_i64()
             .is_some()
+    );
+}
+
+/// A monitored network collects something every second. The scan waited for a
+/// pause, and there was none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steady_stream_of_readings_does_not_starve_the_scan() {
+    let lab = mismatched(With::default()).await;
+    let (app, one) = (lab.app.clone(), lab.id("SW1"));
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"auto_scan_delay_ms": 400}}),
+    )
+    .await
+    .unwrap();
+
+    // Never as much as the delay without an event, for as long as it takes.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stream = {
+        let (app, stop) = (app.clone(), stop.clone());
+        tokio::spawn(async move {
+            let mut longest = std::time::Duration::ZERO;
+            let mut last = std::time::Instant::now();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                app.publish(
+                    "collect.updated",
+                    &json!({"device_id": one, "kinds": ["interfaces"]}),
+                );
+                longest = longest.max(last.elapsed());
+                last = std::time::Instant::now();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            longest
+        })
+    };
+    // Twelve delays is the patience: five seconds here, and a minute at most.
+    let mut found = Vec::new();
+    for _ in 0..600 {
+        found = all_open(&app).await;
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let pause = stream.await.unwrap();
+    assert!(!found.is_empty(), "no scan in half a minute of events");
+    println!("the longest pause between two events was {pause:?}");
+}
+
+/// What the configuration feature knows and the store does not: which two
+/// versions one backup read, and when a text that did not change was read
+/// last.
+#[tokio::test]
+async fn backups_are_judged_by_what_the_configuration_feature_says_of_them() {
+    let mut builder = common::builder(With::default());
+    common::stub(&mut builder, "config.devices");
+    common::stub(&mut builder, "config.unsaved");
+    let lab = nocturne_app::testing::lab(builder, &["SW1", "SW2"]).await;
+    let (app, one, two) = (&lab.app, lab.id("SW1"), lab.id("SW2"));
+    for id in [&one, &two] {
+        config(app.store(), id, "running", &tidy("SW"));
+        config(app.store(), id, "startup", "hostname SW\n");
+    }
+    // Both texts are forty days old; one of them was read again yesterday.
+    let days = |ago: i64| now_ms() - ago * 86_400_000;
+    app.store()
+        .with(|conn| conn.execute("UPDATE configs SET taken_at = ?1", [days(40)]))
+        .unwrap();
+    let version = |id: &str, kind: &str| {
+        let latest = app.store().config_latest(id, kind).unwrap();
+        latest.expect("a version").id
+    };
+    common::answer(
+        app,
+        "config.devices",
+        json!([
+            {"device_id": one, "running": {"fetched_at": days(1)}},
+            {"device_id": two, "running": {"fetched_at": days(40)}},
+        ]),
+    );
+    common::answer(
+        app,
+        "config.unsaved",
+        json!({
+            "devices": [{
+                "device_id": one, "fetched_at": days(1),
+                "running_version_id": version(&one, "running"),
+                "startup_version_id": version(&one, "startup"),
+            }],
+            "saved": 0,
+            "not_comparable": [{"device_id": two, "reason": "the startup configuration was not read"}],
+        }),
+    );
+    scan(app, json!({})).await;
+    assert_eq!(
+        open_subjects(app, "no_recent_backup").await,
+        ["SW2:running-config"]
+    );
+    assert_eq!(
+        open_subjects(app, "unsaved_config").await,
+        ["SW1:running-config"],
+        "nobody knows it of SW2"
+    );
+    let coverage = app.rpc("insights.coverage", json!({})).await.unwrap();
+    let rows = coverage["checks"].as_array().unwrap();
+    let unsaved = rows.iter().find(|row| row["check"] == "unsaved_config");
+    assert_eq!(unsaved.unwrap()["skipped"], 1);
+}
+
+/// A type without a command that prints a configuration: a simulated PC.
+#[tokio::test]
+async fn a_simulated_pc_is_not_asked_for_a_backup() {
+    let mut builder = common::builder(With::default());
+    nocturne_app::profiles::register(
+        &mut builder,
+        "id: test_host\nname: A host\nvendor: test\ncli:\n  prompt: '^\\S+\\$ $'\n",
+    );
+    let app = builder.build();
+    for (name, profile) in [("PC1", "test_host"), ("SW1", "cisco_ios")] {
+        app.rpc(
+            "devices.create",
+            json!({"name": name, "profile": profile, "address": "192.0.2.1"}),
+        )
+        .await
+        .unwrap();
+    }
+    scan(&app, json!({})).await;
+    assert_eq!(
+        open_subjects(&app, "no_recent_backup").await,
+        ["SW1:running-config"]
+    );
+    let coverage = app.rpc("insights.coverage", json!({})).await.unwrap();
+    let rows = coverage["checks"].as_array().unwrap();
+    let backup = rows.iter().find(|row| row["check"] == "no_recent_backup");
+    let reasons = backup.unwrap()["reasons"].to_string();
+    assert!(
+        reasons.contains("no command that prints a configuration"),
+        "{reasons}"
     );
 }

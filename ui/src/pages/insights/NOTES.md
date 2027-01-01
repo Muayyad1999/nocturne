@@ -43,7 +43,7 @@ Events: `insights.changed`, `jobs.changed`, `settings.changed`,
   checks and devices, the age of the scan, four tiles (findings / evaluated /
   not evaluated / checks off) and the engine's own top reasons. The Coverage
   view behind it accounts for all 37 checks. The band is one landmark named
-  "Coverage of the last scan" in every state it can be in, including the error
+  "What the scans have covered" in every state it can be in, including the error
   and the never-scanned ones.
 * **Five answers, five words, in one place.** `insight.ts` owns
   `checkVerdict`/`verdict`: `N findings` (crit), `Clear` (ok),
@@ -61,11 +61,17 @@ Events: `insights.changed`, `jobs.changed`, `settings.changed`,
   while the screen is open) and the toast after a scan. A stale scan is the
   main way this screen could mislead, so the band's left edge turns warn after
   an hour and crit after a day.
-* **The last scan is not always the whole network.** `insights.coverage` is the
-  coverage of the *last* scan, which may have been one device (the debounced
-  automatic scan is per device). The band compares `coverage.devices` with the
-  inventory and says so, with a "Scan every device" action, rather than letting
-  "3 devices" read as "the network".
+* **The last scan is not always the whole network.** The debounced automatic
+  scan is of the devices that were collected, often one. `insights.coverage`
+  keeps what every check last said about every device, so the numbers do not
+  shrink with it; the band says "1 device scanned again 2 min ago, all of them
+  3 h ago", and its colour is the age of the *oldest* answer (`answeredAt`).
+  Devices that joined the inventory since, and a network no scan has covered
+  whole yet, get a sentence with a "Scan every device" action.
+* **An ended finding says how it ended.** "Two scans in a row did not find it"
+  and "the class is not on WAN1 any more" are different news. The card has it
+  as its first line, the drawer in the record; findings that ended before the
+  engine recorded it say nothing rather than something general.
 * **Evidence is on the card.** A finding with no evidence on screen is an
   accusation; where a finding carries none, the card says so in `--warn` rather
   than showing an empty box.

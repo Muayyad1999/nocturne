@@ -4,7 +4,7 @@
  *
  * Everything here comes from `nocturne-insights` (`docs/dev/features/insights.md`,
  * types in `src/api/types/insights.ts`): `insights.list` for the findings,
- * `insights.coverage` for what the last scan could and could not decide,
+ * `insights.coverage` for what the scans could and could not decide,
  * `insights.checks` for the catalogue, and `insights.scan` for a new scan,
  * which runs as a job. The list is kept up to date by `insights.changed`.
  *
@@ -50,7 +50,7 @@ import { CoverageBand } from './CoverageBand';
 import { CoverageTab } from './Coverage';
 import { useCoverage } from './data';
 import { FindingsTab } from './Findings';
-import { freshness, freshnessTone, severityTone, worstSeverity } from './insight';
+import { answeredAt, freshness, freshnessTone, severityTone, worstSeverity } from './insight';
 import styles from './Insights.module.css';
 import { ScanBanner } from './ScanBanner';
 import { useScan } from './useScan';
@@ -154,11 +154,11 @@ function InsightsBody() {
             scannedAt === undefined
               ? 'Never scanned'
               : `Scanned ${formatRelative(scannedAt)}`,
-          tone: scannedAt === undefined ? 'idle' : freshnessTone(freshness(scannedAt)),
+          tone: coverage.data ? freshnessTone(freshness(answeredAt(coverage.data))) : 'idle',
           detail:
-            scannedAt === undefined
+            coverage.data == null
               ? 'No scan has run yet, so there are no findings and no coverage.'
-              : `The last scan covered ${plural(coverage.data?.devices ?? 0, 'device')} with ${formatCount(coverage.data?.checks.length)} checks. Findings are only as current as this.`,
+              : `${formatCount(coverage.data.checks.length)} checks over ${plural(coverage.data.devices, 'device')}, the oldest answer from ${formatRelative(answeredAt(coverage.data))}. Findings are only as current as this.`,
           onSelect: () => select('coverage'),
         },
   );
@@ -179,7 +179,7 @@ function InsightsBody() {
     () =>
       registerCommand({
         id: 'insights.coverage',
-        title: 'Show what the last scan could not examine',
+        title: 'Show what the scans could not examine',
         group: 'Insights',
         keywords: ['coverage', 'skipped', 'not evaluated', 'blind spots'],
         icon: ScanSearch,
