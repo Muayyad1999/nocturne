@@ -309,6 +309,11 @@ down since — its MAC, last heard no later than the reading that shows it shut 
 is marked (`left_over`), shown, and counted as nobody: a table keeps an entry
 for hours, and this feature a sighting for `arp_stale_days`.
 
+An ARP entry nobody answered on — a word such as `Incomplete` where the MAC
+would be, a MAC of zeros, or one that stands for many (broadcast, multicast) —
+is no sighting and no holder. One an older version kept is dropped when its
+database is taken over.
+
 ## Labs
 
 Lab devices' addresses live in a namespace of their own: prefixes carry
