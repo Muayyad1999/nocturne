@@ -229,6 +229,18 @@ describe('useRpcMutation', () => {
     expect(calls('devices.create')).toBe(1);
   });
 
+  it('leaves the screen alone after such a change while nothing answers', async () => {
+    backend.rpc.mockResolvedValue([]);
+    const mutate = await start({ errorToast: false, invalidates: ['devices.'] });
+    backend.rpc.mockImplementation((method: string) =>
+      Promise.reject(method === 'devices.create' ? unknownOutcomeError() : new RpcError('unavailable', 'Not reachable.')),
+    );
+    mutate({ name: 'core-sw-01' });
+    await vi.waitFor(() => expect(calls('app.info')).toBe(1));
+    await settle(20);
+    expect(calls('devices.list')).toBe(1);
+  });
+
   it('stays quiet when the screen shows the error itself', async () => {
     backend.rpc.mockResolvedValue([]);
     const mutate = await start({ errorToast: false });

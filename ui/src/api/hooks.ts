@@ -133,8 +133,16 @@ export function useRpcMutation<T, P = unknown>(
       if (invalidates?.length) await invalidateMethods(queryClient, invalidates);
     },
     onError: (error) => {
-      // It may have been done: then the screen shows it, whatever the error says.
-      if (isOutcomeUnknown(error) && invalidates?.length) void invalidateMethods(queryClient, invalidates);
+      // It may have been done: then the screen shows it, whatever the error
+      // says. Only once Nocturne answers, though: a list that cannot be read
+      // takes the page's place, and with it the form and what it says. If
+      // nothing answers, everything is read again when the stream is back.
+      if (isOutcomeUnknown(error) && invalidates?.length) {
+        void rpc('app.info').then(
+          () => invalidateMethods(queryClient, invalidates),
+          () => undefined,
+        );
+      }
       if (errorToast === false) return;
       if (typeof errorToast === 'function') errorToast(error);
       else if (errorToast) toast.error(failedTitle(errorToast, error), { description: error.message });

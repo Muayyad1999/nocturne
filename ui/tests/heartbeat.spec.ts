@@ -203,8 +203,11 @@ test('a change whose answer never comes is not called undone, and nobody is told
   await relay.stop();
 
   await expect(drawer.getByText(/may have been done or not/)).toBeVisible();
-  await expect(drawer.getByText(/not reachable/)).toHaveCount(0);
   await expect(offline(page)).toBeVisible();
+  // Nor does a list that cannot be read now take the form and its message away.
+  await page.waitForTimeout(1_000);
+  await expect(drawer.getByText(/may have been done or not/)).toBeVisible();
+  await expect(page.getByText(/not reachable/)).toHaveCount(0);
   expect((await names()).filter((name) => name === 'done-unseen')).toHaveLength(1);
 });
 
