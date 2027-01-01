@@ -1,0 +1,58 @@
+[
+ {
+  "name": "a firewall's refusal is asked about every time",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "if refused && self.knows(path, Instant::now()) {",
+  "new": "if !refused && self.knows(path, Instant::now()) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "only the English sentence of Windows is remembered",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "Err(ProbeError::Permission(_) | ProbeError::Unreachable(_)) if refused",
+  "new": "Err(ProbeError::Permission(_)) if refused",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "once is enough",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "const SURE: u32 = 2;",
+  "new": "const SURE: u32 = 1;",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "a time-out in between does not count",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "Ok(_) | Err(ProbeError::Timeout) => self.forget(echo)",
+  "new": "Ok(_) => self.forget(echo)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "a reply that arrived is held back by an old refusal",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "matches!(unclear, ProbeError::Permission(_))",
+  "new": "matches!(unclear, ProbeError::Permission(_) | ProbeError::Protocol(_))",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "a refusal is remembered for ever",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "now.saturating_duration_since(self.last) < KEPT",
+  "new": "now.saturating_duration_since(self.last) < KEPT * 1000",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "it grows without a bound",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "if all.len() < MOST || all.contains_key(&path) {",
+  "new": "if all.len() < MOST * 9 || all.contains_key(&path) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "an echo that gets out changes nothing",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "            Some(Ok(reply)) => {\n                refused.forget(echo);",
+  "new": "            Some(Ok(reply)) => {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ }
+]
