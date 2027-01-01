@@ -62,6 +62,16 @@ backend contract for a screen is the feature spec named in its heading
   and *Trust the new key* (which takes the device's name). A new device under
   the policy `strict` is a toast that leads to the same dialog.
 
+  An alert about a device whose key is refused leads to it as well, whatever the
+  alert is about. *Keep refusing* is about this key in the place of that one: the
+  same key is asked about again after another was trusted for the host.
+
+  Somebody who opens a **terminal**, from its page or the map, and is stopped by
+  one of the two gets the question itself, whatever they answered before, and no
+  error that stays and lies on its buttons. A message to the **assistant** stays in
+  its field while the vault is locked. A button to a question that is settled by
+  now says so.
+
   Both, with what the engine does behind them: `docs/dev/spec-way-back-in.md`.
 * **Device picker** (shared component): search + filters + multi-select with
   "select all matching", used by every screen that targets devices.

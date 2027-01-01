@@ -118,7 +118,7 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
   {
     id: 'why',
     header: 'Shows',
-    width: 160,
+    width: 176,
     sortValue: (key) => (key.known ? 0 : 1),
     cell: (key) =>
       key.known ? (

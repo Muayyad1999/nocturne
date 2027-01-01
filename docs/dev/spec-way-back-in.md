@@ -138,8 +138,6 @@ While `vault.state` is `locked`, a dialog lies over whatever page is open:
 * While a critical or high alert is firing, a line says which, with [Show]. The
   dialog is above everything, and must not be what hides an outage. [Show] carries
   on without the password and goes to the alerts.
-* A button that leads here and is older than the vault's state (the result of a test
-  that was made before) says "The vault is unlocked already" instead of doing nothing.
 
 **Carried on without**, a band stands at the top of every page: "**The vault is
 locked:** devices cannot be logged in to, SNMP is not read, and 3 notification
@@ -147,10 +145,6 @@ channels send nothing." [Unlock…]. The command palette has *Unlock the vault�
 as long. That answer is about this one locking and this window (`sessionStorage`, by
 `since`): a reload does not ask again; a restart, somebody locking it again, or
 another window does.
-
-What is asked for meanwhile and needs the vault asks as well: a terminal opens the
-question in place of an error, and a message to the assistant stays in its field,
-with the reason above it.
 
 **One answer lets everybody in.** Every window follows `vault.changed`, so the
 password entered on one screen closes the question on all, and everything that is
@@ -278,19 +272,14 @@ Enter changes nothing.
   refused while no window was open, by the backup at night, is asked about when one
   opens. One that was left refused leaves a line in the bell and stays under Security
   → *Refused host keys*; this window does not ask about it again, a reload included,
-  unless the host shows yet another, or the same one after another was trusted.
-* Somebody who opens a **terminal** on the device, from the terminal or the map, is
-  asked whatever they answered before, and by the question alone: an error that stays
-  until it is dismissed would lie on its buttons.
+  unless the host shows yet another.
 * On **`connect.host_key_unknown`** (strict): every new device does this, so it is a
   toast, "SW-7 showed a key nobody has confirmed" [Look at it…], and one for all that
   come within a second and a half: "50 hosts showed keys nobody has confirmed" [Look
   at them…]. The dialog is the same, with one fingerprint and the command; the toast
   goes when it opens, whatever opened it.
 * **Settings → Security → Refused host keys** lists what waits, each with [Look at
-  it…]. *Test connection* offers [Look at the key…] where the refusal is shown; when
-  that key has been decided about meanwhile, the button says so. An **alert** about a
-  device whose key is refused offers the same, whatever the alert is about.
+  it…]. *Test connection* offers [Look at the key…] where the refusal is shown.
   That answer stays for as long as the form is open. A device is read again after
   every poll and every test, and the form used to be filled anew each time: what
   somebody had typed was gone, and the button with it.
