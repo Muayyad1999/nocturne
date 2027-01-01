@@ -6,7 +6,8 @@ use nocturne_ai::Redactor;
 
 mod secrets;
 use secrets::{
-    PLACES, Place, Wanted, corpus, hold, holes, leaves_ordinary_lines, lost, sources, survivor,
+    PLACES, Place, Wanted, corpus, hides_what_routeros_prints, hold, holes, leaves_ordinary_lines,
+    lost, sources, survivor,
 };
 
 #[test]
@@ -230,5 +231,82 @@ fn the_corpus_covers_every_device_type_and_says_where_each_line_is_from() {
         "panos",
     ] {
         assert!(platforms.contains(platform), "nothing of {platform}");
+    }
+}
+
+#[test]
+fn nothing_a_real_routeros_answers_shows_a_secret() {
+    let all = hides_what_routeros_prints("the built-in rules", |answer| {
+        let shown = Redactor::new().redact_line_for_line(answer);
+        assert_eq!(shown.lines().count(), answer.lines().count(), "{shown}");
+        shown
+    });
+    // And what is beside a secret is still there to work with.
+    for kept in [
+        r#"password="<secret:1>" profile=default"#,
+        r#"public-key="YFAnbWzJZ6vXn0n0b1qk9Yw5Yx1Yt0rJm2zqk3pQZkI=""#,
+        r#"/ip ipsec identity add peer=p1 secret="<secret:"#,
+        r#"/interface wireguard peers add allowed-address=10.9.0.0/24 interface=wg1 name=peer1"#,
+        r#"comment="branch three of the customer with a long comment so that the line\"#,
+        "0 ppp      10.0.0.9  <secret:1>",
+        "10.0.0.0/8  none      yes          no",
+        "addresses=10.0.0.0/8 security=none read-access=yes",
+        " 0    ether1                      10   1 default        md5    <secret:1>",
+        "u2          pppoe                 <secret:2>  default",
+        "profile=default routes= ipv6-routes= limit-bytes-in=0",
+        "static-transmit-key=key-0",
+    ] {
+        assert!(all.contains(kept), "`{kept}` is gone\n{all}");
+    }
+}
+
+/// What no recording has in it yet: each was worked out from the way the
+/// recorded answers are written.
+#[test]
+fn a_printed_value_ends_where_the_next_property_begins() {
+    for (text, want) in [
+        // A quote with a blank behind it is not the end of it.
+        (
+            r#" 0   name="u1" password="ab" cd" profile=default"#,
+            r#" 0   name="u1" password="<secret:1>" profile=default"#,
+        ),
+        (
+            "3 name=u1 password=no way in profile=default",
+            "3 name=u1 password=<secret:1> profile=default",
+        ),
+        (
+            r#".id=*1;name=u1;password=qz"q a1;profile=default;.id=*2;name=u2"#,
+            ".id=*1;name=u1;password=<secret:1>;profile=default;.id=*2;name=u2",
+        ),
+        // Somebody else's commas and quotes.
+        (
+            r#"    password="Zk4mTr0ub", host="core-1""#,
+            r#"    password="<secret:1>", host="core-1""#,
+        ),
+        // A title in a comment is not a table's.
+        (
+            "# NTP PASSWORD\nserver 10.0.0.1 iburst\n",
+            "# NTP PASSWORD\nserver 10.0.0.1 iburst\n",
+        ),
+    ] {
+        assert_eq!(Redactor::new().redact(text), want, "{text}");
+    }
+}
+
+/// A script inside a script inside a command: every level writes a quote with
+/// one backslash more than twice as many, and the value's own quotes too.
+#[test]
+fn a_value_in_a_script_ends_at_its_own_quote_however_deep_it_stands() {
+    for (text, want) in [
+        (
+            r#"run "log mark \"a\"; x password=\"a\\\"b c\\\\\"; next""#,
+            r#"run "log mark \"a\"; x password=\"<secret:1>\"; next""#,
+        ),
+        (
+            r#"on-event="/add on-event=\"/ppp secret add password=\\\"ab cd\\\" name=z\"""#,
+            r#"on-event="/add on-event=\"/ppp secret add password=\\\"<secret:1>\\\" name=z\"""#,
+        ),
+    ] {
+        assert_eq!(Redactor::new().redact(text), want, "{text}");
     }
 }

@@ -309,7 +309,9 @@ mod secrets;
 
 #[cfg(test)]
 mod tests {
-    use super::secrets::{PLACES, Wanted, corpus, hold, leaves_ordinary_lines, survivor};
+    use super::secrets::{
+        PLACES, Wanted, corpus, hides_what_routeros_prints, hold, leaves_ordinary_lines, survivor,
+    };
     use super::*;
     use pretty_assertions::assert_eq;
 
@@ -510,6 +512,7 @@ end
             twin.text(text)
         });
         leaves_ordinary_lines("the lab", |text| twin.text(text));
+        hides_what_routeros_prints("the lab", |text| twin.text(text));
     }
 
     #[test]

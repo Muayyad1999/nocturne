@@ -46,8 +46,11 @@ pub(super) struct Rule {
 
 const VALUE: &str = concat!(
     r"(?P<secret>",
-    // In a script that is itself a quoted value: password=\"…\"
-    r#"\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?"#,
+    // In a script that is itself a quoted value, password=\"…\", and in a
+    // script of that script. A quote of the value is escaped once more, and
+    // so is a backslash.
+    r#"\\"(?:[^"\\\r\n]|\\{4}|\\{3}"|\\{1,3}[^"\\\r\n])*(?:\\")?"#,
+    r#"|\\{3}"(?:[^"\\\r\n]|\\{8}|\\{7}"|\\{1,7}[^"\\\r\n])*(?:\\{3}")?"#,
     r#"|"(?:[^"\\\r\n]|\\.)*"?"#,
     r"|'[^'\r\n]*'?",
     r#"|[^\s"'][^\s]*)"#,
@@ -363,7 +366,7 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (
         Word,
-        r":(?:local|global|set) \w*(?:pass|passwd|password|secret|token|psk|pwd|key)\w* {V}",
+        r":(?:local|global|set) (?:\w*(?:pass|passwd|password|secret|token|psk|pwd|key)\w*|pw) {V}",
     ),
     // --- logins in an address ------------------------------------------------------------------------
     (
@@ -424,6 +427,11 @@ const RULES: &[(Sure, &str)] = &[
     (Word, r"\bmacsec [^\n]*?\bkey [0-9a-f]+ {V}"),
     (Word, r"-pass(?:in|out)? pass:{V}"),
     (Word, r":[ \t]*(?-i:PSK|EAP|XAUTH|NTLM|PIN) {V}"),
+    // `ss -ti` of a router that speaks BGP: a key for each neighbour.
+    (
+        Number,
+        r"(?:\bmd5keys:|,)[0-9a-f.:]+(?:%[\w.-]+)?/\d+=(?P<secret>[^\s,]+)",
+    ),
     (Word, r"\bmachine \S+ login \S+ password {V}"),
     (Word, r"\bauth_pass {V}"),
     // pppd's secrets: who, for whom, the secret, from where.
@@ -471,7 +479,7 @@ const WORDS: &str = concat!(
     r"|%\^%#|%@%@|%\$%\$|%#%#|akia|asia|eyj|gh[pousr]_|github_pat|glpat|xox[abeprs]-|\bsk-|aiza",
     r"|\bbot\d|hooks\.slack|webhook|curl |wget |ldap|radtest|aead |\benc |ipsec|sap |pkcs12|\bpem\b",
     r"|aaa-server|identity=|mail server|unsupported-transceiver|syscon|mobility-manager",
-    r"|common-pw|private|shared|\beap\b|md5 |privacy-mode|session-key|community|xauth|[ \t]\*[ \t]",
+    r"|common-pw|\bpw\b|md5keys|private|shared|\beap\b|md5 |privacy-mode|session-key|community|xauth|[ \t]\*[ \t]",
 );
 
 pub(super) static BUILTIN: LazyLock<Vec<Rule>> = LazyLock::new(|| {
@@ -660,6 +668,11 @@ const NEVER: &[&str] = &[
     "succeeded",
     "successful",
     "inheritance-disable",
+    // which of a radio's keys is in use
+    "key-0",
+    "key-1",
+    "key-2",
+    "key-3",
     "wep-40",
     "wep-104",
     "wep-128",

@@ -410,3 +410,42 @@ fn report(name: &str, asked: usize, wrong: &[String]) {
         wrong.join("\n")
     );
 }
+
+/// What a page says a device prints and what it prints are two things: these
+/// are the answers of a RouterOS 7.16.2 and a 6.49.17 (Cloud Hosted Router in
+/// a virtual machine, 1 January 2027), with made-up secrets that hold a
+/// quote, a backslash, a dollar and blanks, or are longer than a line.
+/// Gives back all of it as the redactor shows it.
+pub fn hides_what_routeros_prints(name: &str, mut redact: impl FnMut(&str) -> String) -> String {
+    // Of each value its beginning and its end: half a password is shown too.
+    const PARTS: &[&str] = &[
+        "qz",
+        "quoted",
+        "aaa",
+        "bbbb",
+        "bb12",
+        "cc25",
+        "YFAnbWzJZ6vXn0n0b1qk9Yw5Yx1Yt0rJm2zqk3pQZkM",
+        "QFAnbWzJZ6vXn0n0b1qk9Yw5Yx1Yt0rJm2zqk3pQZkQ",
+        "12345",
+        "#x",
+        " x\"",
+        " b\"",
+    ];
+    let mut wrong = Vec::new();
+    let mut all = String::new();
+    let mut asked = 0;
+    for answer in include_str!("routeros.txt").split("##### ").skip(1) {
+        let (command, answer) = answer.split_once('\n').expect("a command, then its answer");
+        let shown = redact(answer);
+        asked += 1;
+        for line in shown.lines() {
+            if PARTS.iter().any(|part| line.contains(part)) {
+                wrong.push(format!("{command}: {line}"));
+            }
+        }
+        all.push_str(&shown);
+    }
+    report(name, asked, &wrong);
+    all
+}

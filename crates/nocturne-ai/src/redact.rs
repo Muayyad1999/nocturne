@@ -18,6 +18,7 @@ use std::sync::{LazyLock, Mutex};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
+mod printed;
 mod rules;
 mod spans;
 

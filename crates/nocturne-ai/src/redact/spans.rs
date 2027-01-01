@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::TOKEN;
+use super::printed;
 use super::rules::{BUILTIN, Sure, WORTH_A_LOOK, is_one};
 
 /// The secrets in `text`: ranges in order that do not touch each other.
@@ -27,11 +28,12 @@ pub(super) fn find(text: &str, extra: &[Regex]) -> Vec<Range<usize>> {
         }
     }
     blocks::find(text, &mut found);
+    printed::find(text, &mut found);
     settle(text, found)
 }
 
 pub(super) fn is_worth_a_look(text: &str) -> bool {
-    WORTH_A_LOOK.is_match(text) || blocks::may_be_in(text)
+    WORTH_A_LOOK.is_match(text) || blocks::may_be_in(text) || printed::may_be_in(text)
 }
 
 /// One list out of everything that was found: in order, what overlaps made
@@ -162,7 +164,7 @@ fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
     if text[..start].ends_with('"') && text[end..].starts_with('"') {
         return (start..end, true);
     }
-    for quote in ["\\\"", "\"", "'"] {
+    for quote in ["\\\\\\\"", "\\\"", "\"", "'"] {
         let Some(rest) = text[start..end].strip_prefix(quote) else {
             continue;
         };
@@ -196,25 +198,29 @@ fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
     }
 }
 
+/// Where the quote that closes a value stands. `quote` has one backslash
+/// before it in a script that is itself a quoted value, and three in a script
+/// of that script; a backslash of the value is written with twice as many as
+/// there are in one more level, and a quote of the value with one more than
+/// that.
 fn closing(rest: &str, quote: &str) -> Option<usize> {
     if quote == "'" {
         return rest.find('\'');
     }
-    let bytes = rest.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\\' if quote == "\\\"" && bytes.get(at + 1) == Some(&b'"') => return Some(at),
-            b'\\' => at += 2,
-            b'"' if quote == "\"" => return Some(at),
-            _ => at += 1,
+    let level = quote.len() - 1;
+    let mut slashes = 0;
+    for (at, byte) in rest.bytes().enumerate() {
+        match byte {
+            b'\\' => slashes += 1,
+            b'"' if slashes % (2 * (level + 1)) == level => return Some(at - level),
+            _ => slashes = 0,
         }
     }
     None
 }
 
 /// Values the device, or an earlier pass, has hidden already.
-fn already_masked(value: &str) -> bool {
+pub(super) fn already_masked(value: &str) -> bool {
     value.contains("<secret:")
         || value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
         || matches!(value, "<removed>" | "<hidden>" | "<redacted>")
@@ -314,11 +320,11 @@ impl Candidates {
     }
 }
 
-fn line_start(text: &str, at: usize) -> usize {
+pub(super) fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |found| found + 1)
 }
 
-fn line_end(text: &str, at: usize) -> usize {
+pub(super) fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |found| at + found)
 }
 

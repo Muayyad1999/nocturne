@@ -1,0 +1,245 @@
+//! What RouterOS prints, which is not what it exports.
+//!
+//! `/export` quotes a value and escapes the quotes in it. `print` puts quotes
+//! round a value and leaves those in it as they are (`password="a"b"`),
+//! breaks a long one over two lines and says so with nothing but the
+//! indentation, writes `print terse` without any quotes, blanks and all, and
+//! the short form as a table whose title alone says what stands below it. All
+//! of it was seen on a RouterOS 7.16.2 and a 6.49.17; the answers are
+//! `tests/secrets/routeros.txt`.
+
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::spans::{already_masked, line_end, line_start};
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a built-in rule compiles")
+}
+
+/// A property whose value is a secret, up to its `=`.
+static PROPERTY: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?:password|passphrase|secret|psk|community|[a-z]-key|[a-z]-key-\d)=")
+});
+
+/// What ends like one and is none: what everybody may know, the name of a key
+/// that lies elsewhere, and which of four keys is in use.
+const NO_SECRET: &[&str] = &["public-key", "remote-key", "host-key", "transmit-key"];
+
+/// How a line of `print` begins: with the number of the entry and its flags,
+/// or with the indentation of an entry that goes on; then a property.
+static LINE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"^(?:[ \t]*\d+(?:[ \t]+[A-Z*]+)*[ \t]+|[ \t]{2,})(?P<first>[a-z.][a-z0-9.-]*=)")
+});
+
+/// The quote that closes a printed value: the line ends behind it, or the
+/// next property begins.
+static CLOSED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r#""(?:[,;)}\]]*[ \t\r]*$|,?[ \t]+[a-z.][a-z0-9.-]*=|;[a-z.][a-z0-9.-]*=)"#)
+});
+
+/// Where a value without quotes ends.
+static NEXT: LazyLock<Regex> = LazyLock::new(|| regex(r"[ \t]+[a-z.][a-z0-9.-]*=|[ \t\r]*$"));
+/// The same in the list `print as-value` makes.
+static NEXT_OF_LIST: LazyLock<Regex> = LazyLock::new(|| regex(r";[a-z.][a-z0-9.-]*=|[ \t\r]*$"));
+
+/// An entry of `/snmp community`, whose name is the secret. What stands
+/// behind the name is in no other menu in this order.
+static COMMUNITY: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r#"\bname=(?P<secret>"[^\r\n]*?"|[^"\s][^\r\n]*?)\s+(?:disabled=\S+\s+)?addresses=\S*\s+(?:disabled=\S+\s+)?security=(?:none|authorized|private)\b"#,
+    )
+});
+
+/// The titles of a table's columns.
+static TITLES: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?m)^[ \t]*#[ \t]+[A-Z][A-Z0-9.-]*(?:[ \t]+[A-Z][A-Z0-9.-]*)+[ \t]*\r?$")
+});
+static TITLE: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Z][A-Z0-9.-]*"));
+static ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"^[ \t]*(?:\d+[ \t]|;;;)|^[ \t]{2,}\S"));
+
+/// The secrets a column can hold, for a title the device had no room for
+/// (`AUTHENTICATIO...`).
+const COLUMNS: &[&str] = &[
+    "PASSWORD",
+    "SECRET",
+    "PASSPHRASE",
+    "AUTHENTICATION-KEY",
+    "AUTHENTICATION-PASSWORD",
+    "AUTH-KEY",
+    "ENCRYPTION-KEY",
+    "ENCRYPTION-PASSWORD",
+    "IPSEC-SECRET",
+    "PRE-SHARED-KEY",
+    "PRESHARED-KEY",
+    "PRIVATE-KEY",
+    "TCP-MD5-KEY",
+    "TRAP-COMMUNITY",
+    "WPA-PRE-SHARED-KEY",
+    "WPA2-PRE-SHARED-KEY",
+];
+
+/// What stands in the column beside it, whose title may be as short
+/// (`AUT...` for `md5`).
+const KINDS: &[&str] = &[
+    "none", "simple", "md5", "sha1", "sha256", "sha384", "sha512",
+];
+
+pub(super) fn may_be_in(text: &str) -> bool {
+    // Every table of it that has a secret says so in one of these, and the
+    // properties are words the rules look for anyway.
+    text.contains('#') && TITLES.is_match(text) || COMMUNITY.is_match(text)
+}
+
+pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
+    properties(text, found);
+    if text.contains("security=") {
+        for caps in COMMUNITY.captures_iter(text) {
+            if let Some(name) = caps.name("secret") {
+                let quotes = usize::from(name.as_str().starts_with('"'));
+                push(text, name.start() + quotes..name.end() - quotes, found);
+            }
+        }
+    }
+    if text.contains('#') {
+        for titles in TITLES.find_iter(text) {
+            table(text, titles.range(), found);
+        }
+    }
+}
+
+fn properties(text: &str, found: &mut Vec<Range<usize>>) {
+    for name in PROPERTY.find_iter(text) {
+        let value = name.end();
+        let named = &text[..value - 1];
+        if NO_SECRET.iter().any(|public| named.ends_with(public)) {
+            continue;
+        }
+        let start = line_start(text, name.start());
+        let end = line_end(text, value);
+        let line = &text[start..end];
+        let list = line.trim_start().starts_with(".id=*");
+        let Some(first) = LINE
+            .captures(line)
+            .and_then(|caps| caps.name("first"))
+            .map(|first| first.start())
+            .or(list.then_some(0))
+        else {
+            continue;
+        };
+        if !text[value..end].starts_with('"') {
+            let next = if list { &NEXT_OF_LIST } else { &NEXT };
+            let length = next
+                .find(&text[value..end])
+                .map_or(end - value, |next| next.start());
+            push(text, value..value + length, found);
+            continue;
+        }
+        let value = value + 1;
+        if let Some(closed) = CLOSED.find(&text[value..end]) {
+            push(text, value..value + closed.start(), found);
+            continue;
+        }
+        // The value was too long for a line, and goes on for as long as the
+        // lines stand further in than the properties do.
+        let mut at = end;
+        while at < text.len() {
+            let line = &text[at + 1..line_end(text, at + 1)];
+            let words = line.trim_start_matches([' ', '\t']);
+            if words.trim().is_empty() || line.len() - words.len() <= first {
+                break;
+            }
+            if let Some(closed) = CLOSED.find(line) {
+                push(text, value..at + 1 + closed.start(), found);
+                break;
+            }
+            at += 1 + line.len();
+        }
+    }
+}
+
+/// The cells under every title that names a secret.
+fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
+    let head = &text[titles.clone()];
+    let all: Vec<(usize, &str)> = TITLE
+        .find_iter(head)
+        .map(|title| (title.start(), title.as_str()))
+        .collect();
+    let has = |name: &str| all.iter().any(|(_, title)| *title == name);
+    let communities = has("NAME") && has("ADDRESSES") && has("SECURITY");
+    let secret: Vec<(usize, Option<usize>, bool)> = all
+        .iter()
+        .enumerate()
+        .filter_map(|(at, (from, title))| {
+            let cut = title.trim_end_matches('.');
+            let is = if cut.len() < title.len() {
+                cut.len() > 2 && COLUMNS.iter().any(|name| name.starts_with(cut))
+            } else {
+                COLUMNS.contains(title) || (communities && *title == "NAME")
+            };
+            let to = all.get(at + 1).map(|(next, _)| *next);
+            is.then_some((*from, to, cut.len() < title.len()))
+        })
+        .collect();
+    if secret.is_empty() {
+        return;
+    }
+    let mut at = titles.end;
+    while at < text.len() {
+        let start = at + 1;
+        at = line_end(text, start);
+        let row = &text[start..at];
+        if !ROW.is_match(row) {
+            break;
+        }
+        if row.trim_start().starts_with(";;;") {
+            continue;
+        }
+        for (from, to, cut) in &secret {
+            let Some(cell) = cell(row, *from, *to) else {
+                continue;
+            };
+            let value = row[cell.clone()].trim_matches('"');
+            if !(*cut && KINDS.contains(&value)) {
+                push(text, start + cell.start..start + cell.end, found);
+            }
+        }
+    }
+}
+
+/// What stands in a row between two columns, and what sticks out of it there.
+fn cell(row: &str, from: usize, to: Option<usize>) -> Option<Range<usize>> {
+    // Columns are counted in characters.
+    let places: Vec<(usize, char)> = row.char_indices().collect();
+    let blank = |at: usize| places.get(at).is_none_or(|(_, ch)| ch.is_whitespace());
+    let mut from = from.min(places.len());
+    while from > 0 && !blank(from) && !blank(from - 1) {
+        from -= 1;
+    }
+    let mut to = to.unwrap_or(places.len()).min(places.len());
+    while to > 0 && !blank(to - 1) && !blank(to) {
+        to += 1;
+    }
+    while from < to && blank(from) {
+        from += 1;
+    }
+    while to > from && blank(to - 1) {
+        to -= 1;
+    }
+    let byte = |at: usize| places.get(at).map_or(row.len(), |(byte, _)| *byte);
+    (from < to).then(|| byte(from)..byte(to))
+}
+
+fn push(text: &str, span: Range<usize>, found: &mut Vec<Range<usize>>) {
+    let value = &text[span.clone()];
+    // `authentication-password= encryption-password=`, and the settings that
+    // only say whether there is a key.
+    if value.trim().is_empty() || matches!(value, "yes" | "no" | "none" | "auto") {
+        return;
+    }
+    if !already_masked(value) {
+        found.push(span);
+    }
+}

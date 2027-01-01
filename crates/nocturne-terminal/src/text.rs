@@ -290,7 +290,8 @@ mod secrets;
 #[cfg(test)]
 mod tests {
     use super::secrets::{
-        PLACES, Wanted, corpus, hold, hold_together, leaves_ordinary_lines, ordinary, survivor,
+        PLACES, Wanted, corpus, hides_what_routeros_prints, hold, hold_together,
+        leaves_ordinary_lines, ordinary, survivor,
     };
     use super::*;
     use pretty_assertions::assert_eq;
@@ -685,6 +686,7 @@ QyNTUxOQAAACDm1Zc0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0cw==
             redact_transcript(text, &[]).text
         });
         leaves_ordinary_lines("the terminal", |text| redact_transcript(text, &[]).text);
+        hides_what_routeros_prints("the terminal", |text| redact_transcript(text, &[]).text);
         let ordinary: Vec<&str> = ordinary().into_iter().map(|(_, line)| line).collect();
         let ordinary = ordinary.join("\n");
         assert_eq!(redact_transcript(&ordinary, &rules).text, ordinary);
