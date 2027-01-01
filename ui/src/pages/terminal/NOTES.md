@@ -36,7 +36,7 @@ recents.ts          recently dialled targets (local, no secrets)
 assistant.ts        "Explain this" → the dock
 ```
 
-Tests: `ui/tests/terminal.spec.ts` (34, against a real engine and a real
+Tests: `ui/tests/terminal.spec.ts` (40, against a real engine and a real
 console), `ui/tests/terminal.shots.ts` (`pnpm shots`, PNGs into
 `tests/shots/terminal/` in both themes and at 760 px), `ui/tests/terminal-support.ts` (the fake console,
 the engine, and a private sshd for the SFTP test). Both Playwright files
@@ -54,6 +54,13 @@ under which output went missing and Paste and links did nothing.
 
 ## Decisions
 
+* **A row of the list opens one session.** The second click of a double one
+  does nothing, and neither does any click on a device that is being dialled.
+  In the search field Enter opens the first match, or goes to its session, and
+  Down goes into the list.
+* **The keyboard stays in the terminal.** The toolbar's buttons take no focus
+  from a press of the mouse, and after a paste it is in the session the text
+  went to, whoever had it before the sheet asked.
 * **xterm instances live outside React.** `sessions.ts` is a module singleton
   that owns one `Terminal` per session id in a detached `<div>`. Panes adopt
   the element (`appendChild`); navigating away parks it off screen, still
