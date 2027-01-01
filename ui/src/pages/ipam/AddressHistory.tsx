@@ -23,6 +23,7 @@ import { useNow } from '@/lib/useNow';
 import styles from './AddressHistory.module.css';
 import { useAddressAt, useAddressHistory, type AddressKey } from './data';
 import { HolderCard } from './HolderCard';
+import { KeepDialog } from './KeepDialog';
 import {
   beforeText,
   cutText,
@@ -32,6 +33,7 @@ import {
   keptText,
   momentWords,
   readByText,
+  struckOffText,
   toLocalInput,
 } from './history';
 import { useNowFor } from './useNowFor';
@@ -64,6 +66,7 @@ export function AddressHistory({ address, inLab, onFindMac }: AddressHistoryProp
   return (
     <div className={styles.history}>
       <Before history={history.data} inLab={inLab} onFindMac={onFindMac} />
+      <Kept history={history.data} />
       <AskWhen address={address} inLab={inLab} onFindMac={onFindMac} />
       <ReadBy history={history.data} />
     </div>
@@ -84,11 +87,12 @@ function Before({
   const { before } = history;
 
   if (holders.length === 0 && before === null) {
+    if (history.kept_since === null) return null;
     return (
       <p className={styles.quiet}>
-        {history.kept_since === null
-          ? keptText(history)
-          : `Nobody else, in any table that was read. ${keptText(history)}`}
+        {struckOffText(history) === null
+          ? 'Nobody else, in any table that was read.'
+          : 'Nobody else who is still on record.'}
       </p>
     );
   }
@@ -112,8 +116,25 @@ function Before({
         </Button>
       )}
       {hidden === 0 && cut !== null && <p className={styles.quiet}>{cut}</p>}
-      <p className={styles.quiet}>{keptText(history)}</p>
     </>
+  );
+}
+
+/** How far back all of this goes, who is missing from it, and where to change it. */
+function Kept({ history }: { history: History }) {
+  const [changing, setChanging] = useState(false);
+  const struckOff = struckOffText(history);
+  return (
+    <div className={styles.kept}>
+      <p className={styles.quiet}>
+        {keptText(history)}
+        {struckOff !== null && ` ${struckOff}`}
+      </p>
+      <Button size="sm" variant="ghost" onClick={() => setChanging(true)}>
+        How long it is kept…
+      </Button>
+      <KeepDialog open={changing} onClose={() => setChanging(false)} />
+    </div>
   );
 }
 
@@ -189,6 +210,11 @@ function Answer({
 }) {
   const words = momentWords(moment);
   const gap = moment.state === 'nobody_looking' ? gapText(moment) : null;
+  // Around a change there are two to name: the one before, and the one after.
+  const holders =
+    moment.state === 'changing' && moment.after !== null
+      ? [...moment.holders, moment.after]
+      : moment.holders;
   return (
     <>
       <p className={styles.verdict}>
@@ -199,7 +225,7 @@ function Answer({
       </p>
       <p className={styles.detail}>{moment.detail}</p>
       {gap !== null && <p className={styles.detail}>{gap}</p>}
-      {moment.holders.map((holder) => (
+      {holders.map((holder) => (
         <HolderCard
           key={`${holder.mac ?? holder.device_id ?? ''}-${holder.first_seen}`}
           holder={holder}

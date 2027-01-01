@@ -213,6 +213,26 @@ fn write_record(conn: &Connection, record: &AddressRecord) -> rusqlite::Result<(
     Ok(())
 }
 
+/// The addresses the newest interface table of a device shows, each with when
+/// that table was read.
+pub fn configured_on(store: &Store, device_id: &str) -> AppResult<Vec<(Addr, i64)>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT ip, collected_at FROM ipam_observation
+              WHERE device_id = ?1 AND kind = 'interface'",
+        )?;
+        let rows = statement.query_map(params![device_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?))
+        })?;
+        let mut shown = Vec::new();
+        for row in rows {
+            let (ip, at) = row?;
+            shown.extend(net::addr(&ip).ok().map(|address| (address, at)));
+        }
+        Ok(shown)
+    })
+}
+
 pub fn put_record(store: &Store, record: &AddressRecord) -> AppResult<()> {
     store.with(|conn| write_record(conn, record))
 }

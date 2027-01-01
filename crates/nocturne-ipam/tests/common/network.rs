@@ -126,13 +126,19 @@ impl Network {
         store.put(&newest, &id, &table).expect("the store");
     }
 
-    /// What a collection learned about the device itself.
-    pub fn serial(&self, name: &str, serial: &str) {
+    /// What a device says it is: `(serial, base MAC, model, host name)`.
+    pub fn facts(&self, name: &str, (serial, base_mac, model, host): (&str, &str, &str, &str)) {
         nocturne_app::inventory::update_state(&self.app, &self.id(name), |state| {
-            state.facts = Some(Facts {
+            let mut facts = Facts {
                 serial: serial.to_string(),
+                model: model.to_string(),
+                hostname: host.to_string(),
                 ..Facts::default()
-            });
+            };
+            if !base_mac.is_empty() {
+                facts.extra.insert("base_mac".into(), base_mac.into());
+            }
+            state.facts = Some(facts);
         })
         .expect("the store");
     }
@@ -163,7 +169,8 @@ impl Network {
                     // A card of its own on every interface of every device.
                     "mac": format!("00:1b:21:aa:{:02x}:{number:02x}", self.devices.iter()
                         .position(|(known, _)| known == name).unwrap_or(99)),
-                    "ipv4": [cidr],
+                    // None, as from a reading that leaves addresses out.
+                    "ipv4": Some(cidr).filter(|cidr| !cidr.is_empty()).into_iter().collect::<Vec<_>>(),
                     "admin_up": true,
                     "oper_up": true,
                 })
