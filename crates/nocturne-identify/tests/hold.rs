@@ -80,11 +80,10 @@ fn evidence_that_supports_nothing_never_raises_a_word() {
                     .into_iter()
                     .flat_map(|maker| maker.why.iter().chain(&maker.against))
                     .any(|why| why.via == more.via);
-                let reads_anew = names_a_maker
-                    && was
-                        .against
-                        .iter()
-                        .any(|why| why.says.ends_with(" so") && !is.against.contains(why));
+                let stands = |why| is.why.contains(why) || is.against.contains(why);
+                let mut readings = was.why.iter().chain(&was.against);
+                let reads_anew =
+                    names_a_maker && readings.any(|why| why.says.ends_with(" so") && !stands(why));
                 assert!(
                     supports || reads_anew,
                     "{question:?} rose by {more:?}:\n{was:#?}\n{is:#?}"
