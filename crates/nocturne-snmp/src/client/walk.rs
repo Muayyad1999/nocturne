@@ -107,6 +107,11 @@ enum Took {
     Stray,
 }
 
+/// Whether a binding says that there is no such object, which answers a GET and nothing else.
+fn is_no_answer(bind: &VarBind) -> bool {
+    matches!(bind.value, Value::NoSuchObject | Value::NoSuchInstance)
+}
+
 impl TableWalk {
     /// A walk of `columns`, collecting at most `limit` cells of each. Nothing is sent yet.
     pub fn new(columns: &[Oid], limit: usize) -> Result<TableWalk, SnmpError> {
@@ -176,6 +181,17 @@ impl TableWalk {
         }
     }
 
+    /// Ask about one column at a time from here on. `false` when that is how they are asked
+    /// for already.
+    ///
+    /// For a request about several that is not answered at all, by an agent that answers others
+    /// (RouterOS says nothing to a GETBULK that has some columns of Q-BRIDGE-MIB beside others).
+    pub fn ask_one_by_one(&mut self) -> bool {
+        let changes = !self.alone && self.streams.len() > 1;
+        self.alone |= changes;
+        changes
+    }
+
     /// Sends one request and takes in what it brings. `true` while there is more to ask for.
     ///
     /// An error leaves the walk where it was, so the same step can be tried again.
@@ -188,8 +204,10 @@ impl TableWalk {
             .iter()
             .map(|stream| stream.cursor.clone())
             .collect();
-        let binds = if client.is_v1() {
-            match client.get_next(&cursors).await {
+        // How many rows were asked for.
+        let mut rounds = 1;
+        let mut binds = if client.is_v1() {
+            match client.successors(&cursors).await {
                 Ok(binds) => binds,
                 // SNMPv1 has no endOfMibView: running off the end fails the request with
                 // noSuchName, and error-index names the stream that fell off.
@@ -202,6 +220,10 @@ impl TableWalk {
                         _ => self.alone = true,
                     }
                     return Ok(!self.streams.is_empty());
+                }
+                Err(error) if error.is_too_big() && width > 1 => {
+                    self.alone = true;
+                    return Ok(true);
                 }
                 Err(e) => return Err(e),
             }
@@ -228,22 +250,35 @@ impl TableWalk {
                 // The agent found the request tooBig; stay at the size it could answer.
                 self.repetitions = Some(granted);
             }
+            rounds = granted as usize;
             binds
         };
         if binds.is_empty() {
             self.end_all(&WalkEnd::Silent);
             return Ok(false);
         }
+        // An answer to GETNEXT or GETBULK has no "no such object" in it: whatever was asked
+        // about, there is something after it or the end of the MIB. RouterOS puts one in front
+        // of the answer for columns it does not have under their own number, and by then no
+        // binding stands where its question did.
+        let misplaced = binds.iter().any(is_no_answer);
+        if width > 1 && (misplaced || binds.len() > width * rounds.max(1)) {
+            self.alone = true;
+            return Ok(true);
+        }
+        if misplaced && !binds.iter().all(is_no_answer) {
+            binds.retain(|bind| !is_no_answer(bind));
+        }
 
         // Per stream asked about: whether the rest of this response is still for it.
         let mut listening = vec![true; width];
         let mut ended: Vec<Option<WalkEnd>> = vec![None; self.streams.len()];
-        for (position, bind) in binds.into_iter().enumerate() {
+        for (position, bind) in binds.iter().enumerate() {
             let slot = position % width;
             if !listening[slot] {
                 continue;
             }
-            match self.take(slot, bind, width) {
+            match self.take(slot, bind, &binds, width) {
                 Took::Cell => {}
                 Took::End(end) => {
                     listening[slot] = false;
@@ -272,7 +307,7 @@ impl TableWalk {
     }
 
     /// Takes one binding of a response to a request about `width` streams.
-    fn take(&mut self, slot: usize, bind: VarBind, width: usize) -> Took {
+    fn take(&mut self, slot: usize, bind: &VarBind, binds: &[VarBind], width: usize) -> Took {
         let column = &self.columns[self.streams[slot].column];
         if bind.value.is_exception() {
             return Took::End(WalkEnd::Complete);
@@ -283,12 +318,19 @@ impl TableWalk {
             // cell one of the other columns is waiting for, is what an agent that skipped or
             // swapped a binding leaves behind: taken for the end, it would cut the column
             // short without a word. (Asked about this column alone, an agent that starts over
-            // at the end of its MIB answers the first way, and then it is the end.)
+            // at the end of its MIB answers the first way, and then it is the end.) Nor has a
+            // column ended of which the same answer has more in another place.
+            let has_more = || {
+                let cursor = &self.streams[slot].cursor;
+                let mut others = binds.iter();
+                others.any(|other| other.oid > *cursor && other.oid.starts_with(column))
+            };
             let misplaced = width > 1
                 && (!forwards
                     || self.streams[..width].iter().any(|other| {
                         bind.oid > other.cursor && bind.oid.starts_with(&self.columns[other.column])
-                    }));
+                    })
+                    || has_more());
             return if misplaced {
                 Took::Stray
             } else {
@@ -298,7 +340,7 @@ impl TableWalk {
         let stream = &mut self.streams[slot];
         if bind.oid == stream.cursor {
             // The OID it was asked to go on from (at the start, the column itself).
-            return Took::End(WalkEnd::Repeated(bind.oid));
+            return Took::End(WalkEnd::Repeated(bind.oid.clone()));
         }
         let collected = &mut self.found[stream.column];
         if !forwards && stream.seen.is_none() {
@@ -307,11 +349,11 @@ impl TableWalk {
         if let Some(seen) = &mut stream.seen
             && !seen.insert(bind.oid.clone())
         {
-            return Took::End(WalkEnd::Repeated(bind.oid));
+            return Took::End(WalkEnd::Repeated(bind.oid.clone()));
         }
         stream.cursor = bind.oid.clone();
         self.octets += bind.value.as_bytes().map_or(8, <[u8]>::len);
-        collected.push(bind);
+        collected.push(bind.clone());
         if collected.len() >= self.limit {
             Took::End(WalkEnd::Limit)
         } else {

@@ -1155,6 +1155,155 @@ async fn an_agent_that_has_no_room_for_a_whole_row_is_asked_a_column_at_a_time()
     );
 }
 
+const VLAN_TABLES: &str = "1.3.6.1.2.1.17.7.1.4";
+
+/// An agent with two VLANs (`dot1qVlanStaticTable`) and a clock behind them in its MIB, which
+/// stumbles over the columns the agent of RouterOS stumbles over.
+async fn stumbling_agent(view: Vec<VarBind>) -> (crate::Agent, JoinHandle<()>) {
+    let agent = crate::Agent::bind("127.0.0.1:0".parse().unwrap(), "public")
+        .await
+        .unwrap();
+    agent.set_view(
+        view.into_iter()
+            .map(|bind| (bind.oid, bind.value))
+            .collect(),
+    );
+    agent.stumble_over(oid(VLAN_TABLES), 4);
+    let server = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            let _ = agent.run().await;
+        }
+    });
+    (agent, server)
+}
+
+fn static_vlans() -> Vec<VarBind> {
+    let mut list: Vec<VarBind> = (1..=5)
+        .flat_map(|column| {
+            [10, 20].map(|vlan| int(&format!("{VLAN_TABLES}.3.1.{column}.{vlan}"), column * vlan))
+        })
+        .collect();
+    list.push(VarBind::new(
+        oid("1.3.6.1.2.1.25.1.1.0"),
+        Value::TimeTicks(63_900),
+    ));
+    list
+}
+
+/// The answers a RouterOS 7.16.2 without any VLANs gave on 1 January 2027: the objects, and
+/// of their values only the types are kept.
+#[tokio::test]
+async fn the_stumbling_agent_answers_as_the_one_of_routeros_was_seen_to() {
+    let clock = || VarBind::new(oid("1.3.6.1.2.1.25.1.1.0"), Value::TimeTicks(63_900));
+    let (agent, server) =
+        stumbling_agent(vec![clock(), int("1.3.6.1.2.1.25.2.2.0", 262_144)]).await;
+    let mut client = client_for(agent.local_addr(), public(), 200, 0).await;
+    let column = |number: u32| oid(VLAN_TABLES).join(&[3, 1, number]);
+    let nothing =
+        |number: u32| VarBind::new(oid(VLAN_TABLES).join(&[5, 1, number]), Value::NoSuchObject);
+    let memory = || int("1.3.6.1.2.1.25.2.2.0", 262_144);
+    for (asked, answered) in [
+        (vec![1], vec![clock()]),
+        (vec![4], vec![nothing(4), clock()]),
+        (vec![1, 4], vec![clock(), nothing(4), clock()]),
+        (vec![4, 1], vec![nothing(4), clock(), clock()]),
+    ] {
+        let asked: Vec<Oid> = asked.into_iter().map(column).collect();
+        assert_eq!(client.successors(&asked).await.unwrap(), answered);
+    }
+    for (asked, rows, answered) in [
+        (vec![4], 2, Some(vec![nothing(4), clock(), memory()])),
+        (vec![1, 2], 1, Some(vec![clock(), clock()])),
+        (
+            vec![4, 5],
+            1,
+            Some(vec![nothing(4), nothing(5), clock(), clock()]),
+        ),
+        (vec![1, 4], 3, None),
+        (vec![4, 1], 1, None),
+    ] {
+        let asked: Vec<Oid> = asked.into_iter().map(column).collect();
+        let answer = client.bulk(&asked, 0, &mut { rows }).await;
+        match answered {
+            Some(answered) => assert_eq!(answer.unwrap(), answered),
+            None => assert!(matches!(answer, Err(SnmpError::Timeout)), "{answer:?}"),
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_agent_that_puts_a_binding_in_front_of_its_answers_is_read_whole() {
+    for (version, auth) in [
+        (
+            "v1",
+            Auth::V1 {
+                community: "public".into(),
+            },
+        ),
+        ("v2c", public()),
+    ] {
+        for columns in [
+            vec![1, 2, 4, 5],
+            vec![5, 1],
+            vec![4, 5],
+            vec![4],
+            vec![1, 2, 3],
+        ] {
+            let (agent, server) = stumbling_agent(static_vlans()).await;
+            let mut client = client_for(agent.local_addr(), auth.clone(), 200, 0).await;
+            let asked: Vec<Oid> = columns
+                .iter()
+                .map(|column| oid(VLAN_TABLES).join(&[3, 1, *column]))
+                .collect();
+            let mut walk = TableWalk::new(&asked, 1_000).unwrap();
+            let mut silences = 0;
+            loop {
+                match walk.step(&mut client).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(SnmpError::Timeout) => {
+                        silences += 1;
+                        assert!(walk.ask_one_by_one(), "{version} {columns:?}");
+                    }
+                    Err(other) => panic!("{version} {columns:?}: {other}"),
+                }
+            }
+            let mixed = columns.iter().any(|column| *column < 4)
+                && columns.iter().any(|column| *column >= 4);
+            assert_eq!(
+                silences,
+                u32::from(mixed && version == "v2c"),
+                "{columns:?}"
+            );
+            assert_eq!(walk.cut_short(), None, "{version} {columns:?}");
+            let rows: Vec<(Vec<u32>, Vec<Option<Value>>)> = walk
+                .into_rows()
+                .into_iter()
+                .map(|row| (row.index, row.cells))
+                .collect();
+            let expected = [10, 20].map(|vlan| {
+                let cells = columns
+                    .iter()
+                    .map(|column| Some(Value::Integer(i64::from(*column) * i64::from(vlan))));
+                (vec![vlan], cells.collect())
+            });
+            assert_eq!(rows, expected, "{version} {columns:?}");
+            server.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn columns_are_asked_for_one_by_one_only_once_and_only_where_there_are_several() {
+    let mut walk = TableWalk::new(&oids(&[PORT_COLUMN, STATUS_COLUMN]), 10).unwrap();
+    assert!(walk.ask_one_by_one());
+    assert!(!walk.ask_one_by_one(), "it is asked that way already");
+    let mut walk = TableWalk::new(&oids(&[PORT_COLUMN]), 10).unwrap();
+    assert!(!walk.ask_one_by_one(), "there is only one");
+}
+
 #[tokio::test]
 async fn an_snmpv1_agent_that_does_not_say_which_column_ended_is_asked_about_each() {
     let list = two_columns(3);

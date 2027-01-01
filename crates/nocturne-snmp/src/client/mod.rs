@@ -418,6 +418,13 @@ impl Client {
         Ok(results)
     }
 
+    /// One GETNEXT, with whatever bindings the agent answers it with: a walk tells by their
+    /// names what they are, and some agents (RouterOS) send more of them than were asked for.
+    async fn successors(&mut self, oids: &[Oid]) -> Result<Vec<VarBind>, SnmpError> {
+        self.request(PduKind::GetNext, 0, 0, placeholders(oids))
+            .await
+    }
+
     /// One GETBULK. On `tooBig` the repetition count is halved — and left halved in
     /// `repetitions` for the caller's next request — until the agent manages to answer.
     async fn bulk(

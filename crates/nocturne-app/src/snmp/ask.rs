@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nocturne_drivers::collect::StepReport;
 use nocturne_drivers::model::Kind;
-use nocturne_snmp::{Oid, Scope, SnmpError, TableWalk, Value, WalkEnd, WalkedRow, names};
+use nocturne_snmp::{Oid, Scope, SnmpError, TableWalk, Value, WalkEnd, WalkedRow, names, oids};
 use tokio::time::Instant;
 
 use super::session::{self, SnmpState, Target};
@@ -24,6 +24,13 @@ pub const PATIENCE: Duration = Duration::from_secs(300);
 /// The most one table may weigh. What bounds a table is its number of rows,
 /// but a row may be sixty kilobytes long if an agent wants it so.
 const MOST_OCTETS: usize = 32 * 1024 * 1024;
+
+/// How many tables in a row an agent may say nothing about while it answers
+/// for its clock. One that it does not get along with costs the kind it is
+/// of; after this many it is taken for an agent that answers for nothing.
+const MUTE_TABLES: u32 = 3;
+/// How many rows [`Agent::glance`] looks at.
+const A_PAGE: usize = 25;
 
 /// Why something could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +101,8 @@ pub struct Agent {
     /// What is being read now, for the reports, and until when.
     kind: Kind,
     until: Instant,
+    /// How many tables in a row it has said nothing about.
+    mute: u32,
     /// What was walked, in the form a CLI collection reports its commands.
     pub steps: Vec<StepReport>,
 }
@@ -108,6 +117,7 @@ impl Agent {
             patience: PATIENCE,
             kind: Kind::Facts,
             until: Instant::now() + PATIENCE,
+            mute: 0,
             steps: Vec::new(),
         })
     }
@@ -234,16 +244,18 @@ impl Agent {
         read.map_err(|trouble| trouble.about(&name))
     }
 
-    /// The first rows of a table, one request's worth: enough to see whether
-    /// there is anything in it, and no claim that this is all.
+    /// The first rows of a table: enough to see whether there is anything in
+    /// it, and no claim that this is all.
     pub async fn glance<const N: usize>(&mut self, columns: [&str; N]) -> Asked<Vec<Row<N>>> {
         let oids = columns.map(session::oid);
         let name = oids.first().map(object_name).unwrap_or_default();
-        let mut walk = new_walk(&oids, usize::MAX)?;
-        self.step(None, &mut walk)
-            .await
-            .map_err(|trouble| trouble.about(&name))?;
-        Ok(rows(walk.into_rows()))
+        let mut walk = new_walk(&oids, A_PAGE)?;
+        loop {
+            let more = self.step(None, &mut walk).await;
+            if !more.map_err(|trouble| trouble.about(&name))? {
+                return Ok(rows(walk.into_rows()));
+            }
+        }
     }
 
     /// Which of these columns have anything in them, whichever tables they
@@ -298,6 +310,7 @@ impl Agent {
     /// One request of a walk, with the device's session for just as long.
     /// `true` while there is more to ask for.
     async fn step(&mut self, scope: Option<&Scope>, walk: &mut TableWalk) -> Asked<bool> {
+        let mut is_there = None;
         loop {
             if Instant::now() >= self.until {
                 return Err(Trouble::Bad(format!(
@@ -309,25 +322,81 @@ impl Agent {
             let mut lease = self.lease().await?;
             lease.session().set_scope(scope);
             let error = match lease.session().step(walk).await {
-                Ok(more) => return Ok(more),
-                // A page that takes the agent too long to put together: a
-                // smaller one, from where the walk stands.
-                Err(SnmpError::Timeout) if walk.ask_for_less() => continue,
+                Ok(more) => {
+                    self.mute = 0;
+                    return Ok(more);
+                }
                 Err(error) => error,
             };
-            lease.discard();
-            return Err(match error {
-                SnmpError::Timeout | SnmpError::Io(_) if walk.read() == 0 => {
-                    Trouble::Silent(format!("the agent did not answer ({error})"))
+            if !matches!(error, SnmpError::Timeout) {
+                lease.discard();
+            }
+            drop(lease);
+            let error = match error {
+                SnmpError::Timeout => error,
+                SnmpError::Io(_) => return Err(silence(walk, &error)),
+                other => return Err(Trouble::Bad(other.to_string())),
+            };
+            // Nothing at all from an agent that is there: it may not be able
+            // to answer for these columns together (RouterOS, for some of
+            // Q-BRIDGE-MIB).
+            if walk.read() == 0 && is_there.is_none() {
+                is_there = Some(self.is_there().await);
+                if is_there == Some(true) && walk.ask_one_by_one() {
+                    continue;
                 }
-                SnmpError::Timeout | SnmpError::Io(_) => Trouble::Silent(format!(
-                    "the agent stopped answering after {} rows ({error})",
-                    walk.read()
-                )),
-                other => Trouble::Bad(other.to_string()),
+            }
+            // A page that takes the agent too long to put together: a
+            // smaller one, from where the walk stands.
+            if walk.ask_for_less() {
+                continue;
+            }
+            return Err(if is_there == Some(false) {
+                silence(walk, &error)
+            } else {
+                self.fell_silent(walk, &error).await
             });
         }
     }
+
+    /// Whether the agent answers the one question every agent can answer.
+    async fn is_there(&self) -> bool {
+        let Ok(mut lease) = self.lease().await else {
+            return false;
+        };
+        let clock = [session::oid(oids::SYS_UP_TIME)];
+        let answers = lease.session().get_each(&clock).await.is_ok();
+        if !answers {
+            lease.discard();
+        }
+        answers
+    }
+
+    /// What it means that there was no answer to a walk, however little it
+    /// asked for: that this table cannot be had of the agent, or that the
+    /// agent is gone, and need not be asked for the tables after it.
+    async fn fell_silent(&mut self, walk: &TableWalk, error: &SnmpError) -> Trouble {
+        self.mute += 1;
+        if self.mute >= MUTE_TABLES || !self.is_there().await {
+            return silence(walk, error);
+        }
+        Trouble::Bad(match walk.read() {
+            0 => format!(
+                "the agent does not answer when it is asked for this table, although it answers for others ({error})"
+            ),
+            read => format!(
+                "the agent stopped answering after {read} rows of this table, although it answers for others ({error})"
+            ),
+        })
+    }
+}
+
+/// An agent that does not answer.
+fn silence(walk: &TableWalk, error: &SnmpError) -> Trouble {
+    Trouble::Silent(match walk.read() {
+        0 => format!("the agent did not answer ({error})"),
+        read => format!("the agent stopped answering after {read} rows ({error})"),
+    })
 }
 
 fn new_walk(columns: &[Oid], limit: usize) -> Asked<TableWalk> {
@@ -365,7 +434,6 @@ fn trouble(message: String) -> Trouble {
 
 #[cfg(test)]
 mod tests {
-    use nocturne_snmp::oids;
     use serde_json::json;
 
     use super::*;

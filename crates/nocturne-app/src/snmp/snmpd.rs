@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -56,11 +56,17 @@ fn start(overrides: &str) -> Option<Snmpd> {
         eprintln!("net-snmp's snmpd is not installed: skipping this test");
         return None;
     };
-    let dir = tempfile::tempdir().expect("a scratch directory");
     let port = std::net::UdpSocket::bind("127.0.0.1:0")
         .and_then(|socket| socket.local_addr())
         .expect("a free loopback UDP port")
         .port();
+    start_at(&program, port, overrides)
+}
+
+/// The same on a port of one's choosing. Each has a directory of its own, and
+/// with it an SNMPv3 engine of its own.
+fn start_at(program: &Path, port: u16, overrides: &str) -> Option<Snmpd> {
+    let dir = tempfile::tempdir().expect("a scratch directory");
     let conf = dir.path().join("snmpd.conf");
     std::fs::write(
         &conf,
@@ -187,6 +193,81 @@ fn arp_cache() -> BTreeSet<(String, String, String)> {
             complete.then(|| (ip.to_string(), mac.to_string(), interface.to_string()))
         })
         .collect()
+}
+
+/// An SNMPv3 user who may read everything, the way `snmpd.conf` has one.
+fn user(passphrase: &str) -> String {
+    format!("createUser reader SHA \"{passphrase}\" AES \"{passphrase}\"\nrouser reader priv\n")
+}
+
+/// Ask with SNMPv3 from here on.
+async fn with_passphrase(app: &App, id: &str, passphrase: &str) {
+    let credential = crate::inventory::get(app, id).unwrap().credential_id;
+    // A credential is not saved twice in the same millisecond by a person.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    app.rpc(
+        "credentials.update",
+        json!({"id": credential, "snmp_version": "v3", "snmp_user": "reader",
+               "snmp_auth_protocol": "sha1", "snmp_auth_password": passphrase,
+               "snmp_priv_protocol": "aes128", "snmp_priv_password": passphrase}),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_edited_snmpv3_passphrase_is_asked_with_from_the_next_read_on() {
+    let Some(agent) = start(&user("the right passphrase")) else {
+        return;
+    };
+    let (app, id) = app_for(&agent).await;
+    with_passphrase(&app, &id, "the right passphrase").await;
+    let Some(device) = collect_when_ready(&app, &id, json!(["facts"])).await else {
+        return;
+    };
+    assert_eq!(device["collected"], json!(["facts"]), "{device}");
+    // The session that is open would still be answered, and nobody would
+    // find out that what is saved now is wrong.
+    with_passphrase(&app, &id, "not the right one").await;
+    let device = collect(&app, &id, json!(["facts"])).await;
+    assert_eq!(device["collected"], json!([]), "{device}");
+    let said = device.to_string();
+    assert!(!said.contains("not the right one"), "{said}");
+    with_passphrase(&app, &id, "the right passphrase").await;
+    let device = collect(&app, &id, json!(["facts"])).await;
+    assert_eq!(device["collected"], json!(["facts"]), "{device}");
+}
+
+#[tokio::test]
+async fn a_replaced_device_is_read_over_snmpv3_although_its_engine_is_another() {
+    let Some(agent) = start(&user("the right passphrase")) else {
+        return;
+    };
+    let (app, id) = app_for(&agent).await;
+    with_passphrase(&app, &id, "the right passphrase").await;
+    if collect_when_ready(&app, &id, json!(["facts"]))
+        .await
+        .is_none()
+    {
+        return;
+    }
+    let port = agent.port;
+    drop(agent);
+    let device = collect(&app, &id, json!(["facts"])).await;
+    assert_eq!(device["collected"], json!([]), "nobody is there: {device}");
+    let new = format!("{}sysLocation the new one\n", user("the right passphrase"));
+    let program = snmpd().expect("it was there a moment ago");
+    let Some(_agent) = start_at(&program, port, &new) else {
+        return;
+    };
+    let Some(device) = collect_when_ready(&app, &id, json!(["facts", "interfaces"])).await else {
+        panic!("the agent in its place is not read");
+    };
+    assert_eq!(
+        device["collected"],
+        json!(["facts", "interfaces"]),
+        "{device}"
+    );
 }
 
 #[tokio::test]

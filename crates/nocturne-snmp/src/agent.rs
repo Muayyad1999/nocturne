@@ -58,6 +58,27 @@ struct Inner {
     /// What each community is shown. One that is not here is not answered.
     views: RwLock<BTreeMap<Vec<u8>, Arc<View>>>,
     max_message_size: AtomicUsize,
+    stumbles: RwLock<Option<Stumbles>>,
+}
+
+/// See [`Agent::stumble_over`].
+#[derive(Clone)]
+struct Stumbles {
+    tables: Oid,
+    first: u32,
+}
+
+impl Stumbles {
+    /// What is put in front of the answer about `asked`, if it is one of those columns.
+    fn in_front_of(&self, asked: &Oid) -> Option<VarBind> {
+        let below = asked.suffix(&self.tables)?;
+        let [_, 1, column, ..] = *below else {
+            return None;
+        };
+        // The one table it answers for, whichever was asked about.
+        (column >= self.first)
+            .then(|| VarBind::new(self.tables.join(&[5, 1, column]), Value::NoSuchObject))
+    }
 }
 
 impl std::fmt::Debug for Agent {
@@ -84,6 +105,7 @@ impl Agent {
                     Arc::new(View::new()),
                 )])),
                 max_message_size: AtomicUsize::new(MAX_UDP_PAYLOAD),
+                stumbles: RwLock::new(None),
             }),
         })
     }
@@ -139,6 +161,21 @@ impl Agent {
             .store(octets.min(MAX_UDP_PAYLOAD), Ordering::Relaxed);
     }
 
+    /// Stumble over every column from number `first` on, in all the tables below `tables`, the
+    /// way the agent of RouterOS 7.16.2 and 6.49.17 does (seen on both) below 17.7.1.4 of the
+    /// bridge MIB, from column 4 on.
+    ///
+    /// The answer to "what comes after it" has a `noSuchObject` nobody asked about in front of
+    /// it, so there are more bindings than questions; and a GETBULK that asks about such a
+    /// column beside one that is not is not answered at all.
+    pub fn stumble_over(&self, tables: Oid, first: u32) {
+        *self
+            .inner
+            .stumbles
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Stumbles { tables, first });
+    }
+
     /// Serve until dropped/aborted. Only a failure of the socket itself ends the loop with
     /// an error; malformed and unauthorised datagrams are ignored.
     pub async fn run(self) -> Result<(), SnmpError> {
@@ -183,7 +220,20 @@ impl Inner {
             version: message.version,
             community: &message.community,
             max_size: self.max_message_size.load(Ordering::Relaxed),
+            stumbles: self
+                .stumbles
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
         };
+        let stumbled = request
+            .varbinds
+            .iter()
+            .filter(|bind| responder.in_front_of(&bind.oid).is_some())
+            .count();
+        if request.kind == PduKind::GetBulk && ![0, request.varbinds.len()].contains(&stumbled) {
+            return None;
+        }
         match (request.kind, message.version) {
             (PduKind::Get, _) => Some(responder.get(&request)),
             (PduKind::GetNext, _) => Some(responder.get_next(&request)),
@@ -201,9 +251,14 @@ struct Responder<'a> {
     version: CommunityVersion,
     community: &'a [u8],
     max_size: usize,
+    stumbles: Option<Stumbles>,
 }
 
 impl Responder<'_> {
+    fn in_front_of(&self, asked: &Oid) -> Option<VarBind> {
+        self.stumbles.as_ref()?.in_front_of(asked)
+    }
+
     /// SNMPv1 has no Counter64, so for a v1 manager such objects do not exist
     /// (RFC 3584 §4.2.2.1).
     fn visible(&self, value: &Value) -> bool {
@@ -266,6 +321,7 @@ impl Responder<'_> {
             if next.value == Value::EndOfMibView && self.version == CommunityVersion::V1 {
                 return self.error(request, status::NO_SUCH_NAME, position + 1);
             }
+            binds.extend(self.in_front_of(&bind.oid));
             binds.push(next);
         }
         self.reply(request, binds)
@@ -295,6 +351,11 @@ impl Responder<'_> {
         };
 
         let mut full = false;
+        for bind in repeaters {
+            full |= self
+                .in_front_of(&bind.oid)
+                .is_some_and(|extra| !push(extra));
+        }
         for bind in singles {
             if !push(self.next_or_end(&bind.oid)) {
                 full = true;
@@ -447,6 +508,7 @@ mod tests {
             version,
             community: b"public",
             max_size,
+            stumbles: None,
         };
         let encoded = match kind {
             PduKind::Get => responder.get(&request),
