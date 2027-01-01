@@ -4,7 +4,8 @@
  * Both sides reach the screen as whatever the score's documents hold: the
  * change engine passes them through and compares them itself (`agrees`). So
  * they are read here without a shape, every figure that is there is shown,
- * and one only one side has says so rather than disappearing.
+ * and one only one side has says so rather than disappearing or counting as a
+ * difference.
  */
 
 import type { Channel } from '@/api/types/changes';
@@ -17,8 +18,8 @@ export interface FigureRow {
   label: string;
   claimed: string;
   recomputed: string;
-  /** The two read differently on this screen. */
-  differs: boolean;
+  /** As the two read on this screen. Where one side has no such figure, there is nothing to compare. */
+  compared: 'the same' | 'differs' | 'one side only';
 }
 
 /** The names of the score's figures, in words. */
@@ -105,8 +106,14 @@ export function figureRows(claimed: unknown, recomputed: unknown): FigureRow[] {
   if (claimed !== undefined && claimed !== null) flatten(claimed, [], said);
   if (recomputed !== undefined && recomputed !== null) flatten(recomputed, [], own);
   return [...new Set([...own.keys(), ...said.keys()])].map((key) => {
-    const left = said.get(key) ?? 'not given';
-    const right = own.get(key) ?? 'not worked out';
-    return { key, label: labelOf(key), claimed: left, recomputed: right, differs: left !== right };
+    const left = said.get(key);
+    const right = own.get(key);
+    return {
+      key,
+      label: labelOf(key),
+      claimed: left ?? 'not given',
+      recomputed: right ?? 'not worked out',
+      compared: left === undefined || right === undefined ? 'one side only' : left === right ? 'the same' : 'differs',
+    };
   });
 }

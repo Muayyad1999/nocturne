@@ -485,6 +485,9 @@ function wayBack(facts: RadioFacts): string[] {
   return facts.step === 'prepare' ? ['revert', ...guard, 'final backup'] : [];
 }
 
+/** What comes after the decision. One of these that fails takes nothing back from the radio. */
+const DECIDED = new Set(['disarmed', 'witness', 'final backup']);
+
 /**
  * The live stepper of a radio change: every step the engine has reported, in
  * the order it reported them, then the ones still to come while the device is
@@ -509,7 +512,10 @@ export function radioStepper(
   if (!running || !known) return rows;
 
   const names = steps.map((step) => step.name);
-  const failed = steps.some((step) => !step.ok);
+  // Whether a revert is gone that no read shows gone decides what follows, and
+  // only the engine knows.
+  if (steps.filter((step) => step.name === 'disarmed').at(-1)?.ok === false) return rows;
+  const failed = steps.some((step) => !step.ok && !DECIDED.has(step.name));
   const touched = names.includes('set');
   const back = names.includes('revert') || (failed && touched);
   // Failed with nothing set: the change ends here, and no way back is due.

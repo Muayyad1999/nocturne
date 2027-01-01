@@ -18,6 +18,7 @@ import {
   replaceChange,
   report,
   serve,
+  setFailing,
   setGuards,
   setJob,
   setSettings,
@@ -788,6 +789,18 @@ test.describe('while a radio change is being applied', () => {
     expect(await attributes(page.getByTestId('apply-step'), 'data-status')).toEqual(before.map(() => 'done'));
   });
 
+  test('that an ordinary close of Nocturne left behind is not said to be running either', async ({ page }) => {
+    // Closing cancels every job, and a radio change stays `applying` for the next start ("Shutdown").
+    const { changes, jobs: [job] } = applying(...before);
+    await open(page, { changes, jobs: [{ ...job, state: 'cancelled' }], guards: [own()] });
+    await expect(page.getByRole('region', { name: 'Interrupted' })).toContainText(
+      'The job that was applying it ended before it was done. When Nocturne starts, it reads TOWER-A and TOWER-B again',
+    );
+    await expect(banner(page)).toHaveCount(0);
+    expect(await attributes(page.getByTestId('apply-step'), 'data-status')).toEqual(before.map(() => 'done'));
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  });
+
   test('its own dead-man is at work, and nobody is asked to remove it', async ({ page }) => {
     await open(page, { ...applying('backup', 'arm', 'armed', 'set'), guards: [own()] });
     await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'at work');
@@ -990,6 +1003,23 @@ test.describe('a revert that was left armed', () => {
       'TOWER-A could not be read: no answer within 10 s. Whether the revert is still there is not known.',
     );
     await expect(page.getByTestId('armed-revert')).toBeVisible();
+  });
+
+  test('is not said to be there, nor to be gone, when the list cannot be read again', async ({ page }) => {
+    await open(page, { ...leftBehind, check: 'gone' });
+    await expect(page.getByTestId('armed-revert')).toBeVisible();
+    await setFailing(page, 'changes.guards', { code: 'internal', message: 'the store is busy' });
+    await page.getByRole('button', { name: 'Read again: TOWER-A' }).click();
+    await expect(page.getByTestId('ledger-old')).toContainText('The list of armed reverts could not be read again');
+    await expect(page.getByTestId('ledger-old')).toContainText('the store is busy');
+    const end = page.getByRole('region', { name: 'Reverts armed on TOWER-A' });
+    await expect(end).toContainText('TOWER-A was read, but the list could not be');
+    await expect(end).not.toContainText('the revert is still there.');
+
+    await setFailing(page, 'changes.guards');
+    await page.getByTestId('ledger-old').getByRole('button').click();
+    await expect(page.getByTestId('ledger-old')).toHaveCount(0);
+    await expect(page.getByTestId('ledger')).toContainText('No revert of Nocturne’s is armed on TOWER-A');
   });
 
   test('is not denied by an engine that keeps no list of them', async ({ page }) => {

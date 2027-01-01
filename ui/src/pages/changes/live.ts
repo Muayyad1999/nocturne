@@ -85,17 +85,29 @@ export type Underway =
   /** Nobody drives it any more: Nocturne was closed in the middle, or the job broke off. */
   | { status: 'interrupted'; why: string };
 
-/** `read`: the answer of `jobs.get` for the job the change names. */
+/**
+ * `read`: the answer of `jobs.get` for the job the change names. `readAfter`:
+ * the job after whose end the change was read once more. A change is marked
+ * just before its job ends, so one that is still `applying` then was left so:
+ * closing Nocturne cancels every job, and a radio change waits for the next
+ * start ("Shutdown" in `docs/dev/spec-radio.md`).
+ */
 export function underway(
   change: ChangeView,
   read: { data: Job | undefined; error: Error | null },
+  readAfter?: string,
 ): Underway {
   if (change.state !== 'applying') return { status: 'known' };
   if (change.job_id == null) return { status: 'unreadable', why: 'this change names no job' };
   const job = read.data?.id === change.job_id ? read.data : undefined;
-  // A change is marked before its job ends, and a job that has marked one never fails.
+  // A job that has marked its change never fails, so this needs no second look.
   if (job?.state === 'failed') {
     return { status: 'interrupted', why: job.error ?? 'the job that was applying it has failed' };
+  }
+  if (job && job.state !== 'running') {
+    return readAfter === job.id
+      ? { status: 'interrupted', why: job.error ?? 'the job that was applying it ended before it was done' }
+      : { status: 'reading' };
   }
   if (job) return { status: 'known' };
   return read.error ? { status: 'unreadable', why: read.error.message } : { status: 'reading' };

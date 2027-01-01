@@ -72,7 +72,20 @@ describe('what typing the name confirms, on a move home', () => {
       'The link is down now, or may be by the time this is sent.',
       'Nocturne could not test the path, the signal or the list of TOWER-B before sending. The list the plan shows is the one last read, with its date.',
       'If TOWER-B does not register on 5755/40, TOWER-A is left exactly as it was found.',
+      'What else was found in this plan: “Never checked on a real device”.',
     ]);
+  });
+
+  it('confirms whatever else the plan found as well, and nothing twice', () => {
+    const change = moveHome();
+    const hits = change.targets[0]!.plan!.protected_hits;
+    const behind = { kind: 'radio_only_path', subject: 'RB2', command: '', why: 'It is behind this link.' };
+    hits.push(behind, { ...behind, subject: 'RB3' });
+    expect(statement(change, read())!.points.at(-1)).toBe(
+      'What else was found in this plan: “Never checked on a real device”, “Devices behind this link”.',
+    );
+    change.targets[0]!.plan!.protected_hits = hits.filter((hit) => hit.kind === 'radio_link_down_return');
+    expect(statement(change, read())!.points.at(-1)).toMatch(/is left exactly as it was found\.$/);
   });
 
   it('names the revert it goes ahead of, what it would put back and where that looks', () => {
@@ -105,7 +118,7 @@ describe('what typing the name confirms, on a move home', () => {
   });
 
   it('leaves out a revert on the written device: a plan is refused while one is armed there', () => {
-    expect(statement(moveHome(), read(guardEntry({ device_id: 'another' })))!.points).toHaveLength(3);
+    expect(statement(moveHome(), read(guardEntry({ device_id: 'another' })))!.points.join()).not.toMatch(/revert/);
   });
 });
 

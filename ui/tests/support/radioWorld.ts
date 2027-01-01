@@ -33,6 +33,11 @@ import {
 } from './radioChanges';
 import { changeAsWritten, jobAsWritten, proofAsWritten, reachAsWritten } from './radioWire';
 
+export interface Failure {
+  code: string;
+  message: string;
+}
+
 export interface World {
   changes: ChangeView[];
   devices?: DeviceRow[];
@@ -45,7 +50,7 @@ export interface World {
   /** Methods this engine does not have. */
   absent?: string[];
   /** Methods that fail, with what they say. */
-  failing?: Record<string, { code: string; message: string }>;
+  failing?: Record<string, Failure>;
   /** What `changes.guards.check` finds: the entry gone, still there, or a device that does not answer. */
   check?: 'gone' | 'still there' | 'no answer';
   /** This engine leaves out what it has nothing for, where others write `null` (see `radioWire.ts`). */
@@ -62,6 +67,7 @@ interface Served {
   calls: Call[];
   replace(change: ChangeView): void;
   setGuards(guards: GuardEntry[]): void;
+  setFailing(method: string, failure: Failure | undefined): void;
   setSettings(settings: ChangesSettings): void;
   setJob(job: Job): void;
   report(job: Job, said: ChangesProgressEvent | undefined): void;
@@ -337,6 +343,10 @@ export async function serve(page: Page, world: World): Promise<void> {
       setGuards(guards) {
         state.guards = guards;
       },
+      setFailing(method, failure) {
+        if (failure) state.failing[method] = failure;
+        else delete state.failing[method];
+      },
       setSettings(settings) {
         state.settings = settings;
         controls?.emit('settings.changed', { section: 'changes', value: settings });
@@ -378,6 +388,11 @@ export async function replaceChange(page: Page, change: ChangeView): Promise<voi
 /** A read elsewhere changes the list of armed reverts. The contract has no event for it. */
 export async function setGuards(page: Page, guards: GuardEntry[]): Promise<void> {
   await page.evaluate((next) => window.__RADIO_WORLD__?.setGuards(next), guards);
+}
+
+/** From now on `method` fails with `failure`, or answers again without one. */
+export async function setFailing(page: Page, method: string, failure?: Failure): Promise<void> {
+  await page.evaluate(([name, how]) => window.__RADIO_WORLD__?.setFailing(name, how), [method, failure] as const);
 }
 
 /** Somebody changes the engine's settings, here or in another window. */

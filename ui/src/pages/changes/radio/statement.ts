@@ -53,15 +53,19 @@ export interface Statement {
 /** For a radio plan with protected hits; nothing otherwise, because no name is asked for. */
 export function statementOf(facts: RadioFacts, plan: Plan, armed: ArmedThere): Statement | undefined {
   if (plan.protected_hits.length === 0) return undefined;
-  return facts.plan?.home || facts.plan?.link_down
-    ? moveHome(facts, armed)
+  const home = Boolean(facts.plan?.home || facts.plan?.link_down);
+  // A move home's own hit is what its points say at length.
+  const hits = plan.protected_hits.filter((hit) => !home || hit.kind !== 'radio_link_down_return');
+  const found = [...new Set(hits.map((hit) => hitKindLabel(hit.kind)))];
+  return home
+    ? moveHome(facts, armed, found)
     : {
         lead: `Typing the name of ${facts.device} confirms that you have read what was found, and accept it:`,
-        points: [...new Set(plan.protected_hits.map((hit) => hitKindLabel(hit.kind)))],
+        points: found,
       };
 }
 
-function moveHome(facts: RadioFacts, armed: ArmedThere): Statement {
+function moveHome(facts: RadioFacts, armed: ArmedThere, found: readonly string[]): Statement {
   const { device, peer, plan, lab } = facts;
   const to = plan?.to ? channelText(plan.to) : 'the home channel';
   return {
@@ -71,6 +75,9 @@ function moveHome(facts: RadioFacts, armed: ArmedThere): Statement {
       `Nocturne could not test the path, the signal or the list of ${peer.name} before sending. The list the plan shows is the one last read, with its date.`,
       ...revertsAhead(peer.name, plan?.to, armed, lab),
       `If ${peer.name} does not register on ${to}, ${device} is left exactly as it was found.`,
+      ...(found.length > 0
+        ? [`What else was found in this plan: ${found.map((label) => `“${label}”`).join(', ')}.`]
+        : []),
     ],
   };
 }

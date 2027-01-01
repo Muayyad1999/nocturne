@@ -255,6 +255,22 @@ describe('the live steps', () => {
     expect(rows.slice(-4)).toEqual(['home:running', 'disarmed:waiting', 'witness:waiting', 'final backup:waiting']);
   });
 
+  it('announces no way back once the dead-man is gone: what fails after that changes nothing on the radio', () => {
+    const checked = ['set', 'reach_test', 'follow', 'management', 'verify', 'confirm', 'disarmed'] as const;
+    const late = names(retune(), ...checked, ['witness', 'it did not answer in time', false]);
+    expect(late.slice(-2)).toEqual(['witness:failed', 'final backup:running']);
+    const last = names(retune(), ...checked, 'witness', ['final backup', 'the session was lost', false]);
+    expect(last.at(-1)).toBe('final backup:failed');
+    // Without a dead-man nothing says that the list was confirmed but the step that follows it.
+    expect(names(prepare(), 'set', 'follow', 'verify', ['final backup', 'no', false]).at(-1)).toBe('final backup:failed');
+  });
+
+  it('claims nothing of what follows a dead-man that no read shows gone', () => {
+    const rows = names(retune(), 'set', 'reach_test', 'follow', 'verify', 'confirm', ['disarmed', 'it is still there', false]);
+    expect(rows.at(-1)).toBe('disarmed:failed');
+    expect(names(prepare(), 'set', 'follow', ['disarmed', 'no answer', false]).at(-1)).toBe('disarmed:failed');
+  });
+
   it('promises no way back when nothing had been set', () => {
     expect(names(retune(), 'lock', ['hold', 'TOWER-B is held by another change', false])).toEqual([
       'lock:done',

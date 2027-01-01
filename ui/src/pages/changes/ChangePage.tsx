@@ -163,6 +163,21 @@ export default function ChangePage({ id }: ChangePageProps) {
     { id: jobId },
     { enabled: Boolean(jobId), invalidateOn: ['jobs.changed', 'changes.progress'] },
   );
+  // Its job has ended and the change reads as if it were still at work. The two
+  // are read one after the other, so the change is read once more before this
+  // says that nobody drives it (`underway`).
+  const endedJob =
+    change.data?.state === 'applying' && applyJob.data?.id === jobId && applyJob.data?.state !== 'running'
+      ? applyJob.data?.id
+      : undefined;
+  const [readAfter, setReadAfter] = useState<string>();
+  const readChange = change.refetch;
+  useEffect(() => {
+    if (endedJob === undefined) return;
+    void readChange().then((answer) => {
+      if (answer.isSuccess) setReadAfter(endedJob);
+    });
+  }, [endedJob, readChange]);
   const names = useMemo(
     () => new Map((devices.data ?? []).map((device) => [device.id, device.name])),
     [devices.data],
@@ -315,7 +330,9 @@ export default function ChangePage({ id }: ChangePageProps) {
     radioPlan && (data.state === 'planned' || data.state === 'approved')
       ? lapseOf(radioPlan.planned_at, settings.data?.radio?.plan_valid_h, now)
       : undefined;
-  const armed: ArmedThere = ledger.status === 'read' || ledger.status === 'loading' ? ledger : { status: 'not known' };
+  // What a name is typed for is not taken from a list that may be over.
+  const armed: ArmedThere =
+    ledger.status === 'loading' || (ledger.status === 'read' && !ledger.failed) ? ledger : { status: 'not known' };
   // A change that was only just made is planned by a job this page did not
   // start: an undo, the removal of a revert, a move another screen proposed.
   // The change names that job, so the page follows it all the same.
@@ -346,7 +363,7 @@ export default function ChangePage({ id }: ChangePageProps) {
       target.result?.steps.some((step) => step.name === 'drift check' && !step.ok),
     );
   const running = data.state === 'applying';
-  const how = underway(data, applyJob);
+  const how = underway(data, applyJob, readAfter);
   // Nobody drives a radio change that Nocturne was closed in the middle of:
   // the engine finds it when it starts, and marks it by what it then reads.
   const interrupted = radio !== undefined && how.status === 'interrupted';

@@ -12,7 +12,7 @@ import type { ChangeState, GuardEntry } from '@/api/types/changes';
 import { formatDateTime } from '@/lib/time';
 import { formatDuration } from '@/lib/format';
 import type { Linked } from '../change';
-import { sameMac, type PeerEnd } from './words';
+import { airText, sameMac, type PeerEnd } from './words';
 
 export interface LedgerRow {
   entry: GuardEntry;
@@ -116,7 +116,7 @@ export function standingOf(
 export function wouldDo(entry: Pick<GuardEntry, 'restores'>): string {
   return entry.restores.length === 0
     ? 'change nothing on the radio: it only removes itself and leaves its mark in the log'
-    : `put ${entry.restores.map(({ property, value }) => `${property} back to ${value}`).join(', ')}`;
+    : `put ${entry.restores.map(({ property, value }) => `${property} back to ${airText(value)}`).join(', ')}`;
 }
 
 /** Before 2001 is no date of a device: it is a lab's time counted from its start. */

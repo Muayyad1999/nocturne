@@ -19,7 +19,11 @@ const dbm = (value: number | undefined | null) =>
   value == null ? EMPTY : `${formatNumber(value)}\u00a0dBm`;
 const mhz = (value: number | undefined | null) => (value == null ? EMPTY : `${value}\u00a0MHz`);
 
-type KeyedNetwork = SurveyNetwork & { key: string };
+type Keyed<T> = T & { key: string };
+type KeyedNetwork = Keyed<SurveyNetwork>;
+
+/** By its place: a radio can name one transmitter, or one frequency, twice, and nothing in a row is certain to tell it from the next. */
+const keyed = <T,>(list: readonly T[]): Keyed<T>[] => list.map((row, index) => ({ ...row, key: String(index) }));
 
 const NETWORK_COLUMNS: TableColumn<KeyedNetwork>[] = [
   {
@@ -63,8 +67,8 @@ const NETWORK_COLUMNS: TableColumn<KeyedNetwork>[] = [
 ];
 
 /** A column for every figure at least one row has: a radio passes on what its stack knows. */
-function rowColumns(rows: readonly SurveyRow[]): TableColumn<SurveyRow>[] {
-  const optional: (TableColumn<SurveyRow> & { has: keyof SurveyRow })[] = [
+function rowColumns(rows: readonly SurveyRow[]): TableColumn<Keyed<SurveyRow>>[] {
+  const optional: (TableColumn<Keyed<SurveyRow>> & { has: keyof SurveyRow })[] = [
     { has: 'width_mhz', id: 'width', header: 'Width', cell: (row) => mhz(row.width_mhz) },
     { has: 'busy_pct', id: 'busy', header: 'Busy', cell: (row) => (row.busy_pct == null ? EMPTY : formatPercent(row.busy_pct)) },
     { has: 'networks', id: 'networks', header: 'Networks', cell: (row) => (row.networks == null ? EMPTY : formatCount(row.networks)) },
@@ -84,7 +88,7 @@ function rowColumns(rows: readonly SurveyRow[]): TableColumn<SurveyRow>[] {
     },
     ...optional
       .filter(({ has }) => rows.some((row) => row[has] != null))
-      .map(({ has, ...column }): TableColumn<SurveyRow> => ({
+      .map(({ has, ...column }): TableColumn<Keyed<SurveyRow>> => ({
         ...column,
         align: 'right',
         sortValue: (row) => row[has],
@@ -94,13 +98,8 @@ function rowColumns(rows: readonly SurveyRow[]): TableColumn<SurveyRow>[] {
 
 /** `realDevice`: what its reader has not met yet, `a real RouterOS device`. */
 export function SurveyResult({ survey, realDevice }: { survey: Survey; realDevice: string }) {
-  const { rows } = survey;
-  // Keyed by its place: one transmitter can be heard twice, and nothing in a
-  // row is certain to tell it from the next.
-  const networks = useMemo(
-    () => survey.networks.map((network, index): KeyedNetwork => ({ ...network, key: String(index) })),
-    [survey.networks],
-  );
+  const rows = useMemo(() => keyed(survey.rows), [survey.rows]);
+  const networks = useMemo(() => keyed(survey.networks), [survey.networks]);
   const heard = survey.measures === 'networks';
   const label = heard ? 'Networks this survey decoded' : 'What this survey measured, by frequency';
   return (
@@ -141,7 +140,7 @@ export function SurveyResult({ survey, realDevice }: { survey: Survey; realDevic
           aria-label={label}
           columns={rowColumns(rows)}
           rows={rows}
-          rowKey={(row) => `${row.control_mhz}/${row.width_mhz ?? ''}`}
+          rowKey={(row) => row.key}
           defaultSort={{ columnId: 'frequency', direction: 'asc' }}
           maxHeight={360}
           empty={null}

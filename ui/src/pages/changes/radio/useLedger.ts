@@ -22,7 +22,8 @@ export type LedgerRead =
   | { status: 'loading' }
   /** Whether a revert is armed is then not known, which is not "none". */
   | { status: 'unreadable'; error: Error; retry: () => void }
-  | { status: 'read'; ledger: Ledger; refreshing: boolean };
+  /** `failed`: it could not be read again since, so what it says may be over. */
+  | { status: 'read'; ledger: Ledger; failed?: { error: Error; retry: () => void } };
 
 /** Without `params`, every device's. */
 export function useGuards(params: ChangesGuardsParams | undefined, enabled: boolean) {
@@ -58,17 +59,16 @@ export function useLedger(
   );
 
   if (kept === false) return { status: 'absent' };
-  if (ledger) return { status: 'read', ledger, refreshing: own.isFetching || all.isFetching };
   const error = own.error ?? all.error;
-  if (error) {
-    return {
-      status: 'unreadable',
-      error,
-      retry: () => {
-        void own.refetch();
-        void all.refetch();
-      },
-    };
-  }
-  return { status: 'loading' };
+  const failed = error
+    ? {
+        error,
+        retry: () => {
+          void own.refetch();
+          void all.refetch();
+        },
+      }
+    : undefined;
+  if (ledger) return { status: 'read', ledger, failed };
+  return failed ? { status: 'unreadable', ...failed } : { status: 'loading' };
 }

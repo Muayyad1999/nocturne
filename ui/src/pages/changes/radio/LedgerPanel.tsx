@@ -83,16 +83,31 @@ export function LedgerPanel({ read, facts, change }: LedgerPanelProps) {
       );
     case 'read': {
       const { open, closed } = read.ledger;
+      const old = read.failed && (
+        <div data-testid="ledger-old">
+          <ErrorState
+            size="compact"
+            title="The list of armed reverts could not be read again"
+            error={read.failed.error}
+            onRetry={read.failed.retry}
+          />
+          <p className={styles.text}>What follows is what it held before, and may be over by now.</p>
+        </div>
+      );
       const before = closed > 0 ? ` ${plural(closed, 'earlier one')} ${closed === 1 ? 'was' : 'were'} read as gone.` : '';
       if (open.length === 0) {
         return (
-          <p className={styles.text} data-testid="ledger">
-            No revert of Nocturne’s is armed on {ends}, by its own record.{before}
-          </p>
+          <>
+            {old}
+            <p className={styles.text} data-testid="ledger">
+              No revert of Nocturne’s is armed on {ends}, by its own record.{before}
+            </p>
+          </>
         );
       }
       return (
         <div className={styles.entries} data-testid="ledger">
+          {old}
           <p className={styles.text}>
             A revert counts as armed until a read of its device shows it gone. Until then Nocturne refuses every radio
             change that involves that device, except its removal and, where the revert can do no harm, a move home.
@@ -109,7 +124,7 @@ export function LedgerPanel({ read, facts, change }: LedgerPanelProps) {
                 other={end === 'peer'}
                 facts={facts}
                 change={change}
-                refreshing={read.refreshing}
+                listFailed={read.failed !== undefined}
               />
             );
           })}
@@ -126,11 +141,12 @@ interface EndProps {
   other: boolean;
   facts: RadioFacts;
   change: Pick<Change, 'id' | 'state'>;
-  refreshing: boolean;
+  /** What is shown is an old list: it could not be read again. */
+  listFailed: boolean;
 }
 
 /** One device with what is armed on it. */
-function End({ rows, name, other, facts, change, refreshing }: EndProps) {
+function End({ rows, name, other, facts, change, listFailed }: EndProps) {
   const ask = rows.find((row) => row.removeOn !== undefined)?.removeOn;
   return (
     <section className={styles.end} aria-label={`Reverts armed on ${name}`}>
@@ -138,7 +154,7 @@ function End({ rows, name, other, facts, change, refreshing }: EndProps) {
         <strong>{name}</strong>
         {other && <span>the other end of this link</span>}
         <span className={styles.push} />
-        {ask !== undefined && <ReadAgain deviceId={ask} name={name} refreshing={refreshing} />}
+        {ask !== undefined && <ReadAgain deviceId={ask} name={name} listFailed={listFailed} />}
       </div>
       {ask === undefined && (
         <p className={styles.text}>
@@ -240,9 +256,11 @@ function Entry({
 }
 
 /** Reads the device, which is what closes an entry whose revert has run. */
-function ReadAgain({ deviceId, name, refreshing }: { deviceId: string; name: string; refreshing: boolean }) {
+function ReadAgain({ deviceId, name, listFailed }: { deviceId: string; name: string; listFailed: boolean }) {
   const queryClient = useQueryClient();
   const [jobId, setJobId] = useState<string>();
+  /** The job after which the list was asked for again: only then does an entry that is still here mean anything. */
+  const [listed, setListed] = useState<string>();
   const check = useRpcMutation<JobStarted, ChangesGuardsCheckParams>('changes.guards.check', { errorToast: false });
   const job = useRpc<Job>('jobs.get', { id: jobId }, { enabled: jobId !== undefined, invalidateOn: ['jobs.changed'] });
   const state = job.data?.state;
@@ -250,7 +268,7 @@ function ReadAgain({ deviceId, name, refreshing }: { deviceId: string; name: str
 
   // The read may have closed the entry this is shown for, and no event says so.
   useEffect(() => {
-    if (ended) void invalidateMethods(queryClient, ['changes.guards']);
+    if (ended) void invalidateMethods(queryClient, ['changes.guards']).then(() => setListed(jobId));
   }, [ended, jobId, queryClient]);
 
   const reading = check.isPending || state === 'running' || (jobId !== undefined && !job.data && !job.error);
@@ -264,8 +282,10 @@ function ReadAgain({ deviceId, name, refreshing }: { deviceId: string; name: str
             ? `${name} could not be read${failure ? `: ${asSentence(failure)}` : '.'} Whether the revert is still there is not known.`
             : state === 'cancelled'
               ? 'The read was cancelled.'
-              : ended && !refreshing
-                ? `${name} was read: the revert is still there.`
+              : ended && listed === jobId
+                ? listFailed
+                  ? `${name} was read, but the list could not be: whether the revert is still there is not known.`
+                  : `${name} was read: the revert is still there.`
                 : ''}
       </span>
       <Button

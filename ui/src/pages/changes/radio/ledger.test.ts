@@ -103,6 +103,10 @@ describe('what a revert would do', () => {
     expect(wouldDo(guardEntry())).toBe('put scan-list back to default,5745');
   });
 
+  it('shows a value as text that cannot turn the line around it', () => {
+    expect(wouldDo({ restores: [{ property: 'scan-list', value: '57\u202e45' }] })).toBe('put scan-list back to 57\ufffd45');
+  });
+
   it('says so when it changes nothing on the radio', () => {
     expect(wouldDo({ restores: [] })).toMatch(/^change nothing on the radio/);
   });

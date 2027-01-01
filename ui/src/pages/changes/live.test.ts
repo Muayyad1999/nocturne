@@ -161,8 +161,20 @@ describe('what is known of a change that is being applied', () => {
       status: 'interrupted',
       why: 'Nocturne was closed while this was running',
     });
-    // The job is read a moment before the change that it marked: that is no interruption.
-    expect(underway(change(), { data: job([], { state: 'succeeded' }), error: null })).toEqual({ status: 'known' });
-    expect(underway(change(), { data: job([], { state: 'cancelled' }), error: null })).toEqual({ status: 'known' });
+  });
+
+  it('is that nobody drives it any more, where its job was stopped and left it as it was', () => {
+    // What closing Nocturne in the ordinary way makes of the job: every one is cancelled, and a radio change stays `applying`.
+    for (const state of ['cancelled', 'succeeded'] as const) {
+      const ended = { data: job([], { state }), error: null };
+      // The job is read a moment before the change that it marked: that is no interruption yet.
+      expect(underway(change(), ended)).toEqual({ status: 'reading' });
+      expect(underway(change(), ended, 'another job')).toEqual({ status: 'reading' });
+      expect(underway(change(), ended, 'j1')).toEqual({
+        status: 'interrupted',
+        why: 'the job that was applying it ended before it was done',
+      });
+      expect(underway(change({ state: 'rolled_back' }), ended, 'j1')).toEqual({ status: 'known' });
+    }
   });
 });

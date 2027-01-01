@@ -34,15 +34,16 @@ const COLUMNS: TableColumn<FigureRow>[] = [
   {
     id: 'differs',
     header: 'Compared',
-    width: 100,
-    cell: (row) => (row.differs ? <Badge tone="warn">differs</Badge> : 'the same'),
+    width: 110,
+    cell: (row) => (row.compared === 'differs' ? <Badge tone="warn">differs</Badge> : row.compared),
   },
 ];
 
 const PROPOSED_ONLY = COLUMNS.filter((column) => column.id === 'label' || column.id === 'claimed');
 
 export function FiguresView({ rows, agrees }: FiguresViewProps) {
-  const differing = rows.filter((row) => row.differs).length;
+  const differing = rows.filter((row) => row.compared === 'differs').length;
+  const comparable = rows.every((row) => row.compared !== 'one side only');
   return (
     <>
       {agrees === undefined ? (
@@ -60,7 +61,9 @@ export function FiguresView({ rows, agrees }: FiguresViewProps) {
           <span>
             {differing > 0
               ? `${plural(differing, 'figure')} below ${differing === 1 ? 'differs' : 'differ'}. The plan is built from the devices’ own reads and not on these, but the reason to make this move may no longer hold.`
-              : 'They differ by less than this table shows.'}
+              : comparable
+                ? 'They differ by less than this table shows.'
+                : 'None of the figures that both sides give differs by as much as this table shows, and not every one below is given by both.'}
           </span>
         </Notice>
       )}
