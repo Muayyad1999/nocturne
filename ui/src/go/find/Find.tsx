@@ -253,7 +253,7 @@ export function ThingLine({
         {!isHere && (
           <span className={parts.line}>
             {row.place ? (
-              <bdi>{of ? whereText(of) : [row.place.name, row.at].filter(Boolean).join(', ')}</bdi>
+              <bdi>{whereText(of) || [row.place.name, row.at].filter(Boolean).join(', ')}</bdi>
             ) : of?.nowhere ? (
               `No place needed: ${NOWHERE_WORDS[of.nowhere]}`
             ) : (
