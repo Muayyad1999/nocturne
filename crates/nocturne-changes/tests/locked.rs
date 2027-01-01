@@ -81,10 +81,9 @@ async fn a_change_that_fails_its_checks_is_undone_although_the_vault_was_locked_
     .await;
     assert_eq!(target_state(&applied), "rolled_back", "{applied:#}");
     assert_eq!(lab.fake("SW1").running_config(), before);
-    lab.fake("SW1").with(|state| {
-        assert_eq!(state.reload_in, None, "nothing is left to go off");
-        assert!(!state.saved());
-    });
+    lab.fake("SW1")
+        .with(|state| assert_eq!(state.reload_in, None, "nothing is left to go off"));
+    assert!(!lab.fake("SW1").seen().contains(&"write memory".to_string()));
 }
 
 #[tokio::test]
