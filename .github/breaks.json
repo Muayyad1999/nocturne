@@ -1,0 +1,93 @@
+[
+ {
+  "name": "words that were not sent are gone",
+  "file": "ui/src/app/AssistantDock/DockComposer.tsx",
+  "old": "        if (!sent) setText",
+  "new": "        if (!sent && message === '') setText",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "words typed since are overwritten",
+  "file": "ui/src/app/AssistantDock/DockComposer.tsx",
+  "old": "(since.trim() ? `${message}\\n\\n${since}` : message)",
+  "new": "(since.trim() ? message : message)",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "a refused message counts as sent",
+  "file": "ui/src/pages/assistant/Conversation.tsx",
+  "old": "          return false;\n        },",
+  "new": "          return true;\n        },",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "unknown status is no model",
+  "file": "ui/src/pages/assistant/Conversation.tsx",
+  "old": "    if (status.data && !configured) {",
+  "new": "    if (!configured) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "a thought goes by its place",
+  "file": "ui/src/pages/assistant/Transcript.tsx",
+  "old": "        const key = `${block.type} ${nth}`;",
+  "new": "        const key = `${block.type} ${blocks.indexOf(block)}`;",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "the question is drawn below its answer",
+  "file": "ui/src/pages/assistant/Transcript.tsx",
+  "old": "    turns.push(\n      <Turn key={keyOf('user', pendingUser",
+  "new": "    turns[live ? 'unshift' : 'push'](\n      <Turn key={keyOf('user', pendingUser",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/"
+ },
+ {
+  "name": "once left behind, always behind",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "    readAgain = false;\n    behind = false;",
+  "new": "    readAgain = false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "one window's failure stays in the other",
+  "file": "ui/src/pages/assistant/useChats.ts",
+  "old": "      setError(null);\n      return;",
+  "new": "      return;",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/useChats.test.tsx"
+ },
+ {
+  "name": "a deleted conversation is kept open",
+  "file": "ui/src/pages/assistant/useChats.ts",
+  "old": "      setChatId(null);\n      tried.current = '';",
+  "new": "      tried.current = '';",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/useChats.test.tsx"
+ },
+ {
+  "name": "a new conversation is made for a list that is behind",
+  "file": "ui/src/pages/assistant/useChats.ts",
+  "old": "    if (chatId && chatId === listed.current) {",
+  "new": "    if (chatId) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/useChats.test.tsx"
+ },
+ {
+  "name": "a chat with an unreadable history is passed over",
+  "file": "crates/nocturne-assistant/src/chats.rs",
+  "old": "\"the history of a chat cannot be read\");\n            }",
+  "new": "\"the history of a chat cannot be read\");\n                continue;\n            }",
+  "test": "cargo test -p nocturne-assistant --test housekeeping"
+ },
+ {
+  "name": "the last of the stored answers is taken for any turn's",
+  "file": "crates/nocturne-assistant/src/chats.rs",
+  "old": "last.role == UiRole::Assistant && last.turn_id == turn_id",
+  "new": "last.role == UiRole::Assistant || last.turn_id == turn_id",
+  "test": "cargo test -p nocturne-assistant --test housekeeping"
+ },
+ {
+  "name": "the client never asks again",
+  "file": "crates/nocturne-snmp/src/client/transport.rs",
+  "old": "attempts: retries.saturating_add(1),",
+  "new": "attempts: retries.saturating_sub(retries) + 1,",
+  "test": "cargo test -p nocturne-snmp --test loopback -- strays"
+ }
+]
