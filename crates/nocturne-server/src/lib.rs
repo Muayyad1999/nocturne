@@ -27,9 +27,9 @@
 //! The server holds network credentials, so its defaults are closed: it
 //! listens on loopback, refuses plain HTTP anywhere else, requires a bearer
 //! token for the API and rejects requests that a foreign web page could have
-//! caused. [`token`], [`tls`], [`instance`] and [`data_dir`] are the pieces the
-//! `nocturne-server` binary adds around [`serve`]; other front ends can use
-//! them too.
+//! caused. [`token`], [`tls`], [`instance`], [`data_dir`] and
+//! [`vault_password`] are the pieces the `nocturne-server` binary adds around
+//! [`serve`]; other front ends can use them too.
 
 #![forbid(unsafe_code)]
 
@@ -51,6 +51,7 @@ mod text;
 pub mod tls;
 pub mod token;
 mod ui;
+pub mod vault_password;
 
 pub use options::{DEFAULT_PORT, ServerOptions, Timing, Tls, check_exposure};
 pub use server::{ServerHandle, serve, serve_with_timing};

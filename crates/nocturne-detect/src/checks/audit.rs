@@ -139,6 +139,7 @@ pub fn unredacted_views(
     devices.sort_unstable();
     devices.dedup();
     Ok(Some(Finding {
+        place: None,
         detection,
         at: entry.ts,
         // It is about the reader, not about any one device.
@@ -247,6 +248,7 @@ pub fn secrets_changed(entry: &LogEntry) -> Option<Finding> {
         _ => return None,
     };
     Some(Finding {
+        place: None,
         detection: SECRETS_CHANGED,
         at: entry.ts,
         device_id: None,
@@ -331,6 +333,7 @@ pub fn failed_unlocks(
     from.sort_unstable();
     from.dedup();
     Ok(Some(Finding {
+        place: None,
         detection: FAILED_UNLOCKS,
         at: entry.ts,
         device_id: None,

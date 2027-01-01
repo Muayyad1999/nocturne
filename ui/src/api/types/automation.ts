@@ -691,6 +691,12 @@ export interface Schedule {
   /** `null` while the schedule is disabled. */
   next_run_at?: number;
   created_at: number;
+  /**
+   * Only on the rows of `schedules.list`, and only when true: it is due, but
+   * what it runs needs a password out of the locked vault. It runs once, by
+   * itself, when the vault is opened.
+   */
+  waits_for_vault?: boolean;
 }
 
 /** `schedules.save` params (omit `id` to create). */
@@ -757,6 +763,12 @@ export interface Trigger {
   last_job_id?: string;
   fired_count: number;
   created_at: number;
+  /**
+   * Only from `triggers.list` and `triggers.get`, and only when true: events
+   * it fires on have come, but what it runs needs a password out of the
+   * locked vault. It fires once, by itself, when the vault is opened.
+   */
+  waits_for_vault?: boolean;
 }
 
 /** `triggers.save` params (omit `id` to create). */

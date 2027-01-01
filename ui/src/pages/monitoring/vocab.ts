@@ -7,7 +7,7 @@
  * missing value is not a zero (`lib/format` renders that as a dash).
  */
 
-import type { Condition, Severity } from '@/api/types/monitor';
+import type { ChannelKind, ChannelRow, Condition, ScreenSound, Severity, Weekday } from '@/api/types/monitor';
 import type { StatusTone, Tone } from '@/design/tone';
 import {
   formatCount,
@@ -15,6 +15,7 @@ import {
   formatNumber,
   formatPercent,
   formatRate,
+  plural,
   type Numeric,
 } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
@@ -209,6 +210,84 @@ export function worstSeverity(severities: readonly Severity[]): Severity | null 
   return worst;
 }
 
+/**
+ * As long as the engine keeps an alert once it has resolved. No method says
+ * it, so a test holds this to the engine's own `ALERT_HISTORY_DAYS`.
+ */
+export const ALERT_KEPT_DAYS = 90;
+
+// ---------------------------------------------------------------- channels
+
+/** What a kind of channel is called, and the line under the editor's title. */
+const CHANNEL_KIND: Record<ChannelKind, { label: string; help: string }> = {
+  webhook: { label: 'Webhook', help: 'A JSON POST of the alert itself.' },
+  slack: { label: 'Slack', help: 'An incoming webhook URL from a Slack app.' },
+  teams: { label: 'Microsoft Teams', help: 'An incoming webhook URL from a Teams connector.' },
+  discord: { label: 'Discord', help: 'A channel webhook URL from Discord.' },
+  email: { label: 'E-mail', help: 'SMTP submission, with STARTTLS where the server offers it.' },
+  screen: {
+    label: 'Screens',
+    help: 'A sound, a line across the top and a system notification, wherever Nocturne is open.',
+  },
+};
+
+/** Every kind, as the editor offers them. */
+export const CHANNEL_KINDS = Object.keys(CHANNEL_KIND) as ChannelKind[];
+
+export function channelKindLabel(kind: ChannelKind): string {
+  return CHANNEL_KIND[kind]?.label ?? kind;
+}
+
+export function channelKindHelp(kind: ChannelKind): string | undefined {
+  return CHANNEL_KIND[kind]?.help;
+}
+
+/** Why the built-in channel has no Delete, where its badge is pointed at. */
+export const BUILTIN_CHANNEL_HELP = 'Shipped with Nocturne: it can be changed, renamed or switched off, but not deleted';
+
+/**
+ * Whether the channel has the secret it needs. A screen channel sends nothing
+ * and has none; an e-mail channel needs a password only to log in with.
+ */
+export function channelSecret(channel: Pick<ChannelRow, 'kind' | 'has_secret' | 'email'>): 'set' | 'missing' | 'not_needed' {
+  if (channel.kind === 'screen') return 'not_needed';
+  if (channel.has_secret) return 'set';
+  return channel.kind === 'email' && !channel.email?.username ? 'not_needed' : 'missing';
+}
+
+/** The same words as Settings → This screen. */
+const SCREEN_SOUND: Record<ScreenSound, string> = {
+  siren: 'Siren',
+  alarm: 'Alarm',
+  double: 'Double beep',
+  chime: 'Chime',
+  none: 'None',
+};
+
+/** Every sound a screen makes, the most urgent first and silence last. */
+export const SCREEN_SOUNDS = Object.keys(SCREEN_SOUND) as ScreenSound[];
+
+export function soundLabel(sound: ScreenSound): string {
+  return SCREEN_SOUND[sound] ?? sound;
+}
+
+const WEEKDAY: Record<Weekday, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
+
+/** The week in the order the engine keeps it. */
+export const WEEKDAYS = Object.keys(WEEKDAY) as Weekday[];
+
+export function weekdayLabel(day: Weekday): string {
+  return WEEKDAY[day];
+}
+
 // --------------------------------------------------------------- conditions
 
 export const CONDITION_KINDS = [
@@ -372,4 +451,13 @@ export function deviceStatus(device: {
 /** The tone of a count badge: quiet at zero, loud when it is a problem. */
 export function countTone(count: number, tone: Tone): Tone {
   return count > 0 ? tone : 'neutral';
+}
+
+/** What a locked vault means for a notification channel, and how many notices it holds up. */
+export function waitsForVault(channel: Pick<ChannelRow, 'held'>): string {
+  const goesOut =
+    channel.held > 0
+      ? `${plural(channel.held, 'notice waits and goes out by itself', 'notices wait and go out by themselves')} then.`
+      : 'What there is to say goes out by itself then.';
+  return `Nothing is sent to this channel until somebody enters the master password: its address or password is in the vault. ${goesOut}`;
 }

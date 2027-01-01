@@ -72,13 +72,28 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   same way takes its place, and the one before is kept.
 * **A thing, not an address.** Two sightings are one thing by the strongest key
   they share: maker and serial number · ONVIF number with serial or MAC · LLDP
-  chassis · MAC address · SNMP engine number · SMB number · SSH key · TLS key ·
-  host name. Never by address, name or model alone.
+  chassis · MAC address · SNMP engine number (`snmp.engine_id`) · SMB number ·
+  SSH key · TLS key · host name. Never by address, name or model alone; the name
+  the name server gives (`dns.reverse`) is one of the address and joins nothing.
+  Nor does what every new box of a make says: its maker's or its model's name
+  as its own, or an engine number with nothing, zeros or an IP address behind
+  the maker. RouterOS 7.16.2 and 6.49.17 both come as `MikroTik` and
+  `80003a8c04`. Nor a chassis that is such a name or an IP address (telephones
+  give the one they have, and `0.0.0.0` before they have one), nor an SMB number
+  of zeros.
+  * MAC addresses are compared first, although they are not the strongest: only
+    they tell whether another key stands on two boxes. A MAC that a list tells
+    (`told.mac`) counts while the newest answer of that list calls it connected.
+  * What a switch, a router or a lease has of a thing in its tables (`asked:
+    told`: chassis, names) joins like its own word. Of an entry of a list
+    (`told.*`) the MAC and the serial number do, while it is called connected.
   * A private MAC (second digit `2`, `6`, `A` or `E`) joins only within its own
-    network, for a week.
+    network, for a week. The address routers share for a gateway (VRRP, HSRP in
+    its three forms, GLBP) joins nothing.
   * Whole product lines leave the works with one SSH key, one certificate or one
-    ONVIF number. A key seen on more than one MAC stops joining and becomes a
-    trace of the builder.
+    ONVIF number. A key seen on more than one MAC, or beside two serial
+    numbers, stops joining and becomes a trace of the builder; the engine gives
+    these keys back (`common`).
   * Two MACs are one thing when the device itself lists both. A joining is
     recorded and can be undone (`identity.same {same: false}`).
 * **An address that changes hands**: a new MAC and serial behind it is a new
@@ -149,7 +164,8 @@ What no sum may pass:
   one habit; a second one from another family (it takes power from its port)
   gives *possible*, and more of them give no more.
 * A value that says nothing (`General`, `IPC`, `Network Camera`, `Linux`,
-  `localhost`; the packs hold the list) supports nothing.
+  `localhost`; the packs hold the list) supports nothing. Except as the name a
+  person gives: who calls a camera "Camera" means it.
 * **What does not fit lowers the word by one and is shown beside it**, when it
   is C or better; D and E that do not fit are only listed. Two that speak
   against each other with the same strength: "either a printer or a recorder",
@@ -157,10 +173,15 @@ What no sum may pass:
   Dahua" is no contradiction: that is the brand and the builder.
 * A person's word stays on top with name and date. When the device says
   something else later, both stand there: that is how a swapped box shows
-  itself.
+  itself. The *name* a person gave does not grow old: it stands until a person
+  gives another, whatever the device calls itself today.
 * **What was seen in the last seven days outweighs** what is older and no
   stronger when the two exclude each other; the older one is still shown, with
   its date.
+* **The number of a part is not the model of the box.** Over SNMP many printers
+  and battery supplies show the network card in them, switches the letters their
+  versions begin with, and what runs Linux the version of its kernel. None of
+  these is the model or the firmware.
 * **No percentages**: nobody has measured one. For sorting and for exports the
   words are 4, 3, 2, 1, 0.
 
@@ -176,14 +197,27 @@ What no sum may pass:
    names the builder too. A model that begins with a maker's name ("HP LaserJet
    M507") gives the brand and, without it, the model.
 3. A model name gives the kind, at the strength of the model, through the
-   patterns of the makers any other sign names, or of all makers when none does.
-   Where only one maker names its models so, it is a trace (C) of the builder.
+   patterns of the makers any other sign names. Where none of theirs fits, or
+   nothing names a maker, only the patterns marked `anywhere: true` are tried,
+   at C at most, and the kinds they agree on count: `T46S` is a telephone, and
+   `^T[0-9]` names things of six makers. So a sign that names a maker can change
+   how a model is read, and with it the kind. Where only one maker names its
+   models so, it is a trace (C) of the builder.
 4. For every question and every possible answer the best claim of each family
    counts and the table gives the word. What speaks against this answer lowers
    it by one, **before** the answers are compared. The best word wins; equal
    words: the stronger single claim, then more families; still equal: the answer
    is the set. A set that one claim gave keeps its word ("camera or recorder",
-   *likely*); one made of claims that exclude each other is *possible*.
+   *likely*); one made of claims that exclude each other is *possible*. A model
+   and a longer form of it (`IPC-HFW2431S`, `DH-IPC-HFW2431S-S-S2`) are one
+   answer, and the longer is shown.
+
+What follows from an entry of another device's list that is not called
+connected stays E, through every step, and its reason says "not checked". A
+person who says "unknown" has said nothing. One letter over and over
+(`000000000000`) is no serial number, and the name of its own maker is no name
+of a box, unless a person gave it. Every `Reason` carries its strength and
+the rule it comes from.
 
 The packs in the appendix were run against exactly these steps: 73 examples and
 81 counter-examples of 58 rules, and 41 whole devices, all with the word that is
@@ -379,10 +413,10 @@ plain name, a sign, a group, and whether it is `careful`.
 |---|---|
 | `fields.yaml` | `from`: each source's family, how strong its plain statements are, which question a field answers; `nothing`: values that say nothing |
 | `asks.yaml` | `finders` and `questions`: every packet and address that belongs to a make |
-| `makers.yaml` | one line a maker: all its names, registered names, numbers, what it mostly makes, its model names |
+| `makers.yaml` | one line a maker: all its names, registered names, numbers, what it mostly makes, its model names: `re`, `kind`, `only_this_maker`, `anywhere`, and `match`, models that must fit |
 | `sources.yaml`, `rules/*.yaml` | where things were learnt; and the rules: a trace, what it gives, how strong, from which source, examples |
 | `rules/recog.yaml` | the open collection Recog, converted by `examples/import_recog.rs` and committed, with its notice |
-| `cases.yaml` | whole devices, and what must come out |
+| `cases/*.yaml` | whole devices, and what must come out |
 
 **A rule** reads one field (`see`), has one test, and gives answers: `kind,
 brand, builder, model, serial, firmware, label, place_told, careful`. Tests:
@@ -401,11 +435,15 @@ when: a key is unknown · a pattern does not compile (Rust's `regex`, so no
 look-around, linear time) · an example fails or a counter-example matches · two
 rules of strength A to C name two builders for one example · a maker, a kind or
 a field is not in the lists · a source is not named · a finder has no
-`bytes_are`, or builds other bytes · a whole device in `cases` comes out
-otherwise. Input is
-cut at 4 KiB a field, 64 KiB a page or a video description. Each pack has a
-version, kept with every conclusion; a new one works all of them out again from
-what was seen, in the background, asking nobody.
+`bytes_are`, or builds other bytes · a question holds a login, a letter
+written as `%70`, `\u0070` or `&#112;`, or goes to a port a printer prints
+(9100 to 9107) · a name, a registered name or a number already stands for
+another maker · the licence text of a source is missing · its patterns take more
+than 512 MiB together · a whole device in `cases` comes out otherwise. A folder
+without a pack is refused too. Input is cut at 4 KiB a field, 64 KiB a page or a
+video description. Each pack has a version, kept with every conclusion; a new
+one works all of them out again from what was seen, in the background, asking
+nobody.
 
 **A finder** says how its question is built and its answer read: `head` (bytes,
 with `{len:u64le}` for the length of `text`), `text` (`{uuid}` is new each
@@ -455,13 +493,21 @@ text the device writes about itself gives the brand, a web server, realm, icon
 or certificate the builder. B where a product or model is named in SNMP, SIP,
 mDNS or DHCP text, else C, E below its certainty of 0.7. Only the first of its
 rules that matches counts (`first_only: true`). Its weak points are answered by
-the rules above, which stand before it.
+the rules above, which stand before it. It calls IOS and Junos routers; they run
+switches, access points and firewalls too, and RouterOS runs in MikroTik's
+switches and radios, so those kinds are a set and the board decides. What it
+calls a WAP is mostly the router of a house, and its recorder a web server that
+Hikvision's cameras have too: sets again (`kinds` in `examples/import_recog.rs`
+has the whole list). A program anybody puts on any box (pfSense, TrueNAS) is no
+model: its maker is the brand, and its name is the label until the box gives a
+better one.
 
 ## From a thing to a device
 
 * **The profile** follows from builder and kind once both are *likely* and the
   kind is **one**: a device type says `detect: {identity: {builder: dahua, kind:
-  [camera]}}`. "Camera or recorder" chooses none; both are offered, and *Sign
+  [camera]}}`. "Camera or recorder" chooses none, and neither does "built by
+  Dahua or by Hikvision"; all are offered, and *Sign
   in* or one more question decides. What is chosen is offered with its reason;
   the first signed-in reading confirms it or takes it back. SNMP and SSH
   detection (`detect.sysdescr`, `.banner`) work as today and win where they
@@ -606,7 +652,8 @@ it as quoted text.
   `identity.list` first page under 150 ms. The first rows within a second of
   the click. 400 devices in 5 minutes; 64 first looks at once; no more than 500
   packets a second in all.
-* **Limits**: a pack 2 MiB, 20,000 rules, an observation 4 KiB (64 KiB for
+* **Limits**: a pack 2 MiB, 20,000 rules, 512 MiB for its patterns when all are
+  in use, an observation 4 KiB (64 KiB for
   pages and video descriptions), a list to compare 8 MiB, 300 finds a second
   shown one by one, then counted; 500 things from one address and 2,000 in all
   that only an answer claims; one live search a person, four in all; an address
@@ -650,6 +697,9 @@ Each breaks when its rule is taken away.
 `one_wrong_example_refuses_the_pack_and_the_old_one_stays`,
 `every_copied_list_has_the_text_of_its_licence`,
 `a_finder_builds_exactly_the_bytes_it_names` (all four),
+`a_question_that_signs_in_or_prints_is_refused`,
+`the_name_of_an_address_joins_nothing`,
+`what_follows_from_an_unchecked_list_says_that_it_is_unchecked`,
 `an_answer_to_somebody_elses_question_is_dropped`,
 `the_imported_collection_still_passes_its_own_examples`.
 
@@ -767,7 +817,8 @@ from:        # one line per source: the family it counts in, how strong its plai
 nothing:     # values that answer nothing, compared whole and without case
   brand: [general, generic, oem, unknown, none, n/a, '-', manufacturer, onvif, ip camera, ipcamera, to be filled by o.e.m.]
   model: [general, generic, ipc, ipcamera, ip camera, ip-camera, network camera, camera, nvr, dvr, device, unknown, none, n/a, '-', onvif, embedded net dvr, linux]
-  serial: ['0', '00000000', '0123456789', '123456789', unknown, none, n/a, '-', default string]
+  serial: ['0', '00000000', '0123456789', '12345', '123456', '1234567', '12345678', '123456789',
+    '1234567890', unknown, none, n/a, '-', default string]
   label: [ipc, camera, ip camera, network camera, ipcamera, nvr, hvr, device, localhost, unknown, none, root, '(none)', admin]
   place_told: [country/china, city/hangzhou, '0', unknown, none]
 ```
@@ -826,7 +877,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     example: {hex: '01000014 010006 0418d6000001 0b0004 41502d31 150002 5537', gives: {maker.mac: '04:18:d6:00:00:01', maker.label: AP-1, maker.model: U7}}
   - id: mikrotik_neighbours
     name: "MikroTik's neighbour announcements"
-    finds: routers and switches of MikroTik on this segment, every 60 s by themselves
+    finds: routers and switches of MikroTik on this segment, every 30 to 60 s by themselves
     from: known
     ask: {udp: 5678, to: [broadcast], for_s: 5}
     hear: {udp: 5678, always: true}
@@ -1154,9 +1205,19 @@ rules:
   - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: [phone, conference, intercom]}, strength: B, from: std,
      note: "ANSI/TIA-1057: class 3 is an end user's communication device, a telephone above all", match: [3], reject: [1, 4]}
   - {id: cdp_platform, see: cdp.platform,
-     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^cisco (?:AIR|C9[1-3])': access_point, '^VMware ESX': hypervisor},
-     gives: {kind: '${table}'}, strength: B, from: known, match: [{v: Cisco IP Phone 8845, kind: phone}],
-     reject: [cisco WS-C2960X-48FPD-L]}
+     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^VMware ESX': hypervisor,
+        '^cisco (?:AIR-[A-Z]{0,2}AP|C91[0-9]{2})': access_point, '^cisco (?:AIR-CT|C98[0-9]{2})': wireless_controller,
+        '^cisco (?:WS-C|C1000-|C9[2-6][0-9]{2})|^N[2-9]K-': switch, '^cisco (?:ISR|ASR|CSR)[0-9]': router},
+     gives: {kind: '${table}'}, strength: B, from: known,
+     note: 'of the Catalyst 9000 family C91xx hangs on the ceiling, C98xx looks after those, and the numbers between are switches',
+     match: [{v: Cisco IP Phone 8845, kind: phone}, {v: cisco WS-C2960X-48FPD-L, kind: switch}, {v: cisco C9300-48P, kind: switch},
+        {v: cisco C9200L-24P-4G, kind: switch}, {v: cisco C9120AXI-E, kind: access_point},
+        {v: cisco AIR-CAP2702I-E-K9, kind: access_point}, {v: cisco AIR-CT5508-K9, kind: wireless_controller},
+        {v: cisco C9800-40-K9, kind: wireless_controller}, {v: N9K-C93180YC-EX, kind: switch}, {v: cisco ISR4331/K9, kind: router}],
+     reject: [Linux, MikroTik, cisco C8200-1N-4T]}
+  - {id: cdp_cisco, see: cdp.platform, re: '^cisco (?P<model>(?:WS-C|C[0-9]{4}|AIR-|ISR|ASR|CSR)[^ ]*)$', gives: {brand: cisco, model: '${model}'},
+     strength: B, from: known, match: [{v: cisco C9300-48P, model: C9300-48P}, {v: cisco WS-C2960X-48FPD-L, model: WS-C2960X-48FPD-L}],
+     reject: [Cisco IP Phone 8845, Linux]}
   - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
      gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
      reject: [Linux]}
@@ -1177,9 +1238,10 @@ rules:
      note: 'RFC 8011: only printers and print servers have this', match: [HP LaserJet M404dn, Brother HL-L5200DW series],
      reject: ['']}
   - {id: phone_user_agent, see: sip.user_agent,
-     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil|Polycom)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
+     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
      gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
-     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}], reject: [Asterisk PBX 18.9]}
+     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}],
+     reject: [Asterisk PBX 18.9, PolycomVVX-VVX_411-UA/5.9.0.9373]}
 
   # ---- greetings
 

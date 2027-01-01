@@ -193,6 +193,139 @@ async fn availability_is_measured_from_the_samples_and_refuses_to_guess() {
 }
 
 #[tokio::test]
+async fn a_device_that_is_only_logged_in_to_is_measured_against_its_logins() {
+    // Neither pinged nor read over SNMP: polled every minute, logged in to
+    // every five. In between nothing is recorded, and nothing was missed.
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 100 * 60_000;
+    let mut ids = Vec::new();
+    for (name, icmp) in [("ACCESS1", false), ("ACCESS2", true)] {
+        let device = rpc(
+            app,
+            "devices.create",
+            json!({"name": name, "address": "10.0.0.1", "transport": "ssh",
+                   "monitor": {"enabled": true, "icmp": icmp, "snmp": false, "interval_s": 60}}),
+        )
+        .await;
+        let id = device["id"].as_str().unwrap().to_string();
+        backdate(app, &id, since - 60_000);
+        ids.push(id);
+    }
+    // Twenty logins, and the second to last of them failed. The other
+    // switch is pinged every minute, so of its 100 answers 80 are missing.
+    let every_five = "1....".repeat(18) + "0....1....";
+    for id in &ids {
+        reachability(app, id, since, &every_five);
+    }
+
+    let report = generate(
+        app,
+        "availability",
+        "json",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let content = report["content"].as_str().unwrap();
+    let measured = rows(content, "Measured devices");
+    assert_eq!(measured.len(), 1, "{measured:#?}");
+    assert_eq!(measured[0]["device"], "ACCESS1");
+    assert_eq!(measured[0]["coverage_pct"], 100.0);
+    assert_eq!(measured[0]["availability_pct"], 95.0);
+    assert_eq!(measured[0]["outages"], 1);
+    assert_eq!(measured[0]["longest_outage"], 5 * 60_000);
+    let thin = rows(content, "Too little data to measure");
+    assert_eq!(thin.len(), 1, "{thin:#?}");
+    assert_eq!(thin[0]["device"], "ACCESS2");
+}
+
+/// "SNMP" is ticked. On one switch nobody has enabled the agent, so that the
+/// monitor only learns something of it at a login, every five minutes. The
+/// other's answers every minute, and missed the last one before the monitor
+/// was switched off for twenty.
+#[tokio::test]
+async fn a_device_whose_agent_is_silent_is_measured_against_its_logins_too() {
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 100 * 60_000;
+    for (name, seen) in [
+        ("SILENT", "1....".repeat(18) + "0....1...."),
+        (
+            "WATCHED",
+            "1".repeat(59) + "0" + &".".repeat(20) + &"1".repeat(20),
+        ),
+    ] {
+        let device = rpc(
+            app,
+            "devices.create",
+            json!({"name": name, "address": "10.0.0.1", "transport": "ssh",
+                   "monitor": {"enabled": true, "icmp": false, "snmp": true, "interval_s": 60}}),
+        )
+        .await;
+        let id = device["id"].as_str().unwrap();
+        backdate(app, id, since - 60_000);
+        reachability(app, id, since, &seen);
+    }
+
+    let report = generate(
+        app,
+        "availability",
+        "json",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let content = report["content"].as_str().unwrap();
+    let measured = rows(content, "Measured devices");
+    assert_eq!(measured.len(), 2, "{measured:#?}");
+    let of = |name: &str| {
+        let row = measured.iter().find(|row| row["device"] == name);
+        row.expect("it is measured").clone()
+    };
+    assert_eq!(of("SILENT")["coverage_pct"], 100.0);
+    assert_eq!(of("SILENT")["availability_pct"], 95.0);
+    assert_eq!(of("SILENT")["longest_outage"], 5 * 60_000);
+    assert_eq!(of("WATCHED")["coverage_pct"], 80.0);
+    assert_eq!(
+        of("WATCHED")["longest_outage"],
+        60_000,
+        "a minute is what was seen of it, not the five between two logins"
+    );
+}
+
+/// Logged in to by the first poll that finds the login due: every 300 s is
+/// every 480 for a switch that is polled every 240.
+#[tokio::test]
+async fn a_login_waits_for_its_poll_and_the_report_expects_no_more_of_it() {
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 96 * 60_000;
+    let device = rpc(
+        app,
+        "devices.create",
+        json!({"name": "ACCESS1", "address": "10.0.0.1", "transport": "ssh",
+               "monitor": {"enabled": true, "icmp": false, "snmp": false, "interval_s": 240}}),
+    )
+    .await;
+    let id = device["id"].as_str().unwrap();
+    backdate(app, id, since - 60_000);
+    reachability(app, id, since, &"1.......".repeat(12));
+
+    let report = generate(
+        app,
+        "availability",
+        "json",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let measured = rows(report["content"].as_str().unwrap(), "Measured devices");
+    assert_eq!(measured.len(), 1, "{measured:#?}");
+    assert_eq!(measured[0]["coverage_pct"], 100.0, "nobody missed a login");
+}
+
+#[tokio::test]
 async fn hostile_text_comes_out_inert_in_every_format() {
     let lab = lab(&["SW1"], With::all()).await;
     let app = &lab.app;
