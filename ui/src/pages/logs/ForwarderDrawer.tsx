@@ -60,7 +60,7 @@ export interface ForwarderDrawerProps {
   onDelete?: (forwarder: Forwarder) => void;
   testing?: boolean;
   /** What the last test of this forwarder came to, in the engine's words. */
-  outcome?: { ok: boolean; message: string } | null;
+  outcome?: { ok: boolean; unknown?: boolean; message: string } | null;
 }
 
 const TOKEN_NOTE: Record<string, string> = {
@@ -162,7 +162,7 @@ export function ForwarderDrawer({
         )}
         {outcome && (
           <p className={outcome.ok ? styles.testOk : styles.fieldError} role={outcome.ok ? 'status' : 'alert'}>
-            {outcome.ok ? outcome.message : `The test event was not sent: ${outcome.message}`}
+            {outcome.ok || outcome.unknown ? outcome.message : `The test event was not sent: ${outcome.message}`}
           </p>
         )}
 

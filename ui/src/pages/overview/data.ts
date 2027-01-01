@@ -196,7 +196,7 @@ export function useDemoLab(): UseMutationResult<{ id: string }, RpcError, void> 
       await invalidateMethods(queryClient, ['overview.', 'devices.', 'labs.', 'topology.']);
     },
     onError: (error) => {
-      toast.error('The demo network could not be started', { description: error.message });
+      toast.error(failedTitle('The demo network could not be started', error), { description: error.message });
     },
   });
 }

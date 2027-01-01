@@ -62,6 +62,7 @@ import {
 } from './facts';
 import { Fields } from './Fields';
 import {
+  callFailure,
   echoWords,
   hold,
   mergeEcho,
@@ -271,10 +272,7 @@ export function JobProbe({ id, spec, form, devices }: JobProbeProps) {
       )}
 
       {start.error && (
-        <ProbeFailure
-          failure={{ code: start.error.code, message: start.error.message }}
-          what={what}
-        />
+        <ProbeFailure failure={callFailure(start.error)} what={what} />
       )}
 
       {outcome.state === 'failed' && <ProbeFailure failure={outcome.failure} what={what} />}

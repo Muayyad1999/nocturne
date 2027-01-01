@@ -16,7 +16,7 @@
 import { Terminal as TerminalIcon, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { rpc } from '@/api/client';
-import { RpcError } from '@/api/errors';
+import { failedTitle, RpcError } from '@/api/errors';
 import { useRpc } from '@/api/hooks';
 import type { LabView, NodeView } from '@/api/types/lab';
 import type { SessionInfo } from '@/api/types/terminal';
@@ -126,7 +126,7 @@ export function useLabConsoles(lab: LabView | undefined): LabConsoles {
         } catch (error) {
           const message =
             error instanceof RpcError ? error.message : 'the console could not be opened';
-          toast.error(`No console on ${node.name}`, { description: message });
+          toast.error(failedTitle(`No console on ${node.name}`, error), { description: message });
         } finally {
           setOpening(null);
         }

@@ -25,6 +25,7 @@
  * functions rather than in a component's state updater.
  */
 
+import { isOutcomeUnknown, type RpcError } from '@/api/errors';
 import type { Job } from '@/api/types/core';
 import type { Hop, PingEcho, PortResult, ProbeRun, SweptHost } from '@/api/types/toolbox';
 
@@ -35,6 +36,16 @@ export interface Failure {
   code: string;
   /** The engine's own sentence, shown as it was written. */
   message: string;
+  /**
+   * The connection to Nocturne broke before it answered. That says nothing of
+   * the target, whatever the code is called.
+   */
+  unanswered?: boolean;
+}
+
+/** What is to be shown of a call for a probe that failed itself. */
+export function callFailure(error: RpcError): Failure {
+  return { code: error.code, message: error.message, unanswered: isOutcomeUnknown(error) };
 }
 
 export type Outcome =

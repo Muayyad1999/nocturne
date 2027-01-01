@@ -58,8 +58,10 @@ name for each.
   and the log says that it came twice.
 * The same name with another body is a mistake: `400`.
 * At most 32 MiB of answers are kept, in memory and nowhere else. Beyond that
-  the oldest go and their names stay; a repetition is then refused with `409
-  conflict`, and not carried out.
+  the oldest go and their names stay; a repetition is then refused with
+  `409`, and not carried out. The error says what an interface says itself when
+  an answer is lost (`code: "timeout"`, `details: {"outcome": "unknown"}`) and not
+  `conflict`, which means that the application refused and did nothing.
 * Keys typed into a terminal are kept apart from everything else, 50,000 names
   of each: busy typing does not push out the name of a payment.
 * An answer may hold a secret. When the vault is locked every kept answer goes at

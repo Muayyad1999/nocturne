@@ -126,6 +126,12 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
   let doubtStream: () => void = () => undefined;
   /** Whether the event stream stands, and with it, as far as anybody knows, the way to the server. */
   let isConnected = false;
+  /**
+   * Whether a call was answered since the last sign that the server is away. A
+   * proxy that lets no WebSocket through leaves the stream closed for ever
+   * beside calls that work, and a call may break while the stream is down.
+   */
+  let hasAnswered = false;
 
   /** Under way after a break: calls wait for it. */
   let proving: Promise<void> | null = null;
@@ -165,7 +171,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
     try {
       if (proving) await proving;
       const sentAt = performance.now();
-      const wasConnected = isConnected;
+      const wasThere = isConnected || hasAnswered;
       let response: Response;
       try {
         response = await fetch(rpcUrl, {
@@ -179,10 +185,11 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
         // If the server cannot be reached, perhaps the event stream is dead
         // as well and has not noticed.
         doubtStream();
+        hasAnswered = false;
         // The browser does not say whether the connection was refused or broke
         // under the call. While the server was there a moment ago, a change may
         // have reached it, and "try again" would be bad advice.
-        throw isChange && wasConnected ? unknownOutcomeError() : unreachableError();
+        throw isChange && wasThere ? unknownOutcomeError() : unreachableError();
       }
       flight.answering();
 
@@ -203,7 +210,14 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
         doubtStream();
       }
       // Transport-level failures carry the same envelope as application errors.
-      if (isEnvelope(reply)) return unwrapEnvelope(reply);
+      if (isEnvelope(reply)) {
+        hasAnswered = true;
+        return unwrapEnvelope(reply);
+      }
+      // A proxy that waited for the answer as long as it likes to (a minute, if
+      // nobody told it otherwise) or lost the server under way. The change may
+      // be done, or be at work still.
+      if (isChange && (response.status === 504 || (response.status >= 500 && wasThere))) throw unknownOutcomeError();
       if (!response.ok) throw errorFromStatus(response.status);
       return unwrapEnvelope(reply);
     } finally {
@@ -243,6 +257,7 @@ export function createHttpTransport({ baseUrl, token }: HttpTransportOptions): T
         clearTimeout(connectTimer);
         watch?.stop();
         watch = undefined;
+        if (isOpen) hasAnswered = false;
         isOpen = false;
         isConnected = false;
         if (!socket) return;

@@ -5,6 +5,7 @@
  * password is locked.
  */
 
+import { failedTitle } from '@/api/errors';
 import type { HostKeyRef } from '@/api/types/core';
 import { toast } from '@/design/Toast';
 import { lookAtHostKey } from './HostKeyDialog';
@@ -41,5 +42,5 @@ export function sayNotConnected(title: string, error: Failure & { message: strin
   const key = refusedKeyOf(error);
   if (key) lookAtHostKey(key);
   else if (isBehindTheVault(error)) openVaultGate();
-  else toast.error(title, { description: error.message });
+  else toast.error(failedTitle(title, error), { description: error.message });
 }

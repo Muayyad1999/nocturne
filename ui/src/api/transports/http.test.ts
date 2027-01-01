@@ -522,6 +522,40 @@ describe('http transport: events', () => {
     expect(await outcome('changes.apply')).toMatchObject({ code: 'unavailable' });
   });
 
+  it('does not call a change undone that a proxy gave up waiting for', async () => {
+    openAlive();
+    const outcome = (method: string) => transport.request(method, {}).then(undefined, (error: RpcError) => error);
+    const answer = (status: number) => vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(reply('<html></html>', status))));
+    for (const status of [502, 504]) {
+      answer(status);
+      expect(await outcome('changes.apply')).toMatchObject({ details: { outcome: 'unknown' } });
+      expect(await outcome('devices.list')).not.toHaveProperty('details.outcome');
+    }
+
+    // With the server away, a proxy that finds nobody has handed it to nobody;
+    // one that waited for a minute has.
+    FakeSocket.latest.drop();
+    answer(502);
+    expect(await outcome('changes.apply')).toMatchObject({ code: 'unavailable' });
+    answer(504);
+    expect(await outcome('changes.apply')).toMatchObject({ details: { outcome: 'unknown' } });
+  });
+
+  it('knows that the server is there by its answers, too, where no stream gets through', async () => {
+    open();
+    FakeSocket.latest.drop();
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(reply({ ok: true, result: null }))));
+    await transport.request('devices.list', {});
+    // The stream is tried again meanwhile, and refused as ever.
+    vi.advanceTimersByTime(RECONNECT_MIN_MS);
+    FakeSocket.latest.drop();
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(transport.request('changes.apply', {})).rejects.toMatchObject({ details: { outcome: 'unknown' } });
+    // That was the sign that it is away now.
+    await expect(transport.request('changes.apply', {})).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
   it('stops listening to the browser once it is closed', () => {
     const shut = open();
     shut();

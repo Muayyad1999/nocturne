@@ -11,7 +11,7 @@
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Address, AddressInput, ReserveParams, SavedAddress, Status } from '@/api/types/ipam';
-import type { RpcError } from '@/api/errors';
+import { failedTitle, type RpcError } from '@/api/errors';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
@@ -259,7 +259,7 @@ export function AddressDialog({
         {error && error.code !== 'invalid' && (
           <div className={styles.error}>
             <p className={styles.errorTitle}>
-              {error.code === 'conflict' ? 'That address is taken' : 'That record was refused'}
+              {error.code === 'conflict' ? 'That address is taken' : failedTitle('That record was refused', error)}
             </p>
             <p>{error.message}</p>
           </div>

@@ -28,6 +28,7 @@ pub(crate) struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    details: Option<Value>,
     header: Option<(HeaderName, HeaderValue)>,
 }
 
@@ -37,6 +38,7 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            details: None,
             header: None,
         }
     }
@@ -80,9 +82,14 @@ impl ApiError {
         }
     }
 
-    /// `409`: the request was carried out before.
-    pub(crate) fn conflict(message: impl Into<String>) -> ApiError {
-        ApiError::new(StatusCode::CONFLICT, "conflict", message)
+    /// `409`: the request was carried out before, and how it ended is not known
+    /// any more. Not the code `conflict`, which an application error means
+    /// differently: a screen reads that as "it was refused, nothing was done".
+    pub(crate) fn outcome_unknown(message: impl Into<String>) -> ApiError {
+        ApiError {
+            details: Some(json!({"outcome": "unknown"})),
+            ..ApiError::new(StatusCode::CONFLICT, "timeout", message)
+        }
     }
 
     /// `503`: the server cannot take this on right now.
@@ -98,7 +105,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({"ok": false, "error": {"code": self.code, "message": self.message}});
+        let mut error = json!({"code": self.code, "message": self.message});
+        if let Some(details) = self.details {
+            error["details"] = details;
+        }
+        let body = json!({"ok": false, "error": error});
         let mut response = (self.status, Json(body)).into_response();
         if let Some((name, value)) = self.header {
             response.headers_mut().insert(name, value);
@@ -155,7 +166,7 @@ mod tests {
             (ApiError::forbidden("no"), 403, "forbidden"),
             (ApiError::not_found("where"), 404, "not_found"),
             (ApiError::method_not_allowed("POST", "how"), 405, "invalid"),
-            (ApiError::conflict("again"), 409, "conflict"),
+            (ApiError::outcome_unknown("again"), 409, "timeout"),
             (ApiError::unavailable("later"), 503, "unavailable"),
             (ApiError::internal("oops"), 500, "internal"),
         ];

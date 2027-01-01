@@ -48,7 +48,7 @@ import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { readStored, storageKey, writeStored } from '@/lib/storage';
 import { rpc } from '@/api/client';
-import { RpcError } from '@/api/errors';
+import { failedTitle, RpcError } from '@/api/errors';
 import { Canvas, type Selection } from './Canvas';
 import { CableDialog } from './CableDialog';
 import { ConsoleDock, useLabConsoles } from './ConsoleDock';
@@ -251,7 +251,7 @@ export default function LabEditor({ id }: { id: string }) {
           // The simulator's refusal is the explanation: no free port, a port
           // already cabled, a node that has no console. Never paraphrased.
           setCableError(error.message);
-          if (!cabling) toast.error('That cable could not be made', { description: error.message });
+          if (!cabling) toast.error(failedTitle('That cable could not be made', error), { description: error.message });
         },
       },
     );
@@ -268,7 +268,7 @@ export default function LabEditor({ id }: { id: string }) {
     void rpc('labs.node.move', { lab_id: id, positions: { [node]: position } }).catch(
       (error: unknown) => {
         const message = error instanceof RpcError ? error.message : 'the position was not saved';
-        toast.error('The device moved back', { description: message });
+        toast.error(failedTitle('The device moved back', error), { description: message });
         void lab.refetch();
       },
     );

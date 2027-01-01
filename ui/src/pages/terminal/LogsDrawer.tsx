@@ -15,6 +15,7 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Eye, EyeOff, FileCheck2, FileText, Trash } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { rpc } from '@/api/client';
+import { failedTitle } from '@/api/errors';
 import { useHasMethod, useRpc } from '@/api/hooks';
 import type {
   SessionLogInfo,
@@ -240,7 +241,7 @@ function LogReader({ log, device, onBack, onDeleted }: LogReaderProps) {
   /** Read as written, for this log, since the person asked. */
   const [raw, setRaw] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ title: string; message: string } | null>(null);
   /** Only the latest request may put its answer on screen. */
   const request = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -305,13 +306,19 @@ function LogReader({ log, device, onBack, onDeleted }: LogReaderProps) {
       const result = await rpc<TerminalLogsDeleteResult>('terminal.logs.delete', { names: [log.name] });
       const failure = result.failed.find((entry) => entry.name === log.name) ?? result.failed[0];
       if (result.deleted === 0 || failure) {
-        setRefused(failure?.message ?? 'The engine did not delete it and did not say why.');
+        setRefused({
+          title: 'The log was not deleted',
+          message: failure?.message ?? 'The engine did not delete it and did not say why.',
+        });
         return;
       }
       toast.success('Log deleted', { description: log.name });
       onDeleted();
     } catch (error) {
-      setRefused(error instanceof Error ? error.message : 'The log could not be deleted.');
+      setRefused({
+        title: failedTitle('The log was not deleted', error),
+        message: error instanceof Error ? error.message : 'The log could not be deleted.',
+      });
     } finally {
       setDeleting(false);
     }
@@ -372,7 +379,7 @@ function LogReader({ log, device, onBack, onDeleted }: LogReaderProps) {
 
       {refused && (
         <p className={styles.refused} role="alert" data-testid="log-refused">
-          <b>The log was not deleted.</b> {refused}
+          <b>{refused.title}.</b> {refused.message}
         </p>
       )}
 

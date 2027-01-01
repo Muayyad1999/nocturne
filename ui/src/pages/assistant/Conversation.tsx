@@ -122,7 +122,7 @@ export function Conversation({ bootstrap, onAddProvider, variant }: Conversation
   const stop = () => {
     if (!chatId) return;
     void rpc<AiCancelled>('ai.cancel', { chat_id: chatId }).catch((failure: RpcError) => {
-      toast.error('The assistant could not be stopped', { description: failure.message });
+      toast.error(failedTitle('The assistant could not be stopped', failure), { description: failure.message });
     });
   };
 

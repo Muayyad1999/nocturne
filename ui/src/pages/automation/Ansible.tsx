@@ -21,6 +21,7 @@
 
 import { Download, FileCode, Play, Terminal } from 'lucide-react';
 import { useState } from 'react';
+import { failedTitle } from '@/api/errors';
 import { useRpcMutation } from '@/api/hooks';
 import type {
   AnsibleRunParams,
@@ -310,7 +311,7 @@ function RunPanel({
         {start.error !== null && (
           <div className={styles.refusal} role="alert">
             <h5>
-              <Icon icon={Terminal} size={13} /> Nothing was started
+              <Icon icon={Terminal} size={13} /> {failedTitle('Nothing was started', start.error)}
             </h5>
             <p>{start.error.message}</p>
           </div>

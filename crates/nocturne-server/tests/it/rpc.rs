@@ -532,7 +532,7 @@ async fn once_the_vault_is_locked_no_answer_from_before_is_given_again() {
     let (status, body) = create().await;
     assert_eq!(
         (status, &body["error"]["code"]),
-        (409, &json!("conflict")),
+        (409, &json!("timeout")),
         "{body}"
     );
     let devices = server.call("devices.list", Value::Null).await;

@@ -281,9 +281,13 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
     connection is known to be dead have 15 s (reads) and 30 s (changes). A read
     made then is asked anew, once, when the connection is back, because it may
     be waiting over one that is not.
-    A change whose connection broke under it, or in the middle of its answer, is
+    A change whose connection broke under it, or in the middle of its answer, or
+    for whose answer a proxy did not wait (`504`, and any other `5xx` that does
+    not carry Nocturne's own envelope), is
     reported the same way and at once: "may have been done or not", never "not
-    reachable, try again", unless the page knew already that the server was away.
+    reachable, try again", unless the page knew already that the server was away:
+    the stream is closed and no call has been answered since. (Where a proxy lets
+    no WebSocket through, the calls alone say that it is there.)
     Such an error has `details.outcome` `"unknown"` (`isOutcomeUnknown`); the
     headline a screen puts over a failure ("was not saved") goes through
     `failedTitle` or `failedLine`, which do not say it then, and

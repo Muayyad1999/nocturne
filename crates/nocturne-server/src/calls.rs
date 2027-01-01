@@ -377,7 +377,7 @@ impl Waiting {
             .map(|outcome| outcome.clone());
         match ended {
             Ok(Outcome::Answered(answer)) => answer.into_response(),
-            Ok(Outcome::Forgotten) => ApiError::conflict(
+            Ok(Outcome::Forgotten) => ApiError::outcome_unknown(
                 "this call was sent twice by the browser and carried out once; its answer is not \
                  kept any more. Look at what it changed, or ask again if it was a question",
             )
@@ -464,7 +464,7 @@ mod tests {
         }
         assert_eq!(
             read(again(begin(&calls, "old"))).await["error"]["code"],
-            "conflict"
+            "timeout"
         );
         assert_eq!(read(again(begin(&calls, "new"))).await["ok"], true);
     }
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(read(again(begin(&calls, "199"))).await["ok"], true);
         assert_eq!(
             read(again(begin(&calls, "0"))).await["error"]["code"],
-            "conflict"
+            "timeout"
         );
     }
 
@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(read(waiting).await["result"], "2", "who waits gets it");
         for id in ["ended", "running"] {
             let code = read(again(begin(&calls, id))).await["error"]["code"].clone();
-            assert_eq!(code, "conflict", "{id}");
+            assert_eq!(code, "timeout", "{id}");
         }
         assert_eq!(calls.others.lock().bytes, 0);
 
@@ -569,7 +569,10 @@ mod tests {
         for waiting in [waiting, during] {
             assert_eq!(read(waiting).await["result"], "hunter2");
         }
-        assert_eq!(read(again(ask())).await["error"]["code"], "conflict");
+        // And not `conflict`, which a screen would show as "nothing was done".
+        let repeated = read(again(ask())).await;
+        assert_eq!(repeated["error"]["code"], "timeout");
+        assert_eq!(repeated["error"]["details"], json!({"outcome": "unknown"}));
         assert_eq!(calls.others.lock().bytes, 0);
     }
 

@@ -15,6 +15,7 @@
 import { ClipboardList, History, Play, Terminal, Trash } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { failedTitle } from '@/api/errors';
 import { useRpcMutation } from '@/api/hooks';
 import type { DeleteRunsParams, Removed, Run, RunnerRunParams } from '@/api/types/automation';
 import { Badge } from '@/design/Badge';
@@ -151,7 +152,7 @@ export function RunTab({ onOpenRun }: RunTabProps) {
             {run.error !== null && (
               <div className={styles.refusal} role="alert">
                 <h5>
-                  <Icon icon={Terminal} size={13} /> Nothing was sent
+                  <Icon icon={Terminal} size={13} /> {failedTitle('Nothing was sent', run.error)}
                 </h5>
                 <p>{run.error.message}</p>
               </div>

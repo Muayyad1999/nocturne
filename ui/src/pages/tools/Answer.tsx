@@ -25,7 +25,7 @@
 
 import { Play } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { RpcError } from '@/api/errors';
+import { failedTitle, type RpcError } from '@/api/errors';
 import { useRpcMutation } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
 import { Button } from '@/design/Button';
@@ -36,6 +36,7 @@ import { Fields } from './Fields';
 import { Sections } from './Sections';
 import { blamed, type Spec } from './specs';
 import styles from './Tools.module.css';
+import { callFailure } from './probes';
 import { Absence, ProbeFailure } from './Unavailable';
 
 export interface AnswerProps {
@@ -132,7 +133,7 @@ export function AskedAnswer({ id, spec, form, devices, probe, what, footer }: An
         <AnswerSkeleton />
       ) : call.error ? (
         probe ? (
-          <ProbeFailure failure={{ code: call.error.code, message: call.error.message }} what={what ?? 'this probe'} />
+          <ProbeFailure failure={callFailure(call.error)} what={what ?? 'this probe'} />
         ) : (
           <Refusal error={call.error} />
         )
@@ -165,7 +166,7 @@ export function AskedAnswer({ id, spec, form, devices, probe, what, footer }: An
 export function Refusal({ error, beside }: { error: RpcError; beside?: string }) {
   return (
     <div className={styles.refusal} role="status">
-      <strong className={styles.refusalHead}>That input will not do</strong>
+      <strong className={styles.refusalHead}>{failedTitle('That input will not do', error)}</strong>
       <p className={styles.refusalWhy}>
         {beside === undefined
           ? error.message

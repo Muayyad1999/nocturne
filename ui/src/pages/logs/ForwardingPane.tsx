@@ -20,6 +20,7 @@
 
 import { Pencil, Plus, Send, Trash, Waypoints } from 'lucide-react';
 import { useState } from 'react';
+import { isOutcomeUnknown } from '@/api/errors';
 import type { Forwarder, LogsStatus } from '@/api/types/logs';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
@@ -57,6 +58,8 @@ interface TestOutcome {
   id: string;
   name: string;
   ok: boolean;
+  /** No answer came back, so nobody knows whether it was sent. */
+  unknown?: boolean;
   /** The engine's words on failure; ours on success, built from `{sent: true}`. */
   message: string;
 }
@@ -87,7 +90,7 @@ export function ForwardingPane({ capabilities, status }: ForwardingPaneProps) {
             message: `Sent: one test event was handed to “${forwarder.name}”. ${sentMeaning(forwarder.kind)} A test is not stored and not counted below.`,
           }),
         onError: (error) =>
-          setOutcome({ id: forwarder.id, name: forwarder.name, ok: false, message: error.message }),
+          setOutcome({ id: forwarder.id, name: forwarder.name, ok: false, unknown: isOutcomeUnknown(error), message: error.message }),
       },
     );
   };
@@ -251,7 +254,7 @@ export function ForwardingPane({ capabilities, status }: ForwardingPaneProps) {
           role={outcome.ok ? 'status' : 'alert'}
           data-testid="forward-test-outcome"
         >
-          {outcome.ok ? outcome.message : `“${outcome.name}” was not sent the test event: ${outcome.message}`}
+          {outcome.ok || outcome.unknown ? outcome.message : `“${outcome.name}” was not sent the test event: ${outcome.message}`}
         </p>
       )}
 

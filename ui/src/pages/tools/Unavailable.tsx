@@ -67,6 +67,20 @@ export interface ProbeFailureProps {
  * A probe that produced no result, and why. Never a number.
  */
 export function ProbeFailure({ failure, what }: ProbeFailureProps) {
+  if (failure.unanswered) {
+    return (
+      <div className={styles.failure} data-about="machine" role="status">
+        <span className={styles.failureHead}>
+          <Icon icon={Ban} size={15} />
+          No answer came back
+        </span>
+        <p className={styles.failureWhy}>{failure.message}</p>
+        <p className={styles.failureMeaning}>
+          This says nothing about the target. If the probe ran, its result is in the probe history.
+        </p>
+      </div>
+    );
+  }
   const { headline, aboutThisMachine } = failureWords(failure.code);
   const sent = nothingWasSent(failure.code);
   return (

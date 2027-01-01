@@ -506,3 +506,39 @@ async fn drive<C>(
         tracing::debug!(%remote, %err, "connection ended with an error");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calls::{Answer, Begun};
+    use axum::response::IntoResponse;
+    use serde_json::json;
+
+    /// Who cannot keep up with the events is told how many it missed, not which.
+    #[tokio::test]
+    async fn a_lock_that_was_missed_among_dropped_events_counts_as_one() {
+        let calls = Calls::default();
+        let begin = || calls.begin("devices.create", "a", b"body").unwrap();
+        let Begun::New(ticket, _) = begin() else {
+            panic!("nothing was called yet");
+        };
+        ticket.finish(Answer::of("kept".into_response()).await);
+
+        let (bus, events) = broadcast::channel(1);
+        for topic in ["vault.changed", "devices.changed"] {
+            bus.send(Event {
+                topic: topic.to_owned(),
+                payload: json!({"state": "locked"}),
+                at: 1,
+            })
+            .unwrap();
+        }
+        drop(bus);
+        forget_when_locked(events, calls.clone(), CancellationToken::new()).await;
+
+        let Begun::Again(waiting) = begin() else {
+            panic!("it would be carried out twice");
+        };
+        assert_eq!(waiting.answer().await.status(), 409);
+    }
+}
