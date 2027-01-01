@@ -358,8 +358,8 @@ pub static CHECKS: &[Check] = &[
             First-hop redundancy (HSRP/VRRP/GLBP virtual addresses, their interfaces and their \
             virtual MACs) and anycast addresses are not duplicates and are excluded. Where \
             Nocturne could not read whether a device shares the address on purpose, or not tell \
-            whether the devices are on one network (they are at different sites, or more than two \
-            have it), the finding says so and is less severe. Two entries with one serial number \
+            whether two of the devices are on one network (they have no site in common, and no \
+            table it has read shows both on one segment), the finding says so and is less severe. Two entries with one serial number \
             and an address in common are one device entered twice, which is a low finding of its \
             own.",
         not_evaluated: "No interface addresses and no ARP table collected, or a device whose data \

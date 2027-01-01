@@ -68,10 +68,12 @@ Events: `insights.changed`, `jobs.changed`, `settings.changed`,
   3 h ago", and its colour is the age of the *oldest* answer (`answeredAt`).
   Devices that joined the inventory since, and a network no scan has covered
   whole yet, get a sentence with a "Scan every device" action.
-* **An ended finding says how it ended.** "Two scans in a row did not find it"
+* **An ended finding says how it ended.** "Two readings in a row did not show it"
   and "the class is not on WAN1 any more" are different news. The card has it
   as its first line, the drawer in the record; findings that ended before the
-  engine recorded it say nothing rather than something general.
+  engine recorded it say nothing rather than something general. One that the
+  last reading did not show is still open, and says so with the time and what
+  ends it (`waiting`): another scan of the same data does not.
 * **Evidence is on the card.** A finding with no evidence on screen is an
   accusation; where a finding carries none, the card says so in `--warn` rather
   than showing an empty box.

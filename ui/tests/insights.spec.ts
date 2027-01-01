@@ -917,3 +917,54 @@ test('the findings and the coverage survive a reload, and the command palette ca
 
   expect(console.messages).toEqual([]);
 });
+
+// Last, because it repairs the fault the tests above look at.
+test('one that the last reading did not show says what ends it, and ends with the next', async ({
+  page,
+  request,
+}) => {
+  const console = watchConsole(page);
+  const rpc = rpcFor(request, backend);
+  const read = async () =>
+    finished(rpc, await rpc<{ job_id: string }>('collect.run', { device_ids: DEVICES }));
+  const scan = async () =>
+    finished(rpc, await rpc<{ job_id: string }>('insights.scan', {}));
+  await openApp(page, '/insights', { backend });
+  const duplex = card(page, DUPLEX_TITLE);
+  await expect(duplex).toBeVisible();
+
+  // Repaired at the switch, which restarts; read when its uplink is back, and
+  // scanned more than once.
+  const labs = await rpc<{ id: string }[]>('labs.list', {});
+  await rpc('labs.node.config_set', {
+    lab_id: labs[0]?.id,
+    node: 'ACC1',
+    startup: ACC1.replace(' duplex half', ' duplex full'),
+  });
+  await expect
+    .poll(
+      async () => {
+        await read();
+        const uplink = (await interfaces(rpc, 'Campus/ACC1')).find(
+          (entry) => entry.name === 'GigabitEthernet0/1',
+        );
+        return uplink?.oper_up === true && uplink.duplex;
+      },
+      { timeout: 120_000 },
+    )
+    .toBe('full');
+  await scan();
+  await scan();
+  await expect(duplex).toContainText(
+    /Not found in the last reading \(.+\); ends with the next one that does not find it\./,
+  );
+  await duplex.getByRole('button', { name: 'Details' }).click();
+  await expect(page.getByRole('dialog')).toContainText('ends with the next one');
+  await page.keyboard.press('Escape');
+
+  await read();
+  await scan();
+  await expect(duplex).toHaveCount(0);
+
+  expect(console.messages).toEqual([]);
+});

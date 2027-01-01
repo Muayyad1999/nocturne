@@ -26,6 +26,7 @@ import {
   severityTone,
   stateLabel,
   stateTone,
+  waiting,
 } from './insight';
 import styles from './Findings.module.css';
 
@@ -82,6 +83,8 @@ export function FindingDrawer({
   }
   const ended = ending(insight);
   if (ended !== null) facts.push({ label: 'How it ended', value: ended });
+  const waits = waiting(insight);
+  if (waits !== null) facts.push({ label: 'Last reading', value: waits });
   if (insight.dismissed_at != null) {
     facts.push({ label: 'Dismissed', value: formatTimestamp(insight.dismissed_at) });
   }

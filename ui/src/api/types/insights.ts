@@ -18,9 +18,10 @@
  *    findings and no coverage has told you nothing.
  * 2. **A finding keeps its `id` across scans.** That is what makes its
  *    history, its dismissal and its alert stick to it. It resolves itself
- *    after two consecutive scans that looked at it and did not find it, or at
- *    once when what it was about is not there any more; `ended` says which,
- *    and `occurrences` counts how many separate times it has come back.
+ *    after two readings of its device in a row that do not show it (two scans
+ *    where samples or log lines decide), or when what it was about is not
+ *    there any more; `ended` says which, and `occurrences` counts how many
+ *    separate times it has come back.
  */
 
 // --------------------------------------------------------------------- model
@@ -93,6 +94,8 @@ export interface Insight {
   resolved_at?: number;
   /** With `resolved`: how it ended, as the end of a sentence. Absent on findings that ended before this was recorded. */
   ended?: string;
+  /** While the finding waits for the second reading without it: as of when the first one was. */
+  not_found_at?: number;
   /** When a dismissal ends; absent while `dismissed` means for good. */
   dismissed_until?: number;
   dismissed_at?: number;

@@ -19,6 +19,7 @@ import {
   STALE_MS,
   storedThresholdProblem,
   verdict,
+  waiting,
   WHOLE_U32,
   WHOLE_U64,
   word,
@@ -224,6 +225,16 @@ describe('a finding’s history', () => {
     );
     expect(ending(insight({ state: 'resolved' }))).toBeNull();
     expect(ending(insight({ state: 'open', ended }))).toBeNull();
+  });
+
+  it('says what one that the last reading did not show is waiting for, until it is over', () => {
+    const not_found_at = new Date(2026, 11, 25, 4, 10).getTime();
+    expect(waiting(insight({ not_found_at }))).toMatch(
+      /^Not found in the last reading \(.*2026.*\); ends with the next one that does not find it\.$/,
+    );
+    expect(waiting(insight({ state: 'dismissed', not_found_at }))).not.toBeNull();
+    expect(waiting(insight())).toBeNull();
+    expect(waiting(insight({ state: 'resolved', not_found_at }))).toBeNull();
   });
 
   it('marks a problem that came back as a repeat rather than a discovery', () => {

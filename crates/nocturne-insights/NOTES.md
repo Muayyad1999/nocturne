@@ -56,8 +56,10 @@ Clippy clean with `-D warnings`; no `unsafe`. Run the suite for the count.
   `duplex_mismatch` (the half-duplex end) and `native_vlan_mismatch` (the end left on the platform
   default), because that is the end the fix belongs on. The other end is in `related`, and
   `insights.list {device_id}` matches both.
-- "Two consecutive scans" counts only scans that *evaluated* the check for that device. A device
-  that drops out of collection never resolves its own findings.
+- A finding ends after two *readings* without it, and only readings that *evaluated* the check for
+  that device count. `judges` in the catalogue says which documents a check goes by; `readings.rs`
+  compares their times, on every device the finding names. A new check that reads collected data and
+  leaves `judges` empty ends its findings after two scans of one listing.
 - A suggested fix carries `config_lines` only where the fix is exactly right for that platform and
   that device; otherwise text and read-only commands. Trunk edits only ever use
   `switchport trunk allowed vlan add …`, never a restated list.

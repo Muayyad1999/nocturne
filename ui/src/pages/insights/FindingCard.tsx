@@ -33,6 +33,7 @@ import {
   severityTone,
   stateLabel,
   stateTone,
+  waiting,
 } from './insight';
 import styles from './Findings.module.css';
 
@@ -60,6 +61,7 @@ export function FindingCard({
   const fixable = (insight.suggestion?.config_lines?.length ?? 0) > 0;
   const dismissed = dismissal(insight);
   const ended = ending(insight);
+  const waits = waiting(insight);
 
   return (
     <article className={styles.card} data-tone={severityTone(insight.severity)}>
@@ -118,6 +120,7 @@ export function FindingCard({
               <span className={styles.suggestionLabel}>Over:</span> {ended}
             </p>
           )}
+          {waits !== null && <p className={styles.ended}>{waits}</p>}
           <p className={styles.detail}>{insight.detail}</p>
           {insight.suggestion && (
             <p className={styles.suggestion}>

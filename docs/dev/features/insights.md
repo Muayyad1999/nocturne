@@ -47,7 +47,7 @@ is a network of its own):
 All other checks judge one device by itself. Adding, running or deleting a lab
 changes no finding about a real device: none appears, none goes, none reads
 differently. A finding that only a twin caused is closed like any other, after
-two scans that judged the device. `lab` on an insight is true for every
+two readings that judged the device. `lab` on an insight is true for every
 simulated device, and `include_lab: false` leaves the same ones out.
 
 ## Model and RPC (contract)
@@ -65,7 +65,8 @@ struct Insight { id,                               // stable: hash of (check, de
     related: Vec<{device_id, subject}>,            // the other end of the link, the other holder of the IP
     state: open|dismissed|resolved,
     first_seen, last_seen, resolved_at?, dismissed_until?, lab: bool,
-    ended: Option<String> }                        // with `resolved`: how it ended, as the end of a sentence ("the class is not on WAN1 any more"); absent on findings that ended before it was recorded
+    ended: Option<String>,                         // with `resolved`: how it ended, as the end of a sentence ("the class is not on WAN1 any more"); absent on findings that ended before it was recorded
+    not_found_at: Option<i64> }                    // while it waits for the second reading without it: as of when the first one was
 ```
 
 | Method | Params → Result |
@@ -85,10 +86,32 @@ A scan says one of five things about a finding that is open: it is there, it
 is not there, it cannot be judged, what it was about is gone, or — of a check
 or a device that was not part of the scan — nothing.
 
-* **Not there, twice in a row.** A finding that two consecutive scans looked
-  for and did not find is `resolved`: one clean reading can be a bad one.
-  `ended`: "two scans in a row looked and did not find it any more". *Looked
-  for* means judged: a check that decided for a device and could not judge one
+* **Not there, in two readings in a row.** One clean reading can be a bad one,
+  and scanning it again is not another look at the network: every collection
+  starts a scan, and so does everybody who presses the button. A scan therefore
+  counts only when **every document the check goes by** (`judges` in the
+  catalogue: the interfaces, the neighbours, the configuration, …) was read
+  later than what the last one that counted went by, on the finding's device and
+  on every device it names. `ended`: "two readings in a row did not show it any
+  more". In between, `not_found_at` says as of when the first of the two was
+  (its oldest document), and the card and the drawer say "Not found in the last
+  reading (2026-12-25 04:10:00); ends with the next one that does not find it".
+  Somebody who has just repaired it reads the device and scans, twice, or
+  dismisses the finding. What to know about it:
+  * a configuration counts as read when a backup last read it, changed or not
+    (`config.devices`), so a finding that goes by one waits for two backups;
+  * the documents are counted from the first scan without the finding on. A
+    setting that makes a finding pointless (a threshold, labs that are left out
+    of a comparison) ends it with the next reading;
+  * what samples of monitoring or a line in the log prove, and a backup that was
+    taken, are about now and not about a reading: two scans, as it always was
+    (`ended`: "two scans in a row looked and did not find it any more"). Those
+    are `interface_flapping`, `high_utilisation`, `high_cpu`, `high_memory`,
+    `high_temperature`, `qos_class_dropping`, `no_recent_backup`, and an
+    `err_disabled` port the log says was usable since;
+  * a clean scan counted by a version before this one is not the first of two.
+
+  *Looked for* means judged: a check that decided for a device and could not judge one
   thing on it (a QoS class measured too briefly since a gap in its samples, a
   port whose samples stopped, one link of several whose far end was not
   collected) holds that one thing. Its finding is neither seen again
@@ -98,14 +121,14 @@ or a device that was not part of the scan — nothing.
   first scan that knows it, and says so: a port that two readings of its
   device's interfaces in a row do not have (one can be cut short, and however
   often that one is scanned, the finding is held until the next), a class
-  monitoring no longer lists on its port (`monitor.qos`, where the last read of
-  the device worked and placed every class), a change made outside Nocturne
+  monitoring did not list on its port at two reads in a row (`monitor.qos`, where
+  the read of the device worked and placed every class), a change made outside Nocturne
   that is older than it is reported for. A list that came back empty is no
   news: a device that answered with no interfaces at all has not lost them.
 * **Nothing to judge.** A check that has nothing to look at on a device — no
   port in err-disabled, no VTY line, a device type that prints no configuration
   — has not reached a verdict, and its findings there end like any other that
-  is not there, after two scans. In the coverage it counts as not evaluated,
+  is not there, after two readings. In the coverage it counts as not evaluated,
   with that reason. Two absences are not that, and hold the finding: what a
   configuration lacks that does not close with `end` (one that was cut short has
   lost its VTY lines first), and a link that is left out because two entries
@@ -118,7 +141,8 @@ or a device that was not part of the scan — nothing.
   that port is down because nothing is plugged into it. A dismissal that runs
   out is noticed here as well, though no scan finds the problem anew.
 * **Not judged for a week.** A hold is for a gap and not for ever. A finding
-  nothing could judge for seven days is over, and `ended` says since when and
+  nothing could judge for seven days, or that the last reading did not show and
+  whose device nobody has read again for seven days, is over, and `ended` says since when and
   why ("no scan since 2026-12-25 04:10 UTC could say whether it is still so (no
   interface data collected), so it is not kept open any longer; it comes back
   if it is found again"). One that somebody dismissed stays dismissed, and one
@@ -301,13 +325,30 @@ Layer 3
     devices with different serial numbers (an anycast gateway: a MAC address
     that two machines have was given to them), and the same address in two
     VRFs.
-  * *A clash* (**critical**) is said only where both holders could have shown
-    that they share it and did not: an IOS-style configuration is stored, or
-    the platform shows such a group as an interface — and the two may well be
-    on one network. They may not where the devices stand at different sites, or
-    where there are more than two: every router a provider hands out has one
-    and the same address on the customer's side. That is one **medium** finding
-    that says it could not tell. So is one address with one MAC address on
+  * *A clash* (**critical**) is said only where every holder could have shown
+    that it shares the address and did not (an IOS-style configuration is
+    stored, or the platform shows such a group as an interface), **and**
+    something says that two of them are on one network. How many there are says
+    nothing: every router a provider hands out has one and the same address on
+    the customer's side, and two of those are as little a clash as three
+    hundred. What says so, and is named in the evidence ("On one network"):
+    * they have the same site;
+    * the ARP table of one device has the MAC addresses of both on one
+      interface;
+    * one device has learned the MAC addresses of both in one VLAN, or on one
+      bridge;
+    * the neighbour table of one device has both on one port, each heard from
+      the very interface that has the address;
+    * they are cabled together by ports without an address of their own, and both
+      have it in the same VLAN.
+
+    Each of these is asked of the **interface that has the address**. A
+    provider's router hears the uplinks of all its customers on one access
+    network, and that says nothing about the networks behind them. A switch that
+    has one MAC address for all its VLANs is heard in the VLAN it was heard in,
+    and tables older than `stale_data_hours` say where things were then.
+    Without any of it, it is one **medium** finding that says it could not tell,
+    for two holders as for more; giving the devices their site settles it. So is one address with one MAC address on
     devices whose serial numbers are not all known: one device entered twice
     looks like that, and nobody is told to renumber it.
   * *Not known* (**medium**) is everything else: "10.0.0.1/24 is on both SW1
@@ -506,9 +547,12 @@ scan).
 
 Table-driven per check with hand-built collected rows and configs; the
 "not enough data" path of each; stable ids across scans; resolve after two
-clean scans, and never on scans that could not judge the subject; over at once
-when what it was about is gone, a port that one listing lacks held and one that
-two lack over, and after a week that could not judge it;
+clean readings, never after two scans of one, never while a document of either
+end is still the old one, never on scans that could not judge the subject, and
+after two scans where a line in the log proves it; a port or a class that one
+reading lacks held and one that two lack over; over after a week that could not
+judge it; what puts two holders of an address on one network, each kind of
+evidence and the case next to it that is none;
 every row of the table under [Alerts](#alerts), with a stand-in for the monitor
 (`tests/alerts.rs`) and once with the real one, from the cable to the change
 that repairs it (`nocturne-suite/tests/findings.rs`); dismiss

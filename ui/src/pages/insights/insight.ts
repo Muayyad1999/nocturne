@@ -24,6 +24,7 @@ import type {
 } from '@/api/types/insights';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
+import { formatTimestamp } from '@/lib/time';
 
 // ---------------------------------------------------------------- severity
 
@@ -330,6 +331,16 @@ export function isRepeat(insight: Insight): boolean {
 export function ending(insight: Insight): string | null {
   const ended = insight.state === 'resolved' ? (insight.ended ?? '') : '';
   return ended === '' ? null : `${ended.charAt(0).toUpperCase()}${ended.slice(1)}.`;
+}
+
+/**
+ * What a finding waits for that the last reading of its device did not show.
+ * Scanning again changes nothing about it, and somebody who has just repaired
+ * the thing has to be told that reading again does. `null` for every other.
+ */
+export function waiting(insight: Insight): string | null {
+  if (insight.state === 'resolved' || insight.not_found_at == null) return null;
+  return `Not found in the last reading (${formatTimestamp(insight.not_found_at)}); ends with the next one that does not find it.`;
 }
 
 /**
