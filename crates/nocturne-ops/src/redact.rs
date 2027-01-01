@@ -19,27 +19,12 @@
 //! A redactor lives for one item. Its placeholder table is never stored, so
 //! what was replaced cannot be recovered from the item.
 //!
-//! One thing the engine does not do for itself is done here: **a placeholder
-//! is kept whole**. The engine applies its rules one after another to the
-//! same text, so a rule meets the placeholders the rules before it made —
-//! and a device type's pattern for `secret: value` finds exactly that inside
-//! `<secret:1>`, takes `1>` for a credential and leaves `<secret:<secret:2>`
-//! behind. Nothing leaks, but the item no longer says which values were the
-//! same, and it is not what anybody would call evidence. So placeholders are
-//! set aside while rules run ([`shield`]), and a pattern that can match
-//! inside one runs in a pass of its own, before any other rule has made any
-//! ([`EvidenceRedactor::rules`]).
-//!
-//! And one thing is done differently from a chat: **a device type's pattern
-//! is applied to one line at a time.** The patterns are written for a line
-//! of configuration, and several of them say so with a `$` that only means
-//! "end of line" when the text is one line. Given a whole transcript, a
-//! pattern for `password: value` reads the device's `Password:` prompt, steps
-//! over the line break and takes the first word of the next line — the
-//! prompt and the command typed at it — for the password. That hides no
-//! secret and turns `SW1#show clock` into a placeholder wherever it occurs.
-//! Only the engine's own rules see the text whole, for the one thing that
-//! really spans lines: a private key.
+//! The engine reads line by line, keeps a placeholder whole that is in the
+//! text already, and knows a key from its first marker to its last. Two
+//! things are left to do here, because evidence is a piece of a longer text
+//! more often than not: what was typed after a prompt the engine does not
+//! take for one, and a key an edge of the selection cut off under the
+//! timestamps of a session log ([`EvidenceRedactor::text`]).
 //!
 //! The assistant builds the same thing for a chat
 //! (`nocturne-assistant/src/redact.rs`), and the terminal feature holds the
@@ -49,7 +34,7 @@
 //! profiles and the vault it reads.
 
 use nocturne_ai::Redactor;
-use nocturne_ai::redact::RedactionTable;
+use nocturne_ai::redact::{RedactionTable, begins_key, ends_key};
 use nocturne_app::vault::VaultState;
 use nocturne_app::{App, AppError, AppResult, credentials, profiles};
 use regex::Regex;
@@ -86,14 +71,8 @@ const HIGHEST_PLAUSIBLE: u32 = u32::MAX / 2;
 const SHORTEST_SEARCHED: usize = 6;
 
 pub struct EvidenceRedactor {
-    /// The engine's own rules and nothing else, for what spans lines.
-    plain: Redactor,
-    /// Device-type patterns that can match inside a placeholder, each with
-    /// a redactor of its own. Usually none or one.
-    apart: Vec<(Regex, Redactor)>,
-    /// Every other device-type pattern and the engine's own rules. Its table
-    /// is the item's table: the others are brought into step with it before
-    /// they are used and it with them afterwards.
+    /// The engine's own rules and every device type's. Its table is the
+    /// item's table.
     redactor: Redactor,
     /// Values held by the vault. They are secrets for as long as this lives,
     /// which is one call.
@@ -128,21 +107,10 @@ impl EvidenceRedactor {
                 "a device type's secret pattern does not compile; evidence is redacted without it"
             );
         }
-        let (apart, together): (Vec<&String>, Vec<&String>) = usable
-            .into_iter()
-            .partition(|pattern| matches_inside_a_placeholder(pattern));
-        let build = |patterns: &[&String]| {
+        EvidenceRedactor {
             // Every pattern here compiled a moment ago; the engine's own
             // rules are what is left if it disagrees.
-            Redactor::with_rules(patterns).unwrap_or_default()
-        };
-        EvidenceRedactor {
-            plain: Redactor::new(),
-            apart: apart
-                .iter()
-                .filter_map(|pattern| Some((Regex::new(pattern).ok()?, build(&[*pattern]))))
-                .collect(),
-            redactor: build(&together),
+            redactor: Redactor::with_rules(&usable).unwrap_or_default(),
             known,
         }
     }
@@ -158,53 +126,6 @@ impl EvidenceRedactor {
                 .map(|value| Zeroizing::new(value.to_string()))
                 .collect(),
         )
-    }
-
-    /// Run `other` over `text` with the placeholders in it set aside, as
-    /// part of this item: one value gets one placeholder whichever redactor
-    /// found it.
-    fn pass(&self, other: &Redactor, text: &str) -> String {
-        let (shielded, held) = shield(text);
-        other.import(self.redactor.export());
-        let redacted = other.redact(&shielded);
-        self.redactor.import(other.export());
-        unshield(redacted, &held)
-    }
-
-    /// The engine's own rules over the whole text: what spans lines.
-    fn across_lines(&self, text: &str) -> String {
-        self.pass(&self.plain, text)
-    }
-
-    /// Every rule, over one line, keeping the placeholders in it whole.
-    ///
-    /// The patterns that can match inside a placeholder go first, one pass
-    /// each, so that none of them ever meets a placeholder: those already in
-    /// the line are set aside for the pass, and no other rule has made any
-    /// yet.
-    fn rules(&self, line: &str) -> String {
-        let mut current = line.to_string();
-        for (pattern, apart) in &self.apart {
-            // Most lines have nothing for it, and then the pass is skipped:
-            // the engine's own rules run with the last one in any case.
-            if pattern.is_match(&shield(&current).0) {
-                current = self.pass(apart, &current);
-            }
-        }
-        let (shielded, held) = shield(&current);
-        unshield(self.redactor.redact(&shielded), &held)
-    }
-
-    /// [`EvidenceRedactor::rules`] for each line of `text`.
-    fn line_by_line(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                out.push('\n');
-            }
-            out.push_str(&self.rules(line));
-        }
-        out
     }
 
     /// Device output, a session log, or text a person selected.
@@ -225,37 +146,31 @@ impl EvidenceRedactor {
         // standing for two different values in the same item.
         self.start_above(highest_placeholder(text));
 
-        let whole = self.spanning(text);
+        let whole = self.rules(text);
         let mut out = String::with_capacity(whole.len());
         for (index, line) in whole.split('\n').enumerate() {
             if index > 0 {
                 out.push('\n');
             }
-            out.push_str(&self.after_prompts(&self.rules(line)));
+            out.push_str(&self.after_prompts(line));
         }
         self.values(&out)
     }
 
-    /// What spans lines: a whole key, which the engine's rules replace from
-    /// its first marker to its last, and one that an edge cut off, which
-    /// they would not see.
-    fn spanning(&self, text: &str) -> String {
+    /// Every rule, and a key that an edge of the text cut off.
+    fn rules(&self, text: &str) -> String {
+        if !text.contains("-----") {
+            return self.redactor.redact(text);
+        }
         let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
         hide_cut_off_keys(&mut lines);
-        self.across_lines(&lines.join("\n"))
+        self.redactor.redact(&lines.join("\n"))
     }
 
     /// A title, a note, a name: the rules and the known values, nothing
     /// about transcripts.
-    ///
-    /// A title is one line. A string out of a chart, out of recorded
-    /// parameters or out of a drawing is whatever its source put there, so
-    /// one that has several lines is searched for what spans them too.
     pub fn line(&self, text: &str) -> String {
-        if text.contains('\n') {
-            return self.values(&self.line_by_line(&self.spanning(text)));
-        }
-        self.values(&self.line_by_line(text))
+        self.values(&self.rules(text))
     }
 
     /// Every string inside a JSON value. Keys are left alone: they are this
@@ -374,7 +289,7 @@ impl EvidenceRedactor {
         // Last first: a change made further right leaves the earlier
         // positions where they were.
         for at in restarts(&line).into_iter().rev() {
-            let redacted = self.rules(&line[at..]);
+            let redacted = self.redactor.redact(&line[at..]);
             if redacted != line[at..] {
                 line.truncate(at);
                 line.push_str(&redacted);
@@ -473,107 +388,6 @@ fn distinctive(value: &str) -> bool {
     kinds.into_iter().filter(|present| *present).count() >= 2
 }
 
-/// Whether a device type's pattern would find a secret inside a placeholder
-/// (`<secret:7>`), which is how one gets cut in two.
-fn matches_inside_a_placeholder(pattern: &str) -> bool {
-    let Ok(rule) = Regex::new(pattern) else {
-        return false;
-    };
-    [
-        "<secret:7>",
-        "<secret:7:weak>",
-        "key <secret:7> 7",
-        "\"<secret:7>\"",
-    ]
-    .iter()
-    .any(|probe| {
-        rule.captures_iter(probe).any(|found| {
-            let taken = found
-                .name("secret")
-                .or_else(|| found.get(0))
-                .map_or("", |taken| taken.as_str());
-            // Taking the whole placeholder is harmless: the engine sees
-            // that it is one and leaves it. Taking a piece of it is not.
-            !taken.is_empty() && !taken.contains("<secret:")
-        })
-    })
-}
-
-/// The two ends of what a placeholder is replaced by while rules run. Made
-/// only of characters the engine takes for an already masked value, so a
-/// rule that captures one leaves it alone.
-const SHIELD_OPEN: &str = "*X*x*";
-const SHIELD_CLOSE: &str = "*x*X*";
-const SHIELD_DIGITS: usize = 16;
-
-/// Set the placeholders in `text` aside. Returns the text with each replaced
-/// by a stand-in no rule can read anything into, and what each stands for.
-fn shield(text: &str) -> (String, Vec<(String, String)>) {
-    const OPEN: &str = "<secret:";
-    // Text that already holds a stand-in could not be put back together
-    // unambiguously. It is left as it is.
-    if !text.contains(OPEN) || text.contains(SHIELD_OPEN) {
-        return (text.to_string(), Vec::new());
-    }
-    let mut held: Vec<(String, String)> = Vec::new();
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(found) = rest.find(OPEN) {
-        out.push_str(&rest[..found]);
-        let candidate = &rest[found..];
-        let digits = candidate[OPEN.len()..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .count();
-        let after = &candidate[OPEN.len() + digits..];
-        let length = match (
-            digits,
-            after.strip_prefix(":weak>"),
-            after.strip_prefix('>'),
-        ) {
-            (0, _, _) => None,
-            (_, Some(_), _) => Some(OPEN.len() + digits + ":weak>".len()),
-            (_, None, Some(_)) => Some(OPEN.len() + digits + 1),
-            _ => None,
-        };
-        // Something that only begins like a placeholder is ordinary text.
-        let Some(length) = length.filter(|_| held.len() < (1 << SHIELD_DIGITS)) else {
-            out.push_str(OPEN);
-            rest = &candidate[OPEN.len()..];
-            continue;
-        };
-        let token = &candidate[..length];
-        let index = match held.iter().position(|(_, known)| known == token) {
-            Some(index) => index,
-            None => {
-                let number: String = (0..SHIELD_DIGITS)
-                    .rev()
-                    .map(|bit| if held.len() >> bit & 1 == 1 { 'X' } else { 'x' })
-                    .collect();
-                held.push((
-                    format!("{SHIELD_OPEN}{number}{SHIELD_CLOSE}"),
-                    token.to_string(),
-                ));
-                held.len() - 1
-            }
-        };
-        out.push_str(&held[index].0);
-        rest = &candidate[length..];
-    }
-    out.push_str(rest);
-    (out, held)
-}
-
-/// Put the placeholders back.
-fn unshield(mut text: String, held: &[(String, String)]) -> String {
-    for (stand_in, token) in held {
-        if text.contains(stand_in.as_str()) {
-            text = text.replace(stand_in.as_str(), token);
-        }
-    }
-    text
-}
-
 /// Where a typed command may begin inside a line: after a session log's
 /// timestamp, and after each of the first few characters a prompt can end in.
 fn restarts(line: &str) -> Vec<usize> {
@@ -594,14 +408,6 @@ fn restarts(line: &str) -> Vec<usize> {
     );
     at.retain(|index| *index < line.len());
     at
-}
-
-fn begins_key(line: &str) -> bool {
-    line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----")
-}
-
-fn ends_key(line: &str) -> bool {
-    line.contains("-----END ") && line.contains("PRIVATE KEY-----")
 }
 
 /// A line of a session log without the timestamp it was written under.
@@ -862,7 +668,14 @@ fn xml_escaped(text: &str, attribute: bool) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
+#[cfg(test)]
 mod tests {
+    use super::secrets::{
+        PLACES, Place, Wanted, corpus, hold, hold_together, leaves_ordinary_lines,
+    };
     use super::*;
     use pretty_assertions::assert_eq;
 
@@ -995,15 +808,6 @@ mod tests {
 
     #[test]
     fn a_placeholder_is_never_cut_in_two_by_a_pattern_that_reads_it_as_a_secret() {
-        assert!(matches_inside_a_placeholder(
-            r"(?i)\b(?:secret|token)\s*[=:]\s*(?P<secret>\S+)"
-        ));
-        assert!(!matches_inside_a_placeholder(
-            r"\bwidget (?:secret|password) (?P<secret>\S+)"
-        ));
-        // Taking a whole placeholder is not cutting one.
-        assert!(!matches_inside_a_placeholder(r"key (?P<secret>\S+) \d"));
-
         let redactor = with_a_pattern_that_reads_placeholders(&["V4ultOnlyValue"]);
         let redacted = redactor.text(
             "SW1(config)#widget secret Fr0mThePattern\n\
@@ -1024,12 +828,12 @@ mod tests {
         // came with the text is as it came.
         let lines: Vec<&str> = redacted.lines().collect();
         assert_eq!(lines[1], "SW1(config)#enable secret 5 <secret:4>");
-        let (stripped, held) = shield(&redacted);
+        let holes = super::secrets::holes(&redacted);
         assert!(
-            !stripped.contains("<secret:"),
+            !holes.contains("<secret:"),
             "a broken placeholder: {redacted}"
         );
-        assert_eq!(held.len(), 5, "five different values: {redacted}");
+        assert_eq!(holes.matches("@@").count(), 6, "{redacted}");
         // The same value has the same placeholder wherever it stands, and
         // no new placeholder took the number of the one that came with the
         // text.
@@ -1082,34 +886,6 @@ mod tests {
         assert_eq!(
             redactor.line("token — last 11 lines"),
             "token — last 11 lines"
-        );
-    }
-
-    #[test]
-    fn placeholders_are_set_aside_and_put_back_exactly() {
-        let text = "a <secret:1> b <secret:22:weak> c <secret:1> <secret:x> <secret:9 <secret:>";
-        let (shielded, held) = shield(text);
-        assert_eq!(
-            held.iter()
-                .map(|(_, token)| token.as_str())
-                .collect::<Vec<_>>(),
-            ["<secret:1>", "<secret:22:weak>"],
-            "only what really is a placeholder, each once"
-        );
-        assert!(
-            shielded.contains("<secret:x> <secret:9 <secret:>"),
-            "{shielded}"
-        );
-        assert!(!shielded.contains("<secret:1>") && !shielded.contains("<secret:22"));
-        assert!(
-            held.iter()
-                .all(|(stand_in, _)| stand_in.chars().all(|ch| matches!(ch, '*' | 'x' | 'X'))),
-            "the engine takes a stand-in for a value that is already masked"
-        );
-        assert_eq!(unshield(shielded, &held), text);
-        assert_eq!(
-            shield("nothing here"),
-            ("nothing here".to_string(), Vec::new())
         );
     }
 
@@ -1416,6 +1192,71 @@ mod tests {
         assert_eq!(
             redacted,
             "<svg><!-- <secret:1> > --><text><![CDATA[enable secret <secret:2>]]></text></svg>"
+        );
+    }
+
+    /// With the rules of every device type Nocturne ships, as it is opened.
+    fn of_every_type() -> EvidenceRedactor {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let patterns: Vec<String> = registry
+            .platforms()
+            .flat_map(|platform| platform.profile.config.secrets.clone())
+            .collect();
+        EvidenceRedactor::with(&patterns, Vec::new())
+    }
+
+    #[test]
+    fn evidence_of_any_maker_is_kept_without_its_secrets_and_whole_otherwise() {
+        // One redactor for all of them: a value that was seen is hidden
+        // everywhere after, and nothing else may be.
+        let redactor = of_every_type();
+        hold("evidence", &corpus(), PLACES, Wanted::Exact, |text| {
+            redactor.text(text)
+        });
+        hold("a title", &corpus(), PLACES, Wanted::Exact, |text| {
+            redactor.line(text)
+        });
+        hold_together("a long capture", &corpus(), PLACES, |text| {
+            of_every_type().text(text)
+        });
+        leaves_ordinary_lines("evidence", |text| of_every_type().text(text));
+    }
+
+    #[test]
+    fn a_session_log_and_a_drawing_that_hold_a_command_hide_what_it_set() {
+        let one_line: Vec<_> = corpus()
+            .into_iter()
+            .filter(|entry| entry.is_one_line())
+            .collect();
+        hold(
+            "a session log",
+            &one_line,
+            &[Place::Prompt],
+            Wanted::NoValue,
+            |text| {
+                let stamped: Vec<String> = text
+                    .lines()
+                    .map(|line| format!("2026-11-13T05:24:03.000+02:00 {line}"))
+                    .collect();
+                redactor.text(&stamped.join("\n"))
+            },
+        );
+        hold(
+            "a drawing",
+            &one_line,
+            &[Place::Alone],
+            Wanted::NoValue,
+            |text| {
+                let drawing = format!(
+                    "<svg><text title=\"{}\">{}</text></svg>",
+                    xml_escaped(text, true),
+                    xml_escaped(text, false)
+                );
+                let shown = redactor.svg(&drawing);
+                assert!(shown.starts_with("<svg><text title=\""), "{shown}");
+                assert!(shown.ends_with("</text></svg>"), "{shown}");
+                xml_unescaped(&shown)
+            },
         );
     }
 }

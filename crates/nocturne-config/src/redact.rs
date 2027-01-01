@@ -11,20 +11,6 @@
 
 use nocturne_ai::Redactor;
 use nocturne_app::{App, profiles};
-use nocturne_drivers::hier;
-
-/// Patterns this crate adds in front of the redactor's own.
-///
-/// They cover secret forms a built-in rule reads wrongly. Extra rules run
-/// before the built-in ones, so hiding the value here keeps the later rule
-/// from matching the wrong word. Each of these belongs upstream in
-/// `nocturne_ai::redact`; until it is there, a configuration must not leave
-/// this crate with the value in it.
-const GAP_RULES: &[&str] = &[
-    // `ntp authentication-key 1 md5 <key> 7`: the generic `authentication-key`
-    // rule matches `md5` as the secret and leaves the key itself in the clear.
-    r"(?im)\bntp authentication-key \d+ md5 (?P<secret>\S+)",
-];
 
 pub struct Redaction {
     redactor: Redactor,
@@ -37,7 +23,7 @@ impl Redaction {
         profile_ids: impl IntoIterator<Item = &'a str>,
     ) -> Redaction {
         let registry = profiles::registry(app);
-        let mut patterns: Vec<String> = GAP_RULES.iter().map(|rule| rule.to_string()).collect();
+        let mut patterns: Vec<String> = Vec::new();
         for platform in profile_ids.into_iter().filter_map(|id| registry.get(id)) {
             for pattern in &platform.profile.config.secrets {
                 if !patterns.contains(pattern) {
@@ -45,6 +31,10 @@ impl Redaction {
                 }
             }
         }
+        Redaction::with_patterns(patterns)
+    }
+
+    fn with_patterns(mut patterns: Vec<String>) -> Redaction {
         // Profiles are only loaded when their patterns compile. Should one not,
         // drop that one pattern rather than every profile rule with it.
         patterns.retain(|pattern| regex::Regex::new(pattern).is_ok());
@@ -55,20 +45,14 @@ impl Redaction {
 
     /// Replace every secret in `text` by its placeholder, line for line.
     pub fn text(&self, text: &str) -> String {
-        let redacted = self.redactor.redact(text);
-        if redacted.lines().count() == text.lines().count() {
-            redacted
-        } else {
-            realign(text, &redacted)
-        }
+        self.redactor.redact_line_for_line(text)
     }
 }
 
 /// Whether the built-in rules would hide part of `text` — used to tell a
 /// person that what they typed can never match redacted text.
 pub fn has_secret(text: &str) -> bool {
-    let redactor = Redactor::with_rules(GAP_RULES).unwrap_or_default();
-    redactor.redact(text) != text
+    Redactor::new().redact(text) != text
 }
 
 /// Whether `text` carries placeholders left by an earlier redaction.
@@ -76,63 +60,73 @@ pub fn has_placeholders(text: &str) -> bool {
     Redactor::has_placeholders(text)
 }
 
-/// A secret that spans several lines (a private key) becomes one placeholder.
-/// Pad the lines it used to occupy with empty ones so that every line after it
-/// keeps its number.
-fn realign(original: &str, redacted: &str) -> String {
-    fn close(out: &mut Vec<String>, replaced: usize, mut replacement: Vec<String>) {
-        if replacement.len() > replaced {
-            // A placeholder never adds a line break, so this does not happen;
-            // if it ever did, fold the surplus into one line to keep the count.
-            let surplus = replacement.split_off(replaced);
-            match replacement.last_mut().or(out.last_mut()) {
-                Some(last) => {
-                    for extra in surplus {
-                        last.push(' ');
-                        last.push_str(&extra);
-                    }
-                }
-                None => out.push(surplus.join(" ")),
-            }
-        }
-        let padding = replaced.saturating_sub(replacement.len());
-        out.extend(replacement);
-        out.extend(std::iter::repeat_n(String::new(), padding));
-    }
-
-    let mut out: Vec<String> = Vec::new();
-    // The stretch being rewritten: how many original lines, and what stands in for them.
-    let mut replaced = 0;
-    let mut replacement: Vec<String> = Vec::new();
-    for line in hier::text_diff(original, redacted, None).lines {
-        match line.tag.as_str() {
-            "-" => replaced += 1,
-            "+" => replacement.push(line.text),
-            _ => {
-                close(&mut out, replaced, std::mem::take(&mut replacement));
-                replaced = 0;
-                out.push(line.text);
-            }
-        }
-    }
-    close(&mut out, replaced, replacement);
-    let mut text = out.join("\n");
-    if original.ends_with('\n') {
-        text.push('\n');
-    }
-    text
-}
+#[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
 
 #[cfg(test)]
 mod tests {
+    use super::secrets::{PLACES, Wanted, corpus, corpus_of, hold, leaves_ordinary_lines};
     use super::*;
+    use nocturne_drivers::profile::Registry;
     use pretty_assertions::assert_eq;
 
-    fn redact(text: &str) -> String {
-        Redaction {
-            redactor: Redactor::with_rules(GAP_RULES).expect("the crate's own rules compile"),
+    /// The patterns of one device type Nocturne ships, or of all of them.
+    fn patterns(only: Option<&str>) -> Vec<String> {
+        let (registry, problems) = Registry::builtin();
+        assert!(problems.is_empty(), "{problems:?}");
+        registry
+            .platforms()
+            .filter(|platform| only.is_none_or(|id| platform.profile.id == id))
+            .flat_map(|platform| platform.profile.config.secrets.clone())
+            .collect()
+    }
+
+    /// A search or a comparison reads the devices of every type at once, a
+    /// page of one device its own.
+    #[test]
+    fn a_configuration_of_any_maker_is_shown_without_its_secrets_and_whole_otherwise() {
+        let all = Redaction::with_patterns(patterns(None));
+        hold(
+            "every device type's rules",
+            &corpus(),
+            PLACES,
+            Wanted::Exact,
+            |text| all.text(text),
+        );
+        leaves_ordinary_lines("every device type's rules", |text| all.text(text));
+        for id in [
+            "cisco_ios",
+            "cisco_nxos",
+            "cisco_xr",
+            "arista_eos",
+            "hp_procurve",
+            "juniper_junos",
+            "linux",
+            "mikrotik_routeros",
+        ] {
+            let own = Redaction::with_patterns(patterns(Some(id)));
+            hold(id, &corpus_of(id), PLACES, Wanted::Exact, |text| {
+                own.text(text)
+            });
         }
-        .text(text)
+    }
+
+    #[test]
+    fn what_is_shown_has_a_line_for_every_line_of_the_configuration() {
+        for end in ["\n", "\r\n"] {
+            let config: String = corpus()
+                .iter()
+                .map(|entry| entry.text.replace('\n', end) + end)
+                .collect();
+            let shown = Redaction::with_patterns(patterns(None)).text(&config);
+            assert_eq!(shown.lines().count(), config.lines().count());
+            assert!(shown.ends_with(end));
+        }
+    }
+
+    fn redact(text: &str) -> String {
+        Redaction::with_patterns(Vec::new()).text(text)
     }
 
     #[test]

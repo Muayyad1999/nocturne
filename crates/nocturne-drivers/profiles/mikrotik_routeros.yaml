@@ -150,11 +150,18 @@ config:
   # cannot be armed or disarmed by sending a command line, so this profile
   # does not pretend to have one.
   guard: null
+  # The settings MikroTik lists as sensitive, by how their names end
+  # (`public-key` is not among them). A quoted value ends at a quote that is
+  # not written `\"`; a long line goes on behind a `\`, in the value too.
   secrets:
-    - '\b(?:password|secret|passphrase|wpa-pre-shared-key|wpa2-pre-shared-key|pre-shared-key)="(?P<secret>[^"]*)"'
-    - '\b(?:password|secret|passphrase|wpa-pre-shared-key|wpa2-pre-shared-key|pre-shared-key)=(?P<secret>\S+)'
-    - '\bprivate-key="(?P<secret>[^"]*)"'
-    - '\b(?:key|auth-key|encryption-key)=(?P<secret>"[^"]*"|\S+)'
+    - '(?:^|[\s.])(?:[\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\r?\n\s*)?"(?P<secret>(?:[^"\\]|\\(?:.|\r?\n))*)"'
+    - '(?:^|[\s.])(?:[\w-]*(?:password|passphrase|secrets?|(?:shared|protection|private|auth|enc|encryption|authentication|md5)-key|key-val|static-key-\d|trap-community)|key|cak|pin|sim-pin)=(?:\\\r?\n\s*)?(?P<secret>[^"\s\\][^\s\\]*)'
+    # The same inside a script, which is a quoted value itself.
+    - '[\w-]*(?:password|passphrase|secret|key)=\\"(?P<secret>(?:[^"\\]|\\[^"])+)\\"'
+    - '/snmp[ /]community .*?\bname="(?P<secret>(?:[^"\\]|\\.)*)"'
+    - '/snmp[ /]community .*?\bname=(?P<secret>[^"\s]\S*)'
+    - '\bidentity="(?P<secret>[0-9a-f]{10}:0:[^"]+)"'
+    - '://[^\s/:@]*:(?P<secret>[^\s/@]+)@'
 
 policy:
   # Default-deny. A RouterOS command is a menu path and then an action, so

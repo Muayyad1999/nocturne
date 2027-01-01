@@ -6,17 +6,20 @@
 //! asks for it verbatim.
 //!
 //! What is handed out is always a window: the last lines of a scrollback, a
-//! page of a log file. Every secret but one sits on a line of its own, and a
-//! window made of whole lines cannot cut it. The one that does not is a
-//! private key, which runs over dozens of lines, so that a window can hold
-//! lines of it and neither of the two markers that say what they are. That is
-//! why the lines around a window are looked at too ([`redact_window`]): never
-//! shown, only read to learn whether the window lies inside a key.
+//! page of a log file. Most secrets sit on a line of their own, and a window
+//! made of whole lines cannot cut them. Some do not. A private key runs over
+//! dozens of lines, so that a window can hold lines of it and neither of the
+//! two markers that say what they are; RouterOS goes on with a long line on
+//! the next, in the middle of a password if that is where its width ran out;
+//! and in some configurations only the line that opens a section says that
+//! the names in it are communities. That is why the lines around a window are
+//! looked at too ([`redact_window`]): never shown, only read.
 
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use nocturne_ai::Redactor;
+use nocturne_ai::redact::{begins_key, ends_key};
 use nocturne_drivers::term::Screen;
 use regex::Regex;
 
@@ -31,9 +34,9 @@ const HIDDEN: &str = "<hidden>";
 /// interrupted, or never finished.
 const STRAY_LINES: usize = 3;
 
-/// What both markers of a key end in. Looked for first, because nearly every
-/// line of a long scrollback is neither.
-const MARKER_TAIL: &str = "PRIVATE KEY-----";
+/// How many lines above a window the rules read with it, for what only the
+/// lines before tell ([`redact_window`]). Keys are followed further.
+const LINES_ABOVE: usize = 64;
 
 /// The timestamp a session log puts in front of every line.
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
@@ -43,10 +46,6 @@ static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
 static PROMPT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[\w.\-:/@~\[\]]{1,64}(?:\([\w\-/. ]+\))?\s?[>#$%]\s?").expect("prompt pattern")
 });
-static KEY_BEGIN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----").expect("key pattern"));
-static KEY_END: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"-----END [A-Z0-9 ]*PRIVATE KEY-----").expect("key pattern"));
 /// The body of a key: a line of base64, or a blank one.
 static KEY_BASE64: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*[A-Za-z0-9+/=]*\s*$").expect("key body pattern"));
@@ -95,9 +94,10 @@ pub(crate) fn redact_transcript(text: &str, extra_rules: &[String]) -> Redaction
 
 /// Hide the secrets in `lines[window]`, a window on a longer transcript.
 ///
-/// Only the window is returned and only the window is searched by the
-/// redactor. The other lines are context: they decide whether a line of the
-/// window is part of a private key whose markers the window does not hold.
+/// Only the window is returned. The other lines are context: they decide
+/// whether a line of the window is part of a private key whose markers the
+/// window does not hold, and the last few above it ([`LINES_ABOVE`]) are read
+/// by the rules with it.
 ///
 /// The redactor's rules are written for configuration text, where a secret
 /// sits on a line of its own kind (`enable secret …`). In a transcript the
@@ -117,10 +117,12 @@ pub(crate) fn redact_window(
     let window = window.start.min(lines.len())..window.end.min(lines.len());
     let key = key_lines(lines);
 
-    let mut stamps = Vec::with_capacity(window.len());
-    let mut prompts = Vec::with_capacity(window.len());
-    let mut bodies = Vec::with_capacity(window.len());
-    for index in window.clone() {
+    let above = window.start.min(LINES_ABOVE);
+    let read = window.start - above..window.end;
+    let mut stamps = Vec::with_capacity(read.len());
+    let mut prompts = Vec::with_capacity(read.len());
+    let mut bodies = Vec::with_capacity(read.len());
+    for index in read {
         let line = lines[index];
         let stamp = stamp_len(line);
         stamps.push(&line[..stamp]);
@@ -140,36 +142,27 @@ pub(crate) fn redact_window(
         bodies.push(line[stamp + prompt..].to_string());
     }
 
-    let original = lines[window].join("\n");
-    // Redacted text, line for line again — unless a profile rule swallowed a
-    // line break, and the lines no longer pair up with what was set aside.
-    let paired = |text: String| -> Option<Vec<String>> {
-        let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-        (lines.len() == stamps.len()).then_some(lines)
-    };
-    let prompted = |bodies: &[String]| -> String {
-        join_prefixed(&prompts, bodies.iter().map(String::as_str))
-    };
-    let stamped = |text: &str| join_prefixed(&stamps, text.split('\n'));
-
     // Twice. First what follows each prompt, on its own: that is where the
     // rules written for a line of configuration find it. Then the line with
     // its prompt, because not everything that looks like a prompt is one: a
     // line of `/etc/shadow` starts `root:$`, and the `$` taken for the end
     // of a prompt is the start of the hash. The redactor leaves alone what
-    // the first pass has masked.
-    let result = match paired(redactor.redact(&bodies.join("\n"))) {
-        Some(after_prompts) => {
-            let whole = prompted(&after_prompts);
-            match paired(redactor.redact(&whole)) {
-                Some(whole) => stamped(&whole.join("\n")),
-                None => redactor.redact(&stamped(&whole)),
-            }
+    // the first pass has masked. Line for line, so that what was set aside
+    // still belongs to the line it is put back to.
+    let after_prompts = redactor.redact_line_for_line(&bodies.join("\n"));
+    let whole = join_prefixed(&prompts, after_prompts.split('\n'));
+    let whole = redactor.redact_line_for_line(&whole);
+    let shown = whole.split('\n').skip(above).zip(&lines[window.clone()]);
+    let shown = shown.map(|(line, original)| {
+        // Swallowed by a secret that began on a line above.
+        if line.is_empty() && !original[stamp_len(original)..].trim().is_empty() {
+            HIDDEN
+        } else {
+            line
         }
-        // Redact the text as it stands instead — with the key material
-        // already out of it, which no rule would find.
-        None => redactor.redact(&stamped(&prompted(&bodies))),
-    };
+    });
+    let result = join_prefixed(&stamps[above..], shown);
+    let original = lines[window].join("\n");
     Redaction {
         redacted: result != original,
         text: result,
@@ -195,10 +188,7 @@ fn stamp_len(line: &str) -> usize {
 
 /// Whether a line holds the first marker of a key, and whether its last.
 fn markers(line: &str) -> (bool, bool) {
-    if !line.contains(MARKER_TAIL) {
-        return (false, false);
-    }
-    (KEY_BEGIN.is_match(line), KEY_END.is_match(line))
+    (begins_key(line), ends_key(line))
 }
 
 /// What a line between the two markers of a key is, if it can stand there
@@ -294,7 +284,14 @@ fn key_lines(lines: &[&str]) -> Vec<bool> {
 }
 
 #[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
+#[cfg(test)]
 mod tests {
+    use super::secrets::{
+        PLACES, Wanted, corpus, hold, hold_together, leaves_ordinary_lines, ordinary, survivor,
+    };
     use super::*;
     use pretty_assertions::assert_eq;
 
@@ -667,5 +664,54 @@ QyNTUxOQAAACDm1Zc0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0cw==
         let broken = vec!["(unclosed".to_string()];
         let redaction = redact_transcript("enable secret Sup3rS3cret", &broken);
         assert!(!redaction.text.contains("Sup3rS3cret"));
+    }
+
+    /// The rules of every device type Nocturne ships.
+    fn every_types_rules() -> Vec<String> {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        registry
+            .platforms()
+            .flat_map(|platform| platform.profile.config.secrets.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_session_with_a_device_of_any_maker_is_handed_out_without_its_secrets() {
+        let rules = every_types_rules();
+        hold_together("the terminal", &corpus(), PLACES, |text| {
+            redact_transcript(text, &rules).text
+        });
+        hold("the terminal", &corpus(), PLACES, Wanted::Exact, |text| {
+            redact_transcript(text, &[]).text
+        });
+        leaves_ordinary_lines("the terminal", |text| redact_transcript(text, &[]).text);
+        let ordinary: Vec<&str> = ordinary().into_iter().map(|(_, line)| line).collect();
+        let ordinary = ordinary.join("\n");
+        assert_eq!(redact_transcript(&ordinary, &rules).text, ordinary);
+    }
+
+    #[test]
+    fn a_window_that_begins_inside_a_command_hides_what_the_lines_above_it_tell() {
+        let mut asked = 0;
+        for entry in corpus().into_iter().filter(|entry| !entry.is_one_line()) {
+            let text = format!("SW1#show run\n{}\nSW1#", entry.text);
+            let lines: Vec<&str> = text.split('\n').collect();
+            for first in 0..lines.len() {
+                for last in first + 1..=lines.len() {
+                    let shown = redact_window(&lines, first..last, &[]);
+                    assert_eq!(shown.text.split('\n').count(), last - first);
+                    asked += 1;
+                    for value in &entry.values {
+                        let piece = survivor(value, &shown.text);
+                        assert!(
+                            piece.is_none(),
+                            "{piece:?} of lines {first}..{last} in\n{text}\nas\n{}",
+                            shown.text
+                        );
+                    }
+                }
+            }
+        }
+        assert!(asked > 200);
     }
 }

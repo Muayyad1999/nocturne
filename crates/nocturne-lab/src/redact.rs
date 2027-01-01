@@ -32,7 +32,6 @@ use std::cmp::Reverse;
 
 use nocturne_ai::Redactor;
 use nocturne_app::{App, AppError, AppResult, profiles};
-use nocturne_drivers::hier;
 use nocturne_netsim::LabSpec;
 use serde_json::json;
 
@@ -65,6 +64,10 @@ impl Redaction {
                 }
             }
         }
+        Redaction::with_patterns(patterns)
+    }
+
+    fn with_patterns(mut patterns: Vec<String>) -> Redaction {
         let redactor = Redactor::with_rules(&patterns).unwrap_or_else(|_| {
             // A profile is only loaded when its patterns compile. Should one
             // not, that one pattern is dropped, never the others with it.
@@ -86,12 +89,7 @@ impl Redaction {
 
     /// `text` with every secret replaced by its placeholder, line for line.
     pub(crate) fn text(&self, text: &str) -> String {
-        let redacted = self.redactor.redact(text);
-        if redacted.lines().count() == text.lines().count() {
-            redacted
-        } else {
-            realign(text, &redacted)
-        }
+        self.redactor.redact_line_for_line(text)
     }
 
     /// A lab file with the configuration of every node redacted.
@@ -305,56 +303,13 @@ fn swap_once(text: &str, swaps: &[(&str, &str)]) -> String {
     out
 }
 
-/// A secret that spans several lines (a private key) becomes one placeholder.
-/// The lines it used to take are padded with empty ones, so that every line
-/// after it keeps its number. (The same as the config feature's: features do
-/// not link.)
-fn realign(original: &str, redacted: &str) -> String {
-    fn close(out: &mut Vec<String>, replaced: usize, mut replacement: Vec<String>) {
-        if replacement.len() > replaced {
-            // A placeholder never adds a line break, so this does not happen;
-            // if it ever did, the surplus is folded into one line to keep the count.
-            let surplus = replacement.split_off(replaced);
-            match replacement.last_mut().or(out.last_mut()) {
-                Some(last) => {
-                    for extra in surplus {
-                        last.push(' ');
-                        last.push_str(&extra);
-                    }
-                }
-                None => out.push(surplus.join(" ")),
-            }
-        }
-        let padding = replaced.saturating_sub(replacement.len());
-        out.extend(replacement);
-        out.extend(std::iter::repeat_n(String::new(), padding));
-    }
-
-    let mut out: Vec<String> = Vec::new();
-    // The stretch being rewritten: how many original lines, and what stands in for them.
-    let mut replaced = 0;
-    let mut replacement: Vec<String> = Vec::new();
-    for line in hier::text_diff(original, redacted, None).lines {
-        match line.tag.as_str() {
-            "-" => replaced += 1,
-            "+" => replacement.push(line.text),
-            _ => {
-                close(&mut out, replaced, std::mem::take(&mut replacement));
-                replaced = 0;
-                out.push(line.text);
-            }
-        }
-    }
-    close(&mut out, replaced, replacement);
-    let mut text = out.join("\n");
-    if original.ends_with('\n') {
-        text.push('\n');
-    }
-    text
-}
+#[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
 
 #[cfg(test)]
 mod tests {
+    use super::secrets::{PLACES, Wanted, corpus, hold, leaves_ordinary_lines, survivor};
     use super::*;
     use pretty_assertions::assert_eq;
 
@@ -534,5 +489,49 @@ end
         );
         assert_eq!(swap_once("héllo wörld", &[("wörld", "x")]), "héllo x");
         assert_eq!(swap_once("", &[("a", "b")]), "");
+    }
+
+    /// A twin is built from devices of any make, and its configurations leave
+    /// the lab through this one redaction.
+    fn of_every_type() -> Redaction {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        Redaction::with_patterns(
+            registry
+                .platforms()
+                .flat_map(|platform| platform.profile.config.secrets.clone())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_twin_of_any_makers_device_keeps_its_secrets_and_shows_the_rest() {
+        let twin = of_every_type();
+        hold("the lab", &corpus(), PLACES, Wanted::Exact, |text| {
+            twin.text(text)
+        });
+        leaves_ordinary_lines("the lab", |text| twin.text(text));
+    }
+
+    #[test]
+    fn a_refused_line_and_the_answer_that_quotes_it_show_no_secret() {
+        let twin = of_every_type();
+        let mut asked = 0;
+        for entry in corpus().into_iter().filter(|entry| entry.is_one_line()) {
+            let config = format!("hostname CORE\n{}\nend\n", entry.text);
+            let refused = twin.refused(
+                &config,
+                vec![(
+                    entry.text.clone(),
+                    format!("% Invalid input: \"{}\"", entry.text.trim()),
+                )],
+            );
+            asked += 1;
+            for value in &entry.values {
+                for shown in [&refused[0].line, &refused[0].error] {
+                    assert!(survivor(value, shown).is_none(), "{value} is in {shown}");
+                }
+            }
+        }
+        assert!(asked > 900);
     }
 }

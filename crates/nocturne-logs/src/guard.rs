@@ -9,41 +9,16 @@
 //! kept goes through the same redactor the assistant's context does and is
 //! stored with `<secret:n>` in place of the value.
 //!
-//! The redactor is forty-odd regular expressions, which is too much to run
-//! over every line of a network sending twenty thousand a minute. A line
-//! that cannot contain a secret is one that contains none of the words the
-//! rules key on, so a cheap case-insensitive substring scan decides whether
-//! the regular expressions run at all. The list below must stay a superset
-//! of the words those rules need: a word missing here is a secret stored in
-//! the clear.
+//! The redactor is a good hundred regular expressions, which is too much to
+//! run over every line of a network sending twenty thousand a minute. Most
+//! lines hold none of the words a secret stands beside, and the engine says
+//! so in one look ([`may_contain_secret`]). That list of words used to be
+//! written here a second time; a word missing in one of the two was a secret
+//! stored in the clear.
 
 use std::borrow::Cow;
 
 use nocturne_ai::redact::Redactor;
-
-/// Substrings that make a line worth running the redactor over. Every
-/// built-in rule of `nocturne_ai::redact` needs one of these to match.
-const TRIGGERS: &[&str] = &[
-    "pass",       // password, passwd, passphrase, pre-shared, …
-    "secret",     //
-    "key",        // key, key-string, api-key, md5-key, set-key, psk keywords
-    "communit",   // community, community name=
-    "auth",       // authentication-key, auth md5, authorization:
-    "token",      //
-    "psk",        //
-    "priv",       // priv aes, private-key
-    "credential", //
-    "-----begin", // a key block
-    "$",          // hashes: $1$, $6$, $c$
-    "%^%#",       // Huawei VRP ciphertext
-    "%@%@",       // H3C ciphertext
-    "eyj",        // a JWT
-    "akia",       // an AWS access key id
-    "phash",      // PAN-OS <phash>
-    "bearer",     //
-    "wpa",        //
-    "enc ",       // FortiOS `set password ENC …`
-];
 
 /// The redactor this feature stores lines with.
 ///
@@ -58,23 +33,9 @@ pub fn redactor() -> Redactor {
     Redactor::new()
 }
 
-/// Whether `haystack` contains `needle` (already lower case), ignoring case.
-fn contains_fold(haystack: &str, needle: &str) -> bool {
-    let (haystack, needle) = (haystack.as_bytes(), needle.as_bytes());
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return false;
-    }
-    haystack.windows(needle.len()).any(|window| {
-        window
-            .iter()
-            .zip(needle)
-            .all(|(left, right)| left.eq_ignore_ascii_case(right))
-    })
-}
-
 /// Whether this text is worth redacting at all.
 pub fn may_contain_secret(text: &str) -> bool {
-    TRIGGERS.iter().any(|trigger| contains_fold(text, trigger))
+    Redactor::is_worth_a_look(text)
 }
 
 /// The text as it may be stored: secrets replaced by stable placeholders.
@@ -86,7 +47,12 @@ pub fn clean<'a>(redactor: &Redactor, text: &'a str) -> Cow<'a, str> {
 }
 
 #[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
+#[cfg(test)]
 mod tests {
+    use super::secrets::{Place, Wanted, corpus, hold, leaves_ordinary_lines};
     use super::*;
 
     /// Lines in the shapes devices really write them, each with something
@@ -159,10 +125,16 @@ mod tests {
         assert!(token(&first).is_some());
     }
 
+    /// The corpus of every maker's secret commands, as the log quotes them.
     #[test]
-    fn case_folding_finds_the_trigger_wherever_it_sits() {
-        assert!(contains_fold("Set PassWord xyz", "pass"));
-        assert!(!contains_fold("interface up", "pass"));
-        assert!(!contains_fold("ab", "abc"));
+    fn a_log_that_quotes_a_command_of_any_maker_is_stored_without_its_secret() {
+        let quoted = [Place::Log, Place::Alone, Place::Prompt, Place::Path];
+        hold("the log store", &corpus(), &quoted, Wanted::Exact, |text| {
+            assert!(may_contain_secret(text), "no look is taken at: {text}");
+            clean(&redactor(), text).into_owned()
+        });
+        leaves_ordinary_lines("the log store", |text| {
+            clean(&redactor(), text).into_owned()
+        });
     }
 }

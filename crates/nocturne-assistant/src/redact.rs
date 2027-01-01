@@ -397,8 +397,51 @@ fn load_table(app: &App, chat_id: &str) -> Option<RedactionTable> {
 }
 
 #[cfg(test)]
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
+
+#[cfg(test)]
 mod tests {
+    use super::secrets::{
+        PLACES, Wanted, corpus, hold, hold_together, leaves_ordinary_lines, survivor,
+    };
     use super::*;
+
+    /// With the rules of every device type Nocturne ships, as a chat has it.
+    fn of_every_type() -> ChatRedactor {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let patterns: Vec<String> = registry
+            .platforms()
+            .flat_map(|platform| platform.profile.config.secrets.clone())
+            .collect();
+        ChatRedactor {
+            redactor: Redactor::with_rules(&patterns).expect("the shipped patterns compile"),
+            known: Mutex::new(Vec::new()),
+        }
+    }
+
+    #[test]
+    fn a_model_is_shown_a_network_of_any_make_without_its_secrets_and_whole_otherwise() {
+        let chat = of_every_type();
+        hold("a chat", &corpus(), PLACES, Wanted::Exact, |text| {
+            chat.scrub(text)
+        });
+        hold_together("a long answer", &corpus(), PLACES, |text| {
+            of_every_type().scrub(text)
+        });
+        leaves_ordinary_lines("a chat", |text| of_every_type().scrub(text));
+        // What a tool answers is JSON, a row to a text.
+        let chat = of_every_type();
+        let rows: Value = corpus().iter().map(|entry| entry.text.clone()).collect();
+        let shown = chat.scrub_json(&rows);
+        for (entry, shown) in corpus().iter().zip(shown.as_array().expect("rows")) {
+            let shown = shown.as_str().expect("a text");
+            for value in &entry.values {
+                assert!(survivor(value, shown).is_none(), "{value} is in {shown}");
+            }
+            assert_eq!(chat.restore(shown).text, entry.text);
+        }
+    }
 
     #[test]
     fn a_restored_secret_is_hidden_again_wherever_it_comes_back() {

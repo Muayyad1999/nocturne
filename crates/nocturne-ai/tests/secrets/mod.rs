@@ -317,6 +317,50 @@ pub fn hold(
     report(name, asked, &wrong);
 }
 
+/// As [`hold`], with all the entries in one text for each place: for a
+/// redactor that takes long to make, or that reads a whole text at a time.
+pub fn hold_together(
+    name: &str,
+    entries: &[Entry],
+    places: &[Place],
+    mut redact: impl FnMut(&str) -> String,
+) {
+    let mut wrong: Vec<String> = Vec::new();
+    for place in places {
+        // What stands between two entries belongs to neither.
+        const BETWEEN: &str = "\nhostname CORE\n";
+        let here = |text: fn(&Entry) -> &str| -> String {
+            entries
+                .iter()
+                .filter_map(|entry| Some(entry.at(*place, text(entry))? + BETWEEN))
+                .collect()
+        };
+        let shown = redact(&here(|entry| &entry.text));
+        for entry in entries {
+            if entry.at(*place, "").is_none() {
+                continue;
+            }
+            if let Some(piece) = entry.values.iter().find_map(|value| {
+                // A PIN of four digits is a port somewhere else.
+                survivor(value, &shown).filter(|_| value.len() >= PIECE)
+            }) {
+                wrong.push(format!("SHOWN `{piece}` {place:?} of {:?}", entry.text));
+            }
+        }
+        // A key over several lines has its own way of being hidden.
+        let keys = |line: &&str| !line.contains("-----") && !line.trim().is_empty();
+        let hidden = here(|entry| &entry.hidden);
+        let shown = holes(&shown);
+        let (want, got): (Vec<&str>, Vec<&str>) = (
+            hidden.lines().filter(keys).collect(),
+            shown.lines().filter(keys).collect(),
+        );
+        let lost = want.iter().filter(|line| !got.contains(line)).take(20);
+        wrong.extend(lost.map(|line| format!("LOST {place:?}\n    want {line:?}")));
+    }
+    report(name, entries.len() * places.len(), &wrong);
+}
+
 /// Ask a redactor to leave every ordinary line alone: in a configuration,
 /// and by itself.
 pub fn leaves_ordinary_lines(name: &str, mut redact: impl FnMut(&str) -> String) {

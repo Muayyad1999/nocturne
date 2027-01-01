@@ -137,6 +137,18 @@ impl Redactor {
     /// placeholder another one made, and how the rules are ordered changes
     /// nothing: where two find different parts of one value, all of it goes.
     pub fn redact(&self, text: &str) -> String {
+        self.replace(text, false)
+    }
+
+    /// As [`Redactor::redact`], with as many lines as `text` has: where a
+    /// secret ran over several (a private key), empty lines follow the one
+    /// its placeholder stands on. A line's number then means the same line
+    /// whether the secrets in the text are shown or not.
+    pub fn redact_line_for_line(&self, text: &str) -> String {
+        self.replace(text, true)
+    }
+
+    fn replace(&self, text: &str, line_for_line: bool) -> String {
         let found = spans::find(text, &self.extra);
         if found.is_empty() {
             return text.to_string();
@@ -144,12 +156,19 @@ impl Redactor {
         let mut table = self.lock();
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
+        // Line ends a placeholder swallowed, given back at the next one.
+        let mut owed = 0;
         for span in found {
-            out.push_str(&text[last..span.start]);
-            out.push_str(&table.token_for(&text[span.clone()]));
+            keep(&text[last..span.start], &mut owed, &mut out);
+            let value = &text[span.clone()];
+            out.push_str(&table.token_for(value));
+            if line_for_line {
+                owed += value.matches('\n').count();
+            }
             last = span.end;
         }
-        out.push_str(&text[last..]);
+        keep(&text[last..], &mut owed, &mut out);
+        out.push_str(&"\n".repeat(owed));
         out
     }
 
@@ -166,7 +185,16 @@ impl Redactor {
             return text.to_string();
         }
         let token = self.lock().token_for(value);
-        text.replace(value, &token)
+        // Not inside a placeholder: `secret` may be somebody's password.
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for made in TOKEN.find_iter(text) {
+            out.push_str(&text[last..made.start()].replace(value, &token));
+            out.push_str(made.as_str());
+            last = made.end();
+        }
+        out.push_str(&text[last..].replace(value, &token));
+        out
     }
 
     /// Put real values back in place of placeholders.
@@ -218,6 +246,32 @@ impl Redactor {
         self.table
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Does a private key begin on this line? For whoever shows a window onto a
+/// longer text and has to know whether it was cut out of a key.
+pub fn begins_key(line: &str) -> bool {
+    spans::begins_key(line)
+}
+
+/// Does a private key end on this line?
+pub fn ends_key(line: &str) -> bool {
+    spans::ends_key(line)
+}
+
+/// `text` as it is, with the line ends that are `owed` behind its first.
+fn keep(text: &str, owed: &mut usize, out: &mut String) {
+    match text.find('\n') {
+        Some(end) if *owed > 0 => {
+            let (line, rest) = text.split_at(end + 1);
+            out.push_str(line);
+            let end = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+            out.push_str(&end.repeat(*owed));
+            out.push_str(rest);
+            *owed = 0;
+        }
+        _ => out.push_str(text),
     }
 }
 

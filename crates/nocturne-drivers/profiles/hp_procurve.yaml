@@ -156,12 +156,20 @@ config:
   # tests/profiles/hp_procurve/NOTES.md.
   guard: null
   secrets:
-    - 'password (?:manager|operator)(?: user-name \S+)?(?: \S+)? (?P<secret>\S+)'
+    - '\bpassword (?:manager|operator|port-access)(?: user-name \S+)?(?: (?:plaintext|sha1|sha256))? (?:"(?P<secret>(?:[^"\\]|\\.)*)")'
+    - '\bpassword (?:manager|operator|port-access)(?: user-name \S+)?(?: (?:plaintext|sha1|sha256))? (?P<secret>[^"\s]\S*)'
+    - '\bencrypted-password (?:manager|operator)(?: user-name \S+)? (?P<secret>\S+)'
     - 'snmp-server community "(?P<secret>[^"]*)"'
-    - 'snmp-server community (?P<secret>\S+)'
-    - 'radius-server (?:host \S+ )?key (?P<secret>\S+)'
-    - 'tacacs-server (?:host \S+ )?key (?P<secret>\S+)'
-    - '\bkey-string (?P<secret>\S+)'
+    - 'snmp-server community (?P<secret>[^"\s]\S*)'
+    - 'snmp-server host \S+ community "?(?P<secret>[^"\s]+)'
+    - '\bsnmpv3 user \S+ auth \S+ "(?P<secret>[^"]*)"'
+    - '\bsnmpv3 user .* priv \S+ "(?P<secret>[^"]*)"'
+    - '(?:radius|tacacs)-server (?:host \S+ .*?)?(?:encrypted-)?key "(?P<secret>(?:[^"\\]|\\.)*)"'
+    - '(?:radius|tacacs)-server (?:host \S+ .*?)?(?:encrypted-)?key (?P<secret>[^"\s]\S*)'
+    - '\bsupplicant .*(?:encrypted-)?secret "?(?P<secret>[^"\s]+)'
+    - '\bkey-(?:string|value) "?(?P<secret>[^"\s]+)'
+    - '\bencrypted-key "?(?P<secret>[^"\s]+)'
+    - '\bauthentication-key "?(?P<secret>[^"\s]+)'
 
 policy:
   # Default-deny, and written from nothing: only commands that display

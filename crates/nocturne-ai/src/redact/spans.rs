@@ -143,6 +143,10 @@ fn next_line(text: &str, at: usize) -> usize {
 /// it is quoted in.
 fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
     let Range { mut start, mut end } = span;
+    // A rule that names the quotes itself has taken them off.
+    if text[..start].ends_with('"') && text[end..].starts_with('"') {
+        return (start..end, true);
+    }
     for quote in ["\\\"", "\"", "'"] {
         let Some(rest) = text[start..end].strip_prefix(quote) else {
             continue;
@@ -332,6 +336,8 @@ fn goes_on(text: &str, end: usize) -> bool {
     slashes % 2 == 1
 }
 
+pub(super) use blocks::{begins_key, ends_key};
+
 /// Secrets only the lines round them tell for what they are.
 mod blocks {
     use std::ops::Range;
@@ -376,6 +382,14 @@ mod blocks {
             r#"^[ \t]*(?:"[^"\r\n]*"|[^\s#"]\S*)[ \t]+(?:"[^"\r\n]*"|\S+)[ \t]+(?P<secret>"[^"\r\n]*"|\S+)(?:[ \t]+[\d.:*/,\t -]+)?[ \t\r\n]*$"#,
         )
     });
+
+    pub(super) fn begins_key(line: &str) -> bool {
+        line.contains("-----BEGIN ") && KEY_BEGINS.is_match(line)
+    }
+
+    pub(super) fn ends_key(line: &str) -> bool {
+        line.contains("-----END ") && KEY_ENDS.is_match(line)
+    }
 
     pub(super) fn may_be_in(text: &str) -> bool {
         text.contains("-----BEGIN ") || text.contains("Private-")
@@ -446,6 +460,12 @@ mod blocks {
                             break;
                         }
                         end = next;
+                    }
+                    // The marker alone: what followed it is gone, or hidden
+                    // already. It says what was there and gives nothing away.
+                    if text[begin.end()..end].trim().is_empty() {
+                        at = begin.end();
+                        continue;
                     }
                     end
                 }
