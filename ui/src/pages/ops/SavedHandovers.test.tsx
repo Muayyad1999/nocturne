@@ -41,7 +41,7 @@ function night(daysAgo: number, author: string, head: Partial<HandoverHead> = {}
 
 const HEADS = [
   night(0, 'Omar'),
-  night(1, 'Hasan'),
+  night(1, 'Hasan', { alerts_fired: null, changes_applied: 0, incidents_opened: 2 }),
   night(2, 'Sara', { waiting: false, taken_over: { by: 'Ali', at: 1_798_000_000_000 } }),
   // Written by a version that could not ask: nobody knows whether.
   night(3, 'Zaid', { waiting: false }),
@@ -81,5 +81,14 @@ describe('who has taken over', () => {
     expect(hasans).toContain('nobody said they took it over');
     expect(saras).toContain('taken over by Ali');
     expect(zaids).not.toMatch(/taken over|took it over/);
+  });
+});
+
+describe('what a night had', () => {
+  it('is not called nothing where it could not be counted', async () => {
+    const [, hasans] = await rows();
+    expect(hasans).toContain('2 incidents');
+    expect(hasans).toContain('alerts not known');
+    expect(hasans).not.toMatch(/change|null/);
   });
 });

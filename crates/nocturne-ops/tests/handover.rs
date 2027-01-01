@@ -1941,12 +1941,14 @@ async fn an_outage_partly_outside_its_window_is_told_once() {
         "id": "w1", "name": "New power supply", "recurring": null, "note": "",
         "scope": {"device_ids": [one]}, "starts_at": starts_at, "ends_at": ends_at,
     }));
-    // Somebody took its alert, and the word stands at one of the three.
+    // Its rule waited for an hour and rang a moment before the work began.
+    // The word somebody wrote for it stands at one of the three.
+    let rang = starts_at - 20_000;
     fixture(app)
         .alerts
         .lock()
-        .push(alert("down", &one, "critical", since + 31 * MINUTE));
-    take_alert(app, "down", since + 40 * MINUTE, "The supply is dead");
+        .push(alert("down", &one, "critical", rang));
+    take_alert(app, "down", rang + MINUTE, "The supply is dead");
 
     let period = json!({"since": since, "until": until, "author": "Sara"});
     let saved = rpc(app, "handover.save", period).await;

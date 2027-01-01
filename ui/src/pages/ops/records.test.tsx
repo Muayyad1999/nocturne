@@ -274,6 +274,20 @@ describe('a handover that somebody else has as well', () => {
     expect(page.textContent).toContain('That handover is not here any more');
   });
 
+  it('has on its sheet what was written in another window, and not once for each of forty events', async () => {
+    const { page } = await look(<HandoverWriter />);
+    const read = () => backend.rpc.mock.calls.filter(([method]) => method === 'handover.generate').length;
+    expect(read()).toBe(1);
+    for (let index = 0; index < 40; index += 1) {
+      for (const { topic, handler } of [...backend.subscriptions]) {
+        if (topicMatches(topic, 'ops.log.changed')) handler({ topic: 'ops.log.changed', payload: null, at: 1 });
+      }
+    }
+    await settle(400);
+    expect(read()).toBe(2);
+    expect(page.textContent).toContain('SW1 was down for 5 min');
+  });
+
   it('leaves the sheet on the page it is written on, and says of when it is', async () => {
     const { page } = await look(<HandoverWriter />);
     expect(page.textContent).toContain('SW1 was down for 5 min');
