@@ -178,6 +178,33 @@ pub async fn lab_at(names: &[&str], base_ms: i64) -> (Lab, Arc<VirtualClock>) {
     (lab, clock)
 }
 
+const MASTER: &str = "correct horse battery";
+
+/// Lock the vault, the way it is after a start with a master password.
+pub async fn lock_the_vault(lab: &Lab) {
+    lab.app
+        .rpc("vault.set_password", json!({"new": MASTER}))
+        .await
+        .expect("a master password");
+    lab.app
+        .rpc("vault.lock", Value::Null)
+        .await
+        .expect("the vault is locked");
+}
+
+/// Somebody types the master password.
+pub async fn open_the_vault(lab: &Lab) {
+    lab.app
+        .rpc("vault.unlock", json!({"password": MASTER}))
+        .await
+        .expect("the vault is opened");
+}
+
+/// The devices `config.backup` was asked for, one entry a device and call.
+pub fn backups(lab: &Lab) -> Vec<String> {
+    lab.app.state::<Backups>().0.lock().expect("lock").clone()
+}
+
 /// An app on a data directory, opened the way a process opens one: the core,
 /// this feature and the stubs, with the real clock.
 pub fn app_on(dir: &Path) -> App {

@@ -254,6 +254,13 @@ export function Table<T>({
     event.preventDefault();
   };
 
+  const onRowDoubleClick = (event: MouseEvent<HTMLTableRowElement>, row: T) => {
+    // Two quick presses on a switch, a tick, a button or a link are two presses on that, not one on the row:
+    // the row, opened after a link, would take the page away from where the link goes.
+    if ((event.target as Element).closest('a, button, input, label, select')) return;
+    onRowActivate?.(row);
+  };
+
   const onRowContextMenu = (event: MouseEvent<HTMLTableRowElement>, row: T) => {
     if (!rowActions || rowActions(row).length === 0) return;
     event.preventDefault();
@@ -418,7 +425,7 @@ export function Table<T>({
                     if (event.target === event.currentTarget) setFocusedKey(key);
                   }}
                   onKeyDown={(event) => onRowKeyDown(event, row, index)}
-                  onDoubleClick={onRowActivate ? () => onRowActivate(row) : undefined}
+                  onDoubleClick={onRowActivate ? (event) => onRowDoubleClick(event, row) : undefined}
                   onContextMenu={(event) => onRowContextMenu(event, row)}
                 >
                   {selection && (
