@@ -28,6 +28,8 @@ export interface Thing {
   ports?: string;
   /** Where somebody wrote it is. */
   was: Choice | null;
+  /** Who wrote that, and when; missing where nobody did. */
+  wrote?: { by: string; at: number };
   /** Somebody wrote "do not touch" on it. */
   keepOff?: boolean;
 }
@@ -49,6 +51,8 @@ export interface Box {
 export interface Sheet {
   /** By the ref of the thing or the key of the box; `null` takes it out of its place. */
   chosen: ReadonlyMap<string, Choice | null>;
+  /** Where each of them was when it was chosen: see {@link isOvertaken}. */
+  seen: ReadonlyMap<string, Choice | null>;
   boxes: readonly Box[];
   /** What was taken last: the next row is offered it. */
   last: Choice | null;
@@ -59,7 +63,7 @@ export interface Sheet {
 /** The key of one that is not in the inventory and only on this sheet. */
 export const isBoxKey = (key: string) => key.startsWith('box:');
 
-export const EMPTY_SHEET: Sheet = { chosen: new Map(), boxes: [], last: null, counted: 0 };
+export const EMPTY_SHEET: Sheet = { chosen: new Map(), seen: new Map(), boxes: [], last: null, counted: 0 };
 
 export interface RowKey {
   key: string;
@@ -69,12 +73,24 @@ export interface RowKey {
 /** Gives these rows one place; a row that is there already is no change. */
 export function choose(sheet: Sheet, rows: readonly RowKey[], choice: Choice | null): Sheet {
   const chosen = new Map(sheet.chosen);
+  const seen = new Map(sheet.seen);
   for (const { key, was } of rows) {
+    seen.set(key, was);
     if (sameChoice(choice, was) && !key.startsWith('box:')) chosen.delete(key);
     else if (choice === null && key.startsWith('box:')) chosen.delete(key);
     else chosen.set(key, choice);
   }
-  return { ...sheet, chosen, last: choice ?? sheet.last };
+  return { ...sheet, chosen, seen, last: choice ?? sheet.last };
+}
+
+/**
+ * Whether somebody else gave it another place after this one was chosen. The
+ * later of the two wins when it is saved, and that is to be seen before.
+ */
+export function isOvertaken(sheet: Sheet, { key, was }: RowKey): boolean {
+  const seen = sheet.seen.get(key);
+  const chosen = sheet.chosen.get(key);
+  return seen !== undefined && chosen !== undefined && !sameChoice(seen, was) && !sameChoice(chosen, was);
 }
 
 /** The place of a row as the sheet shows it. */

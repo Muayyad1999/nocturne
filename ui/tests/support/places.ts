@@ -82,7 +82,7 @@ export async function seedCampus(rpc: Rpc): Promise<Campus> {
   await apply('Close Old mill', [{ op: 'place.save', ref: places.old, closed: true }]);
   const put = (names: string[], to: string) =>
     apply(
-      `Move ${names.length} things`,
+      `Move ${names.length === 1 ? '1 thing' : `${names.length} things`}`,
       names.map((name) => ({ op: 'gear.put', ref: `gear:dev:${devices[name]}`, place: places[to] })),
     );
   await put(['SW-01', 'SW-02', 'SW-03'], 'b2a');

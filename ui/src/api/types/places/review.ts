@@ -1,6 +1,9 @@
 /**
  * Places (`nocturne-places`): where the record and the network disagree.
  * See `./door` for the words used here.
+ *
+ * A proposal: no engine answers these methods yet, and whoever builds them may
+ * change what stands here together with the page.
  */
 import type { Basis, Op, Ref } from './door';
 

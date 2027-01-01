@@ -296,6 +296,7 @@ places.apply { ops: [Op], reading?: { id, change?: [{n, ops: [Op]}], leave?: [n]
       sites?: [{text, devices, of, fill}] /* the Site it fills, see Identity */,
       touches?: ["2 alert rules select by Site Building B"], again? /* done before with this `once` */ }
 Problem { level: 'stop'|'reason'|'look', code, text, offers?: [{label, op}] }   // 'reason': passes with a typed why, kept with it
+   // an offer goes in front of the operation; `place.remove`, `place.merge` and `gear.retire` stand instead of it
 ```
 
 | `op` | Fields | Right |

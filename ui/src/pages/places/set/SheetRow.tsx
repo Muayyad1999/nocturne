@@ -1,6 +1,6 @@
 /** One row of the sheet: a thing, and the place it has or gets. */
 
-import { Pencil, Undo2, X } from 'lucide-react';
+import { Pencil, TriangleAlert, Undo2, X } from 'lucide-react';
 import { memo, type Ref } from 'react';
 import type { Candidate, GearKind, Op, Problem } from '@/api/types/places/door';
 import { IconButton } from '@/design/Button';
@@ -13,6 +13,7 @@ import { GEAR_LABELS, gearIcon } from '../shared/kinds';
 import { KeepOffMark } from '../shared/state';
 import { apart } from '../shared/text';
 import { Name } from '../shared/Way';
+import { When } from '../shared/When';
 import styles from './SetBuildings.module.css';
 
 export interface SheetRowProps {
@@ -28,6 +29,11 @@ export interface SheetRowProps {
   /** The place it had, where that is another. */
   before?: string;
   isChanged: boolean;
+  /** Somebody else changed it after it was chosen here. */
+  isOvertaken: boolean;
+  /** Who that was and when, where that is known. */
+  wroteBy?: string;
+  wroteAt?: number;
   /** Written down here: not there yet. */
   isBox: boolean;
   isSelected: boolean;
@@ -64,6 +70,9 @@ export const SheetRow = memo(function SheetRow({
   place,
   before,
   isChanged,
+  isOvertaken,
+  wroteBy,
+  wroteAt,
   isBox,
   isSelected,
   keepOff,
@@ -151,6 +160,20 @@ export const SheetRow = memo(function SheetRow({
           />
         )}
       </span>
+      {isOvertaken && (
+        <div role="cell" className={styles.overtaken}>
+          <Icon icon={TriangleAlert} size={14} />
+          <span>
+            {before === undefined ? 'It was taken out of its place' : 'Its place was changed'} after you chose
+            {wroteBy !== undefined && wroteAt !== undefined && (
+              <>
+                : <Name>{wroteBy}</Name>, <When at={wroteAt} how="lately" />
+              </>
+            )}
+            . Saving puts your choice in its place.
+          </span>
+        </div>
+      )}
       {problems && problems.length > 0 && (
         <div role="cell" className={styles.problems}>
           <ProblemList

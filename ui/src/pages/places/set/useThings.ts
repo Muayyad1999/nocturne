@@ -31,6 +31,7 @@ export function thingOf(row: ThingRow, device: DeviceRow | undefined): Thing {
     site: device?.site ?? '',
     ...(row.ports === undefined ? {} : { ports: row.ports }),
     keepOff: row.keep_off,
+    ...(row.basis.mark === 'written' ? { wrote: { by: row.basis.by, at: row.basis.at } } : {}),
     was: isPlaced && row.place ? { is: 'place', ref: row.place.ref } : null,
   };
 }

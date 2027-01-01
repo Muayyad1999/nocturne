@@ -11,6 +11,7 @@ import {
   dropBox,
   EMPTY_SHEET,
   fromSites,
+  isOvertaken,
   meanBox,
   opsOf,
   placeOf,
@@ -56,6 +57,17 @@ describe('the sheet of Set buildings', () => {
     sheet = choose(sheet, [{ key: 'gear:1', was: b }], null);
     expect(placeOf(sheet, { key: 'gear:1', was: b })).toBeNull();
     expect(opsOf(sheet).ops[1]).toEqual({ op: 'gear.save', ref: 'gear:1', place: null });
+  });
+
+  it('knows when somebody else gave a row another place after it was chosen', () => {
+    const c: Choice = { is: 'place', ref: 'place:c' };
+    const sheet = choose(EMPTY_SHEET, [{ key: 'gear:1', was: null }], b);
+    const overtaken = (on: Sheet, was: Choice | null) => isOvertaken(on, { key: 'gear:1', was });
+    expect(overtaken(sheet, null)).toBe(false);
+    expect(overtaken(sheet, c)).toBe(true);
+    // They chose the same, or it was chosen again knowing of it.
+    expect(overtaken(sheet, b)).toBe(false);
+    expect(overtaken(choose(sheet, [{ key: 'gear:1', was: c }], b), c)).toBe(false);
   });
 
   it('says of nothing that it has a place when it has none', () => {

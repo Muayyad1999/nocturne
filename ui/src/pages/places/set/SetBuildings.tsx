@@ -56,6 +56,7 @@ import {
   EMPTY_SHEET,
   fromSites,
   isBoxKey,
+  isOvertaken,
   meanBox,
   opsOf,
   placeOf,
@@ -249,6 +250,7 @@ export function SetBuildings() {
   const stopped = useMemo(() => stoppedRows(problems), [problems]);
   const count = countOf(sheet);
   const heldBack = [...stopped].filter((key) => sheet.chosen.has(key) || boxes.has(key)).length;
+  const overtaken = [...sheet.chosen.keys()].filter((key) => isOvertaken(sheet, rowOf(key))).length;
   const [saving, setSaving] = useState(false);
   const [said, setSaid] = useState('');
 
@@ -264,6 +266,7 @@ export function SetBuildings() {
       change((now) => ({
         ...now,
         chosen: new Map([...last.sheet.chosen, ...now.chosen]),
+        seen: new Map([...last.sheet.seen, ...now.seen]),
         boxes: [...last.sheet.boxes, ...now.boxes],
         counted: Math.max(last.sheet.counted, now.counted),
       }));
@@ -445,6 +448,8 @@ export function SetBuildings() {
         place={choice ? choiceText(choice, places) : ''}
         {...(isChanged && was ? { before: choiceText(was, places, 'last') } : {})}
         isChanged={isChanged}
+        isOvertaken={isOvertaken(sheet, { key, was })}
+        {...(was && thing?.wrote ? { wroteBy: thing.wrote.by, wroteAt: thing.wrote.at } : {})}
         isBox={one !== undefined}
         isSelected={selected.has(key)}
         keepOff={thing?.keepOff === true}
@@ -735,6 +740,7 @@ export function SetBuildings() {
       <SaveBar
         count={count}
         held={heldBack}
+        overtaken={overtaken}
         gone={gone.size}
         leftAt={leftAt}
         applied={count > 0 ? preview?.applied : undefined}

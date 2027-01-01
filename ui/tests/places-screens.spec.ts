@@ -100,6 +100,29 @@ test.describe('the first evening', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('a row that somebody else changes after it was chosen says so before it is saved', async ({ page }) => {
+    await openApp(page, '/places/set', { backend });
+    await expect(page.getByRole('combobox', { name: /SW-01/ })).toBeFocused();
+    await page.keyboard.type('Building B');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await rpc('places.apply', {
+      ops: [
+        { op: 'place.save', tmp: 'c', kind: 'building', name: 'Building C' },
+        { op: 'gear.put', ref: 'SW-01', place: 'tmp:c' },
+      ],
+    });
+    const row = page.getByRole('row', { name: /SW-01/ });
+    await expect(row).toContainText('was Building C');
+    await expect(row).toContainText(/Its place was changed after you chose: This computer/);
+    await expect(page.getByRole('region', { name: 'Save' })).toContainText('1 changed by somebody else after you chose');
+    await expect(page.getByRole('row', { name: /SW-02/ })).not.toContainText('after you chose');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(toast(page, /2 things/)).toBeVisible();
+    expect((await contents(rpc)).find((one) => one.name === 'SW-01')?.place?.name).toBe('Building B');
+    expect(console.messages).toEqual([]);
+  });
+
   test('an answer that got lost is asked for again, and nothing is written twice', async ({ page }) => {
     await openApp(page, '/places/set', { backend });
     await page.getByRole('textbox', { name: 'Name of the switch' }).fill('ATTIC-B');

@@ -281,6 +281,20 @@
   font-size: var(--fs-12);
 }
 
+.overtaken {
+  display: flex;
+  grid-column: 2 / -1;
+  gap: var(--sp-6);
+  align-items: center;
+  padding: var(--sp-2) 0 var(--sp-8);
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+
+.overtakenNote {
+  color: var(--warn);
+}
+
 /* A switch nobody can read */
 
 .box {
@@ -448,6 +462,7 @@
     font-size: var(--fs-16);
   }
 
+  .overtaken,
   .problems {
     grid-column: 1 / -1;
   }

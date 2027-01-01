@@ -615,7 +615,11 @@ export interface Problem {
   near?: Candidate[];
   /** What it could mean. */
   candidates?: Candidate[];
-  /** Ways out. The operation goes in front of the one that was stopped. */
+  /**
+   * Ways out. The operation goes in front of the one that was stopped;
+   * `place.remove`, `place.merge` and `gear.retire` stand instead of it. What
+   * the list itself makes has another reference the next time: see `wayFor`.
+   */
   offers?: { label: string; op: Op }[];
 }
 

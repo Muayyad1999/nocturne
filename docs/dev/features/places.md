@@ -136,7 +136,17 @@ at once, with *Undo* in the message; a write that did not arrive is sent again
 with the same `once`, by *Try again* or by *Save* (for a minute, and until
 something else is written), and either closes the form it came from unless more
 was typed in it; what somebody else changed meanwhile is shown with who and when;
-what removes something for good is asked about first.
+what removes something for good is asked about first, also when it goes only
+because of an answer that was given on the way. Where only the answer of a write
+got lost the message says that nobody knows whether it was written, not "not
+saved".
+
+**A way out** (`offers` of a problem) is sent in front of the operation it is
+for: the old cable is taken out, then the new one goes in. One that ends the
+record, `place.remove`, `place.merge` and `gear.retire`, is sent instead of it.
+The door looked with the new things of the list made for a moment, so a way out
+or a name it offers can hold a reference that is gone afterwards: the screens
+send the `tmp` or the name instead (`door/answers.ts`, `set/sheet.ts`).
 
 A form keeps the record it was opened with and sends the fields that were
 changed in it, with that record's `rev`: what somebody else writes behind it is
@@ -162,7 +172,10 @@ step and one Undo. What was chosen and not saved is there again when the page is
 opened again; it is one sheet for all windows of a browser. What one row stops
 holds nobody else back. A switch that leaves the inventory meanwhile leaves the
 sheet, which says so. Two people who choose for the same row at the same time: the
-later one is written, and both steps are in the history. Measured in a browser against the real
+later one is written, and both steps are in the history; a row that somebody
+else changed after it was chosen here says so, with who and when, before it is
+saved. One switch nobody can read can hang on another one of the same sheet,
+and waits with it where that one cannot be saved. Measured in a browser against the real
 server by `ui/tests/places-screens.spec.ts`, which fails above a minute: forty
 switches in two buildings, keyboard alone and mouse alone.
 

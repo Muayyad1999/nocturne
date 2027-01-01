@@ -15,6 +15,8 @@ interface Kept {
   v: 1;
   at: number;
   chosen: [string, Choice | null][];
+  /** Not in what was left by an older version. */
+  seen?: [string, Choice | null][];
   boxes: Box[];
 }
 
@@ -38,14 +40,17 @@ function isChoice(value: unknown): value is Choice | null {
   );
 }
 
+const isChoices = (value: unknown) =>
+  Array.isArray(value) && value.every((entry) => Array.isArray(entry) && isText(entry[0]) && isChoice(entry[1]));
+
 function isKept(value: unknown): value is Kept {
   if (typeof value !== 'object' || value === null) return false;
   const kept = value as Partial<Kept>;
   return (
     kept.v === 1 &&
     typeof kept.at === 'number' &&
-    Array.isArray(kept.chosen) &&
-    kept.chosen.every((entry) => Array.isArray(entry) && isText(entry[0]) && isChoice(entry[1])) &&
+    isChoices(kept.chosen) &&
+    (kept.seen === undefined || isChoices(kept.seen)) &&
     Array.isArray(kept.boxes) &&
     kept.boxes.every((box) => isText(box?.key) && isText(box.name) && isText(box.ports) && isText(box.on))
   );
@@ -102,7 +107,10 @@ export function keepDraft(sheet: Sheet, now: number = Date.now()): void {
   // Written again it would be news for every other window.
   if (sameDraft(there?.sheet ?? EMPTY_SHEET, sheet)) return;
   if (countOf(sheet) === 0) removeStored(KEY);
-  else writeStored(KEY, { v: 1, at: now, chosen: [...sheet.chosen], boxes: [...sheet.boxes] } satisfies Kept);
+  else {
+    const seen = [...sheet.seen].filter(([key]) => sheet.chosen.has(key));
+    writeStored(KEY, { v: 1, at: now, chosen: [...sheet.chosen], seen, boxes: [...sheet.boxes] } satisfies Kept);
+  }
 }
 
 /** What was left here, and when; nothing where nothing was. */
@@ -114,5 +122,5 @@ export function readDraft(): { sheet: Sheet; at: number } | null {
 
 function sheetOf(kept: Kept): Sheet {
   const numbers = kept.boxes.map((box) => Number(box.key.slice('box:'.length)) || 0);
-  return { ...EMPTY_SHEET, chosen: new Map(kept.chosen), boxes: kept.boxes, counted: Math.max(0, ...numbers) };
+  return { ...EMPTY_SHEET, chosen: new Map(kept.chosen), seen: new Map(kept.seen), boxes: kept.boxes, counted: Math.max(0, ...numbers) };
 }

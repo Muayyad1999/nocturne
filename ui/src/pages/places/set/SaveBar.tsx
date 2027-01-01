@@ -16,6 +16,8 @@ export interface SaveBarProps {
   /** How many rows are changed, and how many of them cannot be saved. */
   count: number;
   held: number;
+  /** Those somebody else changed after they were chosen. */
+  overtaken: number;
   /** Waiting here too, and no longer in the inventory: left out. */
   gone: number;
   /** When what is on the sheet was left here. */
@@ -35,6 +37,7 @@ export interface SaveBarProps {
 export function SaveBar({
   count,
   held,
+  overtaken,
   gone,
   leftAt,
   applied,
@@ -75,6 +78,9 @@ export function SaveBar({
               </>
             )}
             {held > 0 && <span className={styles.held}> · {held} cannot be saved: see the rows with a red mark</span>}
+            {overtaken > 0 && (
+              <span className={styles.overtakenNote}> · {overtaken} changed by somebody else after you chose</span>
+            )}
           </span>
         )}
         {gone > 0 && (
