@@ -1,0 +1,34 @@
+origin: synthetic
+kinds:
+  vlans:
+    count: 12
+    rows:
+      - id: 20
+        name: VLAN0020
+        status: active
+        interfaces: []
+      - id: 30
+        status: act/lshut
+        interfaces: [GigabitEthernet1/0/9]
+      - id: 40
+        name: Guest Wifi 5 GHz
+        status: active
+        interfaces: [GigabitEthernet1/0/10, GigabitEthernet1/0/11, GigabitEthernet1/0/12, GigabitEthernet1/0/13,
+                     GigabitEthernet1/0/14, GigabitEthernet1/0/15, GigabitEthernet1/0/16, GigabitEthernet1/0/17,
+                     GigabitEthernet1/0/18, GigabitEthernet1/0/19, GigabitEthernet1/0/20, GigabitEthernet1/0/21,
+                     GigabitEthernet2/0/1, GigabitEthernet2/0/2, GigabitEthernet2/0/3, GigabitEthernet2/0/4,
+                     GigabitEthernet2/0/5, GigabitEthernet2/0/6, GigabitEthernet2/0/7, TenGigabitEthernet2/1/1]
+      - id: 50
+        name: Guest Wifi
+        status: suspended
+        interfaces: []
+      - id: 51
+        name: not active yet
+        status: active
+        interfaces: [GigabitEthernet2/0/8]
+      - id: 60
+        name: a_name_of_thirty_two_characters_
+        status: sus/lshut
+      - id: 2000
+        name: VLAN2000
+        interfaces: [Port-channel1]
