@@ -364,7 +364,7 @@ async fn nothing_secret_leaves_when_verification_fails_and_the_change_is_rolled_
     // answer of. This device answers with a line of its configuration.
     lab.fake("SW1").with(|state| {
         state.outputs.insert(
-            "ping 192.0.2.50".into(),
+            "ping 192.0.2.50 repeat 5".into(),
             format!("Translating...\nusername backup password 7 {TYPE7}\n"),
         );
     });

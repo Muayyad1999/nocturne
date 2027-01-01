@@ -202,7 +202,7 @@ policy:
     # and `where forwarding=…` are reads.
     # An interval is a number with at most one `.`: in `where dst-address in
     # 10.0.0.0/8` the same word asks for a network.
-    - match: '^/\S* pr\w*\s(?:.*\s)?(?:fo(?:l(?:l(?:o(?:w(?:-\w*)?)?)?)?)?|in(?:t(?:e(?:r(?:v(?:a(?:l)?)?)?)?)?)?(?:\s*=\S*|\s+(?:\d+(?:\.\d+)?(?:[a-z]\w*)?|[\d:.]*:[\d:.]*)))(?:\s|$)'
+    - match: '^/\S* pr\w*\s(?:.*\s)?(?:fo(?:l(?:l(?:o(?:w(?:-\w*)?)?)?)?)?|i(?:n(?:t(?:e(?:r(?:v(?:a(?:l)?)?)?)?)?)?)?(?:\s*=\S*|\s+(?:\d+(?:\.\d+)?(?:[a-z]\w*)?|[\d:.]*:[\d:.]*)))(?:\s|$)'
       says: 'goes on until somebody stops it; without `follow` or `interval=` it is a read'
     - match: '^/\S+ monitor(?:-traffic)?(?:\s|$)'
       unless: '\s(?:once|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?))(?:\s|$)'

@@ -213,6 +213,8 @@ fn what_never_ends_is_no_read() {
                     "/log print follow",
                     "/log print follow-only",
                     "/interface print interval=1",
+                    "/interface print where running i=1",
+                    "/interface print where interface=ether1 interv=1",
                     "/tool profile",
                     "/tool torch ether1",
                 ],
