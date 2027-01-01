@@ -106,3 +106,43 @@ fn a_picture_left_out_without_a_lost_packet_is_said_all_the_same() {
     assert_eq!(next(&[&key]), Some((true, Some(0))));
     assert_eq!(pictures.dropped(), 3);
 }
+
+/// A group that is open: behind its whole picture come two that are shown
+/// before it and lean on the group before. After a break that one is not there.
+#[test]
+fn what_is_shown_before_an_entry_leans_on_what_was_lost() {
+    let (sets, key) = claims(Coding::H264, 320, 192);
+    let slice = |kind: u32| unit(&[0x41], |bits| numbers(bits, &[0, kind, 0]));
+    let (leaning, between, alone) = (slice(5), slice(6), slice(7));
+    // A message: decoding can begin here, with nothing to wait for.
+    let message = vec![0x06, 6, 1, 0xc0, 0x80];
+    let mut pictures = Pictures::new(Coding::H264, None);
+    sets.iter().for_each(|set| pictures.unit(set));
+    let mut given = |break_before: bool| {
+        if break_before {
+            pictures.lost(1);
+        }
+        let group: [&[&[u8]]; 6] = [
+            &[&message, &alone],
+            &[&between],
+            &[&between],
+            &[&leaning],
+            &[&between],
+            &[&between],
+        ];
+        group.map(|units| {
+            units.iter().for_each(|unit| pictures.unit(unit));
+            pictures.end().unwrap().is_some()
+        })
+    };
+    let (whole, broken) = ([true; 6], [true, false, false, true, true, true]);
+    assert_eq!(given(false), broken, "the first of all");
+    assert_eq!(given(false), whole);
+    assert_eq!(given(true), broken);
+    // One that lets nothing lean on what was before it has none of these.
+    pictures.lost(1);
+    for unit in [&key, &between] {
+        pictures.unit(unit);
+        assert!(pictures.end().unwrap().is_some());
+    }
+}

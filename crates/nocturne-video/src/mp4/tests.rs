@@ -6,6 +6,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 
 use super::boxes::{Found, Put, boxed, full};
+use super::index::{Chunk, Index};
 use super::*;
 use crate::camera::{Coding, Stream, h264};
 use crate::testkit::{Eye, small, watched};
@@ -800,4 +801,113 @@ fn films_of_another_program_are_read_as_it_reads_them() {
             assert!(ours.body == theirs.body && ours.kind == theirs.kind);
         }
     }
+}
+
+/// A finished film with its index changed, as another program could write it.
+fn with_index(units: &[Unit], change: impl FnOnce(&mut Index)) -> Vec<u8> {
+    let mut clip = begun(units);
+    for unit in units {
+        assert!(clip.push(unit).unwrap());
+    }
+    let mut file = clip.finish().unwrap().0;
+    let length = file.get_ref().len() as u64;
+    let mut index = Index::read(&mut file, length).unwrap();
+    change(&mut index);
+    let mut file = file.into_inner();
+    let end = file.windows(4).rposition(|name| name == b"moov").unwrap() - 4;
+    file.truncate(end);
+    file.extend_from_slice(&index.write());
+    file
+}
+
+/// Silence in AAC: every unit has the same size, and the index says so once.
+#[test]
+fn units_of_sound_that_are_all_alike_do_not_become_one() {
+    let mut units = units(H264, false, 30);
+    let tone = crate::sound::aac(&[0x12, 0x08]).unwrap();
+    let rate = i64::from(tone.rate);
+    for number in 0..40 {
+        units.push(Unit {
+            track: 1,
+            kind: Kind::Sound,
+            stream_us: units[0].stream_us + number * 1_024_000_000 / rate,
+            description: (number == 0).then(|| tone.clone().into()),
+            body: vec![0x21, number as u8, 0, 3, 0x1c].into(),
+            ..units[0].clone()
+        });
+    }
+    units.sort_by_key(|unit| (unit.stream_us, unit.kind == Kind::Sound));
+    let file = with_index(&units, |index| {
+        let sound = index.tracks.iter_mut().find(|track| !track.pictures);
+        let sound = sound.unwrap();
+        assert!(sound.samples.len() == 40 && sound.samples.iter().all(|s| s.size == 5));
+        sound.alike = Some((1024, 5));
+        sound.samples.clear();
+    });
+    let read = read(file);
+    let heard = read.iter().filter(|unit| unit.kind == Kind::Sound);
+    let heard: Vec<(i64, u8)> = heard
+        .map(|unit| {
+            assert_eq!(unit.body.len(), 5);
+            (unit.stream_us, unit.body[1])
+        })
+        .collect();
+    let expected = (0..40).map(|n| (i64::from(n) * 1_024_000_000 / rate, n));
+    assert_eq!(heard, expected.collect::<Vec<_>>());
+}
+
+/// Some programs write the sound first. Which track a unit is of must not
+/// depend on whether somebody has looked for a moment before.
+#[test]
+fn a_track_keeps_its_number_wherever_one_goes() {
+    let units = units(H264, true, 60);
+    let file = with_index(&units, |index| index.tracks.reverse());
+    let mut film = Film::open(Cursor::new(file)).unwrap();
+    let numbers = |film: &mut Film<Memory>| {
+        let mut numbers = [None; 2];
+        while numbers.contains(&None) {
+            let unit = film.next_unit().unwrap().unwrap();
+            numbers[usize::from(unit.kind == Kind::Sound)] = Some(unit.track);
+        }
+        numbers
+    };
+    let before = numbers(&mut film);
+    film.go_to(1_500_000);
+    assert_eq!(numbers(&mut film), before);
+}
+
+/// Small boxes can claim what no memory holds: two runs of six million
+/// pictures in sixteen bytes each, and an index that names the same bytes over
+/// and over.
+#[test]
+fn a_small_film_that_claims_to_be_endless_is_given_up() {
+    let units = units(H264, false, 60);
+    let (mut pieces, _) = in_pieces(&units);
+    boxed(&mut pieces, *b"moof", |out| {
+        boxed(out, *b"traf", |out| {
+            full(out, *b"tfhd", 0, 0x02_0000, |out| out.u32(1));
+            for _ in 0..2 {
+                full(out, *b"trun", 0, 0, |out| out.u32(6_000_000));
+            }
+        });
+    });
+    boxed(&mut pieces, *b"mdat", |out| out.zeros(8));
+    assert_eq!(finish(&mut Cursor::new(pieces)).unwrap().pictures, 60);
+
+    let mut offset = 0;
+    let mut file = with_index(&units, |index| {
+        let track = &mut index.tracks[0];
+        let (mut sample, mut chunk) = (track.samples[1], track.chunks[0]);
+        offset = chunk.offset;
+        sample.size = 1_000_000;
+        chunk.count = 1;
+        track.samples = vec![sample; 3000];
+        let chunks = (0..3000).map(|first| Chunk { first, ..chunk });
+        track.chunks = chunks.collect();
+    });
+    // What stands there is no picture.
+    file[offset as usize..][..64].fill(0);
+    file.resize(file.len() + 1_000_000, 0);
+    let mut film = Film::open(Cursor::new(file)).unwrap();
+    assert!(matches!(film.next_unit(), Err(Error::NotRead(_))));
 }

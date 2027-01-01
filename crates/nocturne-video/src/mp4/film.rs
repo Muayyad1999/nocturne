@@ -10,7 +10,7 @@ use super::Error;
 use super::boxes::Take;
 use super::entry::Entry;
 use super::index::{Index, Track};
-use crate::media::{Description, Kind, MAX_UNIT, Unit};
+use crate::media::{Codec, Description, Kind, MAX_UNIT, Unit};
 
 /// A film file from elsewhere may be this large. It is never read whole; the
 /// limit is for what a person waits for by mistake.
@@ -27,7 +27,12 @@ pub struct Film<F> {
     file: F,
     created: Option<DateTime<Utc>>,
     length_us: i64,
+    /// The pictures first.
     parts: Vec<Part>,
+    /// The size of the file, and how many bytes were read since the last unit
+    /// that could be given out.
+    size: u64,
+    passed: u64,
 }
 
 struct Part {
@@ -59,6 +64,7 @@ impl<F: Read + Seek> Film<F> {
         for (number, entry) in index.readable()? {
             parts.push(Part::new(std::mem::take(&mut index.tracks[number]), entry));
         }
+        parts.sort_by_key(|part| !part.track.pictures);
         let created = (index.created != 0)
             .then(|| DateTime::from_timestamp(i64::from(index.created) - 2_082_844_800, 0))
             .flatten();
@@ -67,6 +73,8 @@ impl<F: Read + Seek> Film<F> {
             created,
             length_us,
             parts,
+            size: length,
+            passed: 0,
         })
     }
 
@@ -86,7 +94,7 @@ impl<F: Read + Seek> Film<F> {
     pub fn go_to(&mut self, moment_us: i64) {
         let mut from = moment_us;
         // The pictures say where it goes on, and the sound follows.
-        self.parts.sort_by_key(|part| !part.track.pictures);
+        self.passed = 0;
         for part in &mut self.parts {
             from = part.go_to(from);
         }
@@ -103,12 +111,22 @@ impl<F: Read + Seek> Film<F> {
             let Some((_, number)) = next else {
                 return Ok(None);
             };
-            if let Some(mut unit) = self.parts[number].read(&mut self.file)? {
+            let (unit, read) = self.parts[number].read(&mut self.file)?;
+            if let Some(mut unit) = unit {
+                self.passed = 0;
                 unit.track = number as u8;
                 unit.filmed = self
                     .created
                     .and_then(|at| at.checked_add_signed(TimeDelta::microseconds(unit.stream_us)));
                 return Ok(Some(unit));
+            }
+            // An index can name the same bytes ten million times. Each of them
+            // read once without a picture is enough.
+            self.passed += read;
+            if self.passed > self.size {
+                return Err(Error::NotRead(
+                    "the film is too badly damaged to be read".to_owned(),
+                ));
             }
         }
     }
@@ -224,20 +242,27 @@ impl Part {
     fn plain(&self) -> Option<(u32, i64, u64)> {
         let (length, size) = self.track.alike?;
         let chunk = self.track.chunks.get(self.chunk)?;
-        let count = (chunk.count - self.within).min(PLAIN);
+        // Units of AAC can all have one size too, as silence has; but each is
+        // one, and does not go together with the next.
+        let most = match &self.entry {
+            Entry::Whole(sound) if sound.codec == Codec::Aac => 1,
+            _ => PLAIN,
+        };
+        let count = (chunk.count - self.within).min(most);
         let all = u64::from(size) * u64::from(count);
         Some((count, i64::from(length) * i64::from(count), all))
     }
 
-    /// Reads the next sample. `None` where it is none that can be given out.
-    fn read<F: Read + Seek>(&mut self, file: &mut F) -> Result<Option<Unit>, Error> {
+    /// Reads the next sample, and says how many bytes that took. `None` where
+    /// it is none that can be given out.
+    fn read<F: Read + Seek>(&mut self, file: &mut F) -> Result<(Option<Unit>, u64), Error> {
         let ((at, offset), size) = if let Some((count, length, size)) = self.plain() {
             let at = (self.at, self.offset);
             self.step(count, length, size);
             (at, size)
         } else {
             let Some(chunk) = self.track.chunks.get(self.chunk) else {
-                return Ok(None);
+                return Ok((None, 0));
             };
             let sample = self.track.samples[chunk.first + self.within as usize];
             let at = (self.at.saturating_add(sample.shift.into()), self.offset);
@@ -248,8 +273,9 @@ impl Part {
             if let Entry::Units(pictures, _) = &mut self.entry {
                 pictures.lost(0);
             }
-            return Ok(None);
+            return Ok((None, 0));
         }
+        let bytes = size;
         let mut body = vec![0; size as usize];
         file.seek(SeekFrom::Start(offset))?;
         file.read_exact(&mut body)?;
@@ -281,7 +307,7 @@ impl Part {
                     .end()
                     .map_err(|why| Error::NotRead(why.to_string()))?;
                 let Some(picture) = picture else {
-                    return Ok(None);
+                    return Ok((None, bytes));
                 };
                 let kind = if picture.key {
                     Kind::Key
@@ -333,6 +359,6 @@ impl Part {
         if std::mem::take(&mut self.anew) {
             unit.description = self.description.clone();
         }
-        Ok(Some(unit))
+        Ok((Some(unit), bytes))
     }
 }

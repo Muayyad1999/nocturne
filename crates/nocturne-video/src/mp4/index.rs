@@ -202,11 +202,15 @@ impl Index {
                 None => track.end(),
             };
             let mut offset = base;
+            let before = track.samples.len();
             for (kind, run) in part.boxes() {
                 if kind == *b"trun" {
                     if track.chunks.len() >= MAX_SAMPLES {
                         return None;
                     }
+                    // Sixteen bytes can claim ten million samples, and the next
+                    // sixteen as many again.
+                    let room = room.saturating_sub(track.samples.len() - before);
                     (at, offset) = track.run(run, usual, at, offset, base, end, room)?;
                 }
             }

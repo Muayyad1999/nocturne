@@ -81,6 +81,9 @@ pub(crate) struct Pictures {
     /// The last key picture came after a break, so what leans on the time
     /// before it leans on nothing.
     fresh: bool,
+    /// That key picture only says that decoding can begin with it (H.264), and
+    /// none that is shown after it has come yet.
+    entered: bool,
     /// A picture came that leans on one shown after it.
     reordered: bool,
     description: Option<Arc<Description>>,
@@ -104,6 +107,7 @@ struct Open {
     entry: bool,
     leaning: bool,
     leading: bool,
+    between: bool,
     broken: bool,
     set: Option<u32>,
     /// Sets that came with it and differ from the ones known before.
@@ -120,6 +124,7 @@ impl Pictures {
             waiting: true,
             missing: None,
             fresh: true,
+            entered: false,
             reordered: false,
             description: None,
             dropped: 0,
@@ -187,6 +192,7 @@ impl Pictures {
                 open.key |= key;
                 open.leaning |= !alone;
                 open.leading |= leading;
+                open.between |= between;
                 self.reordered |= between;
             }
         }
@@ -289,7 +295,11 @@ impl Pictures {
         }
         let open = std::mem::take(&mut self.open);
         let key = open.key || open.entry && !open.leaning;
-        let leans_on_nothing = !key && (self.waiting || open.leading && self.fresh);
+        // What H.264 sends right behind such an entry and shows before it is
+        // the end of the group before, and leans on that; H.265 says so itself.
+        self.entered &= open.between;
+        let leading = open.leading || self.entered;
+        let leans_on_nothing = !key && (self.waiting || leading && self.fresh);
         if open.broken || leans_on_nothing {
             if open.broken {
                 self.spoilt();
@@ -314,6 +324,7 @@ impl Pictures {
             }
             self.fresh = self.waiting;
             self.waiting = false;
+            self.entered = !open.key;
             let same = self.description.as_ref().is_some_and(|old| {
                 old.own_record == new.own_record
                     && old.record == new.record

@@ -438,6 +438,23 @@ async fn a_keep_alive_refused_is_tried_another_way() {
     assert!(alive(&other, "OPTIONS") >= 6);
 }
 
+/// The password is changed while somebody watches. Whoever goes on offering
+/// the old one in every way there is locks the account for everybody.
+#[tokio::test(start_paused = true)]
+async fn a_password_that_is_no_longer_right_is_not_offered_in_other_ways() {
+    let camera = guarded(Guard::default());
+    let mut session = playing(&camera, with("operator", "Winter 26")).await;
+    camera.misbehave(&[Fault::Refuses]);
+    for _ in 0..25 * 100 {
+        picture(&mut session).await;
+    }
+    // Once with the nonce it had, and once with the one it was given then.
+    assert_eq!(camera.wrong_tries("operator"), 2);
+    let asked = camera.asked();
+    let options = asked.iter().filter(|line| line.starts_with("OPTIONS"));
+    assert_eq!(options.count(), 1, "before the login, and not again");
+}
+
 #[tokio::test(start_paused = true)]
 async fn sound_nobody_asked_for_is_not_set_up() {
     let camera = Camera::new(Setup::new(
@@ -882,6 +899,119 @@ async fn what_was_asked_for_before_the_jump_is_known_by_its_number() {
     assert_eq!(packet(&mut reader, 11, 4), []);
     tokio::time::advance(UNDER_WAY).await;
     assert_eq!(packet(&mut reader, 12, 4), [12]);
+}
+
+/// The film is ten seconds long and arrives in none; what is live after it
+/// must not wait until ten seconds have passed.
+#[tokio::test(start_paused = true)]
+async fn what_is_live_after_a_film_is_seen_at_once() {
+    let camera = recorder(0);
+    let mut session = open(connect(&camera), film()).await.unwrap();
+    session.play(from(-3530)).await.unwrap();
+    let mut last = 0;
+    while let Some(unit) = session.next().await {
+        last = unit.unwrap().stream_us;
+    }
+    assert_eq!(last / 1_000_000, 9);
+    session.play(Play::default()).await.unwrap();
+    let asked = Instant::now();
+    let unit = picture(&mut session).await;
+    assert_eq!(unit.kind, Kind::Key);
+    assert!(unit.behind.is_some() && unit.stream_us >= last);
+    assert!(asked.elapsed() < Duration::from_secs(1));
+}
+
+/// A camera that changes over to the other coding it offered: what comes then
+/// is told how it is coded, however much earlier than its time it arrives.
+#[tokio::test(start_paused = true)]
+async fn another_coding_begins_with_its_description_whenever_it_comes() {
+    let announced = Announcement::read(b"m=audio 0 RTP/AVP 0 8\n").unwrap();
+    let section = &announced.sections[0];
+    let format = &section.formats[0];
+    let unpacker = Unpacker::new(section, format).unwrap();
+    let mut reader = Reader::new(0, (0, 1), section, format, unpacker);
+    let (mut line, mut out) = (Line::new(true), VecDeque::new());
+    // The first was late; the others follow closer than their time says.
+    for (number, kind) in [(0, 0), (1, 0), (2, 0), (3, 8), (4, 8)] {
+        let bytes = crate::testkit::packet(kind, number, u32::from(number) * 8000, &[1]);
+        let packet = Packet::read(&bytes).unwrap();
+        let read = reader.packet(&packet, Instant::now(), &mut line, &mut out);
+        read.unwrap();
+        tokio::time::advance(Duration::from_millis(900)).await;
+    }
+    let described: Vec<_> = out
+        .iter()
+        .map(|unit| unit.description.as_ref().map(|d| (d.epoch, d.codec)))
+        .collect();
+    let (ulaw, alaw) = (Some((1, crate::Codec::Ulaw)), Some((2, crate::Codec::Alaw)));
+    assert_eq!(described, [ulaw, None, None, alaw, None]);
+    assert!(out.iter().is_sorted_by_key(|unit| unit.stream_us));
+}
+
+/// A jump into a hole is refused, and the film from before goes on arriving.
+#[tokio::test(start_paused = true)]
+async fn a_refused_jump_does_not_mix_the_old_film_into_the_next() {
+    let camera = recorder(0);
+    let mut session = open(connect(&camera), film()).await.unwrap();
+    let paced = |seconds| Play {
+        rate_control: None,
+        ..from(seconds)
+    };
+    session.play(paced(-3600)).await.unwrap();
+    for _ in 0..30 {
+        picture(&mut session).await;
+    }
+    for _ in 0..2 {
+        assert!(session.play(paced(-100)).await.is_err());
+        assert!(session.next().await.is_none(), "nothing plays");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    session.play(paced(-3525)).await.unwrap();
+    for number in 0..25 {
+        let filmed = picture(&mut session).await.filmed.unwrap() - noon();
+        assert_eq!(filmed.num_milliseconds(), -3_525_000 + number * 40);
+    }
+}
+
+/// Sounds of one byte each, sent before the answer to `PLAY`: their bytes are
+/// few, and what each costs beside them is not.
+#[tokio::test(start_paused = true)]
+async fn a_flood_before_an_answer_does_not_fill_the_memory() {
+    let (near, mut far) = duplex(64 * 1024);
+    tokio::spawn(async move {
+        let mut some = [0; 4096];
+        for number in 1..=4 {
+            let _ = far.read(&mut some).await.unwrap();
+            let more = match number {
+                2 => "Content-Length: 21\r\n\r\nm=audio 0 RTP/AVP 8\r\n",
+                3 => "Transport: RTP/AVP/TCP;interleaved=0-1\r\nSession: 7\r\n\r\n",
+                _ => "\r\n",
+            };
+            if number == 4 {
+                for sent in 0..100_000_u32 {
+                    let mut bytes = vec![b'$', 0, 0, 13];
+                    bytes.extend_from_slice(&crate::testkit::packet(8, sent as u16, sent, &[1]));
+                    far.write_all(&bytes).await.unwrap();
+                }
+            }
+            let answer = format!("RTSP/1.0 200 OK\r\nCSeq: {number}\r\n{more}");
+            far.write_all(answer.as_bytes()).await.unwrap();
+        }
+        std::future::pending::<()>().await;
+    });
+    let tracks = Tracks {
+        video: false,
+        sound: true,
+        metadata: false,
+    };
+    let mut session = open(near, Ask { tracks, ..ask() }).await.unwrap();
+    session.play(Play::default()).await.unwrap();
+    let kept = session.ready.len();
+    assert!((60_000..=MAX_HELD / 256 + 1).contains(&kept), "{kept}");
+    for _ in 0..kept {
+        session.next().await.unwrap().unwrap();
+    }
+    assert_eq!(session.held, 0);
 }
 
 #[tokio::test(start_paused = true)]

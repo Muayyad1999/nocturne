@@ -242,6 +242,10 @@ impl Unpacker {
             .flatten();
         let Some((file, (width, height))) = whole else {
             self.dropped += 1;
+            // Said also where no packet was lost.
+            if self.description.is_some() {
+                self.missing.get_or_insert(0);
+            }
             return Ok(());
         };
         let description = Description {
@@ -577,6 +581,21 @@ mod tests {
             .filter(|(found, _)| *found == marker)
             .map(|(_, segment)| segment.to_vec())
             .collect()
+    }
+
+    /// The second says that its tables come with it, and brings none.
+    #[test]
+    fn a_picture_that_cannot_be_put_together_is_said_to_be_missing() {
+        let (mut unpacker, mut out) = (Unpacker::default(), Vec::new());
+        for (number, quality) in [(0, 50), (1, 255), (2, 50), (3, 50)] {
+            let payload = [&[0, 0, 0, 0, 1, quality, 40, 24][..], &[0; 4], b"scan"].concat();
+            let bytes = crate::testkit::packet(26, number, number.into(), &payload);
+            let packet = Packet::read(&bytes).unwrap();
+            unpacker.packet(&packet, None, &mut out).unwrap();
+        }
+        let gaps: Vec<_> = out.iter().map(|f| (f.ticks, f.gap_before)).collect();
+        assert_eq!(gaps, [(0, None), (2, Some(0)), (3, None)]);
+        assert_eq!(unpacker.dropped, 1);
     }
 
     /// RFC 2435, 3.1.7: the kinds from 64 on say after how many blocks the

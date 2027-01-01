@@ -385,3 +385,30 @@ fn aac_is_taken_out_of_its_own_frames() {
     assert_eq!((description.rate, description.channels), (16_000, 1));
     assert_eq!(description.record[..], [0x14, 0x08]);
 }
+
+/// A decoder is set up anew when the number of the description is another one:
+/// two that differ must never have the same, whichever way one goes.
+#[test]
+fn no_number_of_a_description_comes_twice_in_one_film() {
+    let large = Stream {
+        every: 25,
+        coding: H264,
+        ..Stream::new(small().sized(640, 360).unwrap())
+    };
+    let recorder = Camera::new(Setup {
+        recorded: vec![(at(0), at(10))],
+        ..Setup::new(large, at(60))
+    });
+    let mut both = file(H264);
+    both.extend(recorder.film_file("/", at(0), at(10)).unwrap());
+    let mut film = Film::open(Cursor::new(&both), ZONE).unwrap();
+    let mut numbers = Vec::new();
+    for (moment, width) in [(1_000, 320), (15_000, 640), (1_000, 320), (15_000, 640)] {
+        film.go_to(moment * 1000).unwrap();
+        let unit = film.next_unit().unwrap().unwrap();
+        let description = unit.description.unwrap();
+        assert_eq!(description.width, width);
+        numbers.push(description.epoch);
+    }
+    assert!(numbers.is_sorted_by(|a, b| a < b), "{numbers:?}");
+}

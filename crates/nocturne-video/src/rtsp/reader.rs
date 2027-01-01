@@ -37,8 +37,8 @@ const USUAL_STEP: i64 = 40_000;
 pub(super) struct Line {
     /// Now, or a film.
     pub(super) live: bool,
-    /// When the first unit came.
-    began: Option<Instant>,
+    /// When the first unit came, and the place of that moment.
+    began: Option<(Instant, i64)>,
     /// Where the present stretch of a film begins: its moment and its place.
     /// A film has holes; what comes behind one follows at once.
     stretch: Option<(DateTime<Utc>, i64)>,
@@ -65,11 +65,19 @@ impl Line {
     pub(super) fn jump(&mut self, live: bool) {
         self.live = live;
         self.stretch = None;
+        // A film can have run far ahead of the clock on the wall. What is seen
+        // live after it goes on from there, or it would lie before everything
+        // that was given out, and be left out until the clock has caught up.
+        let now = Instant::now();
+        if let Some((began, place)) = self.began {
+            let here = place + (now - began).as_micros() as i64;
+            self.began = Some((now, here.max(self.highest)));
+        }
     }
 
     fn arrived(&mut self, at: Instant) -> i64 {
-        let began = *self.began.get_or_insert(at);
-        (at - began).as_micros() as i64
+        let (began, place) = *self.began.get_or_insert((at, 0));
+        place + (at - began).as_micros() as i64
     }
 
     /// Where a track goes on in a film. The first one to come behind a hole
@@ -309,7 +317,9 @@ impl Reader {
             // How much time passed while the camera set its clock is what our
             // own says.
             let behind = self.lag.now();
-            reached.map_or(at, |reached| (at - behind).max(reached))
+            // Another coding has a clock of its own, which knows nothing of
+            // how far the one before it came.
+            reached.map_or(at.max(self.given_us), |reached| (at - behind).max(reached))
         });
         if jumped {
             self.filmed.forget();

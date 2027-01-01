@@ -254,6 +254,9 @@ const GOODBYE: Duration = Duration::from_secs(1);
 /// Units that wait while an answer is waited for. What comes beyond is left
 /// out and counts as missing: two whole pictures of the largest kind.
 const MAX_HELD: usize = 16 * 1024 * 1024;
+/// What a unit costs beside its body: a camera can send sounds of one byte by
+/// the million.
+const UNIT: usize = 256;
 /// What may wait to be written, before more of it is left out: a camera that
 /// takes nothing is not told anything.
 const MAX_OUT: usize = 64 * 1024;
@@ -299,6 +302,9 @@ pub struct Session {
     held: usize,
     /// What arrives belongs to what was played before.
     old: bool,
+    /// The camera refused to play from another place, and still sends what it
+    /// was asked for before that.
+    still: bool,
     state: State,
     /// Why it is over, told once everything before it was handed on.
     fate: Option<Error>,
@@ -320,9 +326,8 @@ struct Alive {
     reports: Instant,
     way: Option<KeepAlive>,
     other: Option<KeepAlive>,
-    /// The number of the last one, until it is answered, and whether it was
-    /// signed anew.
-    asked: Option<(u32, bool)>,
+    /// The number of the last one, until it is answered.
+    asked: Option<u32>,
 }
 
 /// Opens a stream over a connection to the camera: asks what there is, signs
@@ -364,6 +369,7 @@ where
         ready: VecDeque::new(),
         held: 0,
         old: false,
+        still: false,
         state: State::Ready,
         fate: None,
         played: None,
@@ -615,7 +621,11 @@ impl Session {
         Err(Error::NotFound)
     }
 
-    /// Plays, or jumps to another place of the film.
+    /// Plays, or jumps to another place of the film. Where the camera refuses,
+    /// nothing plays, and another place can be asked for.
+    ///
+    /// Wait for it to the end: whoever leaves in the middle has to play again,
+    /// for until an answer came what arrives is taken for the film before.
     pub async fn play(&mut self, play: Play) -> Result<(), Error> {
         if self.state == State::Over {
             return Err(self.fate.take().unwrap_or(Error::Closed));
@@ -644,14 +654,16 @@ impl Session {
             lines.push(("Immediate", "yes".to_owned()));
         }
         let live = play.from == From::Now;
-        if let Some(before) = self.played {
+        let before = self.played;
+        let flows = self.state == State::Playing || self.still;
+        if let Some(before) = before {
             for reader in &mut self.readers {
                 reader.jump(before);
             }
             self.line.jump(live);
             self.ready.clear();
             self.held = 0;
-            self.old = self.state == State::Playing;
+            self.old = flows;
         } else {
             self.line = Line::new(live);
         }
@@ -673,8 +685,10 @@ impl Session {
             if self.state != State::Over {
                 self.state = State::Ready;
             }
+            (self.played, self.still) = (before, flows);
             return Err(error);
         }
+        self.still = false;
         self.played = Some(self.number as u8);
         self.clocks();
         Ok(())
@@ -718,7 +732,7 @@ impl Session {
         loop {
             self.polled = Instant::now();
             if let Some(unit) = self.ready.pop_front() {
-                self.held = self.held.saturating_sub(unit.body.len());
+                self.held = self.held.saturating_sub(unit.body.len() + UNIT);
                 return Poll::Ready(Some(Ok(unit)));
             }
             if let Some(error) = self.fate.take() {
@@ -1011,7 +1025,7 @@ impl Session {
         if self.alive.next <= now {
             self.alive.next = now + self.alive.every;
             if room {
-                self.still_here(false);
+                self.still_here();
             }
         }
         if self.ends_at().is_some_and(|at| at <= now) {
@@ -1030,12 +1044,12 @@ impl Session {
     }
 
     /// Says that somebody still watches.
-    fn still_here(&mut self, again: bool) {
+    fn still_here(&mut self) {
         let Some(way) = self.alive.way else { return };
         let uri = self.whole.sent();
         // A login that cannot be signed with any more keeps the stream it has.
         if let Ok(number) = self.write(way.verb(), &uri, &[]) {
-            self.alive.asked = Some((number, again));
+            self.alive.asked = Some(number);
         } else {
             self.alive.way = None;
         }
@@ -1044,16 +1058,19 @@ impl Session {
     /// An answer nobody waits for: to a sign of life, or a second one to
     /// something that was answered long ago.
     fn stray(&mut self, answer: &Message) {
-        let (Some((asked, again)), Some(code)) = (self.alive.asked, answer.code()) else {
+        let (Some(asked), Some(code)) = (self.alive.asked, answer.code()) else {
             return;
         };
         let to_this = answer.number() == Some(asked);
         match code {
-            401 if to_this && !again => {
+            // Only the door knows whether the nonce was used up or the password
+            // is another by now. With that one it is not tried again in any
+            // other way either: the camera counts, and locks.
+            401 if to_this => {
                 self.alive.asked = None;
                 let asked = answer.lines("www-authenticate");
                 if self.door.refused(asked).is_ok() {
-                    self.still_here(true);
+                    self.still_here();
                 } else {
                     self.alive.way = None;
                 }
@@ -1117,7 +1134,7 @@ impl Session {
         let before = self.ready.len();
         let read = reader.packet(&packet, now, &mut self.line, &mut self.ready);
         for unit in self.ready.iter().skip(before) {
-            self.held += unit.body.len();
+            self.held += unit.body.len() + UNIT;
             if is_picture(unit.kind) {
                 self.waiting = now;
             }

@@ -211,6 +211,8 @@ pub struct Unpacker {
 #[derive(Default)]
 struct Given {
     description: Option<Arc<Description>>,
+    /// The number of the last description.
+    epoch: u32,
     last_us: i64,
 }
 
@@ -238,19 +240,28 @@ impl Given {
     /// A description that is not the one before: the unit that brings it says
     /// so.
     fn described(&mut self, new: Description) -> Option<Arc<Description>> {
-        let old = self.description.as_deref();
-        let epoch = old.map_or(1, |old| old.epoch);
-        if old
-            == Some(&Description {
-                epoch,
-                ..new.clone()
-            })
-        {
+        let same = Description {
+            epoch: self.epoch,
+            ..new
+        };
+        if self.description.as_deref() == Some(&same) {
             return None;
         }
-        let epoch = old.map_or(1, |old| old.epoch + 1);
-        self.description = Some(Arc::new(Description { epoch, ..new }));
+        self.epoch += 1;
+        self.description = Some(Arc::new(Description {
+            epoch: self.epoch,
+            ..same
+        }));
         self.description.clone()
+    }
+
+    /// The same track at another place of the film: it is described anew, and
+    /// no number of a description comes twice.
+    fn elsewhere(&self) -> Self {
+        Self {
+            epoch: self.epoch,
+            ..Self::default()
+        }
     }
 }
 
@@ -687,6 +698,8 @@ impl<F: Read + Seek> Film<F> {
         self.unpacker = Unpacker {
             line,
             begun: true,
+            pictures: self.unpacker.pictures.elsewhere(),
+            sound: self.unpacker.sound.elsewhere(),
             ..Unpacker::new(self.unpacker.zone)
         };
         Ok(())
