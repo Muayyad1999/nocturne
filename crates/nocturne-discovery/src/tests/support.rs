@@ -15,10 +15,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nocturne_app::testing::Lab;
+use nocturne_app::testing::{FakeDevice, Lab};
 use nocturne_app::{App, AppResult, Event};
 use nocturne_netprobe::local::{LocalInterface, LocalRoute, Neighbour};
 use nocturne_snmp::Auth;
+use nocturne_transport::serve::{ServerHandle, SessionHandler, SshServerConfig, serve_ssh};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{self, error::TryRecvError};
@@ -37,6 +38,8 @@ pub struct FakeHost {
     pub snmp: BTreeMap<String, SysInfo>,
     /// What reverse DNS says.
     pub ptr: Option<String>,
+    /// How much longer than the others it takes to answer an echo request.
+    pub slow: Duration,
 }
 
 impl FakeHost {
@@ -54,6 +57,11 @@ impl FakeHost {
 
     pub fn snmp(mut self, credential: &str, info: SysInfo) -> FakeHost {
         self.snmp.insert(credential.to_string(), info);
+        self
+    }
+
+    pub fn slow(mut self, by: Duration) -> FakeHost {
+        self.slow = by;
         self
     }
 
@@ -83,9 +91,20 @@ pub struct FakeProbes {
     neighbours: Mutex<Vec<Neighbour>>,
     interfaces: Mutex<Vec<LocalInterface>>,
     gateways: Mutex<Vec<LocalRoute>>,
+    names: Mutex<HashMap<String, IpAddr>>,
+    /// Names the resolver was asked for, in order.
+    looked_up: Mutex<Vec<String>>,
     sent: Mutex<Vec<Sent>>,
     /// Added to every probe, so a test can make one take long enough to cancel.
     delay: Mutex<Duration>,
+    /// Echo requests waiting for their answer, now and at the most.
+    waiting: Mutex<(usize, usize)>,
+    /// TCP connections waiting for their answer, now and at the most.
+    connecting: Mutex<(usize, usize)>,
+    /// How long the resolver takes over an address it has no name for, and
+    /// the reverse lookups waiting for it, now and at the most.
+    resolver: Mutex<Duration>,
+    looking_up: Mutex<(usize, usize)>,
 }
 
 impl FakeProbes {
@@ -128,14 +147,49 @@ impl FakeProbes {
         self.clone()
     }
 
+    pub fn name(self: &Arc<Self>, name: &str, address: &str) -> Arc<Self> {
+        self.names
+            .lock()
+            .insert(name.to_string(), address.parse().expect("an address"));
+        self.clone()
+    }
+
+    /// The names the resolver has been asked for since the last time.
+    pub fn looked_up(&self) -> Vec<String> {
+        std::mem::take(&mut self.looked_up.lock())
+    }
+
     pub fn delay(self: &Arc<Self>, delay: Duration) -> Arc<Self> {
         *self.delay.lock() = delay;
         self.clone()
     }
 
+    /// Make the resolver take this long over an address it has no name for.
+    pub fn slow_resolver(self: &Arc<Self>, by: Duration) -> Arc<Self> {
+        *self.resolver.lock() = by;
+        self.clone()
+    }
+
+    /// The most reverse lookups that were waiting for the resolver at one
+    /// moment.
+    pub fn most_lookups_at_once(&self) -> usize {
+        self.looking_up.lock().1
+    }
+
     /// Every packet sent so far, in order.
     pub fn sent(&self) -> Vec<Sent> {
         self.sent.lock().clone()
+    }
+
+    /// The most addresses that were being asked for an echo at one moment:
+    /// how many were probed at once, whatever the clock did.
+    pub fn most_at_once(&self) -> usize {
+        self.waiting.lock().1
+    }
+
+    /// The most TCP connections that were being opened at one moment.
+    pub fn most_connections_at_once(&self) -> usize {
+        self.connecting.lock().1
     }
 
     pub fn sent_of(&self, kind: &str) -> Vec<Sent> {
@@ -167,7 +221,22 @@ impl FakeProbes {
 impl Probes for FakeProbes {
     async fn echo(&self, address: IpAddr, _timeout: Duration) -> Option<f64> {
         self.record("echo", address, 0, "");
+        {
+            let mut waiting = self.waiting.lock();
+            waiting.0 += 1;
+            waiting.1 = waiting.1.max(waiting.0);
+        }
         self.pause().await;
+        let slow = self
+            .hosts
+            .lock()
+            .get(&address.to_string())
+            .map(|host| host.slow)
+            .unwrap_or_default();
+        if !slow.is_zero() {
+            tokio::time::sleep(slow).await;
+        }
+        self.waiting.lock().0 -= 1;
         self.hosts
             .lock()
             .get(&address.to_string())
@@ -183,6 +252,11 @@ impl Probes for FakeProbes {
     ) -> Vec<PortAnswer> {
         let host = self.hosts.lock().get(&address.to_string()).cloned();
         let mut answers = Vec::new();
+        {
+            let mut connecting = self.connecting.lock();
+            connecting.0 += ports.len();
+            connecting.1 = connecting.1.max(connecting.0);
+        }
         for port in ports {
             self.record("tcp", address, *port, "");
             self.pause().await;
@@ -203,6 +277,7 @@ impl Probes for FakeProbes {
                 rtt_ms: is_open.then_some(2.0),
             });
         }
+        self.connecting.lock().0 -= ports.len();
         answers
     }
 
@@ -224,10 +299,27 @@ impl Probes for FakeProbes {
 
     async fn reverse_dns(&self, address: IpAddr, _timeout: Duration) -> Option<String> {
         self.record("dns", address, 0, "");
-        self.hosts
+        {
+            let mut waiting = self.looking_up.lock();
+            waiting.0 += 1;
+            waiting.1 = waiting.1.max(waiting.0);
+        }
+        let name = self
+            .hosts
             .lock()
             .get(&address.to_string())
-            .and_then(|host| host.ptr.clone())
+            .and_then(|host| host.ptr.clone());
+        let slow = *self.resolver.lock();
+        if name.is_none() && !slow.is_zero() {
+            tokio::time::sleep(slow).await;
+        }
+        self.looking_up.lock().0 -= 1;
+        name
+    }
+
+    async fn addresses_of(&self, name: &str) -> Vec<IpAddr> {
+        self.looked_up.lock().push(name.to_string());
+        self.names.lock().get(name).copied().into_iter().collect()
     }
 
     async fn neighbours(&self) -> Vec<Neighbour> {
@@ -253,7 +345,7 @@ pub fn auth_key(auth: &Auth) -> String {
 
 /// A device type with `detect:` rules, so identification has something real
 /// to match against. Same id as the core's test profile, which it replaces,
-/// plus an ARP collector the crawl tests need.
+/// plus the ARP and route collectors the crawl tests need.
 pub const TEST_PROFILE: &str = r#"
 id: test_ios
 name: Test IOS
@@ -266,10 +358,20 @@ detect:
   sysobjectid: ['1.3.6.1.4.1.99999.1.']
   banner: ['SSH-2.0-TestIOS']
 collect:
+  # The base reads names and states only; matching an address to a device
+  # needs the addresses too.
+  interfaces:
+    - command: show ip interface brief
+      parser: {regex: '(?m)^(?P<name>[A-Z][\w/.\-]+)\s+(?P<ip>\d+\.\d+\.\d+\.\d+)\s+YES\s+\S+\s+(?P<status>administratively down|up|down)\s+(?P<protocol>up|down)\s*$'}
+      map: {name: name, ipv4: "[ip ~ '/32']", admin_up: "status != 'administratively down'", oper_up: "protocol == 'up'"}
   arp:
     - command: show ip arp
       parser: {regex: '(?m)^Internet\s+(?P<ip>\S+)\s+\S+\s+(?P<mac>\S+)\s+ARPA\s+(?P<interface>\S+)\s*$'}
       map: {ip: ip, mac: mac, interface: interface}
+  routes:
+    - command: show ip route
+      parser: {regex: '(?m)^[A-Z]\S*\s+(?P<prefix>\d+\.\d+\.\d+\.\d+/\d+)\s+\[\d+/\d+\] via (?P<next_hop>\d+\.\d+\.\d+\.\d+),(?: \S+,)? (?P<interface>\S+)\s*$'}
+      map: {prefix: prefix, next_hop: next_hop, interface: interface}
   neighbors:
     - command: show cdp neighbors detail
       parser: {regex: 'Device ID: (?P<device>\S+)[\s\S]*?IP address: (?P<address>\S+)[\s\S]*?Platform: (?P<platform>[^,]+),\s+Capabilities: (?P<capabilities>[^\n]*)[\s\S]*?Interface: (?P<local>[^,]+),\s+Port ID \(outgoing port\): (?P<remote>\S+)'}
@@ -286,17 +388,95 @@ collect:
 /// An app with the core, this feature, `names` as fake switches, and the
 /// fake probe layer in place of the network.
 pub async fn lab(names: &[&str]) -> (Lab, Arc<FakeProbes>) {
+    lab_with(names, |_| {}).await
+}
+
+/// [`lab`], with something more registered: another feature's method, say.
+pub async fn lab_with(
+    names: &[&str],
+    more: impl FnOnce(&mut nocturne_app::AppBuilder),
+) -> (Lab, Arc<FakeProbes>) {
     let mut builder = nocturne_app::testing::builder();
     crate::init(&mut builder);
+    more(&mut builder);
     let lab = nocturne_app::testing::lab(builder, names).await;
     // The base keeps everything the core's fake device needs; the override
-    // adds detection rules and an ARP collector on top of it.
+    // adds detection rules and more collectors on top of it.
     let base = nocturne_app::testing::LAB_IOS.replace("id: test_ios", "id: test_ios_base");
     nocturne_app::profiles::save(&lab.app, &base).expect("the base test profile loads");
     nocturne_app::profiles::save(&lab.app, TEST_PROFILE).expect("the test profile loads");
     let probes = FakeProbes::new();
     db::state(&lab.app).probes.set(probes.clone());
     (lab, probes)
+}
+
+/// Bridges every SSH session to one fake device.
+struct Console(FakeDevice);
+
+#[async_trait]
+impl SessionHandler for Console {
+    async fn open(
+        &self,
+        _peer: SocketAddr,
+        _user: Option<&str>,
+        _cols: u16,
+        _rows: u16,
+    ) -> Option<nocturne_transport::Connection> {
+        Some(self.0.connection())
+    }
+}
+
+/// A device on the real network, as far as Nocturne can tell: `fake` served
+/// over a real SSH server on loopback, and an inventory device with no lab
+/// reference that reaches it there with the lab's credential. Every fake the
+/// core makes is a lab device (it is reached through the simulator), and a
+/// crawl treats a lab device's neighbours as addresses inside the lab — so a
+/// crawl over the real network is tested from one of these. Keep the handle:
+/// dropping it stops the server.
+pub async fn on_the_network(lab: &Lab, fake: &FakeDevice, site: &str) -> (String, ServerHandle) {
+    // Every fake comes with 10.0.0.2 on its management interface, which in
+    // these tests is SW2's. A crawl reads the addresses of a device it goes
+    // through, so each has that one only where a test says so.
+    if fake.with(|state| state.interface_brief().contains(" 10.0.0.2 ")) {
+        readdress(fake, "172.31.255.1");
+    }
+    let server = serve_ssh(
+        SshServerConfig {
+            bind: "127.0.0.1:0".parse().expect("a loopback address"),
+            users: vec![("admin".into(), "pw".into())],
+            host_key: None,
+            banner: None,
+        },
+        Arc::new(Console(fake.clone())),
+    )
+    .await
+    .expect("an SSH server on loopback");
+    let device = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({
+                "name": fake.hostname(), "address": "127.0.0.1",
+                "port": server.local_addr().port(), "transport": "ssh",
+                "profile": "test_ios", "credential_id": lab.credential_id, "site": site,
+            }),
+        )
+        .await
+        .expect("the device is created");
+    let id = device["id"].as_str().expect("id").to_string();
+    (id, server)
+}
+
+/// Give a fake device's management interface another address.
+pub fn readdress(fake: &FakeDevice, address: &str) {
+    fake.with(|state| {
+        state
+            .apply(&[
+                "interface Vlan1",
+                &format!("ip address {address} 255.255.255.0"),
+            ])
+            .expect("the fake takes the address")
+    });
 }
 
 /// Start a scan and wait for its job to end. Returns `(scan_id, job)`.
@@ -406,6 +586,21 @@ pub fn ios_sysinfo(name: &str) -> SysInfo {
         sys_name: Some(name.into()),
         uptime_s: Some(864_000),
     }
+}
+
+/// The audit entries recorded as exactly `action`: message and body.
+pub fn audit_entries(app: &App, action: &str) -> Vec<(String, Value)> {
+    app.store()
+        .log_query(&nocturne_app::store::LogQuery {
+            stream: Some("audit".into()),
+            limit: Some(200),
+            ..Default::default()
+        })
+        .expect("the audit trail can be read")
+        .into_iter()
+        .filter(|entry| entry.source == action)
+        .map(|entry| (entry.message, entry.body.unwrap_or(Value::Null)))
+        .collect()
 }
 
 /// The audit entries whose action starts with `prefix`.

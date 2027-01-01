@@ -571,7 +571,9 @@ mod tests {
     #[tokio::test]
     async fn an_instance_that_lets_go_a_moment_later_is_waited_for_not_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let closing = AppBuilder::new(AppConfig::at(dir.path())).unwrap();
+        // The lock alone: how long a whole instance takes to close its store is a matter of the
+        // disk, and on a busy machine that was longer than anybody waits for it here.
+        let closing = lock_data_dir(dir.path()).unwrap();
         let letting_go = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
             drop(closing);

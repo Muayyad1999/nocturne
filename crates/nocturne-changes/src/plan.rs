@@ -974,6 +974,26 @@ mod tests {
     }
 
     #[test]
+    fn what_a_device_keeps_apart_is_part_of_what_is_approved() {
+        let device = Device::default();
+        let hash = |apart: Option<&str>| {
+            plan_hash(
+                &device,
+                &lines(&["vlan 40"]),
+                &lines(&["no vlan 40"]),
+                "the-base",
+                apart,
+                &Options::default(),
+            )
+        };
+        // None known, none there and another one there are three plans.
+        let (unread, none, one) = (hash(None), hash(Some("")), hash(Some("vlan 20\n")));
+        assert_ne!(unread, none);
+        assert_ne!(none, one);
+        assert_ne!(one, hash(Some("vlan 20\nvlan 30\n")));
+    }
+
+    #[test]
     fn additive_intent_drops_removals_and_the_sections_they_emptied() {
         let commands = lines(&[
             "vlan 30",

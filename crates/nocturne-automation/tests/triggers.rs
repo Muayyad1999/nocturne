@@ -3,7 +3,10 @@
 
 mod common;
 
-use common::{Gate, Scans, app_on, crash_copy, eventually, lab_at, tick, tick_until};
+use common::{
+    Gate, Scans, app_on, backups, crash_copy, eventually, lab_at, lock_the_vault, open_the_vault,
+    tick, tick_until,
+};
 use nocturne_automation::db;
 use nocturne_automation::state::AutomationState;
 use serde_json::{Value, json};
@@ -159,6 +162,126 @@ async fn a_trigger_whose_last_run_is_still_going_holds_the_burst_rather_than_los
         1,
         "the burst was held, not thrown away"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_that_leads_to_a_login_waits_for_the_vault_and_goes_on_collecting() {
+    let (lab, _clock) = lab_at(&["SW1", "SW2"], MONDAY).await;
+    lock_the_vault(&lab).await;
+    let trigger = save(
+        &lab,
+        json!({"action": {"method": "config.backup", "params": {}}, "pass_device": true}),
+    )
+    .await;
+    let id = trigger["id"].as_str().expect("an id").to_string();
+
+    lab.app
+        .publish("alerts.raised", &json!({"device_id": lab.id("SW1")}));
+    tick(30).await;
+    lab.app
+        .publish("alerts.raised", &json!({"device_id": lab.id("SW2")}));
+    tick(30).await;
+    assert!(backups(&lab).is_empty(), "it could only fail");
+    assert_eq!(fired_count(&lab, &id).await, 0);
+    let list = lab.app.rpc("triggers.list", json!({})).await.expect("list");
+    assert_eq!(list[0]["waits_for_vault"], json!(true), "{list:#}");
+
+    open_the_vault(&lab).await;
+    tick_until(5, || backups(&lab).len() == 2).await;
+    tick(30).await;
+    assert_eq!(backups(&lab), vec![lab.id("SW1"), lab.id("SW2")]);
+    assert_eq!(fired_count(&lab, &id).await, 1, "one burst, one run");
+    let list = lab.app.rpc("triggers.list", json!({})).await.expect("list");
+    assert!(list[0].get("waits_for_vault").is_none(), "{list:#}");
+}
+
+/// The task is for every device, and its trigger for the one it is about.
+#[tokio::test(start_paused = true)]
+async fn a_burst_about_the_lab_alone_does_not_wait_for_the_vault() {
+    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    let call = async |method: &str, params: Value| -> String {
+        let made = lab.app.rpc(method, params).await.expect(method);
+        made["id"].as_str().expect("an id").to_string()
+    };
+    let simulated = call(
+        "devices.create",
+        json!({"name": "R1", "profile": "test_ios", "transport": "sim",
+               "lab": {"lab_id": "campus", "node": "R1"}}),
+    )
+    .await;
+    let everywhere = call(
+        "tasks.save",
+        json!({"name": "Versions", "select": {"filter": {}},
+               "action": {"type": "commands", "commands": ["show version"]}}),
+    )
+    .await;
+    lock_the_vault(&lab).await;
+    let trigger = save(
+        &lab,
+        json!({"action": {"method": "tasks.run", "params": {"id": everywhere}},
+               "pass_device": true}),
+    )
+    .await;
+    let id = trigger["id"].as_str().expect("an id").to_string();
+
+    lab.app
+        .publish("alerts.raised", &json!({"device_id": simulated}));
+    tick(30).await;
+    assert_eq!(fired_count(&lab, &id).await, 1);
+    lab.app
+        .publish("alerts.raised", &json!({"device_id": lab.id("SW1")}));
+    tick(30).await;
+    assert_eq!(fired_count(&lab, &id).await, 1, "this one logs in");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_that_waited_too_long_for_the_vault_is_let_go() {
+    let (lab, _clock) = lab_at(&["SW1", "SW2"], MONDAY).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "automation", "value": {"catch_up_within_s": 600}}),
+        )
+        .await
+        .expect("ten minutes");
+    lock_the_vault(&lab).await;
+    let trigger = save(
+        &lab,
+        json!({"action": {"method": "config.backup", "params": {}}, "pass_device": true}),
+    )
+    .await;
+    let id = trigger["id"].as_str().expect("an id").to_string();
+    lab.app
+        .publish("alerts.raised", &json!({"device_id": lab.id("SW1")}));
+    tick(900).await;
+
+    open_the_vault(&lab).await;
+    tick(30).await;
+    assert!(backups(&lab).is_empty());
+    assert_eq!(fired_count(&lab, &id).await, 0);
+    assert!(
+        lab.app
+            .store()
+            .list::<Value>(db::TRIGGER_PENDING)
+            .expect("the store answers")
+            .is_empty(),
+        "and nothing is kept for a later start"
+    );
+
+    // It is as old as the last thing it heard, not as the first.
+    lab.app
+        .rpc("vault.lock", Value::Null)
+        .await
+        .expect("locked again");
+    for device in ["SW1", "SW2"] {
+        lab.app
+            .publish("alerts.raised", &json!({"device_id": lab.id(device)}));
+        tick(400).await;
+    }
+    open_the_vault(&lab).await;
+    tick_until(5, || backups(&lab).len() == 2).await;
+    assert_eq!(backups(&lab), vec![lab.id("SW1"), lab.id("SW2")]);
+    assert_eq!(fired_count(&lab, &id).await, 1);
 }
 
 #[tokio::test]

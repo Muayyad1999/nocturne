@@ -15,3 +15,5 @@ crates/nocturne-drivers/tests/profiles/** -text
 crates/nocturne-textfsm/tests/** -text
 crates/nocturne-textfsm/templates/** -text
 crates/nocturne-tools/tests/data/** -text
+crates/nocturne-onvif/tests/recorded/** -text
+crates/nocturne-onvif/tests/questions.txt -text
