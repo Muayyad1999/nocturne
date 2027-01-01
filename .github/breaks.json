@@ -1,0 +1,30 @@
+[
+ {
+  "name": "the help key is taken for text",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "let kept = line.replace('?', \"\");",
+  "new": "let kept = line.to_string();",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "a quotation with nothing in it hides an option",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "                index = quotation(&chars, index, ch, &mut view)",
+  "new": "                if matches!(next, Some('\\'' | '\"')) && !in_word {\n                    view.push(QUOTED_BLANK);\n                }\n                index = quotation(&chars, index, ch, &mut view)",
+  "test": "cargo test -p nocturne-drivers --test gate"
+ },
+ {
+  "name": "the shell puts something in the place of a $, seen in real shells",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "'$' if !matches!(next, None | Some(' ' | '|')) => {",
+  "new": "'$' if matches!(next, Some('\\u{0}')) => {",
+  "test": "cargo test -p nocturne-drivers --test shells"
+ },
+ {
+  "name": "two double quotes protect a $ of a shell, seen in real shells",
+  "file": "crates/nocturne-drivers/src/policy/shell.rs",
+  "old": "('\"', '$') if !matches!(next, Some('\"' | ' ' | '|' | ')')) => {",
+  "new": "('\"', '$') if matches!(next, Some('\\u{0}')) => {",
+  "test": "cargo test -p nocturne-drivers --test shells"
+ }
+]
