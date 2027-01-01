@@ -1,0 +1,902 @@
+//! A copy and the device it was made from, side by side: `show vlan brief`,
+//! `show ip interface brief` and `show ip route`, as each of the two was last
+//! read.
+//!
+//! How many lines of a configuration a copy accepted does not say whether it
+//! works like its device; these three tables do. A row is the same on both
+//! sides, or it differs, and where the difference comes from what a lab is (a
+//! port with no cable in it, a neighbour nobody copied, a port the simulated
+//! model does not have) the row says so: that one is no fault of the copy, and
+//! all the others are worth a look before anybody trusts a rehearsal.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::Ipv4Addr;
+
+use nocturne_app::collect::{self, Stored};
+use nocturne_app::{App, AppError, AppResult, Router};
+use nocturne_drivers::ifname;
+use nocturne_drivers::model::{Interface, Kind, Route, Vlan};
+use nocturne_netsim::NodeView;
+use serde::{Deserialize, Serialize};
+
+use crate::model::{self, CopyOf};
+use crate::{api, devices, vlans};
+
+/// Rows of one table that are handed out: those that differ come first, so
+/// what is left out of a core router's ten thousand routes is always the same
+/// on both sides, and it is counted.
+const ROWS: usize = 1_000;
+
+/// The three tables, in the order somebody looks at them.
+const TABLES: [(Kind, &str); 3] = [
+    (Kind::Vlans, "show vlan brief"),
+    (Kind::Interfaces, "show ip interface brief"),
+    (Kind::Routes, "show ip route"),
+];
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Comparison {
+    pub lab_id: String,
+    pub node: String,
+    /// What the copy took when it was made, and what it did not.
+    pub of: CopyOf,
+    pub device: Side,
+    pub copy: Side,
+    pub tables: Vec<Table>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Side {
+    /// `None` when it is not in the inventory (any more).
+    pub device_id: Option<String>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Table {
+    pub kind: Kind,
+    /// The command that shows it on the device.
+    pub command: &'static str,
+    /// What the values of a row are, the first one being its key.
+    pub columns: Vec<&'static str>,
+    /// When it was read from each of the two; `None` when it never was, and
+    /// then there are no rows: nothing can be compared with what is unknown.
+    pub device_at: Option<i64>,
+    pub copy_at: Option<i64>,
+    pub rows: Vec<Row>,
+    #[serde(flatten)]
+    pub counts: Counts,
+    /// Rows that are the same on both sides and too many to hand out.
+    pub left_out: usize,
+}
+
+/// How many rows of a table are what.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub same: usize,
+    pub explained: usize,
+    pub different: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Nothing about the lab explains it.
+    Different,
+    /// It differs, and [`Row::why`] says what in the lab makes it so.
+    Explained,
+    Same,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Row {
+    pub key: String,
+    /// Its values, one for each column after the first; `None` when that side
+    /// has no such row.
+    pub device: Option<Vec<String>>,
+    pub copy: Option<Vec<String>>,
+    pub state: State,
+    pub why: Option<String>,
+}
+
+/// What the lab itself knows about the copy, for the reasons.
+struct Copy<'a> {
+    node: &'a NodeView,
+    /// The ports of its model.
+    ports: &'a [String],
+    /// The VLANs that were read from the copy and are active in it.
+    vlans: BTreeSet<u64>,
+}
+
+impl Copy<'_> {
+    fn view(&self, name: &str) -> Option<&nocturne_netsim::IfView> {
+        self.node
+            .interfaces
+            .iter()
+            .find(|interface| ifname::same(&interface.name, name))
+    }
+
+    fn has_port(&self, name: &str) -> bool {
+        self.ports.iter().any(|port| ifname::same(port, name))
+    }
+
+    fn cabled(&self, name: &str) -> bool {
+        self.view(name)
+            .is_some_and(|interface| interface.link.is_some())
+    }
+}
+
+fn is_vlan_interface(name: &str) -> Option<u64> {
+    let long = ifname::long(name).to_ascii_lowercase();
+    long.strip_prefix("vlan")?.trim().parse().ok()
+}
+
+fn is_port_channel(name: &str) -> Option<u64> {
+    let long = ifname::long(name).to_ascii_lowercase();
+    long.strip_prefix("port-channel")?.trim().parse().ok()
+}
+
+/// An interface's place among the others, and the interface itself: two
+/// spellings of one name are one key, `Gi0/0.10` and `Gi0/0/10` are two.
+type Name = (String, Vec<u64>, String);
+
+fn name_key(name: &str) -> Name {
+    let (kind, numbers) = ifname::sort_key(name);
+    (kind, numbers, ifname::long(name).to_ascii_lowercase())
+}
+
+fn by_name(interfaces: &[Interface]) -> BTreeMap<Name, Interface> {
+    interfaces
+        .iter()
+        .map(|interface| (name_key(&interface.name), interface.clone()))
+        .collect()
+}
+
+/// Interfaces that are made by the configuration and are no ports.
+pub fn is_virtual(name: &str) -> bool {
+    let name = ifname::long(name).to_ascii_lowercase();
+    ["vlan", "loopback", "port-channel", "tunnel", "bvi", "null"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+// -------------------------------------------------------------------- tables
+
+fn vlan_cells(vlan: &Vlan) -> Vec<String> {
+    let mut ports: Vec<String> = vlan
+        .interfaces
+        .iter()
+        .map(|name| ifname::short(name))
+        .collect();
+    ports.sort_by_key(|name| ifname::sort_key(name));
+    vec![vlan.name.clone(), vlan.status.clone(), ports.join(", ")]
+}
+
+fn vlan_rows(device: &[Vlan], copy: &[Vlan], lab: &Copy) -> Vec<Row> {
+    // The four every switch has say nothing about this one.
+    let by_id = |vlans: &[Vlan]| -> BTreeMap<u64, Vlan> {
+        vlans
+            .iter()
+            .filter_map(|vlan| Some((vlan.id?, vlan.clone())))
+            .filter(|(id, _)| *id == 1 || !vlans::built_in(*id))
+            .collect()
+    };
+    let (device, copy) = (by_id(device), by_id(copy));
+    let ids: BTreeSet<u64> = device.keys().chain(copy.keys()).copied().collect();
+    ids.into_iter()
+        .map(|id| {
+            let (theirs, ours) = (device.get(&id), copy.get(&id));
+            let cells = (theirs.map(vlan_cells), ours.map(vlan_cells));
+            let why = match (theirs, ours) {
+                (Some(theirs), Some(ours)) if cells.0 != cells.1 => {
+                    ports_the_model_lacks(theirs, ours, lab)
+                }
+                _ => None,
+            };
+            row(id.to_string(), cells, why)
+        })
+        .collect()
+}
+
+/// Two VLANs that would be the same if the simulated model had the ports.
+fn ports_the_model_lacks(theirs: &Vlan, ours: &Vlan, lab: &Copy) -> Option<String> {
+    let lacking: Vec<String> = theirs
+        .interfaces
+        .iter()
+        .filter(|name| !is_virtual(name) && !lab.has_port(name))
+        .map(|name| ifname::short(name))
+        .collect();
+    let mut without = theirs.clone();
+    without
+        .interfaces
+        .retain(|name| is_virtual(name) || lab.has_port(name));
+    (!lacking.is_empty() && vlan_cells(&without) == vlan_cells(ours)).then(|| {
+        format!(
+            "the simulated model does not have {}",
+            crate::words::list(&lacking)
+        )
+    })
+}
+
+fn up_or_down(up: Option<bool>) -> &'static str {
+    match up {
+        Some(true) => "up",
+        Some(false) => "down",
+        None => "unknown",
+    }
+}
+
+fn interface_cells(interface: &Interface) -> Vec<String> {
+    let address = if interface.ipv4.is_empty() {
+        "unassigned".to_string()
+    } else {
+        interface.ipv4.join(", ")
+    };
+    // `show ip interface brief`: the status is what the port says of itself,
+    // the protocol whether anything gets through it.
+    let status = match interface.admin_up {
+        Some(false) => "administratively down",
+        _ => up_or_down(interface.oper_up),
+    };
+    vec![
+        address,
+        status.to_string(),
+        up_or_down(interface.oper_up).to_string(),
+    ]
+}
+
+fn interface_rows(device: &[Interface], copy: &[Interface], lab: &Copy) -> Vec<Row> {
+    let (device, copy) = (by_name(device), by_name(copy));
+    let names: BTreeSet<&Name> = device.keys().chain(copy.keys()).collect();
+    names
+        .into_iter()
+        .map(|name| {
+            let (theirs, ours) = (device.get(name), copy.get(name));
+            let key = theirs.or(ours).map(|i| i.name.clone()).unwrap_or_default();
+            let cells = (theirs.map(interface_cells), ours.map(interface_cells));
+            let why = (cells.0 != cells.1)
+                .then(|| why_interface(theirs, ours, &copy, lab))
+                .flatten();
+            row(key, cells, why)
+        })
+        .collect()
+}
+
+/// What in the lab makes an interface of the copy differ from its device's.
+fn why_interface(
+    theirs: Option<&Interface>,
+    ours: Option<&Interface>,
+    copy: &BTreeMap<Name, Interface>,
+    lab: &Copy,
+) -> Option<String> {
+    let (theirs, ours) = match (theirs, ours) {
+        (Some(theirs), Some(ours)) => (theirs, ours),
+        (Some(theirs), None) if !is_virtual(&theirs.name) && !lab.has_port(&theirs.name) => {
+            return Some("the simulated model does not have it".into());
+        }
+        (None, Some(ours)) if !is_virtual(&ours.name) && lab.has_port(&ours.name) => {
+            return Some("only the simulated model has it".into());
+        }
+        _ => return None,
+    };
+    // Same address, set up the same way, up on the device and down here:
+    // otherwise it is not (only) the lab that makes the difference.
+    let only_down = theirs.ipv4 == ours.ipv4
+        && theirs.admin_up == ours.admin_up
+        && theirs.oper_up == Some(true)
+        && ours.oper_up == Some(false);
+    if !only_down {
+        return None;
+    }
+    why_down(&ours.name, copy, lab)
+}
+
+/// Why an interface of the copy is down although nobody shut it down.
+fn why_down(name: &str, copy: &BTreeMap<Name, Interface>, lab: &Copy) -> Option<String> {
+    if let Some(vlan) = is_vlan_interface(name) {
+        // The VLAN itself must be there: without it the interface is down
+        // because the copy is not a true one, and that is no excuse.
+        return lab
+            .vlans
+            .contains(&vlan)
+            .then(|| format!("no port that carries VLAN {vlan} is up in the lab"));
+    }
+    if let Some(group) = is_port_channel(name) {
+        let members: Vec<&nocturne_netsim::IfView> = lab
+            .node
+            .interfaces
+            .iter()
+            .filter(|interface| interface.mode == format!("channel {group}"))
+            .collect();
+        let up = |interface: &&nocturne_netsim::IfView| {
+            copy.get(&name_key(&interface.name))
+                .is_some_and(|read| read.oper_up == Some(true))
+        };
+        return (!members.is_empty() && !members.iter().any(up))
+            .then(|| "none of its ports is up in the lab".to_string());
+    }
+    // A sub-interface is as up as the port it is on.
+    let port = name.split('.').next().unwrap_or(name);
+    (lab.has_port(port) && !lab.cabled(port))
+        .then(|| "nothing is cabled to it in the lab".to_string())
+}
+
+/// `10.10.20.0/24` as numbers, to sort by and to look an address up in.
+fn network(prefix: &str) -> Option<(u32, u8)> {
+    let (address, length) = prefix.split_once('/')?;
+    let address: Ipv4Addr = address.trim().parse().ok()?;
+    let length: u8 = length.trim().parse().ok().filter(|length| *length <= 32)?;
+    Some((u32::from(address), length))
+}
+
+fn covers(prefix: &str, address: &str) -> bool {
+    let (Some((net, length)), Ok(address)) = (network(prefix), address.parse::<Ipv4Addr>()) else {
+        return false;
+    };
+    let mask = u32::MAX.checked_shl(32 - u32::from(length)).unwrap_or(0);
+    net & mask == u32::from(address) & mask
+}
+
+fn route_cells(routes: &[&Route]) -> Vec<String> {
+    let join = |of: &dyn Fn(&Route) -> String| {
+        let mut values: Vec<String> = Vec::new();
+        for route in routes {
+            let value = of(route);
+            if !value.is_empty() && !values.contains(&value) {
+                values.push(value);
+            }
+        }
+        values.join(", ")
+    };
+    vec![
+        join(&|route| route.protocol.clone()),
+        join(&|route| match (route.distance, route.metric) {
+            (Some(distance), Some(metric)) => format!("{distance}/{metric}"),
+            _ => String::new(),
+        }),
+        join(&|route| route.next_hop.clone()),
+        join(&|route| ifname::long(&route.interface)),
+    ]
+}
+
+/// A route is known by where it leads, in which table.
+fn by_prefix(routes: &[Route]) -> BTreeMap<(String, Option<(u32, u8)>, String), Vec<&Route>> {
+    let mut known: BTreeMap<_, Vec<&Route>> = BTreeMap::new();
+    for route in routes {
+        // The device's own addresses: older IOS versions do not list them, and
+        // the network beside each says the same.
+        if route.protocol == "local" {
+            continue;
+        }
+        known
+            .entry((
+                route.vrf.clone(),
+                network(&route.prefix),
+                route.prefix.clone(),
+            ))
+            .or_default()
+            .push(route);
+    }
+    for same_prefix in known.values_mut() {
+        same_prefix.sort_by(|a, b| (&a.next_hop, &a.interface).cmp(&(&b.next_hop, &b.interface)));
+    }
+    known
+}
+
+fn route_rows(
+    device: &[Route],
+    copy: &[Route],
+    interfaces: &[Row],
+    addresses: &[Interface],
+) -> Vec<Row> {
+    let (device, copy) = (by_prefix(device), by_prefix(copy));
+    let keys: BTreeSet<_> = device.keys().chain(copy.keys()).collect();
+    keys.into_iter()
+        .map(|key| {
+            let (theirs, ours) = (device.get(key), copy.get(key));
+            let cells = (
+                theirs.map(|routes| route_cells(routes)),
+                ours.map(|routes| route_cells(routes)),
+            );
+            let why = match theirs {
+                Some(theirs) if cells.0 != cells.1 => why_route(theirs, interfaces, addresses),
+                _ => None,
+            };
+            let (vrf, _, prefix) = key;
+            let name = if vrf.is_empty() {
+                prefix.clone()
+            } else {
+                format!("{prefix} (VRF {vrf})")
+            };
+            row(name, cells, why)
+        })
+        .collect()
+}
+
+/// What in the lab makes the copy go without a route its device has.
+fn why_route(theirs: &[&Route], interfaces: &[Row], addresses: &[Interface]) -> Option<String> {
+    let route = theirs.first()?;
+    if !route.vrf.is_empty() {
+        return Some("the simulated device has one routing table and no VRF".into());
+    }
+    // The interface it leaves by, and whether the lab is why it is down.
+    let down = |name: &str| {
+        interfaces
+            .iter()
+            .find(|row| ifname::same(&row.key, name))
+            .filter(|row| row.state == State::Explained)
+            .map(|row| row.key.clone())
+    };
+    match route.protocol.as_str() {
+        "connected" => down(&route.interface).map(|name| format!("{name} is down in the lab")),
+        "static" => {
+            let towards = addresses.iter().find(|interface| {
+                interface
+                    .ipv4
+                    .iter()
+                    .any(|address| covers(address, &route.next_hop))
+            });
+            let name = towards
+                .map(|interface| interface.name.as_str())
+                .unwrap_or(&route.interface);
+            down(name).map(|name| format!("it leads through {name}, which is down in the lab"))
+        }
+        _ => Some(
+            "the device learned it from another router; the lab has only what was copied".into(),
+        ),
+    }
+}
+
+fn row(
+    key: String,
+    (device, copy): (Option<Vec<String>>, Option<Vec<String>>),
+    why: Option<String>,
+) -> Row {
+    let state = match (&why, device == copy) {
+        (_, true) => State::Same,
+        (Some(_), false) => State::Explained,
+        (None, false) => State::Different,
+    };
+    Row {
+        key,
+        device,
+        copy,
+        state,
+        why: why.filter(|_| state == State::Explained),
+    }
+}
+
+fn table(
+    kind: Kind,
+    command: &'static str,
+    at: (Option<i64>, Option<i64>),
+    rows: Vec<Row>,
+) -> Table {
+    let columns = match kind {
+        Kind::Vlans => vec!["VLAN", "Name", "Status", "Ports"],
+        Kind::Interfaces => vec!["Interface", "Address", "Status", "Protocol"],
+        _ => vec![
+            "Network",
+            "From",
+            "Distance/metric",
+            "Next hop",
+            "Interface",
+        ],
+    };
+    let mut counts = Counts::default();
+    for row in &rows {
+        match row.state {
+            State::Same => counts.same += 1,
+            State::Explained => counts.explained += 1,
+            State::Different => counts.different += 1,
+        }
+    }
+    let mut rows = rows;
+    // A stable sort: within each state the rows stay in the table's order.
+    rows.sort_by_key(|row| row.state);
+    let kept = rows
+        .len()
+        .min(ROWS.max(counts.different + counts.explained));
+    let left_out = rows.len() - kept;
+    rows.truncate(kept);
+    Table {
+        kind,
+        command,
+        columns,
+        device_at: at.0,
+        copy_at: at.1,
+        rows,
+        counts,
+        left_out,
+    }
+}
+
+/// The three tables of a device and its copy, from what was last read of each.
+fn tables(device: &Read, copy: &Read, lab: &Copy) -> Vec<Table> {
+    let both = |kind| Some((device.get(&kind)?, copy.get(&kind)?));
+    let interfaces = both(Kind::Interfaces)
+        .map(|(theirs, ours)| interface_rows(&theirs.typed(), &ours.typed(), lab))
+        .unwrap_or_default();
+    let addresses: Vec<Interface> = device
+        .get(&Kind::Interfaces)
+        .map(Stored::typed)
+        .unwrap_or_default();
+    TABLES
+        .into_iter()
+        .filter(|(kind, _)| {
+            // A router has no VLANs to read on either side: that is no table
+            // with two unknowns, it is no table.
+            *kind != Kind::Vlans || device.contains_key(kind) || copy.contains_key(kind)
+        })
+        .map(|(kind, command)| {
+            let rows = match (kind, both(kind)) {
+                (_, None) => Vec::new(),
+                (Kind::Vlans, Some((theirs, ours))) => {
+                    vlan_rows(&theirs.typed(), &ours.typed(), lab)
+                }
+                (Kind::Interfaces, Some(_)) => interfaces.clone(),
+                (_, Some((theirs, ours))) => {
+                    route_rows(&theirs.typed(), &ours.typed(), &interfaces, &addresses)
+                }
+            };
+            let at = |side: &Read| side.get(&kind).map(|stored| stored.collected_at);
+            table(kind, command, (at(device), at(copy)), rows)
+        })
+        .collect()
+}
+
+// ----------------------------------------------------------------- the lab's
+
+type Read = BTreeMap<Kind, Stored>;
+
+fn read_of(app: &App, device_id: Option<&str>) -> AppResult<Read> {
+    let mut read = Read::new();
+    let Some(device_id) = device_id else {
+        return Ok(read);
+    };
+    for (kind, _) in TABLES {
+        if let Some(stored) = collect::latest(app, device_id, kind)? {
+            read.insert(kind, stored);
+        }
+    }
+    Ok(read)
+}
+
+/// The VLANs a port of the copy could carry.
+fn active_vlans(copy: &Read) -> BTreeSet<u64> {
+    let vlans: Vec<Vlan> = copy
+        .get(&Kind::Vlans)
+        .map(Stored::typed)
+        .unwrap_or_default();
+    vlans
+        .into_iter()
+        .filter(|vlan| !vlans::suspended(&vlan.status))
+        .filter_map(|vlan| vlan.id)
+        .collect()
+}
+
+/// A copy beside its device.
+pub fn compare(app: &App, lab_id: &str, node: &str) -> AppResult<Comparison> {
+    let record = model::load(app, lab_id)?;
+    let view = api::node_as_shown(app, lab_id, node)?;
+    let Some(of) = record.copies.get(&view.name).cloned() else {
+        return Err(AppError::invalid(format!(
+            "`{}` is not a copy of a real device, so there is nothing to compare it with",
+            view.name
+        )));
+    };
+    let copy_id = devices::device_ids(app, lab_id)?.remove(&view.name);
+    // It may have been renamed since, or taken out of the inventory.
+    let device = nocturne_app::inventory::get(app, &of.device_id).ok();
+    let sides = (
+        Side {
+            device_id: device.as_ref().map(|device| device.id.clone()),
+            name: device
+                .map(|device| device.name)
+                .unwrap_or_else(|| of.device.clone()),
+        },
+        Side {
+            device_id: copy_id,
+            name: view.name.clone(),
+        },
+    );
+    let device_read = read_of(app, sides.0.device_id.as_deref())?;
+    let copy_read = read_of(app, sides.1.device_id.as_deref())?;
+    let lab = Copy {
+        node: &view,
+        ports: crate::ports::of_model(&view.model),
+        vlans: active_vlans(&copy_read),
+    };
+    let tables = tables(&device_read, &copy_read, &lab);
+    Ok(Comparison {
+        lab_id: record.id,
+        node: view.name,
+        of,
+        device: sides.0,
+        copy: sides.1,
+        tables,
+    })
+}
+
+#[derive(Deserialize)]
+struct CompareParams {
+    lab_id: String,
+    node: String,
+}
+
+pub fn init(router: &mut Router) {
+    router.add(
+        "labs.node.compare",
+        |app: App, params: CompareParams| async move {
+            compare(&app, &params.lab_id, &params.node)
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use nocturne_netsim::{CliKind, IfView, Light, NodeKind};
+
+    use super::*;
+
+    fn interface(name: &str, ip: &str, up: bool) -> Interface {
+        Interface {
+            name: name.into(),
+            admin_up: Some(true),
+            oper_up: Some(up),
+            ipv4: (!ip.is_empty())
+                .then(|| ip.to_string())
+                .into_iter()
+                .collect(),
+            ..Interface::default()
+        }
+    }
+
+    fn route(prefix: &str, protocol: &str, next_hop: &str, interface: &str) -> Route {
+        Route {
+            prefix: prefix.into(),
+            protocol: protocol.into(),
+            next_hop: next_hop.into(),
+            interface: interface.into(),
+            distance: Some(1),
+            metric: Some(0),
+            ..Route::default()
+        }
+    }
+
+    fn vlan(id: u64, name: &str, ports: &[&str]) -> Vlan {
+        Vlan {
+            id: Some(id),
+            name: name.into(),
+            status: "active".into(),
+            interfaces: ports.iter().map(|port| port.to_string()).collect(),
+        }
+    }
+
+    fn seen(name: &str, link: Option<u32>, mode: &str) -> IfView {
+        IfView {
+            name: name.into(),
+            short: ifname::short(name),
+            link,
+            admin_up: true,
+            oper_up: false,
+            light: Light::Off,
+            ip: None,
+            mode: mode.into(),
+            description: String::new(),
+        }
+    }
+
+    /// A layer-3 switch with one cabled port, two bundled ones and Vlan10.
+    fn copy_node() -> NodeView {
+        NodeView {
+            id: 1,
+            name: "CORE".into(),
+            hostname: "CORE".into(),
+            model: "switch-l3".into(),
+            kind: NodeKind::L3Switch,
+            x: 0.0,
+            y: 0.0,
+            powered: true,
+            cli: CliKind::Ios,
+            interfaces: vec![
+                seen("GigabitEthernet1/0/1", Some(1), "trunk"),
+                seen("GigabitEthernet1/0/2", None, "access 10"),
+                seen("GigabitEthernet1/0/3", None, "channel 1"),
+                seen("GigabitEthernet1/0/4", None, "channel 1"),
+                seen("Port-channel1", None, "trunk"),
+                seen("Vlan10", None, ""),
+            ],
+            mgmt_ip: None,
+        }
+    }
+
+    fn lab(node: &NodeView) -> Copy<'_> {
+        Copy {
+            node,
+            ports: crate::ports::of_model("switch-l3"),
+            vlans: BTreeSet::from([1, 10]),
+        }
+    }
+
+    fn rows_by(rows: &[Row], state: State) -> Vec<(&str, Option<&str>)> {
+        rows.iter()
+            .filter(|row| row.state == state)
+            .map(|row| (row.key.as_str(), row.why.as_deref()))
+            .collect()
+    }
+
+    #[test]
+    fn a_difference_the_lab_explains_is_told_from_one_it_does_not() {
+        let node = copy_node();
+        let lab = lab(&node);
+        let device = [
+            interface("GigabitEthernet1/0/1", "", true),
+            interface("GigabitEthernet1/0/2", "", true),
+            interface("Port-channel1", "", true),
+            interface("Vlan10", "10.10.10.1/24", true),
+            interface("Vlan20", "10.10.20.1/24", true),
+            interface("Vlan30", "10.10.30.1/24", true),
+            interface("Loopback0", "10.255.0.1/32", true),
+            interface("TwentyFiveGigE1/1/1", "", true),
+        ];
+        let copy = [
+            interface("GigabitEthernet1/0/1", "", true),
+            interface("GigabitEthernet1/0/2", "", false),
+            interface("GigabitEthernet1/0/3", "", false),
+            interface("Port-channel1", "", false),
+            interface("Vlan10", "10.10.10.1/24", false),
+            interface("Vlan30", "10.10.30.1/24", false),
+            interface("Loopback0", "10.255.0.9/32", true),
+        ];
+        let rows = interface_rows(&device, &copy, &lab);
+        assert_eq!(
+            rows_by(&rows, State::Same),
+            [("GigabitEthernet1/0/1", None)]
+        );
+        assert_eq!(
+            rows_by(&rows, State::Explained),
+            [
+                (
+                    "GigabitEthernet1/0/2",
+                    Some("nothing is cabled to it in the lab")
+                ),
+                (
+                    "GigabitEthernet1/0/3",
+                    Some("only the simulated model has it")
+                ),
+                ("Port-channel1", Some("none of its ports is up in the lab")),
+                (
+                    "TwentyFiveGigE1/1/1",
+                    Some("the simulated model does not have it")
+                ),
+                (
+                    "Vlan10",
+                    Some("no port that carries VLAN 10 is up in the lab")
+                ),
+            ]
+        );
+        // Another address, an interface that is not there, and one that is
+        // down because its VLAN is missing: nothing about a lab makes that.
+        assert_eq!(
+            rows_by(&rows, State::Different),
+            [("Loopback0", None), ("Vlan20", None), ("Vlan30", None)]
+        );
+
+        let device_routes = [
+            route("10.10.10.0/24", "connected", "", "Vlan10"),
+            route("10.10.10.1/32", "local", "", "Vlan10"),
+            route("10.10.20.0/24", "connected", "", "Vlan20"),
+            route("10.50.0.0/16", "ospf", "10.0.0.2", "GigabitEthernet1/0/1"),
+            route("0.0.0.0/0", "static", "10.10.10.254", ""),
+            route("10.60.0.0/16", "static", "10.255.0.2", ""),
+        ];
+        let routes = route_rows(&device_routes, &[], &rows, &device);
+        assert_eq!(
+            rows_by(&routes, State::Explained),
+            [
+                (
+                    "0.0.0.0/0",
+                    Some("it leads through Vlan10, which is down in the lab")
+                ),
+                ("10.10.10.0/24", Some("Vlan10 is down in the lab")),
+                (
+                    "10.50.0.0/16",
+                    Some(
+                        "the device learned it from another router; the lab has only what was copied"
+                    )
+                ),
+            ]
+        );
+        assert_eq!(
+            rows_by(&routes, State::Different),
+            [("10.10.20.0/24", None), ("10.60.0.0/16", None)],
+            "a route is not excused by an interface the copy should have"
+        );
+    }
+
+    #[test]
+    fn a_vlan_is_the_same_when_only_the_model_s_ports_are_missing() {
+        let node = copy_node();
+        let lab = lab(&node);
+        let device = [
+            vlan(1, "default", &["Gi1/0/5", "Gi1/0/6"]),
+            vlan(10, "Staff", &["Gi1/0/2", "Gi2/0/2"]),
+            vlan(20, "Guests", &["Gi1/0/7"]),
+            vlan(998, "Two words", &[]),
+            vlan(1002, "fddi-default", &[]),
+        ];
+        let copy = [
+            vlan(1, "default", &["GigabitEthernet1/0/6", "Gi1/0/5"]),
+            vlan(10, "Staff", &["Gi1/0/2"]),
+            vlan(20, "Guests", &["Gi1/0/8"]),
+            vlan(998, "VLAN0998", &[]),
+        ];
+        let rows = vlan_rows(&device, &copy, &lab);
+        assert_eq!(rows_by(&rows, State::Same), [("1", None)]);
+        assert_eq!(
+            rows_by(&rows, State::Explained),
+            [("10", Some("the simulated model does not have Gi2/0/2"))]
+        );
+        assert_eq!(
+            rows_by(&rows, State::Different),
+            [("20", None), ("998", None)],
+            "a port in another VLAN and a lost name are the copy's own"
+        );
+    }
+
+    #[test]
+    fn what_was_never_read_is_unknown_and_not_different() {
+        let node = copy_node();
+        let lab = lab(&node);
+        let stored = |kind: Kind, rows: Vec<serde_json::Value>| Stored {
+            device_id: "d".into(),
+            kind,
+            collected_at: 7,
+            source: "cli".into(),
+            rows,
+            unverified: false,
+        };
+        let device = Read::from([(
+            Kind::Vlans,
+            stored(Kind::Vlans, vec![serde_json::json!({"id": 10})]),
+        )]);
+        let found = tables(&device, &Read::new(), &lab);
+        let vlans = &found[0];
+        assert_eq!(
+            (vlans.kind, vlans.device_at, vlans.copy_at),
+            (Kind::Vlans, Some(7), None)
+        );
+        assert!(vlans.rows.is_empty());
+        assert_eq!(vlans.counts, Counts::default());
+        // Neither side was asked for VLANs: a router has no such table.
+        let router = tables(&Read::new(), &Read::new(), &lab);
+        assert_eq!(
+            router.iter().map(|table| table.kind).collect::<Vec<_>>(),
+            [Kind::Interfaces, Kind::Routes]
+        );
+    }
+
+    #[test]
+    fn a_long_table_leaves_out_only_what_is_the_same_and_counts_it() {
+        let mut rows: Vec<Row> = (0..3_000)
+            .map(|n| {
+                row(
+                    format!("10.{}.{}.0/24", n / 250, n % 250),
+                    (Some(vec!["ospf".into()]), Some(vec!["ospf".into()])),
+                    None,
+                )
+            })
+            .collect();
+        rows.push(row(
+            "192.0.2.0/24".into(),
+            (Some(vec!["static".into()]), None),
+            None,
+        ));
+        let long = table(Kind::Routes, "show ip route", (Some(1), Some(2)), rows);
+        assert_eq!(long.rows.len(), ROWS);
+        assert_eq!(long.rows[0].key, "192.0.2.0/24", "what differs comes first");
+        assert_eq!((long.counts.same, long.counts.different), (3_000, 1));
+        assert_eq!(long.left_out, 3_001 - ROWS);
+    }
+}

@@ -29,13 +29,16 @@ use serde_json::json;
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::devices;
 use crate::model::{self, LabRecord, Settings};
+use crate::{devices, ready};
 
 /// How often the settings are re-read by a ticker, in ticks.
 const SETTINGS_EVERY: u64 = 40;
 /// `labs.tick` is published at most this often.
 const TICK_EVENT_MS: i64 = 250;
+/// While no light and no rate changes, `labs.tick` still comes about this
+/// often, for the clock: a lab nothing happens in is a lab whose time goes on.
+const CLOCK_EVENT_MS: i64 = 1_000;
 /// `labs.changed` caused by simulator events is published at most this often.
 const CHANGED_EVENT_MS: i64 = 250;
 /// `labs.packets` batches are published at most this often.
@@ -56,6 +59,15 @@ const SETTLE_SLICE_US: u64 = 250_000;
 #[derive(Default)]
 pub struct LabsState {
     labs: Mutex<Labs>,
+    /// One lock per lab, held while its record is read, changed and written
+    /// back ([`change_record`]).
+    records: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl LabsState {
+    fn record_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        Arc::clone(self.records.lock().entry(id.to_string()).or_default())
+    }
 }
 
 #[derive(Default)]
@@ -583,16 +595,29 @@ impl Drop for Place {
 /// settling the control plane, minutes for a large lab, happen on a blocking
 /// thread behind a gate of that lab's own, so a start holds up nothing about
 /// another lab: not its consoles, not its start.
+///
+/// A lab whose devices were never read ([`LabRecord::first_read`]) has them
+/// read and backed up once now, by a job of its own.
 pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
+    let (lab, started) = bring_up(app, id).await?;
+    if started {
+        ready::first_read(app, id);
+    }
+    Ok(lab)
+}
+
+/// [`start`] for whoever reads the lab's devices itself afterwards; whether
+/// it was this call that started it.
+pub async fn bring_up(app: &App, id: &str) -> AppResult<(Arc<RunningLab>, bool)> {
     if let Some(lab) = running(app, id) {
-        return Ok(lab);
+        return Ok((lab, false));
     }
     let state = app.state::<LabsState>();
     let gate = Arc::clone(state.labs.lock().gates.entry(id.to_string()).or_default());
     let _turn = gate.lock().await;
     // Another start of this lab may have finished while this one waited.
     if let Some(lab) = running(app, id) {
-        return Ok(lab);
+        return Ok((lab, false));
     }
     let record = model::load(app, id)?;
     let settings = model::settings(app);
@@ -638,7 +663,7 @@ pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
         json!({"lab_id": record.id}),
     );
     publish_changed(app, &record.id, "started");
-    Ok(lab)
+    Ok((lab, true))
 }
 
 /// Reboot every node of a running lab from its startup configuration and let
@@ -710,19 +735,50 @@ pub fn discard(app: &App, id: &str, reason: &str) {
     }
 }
 
+/// Change a lab's record: read, changed and written back in one go, and not
+/// written at all when nothing changed. A lab is written by whoever edits it,
+/// by its autosave and by a job that has finished with it, and each knows only
+/// its own part: none may write back what it read before another's change.
+///
+/// Never called from inside [`RunningLab::with`]: writing a running lab back
+/// takes these two locks in the other order.
+pub fn change_record<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut LabRecord) -> AppResult<T>,
+) -> AppResult<T> {
+    let lock = app.state::<LabsState>().record_lock(id);
+    let _one_at_a_time = lock.lock();
+    let mut record = model::load(app, id)?;
+    let before = record.clone();
+    let outcome = change(&mut record)?;
+    if record != before {
+        model::save(app, &mut record)?;
+    }
+    Ok(outcome)
+}
+
+/// Take a lab's record out of the store, so that nobody who had read it before
+/// writes it back afterwards.
+pub fn delete_record(app: &App, id: &str) -> AppResult<()> {
+    let state = app.state::<LabsState>();
+    let lock = state.record_lock(id);
+    let _one_at_a_time = lock.lock();
+    app.store().delete(model::COLLECTION, id)?;
+    state.records.lock().remove(id);
+    Ok(())
+}
+
 /// Write the running lab's specification back to the store, keeping the name
 /// and description the record holds (the simulator has no setter for the name).
 pub fn save_spec(app: &App, lab: &RunningLab) -> AppResult<()> {
-    let mut record = model::load(app, &lab.id)?;
-    let mut spec = lab.spec();
-    spec.name = record.spec.name.clone();
-    spec.description = record.spec.description.clone();
-    if record.spec == spec {
-        lab.dirty.store(false, Ordering::Relaxed);
-        return Ok(());
-    }
-    record.spec = spec;
-    model::save(app, &mut record)?;
+    change_record(app, &lab.id, |record| {
+        let mut spec = lab.spec();
+        spec.name = record.spec.name.clone();
+        spec.description = record.spec.description.clone();
+        record.spec = spec;
+        Ok(())
+    })?;
     lab.dirty.store(false, Ordering::Relaxed);
     Ok(())
 }
@@ -869,13 +925,61 @@ struct Step {
     sim_time: u64,
 }
 
+/// What `labs.tick` last told, and when: decides what is worth telling next.
+#[derive(Default)]
+struct Told {
+    /// When the links were last looked at, which is what costs something.
+    looked: i64,
+    published: i64,
+    lights: Vec<LinkLight>,
+    sim_time: u64,
+}
+
+impl Told {
+    /// Whether it is time to look at the links again.
+    fn due(&self, now: i64) -> bool {
+        now - self.looked >= TICK_EVENT_MS
+    }
+
+    /// The payload of the next `labs.tick`, or nothing when there is nothing
+    /// new to say: the links when a light or a rate is not what it was, and
+    /// about once a second the time alone, unless the lab is paused.
+    fn next(
+        &mut self,
+        lab_id: &str,
+        now: i64,
+        lights: Vec<LinkLight>,
+        sim_time: u64,
+    ) -> Option<serde_json::Value> {
+        self.looked = now;
+        let changed = lights != self.lights;
+        // The clock on the screen shows whole seconds. The links are looked at
+        // every 250 ms or a little more, so the wait is measured half a look
+        // short: a lab that runs at its own speed must not leave out a second
+        // now and then.
+        let second = |time: u64| time / 1_000_000;
+        let clock_due = second(sim_time) != second(self.sim_time)
+            && now - self.published > CLOCK_EVENT_MS - TICK_EVENT_MS / 2;
+        if !changed && !clock_due {
+            return None;
+        }
+        self.published = now;
+        self.sim_time = sim_time;
+        let mut payload = json!({"lab_id": lab_id, "sim_time": sim_time});
+        if changed {
+            payload["links"] = json!(lights);
+            self.lights = lights;
+        }
+        Some(payload)
+    }
+}
+
 async fn ticker(app: App, lab: Arc<RunningLab>) {
     let mut settings = model::settings(&app);
     let mut interval = tokio::time::interval(tick_period(&settings));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ticks: u64 = 0;
-    let mut lights: Vec<LinkLight> = Vec::new();
-    let mut last_tick_event = 0_i64;
+    let mut told = Told::default();
     let mut last_changed_event = 0_i64;
     let mut last_packet_event = 0_i64;
     let mut changed_reason: Option<&'static str> = None;
@@ -896,7 +1000,7 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             settings = fresh;
         }
         let now = now_ms();
-        let want_lights = now - last_tick_event >= TICK_EVENT_MS;
+        let want_lights = told.due(now);
         // `advance` counts microseconds; a tick is `tick_ms × speed` of them.
         let micros =
             (settings.tick_ms.clamp(5, 1_000) as f64 * 1_000.0 * f64::from(lab.speed())) as u64;
@@ -981,15 +1085,10 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             last_packet_event = now;
             publish_packets(&app, &lab);
         }
-        if let Some(fresh) = step.lights {
-            last_tick_event = now;
-            if fresh != lights {
-                lights = fresh;
-                app.publish(
-                    "labs.tick",
-                    &json!({"lab_id": lab.id, "sim_time": step.sim_time, "links": lights}),
-                );
-            }
+        if let Some(lights) = step.lights
+            && let Some(payload) = told.next(&lab.id, now, lights, step.sim_time)
+        {
+            app.publish("labs.tick", &payload);
         }
         if let Some(reason) = changed_reason
             && now - last_changed_event >= CHANGED_EVENT_MS
@@ -1061,15 +1160,15 @@ pub fn edit<T>(app: &App, id: &str, change: impl FnOnce(&mut Lab) -> AppResult<T
         lab.touch();
         return Ok(outcome);
     }
-    let mut record = model::load(app, id)?;
-    let mut lab = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
-    let outcome = change(&mut lab)?;
-    let mut spec = lab.to_spec();
-    spec.name = record.spec.name.clone();
-    spec.description = record.spec.description.clone();
-    record.spec = spec;
-    model::save(app, &mut record)?;
-    Ok(outcome)
+    change_record(app, id, |record| {
+        let mut lab = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
+        let outcome = change(&mut lab)?;
+        let mut spec = lab.to_spec();
+        spec.name = record.spec.name.clone();
+        spec.description = record.spec.description.clone();
+        record.spec = spec;
+        Ok(outcome)
+    })
 }
 
 /// The lab's current specification: from the running simulator if it is

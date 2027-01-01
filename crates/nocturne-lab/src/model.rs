@@ -71,6 +71,47 @@ pub struct LabRecord {
     /// the lab is redacted with them too (`redact.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub source_profiles: Vec<String>,
+    /// Node name → the real device it is a copy of (`labs.twin`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copies: BTreeMap<String, CopyOf>,
+    /// The login Nocturne made for this lab's devices (`design.create_lab`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<LabLogin>,
+    /// Its devices are read and backed up once when the lab starts next: a
+    /// copied or a designed network is there to be worked with, and nothing
+    /// has been read from it yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub first_read: bool,
+}
+
+/// Which real device a node is a copy of, and how true a copy it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CopyOf {
+    pub device_id: String,
+    /// What the device was called when the copy was made.
+    pub device: String,
+    pub made_at: i64,
+    /// The lines of configuration the device had, and how many of them the
+    /// copy runs.
+    pub config_lines: usize,
+    pub accepted: usize,
+    /// What else of the device the copy does not have, each in words: "VLAN
+    /// 998 without its name". Whoever says how many lines were accepted says
+    /// this with it: a copy with every line and none of its VLANs is not a
+    /// true one.
+    pub missing: Vec<String>,
+    /// The lines that opened the copy's console because its device's login
+    /// does not work on it; empty when it does.
+    pub opened: Vec<String>,
+}
+
+/// The login of a designed lab. The password is in the vault and nowhere else.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LabLogin {
+    pub credential_id: String,
+    pub username: String,
 }
 
 impl LabRecord {
@@ -81,7 +122,7 @@ impl LabRecord {
             spec,
             created_at: now,
             updated_at: now,
-            source_profiles: Vec::new(),
+            ..LabRecord::default()
         }
     }
 
@@ -97,6 +138,8 @@ pub struct LabSummary {
     pub name: String,
     pub description: String,
     pub nodes: usize,
+    /// How many of the nodes are inventory devices.
+    pub devices: usize,
     pub links: usize,
     pub running: bool,
     pub updated_at: i64,
@@ -111,14 +154,49 @@ pub struct LabView {
     pub running: bool,
     /// Simulated time per real second; `0` while the lab is paused.
     pub speed: f32,
-    /// Microseconds of simulated time since the lab was created.
+    /// Microseconds of simulated time since the lab was started; `0` while it
+    /// is stopped.
     pub sim_time: u64,
+    /// What the simulator shows of it. A stopped lab is shown as what it is:
+    /// its devices, cables and configured addresses, and no light on any port.
     pub snapshot: LabSnapshot,
+    /// Node name → what a cable can be put into there.
+    pub ports: BTreeMap<String, NodePorts>,
     /// Node name → inventory device id, for the nodes that have a command line.
     pub devices: BTreeMap<String, String>,
     /// Nodes whose running configuration would be lost if the lab were stopped.
     pub unsaved_nodes: Vec<String>,
     pub capture: bool,
+    /// Node name → the real device it is a copy of, and what the copy does
+    /// not have of it. Empty for a lab that is no twin.
+    pub copies: BTreeMap<String, CopyOf>,
+    /// The login its devices ask for, when Nocturne made it.
+    pub login: Option<LoginView>,
+}
+
+/// The login of a designed lab, for a screen: where it is kept, not what it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoginView {
+    pub credential_id: String,
+    /// What the credential is called in the vault.
+    pub credential: String,
+    pub username: String,
+}
+
+/// The ports of one node that take an ordinary cable. An interface that only
+/// the configuration makes (a VLAN interface, a loopback, a port channel) is
+/// not a port, and neither is the radio of a radio bridge, which takes radio
+/// links only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodePorts {
+    /// Those nothing is plugged into, by full name, in the order of the
+    /// device's front.
+    pub free: Vec<String>,
+    /// How many there are, cabled or not.
+    pub total: usize,
+    /// The port a console cable can be put into; `None` when the node has
+    /// none, or has a cable in it.
+    pub console: Option<String>,
 }
 
 /// One of the simulator's teaching labs, as `labs.examples` lists them.
@@ -129,6 +207,10 @@ pub struct ExampleInfo {
     pub name: String,
     pub description: String,
     pub nodes: usize,
+    /// How many of the nodes become inventory devices.
+    pub devices: usize,
+    /// The nodes that do not, by name: they have no command line to log in to.
+    pub not_devices: Vec<String>,
     /// The lab's own on-canvas notes: what it is there to show.
     pub teaches: Vec<String>,
 }

@@ -5,16 +5,15 @@ use std::net::Ipv4Addr;
 
 use nocturne_app::{App, AppBuilder, AppError, AppResult, NoParams};
 use nocturne_netsim::{
-    CableKind, CliKind, Fault, FlowSpec, HostConfig, Lab, LabSpec, LinkView, NodeId, NodeView,
-    NoteSpec, PduKind, ProbeResult, catalog, demo_campus, examples,
+    CableKind, Fault, FlowSpec, HostConfig, Lab, LabSnapshot, LabSpec, Light, LinkView, NodeId,
+    NodeView, NoteSpec, PduKind, ProbeResult, catalog, demo_campus, examples,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::model::{self, ExampleInfo, LabRecord, LabSummary, LabView};
 use crate::redact::{self, Redaction};
-use crate::runtime;
-use crate::{devices, expose, twin};
+use crate::{compare, devices, expose, login, ports, runtime, twin, words};
 
 // ------------------------------------------------------------------ helpers
 
@@ -25,7 +24,11 @@ fn node_of(sim: &Lab, name: &str) -> AppResult<NodeId> {
 
 /// Read the lab whether it runs or not: a stopped lab is loaded into a
 /// throw-away simulator, which shows it exactly as a start would.
-fn read<T>(app: &App, id: &str, look: impl FnOnce(&mut Lab) -> AppResult<T>) -> AppResult<T> {
+pub(crate) fn read<T>(
+    app: &App,
+    id: &str,
+    look: impl FnOnce(&mut Lab) -> AppResult<T>,
+) -> AppResult<T> {
     match runtime::running(app, id) {
         Some(lab) => lab.try_with(look),
         None => {
@@ -36,14 +39,20 @@ fn read<T>(app: &App, id: &str, look: impl FnOnce(&mut Lab) -> AppResult<T>) -> 
     }
 }
 
-fn view(app: &App, id: &str) -> AppResult<LabView> {
+pub(crate) fn view(app: &App, id: &str) -> AppResult<LabView> {
     let record = model::load(app, id)?;
     let running = runtime::running(app, id);
-    let (mut snapshot, sim_time, unsaved, speed, capture) = match &running {
+    let look = |sim: &Lab| {
+        let snapshot = sim.snapshot();
+        let ports = ports::of_lab(sim, &snapshot);
+        (snapshot, ports)
+    };
+    let (mut snapshot, ports, sim_time, unsaved, speed, capture) = match &running {
         Some(lab) => {
-            let (snapshot, sim_time) = lab.with(|sim| (sim.snapshot(), sim.now()))?;
+            let ((snapshot, ports), sim_time) = lab.with(|sim| (look(sim), sim.now()))?;
             (
                 snapshot,
+                ports,
                 sim_time,
                 lab.unsaved_nodes()?,
                 lab.speed(),
@@ -52,8 +61,11 @@ fn view(app: &App, id: &str) -> AppResult<LabView> {
         }
         None => {
             let sim = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
+            let (mut snapshot, ports) = look(&sim);
+            lights_out(&mut snapshot);
             (
-                sim.snapshot(),
+                snapshot,
+                ports,
                 0,
                 Vec::new(),
                 model::settings(app).default_speed,
@@ -64,17 +76,42 @@ fn view(app: &App, id: &str) -> AppResult<LabView> {
     snapshot.name = record.spec.name.clone();
     snapshot.description = record.spec.description.clone();
     Ok(LabView {
-        id: record.id.clone(),
-        name: record.spec.name.clone(),
-        description: record.spec.description.clone(),
+        login: login::view(app, &record)?,
+        id: record.id,
+        name: record.spec.name,
+        description: record.spec.description,
         running: running.is_some(),
         speed,
         sim_time,
         snapshot,
+        ports,
         devices: devices::device_ids(app, id)?,
         unsaved_nodes: unsaved,
         capture,
+        copies: record.copies,
     })
+}
+
+/// A stopped lab is read from a simulator that has just booted it, which is
+/// how its devices, cables and addresses are known. That simulator is thrown
+/// away again: nothing is up in the lab itself, and no light is on.
+fn lights_out(snapshot: &mut LabSnapshot) {
+    snapshot.now = 0;
+    for link in &mut snapshot.links {
+        link.up = false;
+        link.a_light = Light::Off;
+        link.b_light = Light::Off;
+        link.bps_ab = 0;
+        link.bps_ba = 0;
+    }
+    for interface in snapshot
+        .nodes
+        .iter_mut()
+        .flat_map(|node| &mut node.interfaces)
+    {
+        interface.oper_up = false;
+        interface.light = Light::Off;
+    }
 }
 
 fn node_view(sim: &Lab, node: NodeId) -> AppResult<NodeView> {
@@ -85,29 +122,40 @@ fn node_view(sim: &Lab, node: NodeId) -> AppResult<NodeView> {
         .ok_or_else(|| AppError::internal("the node disappeared while it was being added"))
 }
 
-/// Store a new lab, create its devices and announce it.
-pub(crate) fn create_record(app: &App, spec: LabSpec, action: &str) -> AppResult<LabView> {
-    insert_record(app, LabRecord::new(spec), action)
+/// One node as the lab shows it, by the name it has there.
+pub(crate) fn node_as_shown(app: &App, lab_id: &str, node: &str) -> AppResult<NodeView> {
+    read(app, lab_id, |sim| {
+        let id = node_of(sim, node)?;
+        node_view(sim, id)
+    })
 }
 
-fn insert_record(app: &App, mut record: LabRecord, action: &str) -> AppResult<LabView> {
+/// Store a new lab, create its devices and announce it.
+fn create_record(app: &App, spec: LabSpec, action: &str) -> AppResult<LabView> {
+    let nodes = words::count(spec.nodes.len(), "node", "nodes");
+    let record = LabRecord::new(spec);
+    let done = format!("Created lab `{}` ({nodes})", record.name());
+    insert_record(app, record, &BTreeMap::new(), action, done)
+}
+
+/// Store a new lab and create its devices, each with the credential
+/// `credentials` holds for its node; `action` and `done` are what the audit
+/// says of it.
+pub(crate) fn insert_record(
+    app: &App,
+    mut record: LabRecord,
+    credentials: &BTreeMap<String, String>,
+    action: &str,
+    done: String,
+) -> AppResult<LabView> {
     model::save(app, &mut record)?;
-    if let Err(err) = devices::sync(app, &record) {
+    if let Err(err) = devices::create(app, &record, credentials) {
         // Leave nothing half-made behind.
         let _ = devices::remove_all(app, &record.id);
-        let _ = app.store().delete(model::COLLECTION, &record.id);
+        let _ = runtime::delete_record(app, &record.id);
         return Err(err);
     }
-    app.audit(
-        action,
-        None,
-        format!(
-            "Created lab `{}` ({} nodes)",
-            record.name(),
-            record.spec.nodes.len()
-        ),
-        json!({"lab_id": record.id}),
-    );
+    app.audit(action, None, done, json!({"lab_id": record.id}));
     runtime::publish_changed(app, &record.id, "created");
     view(app, &record.id)
 }
@@ -171,16 +219,21 @@ fn example_spec(id: &str) -> Option<LabSpec> {
 fn example_list() -> Vec<ExampleInfo> {
     std::iter::once(demo_campus())
         .chain(examples())
-        .map(|spec| ExampleInfo {
-            id: if spec.name == "Campus" {
-                "demo".into()
-            } else {
-                slug(&spec.name)
-            },
-            name: spec.name.clone(),
-            description: spec.description.clone(),
-            nodes: spec.nodes.len(),
-            teaches: spec.notes.iter().map(|note| note.text.clone()).collect(),
+        .map(|spec| {
+            let not_devices = devices::without(&spec);
+            ExampleInfo {
+                id: if spec.name == "Campus" {
+                    "demo".into()
+                } else {
+                    slug(&spec.name)
+                },
+                nodes: spec.nodes.len(),
+                devices: spec.nodes.len() - not_devices.len(),
+                not_devices,
+                teaches: spec.notes.iter().map(|note| note.text.clone()).collect(),
+                name: spec.name,
+                description: spec.description,
+            }
         })
         .collect()
 }
@@ -525,8 +578,10 @@ struct Connectivity {
 async fn create(app: &App, params: CreateParams) -> AppResult<LabView> {
     let mut spec = match params.example.as_deref() {
         Some(example) => example_spec(example).ok_or_else(|| {
+            let known: Vec<String> = example_list().into_iter().map(|lab| lab.id).collect();
             AppError::invalid(format!(
-                "there is no example lab called `{example}`; `labs.examples` lists them"
+                "there is no example lab called `{example}`; there are {}",
+                words::list(&known)
             ))
         })?,
         None => LabSpec {
@@ -567,7 +622,12 @@ async fn import(app: &App, params: ImportParams) -> AppResult<LabView> {
             record.source_profiles.push(profile);
         }
     }
-    insert_record(app, record, "labs.import")
+    let done = format!(
+        "Imported lab `{}` ({})",
+        record.name(),
+        words::count(record.spec.nodes.len(), "node", "nodes")
+    );
+    insert_record(app, record, &BTreeMap::new(), "labs.import", done)
 }
 
 /// A lab file as text: JSON when it starts with `{`, YAML otherwise.
@@ -623,34 +683,37 @@ fn read_file<E: std::fmt::Display>(
 }
 
 async fn update(app: &App, params: UpdateParams) -> AppResult<LabView> {
-    let mut record = model::load(app, &params.id)?;
-    if let Some(name) = params.name {
-        let name = name.trim().to_string();
-        if !name.eq_ignore_ascii_case(record.name()) {
-            model::check_name_free(app, &name, Some(&record.id))?;
-        }
-        record.spec.name = name;
-    }
-    if let Some(description) = params.description {
-        record.spec.description = description;
-    }
-    if let Some(notes) = &params.notes {
-        record.spec.notes = notes.clone();
-    }
-    if let Some(lab) = runtime::running(app, &record.id) {
-        // In one go, before anything is stored: refused whole while the lab
-        // is being reset.
-        let description = record.spec.description.clone();
-        lab.with(|sim| {
-            if let Some(notes) = params.notes {
-                sim.set_notes(notes);
+    let running = runtime::running(app, &params.id);
+    let (before, record) = runtime::change_record(app, &params.id, |record| {
+        let before = record.name().to_string();
+        if let Some(name) = &params.name {
+            let name = name.trim();
+            if !name.eq_ignore_ascii_case(&before) {
+                model::check_name_free(app, name, Some(&record.id))?;
             }
-            sim.set_description(&description);
-        })?;
-    }
-    model::save(app, &mut record)?;
-    // The devices are named after the lab.
+            record.spec.name = name.to_string();
+        }
+        if let Some(description) = &params.description {
+            record.spec.description = description.clone();
+        }
+        if let Some(notes) = &params.notes {
+            record.spec.notes = notes.clone();
+        }
+        if let Some(lab) = &running {
+            // In one go, before anything is stored: refused whole while the
+            // lab is being reset.
+            lab.with(|sim| {
+                if let Some(notes) = params.notes {
+                    sim.set_notes(notes);
+                }
+                sim.set_description(&record.spec.description);
+            })?;
+        }
+        Ok((before, record.clone()))
+    })?;
+    // The devices are named after the lab, and so is the login made for them.
     runtime::settle_devices(app, &record.id)?;
+    login::follow_the_name(app, &record, &before)?;
     app.audit(
         "labs.update",
         None,
@@ -666,27 +729,49 @@ async fn delete(app: &App, id: &str) -> AppResult<Value> {
     runtime::discard(app, id, "the lab was deleted");
     expose::close_lab(app, id).await;
     let removed = devices::remove_all(app, id)?;
-    app.store().delete(model::COLLECTION, id)?;
+    runtime::delete_record(app, id)?;
+    let login = login::forget(app, &record);
     app.audit(
         "labs.delete",
         None,
         format!(
-            "Deleted lab `{}` and its {removed} simulated devices",
-            record.name()
+            "Deleted lab `{}` and its {}",
+            record.name(),
+            words::count(removed, "simulated device", "simulated devices")
         ),
         json!({"lab_id": id}),
     );
     runtime::publish_changed(app, id, "deleted");
-    Ok(json!({"deleted": true, "devices_removed": removed}))
+    Ok(json!({
+        "deleted": true,
+        "devices_removed": removed,
+        // The login Nocturne had made for them, when nothing else uses it.
+        "credential_removed": login,
+    }))
 }
 
 async fn duplicate(app: &App, params: DuplicateParams) -> AppResult<LabView> {
     let (original, mut spec) = runtime::current_spec(app, &params.id)?;
     spec.name = model::unique_name(app, &params.name)?;
     let mut record = LabRecord::new(spec);
-    // The copy holds the same configurations, so it hides them the same way.
+    // The copy holds the same configurations: it hides them the same way, its
+    // devices are copies of the same real ones, and they ask for the same
+    // logins.
     record.source_profiles = original.source_profiles;
-    insert_record(app, record, "labs.duplicate")
+    record.copies = original.copies;
+    record.login = original.login;
+    record.first_read = !record.copies.is_empty() || record.login.is_some();
+    let credentials = devices::of_lab(app, &original.id)?
+        .into_iter()
+        .filter_map(|device| Some((device.lab?.node, device.credential_id?)))
+        .collect();
+    let done = format!(
+        "Copied lab `{}` to `{}` ({})",
+        original.spec.name,
+        record.name(),
+        words::count(record.spec.nodes.len(), "node", "nodes")
+    );
+    insert_record(app, record, &credentials, "labs.duplicate", done)
 }
 
 async fn reset(app: &App, id: &str) -> AppResult<LabView> {
@@ -863,17 +948,15 @@ fn pick_interface(
     if let Some(wanted) = wanted.filter(|wanted| !wanted.trim().is_empty()) {
         return Ok(wanted);
     }
+    let view = node_view(sim, node)?;
     if cable == CableKind::Console {
-        let view = sim.snapshot().nodes.into_iter().find(|v| v.id == node);
-        return match view.map(|view| view.cli) {
-            Some(CliKind::Ios) => Ok("Console".into()),
-            Some(CliKind::Host) => Ok("RS232".into()),
-            _ => Err(AppError::invalid(format!(
+        return ports::console(&view).map(str::to_string).ok_or_else(|| {
+            AppError::invalid(format!(
                 "`{name}` has no console port: it has no command line"
-            ))),
-        };
+            ))
+        });
     }
-    let free = sim.free_interfaces(node);
+    let free = ports::free(sim, &view, cable);
     let fibre_first = free
         .iter()
         .find(|port| port.starts_with("TenGigabit") || port.starts_with("Gigabit"));
@@ -1073,9 +1156,11 @@ pub fn init(builder: &mut AppBuilder) {
 
     router.add("labs.list", |app: App, _: NoParams| async move {
         let mut rows = Vec::new();
+        let devices = devices::counts(&app)?;
         for record in model::all(&app)? {
             rows.push(LabSummary {
                 nodes: record.spec.nodes.len(),
+                devices: devices.get(&record.id).copied().unwrap_or(0),
                 links: record.spec.links.len(),
                 running: runtime::running(&app, &record.id).is_some(),
                 id: record.id,
@@ -1197,11 +1282,12 @@ pub fn init(builder: &mut AppBuilder) {
                 .name
                 .as_ref()
                 .map(|name| name.trim().to_string())
-                .filter(|name| !name.eq_ignore_ascii_case(&params.node));
+                .filter(|name| !name.eq_ignore_ascii_case(params.node.trim()));
             let (node_name, rename) = (params.node.clone(), renamed.clone());
             let (x, y, powered, host) = (params.x, params.y, params.powered, params.host.clone());
-            let node = runtime::edit(&app, &params.lab_id, move |sim| {
+            let (was, node) = runtime::edit(&app, &params.lab_id, move |sim| {
                 let node = node_of(sim, &node_name)?;
+                let was = node_view(sim, node)?.name;
                 if let Some(name) = rename {
                     sim.rename_node(node, &name).map_err(model::sim_error)?;
                 }
@@ -1215,10 +1301,16 @@ pub fn init(builder: &mut AppBuilder) {
                 if let Some(powered) = powered {
                     sim.set_power(node, powered);
                 }
-                node_view(sim, node)
+                Ok((was, node_view(sim, node)?))
             })?;
             if let Some(name) = &renamed {
-                devices::rename_node(&app, &record, &params.node, name)?;
+                runtime::change_record(&app, &params.lab_id, |record| {
+                    if let Some(copy) = record.copies.remove(&was) {
+                        record.copies.insert(name.clone(), copy);
+                    }
+                    Ok(())
+                })?;
+                devices::rename_node(&app, &record, &was, name)?;
                 runtime::settle_devices(&app, &params.lab_id)?;
             }
             if let Some(lab) = runtime::running(&app, &params.lab_id)
@@ -1256,9 +1348,15 @@ pub fn init(builder: &mut AppBuilder) {
                 Some(lab) => lab.with(|sim| sim.node_by_name(&node_name))?,
                 None => None,
             };
-            runtime::edit(&app, &params.lab_id, move |sim| {
+            let was = runtime::edit(&app, &params.lab_id, move |sim| {
                 let node = node_of(sim, &node_name)?;
-                sim.remove_node(node).map_err(model::sim_error)
+                let was = node_view(sim, node)?.name;
+                sim.remove_node(node).map_err(model::sim_error)?;
+                Ok(was)
+            })?;
+            runtime::change_record(&app, &params.lab_id, |record| {
+                record.copies.remove(&was);
+                Ok(())
             })?;
             // The simulator closed its side of any console on that node;
             // close ours too, rather than leaving a terminal hanging.
@@ -1427,4 +1525,5 @@ pub fn init(builder: &mut AppBuilder) {
 
     expose::init(router);
     twin::init(router);
+    compare::init(router);
 }
