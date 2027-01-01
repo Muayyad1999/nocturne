@@ -127,6 +127,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
   const [mode, setMode] = useState<'paste' | 'type'>('paste');
   const [source, setSource] = useState<Source>({ kind: 'text', text: '' });
   const [columns, setColumns] = useState<Columns | null>(null);
+  const [again, setAgain] = useState(0);
   const [read, setRead] = useState<ImportRead | null>(null);
   const [readError, setReadError] = useState<RpcError | null>(null);
   const [reading, setReading] = useState(false);
@@ -181,7 +182,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
       current = false;
       clearTimeout(timer);
     };
-  }, [mode, source, columns, filled]);
+  }, [mode, source, columns, filled, again]);
 
   // What would happen, asked of the engine and not guessed here.
   useEffect(() => {
@@ -264,7 +265,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
     } catch (error) {
       setFailed(toRpcError(error).message);
       // The passwords of a list are given once: read it again for a second try.
-      if (passwords) setColumns((now) => (now ? [...now] : null));
+      if (passwords) setAgain((now) => now + 1);
     } finally {
       setProgress(null);
     }

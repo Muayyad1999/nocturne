@@ -44,6 +44,12 @@ export async function settled(ms = 20): Promise<void> {
   });
 }
 
+/** Waits for what comes by itself, such as an answer after a pause in typing. */
+export async function until(words: string): Promise<void> {
+  for (let attempt = 0; attempt < 100 && !text().includes(words); attempt += 1) await settled(30);
+  if (!text().includes(words)) throw new Error(`no "${words}" in: ${text()}`);
+}
+
 export function unmount(): void {
   act(() => root?.unmount());
   root = null;
