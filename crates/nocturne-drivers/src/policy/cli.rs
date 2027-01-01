@@ -8,7 +8,7 @@
 //! the pieces. A character the profile says nothing about means the worst it
 //! means anywhere.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 
@@ -629,7 +629,7 @@ impl Cli {
             let scan = self.scan(reading);
             // Nobody writes `&&` for an "and", so where `&` is no plain text
             // two of them count even beside separators that were declared.
-            let doubled: Vec<usize> = scan
+            let doubled: BTreeSet<usize> = scan
                 .cells
                 .windows(2)
                 .filter(|pair| pair.iter().all(|cell| cell.is_live('&')))
@@ -716,7 +716,9 @@ impl Cli {
         };
         (1..cells.len())
             .filter(|at| !cells[*at].quoted && cells[*at].ch == slash && cells[at - 1].is_blank())
-            .map(|at| scan.text(&cells[at..]).to_string())
+            // The lists look at the first words. A pasted line of a megabyte
+            // may hold a slash in every second place.
+            .map(|at| scan.text(&cells[at..cells.len().min(at + 200)]).to_string())
             .collect()
     }
 

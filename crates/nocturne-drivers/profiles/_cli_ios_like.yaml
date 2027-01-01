@@ -155,7 +155,9 @@ policy:
   line:
     plain: '()[]{}!'
     separators: ';'
-    quotes: {'"': '$`'}
+    # Whether a `|` between quotes is safe is not written anywhere for IOS, so
+    # there it is the same as outside them.
+    quotes: {'"': '$`|'}
     # Any unambiguous short form of a filter is that filter: `| r` redirects.
     short_filters: true
     filters:

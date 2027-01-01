@@ -209,7 +209,7 @@ policy:
     - '^dig(?:\s+(?:@?[\w.:][\w.:\-]*|\+[\w=.\-]+|-[46]|-[tqcp]\s*[\w.]+|-x\s*[\w.:]+))+$'
     - '^host(?:\s+(?:-[46aCdnrsTv]+|-[tcWR]\s*\w+))*\s+\w[\w.:\-]*(?:\s+\w[\w.:\-]*)?$'
     - '^nslookup(?:\s+-(?:type|query|q|port|timeout)=\w+|\s+-debug)*\s+\w[\w.:\-]*(?:\s+\w[\w.:\-]*)?$'
-    - '^lldpctl(?:\s+-d)?(?:\s+-f\s*\w+)?(?:\s+[\w.,\-]*\w)?$'
+    - '^lldpctl(?:\s+-d)?(?:\s+-f\s*\w+)?(?:\s+\w[\w.,\-]*)?$'
     - '^lldpcli(?:\s+-f\s*\w+)?\s+show(?:\s+\w[\w.,\-]*)+$'
     # Every option here is a `--show-…` of the manual page; its neighbours reset
     # the card (`-r`), test it (`-t`), blink it (`-p`) or write its settings.
@@ -270,7 +270,7 @@ policy:
       says: 'sets the name of the machine'
     - match: '^sort\s(?:.*\s)?(?:-\w*o|--o)'
       says: 'writes a file'
-    - match: '^(?:tail|journalctl|dmesg)\s(?:.*\s)?-(?:\w*[fFw]\b|-follow)'
+    - match: '^(?:tail|journalctl)\s(?:.*\s)?-(?:[abekmqrvxz]*[fF]|-follow)|^dmesg\s(?:.*\s)?-\w*[wW]'
       says: 'goes on until somebody stops it; `-n 50` shows the last lines'
     - match: '^(?:top(?:\s+(?:-[cHiSw]+|-[dnopu]\s*\S+))*$|(?:htop|less|more|watch|vi|vim|nano)\b)'
       says: 'is a screen that waits for keys; `top -b -n 1` is a read'
@@ -279,6 +279,8 @@ policy:
     # Passwords are handed to a service in its environment.
     - match: '^systemctl\s(?:.*\s)?show(?:\s+(?:[^\s\-]|-[^p\-]|--[^p])\S*)*$|^systemctl\s.*[Ee]nviron'
       says: 'shows the environment of a service, where passwords stand; `systemctl show -p ActiveState ssh` is a read'
+    - match: '^ps\s.*environ'
+      says: 'shows the environment of every process, where passwords stand'
     - match: '^tee\b'
       says: 'writes a file'
     - match: '^(?:cat|tac|head|tail|grep|egrep|fgrep|wc)\s.*(?:/proc/(?:\d+|self|thread-self)/|shadow|/\.ssh|_key\b|\.pem\b|\.key\b|/\.\.)'
@@ -287,8 +289,9 @@ policy:
       says: 'takes the messages of the kernel away from who waits for them; `dmesg` is a read'
   # What stands before a command and runs it.
   runs:
-    - '^(?:sudo|doas|nohup|nice|ionice|setsid|stdbuf|time|timeout|env|exec|command|builtin|eval|xargs|watch|busybox|chroot|unshare|strace|script)(?:\s+(?:-\S+|\w+=\S*|\d\S*))*\s+'
-    - '^(?:sudo|doas|nice|ionice|timeout|env|xargs|watch)(?:\s+-[a-zA-Z]\s+\S+)+\s+'
+    - '^(?:sudo|doas|nohup|nice|ionice|setsid|stdbuf|time|timeout|env|exec|builtin|eval|xargs|watch|busybox|chroot|unshare|strace|script)(?:\s+(?:-\S+|\w+=\S*|\d\S*))*\s+'
+    - '^(?:sudo|doas|nice|ionice|timeout|env|xargs|watch)(?:\s+-[a-zA-Z]\s+\S+)+\s+(?:--\s+)?'
+    - '^command(?:\s+-p)?\s+'
     - '^(?:ba|da|z|k|a|c|fi)?sh(?:\s+-\w+)*\s+'
   dangerous:
     # Takes the machine, its data or its network away.

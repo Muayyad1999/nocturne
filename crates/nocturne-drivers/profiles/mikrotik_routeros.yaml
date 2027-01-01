@@ -176,8 +176,10 @@ policy:
     # /interface ethernet monitor ether1 once, /interface monitor-traffic ether1
     - '^/?(?:[\w\-]+\s+)+monitor(?:-traffic)?\s+(?:numbers=|interface=)?(?:"(?:[^"\\]|\\.)*"|\[\]|[\w\-,.*]+)(?:\s+(?:once|aggregate|duration=[\w:.]+|interval=[\w:.]+))*$'
     # "Ping" and "Traceroute" in the RouterOS manual name the arguments.
-    - '^/?(?:tool\s+)?ping(?:\s+(?:(?:address=)?[\w.:%\-]+|(?:count|size|ttl|dscp)=\d+|interval=[\w:.]+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))+$'
-    - '^/?tool\s+traceroute(?:\s+(?:(?:address=)?[\w.:%\-]+|(?:count|size|max-hops|port|dscp)=\d+|(?:duration|timeout)=[\w:.]+|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))+$'
+    # One address and no other bare word: a blank may stand for the `=`, so
+    # `ping 10.0.0.1 c 99999 i 0` is a flood.
+    - '^/?(?:tool\s+)?ping(?:\s+(?:(?:count|size|ttl|dscp)=\d+|interval=[\w:.]+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))*\s+(?:address=)?[\w.:%\-]+(?:\s+(?:(?:count|size|ttl|dscp)=\d+|interval=[\w:.]+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)|(?:arp-ping|do-not-fragment)(?:=\w+)?))*$'
+    - '^/?tool\s+traceroute(?:\s+(?:(?:count|size|max-hops|port|dscp)=\d+|(?:duration|timeout)=[\w:.]+|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))*\s+(?:address=)?[\w.:%\-]+(?:\s+(?:(?:count|size|max-hops|port|dscp)=\d+|(?:duration|timeout)=[\w:.]+|(?:protocol|use-dns|do-not-fragment)=\w+|(?:src-address|interface|vrf|routing-table)=(?:"(?:[^"\\]|\\.)*"|[\w.:\-]+)))*$'
     - '^(?:\?|quit|exit)$'
   change:
     # The console takes short forms of an argument, with a `=` or a blank after
