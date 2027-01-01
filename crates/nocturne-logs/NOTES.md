@@ -27,7 +27,7 @@ Splunk` header are written from what that interface is documented to take.
 The trap receiver has met net-snmp's `snmptrap` and `snmpinform` and
 nothing else: no datagram in its tests was sent by a switch or a router.
 
-276 tests (120 unit, 156 through `App::rpc` and real sockets — two of
+277 tests (120 unit, 157 through `App::rpc` and real sockets — two of
 those run inside another test, in a process of their own),
 `cargo clippy -p nocturne-logs --all-targets -- -D warnings` clean,
 `cargo fmt -p nocturne-logs --check` clean, no `unsafe`.
@@ -360,6 +360,12 @@ asks again); naming an interface from the exporter's own option data
   task still in the middle of a send would otherwise report a failure
   against settings that are gone. Stopping interrupts the send and counts
   the batch as dropped.
+* **A locked vault is not a failed send.** The URL is read from the vault
+  when a connection is made, so every start with a master password was three
+  attempts and a dropped batch, over and over, until somebody typed it. The
+  task now waits on `app.vault().opened()` with the batch in its hand. The
+  state `waiting` is worked out for each answer from the vault and the kind,
+  not kept: it is true before the forwarder has had anything to send.
 * **Framing**: octet counting for RFC 5424 over TLS (RFC 5425 requires
   it); a message to a line everywhere else, because that is what a plain
   TCP input and anything reading JSON lines expects, and a number in front

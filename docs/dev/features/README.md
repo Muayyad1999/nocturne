@@ -11,6 +11,10 @@ Each feature has a spec in this directory. Sections a spec marks **contract**
 (RPC names, parameter and result shapes, events) are fixed — the UI and the
 assistant are written against them. Everything else is the author's call.
 
+One engine has its document here too, because features of cameras and a person
+who writes a device type both need it: `onvif.md` (`crates/nocturne-onvif`, the
+open standard of cameras). It is no feature: it has no `init` and no RPC.
+
 ## Shape of a feature crate
 
 ```
@@ -103,10 +107,16 @@ settings::check_writes(builder, "section", check)                 // refuse a wr
 util::{now_ms(), new_id(), matches_query(haystack, query)}
 ```
 
+Read `docs/dev/spec-way-back-in.md` before you touch the vault, host keys, or
+anything that has to log in to a device in the background: it says what a
+locked vault means for a job that nobody is watching, and how such work goes
+on by itself once somebody has unlocked it.
+
 Engines (read their specs under `docs/dev/spec-*.md`): `nocturne-drivers`
 (profiles, CLI session, `hier` config diff/remediation, `policy`, `model`,
 collectors), `nocturne-transport`, `nocturne-snmp`, `nocturne-textfsm`,
-`nocturne-netprobe`, `nocturne-tools`, `nocturne-netsim`, `nocturne-ai`.
+`nocturne-netprobe`, `nocturne-tools`, `nocturne-netsim`, `nocturne-ai`,
+`nocturne-identify` (what a thing on the network is: [identify.md](identify.md)).
 
 ## Rules every feature follows
 

@@ -457,6 +457,7 @@ pub fn status(app: &App) -> AppResult<Vec<ForwarderStatus>> {
     let mut forwarders: Vec<Forwarder> = app.store().list(COLLECTION)?;
     forwarders.sort_by_key(|forwarder| forwarder.name.to_lowercase());
     let running = state.forward.running();
+    let locked = app.vault().is_locked();
     let counters = state.forward.counters.lock();
     Ok(forwarders
         .into_iter()
@@ -472,6 +473,8 @@ pub fn status(app: &App) -> AppResult<Vec<ForwarderStatus>> {
                 .unwrap_or(IDLE);
             let state = match (forwarder.enabled, outcome) {
                 (false, _) => "disabled",
+                // Nothing of it has failed, and nothing it could do would help.
+                _ if locked && deliver::needs_the_vault(&forwarder) => "waiting",
                 (true, OK) => "ok",
                 (true, FAILING) => "failing",
                 (true, _) => "idle",
@@ -957,6 +960,11 @@ pub fn register(router: &mut Router) {
             let forwarder: Forwarder =
                 app.store()
                     .require(COLLECTION, &params.id, "log forwarder")?;
+            // Said as what it is, not as a collector that does not answer;
+            // and nothing was sent, so there is nothing to record.
+            if deliver::needs_the_vault(&forwarder) && app.vault().is_locked() {
+                return Err(AppError::vault_locked());
+            }
             let outcome = deliver::test(&app, &forwarder).await;
             app.audit(
                 "logs.forward.test",

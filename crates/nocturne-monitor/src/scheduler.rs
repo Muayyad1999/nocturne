@@ -10,13 +10,15 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use nocturne_app::model::Device;
 use nocturne_app::{App, inventory};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use crate::checks::model::ServiceCheck;
 use crate::settings::MonitorSettings;
 use crate::state::MonitorState;
-use crate::{alerts, checks, interfaces, poll, rules};
+use crate::{alerts, checks, held, interfaces, poll, rules};
 
 /// How often the scheduler looks at the clock. The shortest interval a
 /// device may have is five seconds, so a second of granularity is plenty.
@@ -32,6 +34,11 @@ const ALERT_HISTORY_DAYS: i64 = 90;
 /// a maintenance window or a snooze and are not any more. An alert nothing
 /// evaluates again is announced at most this long after its window closes.
 const ANNOUNCE_MS: i64 = 15_000;
+/// How far apart the devices and checks come that a locked vault has held
+/// up, once it is open, and over how long at most. A handful is back before
+/// anybody has looked; a campus is not logged in to in one second.
+const LET_IN_EACH_MS: i64 = 50;
+const LET_IN_MAX_MS: i64 = 60_000;
 
 /// Whether the pass over the alerts that still owe a notice is due.
 ///
@@ -77,6 +84,60 @@ pub fn jitter(device_id: &str, interval_ms: i64) -> i64 {
     (hash % interval_ms as u64) as i64
 }
 
+/// Give every device and check that was left unasked because the vault was
+/// locked a turn now that it is open, instead of at the end of an interval
+/// that can be a day.
+///
+/// Told by what each was left with, not by watching the vault open: a poll
+/// that found it locked can end after it was opened, and is let in at the
+/// next tick like the others.
+fn let_in(state: &MonitorState, devices: &[Device], services: &[ServiceCheck], now: i64) {
+    let mut runtime = state.runtime.lock();
+    let waiting = runtime.devices.values().filter(|it| it.locked_out).count()
+        + runtime.checks.values().filter(|it| it.locked_out).count();
+    if waiting == 0 {
+        return;
+    }
+    let over = (waiting as i64 * LET_IN_EACH_MS).clamp(TICK_MS as i64, LET_IN_MAX_MS);
+    for device in devices {
+        if let Some(entry) = runtime.devices.get_mut(&device.id)
+            && std::mem::take(&mut entry.locked_out)
+        {
+            let interval_ms = i64::from(device.monitor.interval_s.max(5)) * 1_000;
+            due_by(
+                &mut entry.last_poll_mono,
+                interval_ms,
+                now + jitter(&device.id, over),
+            );
+        }
+    }
+    for check in services {
+        if let Some(entry) = runtime.checks.get_mut(&check.id)
+            && std::mem::take(&mut entry.locked_out)
+        {
+            let interval_ms = i64::from(check.interval_s.max(5)) * 1_000;
+            due_by(
+                &mut entry.last_run_mono,
+                interval_ms,
+                now + jitter(&check.id, over),
+            );
+        }
+    }
+    // What is left is monitored no longer, and is asked when it is again.
+    for entry in runtime.devices.values_mut() {
+        entry.locked_out = false;
+    }
+    for entry in runtime.checks.values_mut() {
+        entry.locked_out = false;
+    }
+}
+
+/// Have the next turn come at `at`, unless it comes sooner by itself.
+fn due_by(last: &mut Option<i64>, interval_ms: i64, at: i64) {
+    let wanted = at - interval_ms;
+    *last = Some(last.map_or(wanted, |last| last.min(wanted)));
+}
+
 pub fn spawn(app: &App) {
     app.spawn("monitor.scheduler", scheduler(app.clone()));
     app.spawn("monitor.maintenance", maintenance(app.clone()));
@@ -89,25 +150,33 @@ async fn scheduler(app: App) {
     let state = app.state::<MonitorState>();
     let mut limit = 0u32;
     let mut gate = Arc::new(Semaphore::new(1));
-    let mut devices: Vec<nocturne_app::model::Device> = Vec::new();
+    let mut devices: Vec<Device> = Vec::new();
     // Devices that are monitored at all. Wider than `devices`, which only
     // holds the ones there is a way to *poll*: a device with no ICMP, no
     // SNMP and no command line can still have service checks on it.
     let mut monitored: HashSet<String> = HashSet::new();
-    let mut services: Vec<crate::checks::model::ServiceCheck> = Vec::new();
+    let mut services: Vec<ServiceCheck> = Vec::new();
     // `None` forces the first tick to read the inventory.
     let mut listed_at: Option<i64> = None;
     let mut announced_at: Option<i64> = None;
+    let mut was_locked = false;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
         // Before the switch below, not after it: with polling switched off
         // the log rules, the detections and the insights still raise alerts,
         // and what those owe is owed all the same.
         let tick = state.monotonic();
-        if announcing_is_due(announced_at, tick) {
+        let locked = app.vault().is_locked();
+        let opened = std::mem::replace(&mut was_locked, locked) && !locked;
+        if announcing_is_due(announced_at, tick) || opened {
             announced_at = Some(tick);
             if let Err(err) = alerts::announce_owed(&app, state.now()) {
                 tracing::warn!(%err, "the alerts that still owe a notification could not be read");
+            }
+            // In this order: the alert that said the vault was locked ends
+            // when it is opened, and is then not the first thing sent.
+            if let Err(err) = held::watch(&app).and_then(|()| held::release(&app)) {
+                tracing::warn!(%err, "what waits for the vault could not be read");
             }
         }
         let settings = MonitorSettings::load(&app);
@@ -148,8 +217,7 @@ async fn scheduler(app: App) {
         if checks_changed || listed_at.is_none_or(|listed| now - listed >= INVENTORY_MS) {
             match inventory::list(&app, &inventory::DeviceFilter::default()) {
                 Ok(rows) => {
-                    let all: Vec<nocturne_app::model::Device> =
-                        rows.into_iter().map(|row| row.device).collect();
+                    let all: Vec<Device> = rows.into_iter().map(|row| row.device).collect();
                     monitored = all
                         .iter()
                         .filter(|device| device.monitor.enabled)
@@ -170,6 +238,9 @@ async fn scheduler(app: App) {
                 Ok(rows) => services = rows,
                 Err(err) => tracing::warn!(%err, "the service checks could not be read"),
             }
+        }
+        if !locked {
+            let_in(&state, &devices, &services, now);
         }
         for device in &devices {
             let interval_ms = i64::from(device.monitor.interval_s.max(5)) * 1_000;
@@ -309,11 +380,19 @@ pub fn run_maintenance(app: &App, now: i64) -> nocturne_app::AppResult<()> {
 
 /// React to what other features announce.
 async fn events(app: App, mut stream: tokio::sync::broadcast::Receiver<nocturne_app::Event>) {
+    // What went by while the application was closing the last time.
+    catch_up(&app);
     loop {
         let event = match stream.recv().await {
             Ok(event) => event,
-            // Falling behind the bus loses notifications, not state.
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            // Behind by more than the bus keeps, which takes one busy
+            // terminal while this task is ending a large site's alerts. A
+            // configuration change that went by is a notice nobody gets; a
+            // device that did leaves alerts nothing else would ever close.
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                catch_up(&app);
+                continue;
+            }
             Err(_) => return,
         };
         match event.topic.as_str() {
@@ -328,35 +407,63 @@ async fn events(app: App, mut stream: tokio::sync::broadcast::Receiver<nocturne_
                 forget_devices(&app, &event.payload);
             }
             // Created, updated or imported: any of them can be the moment
-            // monitoring is switched off for a device.
-            "devices.changed" => stand_down_unmonitored(&app, &event.payload),
+            // monitoring is switched off for a device, or the one in which it
+            // moves to where a rule does not look.
+            "devices.changed" => stand_down(&app, &event.payload),
+            // Switched off, deleted or made to cover less, a rule leaves
+            // alerts behind. Here and not where the rule is saved: the one
+            // somebody is in a hurry to switch off has an alert open on
+            // every device there is, and ending those takes a while.
+            "monitor.status_changed" if event.payload["what"] == "rules" => catch_up(&app),
             _ => {}
         }
     }
 }
 
-/// Close the rule alerts of every device in a `devices.changed` event whose
-/// monitoring is now off.
+/// Look at every device something is open about, and close what nothing will
+/// look at again: because the device was deleted or taken off monitoring, or
+/// because of what became of a rule.
 ///
-/// Nothing polls such a device or runs its checks, so nothing would ever
-/// evaluate it again and whatever was firing on it would fire for good. This
-/// is the one moment at which something still looks.
-fn stand_down_unmonitored(app: &App, payload: &Value) {
+/// At a start, and after falling behind the bus, that is for what was never
+/// heard of: published as the application closed, or gone from the bus before
+/// this task got to it.
+///
+/// Gone is a device the inventory says is not there. One it cannot read is
+/// not: nothing is known about that, and its alerts stay.
+fn catch_up(app: &App) {
+    let devices = match alerts::devices_with_open(app) {
+        Ok(devices) => devices,
+        Err(err) => {
+            tracing::warn!(%err, "the open alerts could not be read, so none that nothing watches any more was closed");
+            return;
+        }
+    };
+    let (gone, there): (Vec<String>, Vec<String>) = devices
+        .into_iter()
+        .partition(|id| inventory::get(app, id).is_err_and(|err| err.code == "not_found"));
+    forget_devices(app, &serde_json::json!({"ids": gone}));
+    stand_down(app, &serde_json::json!({"ids": there}));
+}
+
+/// Close the rule alerts nothing keeps true any more ([`rules::stand_down`])
+/// on every device in a `devices.changed` event.
+///
+/// Nothing polls a device whose monitoring is off or runs its checks, so
+/// nothing would ever evaluate it again and whatever was firing on it would
+/// fire for good. This is the one moment at which something still looks.
+fn stand_down(app: &App, payload: &Value) {
     let now = app.state::<MonitorState>().now();
-    let mut any = false;
+    let mut unmonitored = false;
     for id in payload["ids"].as_array().into_iter().flatten() {
         let Some(device) = id.as_str().and_then(|id| inventory::get(app, id).ok()) else {
             continue;
         };
-        if device.monitor.enabled {
-            continue;
-        }
-        any = true;
+        unmonitored |= !device.monitor.enabled;
         if let Err(err) = rules::stand_down(app, &device, now) {
-            tracing::warn!(device = %device.id, %err, "the alerts of an unmonitored device could not be closed");
+            tracing::warn!(device = %device.id, %err, "the alerts nothing watches any more could not be closed");
         }
     }
-    if any {
+    if unmonitored {
         // Its checks have just stopped counting as up or down.
         app.publish(
             "monitor.status_changed",
@@ -367,12 +474,13 @@ fn stand_down_unmonitored(app: &App, payload: &Value) {
 
 fn forget_devices(app: &App, payload: &Value) {
     let state = app.state::<MonitorState>();
+    let now = state.now();
     for id in payload["ids"].as_array().into_iter().flatten() {
         let Some(id) = id.as_str() else { continue };
         state.forget(id);
         let _ = interfaces::forget(app, id);
         let _ = crate::qos::forget(app, id);
-        let _ = alerts::forget_device(app, id);
+        let _ = alerts::forget_device(app, id, now);
         // A check belongs to its device: when the device goes, so do its
         // checks and everything they found.
         if let Ok(rows) = checks::store::of_device(app, id) {

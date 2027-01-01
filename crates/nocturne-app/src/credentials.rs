@@ -101,6 +101,17 @@ pub fn resolve(app: &App, credential_id: &str) -> AppResult<Resolved> {
     })
 }
 
+/// Is this credential out of reach for now: the vault is locked, and there is
+/// something of it in there? What unattended work asks before it starts, so
+/// that it waits for the master password ([`Vault::opened`]) instead of
+/// failing at one device after another. A credential that is gone holds
+/// nothing up; whoever uses it says so better than a wait would.
+///
+/// [`Vault::opened`]: crate::vault::Vault::opened
+pub fn behind_the_lock(app: &App, credential_id: &str) -> bool {
+    app.vault().is_locked() && resolve(app, credential_id).is_err_and(|err| err.is_vault_locked())
+}
+
 pub fn list(app: &App) -> AppResult<Vec<Credential>> {
     let mut credentials: Vec<Credential> = app.store().list(CREDENTIALS)?;
     credentials.sort_by_key(|credential| credential.name.to_lowercase());
