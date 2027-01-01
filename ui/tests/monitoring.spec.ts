@@ -484,8 +484,9 @@ test.describe('when monitoring is switched off', () => {
     await rpc('settings.set', { section: 'monitoring', value: { enabled: false } });
     try {
       await openApp(page, '/monitoring', { backend });
-      await expect(page.getByText('Monitoring is switched off.')).toBeVisible();
-      await expect(page.getByText(/no alert can fire/)).toBeVisible();
+      await expect(page.getByText(/^Monitoring is switched off: nothing here (has been looked at since|is being looked at)/)).toBeVisible();
+      await expect(page.getByText(/only other features \(logs, detections, scripts\) raise/)).toBeVisible();
+      await expect(page.getByRole('main').getByRole('link', { name: 'Settings → Monitoring' })).toBeVisible();
     } finally {
       await rpc('settings.set', { section: 'monitoring', value: { enabled: true } });
     }

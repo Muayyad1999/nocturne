@@ -43,7 +43,8 @@ Methods used: `app.methods`, `monitor.status`, `monitor.device`,
 plus the core's `devices.list`, `devices.get`, `devices.update` and
 `settings.*` (read by other screens). Events: `monitor.polled`,
 `monitor.interfaces`, `monitor.status_changed`, `alerts.changed`,
-`devices.state`, `devices.changed`, `vault.changed` (a channel whose secret a
+`devices.state`, `devices.changed`, `settings.changed` (monitoring switched off
+or on), `vault.changed` (a channel whose secret a
 locked vault withholds is listed again once it is open).
 
 `metrics.query` is the one method of the feature this screen does not call:
@@ -62,6 +63,13 @@ every chart draws more than one series, so `metrics.query_many` serves both.
   measured* is the whole point. `series.test.ts` has the cases; the
   end-to-end spec proves it against a device that really stopped answering,
   through the chart's table view (a row with a dash).
+* **Who acknowledges second is asked, not told that something failed**
+  (`acknowledgeAsSeen` in `app/LocalAlerts`): the page sends what it showed of
+  the alert, and a colleague who was quicker is named with their note. The name
+  is the one incidents and handovers remember on this screen.
+* **While monitoring is switched off the strip at the top says since when
+  nobody has looked** (`alerts.summary`'s `monitoring_off`). It used to say that
+  no alert can fire, which is not so: logs, detections and scripts raise theirs.
 * **How far apart samples normally are is taken from the data**, as the lower
   median distance between consecutive samples, floored at the bucket width the
   backend answered with; more than 1.5× that is a hole. Not from the device's

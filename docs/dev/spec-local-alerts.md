@@ -216,8 +216,10 @@ than after it.
 ### `alerts.summary` (contract)
 
 ```rust
-struct Summary { open, by_severity, newest, on_screens: OnScreens }
+struct Summary { open, by_severity, newest, on_screens: OnScreens,
+                 monitoring_off: Option<MonitoringOff> }
 struct OnScreens { firing: u64, worst: Option<Severity> }
+struct MonitoringOff { last_look_at: Option<i64> }
 ```
 
 `on_screens.firing` counts the open alerts in state `firing` whose `screens`
@@ -227,6 +229,42 @@ is still counted: a snooze silences, it does not answer. This is what the
 desktop's tray and badge show, so that they and the desktop's window cannot
 disagree; a channel switched off takes its alerts out of the count at once.
 `nocturne-ops` reads the summary leniently and is unaffected.
+
+`monitoring_off` is set while `monitoring.enabled` is `false`, and only then
+("Monitoring switched off", below). `last_look_at` is the latest poll of a
+device or run of a service check, `null` when nothing was ever looked at. It is
+read from what those left behind, not from the moment somebody pressed the
+switch: that is not when the last device was asked, and an installation that
+starts switched off never saw it. A moment still to come, written while the
+computer's clock was wrong, is left out.
+
+### Two people who acknowledge one alert (contract)
+
+```rust
+alerts.ack { id, note?, author?, seen?: {at} | null } -> Alert
+struct Alert { …, acked_at: Option<i64>, acked_by: Option<String>, ack_note: Option<String> }
+```
+
+The first stays until somebody who has read it puts theirs on top.
+
+* `seen` is what the person's screen showed of the alert as they pressed: the
+  `acked_at` of the acknowledgement it had, or `null` where it was waiting for
+  one. When another stands by then, the answer is `conflict` with `details:
+  {by, at, note}`, and nothing is changed or published. Sent again with that
+  one as `seen`, theirs goes on top. It is decided inside the transaction that
+  writes, so of two that arrive together one is told about the other. `{}` is
+  `invalid`, not "nothing seen".
+* Left out — a script, the assistant — nobody was looking, and the latest word
+  stands, as it always did.
+* `acked_at` is later each time, by at least a millisecond, also when the
+  clock was set back: it says which acknowledgement stands, as well as when.
+* `author` is free text, like an incident's: Nocturne has no accounts yet. Not
+  given or blank, `acked_by` is `null`, also where the one before had a name.
+* A resolved alert is refused as before: `conflict`, without `details`.
+* Audited either way: `alert.ack` with `{alert_id, note, author}` and, when it
+  took the place of another, `instead_of: {by, at, note}` — nothing else keeps
+  that; `alert.ack_refused` with `{alert_id, note, author, stands: {by, at,
+  note}}`.
 
 ### Testing a screen channel (contract)
 
@@ -433,6 +471,8 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   here** stops it on this screen only.
 * **The cap.** After the last slot the strip says "Sound stopped after the
   channel's 10 rings; still firing, not acknowledged". The signs stay.
+* **While monitoring is switched off** for the whole installation, the alerts
+  of its rules are not repeated ("Monitoring switched off", below).
 * **Bursts.** Everything due within 2 s is one sound — the worst severity's
   — and one spoken line, for the alerts as they are when it plays. At most 12
   sounds start in a minute — and one for something worse than all of those: a
@@ -441,6 +481,36 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   the strip ("4 alerts made no sound: too many at once"). A person's own sound
   can still be playing when the next burst is due: one for something worse goes
   on and stands for both, any other gives way to the new one.
+* **What a storm costs.** A look at what is due goes through every alert, and
+  one for each alert that comes in is the square of their number: two thousand
+  one after the other took more than five seconds of a processor, of a tab that
+  also has a page to draw. Up to fifty alerts, every change is looked at as it
+  comes; beyond that, at once when nothing was looked at for a tenth of a
+  second, and otherwise once for everything that changes in that tenth. What
+  has to stop — a siren, a line — never waits for it. The two thousand are
+  under a tenth of a second now.
+
+### Monitoring switched off
+
+`monitoring.enabled = false` stops every poll and every check, and with them
+every rule. What the rules have open stays open: nobody looked, so nobody can
+say that it is over, nor that it still holds. The first evaluation after it is
+switched on again decides.
+
+* **A rule's alerts are not repeated** meanwhile: each ring would say "it is
+  still so". Their slots pass in silence, and after the switch they go on with
+  the next one. The notice itself still sounds, once — one the engine owed, or
+  one that waited for a click — because it was true when it went out.
+* **What a rule did not raise rings as always**: log rules, detections,
+  findings, scripts (`rule_id` is `null`) do not wait for monitoring.
+* **It is said wherever alerts are shown**: "Monitoring is switched off:
+  nothing here has been looked at since 14:02", with the day when that is not
+  today; "… nothing here is being looked at" where nothing ever was. On the
+  strip in the place of the status of an alert of a rule, and once above the
+  list; at the top of the bell's panel, which may be empty for that very
+  reason; at the top of Monitoring, with the way to the switch. The sound item
+  says "Sound on, monitoring off" instead of "Sound on", with the warning tone.
+  The words come from one place (`monitoringOff.ts`).
 
 ### Quiet hours, mute, silence here
 
@@ -558,21 +628,30 @@ Speech uses the platform's own synthesis, through the Web Speech API
   — no device is in trouble", with why this screen makes no sound for it when
   it makes none, and Dismiss — and the line goes back to what rings.
 * **Acknowledge…** opens the strip's own small dialog (`AckDialog.tsx`: the
-  alert, an optional note, Acknowledge and Cancel) and calls `alerts.ack
-  {id, note}`. `Esc` and Cancel acknowledge nothing. (The Alerts tab's row
-  action acknowledges without a note and lives in a page the shell does not
-  import; this dialog is the strip's.) The focus opens on the note, which is
-  described by the alert, so that a screen reader says which one it is. When
-  somebody else answers while it is open, or it resolves, the dialog says so
-  and offers only to close. So it does when the engine refuses the answer
-  because another came first (`conflict` with `details: {by, at, note}`; the
-  engine's part comes with the last delivery): "Sara acknowledged this alert
-  at 14:30: “replacing the PSU”. Theirs stands, and yours was not recorded.",
-  and not as an error. This screen stops ringing when the engine has answered,
-  not only when its event arrives: the stream can be down while calls work. An
-  acknowledgement that fails after its dialog was closed is told by a toast. A
-  `conflict` says that the alert is not waiting for an answer any more, so what
-  is firing is read again.
+  alert, an optional note, **Your name** — optional, and remembered on this
+  screen with the name incidents and handovers ask for — Acknowledge and
+  Cancel) and calls `alerts.ack {id, note, author, seen}`. `Esc` and Cancel
+  acknowledge nothing. (The Alerts tab's row action acknowledges without a note
+  and lives in a page the shell does not import; this dialog is the strip's.)
+  The focus opens on the note, which is described by the alert, so that a
+  screen reader says which one it is.
+* **Somebody else was quicker** (`answered.tsx`). Whether their answer arrives
+  while the dialog is open or the engine refuses this one because of it, the
+  dialog says "Sara acknowledged this 3 seconds ago: “on my way”." — counting on
+  while it is read, a time of day beyond an hour, "Somebody" without a name —
+  keeps the note that was typed, and offers **Put mine on top** and **Close**.
+  A third who was quicker again is named the same way. **Close** stands where
+  Acknowledge stood, and **Put mine on top** does nothing in its first half
+  second: a double click must not answer a question nobody has read. An alert
+  that has resolved meanwhile leaves only Close. In Monitoring (a row's menu,
+  the drawer, a device's page) and on the Overview the same sentence comes as a
+  question with the same two answers; the drawer also names who has the alert
+  beside when, and offers **Put mine on top** there.
+  This screen stops ringing when the engine has answered, not only when its
+  event arrives: the stream can be down while calls work. An acknowledgement
+  that fails after its dialog was closed is told by a toast. A `conflict` says
+  that the alert is not waiting for an answer any more, so what is firing is
+  read again.
 * **Under a dialog or a drawer** the strip, inside the application's root,
   is inert like the rest of the page (`ui/src/design/overlay/layers.ts`): it
   is still seen, the sound still plays, and it is usable again when the
@@ -608,7 +687,13 @@ Speech uses the platform's own synthesis, through the Web Speech API
   a notification comes without the operating system's own sound, and so does a
   count whose alerts came before the mute.
   `requireInteraction` for critical; in the words of `notificationWords`; a
-  click brings the window forward and opens the alert. In the desktop
+  click brings the window forward and opens the alert. One closes by itself
+  once its alert is acknowledged or over, and the count once all it counted
+  are; until then its number goes down, in silence and at most every ten
+  seconds. A count somebody closed does not come back with a smaller number, and
+  a snooze closes nothing: nobody has the alert. Only the page that showed one
+  can close it, so one from before the page was loaded again stays until a
+  person closes it. In the desktop
   application the page never shows one: the shell does.
 * **The status item** ("Sound", left side, after the alert count): "Sound
   on", "Sound waits for a click", "Muted until 14:30", "Muted", "Quiet hours
@@ -747,7 +832,9 @@ address). It never leaves the browser: it is not uploaded, exported or seen
 by the engine. Where IndexedDB is not available (some private windows) the
 option says so; a stored file that no longer decodes falls back to the
 channel's sound, and the setting says why; one that could not be read this
-time does too, and is asked for again at the next alert.
+time does too, and is asked for again at the next alert. In the desktop
+application these sentences say "this window" where a browser's say "this
+browser".
 
 ### Accessibility
 
@@ -909,10 +996,12 @@ is on.
 | `notify.channels.delete` | `forbidden` for the built-in screen channel |
 | `notify.channels.test` | for a screen channel: publishes `notify.screen_tested`, answers `{sent: true, attempts: 1}` |
 | `alerts.list`, `alerts.get`, `alerts.raise`, … | `Alert.screens` |
-| `alerts.summary` | `on_screens: {firing, worst}` |
+| `alerts.ack` | takes `author` and `seen: {at} \| null`; `conflict` with `details: {by, at, note}` when another acknowledgement stands than the one that was seen |
+| `alerts.list`, `alerts.get`, … | `Alert.acked_by` |
+| `alerts.summary` | `on_screens: {firing, worst}`; `monitoring_off: {last_look_at} \| null` |
 | event `alerts.changed` | same shape; `alert.screens` |
 | event `notify.screen_tested` | new: `{channel_id, name}` |
-| audit | `alert.rule.screens_added`, once, at the first start that changes a rule |
+| audit | `alert.rule.screens_added`, once, at the first start that changes a rule; `alert.ack` gains `author` and `instead_of`; `alert.ack_refused` is new |
 | settings | none new |
 
 No method is added, so the suite's method test and the assistant's boundary
@@ -965,8 +1054,24 @@ export interface ScreenSettings {
 // Channel gains:           builtin: boolean; screen: ScreenSettings | null;
 // ChannelSaveParams gains: screen?: ScreenSettings | null;
 // ChannelField gains:      'password' | 'email' | 'screen' | 'repeat_every_s' | 'repeat_max' | 'quiet';
-// Alert gains:             screens: string[];
+// Alert gains:             screens: string[]; acked_by: string | null;
 // AlertSummary gains:      on_screens: { firing: number; worst: Severity | null };
+//                          monitoring_off: { last_look_at: number | null } | null;
+
+/** `alerts.ack`. */
+export interface AlertAckParams {
+  id: string;
+  note?: string;
+  author?: string;
+  seen?: { at: number } | null;
+}
+
+/** Whose acknowledgement stands: the `details` of a refused `alerts.ack`. */
+export interface AlertAckStands {
+  by: string | null;
+  at: number;
+  note: string | null;
+}
 
 /** `notify.screen_tested` — a test of a screen channel: every screen listening plays it. */
 export interface NotifyScreenTestedEvent {
@@ -1063,7 +1168,11 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
 * from `reach.ts`: `alertAcknowledged(id)` and `readFiringAgain()`, with which
   a page tells this screen what a person did with an alert there, as the
   strip's own dialog does: the event that says so does not come while the
-  stream is down.
+  stream is down;
+* from `answered.tsx`: `acknowledgeAsSeen(send, alert, note)`, with which a
+  page acknowledges an alert it shows and the person is asked when somebody
+  else was quicker, and `standsFirst(error)`; from `monitoringOff.ts`:
+  `useMonitoringOff()` and `monitoringOffWords(off)`.
 
 ## Screens it touches
 
@@ -1261,6 +1370,16 @@ In `crates/nocturne-monitor/src/tests/screens.rs`, through `App::rpc`:
 
 In `model.rs`'s own tests: `screen_settings_left_out_take_the_documented_defaults`.
 
+With the last delivery, in `acknowledging.rs`:
+`of_two_people_who_acknowledge_one_alert_at_once_one_is_told_about_the_other`
+(two callers through `App::rpc` on four threads, forty rounds),
+`whoever_has_seen_the_first_acknowledgement_can_put_theirs_on_top_and_the_trail_keeps_both`,
+`a_script_that_does_not_say_what_it_saw_acknowledges_as_it_always_did`; and in
+`switched_off.rs`:
+`switched_off_it_says_since_when_nothing_was_looked_at_and_ends_no_alert`
+(with the real scheduler running, an hour off and on again) and
+`the_last_look_is_a_service_checks_run_where_that_came_later_and_unknown_where_there_was_none`.
+
 ### Desktop shell (delivery 5)
 
 Unit tests with the real engine behind `App::rpc`, as `src/notify.rs`'s are;
@@ -1354,6 +1473,13 @@ pass fakes.
   connection, two tabs, an answer in the middle of a sound — through a whole
   screen (`harness.fixture.ts`) on stand-ins for the browser
   (`fakes.fixture.ts`)
+* with the last delivery: `Strip`:
+  `two_people_take_one_alert_the_second_is_told_about_the_first_keeps_what_was_typed_and_puts_it_on_top_or_leaves_it`;
+  `answered`, `monitoringOff`: their sentences; `runtime`: no repeat of a
+  rule's alert while monitoring is off, and
+  `two_thousand_one_after_the_other_ask_for_no_more_looks_for_each_than_four_hundred_do`,
+  which counts looks and not seconds; `browserNotify`: what closes one and the
+  count; `ui/src/app/Header/Notifications.test.tsx` (new): the bell
 * `ui/src/app/Header/pageHeader.test.ts` (new): `the_title_mark_and_the_page_title_have_one_writer`
 * `ui/src/design/Toast/toasts.test.ts` (new): `recording_adds_to_the_bell_without_showing_a_toast`
 
@@ -1521,6 +1647,7 @@ now (`ui/src/pages/discovery/`), and it edits `docs/dev/spec-ui-pages.md`,
 | 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry); `Settings.module.css` (a row folds by the section's width) | 2's first step (below) | small |
 | 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `data.ts` (the channel list on `vault.changed`; the question before a screen test), `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `Alerts.test.tsx`, `Rules.test.tsx`, `ScreenChannelFields.module.css`, `engine.fixture.ts`, `pageKit.fixture.tsx` (new), `NOTES.md` (the files, and `alerts.get` among the methods used); `ui/src/app/LocalAlerts/reach.ts` and `reach.test.ts` (new; with its line in `index.ts` and in `LocalAlerts.tsx`); `RuleDrawer.tsx` (channels that could not be read); `OpenAlert.tsx` and `Read.tsx` (new), `Device.tsx` and `Device.test.tsx` (new: the open alerts of one device), `Health.tsx`; `ui/src/lib/time.ts` (`formatTimeOrDate`); `ui/src/pages/overview/data.ts` and `data.test.tsx` (new: its Acknowledge tells the screen) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
 | 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`, `testing.rs` (new, what the tests share); its `Cargo.toml` and the two lines of it in `Cargo.lock` ("Dependencies"); `docs/dev/spec-desktop.md` ("Behaviour": Closing and Notifications; "Validation": the check by hand) | 1 | medium |
+| 6a | **Two people, nobody looking, a storm** | `crates/nocturne-monitor/src/alerts.rs` (`alerts.ack`, `alerts.summary`), `model.rs` (`acked_by`), `src/tests/acknowledging.rs` and `switched_off.rs` (new); `docs/dev/features/monitor.md` (those two methods, and monitoring switched off); `ui/src/api/types/monitor.ts`; `ui/src/app/LocalAlerts/` (`answered.tsx`, `monitoringOff.ts` and their tests, new; `AckDialog.tsx`, `runtime.ts`, `browserNotify.ts`, `ownSound.ts`, `statusItem.ts`, `Strip.tsx`, `reach.ts`, `LocalAlerts.tsx`, `index.ts`); `ui/src/app/Header/Notifications.tsx` (the bell's first line) and its test (new); `ui/src/pages/monitoring/` (`Alerts.tsx`, `AlertDrawer.tsx`, `StatusStrip.tsx`, `data.ts`); `ui/src/pages/overview/data.ts` | 1 to 5 | medium |
 | 6 | **End to end and the record** | `ui/tests/local-alerts.spec.ts`, `ui/tests/local-alerts.shots.ts`, `ui/tests/support/audio-spy.ts` (all new); an existing spec the strip breaks, except `ui/tests/assistant.spec.ts`; `docs/dev/spec-ui-pages.md` ("Global pieces": the strip and the sound item; "Settings": This screen); `docs/STATUS.md` (the features, and the checks by hand) | 1 to 5; the discovery screen's edit of `docs/dev/spec-ui-pages.md` landed | medium |
 
 Order: 1 — its TypeScript types first, alone, if that lets 2 start sooner.
@@ -1665,6 +1792,13 @@ And what this review settled:
     it is not running. But that address is a door from outside, which any
     page in a browser may knock at, and it is not made for a click that the
     taskbar button, the tray icon and starting Nocturne again answer as well.
+25. **The first acknowledgement stays**, and who comes second is told and
+    decides. The latest used to win without a word, and both set off. A call
+    that does not say what was seen keeps the old behaviour: a script has
+    nobody to ask.
+26. **With monitoring off, only what a rule raised stops repeating.** A
+    detection or a log rule goes on working then, so its alert is as true as
+    before. The engine ends nothing and the screens say since when.
 
 ## Open
 
