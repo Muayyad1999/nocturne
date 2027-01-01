@@ -1,0 +1,191 @@
+[
+ {
+  "name": "a bulk edit is written device after device",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "    app.store().put_all(\n        DEVICES,\n        changed.iter().map(|device| (device.id.as_str(), device)),\n    )?;\n",
+  "new": "    for device in &changed {\n        app.store().put(DEVICES, &device.id, device)?;\n    }\n",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "several documents are written without a transaction",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "        self.transaction(|tx| {\n            let mut put = tx.prepare(PUT_DOCUMENT)?;",
+  "new": "        self.with(|tx| {\n            let mut put = tx.prepare(PUT_DOCUMENT)?;",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "silence of version 3 says nothing of the privacy passphrase",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "Auth::V3 { .. } => \"it may expect another privacy method or passphrase, \",",
+  "new": "Auth::V3 { .. } => \"\",",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a description without an end is kept whole",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": ".take(LONGEST_TEXT)",
+  "new": ".take(usize::MAX)",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the SNMP answer is not put beside the login",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "Ok(ConnectionTest { snmp, ..login })",
+  "new": "{ let _ = snmp; Ok(ConnectionTest { snmp: None, ..login }) }",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a port of zero is kept as port zero",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "device.monitor.snmp_port.filter(|port| *port != 0)",
+  "new": "device.monitor.snmp_port",
+  "test": "cargo test -p nocturne-app --lib -- inventory::tests"
+ },
+ {
+  "name": "a camera loses its login when it gets another site",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "settled ? (keptLogin(form, stored, logins)?.id ?? '') : form.credential_id",
+  "new": "settled ? '' : form.credential_id",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a camera loses its port when it gets another site",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "monitorOnly ? (already?.port ?? 0)",
+  "new": "monitorOnly ? 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts"
+ },
+ {
+  "name": "taking the login off leaves SNMP without one",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "snmp_credential_id: snmpChoice(form, logins ?? []) ?? '',",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "the page tests a login where there is only a ping",
+  "file": "ui/src/pages/devices/DeviceDetail.tsx",
+  "old": "if (check.by === 'ping') {\n      await",
+  "new": "if (check.by === 'nothing') {\n      await",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDetail.test.tsx"
+ },
+ {
+  "name": "the page calls a device by its type",
+  "file": "ui/src/pages/devices/DeviceDetail.tsx",
+  "old": "adopt.mutate({ id: data.id, name })",
+  "new": "adopt.mutate({ id: data.id, profile: name })",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDetail.test.tsx"
+ },
+ {
+  "name": "a ping that was not sent is told as no answer",
+  "file": "ui/src/pages/devices/Ping.tsx",
+  "old": "headline: 'The ping could not be sent'",
+  "new": "headline: 'No answer to 3 pings'",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/Ping.test.ts"
+ },
+ {
+  "name": "simulated devices are said to lack a login",
+  "file": "ui/src/pages/devices/bulk.ts",
+  "old": "devices.filter((device) => device.lab == null)",
+  "new": "devices.filter(() => true)",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/bulk.test.ts"
+ },
+ {
+  "name": "who else uses a login is counted without the login of the command line",
+  "file": "ui/src/pages/devices/MonitoringFields.tsx",
+  "old": "(monitor.snmp_credential_id || credential_id) === login.id",
+  "new": "monitor.snmp_credential_id === login.id",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/"
+ },
+ {
+  "name": "a secret left empty is sent as empty",
+  "file": "ui/src/pages/devices/monitoring.ts",
+  "old": "...(draft.community === '' ? {} : { snmp_community: draft.community }),",
+  "new": "snmp_community: draft.community,",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/monitoring.test.ts"
+ },
+ {
+  "name": "the type is offered after the login has said it",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "loggedInTo ? null : described",
+  "new": "described",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "simulated devices left out of a bulk edit are not mentioned",
+  "file": "ui/src/pages/devices/BulkEditDialog.tsx",
+  "old": "result.without_snmp > 0",
+  "new": "result.without_snmp > 1000",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "a layer that stays in front is opened under the next one",
+  "file": "ui/src/design/overlay/layers.ts",
+  "old": "stack.findIndex((other) => other.front)",
+  "new": "-1",
+  "test": "pnpm --dir ui exec vitest run src/design/overlay/layers.test.tsx"
+ },
+ {
+  "name": "a covered form keeps the focus its field took",
+  "file": "ui/src/design/overlay/focus.ts",
+  "old": "      taken?.from?.focus({ preventScroll: true });\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/design/overlay/layers.test.tsx"
+ },
+ {
+  "name": "a form that is uncovered has the focus nowhere",
+  "file": "ui/src/design/overlay/focus.ts",
+  "old": "        wanted.focus({ preventScroll: true });\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/design/overlay/layers.test.tsx"
+ },
+ {
+  "name": "the strip leads to Settings instead of the device",
+  "file": "ui/src/pages/monitoring/StatusStrip.tsx",
+  "old": "problem.device_id && IN_THE_FORM",
+  "new": "false && IN_THE_FORM",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/StatusStrip.test.tsx"
+ },
+ {
+  "name": "the question is only drawn under the form",
+  "file": "ui/src/design/Dialog/Dialog.module.css",
+  "old": "z-index: var(--z-front)",
+  "new": "z-index: var(--z-overlay)",
+  "test": "pnpm --dir ui exec playwright test way-back-in"
+ },
+ {
+  "name": "the question does not stay in front",
+  "file": "ui/src/app/VaultGate/VaultGate.tsx",
+  "old": "      front\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test way-back-in"
+ },
+ {
+  "name": "a login that is missing sends people to the address",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "result.failed_at === 'connect' && error.code === 'unauthorized'",
+  "new": "false",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "SNMP that describes another maker than the login is not mentioned",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "loggedInTo && described && described !== loggedInTo",
+  "new": "false",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "an address that is in the inventory is not mentioned",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "typedAddress !== '' && address === typedAddress",
+  "new": "false",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a silent old switch is not said to know version 1 only",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "another community or know version 1 only, ",
+  "new": "another community, ",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ }
+]
