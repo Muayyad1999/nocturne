@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a-placeholder-in-what-is-apart-is-taken",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "                    .is_some_and(redact::has_numbered_placeholder)",
+  "new": "                    .is_some_and(|text| text.is_empty())",
+  "test": "cargo test -p nocturne-changes --test secrets"
+ },
+ {
+  "name": "the-speed-of-a-port-is-not-about-shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "\"bandwidth\" | \"speed\" | \"priority\" | \"shape\" | \"service-policy\"",
+  "new": "\"bandwidth\" | \"priority\" | \"shape\" | \"service-policy\"",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ }
+]
