@@ -67,6 +67,26 @@ async fn twenty_four_cords_are_one_line_and_a_number_each() {
     assert_eq!(problems(&wrong, 2)[0].1, "no_such_port");
 }
 
+/// A list somebody made without looking at the ports, pasted after the one in
+/// which they stand, says nothing new; one with the ports says more of it.
+#[tokio::test]
+async fn a_list_that_knows_less_makes_no_second_cable() {
+    let world = World::new();
+    closet(&world).await;
+    let less = json!([{"op": "cable.connect", "a": "Panel A", "b": "SW-1"}]);
+    world.write(less.clone()).await;
+    let more = json!([{"op": "cable.connect", "a": "SW-1 7", "b": "Panel A 7"}]);
+    let said = world.write(more).await;
+    assert_eq!(said["counts"]["changed"], 1, "the same one: {said}");
+    let again = world.write(less).await;
+    assert_eq!(again["counts"]["same"], 1, "{again}");
+    assert_eq!(count(&world, "cable").await, 1);
+    let cable = world.get(&text(&said["ops"][0]["ref"])).await;
+    let line = &cable["record"]["lines"][0];
+    assert!(text(&line["a"]["port"]).ends_with("|f|7"), "{cable}");
+    assert!(text(&line["b"]["port"]).ends_with("|f|7"), "{cable}");
+}
+
 #[tokio::test]
 async fn a_cord_that_was_plugged_in_elsewhere_stays_that_cord() {
     let world = World::new();

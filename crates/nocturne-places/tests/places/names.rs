@@ -222,6 +222,11 @@ async fn a_thing_that_turns_out_to_be_a_device_is_found_by_both_names() {
         let page = world.get(name).await;
         assert_eq!(page["ref"], json!(made), "{name}");
         assert_eq!(page["name"], "SW-C-01", "as the inventory calls it");
+        assert_eq!(
+            page["record"]["aliases"],
+            json!([{"name": "ATTIC-B"}]),
+            "it still stands on the box, so it is no name of earlier"
+        );
     }
     assert_eq!(world.path("SW-C-01").await, "Building B / Closet 2A");
     // One thing, and it is counted once.
