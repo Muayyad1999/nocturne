@@ -1,0 +1,1 @@
+{"server": "isp", "commands": ["cargo test -p nocturne-isp", "cargo clippy -p nocturne-isp --all-targets -- -D warnings"], "tests": [], "keep": []}
