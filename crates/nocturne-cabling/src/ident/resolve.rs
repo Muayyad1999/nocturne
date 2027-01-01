@@ -183,7 +183,10 @@ pub fn find_ports(names: &dyn Names, text: &str, wanted: Wanted<'_>) -> Result<V
 /// Texts with one thing in each. Brackets in the last word are the ports'.
 fn things_of(text: &str) -> Result<Vec<String>, Miss> {
     let (thing, ports) = match text.rsplit_once(char::is_whitespace) {
-        Some((thing, ports)) if thing.contains('[') => (thing, Some(ports)),
+        // `SW-1 Gi1/0/[1-3], Gi2/0/[1-3]` is one thing and a list of ports.
+        Some((thing, ports)) if thing.contains('[') && !thing.ends_with([',', ';']) => {
+            (thing, Some(ports))
+        }
         _ => return Ok(vec![text.to_owned()]),
     };
     let too_many = |err: range::TooMany| Miss::Not(err.to_string());
@@ -834,6 +837,11 @@ mod tests {
             "port:pb|f|1 port:pb|f|2 port:pc|f|1 port:pc|f|2"
         );
         assert_eq!(ends(&names, "Panel B [1-2]"), "port:pb|f|1 port:pb|f|2");
+        assert_eq!(
+            ends(&names, "Panel B [1-2], [5,7]"),
+            "port:pb|f|1 port:pb|f|2 port:pb|f|5 port:pb|f|7",
+            "one thing, and a list of its ports"
+        );
         let miss = find_ports(&names, "Panel B [1-1000][1-1000]", Wanted::of(GEAR)).unwrap_err();
         assert!(matches!(miss, Miss::Not(why) if why.contains("1000000")));
     }

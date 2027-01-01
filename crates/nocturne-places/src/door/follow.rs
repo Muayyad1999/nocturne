@@ -80,6 +80,15 @@ fn said(what: &str, done: AppResult<()>) {
 /// Everything on the side of a lab that is not there any more. Who else would
 /// ever open it: nobody can put the lab back.
 async fn labs_that_are_gone(app: &App) -> AppResult<()> {
+    // Which labs something is written about is asked first, and then which
+    // there are: one that is made in between is in the second list only, and
+    // the other way round it would be taken for gone.
+    let named: BTreeSet<String> = {
+        let picture = picture::now(app)?;
+        let view = picture.view();
+        let named = view.records.rows().filter_map(|row| view.lab(&row.of));
+        named.collect()
+    };
     let labs = match app.rpc("labs.list", json!({})).await {
         Ok(labs) => labs,
         // Without the feature nobody can say that a lab is gone.
@@ -90,22 +99,27 @@ async fn labs_that_are_gone(app: &App) -> AppResult<()> {
         return Ok(());
     };
     let there: BTreeSet<&str> = labs.iter().filter_map(|lab| lab["id"].as_str()).collect();
+    let labs_gone: BTreeSet<&str> = named
+        .iter()
+        .map(String::as_str)
+        .filter(|lab| !there.contains(lab))
+        .collect();
+    if labs_gone.is_empty() {
+        return Ok(());
+    }
     let gone = |view: &View<'_>| -> Vec<Ref> {
         let mut gone: Vec<Ref> = view
             .records
             .rows()
             .filter(|row| {
                 view.lab(&row.of)
-                    .is_some_and(|lab| !there.contains(lab.as_str()))
+                    .is_some_and(|lab| labs_gone.contains(lab.as_str()))
             })
             .map(|row| row.of.clone())
             .collect();
         gone.sort();
         gone
     };
-    if gone(&picture::now(app)?.view()).is_empty() {
-        return Ok(());
-    }
     inner(app, &Caller::nocturne(), |draft: &mut Draft, _| {
         let gone = gone(&draft.view());
         let count = |kind: RefKind| gone.iter().filter(|of| of.is(kind)).count();

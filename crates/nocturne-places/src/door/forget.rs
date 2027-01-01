@@ -8,13 +8,14 @@
 //! meanwhile are read inside it. Two of these at once would each write back
 //! what the other just took out, so there is one at a time.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use nocturne_app::store::Store;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Names, Ref};
-use nocturne_cabling::model::{Body, How, Rec, Row, Src};
+use nocturne_cabling::model::{Body, End, How, Rec, Row, Src};
 use nocturne_cabling::op::Said;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use super::prepare::{Prepared, moment};
 use super::step::{Detail, Head};
 use super::types::{Status, day};
 use super::{AppliedOp, Make, hash, sites, through};
-use crate::ops::{self, is_a_person};
+use crate::ops::{self, WAS_IN, is_a_person};
 use crate::out::Caller;
 use crate::picture::{self, Draft, Picture};
 use crate::settings;
@@ -94,7 +95,7 @@ pub(super) struct Rewritten {
 pub(crate) struct Forgetting {
     pub(super) steps: Vec<Rewritten>,
     /// Records that keep their step: only the words of an import, kept beside
-    /// them, had the text in it.
+    /// them, had the text in it, or the loose end of a cable.
     pub(super) rows: Vec<Arc<Row>>,
 }
 
@@ -260,16 +261,20 @@ async fn prepare(
         },
     )
     .await?;
-    // The words of an import are kept with everything that was made of a row.
+    // The words of an import are kept with everything that was made of a row,
+    // and the loose end of a cable says what it was plugged into.
     let rows = base
         .records
         .rows()
         .filter(|row| row.of != erase.of)
         .filter_map(|row| {
-            let quote = row.body.src().quote.as_deref()?;
-            erase.is_in(quote).then(|| {
-                let mut body = row.body.clone();
-                body.src_mut().quote = None;
+            let mut body = row.body.clone();
+            let quote = &mut body.src_mut().quote;
+            let has_it = quote.as_deref().is_some_and(|quote| erase.is_in(quote));
+            if has_it {
+                *quote = None;
+            }
+            (erase.at_loose_ends(&mut body) || has_it).then(|| {
                 Arc::new(Row {
                     of: row.of.clone(),
                     rev: row.rev,
@@ -494,6 +499,7 @@ impl Erase {
                 }
                 self.quote_in(body);
                 self.site_in(body);
+                self.loose_ends_in(body);
             }
         }
         for why in &mut detail.whys {
@@ -649,6 +655,44 @@ impl Erase {
         }
     }
 
+    /// The sentence that *out of service* leaves at the end of a cable. What a
+    /// person typed there is theirs, and stays.
+    fn at_loose_ends(&self, body: &mut Body) -> bool {
+        let Body::Cable(cable) = body else {
+            return false;
+        };
+        let mut had_it = false;
+        for line in &mut cable.lines {
+            for end in [&mut line.a, &mut line.b].into_iter().flatten() {
+                if let End::Text { text, .. } = end {
+                    had_it |= self.at_loose_end(text);
+                }
+            }
+        }
+        had_it
+    }
+
+    fn at_loose_end(&self, text: &mut String) -> bool {
+        let has_it = self.what == What::Name && text.starts_with(WAS_IN) && self.is_in(text);
+        if has_it {
+            *text = self.all_out(text);
+        }
+        has_it
+    }
+
+    /// The same in a row of the history.
+    fn loose_ends_in(&self, body: &mut Value) {
+        let lines = body.get_mut("lines").and_then(Value::as_array_mut);
+        for line in lines.into_iter().flatten() {
+            for end in ["a", "b"] {
+                let text = line.get_mut(end).and_then(|end| end.get_mut("text"));
+                if let Some(Value::String(text)) = text {
+                    self.at_loose_end(text);
+                }
+            }
+        }
+    }
+
     fn in_every_text(&self, value: &mut Value) {
         match value {
             Value::String(text) => *text = self.all_out(text),
@@ -667,10 +711,13 @@ impl Erase {
             .any(|one| found_in(text, one).is_some())
     }
 
-    /// A sentence without any of them.
+    /// A sentence without any of them. The longest first: with "PC" gone out
+    /// of "PC Ann Miller", nothing would find the rest of it.
     fn all_out(&self, text: &str) -> String {
         let mut text = text.to_owned();
-        for one in &self.stood.texts {
+        let mut stood: Vec<&String> = self.stood.texts.iter().collect();
+        stood.sort_by_key(|one| Reverse(one.len()));
+        for one in stood {
             let mut from = 0;
             while let Some(at) = found_in(&text[from..], one) {
                 let at = from + at;

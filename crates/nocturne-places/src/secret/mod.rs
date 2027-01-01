@@ -505,7 +505,19 @@ impl Texts {
     pub fn put(&self, app: &App) -> AppResult<Vec<(String, Option<Zeroizing<String>>)>> {
         let mut was = Vec::new();
         for text in &self.into {
-            let old = app.vault().get(&text.key)?;
+            let old = match app.vault().get(&text.key) {
+                Ok(old) => old,
+                // It is there and nobody can read it: what is written now is
+                // what repairs that, and there is nothing to put back.
+                Err(err)
+                    if app.vault().state() != VaultState::Locked
+                        && app.vault().exists(&text.key)? =>
+                {
+                    tracing::warn!("a text of places is written over unread: {err}");
+                    None
+                }
+                Err(err) => return Err(err),
+            };
             if let Err(err) = app.vault().put(&text.key, &text.text) {
                 Texts::take_back(app, was);
                 return Err(err);

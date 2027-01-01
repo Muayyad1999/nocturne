@@ -12,6 +12,10 @@ use super::names::From;
 use super::place::goes;
 use super::{Doing, Stop, counted, stop};
 
+/// What the end of a cable begins with that nobody plugged in again. The name
+/// of a thing comes after it, so `places.forget` looks for it.
+pub(crate) const WAS_IN: &str = "loose, was in ";
+
 impl Doing<'_> {
     pub(super) fn gear_save(&mut self, op: &SaveGear) -> Result<Ref, Stop> {
         // Where it goes says on which side it is looked for: the lab's R1 for
@@ -403,7 +407,7 @@ impl Doing<'_> {
                     if end.gear().as_ref() == Some(of) {
                         *end = End::Text {
                             place: place.clone(),
-                            text: format!("loose, was in {}", self.view().end(end)),
+                            text: format!("{WAS_IN}{}", self.view().end(end)),
                         };
                     }
                 }
