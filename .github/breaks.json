@@ -1,0 +1,1 @@
+[{"name":"a later line that holds the command counts as its echo","file":"crates/nocturne-drivers/src/session.rs","old":"(index == 0 || after_prompt.is_some()) && line.contains(sent)","new":"line.contains(sent)","test":"cargo test -p nocturne-drivers --lib"}]
