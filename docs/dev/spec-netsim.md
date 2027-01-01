@@ -971,7 +971,9 @@ other than what predicted it.
 * **Flows** over a radio link get what their direction carries in each second.
   The two directions do not share the air, and of a root with several
   stations each second's best direction counts. A single frame (a ping, ARP)
-  is lost in a second in which its direction carries nothing. The radio
+  is lost in a second in which its direction carries nothing; of one that a
+  root sends to all its stations each copy for itself, and a probe goes by the
+  copy that gets there. The radio
   port's speed (`show interfaces`, `speed_bps`) is the best rate any link of
   the same root reaches in quiet air, in whole Mbit/s rounded up, the same on
   all its radios; 54 while there is no link.

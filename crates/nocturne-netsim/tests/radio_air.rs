@@ -1080,6 +1080,8 @@ fn a_far_station_costs_a_near_one_of_the_same_root_nothing() {
     assert_eq!(peer(&mut lab, near).unwrap().uptime, joined + 10);
 }
 
+/// Nor is the first frame to a host nobody has heard of yet, which goes to
+/// both: that one copy is lost says nothing of the other.
 #[test]
 fn what_a_root_sends_to_one_station_is_not_lost_in_the_noise_at_another() {
     let (lab, root, near, far) = near_and_far();
@@ -1093,12 +1095,22 @@ fn what_a_root_sends_to_one_station_is_not_lost_in_the_noise_at_another() {
     let sender = lab.node_by_name("PC-B").unwrap();
     // The host behind the near station, and the one behind the far one.
     let hosts = ["10.0.0.10", "10.0.0.30"].map(|ip| ip.parse().unwrap());
-    let reached = |lab: &mut Lab| hosts.map(|ip| lab.probe_ping(sender, ip).ok);
-    assert_eq!(reached(&mut lab), [true, true]);
-    for (loud_at, still) in [("TOWER-B", [false, true]), ("TOWER-C", [true, false])] {
-        let noise = interferer(&mut lab, source(loud_at, 5745, 20, -50.0, 1.0));
-        assert_eq!(reached(&mut lab), still, "{loud_at}");
-        lab.clear_fault(noise);
+    let probes = |lab: &mut Lab| hosts.map(|ip| lab.probe_ping(sender, ip));
+    for known in [false, true] {
+        for (loud_at, lost) in [("TOWER-B", 0), ("TOWER-C", 1)] {
+            let noise = interferer(&mut lab, source(loud_at, 5745, 20, -50.0, 1.0));
+            let probes = probes(&mut lab);
+            let (there, why) = (&probes[1 - lost], &probes[lost].reason);
+            assert!(there.ok, "{loud_at}, {known}: {}", there.reason);
+            let said = format!("lost in the air: in this second {loud_at}, at the far end");
+            assert!(why.contains(&said), "{why}");
+            lab.clear_fault(noise);
+        }
+        // From here on the two hosts and the root know where each of them is.
+        for ip in hosts {
+            let replies = exec(&mut lab, sender, &format!("ping {ip}"));
+            assert!(replies.contains("Reply from"), "{replies}");
+        }
     }
 }
 

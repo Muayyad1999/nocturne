@@ -423,8 +423,13 @@ impl World {
             state.counters.last_out = Some(now);
             let targets = self.air_targets(node_id, port, frame.dst);
             // The air has no duplex to mismatch: a radio sends as full duplex.
+            let lost = if targets.len() > 1 {
+                Why::CopyLost
+            } else {
+                Why::Fatal
+            };
             for link_id in targets {
-                self.send_on(link_id, node_id, port, true, frame.clone());
+                self.send_on(link_id, (node_id, port), true, frame.clone(), lost);
             }
             return;
         }
@@ -436,17 +441,18 @@ impl World {
         state.counters.out_octets += frame.wire_len();
         state.counters.last_out = Some(now);
         let sender_full = state.full_duplex;
-        self.send_on(link_id, node_id, port, sender_full, frame);
+        self.send_on(link_id, (node_id, port), sender_full, frame, Why::Fatal);
     }
 
-    /// Put a frame on one link: lost to a fault, or on its way to the far end.
+    /// Put a frame on one link: lost on it, which means `if_lost` to whoever
+    /// follows the frame, or on its way to the far end.
     fn send_on(
         &mut self,
         link_id: LinkId,
-        node_id: NodeId,
-        port: IfId,
+        (node_id, port): (NodeId, IfId),
         sender_full: bool,
         frame: Frame,
+        if_lost: Why,
     ) {
         let now = self.now;
         let Some(link) = self.links.get(&link_id) else {
@@ -479,13 +485,14 @@ impl World {
             if collided {
                 self.count_collision(node_id, port, peer, peer_port, sender_full);
             }
+            let to = self.nodes.get(&peer).map_or("", |n| n.name.as_str());
             let mut fx = self.fx();
-            fx.dropped(node_id, &frame, Some(port), Why::Fatal, || {
+            fx.dropped(node_id, &frame, Some(port), if_lost, || {
                 if lost {
                     format!("The frame is lost on the cable (packet-loss fault on the link out of {}).", port.short())
                 } else if drowned {
                     format!(
-                        "The frame is lost in the air: in this second the far end of the link out of {} cannot make out even the slowest rate.",
+                        "The frame is lost in the air: in this second {to}, at the far end of a link out of {}, cannot make out even the slowest rate.",
                         port.short()
                     )
                 } else {
