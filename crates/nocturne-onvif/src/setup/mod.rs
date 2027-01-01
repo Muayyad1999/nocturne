@@ -46,7 +46,7 @@ pub(crate) use image::plain as picture;
 pub(crate) use names::found as name;
 pub(crate) use network::{filter, ports, search};
 pub(crate) use time::{offset, source, summer, time_servers};
-use want::{Want, choices, from_percent, number, percent, span};
+use want::{Want, choices, from_percent, number, percent, same_address, span};
 pub use ways::{WAYS, Way};
 
 /// The fields of one property, by our names.

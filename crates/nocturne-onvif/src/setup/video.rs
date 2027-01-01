@@ -236,7 +236,10 @@ impl Property for Stream {
             _ => Ok(()),
         };
         if let Some(fps) = want.number("fps", 0.01, 1000.0)? {
-            fits("fps", fps, limits.fps.as_ref())?;
+            // What it has already may be wanted, whatever its list says.
+            if other_codec || is.fps != Some(fps) {
+                fits("fps", fps, limits.fps.as_ref())?;
+            }
             if fps.fract() != 0.0 && told.told_by.service() != Service::Media2 {
                 return Err(want
                     .refuse("fps", "must be a whole number for the older media service")
@@ -275,8 +278,11 @@ impl Property for Stream {
                 }
             };
             if let Some(kbps) = kbps {
-                fits("kbps", kbps, limits.kbps.as_ref())?;
-                if is.kbps != Some(Some(kbps as u32)) {
+                let same = is.kbps == Some(Some(kbps as u32));
+                if other_codec || !same {
+                    fits("kbps", kbps, limits.kbps.as_ref())?;
+                }
+                if !same {
                     set(config, "RateControl/BitrateLimit", &decimal(kbps));
                 }
             }
@@ -309,8 +315,11 @@ impl Property for Stream {
             }
         }
         if let Some(every) = want.whole("key_every", 1, 100_000)? {
-            fits("key_every", every as f64, limits.key_every.as_ref())?;
-            if is.key_every != u32::try_from(every).ok() {
+            let same = is.key_every == u32::try_from(every).ok();
+            if other_codec || !same {
+                fits("key_every", every as f64, limits.key_every.as_ref())?;
+            }
+            if !same {
                 set_key_every(config, &every.to_string());
             }
         }

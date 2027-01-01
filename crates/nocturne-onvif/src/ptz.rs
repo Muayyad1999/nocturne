@@ -536,7 +536,7 @@ impl Device {
     /// The dome behind a lens. The answer stays the same until the device is
     /// set up anew, so it may be kept.
     pub async fn dome(&self, number: u32) -> Result<Dome, Failure> {
-        if !self.has(Service::Ptz) {
+        if !self.has(Service::Ptz).await? {
             return Err(self.lacks(Service::Ptz));
         }
         let lenses = self.lenses().await?;
@@ -596,7 +596,7 @@ impl Device {
 
     /// The motor of a lens's focus.
     pub async fn focus_motor(&self, number: u32) -> Result<FocusMotor, Failure> {
-        if !self.has(Service::Imaging) {
+        if !self.has(Service::Imaging).await? {
             return Err(self.lacks(Service::Imaging));
         }
         let lenses = self.lenses().await?;

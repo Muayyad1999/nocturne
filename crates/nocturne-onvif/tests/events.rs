@@ -584,3 +584,49 @@ async fn a_message_nobody_understands_costs_only_itself() {
     let empty: BTreeMap<String, String> = BTreeMap::new();
     assert_eq!(all[1].source, empty);
 }
+
+/// A camera that was started anew has never heard of the pull point, and not
+/// every one has a word for that.
+#[tokio::test]
+async fn a_pull_point_whose_time_has_run_out_is_over_whatever_the_device_says() {
+    let (camera, _, device) = camera(Pull::default()).await;
+    let mut listening = device.listen().await.unwrap();
+    hear(&device, &mut listening).await;
+    camera.script(|asked| {
+        matches!(
+            asked.op,
+            Op::PullMessages | Op::Renew | Op::SyncPullPoint | Op::Unsubscribe
+        )
+        .then(|| Ok((500, Vec::new())))
+    });
+    let names = Names::standard();
+    let why = device.hear(&mut listening, &names).await.unwrap_err();
+    assert_eq!(why.word(), Word::Broken);
+    assert!(!listening.is_over(), "it may be there again in a moment");
+    camera.wait(std::time::Duration::from_secs(130));
+    device.hear(&mut listening, &names).await.unwrap_err();
+    assert!(listening.is_over());
+}
+
+#[tokio::test]
+async fn a_password_in_an_event_is_not_repeated() {
+    let own = PASSWORD.replace('&', "&amp;").replace('<', "&lt;");
+    let own = own.replace('"', "&quot;");
+    let news = vec![note(
+        "tns1:Device/SignIn",
+        "Changed",
+        &[("Who", USER)],
+        &[("With", &own)],
+    )];
+    let (camera, _, device) = camera(Pull {
+        news,
+        ..Pull::default()
+    })
+    .await;
+    camera.with(|state| state.login = Login::Digest);
+    let mut listening = device.listen().await.unwrap();
+    let heard = hear(&device, &mut listening).await;
+    let event = &heard.events[0];
+    assert_eq!(event.data["With"], "***");
+    assert_eq!(event.source["Who"], USER);
+}

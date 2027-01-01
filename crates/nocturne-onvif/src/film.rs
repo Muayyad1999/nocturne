@@ -145,6 +145,18 @@ pub struct Search<T> {
     pub whole: bool,
 }
 
+/// How a search ended.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// The device said that this is all.
+    Whole,
+    /// It found nothing more for a minute and did not say that it is done.
+    Still,
+    /// In the middle: too many, too slow, or a line that broke. What comes
+    /// after the last result nobody has looked at.
+    Cut,
+}
+
 /// A piece of film without a gap.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stretch {
@@ -159,7 +171,7 @@ struct Turned {
     film: bool,
 }
 
-fn turned(result: &Element) -> Option<Turned> {
+fn turned(result: &Element, _: &Answer) -> Option<Turned> {
     let message = result.child("Event")?;
     let told = event(message, &Names::standard()).pop()?;
     let film = truth(told.data.get("IsDataPresent")?)?;
@@ -178,13 +190,13 @@ fn turned(result: &Element) -> Option<Turned> {
 /// where one of them has film, there is film.
 ///
 /// A track whose first change is an end had film before it, for as long as we
-/// look. One without an end goes on until `now` and no further: what is still
+/// look. One without an end goes on until `known` and no further: what is still
 /// being filmed was not filmed yet for the rest of the day.
 fn stretches(
     mut turns: Vec<Turned>,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
-    now: DateTime<Utc>,
+    known: DateTime<Utc>,
 ) -> Vec<Stretch> {
     turns.sort_by_key(|turn| turn.at);
     let mut open: BTreeMap<String, Option<DateTime<Utc>>> = BTreeMap::new();
@@ -209,7 +221,7 @@ fn stretches(
         }
     }
     for start in open.into_values().flatten() {
-        add(start, now);
+        add(start, known);
     }
     all.sort_by_key(|stretch| stretch.from);
     let mut joined: Vec<Stretch> = Vec::new();
@@ -239,22 +251,24 @@ impl Device {
             args,
             Op::GetRecordingSearchResults,
             "RecordingInformation",
-            recording,
+            |entry, _| recording(entry),
         )
         .await
+        .map(|(found, _)| found)
     }
 
     /// Where between two moments a recording has pictures. `None` when this
     /// device does not tell: then only its first and its last moment are
     /// known, and that is no solid bar. What is being filmed right now ends at
-    /// the time the device's own clock shows.
+    /// the time the device's own clock shows; where the search was cut off in
+    /// the middle, film is told up to the last change it gave.
     pub async fn film_of(
         &self,
         recording: &Recording,
         from: DateTime<Utc>,
         to: DateTime<Utc>,
     ) -> Result<Option<Search<Stretch>>, Failure> {
-        let found = self.look(recording, from, to, TRACKS, turned).await?;
+        let (found, end) = self.look(recording, from, to, TRACKS, turned).await?;
         let pictures: HashSet<&str> = recording
             .tracks
             .iter()
@@ -265,6 +279,9 @@ impl Device {
             // Without a word about which track it is, it is the only one.
             pictures.is_empty() || track.is_empty() || pictures.contains(track)
         };
+        // Nobody looked behind the last one, so nothing is known from there on.
+        let last = found.found.iter().map(|turn| turn.at).max();
+        let known = last.filter(|_| end == End::Cut);
         let turns: Vec<Turned> = found
             .found
             .into_iter()
@@ -276,7 +293,7 @@ impl Device {
             return Ok(None);
         }
         Ok(Some(Search {
-            found: stretches(turns, from, to, self.its_time()),
+            found: stretches(turns, from, to, known.unwrap_or_else(|| self.its_time())),
             whole: found.whole,
         }))
     }
@@ -289,16 +306,17 @@ impl Device {
         to: DateTime<Utc>,
         names: &Names,
     ) -> Result<Search<Event>, Failure> {
-        let read = |result: &Element| {
+        let read = |result: &Element, answer: &Answer| {
             let mut found = event(result.child("Event")?, names);
             let standing = result.said("StartStateEvent").and_then(truth) == Some(true);
             for event in &mut found {
                 event.standing |= standing;
                 event.at = result.said("Time").and_then(read_moment).or(event.at);
             }
-            Some(found)
+            let found = found.into_iter().map(|event| event.cleaned(answer));
+            Some(found.collect::<Vec<Event>>())
         };
-        let found = self.look(recording, from, to, PICTURE, read).await?;
+        let (found, _) = self.look(recording, from, to, PICTURE, read).await?;
         Ok(Search {
             found: found.found.into_iter().flatten().collect(),
             whole: found.whole,
@@ -322,8 +340,8 @@ impl Device {
         from: DateTime<Utc>,
         to: DateTime<Utc>,
         topics: &str,
-        read: impl Fn(&Element) -> Option<T>,
-    ) -> Result<Search<T>, Failure> {
+        read: impl Fn(&Element, &Answer) -> Option<T>,
+    ) -> Result<(Search<T>, End), Failure> {
         let args = Args::none()
             .moment("from", from)
             .moment("to", to)
@@ -349,8 +367,8 @@ impl Device {
         args: Args,
         results: Op,
         entry: &str,
-        read: impl Fn(&Element) -> Option<T>,
-    ) -> Result<Search<T>, Failure> {
+        read: impl Fn(&Element, &Answer) -> Option<T>,
+    ) -> Result<(Search<T>, End), Failure> {
         let begun = self.answer(find, args, Purpose::Read).await?;
         let Some(token) = begun.said("SearchToken") else {
             return Err(Failure::Fault(Fault::broken("it names no search to ask")));
@@ -369,17 +387,15 @@ impl Device {
         token: &str,
         results: Op,
         entry: &str,
-        read: impl Fn(&Element) -> Option<T>,
-    ) -> Result<Search<T>, Failure> {
-        let mut all = Search {
-            found: Vec::new(),
-            whole: false,
-        };
+        read: impl Fn(&Element, &Answer) -> Option<T>,
+    ) -> Result<(Search<T>, End), Failure> {
+        let mut found = Vec::new();
+        let mut end = End::Cut;
         let mut seen = 0;
         let mut nothing = 0;
         let begun = self.call().now().steady;
         let goes_on = || self.call().now().steady.saturating_sub(begun) < LONGEST;
-        while seen < MOST && nothing < PATIENCE && goes_on() {
+        while seen < MOST && goes_on() {
             let args = Args::none()
                 .with("search", token)
                 .with("least", 1)
@@ -389,19 +405,24 @@ impl Device {
                 Ok(answer) => answer,
                 // What was found before is as true as it was; only the end is
                 // missing.
-                Err(failure) if seen > 0 && failure.word() != Word::NotAsked => return Ok(all),
+                Err(failure) if seen > 0 && failure.word() != Word::NotAsked => break,
                 Err(failure) => return Err(failure),
             };
             let list = answer.child("ResultList").unwrap_or(&answer);
             let entries: Vec<&Element> = list.each(entry).collect();
             nothing = if entries.is_empty() { nothing + 1 } else { 0 };
             seen += entries.len();
-            all.found.extend(entries.into_iter().filter_map(&read));
+            found.extend(entries.into_iter().filter_map(|entry| read(entry, &answer)));
             if list.said("SearchState") == Some("Completed") {
-                all.whole = true;
+                end = End::Whole;
+                break;
+            }
+            if nothing == PATIENCE {
+                end = End::Still;
                 break;
             }
         }
-        Ok(all)
+        let whole = end == End::Whole;
+        Ok((Search { found, whole }, end))
     }
 }

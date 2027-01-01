@@ -1028,3 +1028,108 @@ async fn a_known_device_is_asked_for_its_time_again() {
     read(&device, Op::GetUsers).await.unwrap();
     assert_eq!(camera.ops(), [Op::GetSystemDateAndTime, Op::GetUsers]);
 }
+
+/// Both lists of services for nobody, or only for whoever has the login.
+fn hides_its_services(camera: &Camera, login_is_good: bool) {
+    camera.script(move |asked| {
+        let hidden = matches!(asked.op, Op::GetServices | Op::GetCapabilities);
+        (hidden && (asked.signed.is_empty() || !login_is_good))
+            .then(|| Ok((400, fault("NotAuthorized", "Sender not authorized"))))
+    });
+}
+
+/// A device that wants a login for its list of services has said nothing about
+/// what it has. "No such service" would be our invention, and for ever.
+#[tokio::test]
+async fn a_list_of_services_behind_a_login_is_asked_for_with_it() {
+    let camera = Camera::new(Login::Token);
+    hides_its_services(&camera, true);
+    camera.says(Op::GetProfiles, recorded("axis_p3818_profiles"));
+    let device = Device::meet(camera.clone()).await;
+    assert_eq!(device.contact().services.word, Word::NeedsLogin);
+    camera.forget();
+    assert!(!device.profiles().await.unwrap().is_empty());
+    let lists = |camera: &Camera| {
+        let asked = camera.got(Op::GetServices);
+        asked.iter().filter(|a| a.signed == "token").count()
+    };
+    assert_eq!(lists(&camera), 1);
+    device.profiles().await.unwrap();
+    assert_eq!(camera.got(Op::GetServices).len(), 2, "{:?}", camera.ops());
+    // What is kept for the next start holds the list.
+    let contact = device.contact();
+    let has = |service| contact.at(service).is_some();
+    assert!(has(Service::Media) && has(Service::Ptz), "{contact:?}");
+
+    // With a login that is refused it stays unknown, after one try.
+    let camera = Camera::new(Login::Token);
+    hides_its_services(&camera, false);
+    let device = Device::meet(camera.clone()).await;
+    let why = device.lenses().await.unwrap_err();
+    assert!(matches!(why, Failure::Login { .. }), "{why}");
+    let why = device.lenses().await.unwrap_err();
+    assert!(matches!(why, Failure::Stopped { .. }), "{why}");
+    let asked = camera.asked();
+    assert_eq!(asked.iter().filter(|a| !a.signed.is_empty()).count(), 1);
+}
+
+/// It was busy when it was met. Silence is silence, also in the questions that
+/// look at the list first, and the next one may find it awake.
+#[tokio::test]
+async fn a_list_of_services_that_did_not_come_is_asked_for_again() {
+    let camera = Camera::new(Login::Open);
+    for op in [Op::GetServices, Op::GetCapabilities] {
+        camera.says_nothing(op, NoAnswer::Timeout);
+    }
+    let device = Device::meet(camera.clone()).await;
+    for why in [
+        device.lenses().await.unwrap_err(),
+        device.dome(1).await.unwrap_err(),
+        device.focus_motor(1).await.unwrap_err(),
+        device.key_picture("main").await.unwrap_err(),
+        device.holdings().await.unwrap_err(),
+    ] {
+        assert_eq!(why.word(), Word::Timeout, "{why}");
+    }
+    camera.says(Op::GetServices, recorded("services"));
+    camera.says(Op::GetProfiles, recorded("axis_p3818_profiles"));
+    camera.forget();
+    let (one, other) = tokio::join!(device.profiles(), device.profiles());
+    assert!(!one.unwrap().is_empty() && !other.unwrap().is_empty());
+    assert_eq!(camera.got(Op::GetServices).len(), 1, "once for both");
+    assert_eq!(device.contact().services.word, Word::Value);
+}
+
+/// The digest holds no time, so nobody is sent to look at the camera's clock.
+#[tokio::test]
+async fn a_password_refused_in_the_digest_is_not_put_down_to_the_clock() {
+    let camera = Camera::new(Login::Digest);
+    camera.says(Op::GetUsers, users());
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetUsers).await.unwrap();
+    camera.with(|state| state.password = "another".to_owned());
+    let signed = || {
+        let asked = camera.asked();
+        asked.iter().filter(|a| !a.signed.is_empty()).count()
+    };
+    let mut told = Vec::new();
+    for op in [Op::GetNetworkInterfaces, Op::GetNetworkProtocols] {
+        let before = signed();
+        let mut asking = Box::pin(read(&device, op));
+        // Until it is refused, and then nobody waits for the reason.
+        while signed() == before {
+            std::future::poll_fn(|cx| {
+                if let std::task::Poll::Ready(answer) = asking.as_mut().poll(cx) {
+                    told.push(answer.unwrap_err());
+                }
+                std::task::Poll::Ready(())
+            })
+            .await;
+        }
+    }
+    assert_eq!(signed(), 3, "one that was right and two that were not");
+    let [Failure::Login { sure: true, .. }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(!told[0].to_string().contains("clock"), "{}", told[0]);
+}

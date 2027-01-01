@@ -12,7 +12,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
 use super::{
-    Done, Fields, Found, Key, Property, Sheet, Target, Thing, Want, change, choices, number, span,
+    Done, Fields, Found, Key, Property, Sheet, Target, Thing, Want, change, choices, number,
+    same_address, span,
 };
 use crate::ask::{Args, Request, Unasked};
 use crate::clock::{Clock, Summer, Turn, Zone, moved_by, read_moment, truth};
@@ -104,12 +105,16 @@ pub(super) fn clock_request(thing: &Thing) -> Result<Request, Unasked> {
     let Some(is) = &thing.is else {
         return Err(Unasked::refused("the clock", "was not read"));
     };
-    let by_server = by_server(is) == Some(true);
+    // Every request has to say both. A guess would take a camera off its time
+    // server, or switch off its summer time, for somebody who changed the zone.
+    let untold = |what: &str| Unasked::refused("the clock", format!("does not tell {what}"));
+    let by_server = by_server(is).ok_or_else(|| untold("where it has its time from"))?;
+    let summer = is.said("DaylightSavings").and_then(truth);
     let mut args = Args::none()
         .with("kind", if by_server { "ntp" } else { "manual" })
         .with(
             "summer",
-            is.said("DaylightSavings").and_then(truth).unwrap_or(false),
+            summer.ok_or_else(|| untold("whether it is summer time"))?,
         );
     if let Some(zone) = is.said("TimeZone/TZ") {
         args = args.with("zone", zone);
@@ -271,6 +276,12 @@ impl Property for Source {
             _ => None,
         });
         Ok(Done { notes, entry: None })
+    }
+
+    fn is_so(&self, found: &Value, wanted: &Value, _now: DateTime<Utc>) -> bool {
+        // A name of a server is the same in capitals.
+        let name = |value: &Value| value.as_str().map(str::to_ascii_lowercase);
+        same_address(found, wanted) || (found.is_string() && name(found) == name(wanted))
     }
 }
 

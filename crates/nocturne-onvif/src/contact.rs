@@ -96,6 +96,12 @@ impl Contact {
             .find(|known| known.service == service)
     }
 
+    /// Notes the services the device named.
+    pub(crate) fn know(&mut self, entries: Vec<Entry>, reached: &Reached) {
+        self.door = own_door(&entries);
+        self.services = some(settle(entries, reached));
+    }
+
     fn silent(why: &Failure) -> Contact {
         fn not_asked<T>() -> Reading<T> {
             Reading::not_asked("the first question got no answer")
@@ -140,22 +146,15 @@ pub async fn first_contact(call: &dyn Call) -> Contact {
 
     let services = unsigned(call, Op::GetServices, &mut found).await;
     let services = services.map(|answer| service_list(&answer));
-    found.services = match services {
-        Ok(services) if !services.is_empty() => {
-            found.door = own_door(&services);
-            Reading::value(settle(services, &call.reached()))
-        }
+    match services {
+        Ok(services) if !services.is_empty() => found.know(services, &call.reached()),
         // Firmware from before 2011 knows only the older question, and some
         // that knows the new one answers it with nothing in it.
         _ => match unsigned(call, Op::GetCapabilities, &mut found).await {
-            Ok(answer) => {
-                let services = capability_list(&answer);
-                found.door = own_door(&services);
-                some(settle(services, &call.reached()))
-            }
-            Err(failure) => Err(failure).into(),
+            Ok(answer) => found.know(capability_list(&answer), &call.reached()),
+            Err(failure) => found.services = Err(failure).into(),
         },
-    };
+    }
 
     let endpoint = unsigned(call, Op::GetEndpointReference, &mut found).await;
     found.endpoint = text(endpoint, "GUID");

@@ -1,8 +1,10 @@
 //! Its ports, who may talk to it, and whether it answers a search.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::{
@@ -76,8 +78,13 @@ impl Property for Ports {
         _to: &Target,
         want: &Want<'_>,
     ) -> Result<Done, Failure> {
-        want.only_told(&ports(&load_ports(sheet).await?))?;
+        let before = ports(&load_ports(sheet).await?);
+        want.only_told(&before)?;
         for (ours, theirs) in PROTOCOLS {
+            // One without a number may stay without one.
+            if want.is_null(ours) && before.values.get(ours) == Some(&Value::Null) {
+                continue;
+            }
             let Some(port) = want.whole(ours, 1, 65_535)? else {
                 continue;
             };
@@ -120,6 +127,17 @@ impl Property for Ports {
             ),
             _ => Done::default(),
         })
+    }
+}
+
+/// An address, or a whole network, as an entry of the list stands for it.
+fn entry_of(text: &str) -> Option<(IpAddr, u8)> {
+    let (address, prefix) = text.split_once('/').unwrap_or((text, "32"));
+    match (address.parse(), prefix.parse::<u8>()) {
+        (Ok(IpAddr::V4(address)), Ok(prefix)) if prefix <= 32 => {
+            Some((IpAddr::V4(address), prefix))
+        }
+        _ => None,
     }
 }
 
@@ -201,16 +219,12 @@ fn list(want: &Want<'_>, field: &str) -> Result<Option<Vec<(IpAddr, u8)>>, Unask
         .iter()
         .map(|entry| {
             let text = entry.as_str().unwrap_or("");
-            let (address, prefix) = text.split_once('/').unwrap_or((text, "32"));
-            match (address.parse(), prefix.parse::<u8>()) {
-                (Ok(IpAddr::V4(address)), Ok(prefix)) if prefix <= 32 => {
-                    Ok((IpAddr::V4(address), prefix))
-                }
-                _ => Err(want.refuse(
+            entry_of(text).ok_or_else(|| {
+                want.refuse(
                     field,
                     format!("\"{text}\" is no address of IPv4 and no network of it"),
-                )),
-            }
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Some)
@@ -268,7 +282,13 @@ impl Property for Allow {
                     .into());
             }
         }
-        let kind = match wanted.or(before.values["kind"].as_str()) {
+        // Nothing was wanted, which a device that does not say how it stands can
+        // be asked for too.
+        if want.names().next().is_none() {
+            return Ok(Done::default());
+        }
+        let was = before.values.get("kind").and_then(Value::as_str);
+        let kind = match wanted.or(was) {
             Some(kind) => kind,
             None if enabled == Some(false) => "never",
             None => {
@@ -283,7 +303,7 @@ impl Property for Allow {
             Some(never) => Some(never),
             None => given,
         };
-        let same_kind = before.values["kind"] == kind;
+        let same_kind = was == Some(kind);
         let entries = match (enabled, given) {
             (Some(false), _) => Vec::new(),
             (_, Some(entries)) => entries,
@@ -354,6 +374,15 @@ impl Property for Allow {
             );
         }
         Ok(done)
+    }
+
+    /// A list is the same in another order, and `10.0.0.5/32` is `10.0.0.5`.
+    fn is_so(&self, found: &Value, wanted: &Value, _now: DateTime<Utc>) -> bool {
+        let list = |value: &Value| -> Option<BTreeSet<(IpAddr, u8)>> {
+            let entries = value.as_array()?.iter();
+            entries.map(|entry| entry_of(entry.as_str()?)).collect()
+        };
+        found == wanted || (list(found).is_some() && list(found) == list(wanted))
     }
 }
 

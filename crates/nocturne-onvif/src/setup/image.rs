@@ -440,6 +440,11 @@ impl Property for Exposure {
             let Some(ms) = want.number(field, 0.0, 60_000.0)? else {
                 continue;
             };
+            // What it has already may be wanted, also where it lies outside of
+            // what the device says it takes.
+            if before.values.get(*field) == Some(&number(ms)) {
+                continue;
+            }
             if let Some(range) = told.range(at)
                 && !range.holds(ms * 1000.0)
             {
@@ -455,9 +460,7 @@ impl Property for Exposure {
                     )
                     .into());
             }
-            if before.values.get(*field) != Some(&number(ms))
-                && let Some(place) = is.at_mut(at)
-            {
+            if let Some(place) = is.at_mut(at) {
                 place.set_text(decimal(ms * 1000.0));
             }
         }

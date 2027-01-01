@@ -46,6 +46,9 @@ impl Property for OnTheNetwork {
         want: &Want<'_>,
     ) -> Result<Done, Failure> {
         let before = load(sheet).await?;
+        if want.is_null("text") && before.said("Name").is_none() {
+            return Ok(Done::default());
+        }
         let Some(name) = want.text("text")? else {
             return Ok(Done::default());
         };

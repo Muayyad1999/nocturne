@@ -12,10 +12,12 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::{
-    Done, Fields, Found, Key, Proof, Property, Sheet, Step, Target, Thing, Want, change, span,
+    Done, Fields, Found, Key, Proof, Property, Sheet, Step, Target, Thing, Want, change,
+    same_address, span,
 };
 use crate::ask::{Args, Request, Unasked};
 use crate::clock::truth;
@@ -394,6 +396,22 @@ impl Property for Ipv4 {
                      {address}/{prefix}."
                 ));
             }
+            // A wrong one that lies in its network looks as good as the right
+            // one from here, and there is no way back to mend it.
+            let other = gateway.map(|g| json!(g.to_string()));
+            if let (Some(other), Some(at), Some(IpAddr::V4(from))) = (
+                other,
+                now.zip(main.prefix),
+                sheet.device.call().reached().from,
+            ) && before.values.get("gateway") != Some(&other)
+                && !same_network(from, at.0, at.1)
+            {
+                notes.push(
+                    "This computer reaches it through its gateway: if the new one does not lead \
+                     back here, it is lost from here."
+                        .to_owned(),
+                );
+            }
         }
         if touches_address
             && !dhcp
@@ -468,6 +486,10 @@ impl Property for Ipv4 {
             }
         }
         Ok(Done { notes, entry: None })
+    }
+
+    fn is_so(&self, found: &Value, wanted: &Value, _now: DateTime<Utc>) -> bool {
+        same_address(found, wanted)
     }
 }
 

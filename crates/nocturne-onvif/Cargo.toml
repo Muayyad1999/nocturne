@@ -28,6 +28,10 @@ md-5.workspace = true
 # What signs for HTTP outside this crate: here to show that the two fit.
 nocturne-transport.workspace = true
 pretty_assertions.workspace = true
+# One test goes through a real socket and TLS, with a certificate made there.
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+rustls.workspace = true
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true

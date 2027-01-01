@@ -224,6 +224,17 @@ pub(crate) fn events(answer: &Element, names: &Names) -> Vec<Event> {
         .collect()
 }
 
+impl Event {
+    /// With stars where the device wrote one of our secrets into what it tells.
+    /// The marks in `source` stay: they are compared and not shown as words.
+    pub(crate) fn cleaned(mut self, answer: &Answer) -> Event {
+        for value in self.data.values_mut() {
+            *value = answer.without_secrets(value);
+        }
+        self
+    }
+}
+
 pub(crate) fn event(message: &Element, names: &Names) -> Vec<Event> {
     let Some(theirs) = message.said("Topic") else {
         return Vec::new();
@@ -479,7 +490,13 @@ impl Device {
                 listening.shaken = false;
                 listening.last = heard.at;
             }
-            Err(_) => listening.shaken = true,
+            Err(_) => {
+                listening.shaken = true;
+                // It was not renewed in its time, so the device has let it go.
+                // Not every one says so: one that was started anew has never
+                // heard of it, and some answer that with a bare 500, for ever.
+                listening.over |= self.call().now().steady >= listening.ends;
+            }
         }
         heard
     }
@@ -519,7 +536,10 @@ impl Device {
         };
         Ok(Heard {
             at: now.utc,
-            events: events(&answer, names),
+            events: events(&answer, names)
+                .into_iter()
+                .map(|event| event.cleaned(&answer))
+                .collect(),
         })
     }
 

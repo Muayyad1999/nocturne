@@ -1500,3 +1500,120 @@ async fn which_line_is_the_name_is_marked_or_said_by_a_person() {
     );
     assert_eq!(sheet.off(&device).await.unwrap(), []);
 }
+
+/// A word the device leaves out is not filled in by us: the whole object goes
+/// back, and it would go back with our guess in it.
+#[tokio::test]
+async fn a_clock_that_says_half_of_itself_is_not_written() {
+    for (gone, words) in [
+        ("DateTimeType", "where it has its time from"),
+        ("DaylightSavings", "whether it is summer time"),
+    ] {
+        let (_, shelf, device) = camera().await;
+        shelf
+            .lock()
+            .unwrap()
+            .only(Op::GetSystemDateAndTime)
+            .remove(gone);
+        for (name, wanted) in [
+            ("time.zone", json!({"offset_min": 120})),
+            ("time.now", json!({"now": "now"})),
+        ] {
+            let why = refusal(&device, name, &one(), wanted).await;
+            assert!(why.contains(words), "{name}: {why}");
+        }
+        // What is so already needs no request.
+        let same = steps(&device, "time.zone", &one(), json!({"offset_min": 60})).await;
+        assert_eq!(same, []);
+    }
+}
+
+/// Nothing and odd numbers included: what was read is what a change is taken
+/// back to.
+#[tokio::test]
+async fn whatever_was_told_may_be_wanted() {
+    let (_, shelf, device) = camera().await;
+    {
+        let mut shelf = shelf.lock().unwrap();
+        shelf.only(Op::GetHostname).remove("Name");
+        shelf.only(Op::GetNetworkProtocols).remove("Port");
+        shelf.only(Op::GetIPAddressFilter).remove("Type");
+        // None of it is on the device's own lists of what it takes.
+        let encoder = shelf.only(Op::GetVideoEncoderConfigurations2);
+        for (at, text) in [
+            ("RateControl/BitrateLimit", "20000"),
+            ("RateControl/FrameRateLimit", "24"),
+            ("Resolution/Height", "1088"),
+        ] {
+            encoder.at_mut(at).unwrap().set_text(text);
+        }
+        encoder.set_attribute("GovLength", "400");
+        let picture = shelf.only(Op::GetImagingSettings);
+        picture
+            .at_mut("Exposure/MinExposureTime")
+            .unwrap()
+            .set_text("10");
+    }
+    let names = [
+        "name.device",
+        "network.ports",
+        "network.allow",
+        "video.main",
+        "picture.exposure",
+    ];
+    for name in names {
+        let was = device.sheet().read(name, &one()).await.unwrap();
+        let mut sheet = device.sheet();
+        sheet
+            .change(name, &one(), &was.values)
+            .await
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert_eq!(sheet.steps().unwrap(), [], "{name}");
+    }
+    let nothing = device.sheet().read("name.device", &one()).await.unwrap();
+    assert_eq!(nothing.values["text"], Value::Null);
+}
+
+/// The same address in another hand is no reason to tell somebody that the
+/// change did not work, and have it taken back.
+#[tokio::test]
+async fn an_address_in_another_spelling_is_the_same_address() {
+    let (camera, _, device) = camera().await;
+    camera.from("192.0.2.200");
+    for (name, wanted) in [
+        ("network.ipv4", json!({"dns1": "2001:DB8:0:0::53"})),
+        (
+            "network.allow",
+            json!({"enabled": true, "kind": "only", "only": ["192.0.2.200/32", "198.51.100.7"]}),
+        ),
+    ] {
+        let mut sheet = device.sheet();
+        let wanted = fields(wanted);
+        sheet.change(name, &one(), &wanted).await.unwrap();
+        for step in sheet.steps().unwrap() {
+            device.send(&step.request).await.unwrap();
+        }
+        assert_eq!(sheet.off(&device).await.unwrap(), [], "{name}");
+    }
+    // And another one is another one.
+    let proof = nocturne_onvif::Proof {
+        property: "network.allow".to_owned(),
+        fields: fields(json!({"only": ["192.0.2.200/31", "198.51.100.7"]})),
+    };
+    assert_eq!(device.off(&proof).await.unwrap().len(), 1);
+}
+
+/// From the next network over, everything we send goes through the gateway we
+/// are about to change.
+#[tokio::test]
+async fn a_new_gateway_that_carries_our_own_questions_is_said() {
+    let wanted = fields(json!({"gateway": "192.0.2.254"}));
+    for (from, said) in [("198.51.100.7", true), ("192.0.2.200", false)] {
+        let (camera, _, device) = camera().await;
+        camera.from(from);
+        let mut sheet = device.sheet();
+        let notes = sheet.change("network.ipv4", &one(), &wanted).await.unwrap();
+        let is_said = notes.iter().any(|n| n.contains("it is lost from here"));
+        assert_eq!(is_said, said, "{from}: {notes:?}");
+    }
+}

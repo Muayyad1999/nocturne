@@ -16,7 +16,9 @@ use nocturne_onvif::{
 };
 use nocturne_transport::digest::{Basic, Login, SignIn};
 use pretty_assertions::assert_eq;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, duplex};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 fn hostname() -> (Request, Body) {
     let request = question(
@@ -41,7 +43,7 @@ fn to() -> Address {
 }
 
 /// Reads one question with the length it says it has.
-async fn take(io: &mut DuplexStream) -> Option<(String, String)> {
+async fn take(io: &mut (impl AsyncRead + Unpin)) -> Option<(String, String)> {
     let mut all = Vec::new();
     let mut byte = [0u8; 1];
     while !all.ends_with(b"\r\n\r\n") {
@@ -202,6 +204,23 @@ async fn half_an_answer_is_no_answer() {
     }
 }
 
+/// The head of a 401 says all there is to know about a login. Taken for a
+/// broken line, a refused password would be tried again, until the camera locks
+/// the account.
+#[tokio::test]
+async fn a_refusal_whose_page_breaks_off_is_a_refusal_all_the_same() {
+    for rest in [
+        "Content-Length: 500\r\n\r\n<html",
+        "Content-Length: 99999999999\r\n\r\n",
+        "Transfer-Encoding: chunked\r\n\r\nzz\r\n",
+    ] {
+        let answer = format!("HTTP/1.1 401 No\r\nWWW-Authenticate: Digest realm=\"a\"\r\n{rest}");
+        let reply = said(answer.as_bytes(), 4096).await.unwrap();
+        assert_eq!(reply.status, 401, "{rest}");
+        assert_eq!(reply.challenges, ["Digest realm=\"a\""]);
+    }
+}
+
 /// A device that talks and never ends.
 #[tokio::test]
 async fn an_endless_answer_is_given_up() {
@@ -283,7 +302,13 @@ struct Caller {
     sign_in: tokio::sync::Mutex<SignIn>,
     password: String,
     device: Arc<Mutex<Vec<String>>>,
+    /// A port of this computer behind which the device speaks TLS, and what
+    /// its certificate is checked with. Else it is at the end of a pipe.
+    socket: Option<(u16, TlsConnector)>,
 }
+
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 fn md5(text: &str) -> String {
     use md5::Digest;
@@ -318,7 +343,7 @@ fn is_signed(head: &str, password: &str) -> bool {
     head.starts_with(&format!("POST {} ", part("uri"))) && part("response") == expected
 }
 
-async fn device(mut io: DuplexStream, seen: Arc<Mutex<Vec<String>>>) {
+async fn device(mut io: impl AsyncRead + AsyncWrite + Unpin, seen: Arc<Mutex<Vec<String>>>) {
     let Some((head, body)) = take(&mut io).await else {
         return;
     };
@@ -348,12 +373,17 @@ async fn device(mut io: DuplexStream, seen: Arc<Mutex<Vec<String>>>) {
     );
     let _ = io.write_all(head.as_bytes()).await;
     let _ = io.write_all(&answer).await;
+    // Over TLS this is also what sends the last of it on its way.
+    let _ = io.shutdown().await;
 }
 
 #[async_trait]
 impl Call for Caller {
     fn reached(&self) -> Reached {
-        Reached::new(false, "192.168.2.57", 80)
+        match &self.socket {
+            Some((port, _)) => Reached::new(true, "127.0.0.1", *port),
+            None => Reached::new(false, "192.168.2.57", 80),
+        }
     }
 
     fn now(&self) -> Now {
@@ -364,8 +394,19 @@ impl Call for Caller {
     }
 
     async fn call(&self, to: &Address, ask: &Request) -> Result<Reply, NoAnswer> {
-        let (mut ours, theirs) = duplex(64 * 1024);
-        let device = tokio::spawn(device(theirs, self.device.clone()));
+        let mut ours: Box<dyn Io> = match &self.socket {
+            Some((_, tls)) => {
+                assert_eq!((to.scheme(), to.host()), ("https", "127.0.0.1"));
+                let socket = TcpStream::connect((to.host(), to.port())).await.unwrap();
+                let name = to.host().to_owned().try_into().unwrap();
+                Box::new(tls.connect(name, socket).await.unwrap())
+            }
+            None => {
+                let (ours, theirs) = duplex(64 * 1024);
+                tokio::spawn(device(theirs, self.device.clone()));
+                Box::new(ours)
+            }
+        };
         let body = ask.bytes(&Fill {
             secret: &|_| None,
             now: start(),
@@ -383,7 +424,6 @@ impl Call for Caller {
             .map(|line| ("Authorization", line.as_bytes()))
             .collect();
         let mut reply = exchange(&mut ours, to, ask, &body, &headers).await?;
-        device.await.unwrap();
         if *ask.sign() == Sign::Http {
             reply.secrets.add(&self.password);
             if reply.status == 401 && sign_in.refused(&reply.challenges).is_ok() {
@@ -403,11 +443,59 @@ impl Call for Caller {
     }
 }
 
+/// The same device on a socket of this computer, behind TLS with a certificate
+/// it made itself.
+async fn on_a_socket(seen: Arc<Mutex<Vec<String>>>) -> (u16, TlsConnector) {
+    let own = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let certificate = own.cert.der().clone();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(own.signing_key.serialize_der());
+    let ring = Arc::new(rustls::crypto::ring::default_provider());
+    let theirs = rustls::ServerConfig::builder_with_provider(ring.clone())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], key.into())
+        .unwrap();
+    let mut known = rustls::RootCertStore::empty();
+    known.add(certificate).unwrap();
+    let ours = rustls::ClientConfig::builder_with_provider(ring)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(known)
+        .with_no_client_auth();
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let tls = TlsAcceptor::from(Arc::new(theirs));
+    // It ends with the test, whose runtime it runs on.
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            if let Ok(io) = tls.accept(socket).await {
+                device(io, seen.clone()).await;
+            }
+        }
+    });
+    (port, TlsConnector::from(Arc::new(ours)))
+}
+
 /// From a question to a fact, through every layer there is, login included.
 #[tokio::test]
 async fn a_device_is_read_and_changed_through_a_pair_of_pipes() {
+    the_whole_way(false).await;
+}
+
+#[tokio::test]
+async fn a_device_is_read_and_changed_through_a_socket_and_tls() {
+    the_whole_way(true).await;
+}
+
+async fn the_whole_way(by_socket: bool) {
     for (password, fine) in [(PASSWORD, true), ("wrong", false)] {
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let socket = match by_socket {
+            true => Some(on_a_socket(seen.clone()).await),
+            false => None,
+        };
         let caller = Arc::new(Caller {
             sign_in: tokio::sync::Mutex::new(SignIn::new(
                 Some(Login::new(USER, password)),
@@ -415,6 +503,7 @@ async fn a_device_is_read_and_changed_through_a_pair_of_pipes() {
             )),
             password: password.to_owned(),
             device: seen.clone(),
+            socket,
         });
         let device = Device::meet(caller).await;
         let told = device

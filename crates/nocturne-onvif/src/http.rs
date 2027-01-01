@@ -51,7 +51,13 @@ where
     for _ in 0..MAX_INTERIM {
         let head = pipe.head().await?;
         if head.status / 100 != 1 {
-            let body = pipe.body(&head).await?;
+            let body = match pipe.body(&head).await {
+                // What it says about a login stands in its head. Were the page
+                // behind it missing and the whole no answer, a refused password
+                // would pass for a broken line, and be tried again.
+                Err(_) if head.status == 401 => Vec::new(),
+                body => body?,
+            };
             return Ok(Reply {
                 status: head.status,
                 challenges: head.challenges,

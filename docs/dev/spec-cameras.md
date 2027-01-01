@@ -765,8 +765,13 @@ The test `the_standards_requests_are_one_list_in_both_engines` compares this
 table with the one in `nocturne-onvif` and the one the loader checks against.
 
 **What was read can be written back.** Each value the sheet tells, a `null`
-included, is accepted as a wish, or an *Undo* could not be made; the address a
-DHCP server gave is the exception above. A text in a code nobody can read (it
+included, is accepted as a wish while it is so. An *Undo* therefore works, with
+four exceptions that a plan has to name: the address a DHCP server gave (above); a
+name on the network, a port or an address that was none before, because the
+standard has no request for taking one away; and a number the device had without
+offering it itself. **Nothing is filled in for the device**: a clock that does
+not say where it has its time from, or whether it is summer time, is not
+written, because every request has to say both. A text in a code nobody can read (it
 holds U+FFFD) is not written over, and neither is the object it stands in.
 
 **An address by the standard** is three writes whose order decides whether the
@@ -787,7 +792,10 @@ is refused for something new is asked once more for something it was let in for:
 only if that is refused too is it a refused login. Else this account may not do
 this one thing, for this one lens, and is not asked for it again. A device that
 refuses a login by token while its clock was unknown or moved is told apart as
-well; a moved clock excuses one refusal and not a second in a row.
+well; a moved clock excuses one refusal and not a second in a row. **The list of
+services may want the login too**, or not come at all: then it is asked for again
+before the next question, and until it has come no door says that the camera has
+no such service.
 
 ### What the loader refuses
 

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::answer::Answer;
 use crate::ask::Args;
 use crate::failure::Failure;
 use crate::op::{Op, Purpose};
@@ -47,13 +48,21 @@ pub(crate) fn rules(answer: &Element, entry: &str) -> Vec<Rule> {
         .collect()
 }
 
+/// With stars where the device wrote one of our secrets among its values.
+fn cleaned(mut rules: Vec<Rule>, answer: &Answer) -> Vec<Rule> {
+    for value in rules.iter_mut().flat_map(|rule| rule.values.values_mut()) {
+        *value = answer.without_secrets(value);
+    }
+    rules
+}
+
 impl Device {
     /// The rules behind one picture; `analytics` is what a
     /// [`Profile`](crate::Profile) calls it.
     pub async fn rules(&self, analytics: &str) -> Result<Vec<Rule>, Failure> {
         let args = Args::none().with("configuration", analytics);
         let answer = self.answer(Op::GetRules, args, Purpose::Read).await?;
-        Ok(rules(&answer, "Rule"))
+        Ok(cleaned(rules(&answer, "Rule"), &answer))
     }
 
     pub async fn modules(&self, analytics: &str) -> Result<Vec<Rule>, Failure> {
@@ -61,6 +70,6 @@ impl Device {
         let answer = self
             .answer(Op::GetAnalyticsModules, args, Purpose::Read)
             .await?;
-        Ok(rules(&answer, "AnalyticsModule"))
+        Ok(cleaned(rules(&answer, "AnalyticsModule"), &answer))
     }
 }

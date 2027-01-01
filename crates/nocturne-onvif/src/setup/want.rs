@@ -1,5 +1,7 @@
 //! What somebody wants a property to be, and the numbers in between.
 
+use std::net::IpAddr;
+
 use serde_json::Value;
 
 use super::{Fields, Found, Way};
@@ -104,6 +106,12 @@ impl<'f> Want<'f> {
             None => Ok(()),
         }
     }
+}
+
+/// Whether two texts stand for one address: IPv6 has many spellings of each.
+pub(super) fn same_address(found: &Value, wanted: &Value) -> bool {
+    let address = |value: &Value| value.as_str()?.parse::<IpAddr>().ok();
+    found == wanted || (address(found).is_some() && address(found) == address(wanted))
 }
 
 pub(super) fn choices<T: Into<Value>>(words: impl IntoIterator<Item = T>) -> Value {

@@ -407,9 +407,12 @@ async fn a_search_that_never_ends_is_ended_by_us_and_says_it_is_not_all() {
     assert_eq!(camera.ops().last(), Some(&Op::EndSearch));
 
     // It breaks off in the middle: what was found is there, and not called all.
+    // What came after the last word nobody has seen, and it is no film.
     let (camera, device) = recorder(vec![
         Ok((200, recorded("recordings"))),
         piece("Searching", &[film(0, "videotracktoken_1", true)]),
+        piece("Searching", &[film(20, "videotracktoken_1", false)]),
+        piece("Searching", &[film(30, "videotracktoken_1", true)]),
         Err(NoAnswer::Closed),
     ])
     .await;
@@ -420,8 +423,19 @@ async fn a_search_that_never_ends_is_ended_by_us_and_says_it_is_not_all() {
         .unwrap()
         .unwrap();
     assert!(!found.whole);
-    assert_eq!(found.found, stretches(&[(0, 60)]));
+    assert_eq!(found.found, stretches(&[(0, 20)]));
     drop(camera);
+
+    // One that only never says that it is done has told all there is.
+    let mut all = vec![Ok((200, recorded("recordings")))];
+    all.push(piece("Searching", &[film(0, "videotracktoken_1", true)]));
+    all.extend(vec![piece("Searching", &[]); 20]);
+    let (_, device) = recorder_at(all, TimeDelta::minutes(90)).await;
+    let recording = the_recording(&device).await;
+    let found = device.film_of(&recording, at(0), at(60)).await.unwrap();
+    let found = found.unwrap();
+    assert!(!found.whole);
+    assert_eq!(found.found, stretches(&[(0, 60)]));
 
     // Silence from the beginning is no empty list.
     let (_, device) = recorder(vec![Err(NoAnswer::Timeout)]).await;
@@ -459,6 +473,36 @@ async fn what_moved_in_a_film_is_told_by_the_cameras_own_notes() {
             (Some(What::Motion), Some(true), false, Some(at(7))),
         ]
     );
+}
+
+/// A camera notes who signed in, and some note with what.
+#[tokio::test]
+async fn a_password_in_what_is_kept_beside_the_film_is_not_repeated() {
+    let own = PASSWORD.replace('&', "&amp;").replace('<', "&lt;");
+    let value = format!("by {}", own.replace('"', "&quot;"));
+    let topic = "tns1:VideoSource/SignIn";
+    let (camera, device) = recorder(vec![
+        Ok((200, recorded("recordings"))),
+        piece("Completed", &[result(1, "m", topic, false, "How", &value)]),
+    ])
+    .await;
+    let recording = the_recording(&device).await;
+    camera.with(|state| state.login = Login::Digest);
+    let found = device
+        .seen_in(&recording, at(0), at(60), &Names::standard())
+        .await
+        .unwrap();
+    assert_eq!(found.found[0].data["How"], "by ***");
+
+    let rules = format!(
+        "<tan:GetRulesResponse xmlns:tan=\"http://www.onvif.org/ver20/analytics/wsdl\">\
+         <tan:Rule Name=\"send\" Type=\"tt:Send\"><tt:Parameters>\
+         <tt:SimpleItem Name=\"With\" Value=\"{value}\"/></tt:Parameters></tan:Rule>\
+         </tan:GetRulesResponse>"
+    );
+    camera.says(Op::GetRules, message(&rules));
+    let found = device.rules("a").await.unwrap();
+    assert_eq!(found[0].values["With"], "by ***");
 }
 
 #[tokio::test]

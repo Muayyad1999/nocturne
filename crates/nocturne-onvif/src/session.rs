@@ -14,8 +14,11 @@ use crate::answer::{Answer, judge};
 use crate::ask::{Args, Request, Sign, question};
 use crate::call::Call;
 use crate::clock::{Clock, Running};
-use crate::contact::{Contact, ServiceAt, Wants, entry, first_contact, place, redirect, wants};
-use crate::failure::{Failure, no_answer};
+use crate::contact::{
+    Contact, Entry, ServiceAt, Wants, capability_list, entry, first_contact, place, redirect,
+    service_list, wants,
+};
+use crate::failure::{Failure, Word, no_answer};
 use crate::fault::{Fault, Kind};
 use crate::op::{Class, Op, Purpose, Service};
 use crate::words;
@@ -48,12 +51,14 @@ const GIVEN_UP: u8 = 1;
 /// keep the refusal itself, by device and login, and look there first.
 pub struct Device {
     call: Arc<dyn Call>,
-    contact: Contact,
     state: Mutex<State>,
     /// Held by whoever signs while nobody knows whether the login is good:
     /// three questions that start together with a wrong password are three
     /// wrong tries.
     one_by_one: tokio::sync::Mutex<()>,
+    /// Held by whoever asks for the list of services that the first contact did
+    /// not get.
+    listing: tokio::sync::Mutex<()>,
 }
 
 /// An operation, where it goes, and the parts of the device it is about. An
@@ -72,6 +77,7 @@ fn is_full<'a>(all: impl Iterator<Item = &'a About>) -> bool {
 }
 
 struct State {
+    contact: Contact,
     clock: Running,
     /// By the stopwatch.
     clock_read: Option<Duration>,
@@ -131,6 +137,7 @@ impl Device {
             moved_ms: 0,
             wants: contact.wants,
             learned: contact.wants.is_some() || contact.open.contains(&Op::GetUsers),
+            contact,
             closed: BTreeSet::new(),
             accepted: BTreeSet::new(),
             proof: None,
@@ -143,14 +150,16 @@ impl Device {
         };
         Device {
             call,
-            contact,
             state: Mutex::new(state),
             one_by_one: tokio::sync::Mutex::new(()),
+            listing: tokio::sync::Mutex::new(()),
         }
     }
 
-    pub fn contact(&self) -> &Contact {
-        &self.contact
+    /// What is known of it by now: the first contact, with the list of services
+    /// that came later where that one had not got it. This is the one to keep.
+    pub fn contact(&self) -> Contact {
+        self.state().contact.clone()
     }
 
     pub fn call(&self) -> &dyn Call {
@@ -194,7 +203,7 @@ impl Device {
     /// Once. When what comes back does not say whether it was done the answer
     /// is [`Failure::Unknown`], and only reading tells.
     pub async fn send(&self, request: &Request) -> Result<Element, Failure> {
-        let to = self.place(request.op().service())?;
+        let to = self.find(request.op().service()).await?;
         let answer = self.send_to(&to, request).await?;
         Ok((*answer).clone())
     }
@@ -206,7 +215,7 @@ impl Device {
         purpose: Purpose,
     ) -> Result<Answer, Failure> {
         let request = question(op, &args, purpose, None)?;
-        let to = self.place(op.service())?;
+        let to = self.find(op.service()).await?;
         self.send_to(&to, &request).await
     }
 
@@ -215,17 +224,21 @@ impl Device {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the device named this service among its own.
-    pub(crate) fn has(&self, service: Service) -> bool {
-        self.contact
-            .at(service)
-            .is_some_and(|known| known.elsewhere.is_none())
+    /// Whether the device named this service among its own. An error when it
+    /// has not told its services: then nobody knows.
+    pub(crate) async fn has(&self, service: Service) -> Result<bool, Failure> {
+        self.know_services().await?;
+        let state = self.state();
+        let known = state.contact.at(service);
+        Ok(known.is_some_and(|known| known.elsewhere.is_none()))
     }
 
     /// Why a service that is not there is not asked: the device has none, or
-    /// it named one somewhere else, which is another thing to look into.
+    /// it named one somewhere else, which is another thing to look into. To be
+    /// said only after [`Device::has`] said no.
     pub(crate) fn lacks(&self, service: Service) -> Failure {
-        let known = self.contact.at(service);
+        let state = self.state();
+        let known = state.contact.at(service);
         match known.and_then(|known| known.elsewhere.clone()) {
             Some(elsewhere) => Failure::Elsewhere(elsewhere),
             None => Failure::NoService(service),
@@ -237,9 +250,60 @@ impl Device {
         self.state().clock.time(self.call.now())
     }
 
+    /// Where a service answers. Asks for the list of them when there is none
+    /// yet: that it could not be read is no word about what the device has.
+    async fn find(&self, service: Service) -> Result<Address, Failure> {
+        // This one needs no list, and is the one that is asked for it.
+        if service != Service::Device {
+            self.know_services().await?;
+        }
+        self.place(service)
+    }
+
+    /// Reads the list of services if the first contact did not get it: the
+    /// device was silent then, or it wants a login for it.
+    async fn know_services(&self) -> Result<(), Failure> {
+        let known = || {
+            let word = self.state().contact.services.word;
+            matches!(word, Word::Value | Word::Empty)
+        };
+        if known() {
+            return Ok(());
+        }
+        let _listing = self.listing.lock().await;
+        if known() {
+            return Ok(());
+        }
+        let entries = self.service_entries().await?;
+        let reached = self.call.reached();
+        self.state().contact.know(entries, &reached);
+        Ok(())
+    }
+
+    /// The same two questions as at the first contact, signed where it wants
+    /// that.
+    async fn service_entries(&self) -> Result<Vec<Entry>, Failure> {
+        let to = self.place(Service::Device)?;
+        let args = Args::none().with("with_capabilities", false);
+        let request = question(Op::GetServices, &args, Purpose::Read, None)?;
+        match self.send_to(&to, &request).await {
+            Ok(answer) => {
+                let entries = service_list(&answer);
+                if !entries.is_empty() {
+                    return Ok(entries);
+                }
+            }
+            Err(Failure::Fault(_) | Failure::NotAllowed { .. }) => {}
+            Err(failure) => return Err(failure),
+        }
+        let request = question(Op::GetCapabilities, &Args::none(), Purpose::Read, None)?;
+        let answer = self.send_to(&to, &request).await?;
+        Ok(capability_list(&answer))
+    }
+
     fn place(&self, service: Service) -> Result<Address, Failure> {
         let reached = self.call.reached();
-        match self.contact.at(service) {
+        match self.state().contact.at(service) {
             Some(ServiceAt {
                 elsewhere: Some(elsewhere),
                 ..
@@ -281,8 +345,9 @@ impl Device {
     }
 
     fn is_open(&self, op: Op) -> bool {
-        let known_open = self.contact.open.contains(&op) || op.is_open();
-        known_open && !self.state().closed.contains(&op)
+        let state = self.state();
+        let known_open = state.contact.open.contains(&op) || op.is_open();
+        known_open && !state.closed.contains(&op)
     }
 
     /// Finds out how the device wants to be signed in to, with questions that
@@ -361,7 +426,8 @@ impl Device {
                     self.state().stopped = Some(said.clone());
                     return Err(Failure::Login {
                         said,
-                        sure: false,
+                        // Only a token holds a time that may have been wrong.
+                        sure: !by_token,
                         worked_before: !self.state().accepted.is_empty(),
                     });
                 }

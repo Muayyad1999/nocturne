@@ -391,6 +391,10 @@ fn an_address_never_shows_a_login() {
             "http://h/still?authToken=hunter2",
             "http://h/still?authToken=***",
         ),
+        (
+            "http://h/still?usr=admin&pw=hunter2",
+            "http://h/still?usr=admin&pw=***",
+        ),
     ] {
         let address = address(text);
         assert!(address.is_secret(), "{text}");

@@ -507,8 +507,8 @@ impl Device {
 
     /// Asks for a whole picture now, on every stream of a profile, so that
     /// whoever begins to watch does not wait for the next one.
-    pub fn key_picture(&self, profile: &str) -> Result<Request, Failure> {
-        let op = if self.has(Service::Media2) {
+    pub async fn key_picture(&self, profile: &str) -> Result<Request, Failure> {
+        let op = if self.has(Service::Media2).await? {
             Op::SetSynchronizationPoint2
         } else {
             Op::SetSynchronizationPoint
@@ -534,8 +534,9 @@ impl Device {
     /// For questions only. A change that went unanswered is never sent by the
     /// other service.
     pub(crate) async fn media(&self, op: Op, args: Args) -> Result<(Op, Answer), Failure> {
-        let older = op.twin().filter(|_| self.has(Service::Media));
-        if !self.has(Service::Media2) {
+        let has_older = self.has(Service::Media).await?;
+        let older = op.twin().filter(|_| has_older);
+        if !self.has(Service::Media2).await? {
             let Some(older) = older else {
                 let twin = op.twin().map_or(op.service(), Op::service);
                 return Err(match self.lacks(op.service()) {
