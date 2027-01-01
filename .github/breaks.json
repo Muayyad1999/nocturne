@@ -1,0 +1,37 @@
+[
+ {
+  "name": "a refusal by this machine is a failed poll",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "poll.unknown = !poll.ok && refused_here && !record.answers_otherwise;",
+  "new": "poll.unknown = false && refused_here && !record.answers_otherwise;",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ },
+ {
+  "name": "the silence of the management port is ignored behind a firewall",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "refused_here && !record.answers_otherwise;",
+  "new": "refused_here;",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ },
+ {
+  "name": "a device that could not be asked is shown as up",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "match poll.unknown && !record.down {",
+  "new": "match poll.unknown && record.down && false {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ },
+ {
+  "name": "a poll by hand counts it as down",
+  "file": "crates/nocturne-monitor/src/poll.rs",
+  "old": "Ok(poll) if poll.unknown => {\n                        failed += 1;",
+  "new": "Ok(poll) if poll.unknown => {\n                        down += 1;",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::polling"
+ },
+ {
+  "name": "a permission refused is a device's fault",
+  "file": "crates/nocturne-monitor/src/probe.rs",
+  "old": "ProbeError::Permission(_) | ProbeError::Unsupported(_)",
+  "new": "ProbeError::Unsupported(_)",
+  "test": "cargo test -p nocturne-monitor --lib -- probe::tests"
+ }
+]
