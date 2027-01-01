@@ -2,8 +2,9 @@
 //! ([`super::printed`]): tables in which only the title of a column says that
 //! the word below it is a community or a key.
 //!
-//! None of this was recorded from a device here. The titles are the makers'
-//! own, from the pages the corpus names (`tests/secrets/corpus.txt`).
+//! None of this was recorded from a device here: where each title is from,
+//! and which were not looked up, stands beside its source in the corpus
+//! (`tests/secrets/corpus.txt`).
 
 use std::ops::Range;
 use std::sync::LazyLock;
