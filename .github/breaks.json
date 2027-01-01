@@ -1,0 +1,1 @@
+[{"name": "the lists are read again though nothing answers", "file": "ui/src/api/hooks.ts", "old": "          () => undefined,\n        );\n      }", "new": "          () => invalidateMethods(queryClient, invalidates),\n        );\n      }", "test": "pnpm --dir ui exec vitest run src/api/hooks.test.tsx"}]
