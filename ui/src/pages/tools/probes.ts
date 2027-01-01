@@ -226,6 +226,21 @@ export function echoWords(echo: PingEcho): string {
 // ------------------------------------------------------------ merging rules
 
 /**
+ * An echo that has just come back, at its place in the run.
+ *
+ * Echoes are sent without waiting for the one before, so one that nobody
+ * answered is given up on after the next ones have replied. At the end of the
+ * list it would be a gap in the chart where there was none, until the report
+ * is there and the bar jumps to where it belongs. The place is looked for from
+ * the end, where it nearly always is.
+ */
+export function mergeEcho(echoes: readonly PingEcho[], echo: PingEcho): PingEcho[] {
+  let at = echoes.length;
+  while (at > 0 && (echoes[at - 1]?.seq ?? 0) > echo.seq) at -= 1;
+  return [...echoes.slice(0, at), echo, ...echoes.slice(at)];
+}
+
+/**
  * A hop that has just been found, in a list that is filling up.
  *
  * Hops arrive in order but a later event for the same `ttl` carries more
