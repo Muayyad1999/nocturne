@@ -1,0 +1,100 @@
+[
+ {
+  "name": "the Enter a banner named outlives the type",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "let previous_enter = self.enter.take();",
+  "new": "let previous_enter = self.enter.clone();",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "a break right after the answer loses the answer",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "                && matches!(\n                    self.more_arrives(SETTLE, \"running a command\").await,\n                    Ok(true)\n                )",
+  "new": "                && self.more_arrives(SETTLE, \"running a command\").await?",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "a device that never ends its session is waited for without end",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "let _ = tokio::time::timeout(within, ended).await;",
+  "new": "let _ = within;\n        ended.await;",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "the session is dropped without asking the device to end it",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "if exit.is_empty() || self.send_line(&exit, false).await.is_err() {",
+  "new": "if exit.is_empty() || self.send_line(\"\", false).await.is_err() {",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "only the end of a log line is forgotten: what was drawn before it too",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "drawn.truncate(so_far);",
+  "new": "drawn.clear();",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "each row of the echo of a banner is looked for from the top",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "match find_echo(&lines[at..], sent, prompt, platform)",
+  "new": "match find_echo(&lines, sent, prompt, platform)",
+  "test": "cargo test -p nocturne-drivers --lib -- session::tests"
+ },
+ {
+  "name": "a suffix that begins with a letter is left off names that hold it",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "username.ends_with(&self.username_suffix)",
+  "new": "username.contains(mark)",
+  "test": "cargo test -p nocturne-drivers --lib -- a_login_name"
+ },
+ {
+  "name": "a serial line is opened a second time",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "matches!(transport, Transport::Ssh | Transport::Telnet)\n        &&",
+  "new": "matches!(transport, Transport::Ssh | Transport::Telnet | Transport::Serial)\n        &&",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "a login that hangs is explained as a refused name",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "let refused = matches!(err, DriverError::AuthFailed(_));",
+  "new": "let refused = matches!(err, DriverError::AuthFailed(_) | DriverError::Timeout { .. });",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "a probe that found nothing is remembered as the type",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "if is_identified(&detection) && still_there {",
+  "new": "if !detection.profile_id.is_empty() && still_there {",
+  "test": "cargo test -p nocturne-app --lib -- connect"
+ },
+ {
+  "name": "the second session's words are not kept in the transcript",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "    session.set_tap(Some(tap));",
+  "new": "    session.set_tap(None);",
+  "test": "cargo test -p nocturne-app --lib -- connect"
+ },
+ {
+  "name": "the found type is kept at another address",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "state.detected_profile = None)?;",
+  "new": "state.last_error = None)?;",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "the found type is forgotten at every save",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "if !device.address.eq_ignore_ascii_case(&old_address)\n        &&",
+  "new": "if !old_address.is_empty()\n        &&",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ },
+ {
+  "name": "what stood at the old address is remembered for the new one",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": ".is_ok_and(|now| now.address == device.address);",
+  "new": ".is_ok_and(|now| now.id == device.id);",
+  "test": "cargo test -p nocturne-app --lib -- connect::login_tests"
+ }
+]
