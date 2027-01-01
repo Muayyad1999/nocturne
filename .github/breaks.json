@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a copy gets no VLANs of its source",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "vlan_dat: match &planned.source.vlans {",
+  "new": "vlan_dat: match &None::<Vec<nocturne_drivers::model::Vlan>> {",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a missing VLAN name is not said",
+  "file": "crates/nocturne-lab/src/vlans.rs",
+  "old": "                unnamed.push(id);\n",
+  "new": "                unnamed.extend(None::<u16>);\n",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "a copy does not get its device's login",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "logins.get(&node.device_id)?.clone()",
+  "new": "logins.get(&node.node)?.clone()",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "first reading never happens",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "    if started {\n        ready::first_read(app, id);",
+  "new": "    if false && started {\n        ready::first_read(app, id);",
+  "test": "cargo test -p nocturne-lab --test view"
+ },
+ {
+  "name": "a lab is read at every start",
+  "file": "crates/nocturne-lab/src/ready.rs",
+  "old": "                record.first_read = false;\n",
+  "new": "                record.first_read = true;\n",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "the clock is told only with a light",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "if !changed && !clock_due {",
+  "new": "if !changed {",
+  "test": "cargo test -p nocturne-lab --test view"
+ },
+ {
+  "name": "a stopped lab keeps its lights",
+  "file": "crates/nocturne-lab/src/api.rs",
+  "old": "            lights_out(&mut snapshot);\n",
+  "new": "            let _ = &mut snapshot;\n",
+  "test": "cargo test -p nocturne-lab --test view"
+ },
+ {
+  "name": "a console port stays free with a cable in it",
+  "file": "crates/nocturne-lab/src/ports.rs",
+  "old": ".filter(|_| !on_a_console.contains(&node.id))",
+  "new": ".filter(|_| on_a_console.len() < 1000)",
+  "test": "cargo test -p nocturne-lab --test view"
+ },
+ {
+  "name": "the made password is handed out unasked",
+  "file": "crates/nocturne-lab/src/design.rs",
+  "old": "made.filter(|_| params.show_login)",
+  "new": "made.filter(|_| params.show_login || true)",
+  "test": "cargo test -p nocturne-lab --test design"
+ },
+ {
+  "name": "a job with nothing to build says it is building",
+  "file": "crates/nocturne-lab/src/twin.rs",
+  "old": "    let mut sources = Vec::new();\n    let mut refused",
+  "new": "    ctx.progress(BUILD, \"Building the lab\");\n    let mut sources = Vec::new();\n    let mut refused",
+  "test": "cargo test -p nocturne-lab --test copies"
+ },
+ {
+  "name": "an untouched device counts as unsaved",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "self.startup_shown.as_deref().or(self.startup.as_deref())",
+  "new": "self.startup.as_deref()",
+  "test": "cargo test -p nocturne-netsim --test tier1_lab"
+ },
+ {
+  "name": "the report leaves out what is missing",
+  "file": "ui/src/pages/lab/twin.ts",
+  "old": "return of.accepted === of.config_lines && of.missing.length === 0;",
+  "new": "return of.accepted === of.config_lines;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a cable with no second way is offered to cut",
+  "file": "ui/src/pages/lab/tryit.ts",
+  "old": "uplink.peer !== first?.peer",
+  "new": "uplink.peer === first?.peer",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "an old tick beats a later answer",
+  "file": "ui/src/pages/lab/model.ts",
+  "old": "if (!tick || tick.simTime <= lab.sim_time) return lab.sim_time;",
+  "new": "if (!tick) return lab.sim_time;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "what differs hides behind the scroll bar",
+  "file": "ui/src/pages/lab/Comparison.tsx",
+  "old": "row.state !== 'same'",
+  "new": "row.state === 'same'",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ }
+]
