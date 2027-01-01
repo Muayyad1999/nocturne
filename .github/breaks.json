@@ -1,0 +1,114 @@
+[
+ {
+  "name": "an air that changes starts the ten seconds again",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "            self.low_since_at(seed, now),\n            seed,",
+  "new": "            self.low_since_at(seed, now).filter(|_| used_up),\n            seed,",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the seconds before the present air are forgotten when the read-ahead is used up",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "        self.low_since.or(low)\n",
+  "new": "        low\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root at the end of its list does not go on from the top",
+  "file": "crates/nocturne-netsim/src/device/radio.rs",
+  "old": "            .chain(before)\n",
+  "new": "            .chain(&before[..0])\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a control channel need not be one of the channel's pieces",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "if !inside || (row.lo - span.lo) % 40 != 0 {",
+  "new": "if !inside {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a multicast address is a transmitter's",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": ".filter(|mac| !mac.is_multicast() && *mac != Mac::ZERO)",
+  "new": ".filter(|mac| *mac != Mac::ZERO)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a source without a width is 40 MHz wide",
+  "file": "crates/nocturne-netsim/src/api.rs",
+  "old": "fn default_rf_width_mhz() -> u32 {\n    20\n",
+  "new": "fn default_rf_width_mhz() -> u32 {\n    40\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a source that is on all of one hour is taken to be on for ever",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "self.shares().iter().all(|share| *share >= WHOLE)",
+  "new": "self.shares().iter().any(|share| *share >= WHOLE)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the name of a source is not written out",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "        source.name.get_or_insert(own.name);\n",
+  "new": "        let _ = own.name;\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a station says it is as wide as it is set to",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "Some(assoc) => (\"up\", Some(assoc.channel), Some(assoc.width)),",
+  "new": "Some(assoc) => (\"up\", Some(assoc.channel), self.radio_settings(*radio).map(|s| s.width)),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a second source with one address at one radio is taken",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "if let Some(other) = places.insert((node, compiled.address), place) {",
+  "new": "if let Some(other) = places.insert((node, compiled.address), place).filter(|_| false) {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a source narrower than 20 MHz may be decodable",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "if source.decodable && width < 20 {",
+  "new": "if source.decodable && width < 5 {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan goes on for one round more than asked",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "self.listened >= u64::from(rounds) * self.list.len() as u64",
+  "new": "self.listened > u64::from(rounds) * self.list.len() as u64",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a radio that is shut down can scan",
+  "file": "crates/nocturne-netsim/src/sim/node.rs",
+  "old": "&& self.cfg.iface(port).is_some_and(|cfg| !cfg.shutdown)",
+  "new": "&& self.cfg.iface(port).is_some()",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the bar is as wide as the radar and not as the channel",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                span,\n                until: now",
+  "new": "                span: Span::row(old),\n                until: now",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root that leaves for radar may come back while the fault is cleared",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                until: now.saturating_add(RADAR_BARS_FOR),",
+  "new": "                until: if self.faults.is_empty() { now } else { now.saturating_add(RADAR_BARS_FOR) },",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a source is heard at the radio of the same name in the old list",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "        self.forget_listener(id);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
