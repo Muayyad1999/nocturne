@@ -9,7 +9,8 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    Board, Recorder, With, builder_at, collected, config, duplex, lab, mismatched, scan, tidy,
+    Board, Recorder, With, builder_at, collected, config, duplex, lab, mismatched, read_again,
+    scan, tidy,
 };
 use nocturne_app::{App, AppConfig};
 use nocturne_drivers::model::Kind;
@@ -84,22 +85,25 @@ async fn an_alert_about_a_finding_ends_with_it() {
     assert_eq!(open(app).len(), 1);
     assert!(open(app)[0].contains("SW1"), "{:?}", open(app));
 
-    // Repaired. One clean scan could be one bad reading; two are the end of
-    // the finding, and of the alert with it.
+    // Repaired. One clean reading could be a bad one, however often it is
+    // scanned; two are the end of the finding, and of the alert with it.
     duplex(app, &one, "a-full");
-    scan(app, json!({})).await;
-    assert_eq!(open(app).len(), 1);
+    for _ in 0..3 {
+        scan(app, json!({})).await;
+        assert_eq!(open(app).len(), 1);
+    }
+    read_again(app).await;
     scan(app, json!({})).await;
     assert_eq!(open(app), [] as [&str; 0]);
     let over = finding(app, "duplex_mismatch").await;
     assert_eq!(over["state"], "resolved");
     assert_eq!(
         over["ended"],
-        "two scans in a row looked and did not find it any more"
+        "two readings in a row did not show it any more"
     );
     assert_eq!(
         why(app, "duplex_mismatch").await,
-        ["The finding is over: two scans in a row looked and did not find it any more."]
+        ["The finding is over: two readings in a row did not show it any more."]
     );
     // And nothing is said about it again.
     scan(app, json!({})).await;
@@ -127,6 +131,7 @@ async fn an_alert_resolved_by_hand_is_not_raised_again_by_the_same_finding() {
     // again: that is another problem than the one somebody waved away.
     duplex(app, &one, "a-full");
     scan(app, json!({})).await;
+    read_again(app).await;
     scan(app, json!({})).await;
     assert_eq!(why(app, "duplex_mismatch").await, ["by hand"]);
     duplex(app, &one, "half");
@@ -360,6 +365,7 @@ async fn a_raise_or_a_clear_that_fails_is_tried_again_at_the_next_scan() {
     duplex(app, &one, "a-full");
     for _ in 0..3 {
         scan(app, json!({})).await;
+        read_again(app).await;
     }
     assert_eq!(finding(app, "duplex_mismatch").await["state"], "resolved");
     assert_eq!(open(app).len(), 1);
@@ -477,6 +483,7 @@ async fn an_update_raises_nothing_again_that_had_its_alert() {
     duplex(&app, &one, "a-full");
     scan(&app, json!({})).await;
     assert_eq!(open(&app).len(), 1, "the finding is open, so the alert is");
+    read_again(&app).await;
     scan(&app, json!({})).await;
     assert!(open(&app).is_empty());
     assert_eq!(raises(&app), 0);
@@ -555,6 +562,7 @@ async fn a_monitor_that_can_only_raise_is_enough_for_the_scans() {
     scan(&lab.app, json!({})).await;
     duplex(&lab.app, &lab.id("SW1"), "a-full");
     scan(&lab.app, json!({})).await;
+    read_again(&lab.app).await;
     scan(&lab.app, json!({})).await;
     assert_eq!(raises(&lab.app), 1);
     assert_eq!(

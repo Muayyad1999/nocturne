@@ -1,11 +1,13 @@
 //! Addresses, prefixes and routing tables.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::net::Ipv4Addr;
 
 use nocturne_drivers::hier::Syntax;
 use nocturne_drivers::model::Interface;
 
+use crate::checks::segments::Segments;
 use crate::checks::{
     judge_link, link_ends, no_link_for_the_rest, nothing_on_link, owner, skip_link, skip_rest,
 };
@@ -66,11 +68,14 @@ fn addresses(data: &DeviceData) -> Vec<(&Interface, Cidr)> {
 /// * **A router answering for a host** (proxy ARP, or the gateway itself): a
 ///   MAC that belongs to a managed device's own interface is not a second host.
 ///
-/// Two holders are left then. Where they stand at different sites, or there
-/// are more than two, each may be the gateway of a network of its own, and the
-/// finding says that it could not tell. Otherwise, where each of them could be
-/// asked whether it shares the address — its configuration is stored in a
-/// grammar this reads, or its interfaces would show it — they clash. Where one
+/// What is left are holders. Two routers that two customers bought have one
+/// address and never meet, so the address alone is no clash: something has to
+/// say that two of them are on one network — they are at one site, or a device
+/// has heard both on one segment ([`Segments`]). With nothing that says so the
+/// finding says that it could not tell, for two holders as for three hundred.
+/// With it, where each of them could be asked whether it shares the address —
+/// its configuration is stored in a grammar this reads, or its interfaces
+/// would show it — they clash. Where one
 /// could not, the finding says whom, and is less severe: a printer with the
 /// gateway's address is exactly as unreadable as a redundancy group, and
 /// silence about both would be the worse mistake.
@@ -379,6 +384,9 @@ fn configured_twice(
         }
     }
 
+    // Worked out for the first two that need it: on most networks none do.
+    let segments: OnceCell<Segments> = OnceCell::new();
+    let oldest = world.now - i64::from(stale_hours) * 3_600_000;
     for ((_, prefix, address), mut found) in holders {
         found.sort_by(|a, b| a.data.id().cmp(b.data.id()));
         // One device is one holder, however often it was entered and on
@@ -430,40 +438,73 @@ fn configured_twice(
                 .iter()
                 .any(|holder| world.is_target(holder.data.id()))
             {
-                report.found(clash(address, prefix, holders));
+                let segments = segments.get_or_init(|| Segments::of(world, devices, oldest));
+                let together = one_network(holders, segments);
+                report.found(clash(address, prefix, holders, together));
             }
         }
     }
 }
 
-/// Why two devices whose sharing would show, and does not, may still not be a
-/// clash. An address is only answered for twice where both are on one network,
-/// and two things say that they may well not be: the devices stand at
-/// different sites, or there are too many of them. Every router a provider
-/// hands out has the same address on the customer's side, and "renumber all
-/// but one of these 300" is not advice.
-fn apart(holders: &[Holder<'_>]) -> Option<String> {
+/// What says that at least two of the holders are on one network, and so that
+/// one request for the address can have two answers.
+fn one_network(holders: &[Holder<'_>], segments: &Segments) -> Option<String> {
+    let mut at_site: BTreeMap<String, Vec<&Holder<'_>>> = BTreeMap::new();
+    for holder in holders {
+        let site = holder.data.device.site.trim();
+        if !site.is_empty() {
+            at_site.entry(site.to_lowercase()).or_default().push(holder);
+        }
+    }
+    if let Some(near) = at_site.values().find(|near| near.len() > 1) {
+        let names: Vec<&str> = near.iter().map(|holder| holder.data.name()).collect();
+        return Some(format!(
+            "{} are at one site, {}",
+            listed(&names),
+            near[0].data.device.site.trim()
+        ));
+    }
+    let ports: Vec<(&DeviceData, &Interface)> = holders
+        .iter()
+        .map(|holder| (holder.data, holder.port))
+        .collect();
+    let (near, known_by) = segments.together(&ports)?;
+    let names: Vec<&str> = near
+        .iter()
+        .map(|place| holders[*place].data.name())
+        .collect();
+    Some(format!("{}: {known_by}", listed(&names)))
+}
+
+/// Why holders that nothing puts on one network may well not be.
+fn apart(holders: &[Holder<'_>]) -> String {
+    const NOT_HEARD: &str = "and no ARP, neighbour or MAC table Nocturne has read shows two of \
+         them on one segment";
     let sites: BTreeSet<&str> = holders
         .iter()
         .map(|holder| holder.data.device.site.trim())
         .collect();
-    if sites.len() > 1 && !sites.contains("") {
+    if !sites.contains("") {
         let sites: Vec<&str> = sites.into_iter().collect();
-        return Some(format!(
-            "they are at different sites ({}), and each may have a network of its own with this \
-             address",
+        return format!(
+            "they are at different sites ({}), {NOT_HEARD}",
             listed(&sites)
-        ));
+        );
     }
-    (holders.len() > 2).then(|| {
-        format!(
-            "{} have it, as routers do that each have the same private network behind them",
-            words::count(holders.len(), "device")
-        )
-    })
+    let nowhere: Vec<&str> = holders
+        .iter()
+        .filter(|holder| holder.data.device.site.trim().is_empty())
+        .map(|holder| holder.data.name())
+        .collect();
+    format!("no site is given for {}, {NOT_HEARD}", listed(&nowhere))
 }
 
-fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
+fn clash(
+    address: Ipv4Addr,
+    prefix: u8,
+    holders: &[Holder<'_>],
+    together: Option<String>,
+) -> Finding {
     let names: Vec<&str> = holders.iter().map(|holder| holder.data.name()).collect();
     let unread: Vec<(&str, &'static str)> = holders
         .iter()
@@ -479,7 +520,7 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
     // Devices known to be different were taken out before.
     let macs: BTreeSet<Option<String>> = holders.iter().map(Holder::mac).collect();
     let one_mac = macs.len() == 1 && macs.iter().all(Option::is_some);
-    let apart = apart(holders);
+    let apart = together.is_none().then(|| apart(holders));
     let mut finding = if unread.is_empty() && one_mac {
         Finding::new(
             "duplicate_ip",
@@ -560,6 +601,9 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
     for (name, reason) in &unread {
         finding = finding.evidence(format!("Not known of {name}"), *reason);
     }
+    if let Some(together) = together {
+        finding = finding.evidence("On one network", together);
+    }
     if let Some(apart) = &apart {
         finding = finding.evidence("Perhaps not one network", apart.as_str());
     }
@@ -581,8 +625,8 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
              entry you do not want, which changes nothing on the device; if several devices have \
              the address on purpose, dismiss this. Renumber nothing before you know."
         } else if unread.is_empty() && apart.is_some() {
-            "Find out whether any two of these interfaces are on one network. If none are, \
-             dismiss this; if two are, decide which keeps the address and renumber the other, \
+            "Find out whether any two of these interfaces are on one network; giving the devices \
+             their site tells Nocturne. If none are, dismiss this; if two are, decide which keeps the address and renumber the other, \
              from a console or a path that does not cross the address being changed."
         } else if unread.is_empty() {
             "Decide which device should keep the address and renumber the other. Do the \

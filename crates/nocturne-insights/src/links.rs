@@ -187,6 +187,14 @@ fn resolve<'a>(
     None
 }
 
+/// Which of `devices` a neighbour row names, if it is clear which.
+pub(crate) fn by_name<'a>(
+    devices: &'a [&'a DeviceData],
+) -> impl Fn(&Neighbor) -> Option<&'a DeviceData> {
+    let index = identity_index(devices);
+    move |neighbor| resolve(&index, devices, &neighbor.device, &neighbor.address)
+}
+
 /// Whether a neighbour row names this very device, whoever else may answer to
 /// the same name.
 pub(crate) fn names(neighbor: &Neighbor, data: &DeviceData) -> bool {

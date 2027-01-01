@@ -40,6 +40,7 @@ fn device(app: &App, stands: In, name: &str, address: &str) -> String {
         In::Lab(lab_id, lab) => DeviceInput {
             name: Some(format!("{lab}/{name}")),
             transport: Some(Transport::Sim),
+            site: Some(format!("Lab: {lab}")),
             lab: Some(LabRef {
                 lab_id: lab_id.to_string(),
                 node: name.to_string(),
@@ -243,8 +244,9 @@ async fn a_clash_found_before_labs_were_kept_apart_is_resolved() {
         ..DeviceInput::default()
     };
     inventory::update(&app, &other, moved).expect("the device moves into a lab");
-    // A finding is resolved by two scans that do not find it any more.
+    // A finding is resolved by two readings that do not show it any more.
     scan(&app, json!({})).await;
+    common::read_again(&app).await;
     scan(&app, json!({})).await;
     assert_eq!(common::open_subjects(&app, "duplicate_ip").await, [""; 0]);
     let resolved = app

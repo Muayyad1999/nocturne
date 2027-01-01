@@ -17,13 +17,21 @@ fn addressed(name: &str, cidr: &str) -> Interface {
 
 // ------------------------------------------------------------- duplicate IP
 
-/// Two devices each holding `cidr` on an interface, with the configurations given.
+/// The device stands at the one site of the test: on one network with the
+/// others there.
+fn here(mut data: DeviceData) -> DeviceData {
+    data.device.site = "Leeds".into();
+    data
+}
+
+/// Two devices of one site, each holding `cidr` on an interface, with the
+/// configurations given.
 fn two_holders(a_name: &str, a_cidr: &str, a_config: &str, b_cidr: &str, b_config: &str) -> World {
     world(vec![
-        device("a", "SW1")
+        here(device("a", "SW1"))
             .interfaces(vec![addressed(a_name, a_cidr)])
             .config(a_config),
-        device("b", "SW2")
+        here(device("b", "SW2"))
             .interfaces(vec![addressed("Vlan10", b_cidr)])
             .config(b_config),
     ])
@@ -144,7 +152,7 @@ fn duplicate_ip_table() {
 
 /// The gateway of a network as `name` has it, on an interface of this type.
 fn on(id: &str, name: &str, port: &str, kind: &str, cidr: &str) -> DeviceData {
-    device(id, name).interfaces(vec![Interface {
+    here(device(id, name)).interfaces(vec![Interface {
         kind: kind.into(),
         ..addressed(port, cidr)
     }])
@@ -508,14 +516,190 @@ fn the_same_private_network_behind_many_routers_is_not_a_clash_for_sure() {
         branches.evidence
     );
 
-    // At one site, or where nobody said which, two are a clash as before.
-    for sites in [["Leeds", "Leeds"], ["Leeds", ""]] {
-        let near = found(vec![
+    // Two are no surer than five where nobody said where they stand.
+    for sites in [["", ""], ["Leeds", ""]] {
+        let two = found(vec![
             customer_router(1, sites[0]),
             customer_router(2, sites[1]),
         ]);
-        assert_eq!(near.severity, Some(Severity::Critical), "{sites:?}");
+        assert_eq!(two.severity, Some(Severity::Medium), "{sites:?}");
+        let why = two.evidence.last().expect("why it is not sure");
+        assert!(why.value.starts_with("no site is given for "), "{why:?}");
     }
+    // Two of three at one site clash, whoever else has the address.
+    let near = found(vec![
+        customer_router(1, "Leeds"),
+        customer_router(2, "leeds "),
+        customer_router(3, "York"),
+    ]);
+    assert_eq!(near.severity, Some(Severity::Critical));
+    let why = near.evidence.last().expect("what says so");
+    assert_eq!(
+        (why.label.as_str(), why.value.as_str()),
+        ("On one network", "CPE-1 and CPE-2 are at one site, Leeds")
+    );
+}
+
+/// The MAC address of the bridge of [`customer_router`], and of its uplink.
+fn inside(number: usize) -> String {
+    format!("48:a9:8a:00:{number:02x}:06")
+}
+
+fn uplink(number: usize) -> String {
+    format!("48:a9:8a:00:{number:02x}:06").replace(":06", ":16")
+}
+
+#[test]
+fn holders_that_one_device_has_heard_on_one_segment_clash_wherever_they_stand() {
+    // Two routers with one address behind them, at two sites, and something
+    // else that has heard of them.
+    let with = |other: DeviceData| {
+        let mut routers = vec![customer_router(1, "Leeds"), customer_router(2, "York")];
+        for (number, router) in routers.iter_mut().enumerate() {
+            let ports = &mut router.interfaces.as_mut().unwrap().rows;
+            ports[0].mac = uplink(number + 1);
+            ports[1].mac = inside(number + 1);
+        }
+        routers.push(other);
+        let report = run("duplicate_ip", &world(routers));
+        let finding = report
+            .findings
+            .iter()
+            .find(|finding| finding.subject == "192.168.88.1")
+            .expect("the address is on both");
+        (
+            finding.severity,
+            finding.evidence.last().unwrap().value.clone(),
+        )
+    };
+    let sure = Some(Severity::Critical);
+    let unsure = Some(Severity::Medium);
+    let core = || device("x", "CORE1");
+    let mndp = |local: &str, number: usize, port: &str| nocturne_drivers::model::Neighbor {
+        protocol: "mndp".into(),
+        ..neighbor(local, &format!("CPE-{number}"), port)
+    };
+
+    // A switch that learned both bridges in one VLAN, an ARP table with both
+    // on one interface, a router that both announce their bridge to.
+    let mut learned = vec![mac(20, &inside(1), "Gi0/1"), mac(20, &inside(2), "Gi0/2")];
+    let (severity, why) = with(core().mac_table(learned.clone()));
+    assert_eq!(severity, sure);
+    assert_eq!(
+        why,
+        "CPE-1 and CPE-2: CORE1 has learned the MAC addresses of both in VLAN 20"
+    );
+    let arps = |second: &str| {
+        vec![
+            arp("192.168.88.1", &inside(1), "Vlan20"),
+            arp("192.168.88.77", &inside(2), second),
+        ]
+    };
+    assert_eq!(with(core().arp(arps("Vlan20"))).0, sure);
+    let announced = |second: &str| {
+        vec![
+            mndp("ether5", 1, "bridge/ether2"),
+            mndp(second, 2, "bridge"),
+        ]
+    };
+    assert_eq!(with(core().neighbors(announced("ether5"))).0, sure);
+
+    // Two VLANs, two interfaces, two cables: two networks for all it says.
+    learned[1].vlan = Some(30);
+    assert_eq!(with(core().mac_table(learned)).0, unsure);
+    assert_eq!(with(core().arp(arps("Vlan30"))).0, unsure);
+    assert_eq!(with(core().neighbors(announced("ether6"))).0, unsure);
+
+    // The provider's router, which has every customer on one access network:
+    // it sees their uplinks there, and that is not where the address is.
+    let provider = core()
+        .arp(vec![
+            arp("100.64.0.11", &uplink(1), "ether1"),
+            arp("100.64.0.12", &uplink(2), "ether1"),
+        ])
+        .mac_table(vec![
+            mac(1, &uplink(1), "ether1"),
+            mac(1, &uplink(2), "ether1"),
+        ])
+        .neighbors(vec![
+            mndp("ether1", 1, "ether1"),
+            mndp("ether1", 2, "ether1"),
+        ]);
+    let (severity, why) = with(provider);
+    assert_eq!(severity, unsure, "{why}");
+
+    // What was learned a week ago says where they were then.
+    let mut old = core().interfaces(vec![iface("Vlan20")]).mac_table(vec![
+        mac(20, &inside(1), "Gi0/1"),
+        mac(20, &inside(2), "Gi0/2"),
+    ]);
+    old.mac_table.as_mut().unwrap().at = NOW - 7 * 86_400_000;
+    assert_eq!(with(old).0, unsure);
+}
+
+#[test]
+fn a_cable_between_two_switches_carries_the_vlan_they_both_have_the_address_in() {
+    let cabled = |vlans: [&str; 2], uplink: Interface| {
+        let switch = |id: &str, name: &str, other: &str, vlan: &str| {
+            device(id, name)
+                .interfaces(vec![addressed(vlan, "10.0.0.1/24"), uplink.clone()])
+                .neighbors(vec![neighbor("Gi0/1", other, "Gi0/1")])
+                .config(&format!(
+                    "interface {vlan}\n ip address 10.0.0.1 255.255.255.0\nend\n"
+                ))
+        };
+        let world = world(vec![
+            switch("a", "SW1", "SW2", vlans[0]),
+            switch("b", "SW2", "SW1", vlans[1]),
+        ]);
+        run("duplicate_ip", &world).findings[0].severity
+    };
+    let trunk = || iface("GigabitEthernet0/1");
+    assert_eq!(
+        cabled(["Vlan10", "Vlan10"], trunk()),
+        Some(Severity::Critical)
+    );
+    assert_eq!(
+        cabled(["Vlan10", "Vlan20"], trunk()),
+        Some(Severity::Medium)
+    );
+    let routed = addressed("GigabitEthernet0/1", "10.9.9.1/30");
+    assert_eq!(cabled(["Vlan10", "Vlan10"], routed), Some(Severity::Medium));
+}
+
+#[test]
+fn a_switch_with_one_mac_address_for_all_its_vlans_is_heard_in_the_vlan_it_was_heard_in() {
+    let switch = |id: &str, name: &str, mac: &str| {
+        let on = |vlan: &str, cidr: &str| Interface {
+            mac: mac.into(),
+            ..addressed(vlan, cidr)
+        };
+        device(id, name)
+            .interfaces(vec![
+                on("Vlan10", "10.0.0.1/24"),
+                on("Vlan20", &format!("10.0.20.{}/24", mac.len() + id.len())),
+            ])
+            .config("hostname X\nend\n")
+    };
+    let heard = |vlan: u64| {
+        let world = world(vec![
+            switch("a", "SW1", "0011.2233.0001"),
+            switch("b", "SW2", "0011.2233.0002"),
+            device("x", "CORE1").mac_table(vec![
+                mac(vlan, "0011.2233.0001", "Gi0/1"),
+                mac(vlan, "0011.2233.0002", "Gi0/2"),
+            ]),
+        ]);
+        let report = run("duplicate_ip", &world);
+        let finding = report.findings.iter().find(|f| f.subject == "10.0.0.1");
+        finding.expect("the address is on both").severity
+    };
+    assert_eq!(heard(10), Some(Severity::Critical));
+    assert_eq!(
+        heard(20),
+        Some(Severity::Medium),
+        "both are there, and in VLAN 20"
+    );
 }
 
 #[test]

@@ -138,16 +138,20 @@ async fn a_duplex_mismatch_raises_an_alert_and_its_repair_ends_it() {
     let applied = rpc(&app, "changes.get", change).await;
     assert_eq!(applied["state"], "applied", "{applied:#}");
 
-    // One clean scan is not the end of it, and two are.
+    // One clean reading is not the end of it, however often it is scanned,
+    // and two are.
     read().await;
-    job(&app, "insights.scan", json!({})).await;
-    assert_eq!(open_alerts(&app).await.len(), 1);
+    for _ in 0..2 {
+        job(&app, "insights.scan", json!({})).await;
+        assert_eq!(open_alerts(&app).await.len(), 1);
+    }
+    read().await;
     job(&app, "insights.scan", json!({})).await;
     assert!(open_alerts(&app).await.is_empty());
     let over = rpc(&app, "alerts.get", json!({"id": alert["id"]})).await;
     assert_eq!(over["state"], "resolved");
     assert_eq!(
         over["detail"],
-        "The finding is over: two scans in a row looked and did not find it any more."
+        "The finding is over: two readings in a row did not show it any more."
     );
 }
