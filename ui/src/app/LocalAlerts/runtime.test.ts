@@ -1214,7 +1214,7 @@ describe('what goes wrong around it', () => {
 
   it('a notice on a channel this screen has not read yet is decided once it has', async () => {
     const notified: string[] = [];
-    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), test: () => {} };
+    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), test: () => {}, settings: () => {}, dispose: () => {} };
     const screen = screenHarness({ desktop: true, notifier });
     screen.startWithoutChannels();
     const early = firing();
@@ -1523,7 +1523,7 @@ describe('when it is closed', () => {
   });
 
   it('while it asks whether another tab plays, the answer changes nothing any more', async () => {
-    const notifier = { firing: vi.fn(), test: vi.fn() };
+    const notifier = { firing: vi.fn(), test: vi.fn(), settings: vi.fn(), dispose: vi.fn() };
     const screen = await started(screenHarness({ notifier }));
     const answers: (() => void)[] = [];
     const later = (there: boolean) => () => new Promise<boolean>((resolve) => answers.push(() => resolve(there)));

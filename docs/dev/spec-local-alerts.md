@@ -437,8 +437,8 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   sounds start in a minute — and one for something worse than all of those: a
   dozen chimes for a site that comes back must not use up the siren of the
   core switch that goes down after it. What the limit holds back is counted on
-  the strip ("4 alerts made no sound: too many at once"). A person's own sound can
-  still be playing when the next burst is due: one for something worse goes
+  the strip ("4 alerts made no sound: too many at once"). A person's own sound
+  can still be playing when the next burst is due: one for something worse goes
   on and stands for both, any other gives way to the new one.
 
 ### Quiet hours, mute, silence here
@@ -599,6 +599,9 @@ Speech uses the platform's own synthesis, through the Web Speech API
   ("Nocturne" / "397 more alerts need attention"), brought up to date at most
   every ten seconds and not shown to somebody who is back at the window; an
   alert worse than all that were shown one by one is still shown by itself.
+  While this screen is muted or the channel's quiet hours hold an alert back,
+  a notification comes without the operating system's own sound, and so does a
+  count whose alerts came before the mute.
   `requireInteraction` for critical; in the words of `notificationWords`; a
   click brings the window forward and opens the alert. In the desktop
   application the page never shows one: the shell does.
@@ -610,8 +613,8 @@ Speech uses the platform's own synthesis, through the Web Speech API
   "Sound on" would read as being covered. There is no sound for that: a laptop
   that is closed and opened would beep. It is hidden when this screen listens
   to no enabled channel. It is an ordinary status item (`useStatusItem`, whose
-  items are buttons, not menus): selecting it opens Settings → This screen — except while it says "Sound
-  waits for a click", when the click itself turns sound on.
+  items are buttons, not menus): selecting it opens Settings → This screen —
+  except while it says "Sound waits for a click", when the click itself turns sound on.
 * **The bell** keeps a line for each alert that rang on this screen
   (`notifications.record`, new in `ui/src/design/Toast/toasts.ts`: added to
   the history and the unread count, no toast shown), so a person coming back

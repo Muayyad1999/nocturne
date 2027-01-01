@@ -896,6 +896,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       prefs = next;
       if (screenSilent() !== null) player.hush();
       else if (before.speech && !next.speech) player.hushSpeech();
+      apis.notifier?.settings(next, screenSilent() !== null);
       // Heard while the slider moves, not only from the next sound on.
       apis.gate.output(next.volume);
       if (before.own_sound !== next.own_sound) readOwnSound();
@@ -927,6 +928,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       clearTimeout(retry);
       player.hush();
       apis.attention?.dispose();
+      apis.notifier?.dispose();
       apis.election.dispose();
       store.setState(NOTHING);
     },
