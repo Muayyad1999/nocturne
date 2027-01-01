@@ -65,6 +65,11 @@ pub(crate) enum Timer {
     Reload {
         at: SimTime,
     },
+    /// A scan has listened on a channel for a second; the world says what
+    /// was there.
+    Scan {
+        id: u32,
+    },
 }
 
 /// How much a dropped frame says about why a traced PDU failed.
@@ -76,6 +81,10 @@ pub(crate) enum Why {
     Blocked,
     /// Dropped only because ARP had not finished; retrying will get further.
     ArpPending,
+    /// One of the copies a radio sent to each of its stations was lost. The
+    /// destination may be behind another station, so retrying may still get
+    /// there; if it does not, this says more than ARP does.
+    CopyLost,
     /// The real reason the PDU died.
     Fatal,
 }
