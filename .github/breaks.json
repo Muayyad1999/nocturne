@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a find that matches another number of items goes ahead",
+  "file": "crates/nocturne-drivers/src/routeros/state.rs",
+  "old": "        if answer.len() != count {",
+  "new": "        if answer.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "\"must be present\" resets what is not mentioned",
+  "file": "crates/nocturne-drivers/src/routeros/work.rs",
+  "old": "            if !said && self.mode == Mode::Present {\n                continue;\n            }",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --test routeros_items"
+ },
+ {
+  "name": "a configuration is compared by its lines again when a change is checked",
+  "file": "crates/nocturne-changes/src/compare.rs",
+  "old": "    if syntax == Syntax::Routeros {\n        let read",
+  "new": "    if syntax == Syntax::Routeros && expected.render().is_empty() {\n        let read",
+  "test": "cargo test -p nocturne-changes --lib compare"
+ }
+]
