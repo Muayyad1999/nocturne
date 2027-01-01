@@ -429,7 +429,14 @@ async fn a_run_is_read_by_what_its_devices_were_and_not_only_by_what_they_are() 
             }],
             ..DeviceResult::default()
         };
-        db::save_results(&lab.app, id, &[result.with_state(DeviceState::Ok)]).expect("stored");
+        // Beside one that says what it was: that is not enough to go by.
+        let beside = DeviceResult {
+            device_id: "another".into(),
+            device_type: Some("cisco_ios".into()),
+            ..DeviceResult::default()
+        };
+        let results = [result, beside].map(|result| result.with_state(DeviceState::Ok));
+        db::save_results(&lab.app, id, &results).expect("stored");
     };
     // The device is a Cisco switch today. Once it was driven as a tabby; what
     // an earlier version stored does not say; and one type is gone.
