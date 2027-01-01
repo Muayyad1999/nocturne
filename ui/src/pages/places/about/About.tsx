@@ -207,6 +207,12 @@ export function About({ placed }: PlaceTabProps) {
   );
 }
 
+function goneFrom({ steps, lists = 0 }: Forgotten): string[] {
+  const from = [...(steps > 0 ? [`${plural(steps, 'step')} of the history`] : []), ...(lists > 0 ? [`${plural(lists, 'pasted list')} that waited`] : [])];
+  if (from.length === 0) return [];
+  return [`It went out of ${from.join(' and ')}${lists > 0 ? `: paste ${lists === 1 ? 'that one' : 'those'} again without it` : ''}.`];
+}
+
 /** *Forget*: a text about a person goes out of the history too, which Undo cannot take back. */
 export function ForgetButton({ of, what, name }: { of: Ref; what: ForgetParams['what']; name: string }) {
   const label = what === 'notes' ? 'the notes' : what === 'name' ? 'the name' : 'it';
@@ -222,9 +228,11 @@ export function ForgetButton({ of, what, name }: { of: Ref; what: ForgetParams['
     try {
       const done = await rpc<Forgotten>('places.forget', { ref: of, what });
       toast.success(`Forgotten: ${label} of ${apart(name)}`, {
-        description: [`“${done.instead}” stands there now.`,
-          ...(done.lists ? [`${plural(done.lists, 'pasted list')} that waited had it and ${done.lists === 1 ? 'is' : 'are'} gone: paste ${done.lists === 1 ? 'it' : 'them'} again without it.`] : []),
-          ...(done.kept_in?.length ? [`It still stands in ${listed(done.kept_in)}.`] : [])].join(' '),
+        description: [
+          `“${done.instead}” stands there now.`,
+          ...goneFrom(done),
+          ...(done.kept_in?.length ? [`It still stands in ${listed(done.kept_in)}.`] : []),
+        ].join(' '),
       });
     } catch (error) {
       toast.error('Not forgotten', { description: toRpcError(error).message });

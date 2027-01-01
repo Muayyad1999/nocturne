@@ -20,6 +20,6 @@ it('says that a list that waited is gone with the text that was forgotten', asyn
   click(byName('button', 'Forget'));
   await settle();
   expect(useToasts.getState().toasts[0]?.description).toBe(
-    '“removed on 1 Jan 2027” stands there now. 1 pasted list that waited had it and is gone: paste it again without it.',
+    '“removed on 1 Jan 2027” stands there now. It went out of 2 steps of the history and 1 pasted list that waited: paste that one again without it.',
   );
 });
