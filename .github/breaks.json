@@ -1,0 +1,23 @@
+[
+ {
+  "name": "live after a film waits until the clock has caught up",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "self.began = Some((now, here.max(self.highest)));",
+  "new": "self.began = Some((now, here));",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "another coding begins before the one before it ended",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "reached.map_or(at.max(self.given_us),",
+  "new": "reached.map_or(at,",
+  "test": "cargo test -p nocturne-video --lib -- rtsp::session"
+ },
+ {
+  "name": "the sound is taken for the first track",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "        parts.sort_by_key(|part| !part.track.pictures);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ }
+]
