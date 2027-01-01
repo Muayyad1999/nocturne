@@ -182,6 +182,13 @@ async fn data_passes_unharmed_through_the_daemon() {
     // prompt: an extra, empty command would show as a third `$ `.
     assert_eq!(String::from_utf8_lossy(&output), "\r\n$ one1\r\n$ two2");
 
+    // …and so is a line feed alone, which is what Enter is on most platforms…
+    conn.send("echo \"three$((1 + 2))\"\necho \"four$((2 + 2))\"\n")
+        .await
+        .unwrap();
+    let output = conn.until(b"four4").await;
+    assert_eq!(String::from_utf8_lossy(&output), "\r\n$ three3\r\n$ four4");
+
     // …and a volume that needs flow control on the way.
     // (The empty line keeps the first number off the prompt's line.)
     conn.send("echo; seq 1 100000; echo \"S$((3 + 3))S\"\r")

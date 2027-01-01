@@ -403,7 +403,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
 | `init` | Commands sent once after login. |
 | `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
-| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. |
+| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
@@ -440,6 +440,14 @@ Patterns are matched case-insensitively against the trimmed command. On a
 network CLI, `|` is an output filter, so `show run | include vlan` stays
 read-only — but `| redirect`, `| tee`, `| save` and the like write somewhere
 and make it a change.
+
+Write one space where the device takes any number of them: `dangerous` and
+`disruptive` are also tried with every run of blanks as one, so a second space
+does not take a command off its list. A control character in a command is a key
+press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
+back nothing. So what stands on either side of one is judged as a command by
+itself, and both sides together as one, and a line that holds one is never
+read-only.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst
