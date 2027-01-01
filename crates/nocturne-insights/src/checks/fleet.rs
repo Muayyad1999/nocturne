@@ -20,7 +20,23 @@ use crate::world::{DeviceData, World};
 /// Look-alike: **one version in two spellings.** `16.6.7` on the command line
 /// is `Everest 16.6.7` to the agent of the same switch, so what was read in
 /// the one way is not compared with what was read in the other.
+///
+/// A group is of one network: what four simulated switches of a lab run does
+/// not make the fifth, real one the odd one out, and three real ones that
+/// agree say nothing about a lab somebody built to try the next version in.
 pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut CheckReport) {
+    for devices in world.networks() {
+        software_of(world, &devices, settings, report);
+    }
+}
+
+/// The software one network runs, model by model.
+fn software_of(
+    world: &World,
+    devices: &[&DeviceData],
+    settings: &Settings,
+    report: &mut CheckReport,
+) {
     let minimum = settings.thresholds.software_min_group.max(3) as usize;
     let group = |data: &DeviceData| -> Option<(String, bool)> {
         let facts = data.facts.as_ref()?;
@@ -31,7 +47,7 @@ pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut Ch
     };
     // (model, whether an agent said so) → version → devices
     let mut models: BTreeMap<(String, bool), BTreeMap<String, Vec<&DeviceData>>> = BTreeMap::new();
-    for data in &world.devices {
+    for data in devices.iter().copied() {
         let (Some(group), Some(facts)) = (
             group(data),
             data.facts.as_ref().and_then(|facts| facts.one()),
@@ -54,7 +70,7 @@ pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut Ch
             .get(&group(data)?)
             .map(|versions| versions.values().map(Vec::len).sum())
     };
-    for data in world.targets() {
+    for data in devices.iter().filter(|data| world.is_target(data.id())) {
         match group_of(data) {
             Some(size) if size >= minimum => report.ok(data.id()),
             Some(size) => report.skip(

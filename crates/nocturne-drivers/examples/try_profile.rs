@@ -7,9 +7,10 @@
 //! `<profile>` is the id of a built-in profile, or the path of a profile
 //! file (loaded on top of the built-in ones, so it may `extends:` them).
 //! `<directory>` holds one text file per command, named after the command
-//! (`show version` → `show_version.txt`; run without a directory to list the
-//! names the profile expects). The collected rows, the problems and what
-//! each step did are printed as YAML.
+//! (`show version` → `show_version.txt`), and one per radio for a command that
+//! is run for each (`…@wlan1.txt`); run without a directory to list the names
+//! the profile expects. The collected rows, the problems and what each step
+//! did are printed as YAML.
 //!
 //! This is for looking at what a profile makes of some output while writing
 //! it. The expectations in `tests/profiles/` are written by reading the raw
@@ -18,7 +19,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use nocturne_drivers::collect::{Collector, Recorded, command_slug};
+use nocturne_drivers::collect::{Collector, Recorded, command_slug, recorded_command};
 use nocturne_drivers::model::Kind;
 use nocturne_drivers::profile::{Origin, Registry};
 
@@ -63,37 +64,55 @@ async fn main() -> ExitCode {
         }
     };
 
-    let commands: Vec<(Kind, String)> = platform
-        .profile
-        .collect
-        .iter()
-        .flat_map(|(kind, steps)| {
-            steps
-                .iter()
-                .map(|step| (*kind, step.command.trim().to_string()))
-        })
-        .collect();
     let Some(directory) = args.get(1) else {
         println!(
             "`{}` collects with these commands; record each one's output as:",
             platform.id()
         );
-        for (kind, command) in &commands {
-            println!(
-                "  {:<44} {kind}: {command}",
-                format!("{}.txt", command_slug(command))
-            );
+        for (kind, steps) in &platform.profile.collect {
+            for step in steps {
+                let command = step.command.trim();
+                let radio = if step.per.is_some() {
+                    "@<interface>"
+                } else {
+                    ""
+                };
+                println!(
+                    "  {:<44} {kind}: {command}",
+                    format!("{}{radio}.txt", command_slug(command))
+                );
+            }
         }
         return ExitCode::SUCCESS;
     };
 
+    let files = match std::fs::read_dir(directory) {
+        Ok(files) => files,
+        Err(err) => {
+            eprintln!("{directory}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut device = Recorded::new();
     let mut found = 0;
-    for (_, command) in &commands {
-        let file = Path::new(directory).join(format!("{}.txt", command_slug(command)));
-        if let Ok(output) = std::fs::read_to_string(&file) {
-            device = device.with(command, &output);
-            found += 1;
+    for path in files.flatten().map(|file| file.path()) {
+        let Some(name) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".txt"))
+        else {
+            continue;
+        };
+        match (
+            recorded_command(&platform, name),
+            std::fs::read_to_string(&path),
+        ) {
+            (Ok(command), Ok(output)) => {
+                device = device.with(&command, &output);
+                found += 1;
+            }
+            (Err(reason), _) => eprintln!("{}: not used: {reason}", path.display()),
+            (_, Err(err)) => eprintln!("{}: {err}", path.display()),
         }
     }
     if found == 0 {

@@ -356,6 +356,32 @@ pub(crate) fn encode_data(data: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// Encodes what the user side types. Telnet ends a line with `CR LF` or
+/// `CR NUL` and with nothing else, and a device that keeps to that waits for
+/// ever after a line feed alone, which is what Enter is on most platforms
+/// over SSH: here it goes out as `CR LF`. `after_cr` carries from one call to
+/// the next whether the data ended with a carriage return, because the line
+/// feed that follows one belongs to it.
+pub(crate) fn encode_typed(data: &[u8], after_cr: &mut bool, out: &mut Vec<u8>) {
+    let mut rest = data;
+    while let Some(at) = rest.iter().position(|&byte| byte == b'\n') {
+        let (line, next) = rest.split_at(at);
+        let belongs = line.last().map_or(*after_cr, |&byte| byte == b'\r');
+        if belongs {
+            encode_data(&rest[..=at], out);
+        } else {
+            encode_data(line, out);
+            out.extend_from_slice(b"\r\n");
+        }
+        *after_cr = false;
+        rest = &next[1..];
+    }
+    encode_data(rest, out);
+    if let Some(&last) = rest.last() {
+        *after_cr = last == b'\r';
+    }
+}
+
 /// `IAC SB NAWS <cols> <rows> IAC SE`.
 pub(crate) fn encode_window_size(cols: u16, rows: u16, out: &mut Vec<u8>) {
     out.extend_from_slice(&[IAC, SB, OPT_NAWS]);
@@ -740,6 +766,26 @@ mod tests {
         out.clear();
         encode_data(b"\r\r\n", &mut out);
         assert_eq!(out, b"\r\0\r\n");
+    }
+
+    #[test]
+    fn a_typed_line_feed_ends_the_line_as_telnet_asks() {
+        let typed = |chunks: &[&[u8]]| {
+            let (mut out, mut after_cr) = (Vec::new(), false);
+            for chunk in chunks {
+                encode_typed(chunk, &mut after_cr, &mut out);
+            }
+            out
+        };
+        assert_eq!(typed(&[b"admin\n"]), b"admin\r\n");
+        assert_eq!(typed(&[b"one\ntwo\n\nthree"]), b"one\r\ntwo\r\n\r\nthree");
+        // Enter of a terminal and of a platform that names it stay what they were.
+        assert_eq!(typed(&[b"show version\r"]), b"show version\r\0");
+        assert_eq!(typed(&[b"one\r\ntwo\r\n"]), b"one\r\ntwo\r\n");
+        // A pair that is cut in two is not made into two line ends.
+        assert_eq!(typed(&[b"one\r", b"\n", b"\n"]), b"one\r\0\n\r\n");
+        assert_eq!(typed(&[b"one\r", b"", b"\n"]), b"one\r\0\n");
+        assert_eq!(typed(&[&[IAC, b'\n']]), [IAC, IAC, b'\r', b'\n']);
     }
 
     #[test]

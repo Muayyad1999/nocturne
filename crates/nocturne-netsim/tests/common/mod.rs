@@ -1,6 +1,8 @@
 //! Helpers shared by the scenario tests.
 #![allow(dead_code)]
 
+pub mod radio;
+
 use nocturne_netsim::{CableKind, ConsoleId, HostConfig, Lab, NodeId};
 
 pub const SECOND: u64 = 1_000_000;
