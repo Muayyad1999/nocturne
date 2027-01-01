@@ -1,0 +1,51 @@
+[
+ {
+  "name": "a screen waits for the vault when something lies under its id",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    Ok(channel.kind != ChannelKind::Screen\n        && app.vault().is_locked()",
+  "new": "    Ok(app.vault().is_locked()",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::screens"
+ },
+ {
+  "name": "a channel behind the lock is listed as one with a fault",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        Err(err) if err.is_vault_locked() => None,\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::screens"
+ },
+ {
+  "name": "one secret that cannot be read fails the list",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        Err(err) => Some(err.message),\n    };\n    Ok(Listed",
+  "new": "        Err(err) => return Err(err),\n    };\n    Ok(Listed",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::screens"
+ },
+ {
+  "name": "a mail password that cannot be read is not said",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "if locked || channel.kind == ChannelKind::Screen {",
+  "new": "if locked || channel.kind != ChannelKind::Webhook {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked tests::screens"
+ },
+ {
+  "name": "the drawer of an alert lost its way to the refused key",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "      <RefusedKeyNote deviceId={alert.device_id} where={alert.instance} />\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "the drawer of a channel does not say what waits",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "{channel?.locked && !channel.refused && (",
+  "new": "{channel?.locked && channel.refused && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "the list of channels does not say that one waits",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "{channel.enabled && channel.locked && (",
+  "new": "{channel.enabled && channel.locked && channel.builtin && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ }
+]
