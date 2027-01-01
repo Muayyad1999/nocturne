@@ -146,3 +146,33 @@ fn what_is_shown_before_an_entry_leans_on_what_was_lost() {
         assert!(pictures.end().unwrap().is_some());
     }
 }
+
+/// Every number a set can hold, at the edges of what a number can be.
+#[test]
+fn a_depth_beyond_all_reason_is_no_set_and_no_end() {
+    let edges = [6, 9, 247, 248, 255, 256, 511, u32::MAX - 1];
+    for more in edges {
+        let old = unit(&[0x67, 100, 0, 30], |bits| {
+            numbers(bits, &[0, 1, more, more]);
+            bits.bits(0, 2);
+            numbers(bits, &[0, 2, 1]);
+            bits.flag(false);
+            numbers(bits, &[19, 11]);
+            bits.flag(true);
+            bits.bits(0, 3);
+        });
+        let new = unit(&[0x42, 1, 1, 1, 0x60], |bits| {
+            (0..9).for_each(|_| bits.bits(0, 8));
+            bits.bits(93, 8);
+            numbers(bits, &[0, 1, 320, 192]);
+            bits.flag(false);
+            numbers(bits, &[more, more, 4]);
+            bits.flag(true);
+            numbers(bits, &[0, 0, 0]);
+        });
+        let depth = crate::h264::Sps::read(&old).map(|sps| sps.depth);
+        assert_eq!(depth, (more == 6).then_some((14, 14)), "{more}");
+        let depth = crate::h265::Sps::read(&new).map(|sps| sps.depth);
+        assert_eq!(depth, (more == 6).then_some((14, 14)), "{more}");
+    }
+}

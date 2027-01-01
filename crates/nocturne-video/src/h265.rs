@@ -88,7 +88,7 @@ impl Sps {
         };
         let width = without_edges(columns, [cut[0], cut[1]], step_x)?;
         let height = without_edges(rows, [cut[2], cut[3]], step_y)?;
-        let bits = |more: u32| (more <= 8).then_some(8 + more as u8);
+        let bits = |more: u32| (more <= 8).then(|| 8 + more as u8);
         let depth = (bits(r.ue()?)?, bits(r.ue()?)?);
         r.ue()?; // log2_max_pic_order_cnt_lsb_minus4
         // Said once, or once a layer: the last holds for all of them.

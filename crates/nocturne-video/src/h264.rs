@@ -86,7 +86,7 @@ impl Sps {
         if HIGH.contains(&profile) {
             chroma = r.ue().filter(|&format| format <= 3)? as u8;
             separate = chroma == 3 && r.flag()?;
-            let bits = |more: u32| (more <= 6).then_some(8 + more as u8);
+            let bits = |more: u32| (more <= 6).then(|| 8 + more as u8);
             depth = (bits(r.ue()?)?, bits(r.ue()?)?);
             r.skip(1)?;
             if r.flag()? {
