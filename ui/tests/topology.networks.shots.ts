@@ -199,6 +199,25 @@ for (const theme of THEMES) {
     await expect(dialog.getByText(/<svg xmlns=/).first()).toBeVisible({ timeout: 30_000 });
     await shoot(page, theme, 'both-export');
     await page.keyboard.press('Escape');
+
+    // The lab by itself, with a switch put somewhere and the rest arranged
+    // around it; then the whole map again, where the two still stand apart.
+    await page.getByRole('combobox', { name: 'Site' }).selectOption('Lab: Campus');
+    await expect(node(page, 'DS1')).toHaveCount(0);
+    await shoot(page, theme, 'lab-alone');
+    const at = await node(page, 'Campus/AS3').boundingBox();
+    if (!at) throw new Error('the switch is not on the page');
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + 40, at.y + at.height / 2 + 60, { steps: 8 });
+    await page.mouse.up();
+    await shoot(page, theme, 'lab-alone-dragged');
+    await page.getByRole('button', { name: 'Arrange the nodes' }).click();
+    await page.getByRole('menuitem', { name: 'Layered' }).click();
+    await expect(page.getByText(/Arranged \d+ nodes/)).toBeVisible({ timeout: 20_000 });
+    await shoot(page, theme, 'lab-alone-arranged');
+    await openTopology(page, theme);
+    await shoot(page, theme, 'both-after-the-lab-was-arranged');
   });
 }
 
