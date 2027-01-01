@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { RpcError } from '@/api/errors';
 import type { PlanStanding, Standing } from '@/api/types/isp';
 import {
   CHARGE,
@@ -7,6 +8,7 @@ import {
   daysProblem,
   draftChoices,
   draftParams,
+  draftRefusal,
   EMPTY_DRAFT,
   firstChoice,
   LAST_MONTH,
@@ -261,5 +263,32 @@ describe('what is asked of the engine', () => {
 
   it('asks nothing for a choice that is not there any more', () => {
     expect(draftParams('c1', form({ choice: 'plan:gone' }), choices)).toBeNull();
+  });
+});
+
+describe('a draft that was refused', () => {
+  it('hands on the bill in the way, so that it can be opened beside the sentence', () => {
+    const details = { reason: 'billed', invoice_id: 'i1', number: '2026-0034' };
+    expect(draftRefusal(new RpcError('conflict', 'already has 2026-0034', details))).toEqual(details);
+  });
+
+  it('hands on the days that are on no bill, by plan', () => {
+    const unbilled = [
+      {
+        subscription_id: 's1',
+        tariff_name: 'Home 50',
+        first_day: '2026-12-01',
+        last_day: '2026-12-25',
+      },
+    ];
+    const details = { reason: 'nothing', skipped: [], unbilled };
+    expect(draftRefusal(new RpcError('conflict', 'nothing to bill', details))?.unbilled).toEqual(
+      unbilled,
+    );
+  });
+
+  it('has nothing to hand on for a refusal of another kind', () => {
+    expect(draftRefusal(new RpcError('internal', 'the database is locked'))).toBeNull();
+    expect(draftRefusal(new RpcError('not_found', 'that customer', { id: 'c9' }))).toBeNull();
   });
 });
