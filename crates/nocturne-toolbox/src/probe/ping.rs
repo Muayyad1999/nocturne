@@ -389,6 +389,21 @@ mod tests {
     }
 
     #[test]
+    fn the_log_names_every_way_of_sending_differently() {
+        let ways = [
+            Method::IcmpDatagram,
+            Method::IcmpRaw,
+            Method::IcmpHelper,
+            Method::SystemCommand,
+        ]
+        .map(method_name);
+        let different: std::collections::HashSet<_> = ways.iter().collect();
+        assert_eq!(different.len(), ways.len(), "{ways:?}");
+        // Somebody who sees the program named looks why this one may not send.
+        assert!(!method_name(Method::IcmpHelper).contains("program"));
+    }
+
+    #[test]
     fn a_partial_report_is_in_the_order_the_echoes_were_sent() {
         let target = Target {
             input: "10.0.0.1".into(),
