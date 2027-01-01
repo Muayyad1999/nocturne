@@ -848,8 +848,12 @@ export interface Apart {
   lines: string[];
   /** Patterns for other lines that decide whether the running configuration has it. */
   moved_by: string[];
+  /** Patterns for the sections every such device has and no configuration of it shows. */
+  fixed: string[];
   /** The collector that reads it. */
   collect: Kind | null;
+  /** Expressions, each true for one of the collector's rows at least: else the answer is not the whole list. */
+  always: string[];
   /** An expression: which of the collector's rows a configuration would speak of. */
   when: string | null;
   /** Expressions: the lines it would have for a row. */

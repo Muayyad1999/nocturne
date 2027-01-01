@@ -344,14 +344,26 @@ what the change is predicted from and goes back to:
   hash;
 * a read that fails, or is only partly good, refuses the plan ("they could
   not be read on their own … without them this can be neither checked nor
-  undone"): that a device shows none is not that it has none. So does a line
+  undone"): that a device shows none is not that it has none. An answer
+  without the rows every such device has (`config.apart.always`: VLAN 1 and
+  VLAN 1005) is such a read, whatever it says instead. So does a line
   that what is read says nothing about (`remote-span` in a VLAN), which would
   be missing whatever the device made of it, and be taken away by the undo
   where it had been there before;
 * the reload of a dead-man switch does not undo it, because it is saved apart
   too: the switch's `effect` says that it may stay as it is then;
+* a section every such device has and no configuration of it shows
+  (`config.apart.fixed`: VLAN 1 and 1002 to 1005) is in no change, by itself
+  or in a line for several: the plan is refused, on a device that prints the
+  others too, because what the change did to it would be seen by nobody;
 * an undo on demand has what the device kept apart before the original change
   in its intent (`apart`), and goes back to that as well;
+* an exact configuration that says nothing of it, where the device prints it
+  now and the lines that decide that (`vtp mode`) are not the same in both,
+  does not say that there was none. What the device has of it stays as it is,
+  and the plan says so. The undo of a change to a time server would else
+  remove every VLAN of a switch that somebody has since set to VTP
+  transparent mode;
 * a plan made before plans had this is refused at the drift check, and an
   undo of a change applied before then says that it leaves the VLANs as they
   are.
@@ -360,6 +372,18 @@ A change that is not about it reads nothing more and says nothing of it. One
 thing is not seen: a switch that makes the VLAN of a port itself (`switchport
 access vlan 30` where there is no VLAN 30) has one more afterwards, and keeps
 it when the change is undone.
+
+A line is about a VLAN as the switch reads it: `no vlan  30`, with a blank too
+many, is planned and sent as `no vlan 30`. What a VLAN or a switch is anyway is
+printed by none, so it is not missing afterwards: `state active`, `name
+VLAN0040` in VLAN 40 (`VLAN40` is a name like any other), `vtp mode server`. In
+an additive configuration such a line still makes a suspended VLAN active, and
+a configuration without it does not.
+
+Switches of one VTP domain give each other their VLANs. A change that makes
+VLAN 40 on several servers of one domain finds it on the second already, and
+stops there ("the VLANs of X changed since this was planned"): one server of
+each domain is enough. A VTP client refuses the line, and is left as it was.
 
 Lines for several VLANs (`vlan 10,20-22`, `no vlan 10,20`) are a section for
 each VLAN wherever configurations are compared, typed or undone: to undo
@@ -388,7 +412,8 @@ approval, whatever the autonomy setting):
   it;
 * `shutdown` on an interface that has an LLDP/CDP neighbour in the latest
   collected data, or that is a trunk / port-channel / routed uplink;
-* removing a VLAN that has ports or an SVI; changing spanning-tree mode or
+* removing a VLAN that has ports or an SVI, or suspending it or shutting it
+  down, which takes the same ports off the network; changing spanning-tree mode or
   priority; `no router …` / removing a routing process or its networks;
   `no ip routing`; changing the hostname (breaks prompt matching mid-session
   — allowed, but the driver must follow it);
@@ -1218,7 +1243,16 @@ undone, and a change made in between needs no second read; a VLAN made by hand
 after the plan stops the change before anything is sent, and so does a plan
 from before VLANs were read, whose undo says that it leaves them; VLANs that
 cannot be read refuse the plan, and so does a line `show vlan` says nothing
-about; a VLAN is suspended and made active again; and a VLAN is said to
+about; a VLAN is suspended and made active again. An answer to `show vlan` that
+is no list of VLANs (nothing, a sentence, a table that broke off) refuses the
+plan, and in the middle of a change leaves it `rollback_failed` rather than
+"back as it was"; VLAN 1 and its like are refused alone, in a list, and on a
+switch that prints the others; a VLAN named `VLAN40` is made and put back with
+that name, and the default name typed is applied; a line with a blank too many
+is about its VLAN; `vtp mode server` is applied; the undo of a change to a time
+server leaves the VLANs of a switch since set to print them; an additive
+configuration does not wake a suspended VLAN and does when it says so; to
+suspend a VLAN in use is a protected hit; and a VLAN is said to
 outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would have for what `show
 vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
 several VLANs is a section for each, compared, typed and undone.
