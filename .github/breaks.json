@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the frame of a lab is drawn around what its devices have seen too",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "            .filter(|node| node.device_id.is_some())\n            .map(|node| node.id.clone())\n            .collect(),",
+  "new": "            .map(|node| node.id.clone())\n            .collect(),",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "the age of the data is that of the last network alone",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "age.oldest_at = Some(age.oldest_at.map_or(at, |known| known.min(at)));",
+  "new": "age.oldest_at = Some(at);",
+  "test": "cargo test -p nocturne-topology --lib"
+ }
+]
