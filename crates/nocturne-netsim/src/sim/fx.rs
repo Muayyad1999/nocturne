@@ -70,6 +70,13 @@ pub(crate) enum Timer {
     Scan {
         id: u32,
     },
+    /// An entry of the node's schedule is due; the world runs its lines. A
+    /// fault can hold it back once: then it comes again, `late`.
+    Schedule {
+        name: String,
+        token: u32,
+        late: bool,
+    },
 }
 
 /// How much a dropped frame says about why a traced PDU failed.
@@ -81,11 +88,14 @@ pub(crate) enum Why {
     Blocked,
     /// Dropped only because ARP had not finished; retrying will get further.
     ArpPending,
-    /// One of the copies a radio sent to each of its stations was lost. The
-    /// destination may be behind another station, so retrying may still get
+    /// One of several copies was lost on its way, over a cable or the air. The
+    /// destination may be where another copy went, so retrying may still get
     /// there; if it does not, this says more than ARP does.
     CopyLost,
-    /// The real reason the PDU died.
+    /// The only one there was got lost on its way. No device turned it down, so
+    /// an answer or a refusal that comes later, to one sent again, says more.
+    Lost,
+    /// The real reason the PDU died: a device turned it down.
     Fatal,
 }
 

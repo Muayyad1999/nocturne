@@ -1,0 +1,11 @@
+source: HTTP API 3.35, 4.6.30
+mark: doc
+status: 200
+type: application/json
+
+{
+  "state": [
+    {"Main": {"State": 1}, "Extra1": {}, "Extra2": {}, "Extra3": {}},
+    {"Main": {"State": 0}, "Extra1": {}, "Extra2": {}, "Extra3": {}}
+  ]
+}

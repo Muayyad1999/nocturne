@@ -1,0 +1,23 @@
+source: HTTP API 3.35, 4.10.5
+mark: doc
+status: 200
+type: text/plain
+
+found=2
+items[0].Channel=0
+items[0].StartTime=2026-12-25 12:00:00
+items[0].EndTime=2026-12-25 13:00:00
+items[0].Type=dav
+items[0].Events[0]=VideoMotion
+items[0].VideoStream=Main
+items[0].FilePath=/mnt/sd/2026-12-25/001/dav/12/12.00.00-13.00.00[M][0@0][0].dav
+items[0].Length=790000
+items[0].Duration=3600
+items[1].Channel=0
+items[1].StartTime=2026-12-25 09:00:00
+items[1].EndTime=2026-12-25 10:00:00
+items[1].Type=dav
+items[1].VideoStream=Main
+items[1].FilePath=/mnt/sd/2026-12-25/001/dav/09/09.00.00-10.00.00[R][0@0][0].dav
+items[1].Length=650000
+items[1].Duration=3600

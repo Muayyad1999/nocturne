@@ -45,6 +45,7 @@ import {
   MAX_PAGE,
   mergeFinds,
   nextLimit,
+  noEchoLine,
   progressLine,
   progressOf,
   stateLabel,
@@ -191,6 +192,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
   const coverage = coverageLine(rows.length, total);
   const unread = running ? null : unreadLine(scan);
   const beyond = beyondReachLine(scan);
+  const noEcho = noEchoLine(scan);
   const more = nextLimit(limit, total);
   const clearFilters = () => {
     setQuery('');
@@ -278,6 +280,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
               : `Stopped by request after probing ${plural(scan.probed, 'address', 'addresses')} of ${formatCount(scan.planned)}. What answered until then is kept.`}
           </p>
         )}
+        {noEcho && <p className={styles.caution}>{noEcho}</p>}
         {unread && <p className={styles.caution}>{unread}</p>}
         {beyond && <p className={styles.caution}>{beyond}</p>}
         {scan.allow_public && (

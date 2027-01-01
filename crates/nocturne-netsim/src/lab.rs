@@ -25,6 +25,7 @@ const QUIET_MICROS: u64 = 12_000_000;
 const SETTLE_STEP_MICROS: u64 = 250_000;
 /// Simulated time a single automation command may take before it is aborted.
 const EXEC_LIMIT_MICROS: u64 = 600_000_000;
+const EXEC_CUT: &str = "% stopped after ten simulated minutes: the command was still running\n";
 const MAX_QUEUED_EVENTS: usize = 200_000;
 
 /// A simulated network lab: devices, cables and simulated time.
@@ -125,7 +126,7 @@ impl Lab {
                 n.host = Some(host.clone());
             }
             n.powered = node.powered;
-            n.options = node.options.clone();
+            lab.world.set_options(id, node.options.clone())?;
             if node.powered {
                 lab.world.boot(id);
             }
@@ -376,14 +377,10 @@ impl Lab {
     }
 
     /// Change a node's options. They take effect from the next command or
-    /// event that reads them; nothing already accepted is undone.
+    /// event that reads them; nothing already accepted is undone. An option
+    /// that cannot be is refused with the reason, and then nothing changes.
     pub fn set_node_options(&mut self, id: NodeId, options: NodeOptions) -> Result<(), LabError> {
-        let node = self
-            .world
-            .nodes
-            .get_mut(&id)
-            .ok_or(LabError::UnknownNode(id))?;
-        node.options = options;
+        self.world.set_options(id, options)?;
         self.world.mark_dirty(id);
         self.world.reconcile();
         self.pump();
@@ -588,19 +585,32 @@ impl Lab {
                 _ => break,
             }
         }
+        let cut = running(&self.world);
+        if cut {
+            self.world.run_until(limit);
+        }
         self.world.stop_job(node, proc);
         let Some(n) = self.world.nodes.get_mut(&node) else {
             return String::new();
         };
-        let text = n.procs.get(proc).map(|p| p.out.clone()).unwrap_or_default();
+        let mut text = n.procs.get(proc).map(|p| p.out.clone()).unwrap_or_default();
         n.procs.remove(proc);
+        if cut {
+            // What it printed so far reads like all there is to say.
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(EXEC_CUT);
+        }
         text
     }
 
     /// Run one command and return its output (`\n` line ends). On a network
     /// device the command runs in privileged EXEC mode with paging off; on an
     /// end host it runs in the host shell. Long-running commands (ping,
-    /// traceroute) run to completion by advancing simulated time. A command the
+    /// traceroute) run to completion by advancing simulated time, for ten
+    /// simulated minutes at most: one that is still running then is stopped,
+    /// and a last line of the output says so. A command the
     /// device rejects is not an `Err`: the device's error text is the output.
     pub fn exec(&mut self, node: NodeId, command: &str) -> Result<String, LabError> {
         let mut shell = match self.cli_node(node)?.model.cli {

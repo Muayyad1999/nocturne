@@ -135,8 +135,9 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
     if role == Role::Radio {
         // A bridge has no NAT, OSPF, DHCP server, access lists or port
         // security to clear, and its clock is the lab's.
-        // Nor the timed reload IOS arms as a dead-man switch: the radio
-        // platform's own way back is not modelled yet.
+        // Nor the timed reload IOS arms as a dead-man switch: this platform
+        // has no saved configuration to go back to, and its way back is an
+        // entry of its schedule.
         const NOT_ON_A_RADIO: [&str; 9] = [
             "clear ip nat",
             "clear ip ospf",
@@ -150,6 +151,7 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
         ];
         t.retain(|cmd| !NOT_ON_A_RADIO.iter().any(|p| cmd.pattern.starts_with(p)));
         t.extend(crate::device::ios::radio::exec_table());
+        t.extend(crate::device::ios::schedule::exec_table());
     }
     t
 }

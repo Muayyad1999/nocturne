@@ -1,0 +1,18 @@
+source: LAPI for cameras and recorders, LiveStreamURL
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/0/Media/Video/Streams/0/LiveStreamURL",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "URL": "rtsp://192.0.2.31:554/media/video1"
+  }
+ }
+}

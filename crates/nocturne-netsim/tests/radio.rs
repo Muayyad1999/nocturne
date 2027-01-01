@@ -257,6 +257,7 @@ fn the_dialect_refuses_what_the_country_does_not_allow_unless_the_radio_accepts_
         root,
         NodeOptions {
             accepts_disallowed: true,
+            ..NodeOptions::default()
         },
     )
     .unwrap();
@@ -612,6 +613,7 @@ fn a_lab_with_radios_saves_and_loads_unchanged() {
         root,
         NodeOptions {
             accepts_disallowed: true,
+            ..NodeOptions::default()
         },
     )
     .unwrap();
@@ -622,7 +624,7 @@ fn a_lab_with_radios_saves_and_loads_unchanged() {
         text.contains(r#""cable":{"radio":{"path_loss_db":78.0}}"#),
         "{text}"
     );
-    assert!(text.contains(r#""options":{"accepts_disallowed":true}"#));
+    assert!(text.contains(r#""options":{"accepts_disallowed":true"#));
     let loaded: LabSpec = serde_json::from_str(&text).unwrap();
     assert_eq!(loaded, spec);
     let mut copy = Lab::from_spec(&loaded).unwrap();
@@ -855,6 +857,7 @@ fn a_stored_setting_survives_a_restart_whatever_the_option_says_now() {
         root,
         NodeOptions {
             accepts_disallowed: true,
+            ..NodeOptions::default()
         },
     )
     .unwrap();
@@ -1111,6 +1114,70 @@ impl Dice {
     }
 }
 
+impl Dice {
+    fn guard_fault(&mut self, node: NodeId) -> Fault {
+        let property = self.pick(&PROPERTIES).to_string();
+        match self.roll(10) {
+            0 => Fault::GuardRunsAtOnce { node },
+            1 => Fault::GuardRunsLate {
+                node,
+                by_s: self.one_of(&[0, 7, u32::MAX]),
+            },
+            2 => Fault::GuardDueEarly { node },
+            3 => Fault::GuardNoNextRun { node },
+            4 => Fault::GuardKeepsEntry { node },
+            5 => Fault::GuardRemoveKeepsEntry { node },
+            6 => Fault::GuardStopsAfterRemove { node },
+            7 => Fault::SettingNotTaken { node, property },
+            8 => Fault::SetAlsoChanges { node, property },
+            _ => Fault::ClockStep {
+                node,
+                by_s: self.one_of(&[-90, 3600, 315_360_000, -315_360_000, i64::MIN]),
+            },
+        }
+    }
+
+    /// A line about the schedule: mostly one that is taken, and its body made
+    /// of lines that are and are not.
+    fn schedule_line(&mut self) -> String {
+        let name = self.pick(&["a", "b", "c", "nocturne-guard-2", "x=y", "\"a\""]);
+        if self.roll(5) == 0 {
+            return format!("schedule remove {name}");
+        }
+        let mut body: Vec<String> = Vec::new();
+        for _ in 0..1 + self.roll(4) {
+            body.push(match self.roll(9) {
+                0 => "schedule remove a".to_string(),
+                1 | 2 => "log mark \"m; n | o\"".to_string(),
+                3 => {
+                    let property = self.pick(&PROPERTIES);
+                    format!(
+                        "radio do0 set {property} {}",
+                        self.pick(plausible(property))
+                    )
+                }
+                4 => "schedule add c startup interval 4 run \"schedule remove c; x\"".to_string(),
+                5 => self
+                    .pick(&[
+                        "radio do0 scan",
+                        "ping 10.0.0.1",
+                        "reload",
+                        "exit",
+                        "disable",
+                    ])
+                    .to_string(),
+                6 => "configure terminal; interface do0; no shutdown; end".to_string(),
+                7 => self.pick(&["", " ", "\\", "\"", "x\ty", "ünï"]).to_string(),
+                _ => "show clock".to_string(),
+            });
+        }
+        let body = body.join("; ").replace('\\', "\\\\").replace('"', "\\\"");
+        let every = self.pick(&["1", "3", "20", "0", "31536000", "-1", "99999999999"]);
+        let close = self.pick(&["\"", "\"", "\"", "\"", "", "\" x", "\\\""]);
+        format!("schedule add {name} startup interval {every} run \"{body}{close}")
+    }
+}
+
 /// The radio's export line, taken apart as the lab profile's `line_parser`
 /// does: a find-all of `(?P<key>[a-z-]+)=(?P<value>\S+)`.
 fn pairs(line: &str) -> Vec<(String, String)> {
@@ -1245,6 +1312,9 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
         "show interfaces",
         "show mac address-table",
         "show clock",
+        "show schedule",
+        "show schedule a",
+        "show log marks",
     ];
 
     let mut lab = Lab::new("fuzz");
@@ -1274,7 +1344,7 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
     let mut accepted = 0;
     let mut linked_checks = 0;
     let mut consoles = Vec::new();
-    let (mut airs, mut tables) = (0, 0);
+    let (mut airs, mut tables, mut ran) = (0, 0, 0);
     for round in 0..4000 {
         // Now and then a working arrangement again, so that what follows
         // meets associated radios and not only broken ones.
@@ -1289,7 +1359,7 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
             );
         }
         let node = radios[dice.roll(radios.len())];
-        match dice.roll(26) {
+        match dice.roll(29) {
             0..=6 => {
                 let property = dice.pick(&properties);
                 // Half the time a value the property takes, so that the
@@ -1390,6 +1460,13 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
             13 => {
                 let options = NodeOptions {
                     accepts_disallowed: dice.roll(2) == 0,
+                    list_change_restarts: dice.roll(2) == 0,
+                    same_value_restarts: dice.roll(2) == 0,
+                    retune_after_ms: dice.one_of(&[0, 0, 1, 700, 45_000, u32::MAX]),
+                    software: dice.one_of(&[None, Some("2.0(1)".to_string())]),
+                    unmarked_radar: dice.one_of(&[None, None, Some(5745), Some(5765)]),
+                    site: dice.one_of(&[None, Some("Hill".to_string())]),
+                    station_ports: dice.roll(2) == 0,
                 };
                 lab.set_node_options(node, options).unwrap();
             }
@@ -1430,6 +1507,21 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
                     },
                 });
             }
+            19 => {
+                let _ = lab.inject(dice.guard_fault(node));
+            }
+            20 | 21 => {
+                let line = dice.schedule_line();
+                if dice.roll(3) == 0 {
+                    let line = line.replacen("schedule add ", "schedule ", 1);
+                    let _ = lab.configure(node, &[line]);
+                } else {
+                    let _ = lab.exec(node, &line);
+                }
+                ran += lab
+                    .exec(node, "show log marks")
+                    .map_or(0, |marks| marks.lines().count());
+            }
             _ => lab.advance(dice.roll(90) as u64 * SECOND / 3),
         }
 
@@ -1450,7 +1542,10 @@ fn no_radio_input_panics_and_every_state_it_leaves_types_back() {
         "and an air with something in it: {airs} airs, {tables} scans"
     );
 
+    assert!(ran > 100, "and entries that run: {ran} marks");
+
     // Raw bytes typed at the privileged prompt, between radio commands.
+    lab.set_power(radios[1], true);
     let console = lab.console_open(radios[1]).unwrap();
     lab.console_input(console, b"enable\r");
     for chunk in 0..200 {
@@ -1487,6 +1582,9 @@ fn repair(lab: &mut Lab, radios: &[NodeId]) {
     for (index, node) in radios.iter().enumerate() {
         lab.set_power(*node, true);
         lab.set_node_options(*node, NodeOptions::default()).unwrap();
+        for name in ["a", "b", "c", "nocturne-guard-2"] {
+            lab.exec(*node, &format!("schedule remove {name}")).unwrap();
+        }
         let _ = lab.configure(
             *node,
             &["interface Dot11Radio0".into(), "no shutdown".into()],

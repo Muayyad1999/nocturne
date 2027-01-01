@@ -1,0 +1,26 @@
+source: HTTP API 3.35, 5.1.1
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoColor[0][0].Brightness=50
+table.VideoColor[0][0].Contrast=48
+table.VideoColor[0][0].Saturation=52
+table.VideoColor[0][0].Hue=50
+table.VideoColor[0][0].Gamma=50
+table.VideoColor[0][0].ChromaSuppress=50
+table.VideoColor[0][0].Style=Standard
+table.VideoColor[0][1].Brightness=50
+table.VideoColor[0][1].Contrast=48
+table.VideoColor[0][1].Saturation=52
+table.VideoColor[0][1].Hue=50
+table.VideoColor[0][1].Gamma=50
+table.VideoColor[0][1].ChromaSuppress=50
+table.VideoColor[0][1].Style=Standard
+table.VideoColor[0][2].Brightness=50
+table.VideoColor[0][2].Contrast=48
+table.VideoColor[0][2].Saturation=52
+table.VideoColor[0][2].Hue=50
+table.VideoColor[0][2].Gamma=50
+table.VideoColor[0][2].ChromaSuppress=50
+table.VideoColor[0][2].Style=Standard
