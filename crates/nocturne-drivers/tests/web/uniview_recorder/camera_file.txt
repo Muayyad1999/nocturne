@@ -1,0 +1,16 @@
+source: LAPI for cameras and recorders, Channels/System/UploadFirmware
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/System/UploadFirmware",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": null
+ }
+}

@@ -1,0 +1,18 @@
+about things | cells parted by comma | headings in row 1
+column "Name" is name
+column "Building" is building
+column "Purchase date" is bought
+column "Warranty until" is warranty
+takes [kind] Nothing says what the new things are. What are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [2, 3] taken: kind:unknown
+rows: 2 new, 1 skipped
+makes 2 x thing
+
+1 skipped: The headings
+
+2 new: New thing in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g1" name="UM-71" dates={"bought":1647216000000,"warranty":1741910400000}
+
+3 new: New thing in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g2" name="UM-72" dates={"bought":1648771200000,"warranty":1743465600000}

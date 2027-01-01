@@ -1,0 +1,4 @@
+SW-A1     Building A      48 ports   
+SW-B2     Building B      24 ports  
+UM-7      Library         8 ports 
+UM-8      Library         5 ports

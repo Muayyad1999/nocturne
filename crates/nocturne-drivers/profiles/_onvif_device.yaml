@@ -1,0 +1,78 @@
+id: _onvif_device                  # abstract: what the open standard gives, for every make
+name: ONVIF device
+kind: camera
+maturity: community
+
+api:
+  schemes: [https, http]
+  ports: {http: 80, https: 443, rtsp: 554}
+  login:
+    ways: [digest, token]          # never both on one request; the token uses the device's own clock
+    onvif_accounts: same
+    lock: {tries: 3, minutes: 30, locks: [account], assumed: true}     # nobody said: be careful
+  pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 1024}
+
+reads:                             # `onvif:` names an operation of the engine; its answer comes in the common words
+  facts:        [{onvif: GetDeviceInformation}, {onvif: GetNetworkInterfaces, optional: true}]
+  clock:        [{onvif: GetSystemDateAndTime, login: none}]
+  video_limits: [{onvif: GetVideoEncoderConfigurationOptions}]
+  accounts:     [{onvif: GetUsers, optional: true}]
+
+settings:                          # each property is a list of ways; the first the device knows is used and remembered
+  name.device:    [{onvif: SetHostname}]
+  name.channel:   [{onvif: SetOSD}]    # the plain text of the picture; where there are several, a person says which is the name
+  text.name:      [{onvif: SetOSD}]
+  text.clock:     [{onvif: SetOSD}]
+  text.own:       [{onvif: SetOSD}]
+  network.ipv4:                    # which of the last two goes first is the engine's rule; the gateway is read back before the address is sent
+    - steps: [{onvif: SetDNS}, {onvif: SetNetworkDefaultGateway}, {onvif: SetNetworkInterfaces, then: {cuts_off: true, may_restart: true}}]
+  network.ports:  [{onvif: SetNetworkProtocols, then: {cuts_off: true}}]
+  network.allow:  [{onvif: SetIPAddressFilter, then: {cuts_off: true}}]
+  network.search: [{onvif: SetDiscoveryMode}]
+  time.source:                     # naming a time server does not switch it on: that is the second call
+    - steps: [{onvif: SetNTP}, {onvif: SetSystemDateAndTime, with: {kind: ntp}}]
+  time.zone:      [{onvif: SetSystemDateAndTime}]
+  time.summer:    [{onvif: SetSystemDateAndTime}]
+  time.now:       [{onvif: SetSystemDateAndTime}]
+  video.main:     [{onvif: SetVideoEncoderConfiguration, limits: video_limits, then: {breaks_streams: true}}]
+  video.light:    [{onvif: SetVideoEncoderConfiguration, limits: video_limits, then: {breaks_streams: true}}]
+  picture.look:   [{onvif: SetImagingSettings}]
+  picture.sharp:  [{onvif: SetImagingSettings}]
+  picture.backlight: [{onvif: SetImagingSettings}]
+  picture.daynight:  [{onvif: SetImagingSettings}]
+  picture.turn:   [{onvif: SetVideoSourceConfiguration, then: {may_restart: true}}]
+  picture.masks:  [{onvif: SetMask}]
+
+operations:
+  restart:  {ways: [{onvif: SystemReboot}], back_within_s: 180, assumed: true, way_back: none_needed}
+  defaults: {ways: [{onvif: SetSystemFactoryDefault, with: {level: Soft}}], keeps: [address], way_back: settings_copy}
+  factory:  {ways: [{onvif: SetSystemFactoryDefault, with: {level: Hard}}], keeps: [], way_back: none, becomes: new}
+  # Some makes keep a second list of accounts for ONVIF. There the first of these calls would change the wrong password
+  # and report success: hence `when`. The second needs a login that was chosen for the standard on this device.
+  password:       {ways: [{onvif: SetUser, when: {onvif_accounts: same}}], way_back: old_password, then_try: [web, rtsp, onvif]}
+  onvif_password: {ways: [{onvif: SetUser, when: {onvif_accounts: own}}], way_back: old_password, then_try: [onvif]}
+  account_add:    {ways: [{onvif: CreateUsers, when: {onvif_accounts: same}}], way_back: account_remove}
+  account_remove: {ways: [{onvif: DeleteUsers, when: {onvif_accounts: same}}], way_back: none}
+  firmware:       {ways: [{onvif: StartFirmwareUpgrade}], takes_min: 10, way_back: none}
+  preset_save:    {ways: [{onvif: SetPreset}], way_back: old_position}
+  preset_remove:  {ways: [{onvif: RemovePreset}], way_back: old_position}
+
+streams:
+  main:     [{onvif: GetStreamUri, with: {profile: best}}]
+  light:    [{onvif: GetStreamUri, with: {profile: light}}]
+  still:    [{onvif: GetSnapshotUri}]
+  playback: [{onvif: GetReplayUri, clock: utc}]
+
+use:
+  move:    [{onvif: ContinuousMove, stops_itself: true}]
+  stop:    [{onvif: Stop}]
+  goto:    [{onvif: GotoPreset}]
+  presets: [{onvif: GetPresets}]
+  focus:   [{onvif: Move}]
+  relay:   [{onvif: SetRelayOutputState}]
+  talk:    [{rtsp_back: true}]
+  key_picture: [{onvif: SetSynchronizationPoint}]
+
+events:     [{onvif: PullPoint}]   # we ask, nothing listens here
+recordings: [{onvif: FindRecordings, clock: utc}]
+limits: {streams: 3, films: 1, assumed: true}

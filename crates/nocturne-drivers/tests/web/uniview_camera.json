@@ -1,0 +1,280 @@
+{
+  "reads": {
+    "facts": [
+      {
+        "hostname": "Gate 3",
+        "type_number": "0",
+        "model": "IPC3614SR3-DPF28M",
+        "serial": "210235C3TS3188000042",
+        "os_version": "IPC_D1201-B5022P20D1702",
+        "hardware": "B",
+        "maker": "UNIVIEW",
+        "mac": "48:ea:63:00:00:42"
+      }
+    ],
+    "clock": [
+      {
+        "now": "2026-12-25T08:05:07Z"
+      }
+    ],
+    "video_limits": [
+      {
+        "stream": "main",
+        "fps_max": 25,
+        "sizes": [
+          "2688x1520",
+          "1920x1080"
+        ],
+        "kbps": {
+          "min": 128,
+          "max": 16384
+        }
+      },
+      {
+        "stream": "light",
+        "fps_max": 25,
+        "sizes": [
+          "720x576"
+        ],
+        "kbps": {
+          "min": 128,
+          "max": 2048
+        }
+      }
+    ],
+    "accounts": [
+      {
+        "name": "admin",
+        "group": "0"
+      },
+      {
+        "name": "guard",
+        "group": "2"
+      }
+    ]
+  },
+  "settings": {
+    "name.channel": {
+      "text": "Gate 3"
+    },
+    "text.name": {
+      "enabled": true,
+      "left": 0,
+      "top": 0.90009
+    },
+    "text.clock": {
+      "enabled": true,
+      "left": 0.70007,
+      "top": 0
+    },
+    "text.own": {
+      "enabled": true,
+      "text": "Do not enter",
+      "left": 0,
+      "top": 0
+    },
+    "network.ipv4": {
+      "dns1": "192.0.2.53",
+      "dns2": "198.51.100.53",
+      "dhcp": false,
+      "address": "192.0.2.31",
+      "prefix": 24,
+      "gateway": "192.0.2.1"
+    },
+    "time.source": {
+      "kind": "ntp",
+      "server": "192.0.2.123",
+      "every_min": 10
+    },
+    "time.zone": {
+      "offset_min": 60
+    },
+    "time.now": {
+      "now": "2026-12-25T08:05:07Z"
+    },
+    "time.summer": {
+      "enabled": true,
+      "shift_min": 60,
+      "from_month": 3,
+      "from_week": "last",
+      "from_day": "sun",
+      "from_hour": 2,
+      "to_month": 10,
+      "to_week": "last",
+      "to_day": "sun",
+      "to_hour": 3
+    },
+    "video.main": {
+      "enabled": true,
+      "codec": "h265",
+      "width": 2688,
+      "height": 1520,
+      "fps": 25,
+      "kbps": 4096,
+      "rate": "cbr",
+      "quality": 100,
+      "key_every": 50
+    },
+    "video.light": {
+      "enabled": true,
+      "codec": "h265",
+      "width": 720,
+      "height": 576,
+      "fps": 25,
+      "kbps": 512,
+      "rate": "cbr",
+      "quality": 100,
+      "key_every": 50
+    },
+    "video.third": {
+      "enabled": false,
+      "codec": "h265",
+      "width": 640,
+      "height": 360,
+      "fps": 25,
+      "kbps": 256,
+      "rate": "cbr",
+      "quality": 100,
+      "key_every": 50
+    },
+    "video.smart": {
+      "main": false
+    },
+    "still.allowed": {
+      "enabled": true
+    },
+    "picture.look": {
+      "brightness": 50,
+      "contrast": 50,
+      "saturation": 51
+    },
+    "picture.sharp": {
+      "sharpness": 60
+    },
+    "picture.backlight": {
+      "mode": "wdr",
+      "level": 50
+    },
+    "picture.backlight (1)": {
+      "mode": "wdr",
+      "level": 50
+    },
+    "picture.daynight": {
+      "mode": "auto",
+      "delay_s": 3
+    },
+    "picture.daynight (1)": {
+      "mode": "auto",
+      "delay_s": 3
+    },
+    "picture.lamps": {
+      "enabled": true,
+      "kind": "infrared",
+      "mode": "auto",
+      "level": 5
+    },
+    "picture.turn": {
+      "turn": "half"
+    },
+    "motion": {
+      "enabled": true,
+      "sensitivity": 50,
+      "area": [
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000"
+      ]
+    },
+    "motion.week": {
+      "enabled": true,
+      "week": [
+        {
+          "day": "mon",
+          "from": "00:00",
+          "to": "24:00",
+          "kinds": [
+            "always"
+          ]
+        },
+        {
+          "day": "tue",
+          "from": "00:00",
+          "to": "24:00",
+          "kinds": [
+            "always"
+          ]
+        },
+        {
+          "day": "wed",
+          "from": "00:00",
+          "to": "24:00",
+          "kinds": [
+            "always"
+          ]
+        },
+        {
+          "day": "thu",
+          "from": "00:00",
+          "to": "24:00",
+          "kinds": [
+            "always"
+          ]
+        },
+        {
+          "day": "fri",
+          "from": "00:00",
+          "to": "24:00",
+          "kinds": [
+            "always"
+          ]
+        },
+        {
+          "day": "sat",
+          "from": "00:00",
+          "to": "07:30",
+          "kinds": [
+            "always"
+          ]
+        },
+        {
+          "day": "sat",
+          "from": "18:00",
+          "to": "24:00",
+          "kinds": [
+            "always"
+          ]
+        }
+      ]
+    },
+    "covered": {
+      "enabled": true,
+      "sensitivity": 50
+    }
+  },
+  "recordings": [],
+  "presets": [
+    {
+      "number": 1,
+      "name": "Gate"
+    },
+    {
+      "number": 4,
+      "name": "Parking"
+    }
+  ]
+}

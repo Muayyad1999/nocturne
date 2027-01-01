@@ -1,0 +1,26 @@
+about things | cells parted by pipe | headings in row 1
+column "Switch" is name
+column "Building" is building
+column "Ports" is ports
+column "PoE" is ports_poe
+column "SFP" is ports_sfp
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [3, 4, 5] taken: kind:switch
+rows: 3 new, 1 skipped
+makes 3 x switch
+
+1 skipped: The headings
+
+3 new: New switch in Building A
+    "Building A" is place:a
+    "8" means "8p"
+  > gear.save place="place:a" tmp="g1" name="UM-91" kind="switch" ports="8p"
+
+4 new: New switch in Building A
+    "Building A" is place:a
+    "24" means "16p+8c+2s"
+  > gear.save place="place:a" tmp="g2" name="UM-92" kind="switch" ports="16p+8c+2s"
+
+5 new: New switch in Building B
+    "Building B" is place:b
+    "10" means "8p+2s"
+  > gear.save place="place:b" tmp="g3" name="UM-93" kind="switch" ports="8p+2s"

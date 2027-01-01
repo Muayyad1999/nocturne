@@ -1,0 +1,36 @@
+about things | cells parted by line | no headings
+column "-" is name
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [2, 3] taken: kind:switch
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [3] taken: place:hq
+rows: 4 new, 1 changed
+makes floor "Floor 2" in "HQ / Building B" for 1 rows
+makes room "Room 204" in "HQ / Building B / Floor 2" for 1 rows
+makes building "Building D" in "HQ" for 1 rows
+makes 2 x switch
+makes 1 x access point
+makes 1 x camera
+
+1 changed: Goes to Library
+    "SW-B2 Library" means "SW-B2", is gear:b2
+    - as place, means "Library", is place:lib
+  > gear.put place="place:lib" ref="gear:b2"
+
+2 new: New switch in Room 204
+    "SW-1 Building B Floor 2 Room 204" means "SW-1"
+    - as place, means "Room 204"
+  > gear.save place="tmp:p2" tmp="g1" name="SW-1" kind="switch"
+
+3 new: New switch in Building D
+    "SW-2 Building D" means "SW-2"
+    - as place, means "Building D"
+  > gear.save place="tmp:p3" tmp="g2" name="SW-2" kind="switch"
+
+4 new: New camera in Building A
+    "Camera 12 Building A" means "Camera 12"
+    - as place, means "Building A", is place:a
+  > gear.save place="place:a" tmp="g3" name="Camera 12" kind="camera"
+
+5 new: New access point in Library
+    "AP-3 Library" means "AP-3"
+    - as place, means "Library", is place:lib
+  > gear.save place="place:lib" tmp="g4" name="AP-3" kind="access_point"

@@ -1,0 +1,11 @@
+source: HTTP API 3.35, 5.1.2
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoInSharpness[0][0].Level=4
+table.VideoInSharpness[0][0].Sharpness=50
+table.VideoInSharpness[0][1].Level=4
+table.VideoInSharpness[0][1].Sharpness=50
+table.VideoInSharpness[0][2].Level=4
+table.VideoInSharpness[0][2].Sharpness=50

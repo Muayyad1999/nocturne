@@ -31,12 +31,13 @@ specification in `docs/dev/` and tested against something real.
 | `nocturne-snmp` | **done** | 169 | Live against net-snmp: v1, v2c, and all 43 SNMPv3 authentication × privacy combinations this build supports. Traps and informs decoded from `snmptrap`/`snmpinform`. |
 | `nocturne-transport` | **done** | 217 | Live against OpenSSH 9.6 (password, keyboard-interactive, public key, exec, SFTP, jump hosts, keepalives) and against legacy-only algorithm sets, plus GNU telnetd. Back-pressure tests verified to fail when the pump is made naive. |
 | `nocturne-tools` | **done** | 181 | Cross-checked against Python's `ipaddress` and the system tools. |
-| `nocturne-netprobe` | **done** | 289 | A network-namespace lab (client–router–router–target), cross-checks against nmap and the system tools. Certificate validity is judged from the moment the caller asked about, in both the inspecting and the verifying path, because the platform verifiers on macOS and Windows judge against the *system* clock and cannot be told otherwise. |
-| `nocturne-netsim` | **done** | 94 | The demo campus converges, survives the loss of a distribution switch, and all five teaching labs behave as documented. |
+| `nocturne-netprobe` | **done** | 289 | A network-namespace lab (client–router–router–target), cross-checks against nmap and the system tools. Certificate validity is judged from the moment the caller asked about, in both the inspecting and the verifying path, because the platform verifiers on macOS and Windows judge against the *system* clock and cannot be told otherwise. On Windows an echo is asked of the system itself (its ICMP call, no administrator's rights; `winping-rs`, pinned), then a raw socket, then `ping.exe`: 500 loopback echoes took 46 ms instead of 3.1 s on Windows Server 2025, GitHub's machine. Not tried on Windows 10 or 11, on ARM, or against a real firewall rule that refuses echoes. |
+| `nocturne-netsim` | **done** | 286 | The demo campus converges, survives the loss of a distribution switch, and all five teaching labs behave as documented. A lab can hold point-to-point radios with neighbours on the air, radar, a schedule that takes a change back, and the ways a radio can fail. No figure comes from a real radio, and no screen offers any of it yet. |
 | `nocturne-ai` | **done** | 71 | Provider wire formats against local HTTP fixtures; the agent loop and the secret redactor against fixed scripts, including a configuration with one line per rule that must redact identically twice over, and a proof that a careless pattern from any one device type changes nothing. |
 | `nocturne-design` | **done** | 70 | Every design in the suite is booted in the simulator and every check it declares is probed. A 240-case matrix of sites × redundancy × WAN × routing, head-counts from 5 to 2,000. Redundancy proved by removing a core. |
 | `nocturne-identify` | **done** | 141 | What a thing on the network is, how sure, and why: 324 makers, some 1,680 rules with their examples, 80 whole devices, among them 38 from answers others published and a RouterOS asked here, and evidence thrown together by chance. Nothing of it has been checked against a real camera yet. |
 | `nocturne-onvif` | **partial** | 144 | The open standard of cameras (ONVIF), written and read over any pipe. Every question was compared once with the published schemas by a validator that is no part of this repository; the answers are those of real cameras that four other projects recorded, and where nobody has recorded one it was written after the schema and the test says so. Broken on purpose in every run. **Never checked against a real camera**; over a real socket and TLS only once, to a device inside the test. Nothing in the program uses it yet. |
+| `nocturne-video` | **partial** | 166 | Takes a camera's stream apart (RTSP; H.264, H.265, JPEG and sound) into pieces a browser can decode, writes clips that survive a power cut, reads MP4 and the `.dav` files of recorders, and holds a camera that is none, which misbehaves on command. ffmpeg read its streams, clips and files, and it read ffmpeg's. Chromium decoded its H.264 and JPEG unit by unit and played its clips, but for those made of JPEG, of which a browser plays the sound alone. Broken on purpose in every run. **Never checked against a real camera, a real recorder or a file of one.** Nothing in the program uses it yet. |
 
 ## Core
 
@@ -99,12 +100,13 @@ output and the simulator. Nobody has pointed this at a production switch yet.
 | `nocturne-ipam` | **done** | 48 | A plan and a network kept in different tables that never merge: records written only by a person, observations only by a sync, and `reconcile` reporting what it refuses to decide. |
 | `nocturne-toolbox` | **done** | 78 | 52 methods: offline calculators, probes from this machine and from a device, a TFTP server, a syslog staging window, and a history. `reversible` and `decodable` are answered separately, because Cisco type 6 is the first and not the second. |
 | `nocturne-rf`, `nocturne-radio` | **planned** | — | Radio links (`docs/dev/spec-radio.md`): the best channel for a point-to-point link, both ends changed safely. Built so far: the arithmetic of levels, channels, surveys and timers, and the score that says which channel would carry most and what that rests on, which nothing calls yet; a lab radio bridge whose links form and follow, with neighbours in its air, radar and a scan; radios and their peers in the common model; and a class of commands that take a radio off the air, which the terminal asks about in its own words and which the runner, playbooks, command templates, the configuration backup and the assistant refuse with the reason. No device type that ships lists such a command yet, there is no screen, and nothing has met a real radio. |
-| `nocturne-places`, `nocturne-cabling` | **planned** | — | Buildings, racks, ports and cables (`docs/dev/spec-physical.md`). Nothing of it is in the program yet. |
-| `nocturne-cameras`, `nocturne-video` | **planned** | — | IP cameras of any make and telling what a device is (`docs/dev/spec-cameras.md`, `docs/dev/spec-identify.md`). In the program so far: signing in by digest (`nocturne-transport`) and the engines of the open standard (`nocturne-onvif`, above) and of telling what a device is (`nocturne-identify`, above), which nothing uses yet. Nothing has met a real camera. |
+| `nocturne-places`, `nocturne-cabling` | **partly** | 184 + 154 | Buildings, closets, racks, the things in them, ports and cables (`docs/dev/features/places.md`). In the program: the record with one door for every write (looked at first, done once, taken back), names in any spelling, door codes in the vault, forgetting a name for good, and pasted lists in five languages that become rows, questions and one step. No screen for it yet, and the assistant reaches none of it. Nothing here sends anything to a device. |
+| `nocturne-cameras` | **planned** | — | IP cameras of any make (`docs/dev/spec-cameras.md`, `docs/dev/spec-identify.md`). In the program so far: signing in by digest (`nocturne-transport`), and the engines of the open standard (`nocturne-onvif`, above), of telling what a device is (`nocturne-identify`, above) and of video (`nocturne-video`, above), and what Dahua, Uniview, Hikvision, the open standard and plain RTSP streams are asked, as eleven device types written from the makers' documents (`nocturne-drivers`, `web`). Nothing uses them yet. Nothing has met a real camera. |
 | `nocturne-app`, `access/` | **planned** | — | People, rights and visits of limited time, kept in the core so that every call passes one door (`docs/dev/spec-people.md`). |
 
-`nocturne-suite` assembles the core and all fourteen features: **413 RPC
-methods across 46 namespaces, with no duplicate name**, and its tests assert
+`nocturne-suite` assembles the core and all fifteen features: **463 RPC
+methods across 51 namespaces, with no duplicate name** (445 counted on the built
+program on 1 January 2027, and the 18 of places), and its tests assert
 every feature's methods are registered. One of them joins the two halves
 nothing else can: a prompt reaches the real assistant, which calls the real
 change engine, which configures a simulated switch — and the switch is read
@@ -119,7 +121,7 @@ is a distribution decision rather than a licence check in the code.
 
 | Crate | Status | Tests | How it was checked |
 |---|---|---|---|
-| `nocturne-isp` | **done** | 58 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. 38 of the tests go through `App::rpc`. |
+| `nocturne-isp` | **done** | 208 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. Plans are counted in whole days of the business's calendar; no day is on two bills; a run names everybody it leaves out; bills can be rounded per currency. Held against a separate reckoning over 10,000 random histories in the past and 10,000 around today, and against books of the version before. |
 
 What has been checked about it, specifically:
 
@@ -153,9 +155,9 @@ What has been checked about it, specifically:
   late suspension. Usage is read through two method names, both reads.
 
 The edition line itself is checked from both sides: the free build registers
-**413** methods and none beginning `isp.` and declares no `isp` settings
-section; the same source with `--features isp` registers **447** — the same
-413 plus exactly 34. Reading the two binaries agrees: the free one contains
+**463** methods and none beginning `isp.` and declares no `isp` settings
+section; the same source with `--features isp` registers 38 more, all of
+them `isp.` (counted on two built programs on 1 January 2027). Reading the two binaries agrees: the free one contains
 no `isp.` method string and no currency table. A tag builds both and the
 release refuses an artefact that is not the edition it is named for.
 

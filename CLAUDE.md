@@ -66,7 +66,7 @@ crates/
   nocturne-suite/      assembles the core and every feature: start(config)
   feature crates       each exposes `pub fn init(&mut AppBuilder)`:
                        terminal config changes lab monitor assistant topology
-                       insights ops discovery automation logs ipam toolbox
+                       insights ops discovery automation logs ipam toolbox places
   engines (no app knowledge):
   nocturne-drivers     profiles, CLI session driver, collectors, detection,
                        hierarchical config diff and remediation, command policy
@@ -74,6 +74,8 @@ crates/
   nocturne-snmp        v1/v2c/v3 client, trap decoding, OID names
   nocturne-onvif       the open standard of cameras: writes its questions, reads its
                        answers, opens no socket
+  nocturne-video       streams of cameras and recorders, clips and .dav files, and a
+                       camera for tests and the lab; decodes nothing, opens no socket
   nocturne-identify    what a thing on the network is, how sure, and why: rules and
                        makers as data, opens no socket
   nocturne-textfsm     TextFSM engine + bundled ntc-templates
@@ -81,6 +83,8 @@ crates/
   nocturne-tools       subnet maths, MAC/OUI, secret decoders, converters
   nocturne-netsim      deterministic simulator with an IOS-style CLI
   nocturne-design      requirements → a network design, proven in the simulator
+  nocturne-cabling     what a cable, a port and a name of a place are: kinds, rules,
+                       ways through panels, spellings; no store
   nocturne-rf          point-to-point radio links: channels, surveys, the score of
                        a channel, how long a change may take
   nocturne-ai          model providers, agent loop, secret redaction
