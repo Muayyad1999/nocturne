@@ -892,3 +892,85 @@ async fn a_usage_report_of_one_page_says_how_many_customers_it_is_a_page_of() {
     assert_eq!(one["matching"], json!(1));
     assert!(one["next_cursor"].is_null());
 }
+
+/// A better plan from the first of next month, agreed today: until then the
+/// customer has the plan they had, and the tower carries one plan and not two.
+#[tokio::test]
+async fn new_terms_for_a_day_to_come_are_not_sold_twice_until_it_comes() {
+    let isp = Isp::start(false, &[]).await;
+    let tariff = isp
+        .tariff("Home 10", 10, "flat", 5_000, "USD", "monthly")
+        .await;
+    let customer = isp
+        .customer("Better From Next Month", "USD", json!({"tower": "Tower A"}))
+        .await;
+    isp.ok(
+        "isp.link.save",
+        json!({
+            "name": "Tower A feed",
+            "tower": "Tower A",
+            "capacity_mbit": 100,
+            "cost_per_mbit": {"currency": "USD", "minor": 10},
+            "cost_period": "monthly",
+        }),
+    )
+    .await;
+    let plan = isp.subscribe(&customer, &tariff, None).await;
+    let amend = async |id: &str, mbit: i64, minor: i64, days: i64| {
+        isp.ok(
+            "isp.subscription.amend",
+            json!({
+                "id": id, "mbit": mbit, "from_at": now() + days * DAY_MS,
+                "price": {"currency": "USD", "minor": minor},
+            }),
+        )
+        .await["subscription"]["id"]
+            .as_str()
+            .expect("an id")
+            .to_string()
+    };
+    // What is sold, how many plans that is, and what comes in for it, by
+    // every method that says so.
+    let sold = async |mbit: i64, plans: u32, minor: i64, when: &str| {
+        let usage = isp.ok("isp.usage", json!({})).await;
+        let row = usage_row(&usage, &customer);
+        assert_eq!(row["sold_mbit"], json!(mbit), "{when}: {row}");
+        assert_eq!(row["subscriptions"], json!(plans), "{when}");
+        let detail = isp.ok("isp.customer.get", json!({"id": customer})).await;
+        assert_eq!(detail["usage"]["sold_mbit"], json!(mbit), "{when}");
+        let capacity = list(&isp.ok("isp.capacity", json!({})).await);
+        assert_eq!(capacity[0]["sold_mbit"], json!(mbit), "{when}");
+        let margin = list(&isp.ok("isp.margin", json!({})).await);
+        assert_eq!(margin[0]["revenue"][0]["minor"], json!(minor), "{when}");
+        let summary = isp.ok("isp.summary", json!({})).await;
+        assert_eq!(summary["subscriptions_active"], json!(plans), "{when}");
+    };
+    sold(10, 1, 5_000, "before the change").await;
+
+    let next = amend(&plan, 50, 9_000, 20).await;
+    sold(10, 1, 5_000, "a change is agreed").await;
+    let listed = isp
+        .ok(
+            "isp.subscriptions",
+            json!({"customer_id": customer, "state": "active"}),
+        )
+        .await;
+    assert_eq!(list(&listed).len(), 2, "both are there to be read");
+
+    // A third set of terms after those, and one that takes the place of the
+    // second before it ever ran: it is still one plan.
+    let later = amend(&next, 80, 12_000, 40).await;
+    sold(10, 1, 5_000, "two changes are agreed").await;
+    isp.ok("isp.subscription.end", json!({"id": later, "undo": false}))
+        .await;
+    amend(&next, 60, 9_500, 20).await;
+    sold(10, 1, 5_000, "the change was changed").await;
+
+    // Another plan, sold for next month, replaces nothing. It is sold.
+    let second = isp
+        .subscribe(&customer, &tariff, Some(now() + 20 * DAY_MS))
+        .await;
+    sold(20, 2, 10_000, "a second plan is sold for later").await;
+    amend(&second, 30, 7_000, 30).await;
+    sold(20, 2, 10_000, "and changed from later still").await;
+}
