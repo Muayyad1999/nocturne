@@ -5,7 +5,7 @@
 //! None of it is kept with the lab but its traffic: a recording, a trace and a
 //! fault end with the run.
 
-use nocturne_app::{App, AppError, AppResult, RpcRouter};
+use nocturne_app::{App, AppError, AppResult, Router};
 use nocturne_netsim::{
     Fault, FaultId, FlowPattern, FlowSpec, Lab, LabError, LabSnapshot, NodeId, PduKind,
 };
@@ -499,7 +499,7 @@ fn lab_name(app: &App, lab_id: &str) -> AppResult<String> {
 
 // ----------------------------------------------------------------- wiring up
 
-pub fn init(router: &mut RpcRouter) {
+pub fn init(router: &mut Router) {
     router.add(
         "labs.capture",
         |app: App, params: CaptureParams| async move { capture(&app, params) },
