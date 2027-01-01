@@ -509,18 +509,17 @@ fn recorded(lines: &str) -> Vec<Vec<u8>> {
 
 #[test]
 fn what_routeros_sends_as_version_1_is_read_whole() {
-    // (source, destination, source port, destination port, protocol, bytes, packets, flags)
-    for (sent, first, bytes, packets, count) in [
+    for (sent, router, bytes, packets, count) in [
         (
             include_str!("tests/routeros/v7-netflow-v1.hex"),
-            ("10.213.8.2", "10.213.8.1", 5760, 14, 6, 284, 3, 0x18),
-            0,
-            0,
+            8,
+            272_603,
+            416,
             10,
         ),
         (
             include_str!("tests/routeros/v6-netflow-v1.hex"),
-            ("10.213.9.2", "10.213.9.1", 5870, 1024, 6, 260, 3, 0x18),
+            9,
             278_532,
             418,
             6,
@@ -533,24 +532,15 @@ fn what_routeros_sends_as_version_1_is_read_whole() {
         }
         assert_eq!(records.len(), count);
         assert_eq!(decoder.stats().errors, 0);
+        // The first flow is the SSH session the commands were typed in.
         let one = &records[0];
         assert_eq!(one.version, 1);
-        assert_eq!((one.src.as_str(), one.dst.as_str()), (first.0, first.1));
-        assert_eq!(
-            (
-                one.src_port,
-                one.protocol,
-                one.bytes,
-                one.packets,
-                one.tcp_flags
-            ),
-            (first.2, first.4, first.5, first.6, first.7)
-        );
-        if bytes > 0 {
-            let total = |of: fn(&FlowRecord) -> u64| records.iter().map(of).sum::<u64>();
-            assert_eq!(total(|record| record.bytes), bytes);
-            assert_eq!(total(|record| record.packets), packets);
-        }
+        assert_eq!(one.src, format!("10.213.{router}.2"));
+        assert_eq!(one.dst, format!("10.213.{router}.1"));
+        assert_eq!((one.src_port, one.protocol, one.tcp_flags), (22, 6, 0x18));
+        let total = |of: fn(&FlowRecord) -> u64| records.iter().map(of).sum::<u64>();
+        assert_eq!(total(|record| record.bytes), bytes);
+        assert_eq!(total(|record| record.packets), packets);
     }
 }
 

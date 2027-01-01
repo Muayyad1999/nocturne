@@ -59,11 +59,12 @@ const ROS_LOGIN_FAILURE: &str =
 // RouterOS marks a line with topics in front, and a router set to
 // `bsd-syslog=yes` leaves them out. Each pattern below is the topics and
 // then the words, so that a device known to run RouterOS can be matched by
-// the words alone (`LogRule::topics`).
+// the words alone (`LogRule::topics`). In front of the topics there is
+// nothing, a time and a name, or the priority (`<30>interface,info …`).
 
-const ROS_SYSTEM: &str = r"(?:^|\s)system,info ";
-const ROS_INTERFACE: &str = r"(?:^|\s)interface,info ";
-const ROS_OSPF: &str = r"(?:^|\s)\S*ospf\S* ";
+const ROS_SYSTEM: &str = r"(?:^|[\s>])system,info ";
+const ROS_INTERFACE: &str = r"(?:^|[\s>])interface,info ";
+const ROS_OSPF: &str = r"(?:^|[\s>])\S*ospf\S* ";
 
 /// Who did it, at the end of a line about the configuration.
 ///
@@ -73,8 +74,9 @@ const ROS_OSPF: &str = r"(?:^|\s)\S*ospf\S* ";
 /// console's own options behind the user of a terminal session
 /// (`ssh:admin+ct511w4098h@…`), and for a script the scheduler ran its name
 /// alone (`by script:nightly (…)`). A name holds no blank in either version
-/// (`invalid user name`), a script's may.
-const ROS_BY: &str = r" by (?:script:(?P<script>[^()]*?)|(?:(?P<via>[a-z][\w-]*):)?(?P<by>[^\s()@/:+]+)(?:\+[^\s()@/]*)?(?:@(?P<from>[^\s()/]*))?(?:/[^()]*?)?)(?: \(.*\))?\s*$";
+/// (`invalid user name`), a script's may. Where the command ends with a
+/// secret, what stands for it has taken the closing bracket along.
+const ROS_BY: &str = r" by (?:script:(?P<script>[^()]*?)|(?:(?P<via>[a-z][\w-]*):)?(?P<by>[^\s()@/:+]+)(?:\+[^\s()@/]*)?(?:@(?P<from>[^\s()/]*))?(?:/[^()]*?)?)(?: \(.*(?:\)|<secret:[^<>]*>))?\s*$";
 
 /// What was done to the configuration. RouterOS has no one wording for it:
 /// `filter rule added`, `changed snmp settings`, `new script scheduled`,
@@ -510,7 +512,7 @@ fn routeros() -> Vec<LogRule> {
             "builtin.routeros.full_user",
             "RouterOS: a user was given full rights",
             &format!(
-                r"{ROS_SYSTEM}user {account} (?:added|changed) by (?:script:[^()]*?|(?:[a-z][\w-]*:)?(?P<by>[^\s()@/:+]+)[^\s()]*) \([^()]*/user (?:add|set) (?:.* )?group=full\b.*\)\s*$"
+                r"{ROS_SYSTEM}user {account} (?:added|changed) by (?:script:[^()]*?|(?:[a-z][\w-]*:)?(?P<by>[^\s()@/:+]+)[^\s()]*) \([^()]*/user (?:add|set) (?:.* )?group=full\b.*(?:\)|<secret:[^<>]*>)\s*$"
             ),
             alert("high", "User {account} was given full rights"),
             "system,info user intruder added by ssh-cmd:admin@192.0.2.10 (*4 = /user add group=full name=intruder)",
@@ -748,6 +750,11 @@ mod tests {
         assert!(clearing >= 4, "the neighbour rules lost their opposites");
     }
 
+    /// A new user is two things: a change of the configuration, which has a
+    /// backup made, and who may do what from now on, which is an alert.
+    const A_CHANGE: &str = "builtin.routeros.config_changed";
+    const ALSO_A_CHANGE: &[&str] = &["builtin.routeros.full_user", "builtin.routeros.user_added"];
+
     #[test]
     fn rules_do_not_match_each_others_lines() {
         let rules = builtins();
@@ -767,7 +774,9 @@ mod tests {
                     (*counting == rule.id && *counted == other.id)
                         || (*counting == other.id && *counted == rule.id)
                 });
-                if counted {
+                let also_a_change =
+                    rule.id == A_CHANGE && ALSO_A_CHANGE.contains(&other.id.as_str());
+                if counted || also_a_change {
                     continue;
                 }
                 assert!(

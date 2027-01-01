@@ -10,6 +10,7 @@
 //! going to change on its own.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::Ordering;
 
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
@@ -73,8 +74,9 @@ pub async fn apply(app: &App) -> AppResult<()> {
         }
     };
     let udp = SocketAddr::new(bind, settings.syslog.udp_port);
-    let tcp =
-        (settings.syslog.tcp_port != 0).then(|| SocketAddr::new(bind, settings.syslog.tcp_port));
+    let wants_tcp =
+        settings.syslog.tcp_port != 0 || state.syslog.any_tcp_port.load(Ordering::Relaxed);
+    let tcp = wants_tcp.then(|| SocketAddr::new(bind, settings.syslog.tcp_port));
 
     let (server, messages) = match SyslogServer::start(udp, tcp).await {
         Ok(started) => started,
@@ -209,6 +211,19 @@ pub fn listening(app: &App) -> Vec<String> {
         .lock()
         .listening
         .clone()
+}
+
+/// Listen on TCP at whichever port is free when `tcp_port` is 0, from the
+/// next start on; [`bound_port`] says which one it was.
+///
+/// In the settings 0 means "not over TCP", so they have no word for this. A
+/// test that wants a port nobody else has must not look for one first and
+/// name it afterwards: another program may take it in between.
+pub fn take_any_tcp_port(app: &App) {
+    app.state::<LogsState>()
+        .syslog
+        .any_tcp_port
+        .store(true, Ordering::Relaxed);
 }
 
 /// The UDP port actually bound, which is not the configured one when the

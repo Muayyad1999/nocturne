@@ -624,11 +624,7 @@ async fn forwarder() {
     // A collector that is not there: every attempt is refused at once, and
     // the forwarder waits a second, then two, between them — holding what
     // it took, with the rest in its queue.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_closed, gone) = a_port_that_refuses();
     let saved = app
         .rpc(
             "logs.forward.save",

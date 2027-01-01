@@ -1153,7 +1153,7 @@ async fn the_trap_receiver_follows_its_settings_and_says_why_it_cannot_bind() {
     );
 
     // Hold a port, then ask the receiver for it.
-    let taken = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let taken = a_port_nobody_is_given().await;
     let port = taken.local_addr().unwrap().port();
     let wanted = json!({"section": "logs", "value": {"traps": {"enabled": true, "port": port, "bind": "127.0.0.1"}}});
     app.rpc("settings.set", wanted.clone()).await.unwrap();

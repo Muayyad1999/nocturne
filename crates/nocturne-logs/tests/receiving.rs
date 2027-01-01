@@ -241,7 +241,7 @@ async fn the_receiver_stays_off_until_asked_and_says_why_it_cannot_bind() {
     );
 
     // Hold a port, then ask the receiver for it.
-    let taken = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let taken = a_port_nobody_is_given().await;
     let port = taken.local_addr().unwrap().port();
     app.rpc(
         "settings.set",

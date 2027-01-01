@@ -260,41 +260,59 @@ pub async fn set_address(app: &App, device_id: &str, address: &str) {
     .expect("the address is set");
 }
 
-/// A port nothing is using right now. `tcp_port: 0` means "no TCP listener"
-/// in the settings, so a test that wants one has to name a port; the caller
-/// below copes with it having been taken in between.
-async fn free_tcp_port() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a free port");
-    let port = listener.local_addr().expect("an address").port();
-    drop(listener);
-    port
-}
-
-/// Switch the receiver on (UDP on an ephemeral port, TCP on a free one) and
-/// wait until it is bound. Returns `(udp_port, tcp_port)`.
-pub async fn start_receiver(app: &App) -> (u16, u16) {
-    let mut status = Value::Null;
-    for _ in 0..5 {
-        let tcp = free_tcp_port().await;
-        app.rpc(
-            "settings.set",
-            json!({"section": "logs", "value": {"syslog": {"enabled": true, "udp_port": 0, "tcp_port": tcp, "bind": "127.0.0.1"}}}),
-        )
-        .await
-        .expect("the settings are stored");
-        status = wait_for(app, "the receiver to bind or refuse", |status| {
-            status["syslog"]["listening"]
-                .as_array()
-                .is_some_and(|listening| listening.len() == 2)
-                || !status["syslog"]["error"].is_null()
-        })
-        .await;
-        if status["syslog"]["error"].is_null() {
-            break;
+/// A UDP socket of 127.0.0.1 on a port no program is given that asks for any.
+///
+/// For a test that lets go of a port and wants it back: one out of the range
+/// the system hands out may go to somebody else in between. Those ranges
+/// begin at 32768 (Linux) and 49152 (Windows, macOS).
+pub async fn a_port_nobody_is_given() -> UdpSocket {
+    let first = 20_000 + (std::process::id() % 10_000) as u16;
+    for port in first..first + 200 {
+        if let Ok(socket) = UdpSocket::bind(("127.0.0.1", port)).await {
+            return socket;
         }
     }
+    panic!("none of two hundred ports from {first} on is free");
+}
+
+/// A TCP port of 127.0.0.1 that refuses every connection for as long as the
+/// socket returned with it is kept: it is bound, so that no other program
+/// gets the port, and does not listen.
+pub fn a_port_that_refuses() -> (socket2::Socket, u16) {
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )
+    .expect("a socket");
+    let any: std::net::SocketAddr = "127.0.0.1:0".parse().expect("an address");
+    socket.bind(&any.into()).expect("a port");
+    let port = socket
+        .local_addr()
+        .ok()
+        .and_then(|address| address.as_socket())
+        .expect("an address")
+        .port();
+    (socket, port)
+}
+
+/// Switch the receiver on, each of UDP and TCP on a port the system gives it,
+/// and wait until it is bound. Returns `(udp_port, tcp_port)`.
+pub async fn start_receiver(app: &App) -> (u16, u16) {
+    nocturne_logs::syslog::take_any_tcp_port(app);
+    app.rpc(
+        "settings.set",
+        json!({"section": "logs", "value": {"syslog": {"enabled": true, "udp_port": 0, "tcp_port": 0, "bind": "127.0.0.1"}}}),
+    )
+    .await
+    .expect("the settings are stored");
+    let status = wait_for(app, "the receiver to bind or refuse", |status| {
+        status["syslog"]["listening"]
+            .as_array()
+            .is_some_and(|listening| listening.len() == 2)
+            || !status["syslog"]["error"].is_null()
+    })
+    .await;
     assert!(
         status["syslog"]["error"].is_null(),
         "the receiver did not start: {status:#}"

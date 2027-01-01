@@ -670,7 +670,8 @@ async fn routeros_has_its_own_burst_and_flap_rules() {
     let app = &lab.app;
     let mut events = app.subscribe();
 
-    let failure = "<131>system,error,critical login failure for user root from 10.0.0.1 via telnet";
+    let failure =
+        "<131>system,error,critical login failure for user root from 10.0.0.99 via telnet";
     receive(app, &repeated(failure, 7, T0));
     assert!(
         of_rule(
@@ -685,7 +686,7 @@ async fn routeros_has_its_own_burst_and_flap_rules() {
         "builtin.routeros.login_burst",
     );
     assert_eq!(bursts.len(), 1, "{bursts:#?}");
-    assert_eq!(bursts[0]["instance"], json!("10.0.0.1"));
+    assert_eq!(bursts[0]["instance"], json!("10.0.0.99"));
 
     let down = "<134>interface,info ether1 link down";
     receive(app, &repeated(down, 5, T0 + 20_000));

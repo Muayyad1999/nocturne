@@ -178,6 +178,8 @@ pub struct SyslogState {
     /// trail. One entry per device, not one per batch: the simulator hands
     /// lines over many times a second.
     pub lab_devices: Mutex<HashSet<String>>,
+    /// See [`crate::syslog::take_any_tcp_port`].
+    pub any_tcp_port: AtomicBool,
 }
 
 impl SyslogState {

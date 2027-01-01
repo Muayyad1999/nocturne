@@ -777,23 +777,24 @@ async fn a_collector_that_was_moved_or_switched_off_and_on_still_knows_what_its_
         (&json!([100]), &json!(1))
     );
 
-    // A port of its own choosing would be "port 0" again, which is what the
-    // collector already runs with: it is given a number.
-    let free = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let moved = free.local_addr().unwrap().port();
-    drop(free);
+    // Port 0 again, and the system gives it another one; what makes it move
+    // is the address.
     app.rpc(
         "settings.set",
-        json!({"section": "logs", "value": {"flows": {"port": moved}}}),
+        json!({"section": "logs", "value": {"flows": {"bind": "0.0.0.0"}}}),
     )
     .await
     .unwrap();
-    wait_for(app, "the collector on its new port", |status| {
+    let status = wait_for(app, "the collector on its new port", |status| {
         status["flows"]["listening"][0]
             .as_str()
-            .is_some_and(|bound| bound.ends_with(&format!(":{moved}")))
+            .is_some_and(|bound| bound.contains("0.0.0.0:"))
     })
     .await;
+    let moved: u16 = status["flows"]["listening"][0]
+        .as_str()
+        .and_then(|bound| bound.rsplit(':').next()?.parse().ok())
+        .expect("a port");
 
     // The template again, as the exporter repeats it, and a record; not the
     // options.
@@ -1396,7 +1397,7 @@ async fn the_collector_follows_its_settings_and_says_why_it_cannot_bind() {
     set_address(app, &lab.id("SW1"), "127.0.0.1").await;
 
     // Hold a port, then ask the collector for it.
-    let taken = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let taken = a_port_nobody_is_given().await;
     let port = taken.local_addr().unwrap().port();
     let wanted = json!({"section": "logs", "value": {"flows": {"enabled": true, "port": port, "bind": "127.0.0.1"}}});
     app.rpc("settings.set", wanted).await.unwrap();

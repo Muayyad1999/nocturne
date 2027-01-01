@@ -120,10 +120,14 @@ async fn router_at(address: &str, identity: &str, interfaces: Value) -> (Lab, St
 /// The signals the lines raise, each line an hour after the one before, so
 /// that no throttle and no threshold joins two of them.
 fn signals_of(app: &App, source: &str, lines: &[&str]) -> Vec<(String, Value)> {
+    signals_from(app, source, lines, T0)
+}
+
+fn signals_from(app: &App, source: &str, lines: &[&str], from: i64) -> Vec<(String, Value)> {
     let mut events = app.subscribe();
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        receive(app, &[(line, source, T0 + index as i64 * HOUR)]);
+        receive(app, &[(line, source, from + index as i64 * HOUR)]);
         for signal in drained(&mut events, "logs.signal") {
             if signal["kind"] != json!("cleared") {
                 found.push((line.to_string(), signal));
@@ -190,12 +194,12 @@ async fn a_routers_own_log_is_read_whole_and_dated_by_the_routers_clock() {
             .find(|entry| entry["message"] == json!("twice"))
             .unwrap();
         assert_eq!(twice["severity"], json!(3));
-        assert_eq!(twice["body"]["mnemonic"], json!("script-3"));
+        assert_eq!(twice["body"]["mnemonic"], json!("script"));
         assert_eq!(twice["body"]["ts_source"], json!("device"));
         assert!(
             entries
                 .iter()
-                .any(|entry| entry["message"] == json!("  line three"))
+                .any(|entry| entry["message"] == json!("line three"))
         );
         assert!(
             pulled["note"].as_str().unwrap().contains("clock is"),
@@ -466,6 +470,7 @@ async fn a_new_user_with_full_rights_is_an_alert_of_its_own() {
 #[tokio::test]
 async fn what_somebody_types_as_a_user_name_is_no_change_and_no_link() {
     let (lab, _) = router_at("10.213.7.2", "edge", json!([])).await;
+    let mut at = T0;
     for name in [
         "dns changed by admin",
         "system,info dns changed by admin",
@@ -478,7 +483,8 @@ async fn what_somebody_types_as_a_user_name_is_no_change_and_no_link() {
                 "<27>Jan  1 05:50:39 edge login failure for user {name} from 192.0.2.9 via ssh"
             ),
         ] {
-            let signals = signals_of(&lab.app, "10.213.7.2", &[&line]);
+            at += HOUR;
+            let signals = signals_from(&lab.app, "10.213.7.2", &[&line], at);
             let kinds: Vec<&Value> = signals.iter().map(|(_, signal)| &signal["kind"]).collect();
             assert_eq!(kinds, [&json!("login_failure")], "{line}");
             assert_eq!(
@@ -752,12 +758,17 @@ async fn a_port_switched_on_without_a_cable_stays_down() {
 
         send_datagrams("127.0.0.1", port, std::slice::from_ref(up_without_link)).await;
         wait_until_traps_settled(app, 2).await;
+        // An alert is held for the minute it was raised in, so that a port
+        // that bounces is one alert. The minute passes; the wall clock is
+        // moved, not waited for.
+        nocturne_logs::rules::sweep(app, nocturne_app::util::now_ms() + 61_000);
         settle().await;
         assert_eq!(monitor.open_keys().len(), 1, "{}", version.name);
         assert_eq!(monitor.clear_calls(), 0, "{}", version.name);
 
         send_datagrams("127.0.0.1", port, std::slice::from_ref(up)).await;
         wait_until_traps_settled(app, 3).await;
+        nocturne_logs::rules::sweep(app, nocturne_app::util::now_ms() + 61_000);
         eventually("the alert to end", || monitor.open_keys().is_empty()).await;
     }
 }

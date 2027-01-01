@@ -1009,11 +1009,7 @@ async fn a_batch_a_forwarder_is_trying_again_still_counts_against_its_queue() {
     let app = &lab.app;
     // Nothing listens there: every attempt is refused at once, and the
     // forwarder waits a second, then two, before the next — holding the batch.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let (_closed, gone) = a_port_that_refuses();
     let forwarder = save(
         app,
         json!({"name": "Gone", "kind": "syslog_tcp", "host": "127.0.0.1", "port": gone, "streams": ["syslog"]}),
