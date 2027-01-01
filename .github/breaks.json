@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the same once writes twice after a restart",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "Some(once) => step::answered(app.store(), once, step.ops_hash()),",
+  "new": "Some(once) => step::answered(app.store(), once, step.ops_hash()).map(|known| known.filter(|_| false)),",
+  "test": "cargo test -p nocturne-places --test places sent_twice"
+ },
+ {
+  "name": "a deleted lab leaves its records",
+  "file": "crates/nocturne-places/src/door/follow.rs",
+  "old": "(\"labs.changed\", what) if what[\"reason\"] == \"deleted\" => clear_up(&app).await,",
+  "new": "(\"labs.changed\", what) if what[\"reason\"] == \"gone\" => clear_up(&app).await,",
+  "test": "cargo test -p nocturne-places --test places labs::"
+ }
+]
