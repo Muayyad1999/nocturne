@@ -1045,7 +1045,7 @@ pub fn dhcp_served(store: &Store, scope: &str, block: &Net) -> AppResult<Vec<Dhc
         )?;
         let rows = statement.query_map(
             params![scope, block.family, block.key(), block.last_key()],
-            |row| read_body(row),
+            read_body,
         )?;
         rows.collect()
     })

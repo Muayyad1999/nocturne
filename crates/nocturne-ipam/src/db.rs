@@ -731,18 +731,18 @@ pub fn interface_observations(store: &Store, scope: &str) -> AppResult<Vec<Obser
     })
 }
 
+/// By the key, which has an index: a sync asks this of every address that
+/// changed hands, and by its text each question reads the whole network. The
+/// strongest evidence first: an address configured on an interface says more
+/// than one that merely answered.
+const SIGHTINGS_OF_ONE: &str = "
+SELECT body FROM ipam_observation WHERE scope = ?1 AND family = ?2 AND ip_key = ?3
+ ORDER BY CASE kind WHEN 'interface' THEN 0 ELSE 1 END, device_id, interface";
+
 pub fn observations_of_ip(store: &Store, scope: &str, ip: &str) -> AppResult<Vec<Observation>> {
     let address = net::addr(ip)?;
     store.with(|conn| {
-        let mut statement = conn.prepare_cached(
-            // By the key, which has an index: a sync asks this of every
-            // address that changed hands, and by its text each question reads
-            // the whole network. The strongest evidence first: an address
-            // configured on an interface says more than one that merely
-            // answered.
-            "SELECT body FROM ipam_observation WHERE scope = ?1 AND family = ?2 AND ip_key = ?3
-              ORDER BY CASE kind WHEN 'interface' THEN 0 ELSE 1 END, device_id, interface",
-        )?;
+        let mut statement = conn.prepare_cached(SIGHTINGS_OF_ONE)?;
         let rows = statement.query_map(
             params![scope, address.family, address.key()],
             observation_of,
@@ -1053,6 +1053,20 @@ mod tests {
             status: Status::Active,
             ..AddressRecord::default()
         }
+    }
+
+    #[test]
+    fn what_was_seen_on_one_address_is_found_without_reading_all_the_others() {
+        let plan: String = store()
+            .with(|conn| {
+                conn.query_row(
+                    &format!("EXPLAIN QUERY PLAN {SIGHTINGS_OF_ONE}"),
+                    params!["", 4, "0a010a0a"],
+                    |row| row.get(3),
+                )
+            })
+            .unwrap();
+        assert!(plan.contains("ip_key=?"), "{plan}");
     }
 
     #[test]
