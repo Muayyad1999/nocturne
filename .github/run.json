@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-suite --features isp", "cargo clippy -p nocturne-suite --all-targets --features isp -- -D warnings", "cargo clippy -p nocturne-places -p nocturne-cabling -p nocturne-app -p nocturne-suite -p nocturne-assistant --all-targets -- -D warnings", "cargo test -p nocturne-places -p nocturne-cabling"], "tests": [], "keep": []}
