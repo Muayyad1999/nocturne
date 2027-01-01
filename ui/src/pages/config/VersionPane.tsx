@@ -402,7 +402,8 @@ function VersionFacts({
       <div>
         <dt>Size</dt>
         <dd>
-          {plural(version.lines, 'line')}, {formatBytes(version.bytes)}
+          {plural(version.lines, 'line')}
+          {version.bytes === undefined ? '; the text cannot be read any more' : `, ${formatBytes(version.bytes)}`}
           <code className={styles.sha} title={`Checksum ${version.sha256}`}>
             {version.sha256.slice(0, 12)}
           </code>

@@ -104,7 +104,9 @@ pub struct ConfigVersion {
     pub kind: String,
     pub sha256: String,
     pub lines: u32,
-    pub bytes: u64,
+    /// How large the text is. Absent when it cannot be read any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
     /// When this content was first fetched.
     pub first_seen: i64,
     /// When a fetch last returned exactly this content.
@@ -201,13 +203,21 @@ fn from_row(app: &App, mut row: db::VersionRow) -> AppResult<ConfigVersion> {
     }
     // A version the change pipeline stored has no metadata yet: measure it once.
     let bytes = match row.bytes {
-        Some(bytes) => bytes,
-        None => {
-            let (_, text) = app.store().config_get(row.id)?;
-            let bytes = text.len() as u64;
-            db::record(app.store(), row.id, row.taken_at, bytes)?;
-            bytes
-        }
+        Some(bytes) => Some(bytes),
+        None => match app.store().config_get(row.id) {
+            Ok((_, text)) => {
+                let bytes = text.len() as u64;
+                db::record(app.store(), row.id, row.taken_at, bytes)?;
+                Some(bytes)
+            }
+            Err(err) if err.code == "not_found" => return Err(err),
+            // One damaged text must not take along the history it stands in,
+            // nor the list of all the devices.
+            Err(err) => {
+                tracing::warn!(%err, version = row.id, "the size of a stored version is not known");
+                None
+            }
+        },
     };
     Ok(ConfigVersion {
         changes: changes_of(&row),
@@ -439,6 +449,10 @@ fn count_later(app: &App, mut ids: Vec<i64>) {
                 let mut counter = Counter::new(&worker);
                 let mut device_ids = BTreeSet::new();
                 for id in ids {
+                    // What is left is counted when somebody looks at the list again.
+                    if worker.shutdown_token().is_cancelled() {
+                        break;
+                    }
                     let version = match get(&worker, id) {
                         Ok(version) => version,
                         // Deleted while it was waiting: nobody asks about it any more.
@@ -683,7 +697,10 @@ pub fn pin(app: &App, version_id: i64, reason: &str) -> AppResult<ConfigVersion>
         ));
     }
     let version = get(app, version_id)?;
-    db::pin(app.store(), version_id, &reason, now_ms())?;
+    // Deleted since it was looked at: nobody is told that it is kept.
+    if !db::pin(app.store(), version_id, &reason, now_ms())? {
+        return Err(not_found(version_id));
+    }
     app.audit(
         "config.pin",
         Some(&version.device_id),

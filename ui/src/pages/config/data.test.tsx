@@ -11,6 +11,7 @@ import {
   useCompare,
   useConfigText,
   useCoverage,
+  useDeleteVersions,
   useDiff,
   useHistory,
   usePin,
@@ -113,7 +114,8 @@ describe('secrets in clear', () => {
     await show(texts);
     expect(engine.calls).toHaveLength(4);
     for (const device_id of ['d3', 'd4']) happens('config.changed', { device_id });
-    happens('config.deleted', { device_ids: ['d3'], version_ids: [1] });
+    // Old versions of the very device: its newest is the text on screen all the same.
+    happens('config.deleted', { device_ids: ['d1', 'd3'], version_ids: [1] });
     happens('config.pinned', { device_id: 'd1', version_id: 7, pinned: true });
     happens('jobs.changed', { kind: 'config.backup', state: 'succeeded' });
     await wait(500);
@@ -146,6 +148,21 @@ describe('secrets in clear', () => {
       ['config.diff', true],
       ['config.compare', undefined],
     ]);
+  });
+
+  it('are not read again because old versions were deleted', async () => {
+    engine.answer = () => [];
+    let remove: () => void = () => undefined;
+    await show(() => {
+      texts();
+      useHistory('d1', 'running');
+      const mutation = useDeleteVersions();
+      remove = () => mutation.mutate({ version_ids: [3] });
+    });
+    const before = engine.calls.length;
+    act(() => remove());
+    await wait(500);
+    expect(engine.calls.slice(before).map(([method]) => method)).toEqual(['config.delete', 'config.versions']);
   });
 
   it('are not read again because the version was pinned', async () => {

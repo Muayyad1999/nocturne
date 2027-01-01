@@ -253,6 +253,14 @@ describe('a version', () => {
     expect(title()).toContain('Version 4');
   });
 
+  it('whose text cannot be read any more has no size, and says why', async () => {
+    engine.listed = [version(4, { bytes: undefined }), version(3)];
+    await open('/config/history?device=d1');
+    expect(words()).toContain('115 lines; the text cannot be read any more');
+    await click(list(3));
+    expect(words()).toContain('115 lines, 4 KiB');
+  });
+
   it('that could not be asked for is not said to have been deleted', async () => {
     engine.refusal = new RpcError('unavailable', 'The engine did not answer.');
     engine.byId = { 50: version(4, { id: 50, number: 1, previous_id: undefined }) };
