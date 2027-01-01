@@ -800,6 +800,7 @@ mod tests {
             name: name.into(),
             status: "active".into(),
             interfaces: ports.iter().map(|port| port.to_string()).collect(),
+            ..Vlan::default()
         }
     }
 
