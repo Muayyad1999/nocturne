@@ -269,18 +269,20 @@ deleted, so finding it is the record that this step has run. When it is not
    this does not quietly stop, every alert rule whose `notify` list names
    channels, and not `builtin.screens`, gets `builtin.screens` added to it.
    Rules with an empty list already reach it.
-2. If any rule was changed: one audit entry, `alert.rule.screens_added`,
+2. If there is any such rule: one audit entry, `alert.rule.screens_added`,
    "Added the built-in screen channel to N alert rules that name their own
    channels, so that the desktop keeps showing what it showed", with the rule
-   ids; and `monitor.status_changed {what: "rules"}`.
+   ids, written before the rules are; and `monitor.status_changed {what:
+   "rules"}` after them.
 3. The built-in channel is written, and `monitor.status_changed {what:
    "channel", channel_id: "builtin.screens"}` published.
 
-The channel is written last, so a start interrupted in between repeats the
-step: it finds nothing left to add, and at worst the audit entry is written
-twice. A person can take the channel off any rule afterwards, and it is never
-added again. A fresh installation has no rule that names channels, so it gets
-the channel and no audit entry.
+The audit entry is written first and the channel last, so a start interrupted
+in between repeats the step and finds only what is left to add: at worst there
+is an entry too many, and never a changed rule that no entry names. A person
+can take the channel off any rule afterwards, and it is never added again. A
+fresh installation has no rule that names channels, so it gets the channel and
+no audit entry.
 
 Every app that starts has the built-in channel from now on — every test
 harness included, since `AppBuilder::build` runs the starters. Two existing
@@ -371,8 +373,17 @@ smallest difference between its own clock when an event arrived and that
 event's `at` (the network only ever adds to it), and reads engine time as its
 own clock minus that difference (`clock.ts`). Until an event has arrived it
 takes the difference as zero. In the desktop the engine is in the same
-process and the difference is a few milliseconds. Quiet hours and "muted
-until" are times of day on this screen's own clock (Decision 5).
+process and the difference is a few milliseconds. When either clock is set —
+an event stamped more than a second before the last one, or a clock here that
+moved otherwise than the time that passed — the differences seen before that
+are thrown away: kept for their ten minutes, they would make a new notice look
+minutes old, and one without repeats would never be heard. An alert announced
+at a moment still to come — more than five seconds of it — says that this
+screen's clock is behind and no event has told it so yet (the page has just
+opened, or the clock was set back): it is on the strip and makes no sound until
+the engine's next event says what time it is, or every alert open for an hour
+would sound as a new one. Quiet hours and "muted until" are times of day on
+this screen's own clock (Decision 5).
 
 ### Sounds
 
@@ -408,18 +419,27 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   may run only once a minute after five minutes (Chromium throttles them;
   whether a desktop window hidden in the tray is throttled the same way is a
   check by hand): at the default of 60 s every slot still falls inside its
-  window; at 30 s every other slot may pass in silence.
+  window; at 30 s every other slot may pass in silence. A look that comes so
+  late plays what is due at once: a burst's two seconds would be another
+  minute there, and the slot over.
 * **Stops** at once, on every screen, when the alert is acknowledged,
-  resolved or snoozed (its `alerts.changed`); a snoozed alert's slots pass
-  in silence, and the slots still ahead when `snoozed_until` passes sound —
-  no event says that a snooze ended, so each screen watches `snoozed_until`
-  in engine time. **Silence here** stops it on this screen only.
+  resolved or snoozed (its `alerts.changed`) — also in the middle of its
+  sound and of its line, once every alert they are for has been answered; a
+  line that also names what nobody can answer (a resolved notice, a test) is
+  said to its end. A snoozed alert's slots pass in silence, and the slots
+  still ahead when `snoozed_until` passes sound — no event says that a snooze
+  ended, so each screen watches `snoozed_until` in engine time. **Silence
+  here** stops it on this screen only.
 * **The cap.** After the last slot the strip says "Sound stopped after the
   channel's 10 rings; still firing, not acknowledged". The signs stay.
 * **Bursts.** Everything due within 2 s is one sound — the worst severity's
-  — and one spoken line. At most 12 sounds start in a minute; what the limit
-  holds back is counted on the strip ("4 alerts made no sound: too many at
-  once").
+  — and one spoken line, for the alerts as they are when it plays. At most 12
+  sounds start in a minute — and one for something worse than all of those: a
+  dozen chimes for a site that comes back must not use up the siren of the
+  core switch that goes down after it. What the limit holds back is counted on
+  the strip ("4 alerts made no sound: too many at once"). A person's own sound
+  can still be playing when the next burst is due: one for something worse goes
+  on and stands for both, any other gives way to the new one.
 
 ### Quiet hours, mute, silence here
 
@@ -429,13 +449,19 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   07:00 on Friday is quiet until Saturday 07:00. On the night the clocks
   change a quiet period can be an hour longer or shorter. During them the
   channel's alerts make no sound and no speech, unless `keep: critical` and
-  the alert is critical; everything visual goes on. The status item says
+  the alert is critical; everything visual goes on. That an alert is over is
+  never heard in quiet hours, a critical one's end included: whoever keeps
+  critical alerts is woken by one once, and not again to hear that it has
+  ended. The status item says
   "Quiet hours until 07:00" when every enabled channel this screen listens
   to is in its quiet hours, and its detail names those that are.
 * **Mute** is this screen's: 15 minutes, an hour, four hours, or until
   unmuted by hand — from the strip's **Mute here**, the command palette, or
   Settings → This screen. It silences sound and speech; the strip, the signs
-  and system notifications go on.
+  and system notifications go on. A timed mute with more than four hours left
+  was chosen on a clock that has been put right since, and is over: a computer
+  whose battery is empty starts in another year, and would be silent until
+  that year came.
 * **Silence here** on the strip stops that alert's repeats on this screen
   and nowhere else, until the alert resolves; the line then offers **Dismiss
   here**. It is a convenience of the screen and is not recorded in the
@@ -473,7 +499,7 @@ the instance, the value and an acknowledgement note are never in either.
 |---|---|---|
 | Firing | "Critical alert: Device down." — with the device: "Critical alert on CORE-SW1: Device down." | "Critical alert" / "Device down" — with the device: "Critical alert on CORE-SW1" / "Device down" |
 | Resolved | "Resolved: Device down." — with the device: "Resolved on CORE-SW1: Device down." | none, as today |
-| More than three due at once | "5 new alerts, 2 critical." | one each; in the desktop the gap applies (below) |
+| More than three due at once | "5 new alerts, 2 critical." — with resolved ones among them: "5 new alerts, 2 critical. 4 alerts resolved." | one each for the first three, then one count; in the desktop the gap applies (both below) |
 | A test | "This is a test of the screen channel Nocturne screens. No device is in trouble." | "Nocturne test notification" / "A test of the screen channel Nocturne screens. No device is in trouble." |
 
 Speech uses the platform's own synthesis, through the Web Speech API
@@ -483,7 +509,12 @@ Speech uses the platform's own synthesis, through the Web Speech API
   text to an online service (in Chrome, the voices named "Google …"); such a
   voice is never chosen, listed or used. Where there is no local voice,
   speech is unavailable on this screen and its settings say so.
-* One line at a time; at most one waits, and a newer burst replaces it.
+* A line is said when the sound it came with has ended, or its first words
+  would be lost under a siren — after three seconds at most: a person's own
+  sound of fifteen is not waited for.
+* One line at a time; at most one waits behind it, and a newer burst replaces
+  that one. A line that only waits for its sound has its turn already and is
+  not replaced, or nothing would be said while alerts keep coming.
   Repeats are sound only. The voice is this screen's choice (by `voiceURI`),
   else the first local voice whose language is English (the interface is in
   English), and the volume is this screen's. Nothing spoken is logged or sent
@@ -497,6 +528,13 @@ Speech uses the platform's own synthesis, through the Web Speech API
   by one line while something rings and covers nothing — not a header
   button, not what a person or a test was about to click — and it stays one
   line however many alerts ring, so the page moves once, not once per alert.
+  In a window of 760 pixels or less it is two lines, always: what the alert
+  is, and below it what can be done about it; on one line its buttons would
+  leave no room for its name. (While sound waits for a click, or while the
+  limit of sounds holds alerts back, a phone may need a third.) In a window of
+  about 1100 pixels or less what stands after the alert's buttons is cut to "13
+  more" and "4 alerts made no sound", or a storm would leave its name no room
+  there either.
   It names the alert that matters most (the worst, then the newest): the
   severity as icon and word, the title, the device and its `LAB` mark, and a
   status — "rang here 3 of 10 times · 4 min ago", "sound stopped after the
@@ -508,16 +546,32 @@ Speech uses the platform's own synthesis, through the Web Speech API
   **Acknowledge…**, **Silence here** (then **Dismiss here**), **Open**
   (Monitoring → Alerts with `?alert=<id>`, which opens its drawer) and
   **Mute here** (15 minutes, an hour, four hours, until unmuted). A press on
-  the line in the half second after it changed does nothing, so a click
-  aimed at what was there acknowledges nothing. A resolved alert's line reads
-  "Resolved" for ten seconds and goes; a test takes the line for ten seconds
-  — "Test of Nocturne screens — no device is in trouble", with Dismiss — and
-  the line goes back to what rings.
+  an alert's own buttons in the half second after its line changed does
+  nothing, so a click aimed at what was there acknowledges nothing. The first
+  click on a page turns sound on and does what its button says as well: that
+  sound no longer waits is not a change of the line. **Mute
+  here** and the list belong to no one alert and always answer, so that a
+  storm that changes the line every moment takes neither away. A resolved
+  alert's line waits behind whatever rings, reads "Resolved" for ten seconds
+  and goes; a test takes the line for ten seconds — "Test of Nocturne screens
+  — no device is in trouble", with why this screen makes no sound for it when
+  it makes none, and Dismiss — and the line goes back to what rings.
 * **Acknowledge…** opens the strip's own small dialog (`AckDialog.tsx`: the
   alert, an optional note, Acknowledge and Cancel) and calls `alerts.ack
   {id, note}`. `Esc` and Cancel acknowledge nothing. (The Alerts tab's row
   action acknowledges without a note and lives in a page the shell does not
-  import; this dialog is the strip's.)
+  import; this dialog is the strip's.) The focus opens on the note, which is
+  described by the alert, so that a screen reader says which one it is. When
+  somebody else answers while it is open, or it resolves, the dialog says so
+  and offers only to close. So it does when the engine refuses the answer
+  because another came first (`conflict` with `details: {by, at, note}`; the
+  engine's part comes with the last delivery): "Sara acknowledged this alert
+  at 14:30: “replacing the PSU”. Theirs stands, and yours was not recorded.",
+  and not as an error. This screen stops ringing when the engine has answered,
+  not only when its event arrives: the stream can be down while calls work. An
+  acknowledgement that fails after its dialog was closed is told by a toast. A
+  `conflict` says that the alert is not waiting for an answer any more, so what
+  is firing is read again.
 * **Under a dialog or a drawer** the strip, inside the application's root,
   is inert like the rest of the page (`ui/src/design/overlay/layers.ts`): it
   is still seen, the sound still plays, and it is usable again when the
@@ -542,17 +596,29 @@ Speech uses the platform's own synthesis, through the Web Speech API
   granted permission — from a button in its settings, never on load — and
   only in a secure context (HTTPS, `localhost` or `127.0.0.1`): over plain
   HTTP on a network the browser offers none, and the setting says so. One
-  per alert, tagged with the alert's id so a second tab cannot add another;
+  per alert, tagged with the alert's id so a second tab cannot add another —
+  up to three: a site that loses its uplink raises hundreds, and a critical
+  one stays up until somebody closes it. What comes on top, until ten seconds
+  have passed without another, is one count in the desktop's words
+  ("Nocturne" / "397 more alerts need attention"), brought up to date at most
+  every ten seconds and not shown to somebody who is back at the window; an
+  alert worse than all that were shown one by one is still shown by itself.
+  While this screen is muted or the channel's quiet hours hold an alert back,
+  a notification comes without the operating system's own sound, and so does a
+  count whose alerts came before the mute.
   `requireInteraction` for critical; in the words of `notificationWords`; a
   click brings the window forward and opens the alert. In the desktop
   application the page never shows one: the shell does.
 * **The status item** ("Sound", left side, after the alert count): "Sound
   on", "Sound waits for a click", "Muted until 14:30", "Muted", "Quiet hours
-  until 07:00", "Sound off here", "No sound in this browser" (no Web Audio);
-  hidden when this screen listens to no enabled channel. It is an ordinary
-  status item (`useStatusItem`, whose items are buttons, not menus):
-  selecting it opens Settings → This screen — except while it says "Sound
-  waits for a click", when the click itself turns sound on.
+  until 07:00", "Sound off here", "No sound in this browser" (no Web Audio).
+  While the event stream is not open it says **No alerts: not connected**
+  instead of any of these, with the warning tone: no alert can arrive, and
+  "Sound on" would read as being covered. There is no sound for that: a laptop
+  that is closed and opened would beep. It is hidden when this screen listens
+  to no enabled channel. It is an ordinary status item (`useStatusItem`, whose
+  items are buttons, not menus): selecting it opens Settings → This screen —
+  except while it says "Sound waits for a click", when the click itself turns sound on.
 * **The bell** keeps a line for each alert that rang on this screen
   (`notifications.record`, new in `ui/src/design/Toast/toasts.ts`: added to
   the history and the unread count, no toast shown), so a person coming back
@@ -581,8 +647,9 @@ that. Until it has happened:
   context inside that event; once its state is `running` the item reads
   "Sound on", and an alert still ringing then sounds once — a held-back alert
   that is no longer ringing does not;
-* a refused utterance (`error: not-allowed`) and an audio context that stays
-  `suspended` are treated the same way, whatever the reason.
+* an audio context that stays `suspended` is treated the same way, whatever
+  the reason. A refused utterance (`error: not-allowed`) is not: that line is
+  given up, and the sound, which demonstrably plays, goes on.
 
 A reload starts again from "waits for a click". A wall screen that must
 sound after an unattended reload is a browser — the desktop application
@@ -595,7 +662,10 @@ creates the audio context when the page loads; where
 context is made only if it answers `allowed`. If the context does not run,
 the item says "Sound waits for a click: this browser does not allow sound
 before a click here" — and Chromium logs its warning, once, for a choice the
-person made.
+person made. That it was refused is remembered until the page is loaded again
+(`useSoundRefusedAtLoad`): a click lets sound in, but the next unattended
+reload would wait for one again, and Settings says so to whoever opens it
+after that click too.
 
 The desktop application's WebView is built with media autoplay allowed —
 wry's default (`autoplay: true`), which Tauri 2.12 does not change and the
@@ -619,21 +689,39 @@ asks again and waits. Web Locks exist only in a secure context; over plain
 HTTP (a server started with `--allow-insecure-http`) the tabs elect over a
 `BroadcastChannel` named `nocturne.screen` (a heartbeat each second; of the
 tabs whose audio runs, the one clicked last plays, else the one with the
-lowest id). Where neither exists every tab plays, and the settings say so.
-The desktop application has one window and elects nothing. What has been
-played is shared between tabs (`nocturne.screen.heard` in `localStorage`:
-alert id → last slot played, pruned of alerts no longer ringing), so a tab
-that takes over does not play again what another tab played.
+lowest id; a tab answers another's heartbeat, since a hidden tab's own timer
+may run only once a minute and a tab just opened must know at once who
+plays). A browser that has locks and refuses them to the page (site data
+blocked) is treated as one that has none. Where neither exists every tab
+plays, and the settings say so. The desktop application has one window and
+elects nothing. What has been played is shared between tabs
+(`nocturne.screen.heard` in `localStorage`: alert id → the last slot this
+screen is done with, how often it sounded and when, pruned of alerts no longer
+ringing), so a tab that takes over does not play again what another tab
+played. The end of an alert and a test leave no such record: every tab gathers
+them in a burst, and the one that has the role when the burst has come is
+heard. What the browser will not keep there (blocked, or no room left) the
+page remembers itself until it is closed.
 
 ### Reload, reconnect and a screen that was away
 
 On start, on reconnect and after `events.lagged`, the screen reads
 `alerts.list {state: "firing", limit: 2000}` and the channels again and
-rebuilds what rings. It plays only the slot engine time is in, and an alert
+rebuilds what rings; a read that fails is made again, after two seconds and
+then less and less often, up to once a minute. A page may have read them
+before its event stream was open, and no event tells it of an alert raised or
+a channel edited in between, so it reads both again when the stream opens for
+the first time too. It plays only the slot engine time is in, and an alert
 without repeats only if its notice went out in the last two minutes and
 `nocturne.screen.heard` says this screen has not played it. Everything else
 is on the strip in silence, marked "announced at 03:12 while this screen was
 closed". Opening Nocturne never sets off every open alert.
+
+A computer that was asleep (the strip's clock finds more than a minute and a
+half missing, which no browser takes from an open page) reads the alerts again
+before anything it knew from before sounds: somebody else may have had it in
+hand since. What is announced meanwhile sounds as always, and if the engine
+does not answer within ten seconds, what the screen knew stands.
 
 ### A person's own sound
 
@@ -650,7 +738,9 @@ content-security policy changes (with no `media-src`, `default-src 'self'`
 would refuse a `blob:` address). It never leaves the browser: it is not
 uploaded, exported or seen by the engine. Where IndexedDB is not available
 (some private windows) the option says so; a stored file that no longer
-decodes falls back to the channel's sound, and the setting says why.
+decodes falls back to the channel's sound, and the setting says why; one that
+could not be read this time does too, and is asked for again at the next
+alert.
 
 ### Accessibility
 
@@ -665,7 +755,15 @@ decodes falls back to the channel's sound, and the setting says why.
   page's own errors with `getByRole('alert')` across the whole page
   (`ui/tests/automation.spec.ts`), and a second element with that role would
   break them. They say what the strip shows — severity, title, device — to
-  this screen's own screen reader, never the detail.
+  this screen's own screen reader, never the detail; more than three new
+  lines at once are the first of them and how many more. What was said is
+  taken out of its region after ten seconds, or somebody reading the page to
+  its end would find an alert there that is long over.
+* The polite region also says "No alerts: not connected" once a connection
+  that stood has been gone for 30 seconds, and "Connected again: alerts
+  arrive" when it is back: who does not see the status bar learns it there.
+* A name keeps its own direction (`dir="auto"`): one in Arabic is cut at its
+  end, not at its beginning.
 * Severity is an icon and a word, never a colour alone. Nothing flashes
   faster than once a second, no large area flashes, and
   `prefers-reduced-motion` stops the alternation.
@@ -858,6 +956,8 @@ export interface OwnSoundInfo {
   bytes: number;
   duration_ms: number;
   severities: Severity[];
+  /** How often a file of the same name, size and length has taken its place; the tabs of a browser could not tell them apart otherwise. */
+  again?: number;
 }
 
 export type SoundState =
@@ -881,17 +981,33 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
 
 * from `thisScreen.ts`: `useThisScreen()` (the prefs and a setter),
   `useIsDesktop()`, `useSoundState()`, `useLocalVoices()` (voices load
-  late), `playSample(sound: ScreenSound | 'own')` → `Promise<'played' |
-  'waiting_for_click' | 'unavailable'>` (called from a click),
-  `askForBrowserNotifications()` → `Promise<NotificationPermission |
-  'unavailable'>`;
+  late; `null` without speech at all, `[]` without a local voice),
+  `playSample(sound: ScreenSound | 'own')` → `Promise<'played' |
+  'waiting_for_click' | 'unavailable'>` (called from a click; pressed again,
+  the sample starts over), `turnOnSound()` → `Promise<boolean>` (called from
+  a click), `useGate()` → `{state: 'unavailable' | 'waiting' | 'running',
+  reason: 'click' | 'policy' | null}` (whether sound waits, and whether for a
+  click or for the browser's policy), `useSoundRefusedAtLoad()` → `boolean`
+  (whether the browser refused to play without a click when the page was
+  loaded; it stays true after the click), `muteThisScreen(ms | 'manual')` (four
+  hours at most, or until unmuted), `unmuteThisScreen()` and `MUTE_CHOICES`
+  (the four mutes, with their words),
+  `useNotificationAccess()` → `'desktop' | 'insecure' | 'unsupported' |
+  NotificationPermission` and `askForBrowserNotifications()` →
+  `Promise<NotificationPermission | 'unavailable'>`;
+* from `election.ts`: `useElectionMode()` → `'desktop' | 'locks' |
+  'broadcast' | 'every_tab'`, for the settings to say when every tab plays;
 * from `ownSound.ts`: `saveOwnSound(file, severities)` (resolves with
   `OwnSoundInfo`, or rejects with an `Error` whose message is the sentence
-  to show) and `removeOwnSound()`;
+  to show), `removeOwnSound()`, `canKeepOwnSound()`, the limits
+  `OWN_SOUND_MAX_BYTES` and `OWN_SOUND_MAX_MS`, and `useOwnSoundProblem()` →
+  `{problem: string | null}`, why the stored sound does not play;
 * from `speech.ts`: `spokenLine(alert, words, stage)` and
   `notificationWords(alert, words)` → `{title, body}`, where `alert` is
   `Pick<Alert, 'severity' | 'rule_name' | 'device' | 'title'>` and `words`
-  is `Pick<ScreenSettings, 'include_device' | 'include_title'>`.
+  is `Pick<ScreenSettings, 'include_device' | 'include_title'>`; and a
+  test's, `testSpokenLine(name)` and `testNotificationWords(name)`; and
+  `chooseVoice(voices, chosen)`, the voice that will speak.
 
 ## Screens it touches
 
@@ -1092,6 +1208,15 @@ pass fakes.
   `acknowledging_from_the_strip_asks_first_and_sends_the_note`,
   `a_press_in_the_half_second_after_the_line_changed_does_nothing`,
   `critical_lines_are_announced_assertively_with_the_strips_words_and_never_the_detail`
+* `ui/tests/alert-strip.spec.ts` (new, in a real browser): from 360 to 1366
+  pixels the strip, its list and the dialog show the alert, with no button on
+  another; on a phone the page is no wider than the glass
+* `runtime`, `player`, `memory`, `LocalAlerts`, `statusItem`: what goes wrong
+  around all of it — storage that throws, timers that run once a minute, a
+  list or a method that fails, a clock that is set, a break in the
+  connection, two tabs, an answer in the middle of a sound — through a whole
+  screen (`harness.fixture.ts`) on stand-ins for the browser
+  (`fakes.fixture.ts`)
 * `ui/src/app/Header/pageHeader.test.ts` (new): `the_title_mark_and_the_page_title_have_one_writer`
 * `ui/src/design/Toast/toasts.test.ts` (new): `recording_adds_to_the_bell_without_showing_a_toast`
 
@@ -1174,7 +1299,7 @@ server (`monitoring`, `ops`, `overview`, `assistant`) show the strip from now
 on. It sits in the layout, so it covers nothing they click, and its live
 regions carry no role their page-wide `getByRole('alert')` would find.
 Delivery 6 runs the whole suite; a spec the strip still breaks is changed by
-delivery 6, the only one that edits `ui/tests/` — except
+delivery 6, the only one that edits the specs already in `ui/tests/` — except
 `ui/tests/assistant.spec.ts`, which other work is editing now: that one is
 reported, not edited.
 
@@ -1231,7 +1356,7 @@ now (`ui/src/pages/discovery/`), and it edits `docs/dev/spec-ui-pages.md`,
 | # | Delivery | Owns | Needs | Size |
 |---|---|---|---|---|
 | 1 | **Screen channels in the engine** | `crates/nocturne-monitor/src/model.rs`, `notify.rs`, `alerts.rs`; `lib.rs` (one call in `on_start`, after `rules::ensure_builtins`); `src/tests/screens.rs` (new); `src/tests/mod.rs` (`mod screens;`); `src/tests/delivery.rs` (the `json!([])` compared after refused saves) and `src/tests/notifications.rs` (the one-channel count), both made to leave `builtin.screens` out; `docs/dev/features/monitor.md` (Notifications and its struct, the RPC rows of `notify.channels.*` and `alerts.summary`, Events, the sentence about lists and the desktop shell, Tests); `ui/src/api/types/monitor.ts` | nothing | medium |
-| 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `Strip.tsx`, `Strip.module.css`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new) | 1's TypeScript types (they can land first, alone) | large |
+| 2 | **What a screen does** | `ui/src/app/LocalAlerts/` (new: `LocalAlerts.tsx`, `decide.ts`, `schedule.ts`, `clock.ts`, `quiet.ts`, `burst.ts`, `speech.ts`, `sounds.ts`, `synth.ts`, `gate.ts`, `election.ts`, `thisScreen.ts`, `prefs.ts`, `ownSound.ts`, `attention.ts`, `browserNotify.ts`, `runtime.ts`, `player.ts`, `memory.ts`, `severity.ts`, `Strip.tsx`, `Strip.module.css`, `SeverityMark.tsx`, `AckDialog.tsx`, `LiveRegions.tsx`, `statusItem.ts`, `commands.ts`, `types.ts`, `index.ts`, and their tests); `ui/src/app/AppShell.tsx` (`<LocalAlerts />` right after the skip link); `ui/src/app/AppShell.module.css` (the `strip` row in `grid-template-areas` and `grid-template-rows`, and the comment above them); `ui/src/app/Header/pageHeader.ts` and `pageHeader.test.ts` (new: the title mark, and one writer of `document.title`); `ui/src/design/Toast/toasts.ts` and `toasts.test.ts` (new: `notifications.record`); `ui/public/favicon-alert.svg` (new); `ui/src/app/Header/Header.module.css` and `ui/src/app/StatusBar/StatusBar.module.css` (what gives way in a narrow window); `ui/tests/alert-strip.spec.ts` (new) | 1's TypeScript types (they can land first, alone) | large |
 | 3 | **Settings → This screen** | `ui/src/pages/settings/Screen.tsx`, `Screen.module.css`, `Screen.test.tsx` (new); `sections.ts` (one entry: `screen`, "This screen", requires `notify.channels.list`); `index.tsx` (the import and one `BODIES` entry) | 2's first step (below) | small |
 | 4 | **The screen channel in Monitoring** | `ui/src/pages/monitoring/ScreenChannelFields.tsx` (new), `ChannelDrawer.tsx`, `ChannelDrawer.test.tsx`, `channelForm.ts`, `channelForm.test.ts`, `Rules.tsx` (the channel table), `vocab.ts`, `vocab.test.ts`, `AlertDrawer.tsx`, `AlertDrawer.test.tsx` (new), `Alerts.tsx` (`?alert=<id>`), `NOTES.md` (the files, and `alerts.get` among the methods used) | 1; 2's first step (`playSample`, `spokenLine`, `notificationWords`) | small to medium |
 | 5 | **The desktop shell** | `apps/desktop/src-tauri/src/notify.rs`, `attention.rs` (new), `tray.rs`, `lib.rs`; `docs/dev/spec-desktop.md` ("Behaviour": Notifications and the tray; "Validation": the check by hand) | 1 | medium |

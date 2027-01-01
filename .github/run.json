@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-insights --test alerts --test rpc", "cargo test -p nocturne-suite --test findings", "cargo test -p nocturne-monitor"], "tests": [], "keep": []}
