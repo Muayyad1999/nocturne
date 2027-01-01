@@ -15,13 +15,14 @@ use nocturne_app::util::now_ms;
 use nocturne_drivers::ifname;
 use serde_json::json;
 
-use super::ask::{Network, Switch, Tables, ip_of};
+use super::ask::{self, Network, Switch, Tables, ip_of};
+use super::ends::{self, End};
 use super::line::{self, Said};
 pub use super::near::Looked;
 use super::near::{Nearest, Next, Seen, TOGETHER_MS};
 use super::{Building, NotRead, Offer, Place, Places, Port, Reading, Word};
 use crate::db::World;
-use crate::model::{How, Kind, OnBox};
+use crate::model::{Direct, How, Kind, OnBox};
 use crate::say::time::{day, when};
 
 /// A table older than this answers for then, not for now.
@@ -39,8 +40,10 @@ pub fn is_box(device: &Device) -> bool {
 struct Hangs {
     switch_id: String,
     port: Option<String>,
-    /// Written by a person; else all its cameras are seen on that port.
+    /// Written by a person; else this many of its cameras, out of so many
+    /// that are seen at all, are seen on that port.
     written: bool,
+    seen: (usize, usize),
     /// The box in between, if it hangs on another box.
     over: Option<String>,
 }
@@ -48,6 +51,9 @@ struct Hangs {
 /// Every box with the port it hangs on.
 struct Boxes {
     hangs: HashMap<String, Hangs>,
+    /// Boxes whose cameras are seen on several ports, most of them on none:
+    /// how many ports those are.
+    split: HashMap<String, usize>,
 }
 
 impl Boxes {
@@ -69,8 +75,9 @@ impl Boxes {
                 }
             }
         }
-        // What the cameras written on a box agree on. One of them seen
-        // elsewhere has moved, or the box has, and then nothing follows.
+        // What the cameras written on a box agree on. One of twenty seen
+        // elsewhere has moved; where no port has more than half of them,
+        // nobody can say where the box is, and nothing follows.
         let mut seen: BTreeMap<&str, Vec<&Seen>> = BTreeMap::new();
         for row in world.cameras() {
             if let Some(on) = &world.camera(&row.device.id).on_box
@@ -80,6 +87,7 @@ impl Boxes {
             }
         }
         let mut hangs = HashMap::new();
+        let mut split = HashMap::new();
         for row in &world.rows {
             let id = row.device.id.as_str();
             if !is_box(&row.device) {
@@ -103,27 +111,36 @@ impl Boxes {
                         switch_id: at.to_string(),
                         port: port.map(str::to_string),
                         written: true,
+                        seen: (0, 0),
                         over,
                     },
                 );
-            } else if let Some(all) = seen.get(id)
-                && let Some(first) = all.first()
-                && all.iter().all(|one| {
-                    one.switch_id == first.switch_id && ifname::same(&one.port, &first.port)
-                })
-            {
-                hangs.insert(
-                    id.to_string(),
-                    Hangs {
-                        switch_id: first.switch_id.clone(),
-                        port: Some(first.port.clone()),
-                        written: false,
-                        over: None,
-                    },
-                );
+            } else if let Some(all) = seen.get(id) {
+                let mut ports: BTreeMap<(&str, String), (usize, &Seen)> = BTreeMap::new();
+                for one in all {
+                    let port = (one.switch_id.as_str(), ifname::short(&one.port));
+                    ports.entry(port).or_insert((0, one)).0 += 1;
+                }
+                match ports.values().find(|(here, _)| here * 2 > all.len()) {
+                    Some((here, at)) => {
+                        hangs.insert(
+                            id.to_string(),
+                            Hangs {
+                                switch_id: at.switch_id.clone(),
+                                port: Some(at.port.clone()),
+                                written: false,
+                                seen: (*here, all.len()),
+                                over: None,
+                            },
+                        );
+                    }
+                    None => {
+                        split.insert(id.to_string(), ports.len());
+                    }
+                }
             }
         }
-        Boxes { hangs }
+        Boxes { hangs, split }
     }
 
     /// The boxes somebody wrote on this port, and those that hang on them: in
@@ -279,7 +296,7 @@ impl Rules<'_> {
                 Some(on) if self.world.device(&on.device).is_some_and(is_box) => {
                     self.on_box(device, on, nearest)
                 }
-                on => self.on_network(device, nearest, on.as_ref(), camera.direct.is_some(), deep),
+                on => self.on_network(device, nearest, on.as_ref(), camera.direct.as_ref(), deep),
             }
         };
         let shown = &mut said.shown;
@@ -296,8 +313,52 @@ impl Rules<'_> {
         }
         let mut how = self.looked.how(&device.id);
         how.append(&mut said.how);
+        self.by_router(device, &mut said, &mut how);
         said.how = how;
         line::finish(said, self.now)
+    }
+
+    /// A camera known by its IP address alone is whatever a router says has
+    /// that address. Where its table is older than the switch's, or another
+    /// router says something else, the place may be that of another device.
+    fn by_router(&self, device: &Device, said: &mut Said, how: &mut Vec<String>) {
+        let Some(found) = self.looked.by_router(&device.id) else {
+            return;
+        };
+        let (Some(asked), Some(seen)) = (found.mac_at, said.shown.at) else {
+            return;
+        };
+        if said.shown.switch.is_none() && said.among.is_empty() && said.one_of.is_empty() {
+            return;
+        }
+        let ip = &device.address;
+        let why = if seen - asked > OLD_MS {
+            format!(
+                "the table that says which device has {ip} is of {}",
+                when(asked, self.now)
+            )
+        } else if found
+            .other_macs
+            .iter()
+            .any(|other| asked - other.at <= TOGETHER_MS)
+        {
+            format!("two routers say that different devices have {ip}")
+        } else {
+            return;
+        };
+        said.shown.exact = false;
+        if let Some(building) = &mut said.shown.building {
+            building.sure = false;
+        }
+        match &said.shown.doubt {
+            None => said.shown.doubt = Some(why),
+            Some(_) => how.push(why),
+        }
+        if said.written.is_none() {
+            said.shown
+                .offers
+                .push(edit("Write its MAC address", device));
+        }
     }
 
     fn through(&self, recorder: &str, channel: u16, deep: usize) -> Said {
@@ -364,25 +425,29 @@ impl Rules<'_> {
         }
         // The box is where its cameras are seen. A camera seen on another port
         // than its box has been moved, or the box has.
-        let seen = match nearest {
-            Nearest::On(seen) => Some(seen),
-            _ => None,
-        };
-        if let (Some(seen), Some(hangs)) = (seen, hangs)
-            && hangs.written
-            && let Some(port) = &hangs.port
-            && !(seen.switch_id == hangs.switch_id && ifname::same(&seen.port, port))
+        if let Some(hangs) = hangs
+            && let Some(seen) = self.elsewhere(nearest, hangs)
             && let Some(switch) = self.world.device(&seen.switch_id)
         {
-            said.shown.exact = false;
             said.shown.doubt = Some(format!(
                 "written {}, but it is seen on {} since {}",
                 day(on.at, self.now),
                 line::on(&switch.name, &seen.port),
                 when(seen.at, self.now)
             ));
+        } else if let Some(ports) = self.boxes.split.get(&on.device) {
+            said.shown.doubt = Some(format!(
+                "the cameras written on {} are seen on {ports} different ports",
+                device.name
+            ));
         }
-        if seen.is_none() && matches!(nearest, Nearest::Never) {
+        if said.shown.doubt.is_some() {
+            said.shown.exact = false;
+            if let Some(building) = &mut said.shown.building {
+                building.sure = false;
+            }
+        }
+        if matches!(nearest, Nearest::Never) {
             said.how.push(format!(
                 "no table lists it now: {}",
                 line::coverage(&self.reading(camera))
@@ -395,6 +460,48 @@ impl Rules<'_> {
             ));
         }
         said
+    }
+
+    /// A port the camera is seen on that is neither the one of its box nor the
+    /// way there.
+    fn elsewhere<'n>(&self, nearest: &'n Nearest, hangs: &Hangs) -> Option<&'n Seen> {
+        let all: Vec<&Seen> = match nearest {
+            Nearest::On(seen) => std::iter::once(seen).chain(seen.later.as_deref()).collect(),
+            Nearest::Two(one, other) => vec![one, other],
+            Nearest::Among(all) => all.iter().collect(),
+            Nearest::Behind { via, .. } => vec![via],
+            _ => return None,
+        };
+        let on_it = |seen: &Seen| {
+            seen.switch_id == hangs.switch_id
+                && hangs
+                    .port
+                    .as_deref()
+                    .is_none_or(|port| ifname::same(&seen.port, port))
+        };
+        let own = all.iter().copied().find(|seen| on_it(seen));
+        // A port that leads on may lead to the box, as long as nobody has read
+        // the switch the box hangs on.
+        let read_at = self
+            .tables
+            .switches
+            .iter()
+            .find(|switch| switch.device_id == hangs.switch_id)
+            .and_then(|switch| switch.read_at);
+        all.into_iter().find(|seen| {
+            let on_the_way = seen.switch_id != hangs.switch_id
+                && self
+                    .looked
+                    .leads_to(&seen.switch_id, &seen.port, &hangs.switch_id);
+            !on_it(seen)
+                && !on_the_way
+                && match own {
+                    // Its box's port lists it: what is written is so, unless a
+                    // port with no more devices on it has listed it since.
+                    Some(own) => seen.at > own.at + TOGETHER_MS && seen.others <= own.others,
+                    None => !seen.leads_on || read_at.is_some_and(|at| at + TOGETHER_MS >= seen.at),
+                }
+        })
     }
 
     /// Say what the box hangs on, and take the building of that switch where
@@ -415,9 +522,17 @@ impl Rules<'_> {
                 line::at(&switch.name, hangs.port.as_deref())
             )
         } else {
+            let (here, all) = hangs.seen;
             format!(
-                "every camera written on {} that was seen, was seen on {}",
+                "{} written on {} that {} seen, {} on {}",
+                if here == all {
+                    "every camera".to_string()
+                } else {
+                    format!("{here} of the {all} cameras")
+                },
                 on.name,
+                if here == all { "was" } else { "were" },
+                if here == all { "was seen" } else { "were seen" },
                 line::at(&switch.name, hangs.port.as_deref())
             )
         });
@@ -433,7 +548,7 @@ impl Rules<'_> {
         device: &Device,
         nearest: &Nearest,
         written: Option<&OnBox>,
-        direct: bool,
+        direct: Option<&Direct>,
         deep: usize,
     ) -> Said {
         // A port of a switch that can be read, by somebody's word or a list's.
@@ -487,7 +602,7 @@ impl Rules<'_> {
         camera: &Device,
         seen: &Seen,
         written: Option<(&OnBox, &Device)>,
-        direct: bool,
+        said_so: Option<&Direct>,
     ) -> Said {
         let Some(switch) = self.world.device(&seen.switch_id) else {
             return Said::new(Word::Never);
@@ -514,14 +629,29 @@ impl Rules<'_> {
                     .as_deref()
                     .is_some_and(|written| ifname::same(written, &seen.port))
         });
+        // "Plugged in directly" was said of one port. On the next one the
+        // camera is moved to it says nothing.
+        let direct = said_so
+            .is_some_and(|said| said.switch == switch.id && ifname::same(&said.port, &seen.port));
         if let Some((on, by)) = written
             && !agrees
             && on.port.is_some()
+            // The later word of a person counts.
+            && !said_so.is_some_and(|said| direct && said.at > on.at)
         {
             said.shown.doubt = Some(format!(
                 "{} is written since {}",
                 line::at(&by.name, on.port.as_deref()),
                 day(on.at, self.now)
+            ));
+        } else if let Some(before) = said_so
+            && !direct
+            && let Some(by) = self.world.device(&before.switch)
+        {
+            said.shown.doubt = Some(format!(
+                "said to be plugged in directly on {} since {}",
+                line::on(&by.name, &before.port),
+                day(before.at, self.now)
             ));
         }
 
@@ -588,15 +718,8 @@ impl Rules<'_> {
         }
         match seen.others {
             0 => {
-                // A hundred metres of copper seldom leave the building. Glass
-                // does, and a port for many networks was made for a switch.
-                let near = !seen.carries
-                    && !self
-                        .tables
-                        .fibre
-                        .contains(&(switch.id.clone(), ifname::short(&seen.port)));
-                said.shown.building = building_of(switch, "switch", near);
-                said.shown.exact = direct || agrees;
+                said.shown.building = building_of(switch, "switch", self.stays_near(seen));
+                said.shown.exact = said.shown.doubt.is_none() && (direct || agrees);
                 if direct {
                     said.how
                         .push("a person said that it is plugged in directly".into());
@@ -610,11 +733,11 @@ impl Rules<'_> {
                         json!({"rows": [{
                             "device_id": camera.id,
                             "rev": self.world.rev(&camera.id),
-                            "set": {"direct": true},
+                            "set": {"direct": {"switch": switch.id, "port": port}},
                         }]}),
                     ));
                     said.shown.offers.push(Offer::go(
-                        "There is a box: name it",
+                        "A small switch stands between: name it",
                         name_it(switch, &seen.port),
                     ));
                 }
@@ -636,7 +759,7 @@ impl Rules<'_> {
                     said.shown.word = Word::Shared;
                     said.shared_with = Some(phone);
                     said.shown.building = building_of(switch, "switch", true);
-                    said.shown.exact = !direct;
+                    said.shown.exact = said.shown.doubt.is_none();
                 } else {
                     said.shown.word = Word::Behind;
                     said.shown
@@ -650,16 +773,15 @@ impl Rules<'_> {
 
     /// A telephone with a socket for the next device, which says so itself.
     fn phone_on(&self, switch_id: &str, port: &str) -> Option<String> {
-        let neighbour = self
-            .tables
+        self.tables
             .neighbours
             .get(switch_id)?
             .iter()
-            .find(|neighbour| ifname::same(&neighbour.local_interface, port))?;
-        let says = neighbour.capabilities.to_ascii_lowercase();
-        says.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| matches!(word, "t" | "telephone" | "phone"))
-            .then(|| neighbour.device.clone())
+            .find(|neighbour| {
+                ends::says(neighbour) == Some(End::Telephone)
+                    && ifname::same(&neighbour.local_interface, port)
+            })
+            .map(|neighbour| neighbour.device.clone())
     }
 
     /// Two ports, and it is on one of them, or has two sockets.
@@ -683,15 +805,42 @@ impl Rules<'_> {
             "it has two sockets, or one of these ports leads to the other".into()
         });
         // Where both are ends of a cable and stand in one building, so does it.
+        // The port it is most likely on must be its own for that: behind one
+        // with several the cable may lead anywhere.
         if one.later.is_none()
-            && let [(first, _), (second, _)] = names.as_slice()
+            && one.others == 0
+            && let [Some((first, sure)), Some((second, as_sure))] =
+                [one, other].map(|seen| self.ends_in(seen))
             && first.site.eq_ignore_ascii_case(&second.site)
         {
-            said.shown.building = building_of(first, "switch", true);
+            let sure = sure && as_sure && other.others == 0;
+            said.shown.building = building_of(first, "switch", sure);
         }
         said.shown.at = Some(one.at.min(other.at));
         said.shown.offers.push(self.read_again(&names));
         said
+    }
+
+    /// Whose building the cable of a port ends in, and whether that is sure:
+    /// the one of the box somebody named there, else the one of the switch.
+    fn ends_in(&self, seen: &Seen) -> Option<(&Device, bool)> {
+        let switch = self.world.device(&seen.switch_id)?;
+        match self
+            .boxes
+            .on(self.world, &seen.switch_id, &seen.port)
+            .as_slice()
+        {
+            [] => Some((switch, self.stays_near(seen))),
+            [one] if !one.site.is_empty() => Some((one, true)),
+            _ => None,
+        }
+    }
+
+    /// A hundred metres of copper seldom leave the building. Glass does, and a
+    /// port for many networks was made for a switch.
+    fn stays_near(&self, seen: &Seen) -> bool {
+        let port = (seen.switch_id.clone(), ifname::short(&seen.port));
+        !seen.carries && !self.tables.fibre.contains(&port)
     }
 
     /// Several ports with others on them, and it is behind one of them.
@@ -844,6 +993,7 @@ impl Rules<'_> {
         // Seen once is more than never, whatever the reason now.
         if !matches!(nearest, Nearest::Nothing)
             && let Some(last) = self.tables.last.get(&device.id)
+            && ask::still_its_own(last, device, self.world, &self.tables.own_macs)
             && let Some(switch) = self.world.device(&last.switch_id)
         {
             let mut said = Said::new(Word::Last);

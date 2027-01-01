@@ -37,7 +37,8 @@ export interface CameraRecord {
   streams?: { main?: string; light?: string };
   through?: { recorder: string; channel: number };
   on_box?: { box: string; port?: string; how: HowKnown; by: string; at: number };
-  direct?: { by: string; at: number };
+  /** Said of this port; on another one it is worth nothing. */
+  direct?: { switch: string; port: string; by: string; at: number };
   mount?: { height_m?: number; lens_mm?: number; note?: string };
   label?: CameraLabel;
 }

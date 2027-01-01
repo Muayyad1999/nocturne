@@ -58,4 +58,6 @@ export interface CameraSaved {
   login_left_out?: string[];
   removed?: string[];
   kept?: string[];
+  /** Entries of the vault the step had made and that stay, by name. */
+  logins_kept?: string[];
 }

@@ -210,12 +210,13 @@ async fn a_box_hangs_where_all_of_its_cameras_are_seen() {
         list["rows"][0]["where"]["line"],
         "ATTIC-B port 3 (written today) · seen on SW-B2 port 12 · ~Building B"
     );
-    // They no longer agree: nothing follows.
+    // They no longer agree: nothing follows, and that is said.
     net.learn(&mac(2), vec![with(&b2, "13", 2)]);
     let list = net.rpc("cameras.list", json!({"q": "stairs"})).await;
     assert_eq!(
         list["rows"][0]["where"]["line"],
-        "ATTIC-B port 3 (written today)"
+        "ATTIC-B port 3 (written today), the cameras written on ATTIC-B are seen on 2 different \
+         ports"
     );
 }
 

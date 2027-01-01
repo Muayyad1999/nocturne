@@ -12,6 +12,7 @@
 //! that camera is the one somebody is sent to look for.
 
 pub mod ask;
+mod ends;
 pub mod line;
 mod near;
 pub mod places;

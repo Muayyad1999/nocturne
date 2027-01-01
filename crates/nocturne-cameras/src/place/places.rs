@@ -5,11 +5,13 @@ use std::collections::HashMap;
 
 use nocturne_app::App;
 use nocturne_app::error::AppResult;
+use nocturne_drivers::ifname;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Building, Does, NotRead, Offer, Place, Places, Port, Reading, Where, Word};
 use crate::db::World;
+use crate::model::Direct;
 use crate::place::line;
 
 /// The most one question may hold.
@@ -132,16 +134,26 @@ pub async fn ask(app: &App, world: &World) -> AppResult<Option<Places>> {
                     .find_map(|text| text.strip_prefix("gear:dev:").map(str::to_string))
             });
             if let Some(id) = id {
-                let direct = world.camera(&id).direct.is_some();
-                of.insert(id, place(row, direct));
+                let direct = world.camera(&id).direct.as_ref();
+                let place = place(row, direct);
+                of.insert(id, place);
             }
         }
     }
     Ok(Some(Places { of, reading }))
 }
 
-fn place(row: Row, direct: bool) -> Place {
+fn place(row: Row, direct: Option<&Direct>) -> Place {
     let word = row.word.unwrap_or(Word::Never);
+    let direct = direct.is_some_and(|direct| {
+        row.near.as_ref().is_some_and(|near| {
+            near.device_id.as_deref() == Some(&direct.switch)
+                && near
+                    .port
+                    .as_deref()
+                    .is_some_and(|port| ifname::same(port, &direct.port))
+        })
+    });
     let step = |kinds: &[&str]| {
         row.place.as_ref().and_then(|place| {
             place
@@ -230,7 +242,7 @@ mod tests {
     /// The shape is the one of `docs/dev/spec-physical.md`, "Where is it".
     #[test]
     fn the_answer_of_places_becomes_the_same_line() {
-        let row = |value: Value| place(serde_json::from_value(value).unwrap(), false);
+        let row = |value: Value| place(serde_json::from_value(value).unwrap(), None);
         let on_port = row(json!({
             "word": "port",
             "text": "On SW-B2 port 7, alone there. In Building B, because it is on SW-B2 port 7.",

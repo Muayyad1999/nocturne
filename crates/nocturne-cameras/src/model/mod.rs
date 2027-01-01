@@ -227,10 +227,14 @@ pub struct OnBox {
     pub at: i64,
 }
 
-/// A person said "plugged in directly": the port is its own.
+/// A person said "plugged in directly": that port is its own. Said of the port
+/// that was on the screen, and worth nothing on the next one it is moved to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Said {
+pub struct Direct {
+    /// The device id of the switch.
+    pub switch: String,
+    pub port: String,
     pub by: String,
     pub at: i64,
 }
@@ -325,7 +329,7 @@ pub struct Camera {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_box: Option<OnBox>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub direct: Option<Said>,
+    pub direct: Option<Direct>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mount: Option<Mount>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -421,18 +425,11 @@ impl Camera {
         let mut cleaned = Vec::new();
         let mut value = value.clone();
         match field {
-            "hands_off" | "on_box" | "label" => {
+            "hands_off" | "on_box" | "label" | "direct" => {
                 if let Value::Object(map) = &mut value {
                     map.insert("by".into(), by.into());
                     map.insert("at".into(), at.into());
                 }
-            }
-            "direct" => {
-                value = match &value {
-                    Value::Bool(true) => serde_json::json!({"by": by, "at": at}),
-                    Value::Bool(false) | Value::Null => Value::Null,
-                    _ => return Err(fail("`direct` is true or nothing".into())),
-                };
             }
             "streams" => {
                 if let Value::Object(map) = &mut value {
@@ -492,6 +489,9 @@ impl Camera {
         self.shows.dedup();
         if let Some(on_box) = &mut self.on_box {
             trim(&mut on_box.port);
+        }
+        if let Some(direct) = &mut self.direct {
+            direct.port = direct.port.trim().to_string();
         }
         if let Some(mount) = &mut self.mount {
             trim(&mut mount.note);
@@ -611,6 +611,15 @@ impl Camera {
                     line("the reason", &Some(hands_off.why.clone()), limits::LINE)?;
                 }
             }
+            "direct" => {
+                if self
+                    .direct
+                    .as_ref()
+                    .is_some_and(|direct| direct.switch.is_empty() || direct.port.is_empty())
+                {
+                    return fail("say on which port of which switch it is plugged in".into());
+                }
+            }
             "through" => {
                 if let Some(through) = &self.through {
                     if !(1..=limits::CHANNELS).contains(&through.channel) {
@@ -703,13 +712,23 @@ mod tests {
         assert_eq!((on_box.by.as_str(), on_box.at), ("Sara", 7));
         assert_eq!(on_box.port.as_deref(), Some("3"));
         assert_eq!(
-            set("direct", json!(true)).unwrap().direct,
-            Some(Said {
+            set(
+                "direct",
+                json!({"switch": "s1", "port": " 7 ", "by": "x", "at": 1})
+            )
+            .unwrap()
+            .direct,
+            Some(Direct {
+                switch: "s1".into(),
+                port: "7".into(),
                 by: "Sara".into(),
                 at: 7
             })
         );
-        assert!(set("direct", json!({"by": "x"})).is_err());
+        // Plugged in directly, and nobody knows where: that says nothing.
+        for without in [json!(true), json!({}), json!({"switch": "s1"})] {
+            assert!(set("direct", without.clone()).is_err(), "{without}");
+        }
     }
 
     #[test]

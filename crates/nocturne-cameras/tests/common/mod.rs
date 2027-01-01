@@ -34,6 +34,9 @@ pub struct Wires {
     pub learnt: BTreeMap<String, Vec<Learnt>>,
     /// IP address → MAC address, in the real network (none) or in a lab.
     pub arp: BTreeMap<(Option<String>, String), String>,
+    /// By IP address: when the router was read that lists it, and what the
+    /// other routers list there.
+    pub routers: BTreeMap<String, (i64, Vec<(String, i64)>)>,
     pub links: Vec<Value>,
     /// Every address the network was asked for, in order.
     pub asked: Vec<String>,
@@ -128,7 +131,19 @@ fn answer(app: &App, wires: &Wires, lab: &Option<String>, query: &str) -> Value 
         })
         .collect();
     let best = (!locations.is_empty()).then_some(0);
+    let (mac_at, others) = match ip {
+        Some(ip) => match wires.routers.get(ip) {
+            Some((at, others)) => (json!(at), others.clone()),
+            None => (json!(now_ms()), Vec::new()),
+        },
+        None => (Value::Null, Vec::new()),
+    };
+    let other_macs: Vec<Value> = others
+        .iter()
+        .map(|(mac, at)| json!({"mac": mac, "at": at}))
+        .collect();
     json!({"query": query, "found": {
+        "mac_at": mac_at, "other_macs": other_macs,
         "mac": mac, "ip": ip, "locations": locations, "best": best,
         "how": [format!("{query} was looked for")],
     }})
@@ -182,6 +197,21 @@ impl Net {
 
     pub fn arp(&self, ip: &str, mac: &str) {
         self.wires.lock().arp.insert((None, ip.into()), mac.into());
+        nocturne_cameras::place::throw_away(&self.app);
+    }
+
+    /// The router that lists an address was read so many minutes ago, and
+    /// others list another device there.
+    pub fn routers(&self, ip: &str, minutes: i64, others: &[(String, i64)]) {
+        let ago = |minutes: i64| now_ms() - minutes * 60_000;
+        let others = others
+            .iter()
+            .map(|(mac, minutes)| (mac.clone(), ago(*minutes)))
+            .collect();
+        self.wires
+            .lock()
+            .routers
+            .insert(ip.into(), (ago(minutes), others));
         nocturne_cameras::place::throw_away(&self.app);
     }
 

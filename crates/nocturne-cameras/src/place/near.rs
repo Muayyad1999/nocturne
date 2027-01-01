@@ -12,10 +12,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nocturne_app::model::Device;
 use nocturne_drivers::ifname;
+use nocturne_drivers::model::Neighbor;
 
 use super::ask::{self, Found, Network, Sighting, Tables};
+use super::ends;
 use crate::db::World;
-use crate::model::Kind;
+use crate::model::{Kind, mac};
 
 /// Two tables read within this time were read together. An address seen
 /// elsewhere later than that has gone there, or comes and goes.
@@ -103,17 +105,59 @@ enum Claim {
     Own,
 }
 
+/// What is at the end of a port and may lead on: its name, and the device of
+/// the inventory it is.
+type Beyond<'a> = (String, Option<&'a Device>);
+
 /// The tables as seen for every camera.
 pub struct Looked<'a> {
     world: &'a World,
     tables: &'a Tables,
     /// What a neighbour protocol says is at the end of a port, by switch and
-    /// short name of the port.
-    neighbours: HashMap<(&'a str, String), (String, Option<&'a Device>)>,
+    /// short name of the port. None: only things at which the network ends.
+    neighbours: HashMap<(&'a str, String), Option<Beyond<'a>>>,
     /// The switches each switch knows of, with the port towards them.
     links: HashMap<&'a str, BTreeSet<(String, &'a str)>>,
     nearest: HashMap<&'a str, Nearest>,
-    how: HashMap<&'a str, &'a Found>,
+    by: HashMap<&'a str, By<'a>>,
+}
+
+/// What a camera was looked for by, and what came of it.
+struct By<'a> {
+    found: &'a Found,
+    mac: Option<&'a str>,
+    /// By the word of a router alone, and not by an address of its own.
+    router: bool,
+}
+
+/// By which addresses a neighbour is known to be one of the cameras, each in
+/// its network: one that gives itself no name is listed by its address.
+struct Ends(HashSet<(Network, String)>);
+
+impl Ends {
+    fn of(world: &World, tables: &Tables) -> Ends {
+        let mut all = HashSet::new();
+        for row in world.cameras() {
+            let network = row.device.network();
+            for address in ask::questions(&row.device, world, &tables.own_macs) {
+                all.insert((network.clone(), address));
+            }
+        }
+        Ends(all)
+    }
+
+    fn is_one(&self, network: &Network, neighbour: &Neighbor) -> bool {
+        let is = |address: String| self.0.contains(&(network.clone(), address));
+        [&neighbour.device, &neighbour.remote_interface]
+            .into_iter()
+            .filter_map(|text| mac(text))
+            .any(is)
+            || neighbour
+                .address
+                .trim()
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| is(ip.to_string()))
+    }
 }
 
 impl<'a> Looked<'a> {
@@ -124,7 +168,7 @@ impl<'a> Looked<'a> {
             neighbours: HashMap::new(),
             links: HashMap::new(),
             nearest: HashMap::new(),
-            how: HashMap::new(),
+            by: HashMap::new(),
         };
         looked.read_links();
         let cameras: Vec<(&Device, Network, Looking)> = world
@@ -144,7 +188,12 @@ impl<'a> Looked<'a> {
             let nearest = looked.nearest(device, network, looking, all);
             looked.nearest.insert(&device.id, nearest);
             if let Some(found) = looking.found {
-                looked.how.insert(&device.id, found);
+                let by = By {
+                    found,
+                    mac: looking.mac,
+                    router: matches!(looking.claim, Claim::Address | Claim::Recorder),
+                };
+                looked.by.insert(&device.id, by);
             }
         }
         looked
@@ -152,6 +201,7 @@ impl<'a> Looked<'a> {
 
     fn read_links(&mut self) {
         let (world, tables) = (self.world, self.tables);
+        let cameras = Ends::of(world, tables);
         for (id, neighbours) in &tables.neighbours {
             let Some(switch) = world.device(id) else {
                 continue;
@@ -160,14 +210,23 @@ impl<'a> Looked<'a> {
             for neighbour in neighbours {
                 let port = ifname::short(&neighbour.local_interface);
                 let known = world.neighbour(&network, &neighbour.device);
+                let beyond = self
+                    .neighbours
+                    .entry((&switch.id, port.clone()))
+                    .or_default();
+                let camera = known.is_some_and(|device| Kind::of(device).is_some())
+                    || cameras.is_one(&network, neighbour);
+                if camera || ends::says(neighbour).is_some() {
+                    continue;
+                }
                 if let Some(other) = known {
                     let links = self.links.entry(&switch.id).or_default();
-                    links.insert((port.clone(), &other.id));
+                    links.insert((port, &other.id));
                 }
-                let name = known.map_or(&neighbour.device, |device| &device.name);
-                self.neighbours
-                    .entry((&switch.id, port))
-                    .or_insert_with(|| (name.clone(), known));
+                beyond.get_or_insert_with(|| {
+                    let name = known.map_or(&neighbour.device, |device| &device.name);
+                    (name.clone(), known)
+                });
             }
         }
         for (id, ports) in &tables.leads {
@@ -222,10 +281,24 @@ impl<'a> Looked<'a> {
 
     /// Step by step, how its address was looked for.
     pub fn how(&self, device_id: &str) -> Vec<String> {
-        self.how
+        self.by
             .get(device_id)
-            .map(|found| found.how.clone())
+            .map(|by| by.found.how.clone())
             .unwrap_or_default()
+    }
+
+    /// The MAC address it was looked for by.
+    pub fn mac(&self, device_id: &str) -> Option<&str> {
+        self.by.get(device_id)?.mac
+    }
+
+    /// The answer of the routers, where nothing but that says which device it
+    /// is. What has an IP address today is not what had it last week.
+    pub fn by_router(&self, device_id: &str) -> Option<&Found> {
+        self.by
+            .get(device_id)
+            .filter(|by| by.router)
+            .map(|by| by.found)
     }
 
     /// The port to remember a camera by: one it was on, and not one on the way
@@ -367,13 +440,26 @@ impl<'a> Looked<'a> {
             .led_to(&sighting.device_id, &sighting.interface)
             .next()
             .is_some();
+        let port = ifname::short(&sighting.interface);
+        // Topology takes every neighbour for a device of the network. A
+        // camera or a telephone that says what it is, is the end of it.
+        let ends = matches!(
+            self.neighbours
+                .get(&(sighting.device_id.as_str(), port.clone())),
+            Some(None)
+        );
+        let trunk = || {
+            self.tables
+                .trunks
+                .contains(&(sighting.device_id.clone(), port.clone()))
+        };
         Seen {
             switch_id: sighting.device_id.clone(),
             port: sighting.interface.clone(),
             others: sighting.macs_on_port.saturating_sub(1),
             at: sighting.seen_at,
-            leads_on: sighting.kind == "uplink" || by_address,
-            carries: sighting.kind == "trunk",
+            leads_on: sighting.kind == "uplink" && !ends || by_address,
+            carries: sighting.kind == "trunk" || ends && trunk(),
             shared: shared.to_vec(),
             later: None,
         }
@@ -457,8 +543,8 @@ impl<'a> Looked<'a> {
             .neighbours
             .get(&(seen.switch_id.as_str(), ifname::short(&seen.port)))
         {
-            Some((name, known)) => (name.clone(), *known),
-            None => {
+            Some(Some((name, known))) => (name.clone(), *known),
+            Some(None) | None => {
                 let mut all = self.tables.led_to(&seen.switch_id, &seen.port);
                 let only = self.world.device(all.next()?)?;
                 if all.next().is_some() {
@@ -482,7 +568,7 @@ impl<'a> Looked<'a> {
     }
 
     /// Whether a port of one switch is known to be the way to another one.
-    fn leads_to(&self, from: &str, port: &str, to: &str) -> bool {
+    pub(super) fn leads_to(&self, from: &str, port: &str, to: &str) -> bool {
         let links = |id: &str| self.links.get(id).into_iter().flatten();
         let port = ifname::short(port);
         let mut next: Vec<(&str, &str)> = links(from)

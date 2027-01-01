@@ -1,9 +1,11 @@
-//! Three tables of this feature's own, and the whole inventory as it is at
+//! The tables of this feature's own, and the whole inventory as it is at
 //! one moment.
 //!
 //! `camera` holds one record a device, `camera_step` and `camera_edit` what
 //! was written to them when and by whom (what *Undo* takes back, and how two
-//! people find out that they wrote in the same cell), `camera_last` where a
+//! people find out that they wrote in the same cell), `camera_doing` what a
+//! step that is being written has to put back if it is cut off
+//! ([`crate::save::whole`]), `camera_last` where a
 //! camera was last seen: a switch forgets a silent camera within minutes, and
 //! a silent camera is the one somebody is looking for.
 
@@ -19,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{Camera, Kind};
+use crate::save::whole::Before;
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS camera (
@@ -34,7 +37,8 @@ CREATE TABLE IF NOT EXISTS camera_step (
     title  TEXT NOT NULL,
     undoes TEXT,
     undone TEXT,
-    added  TEXT NOT NULL
+    added  TEXT NOT NULL,
+    logins TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS camera_edit (
     id        INTEGER PRIMARY KEY,
@@ -48,12 +52,18 @@ CREATE TABLE IF NOT EXISTS camera_edit (
 );
 CREATE INDEX IF NOT EXISTS camera_edit_device ON camera_edit (device_id, at);
 CREATE INDEX IF NOT EXISTS camera_edit_step ON camera_edit (step);
+CREATE TABLE IF NOT EXISTS camera_doing (
+    step   TEXT PRIMARY KEY,
+    before TEXT
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS camera_last (
     device_id TEXT PRIMARY KEY,
     switch_id TEXT NOT NULL,
     port      TEXT NOT NULL,
     others    INTEGER NOT NULL,
-    at        INTEGER NOT NULL
+    at        INTEGER NOT NULL,
+    mac       TEXT NOT NULL,
+    address   TEXT NOT NULL
 ) WITHOUT ROWID;
 ";
 
@@ -88,6 +98,8 @@ pub struct Step {
     pub undone: Option<String>,
     /// Devices that did not exist before it, with the moment they were made.
     pub added: Vec<Added>,
+    /// Entries of the vault it made, by id.
+    pub logins: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -116,9 +128,13 @@ pub struct LastSeen {
     /// the switch says nothing about the camera, then as now.
     pub others: u32,
     pub at: i64,
+    /// What it was found by. Somebody may correct either, and then that was
+    /// the port of another device.
+    pub mac: String,
+    pub address: String,
 }
 
-fn body(text: &str) -> rusqlite::Result<Camera> {
+fn json_of<T: serde::de::DeserializeOwned>(text: &str) -> rusqlite::Result<T> {
     serde_json::from_str(text).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(err))
     })
@@ -138,7 +154,7 @@ pub fn records(app: &App) -> AppResult<HashMap<String, Kept>> {
     app.store().with(|conn| {
         conn.prepare_cached("SELECT device_id, device_at, body FROM camera")?
             .query_map([], |row| {
-                let mut camera = body(&row.get::<_, String>(2)?)?;
+                let mut camera: Camera = json_of(&row.get::<_, String>(2)?)?;
                 camera.device_id = row.get(0)?;
                 Ok((
                     camera.device_id.clone(),
@@ -159,7 +175,7 @@ pub fn record(app: &App, device_id: &str) -> AppResult<Kept> {
         conn.prepare_cached("SELECT device_at, body FROM camera WHERE device_id = ?1")?
             .query_row([device_id], |row| {
                 Ok(Kept {
-                    camera: body(&row.get::<_, String>(1)?)?,
+                    camera: json_of(&row.get::<_, String>(1)?)?,
                     device_at: row.get(0)?,
                 })
             })
@@ -187,8 +203,8 @@ pub fn commit(app: &App, step: &Step, edits: &[Edit], kept: &[Kept]) -> AppResul
             ])?;
         }
         tx.prepare_cached(
-            "INSERT INTO camera_step (id, at, who, title, undoes, added)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO camera_step (id, at, who, title, undoes, added, logins)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?
         .execute(params![
             step.id,
@@ -196,11 +212,19 @@ pub fn commit(app: &App, step: &Step, edits: &[Edit], kept: &[Kept]) -> AppResul
             step.who,
             step.title,
             step.undoes,
-            text(&step.added)?
+            text(&step.added)?,
+            text(&step.logins)?
         ])?;
+        tx.prepare_cached("DELETE FROM camera_doing WHERE step = ?1")?
+            .execute([&step.id])?;
         if let Some(undoes) = &step.undoes {
             tx.prepare_cached("UPDATE camera_step SET undone = ?2 WHERE id = ?1")?
                 .execute(params![undoes, step.id])?;
+            // What that step had added is still to go.
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO camera_doing (step, before) VALUES (?1, NULL)",
+            )?
+            .execute([undoes])?;
         }
         for edit in edits {
             tx.prepare_cached(
@@ -221,10 +245,42 @@ pub fn commit(app: &App, step: &Step, edits: &[Edit], kept: &[Kept]) -> AppResul
     })
 }
 
+/// Put down what a step has to put back if it is cut off.
+pub fn begin(app: &App, step: &str, before: &Before) -> AppResult<()> {
+    app.store().with(|conn| {
+        conn.prepare_cached("INSERT OR REPLACE INTO camera_doing (step, before) VALUES (?1, ?2)")?
+            .execute(params![step, text(before)?])
+            .map(|_| ())
+    })
+}
+
+/// Nothing of this step is left to do or to put back.
+pub fn finished(app: &App, step: &str) -> AppResult<()> {
+    app.store().with(|conn| {
+        conn.prepare_cached("DELETE FROM camera_doing WHERE step = ?1")?
+            .execute([step])
+            .map(|_| ())
+    })
+}
+
+/// The steps that were cut off, with what to put back; none for one that was
+/// being taken back.
+pub fn unfinished(app: &App) -> AppResult<Vec<(String, Option<Before>)>> {
+    app.store().with(|conn| {
+        conn.prepare_cached("SELECT step, before FROM camera_doing")?
+            .query_map([], |row| {
+                let before: Option<String> = row.get(1)?;
+                let before = before.map(|text| json_of(&text)).transpose()?;
+                Ok((row.get(0)?, before))
+            })?
+            .collect()
+    })
+}
+
 pub fn step(app: &App, id: &str) -> AppResult<Option<Step>> {
     app.store().with(|conn| {
         conn.prepare_cached(
-            "SELECT at, who, title, undoes, undone, added FROM camera_step WHERE id = ?1",
+            "SELECT at, who, title, undoes, undone, added, logins FROM camera_step WHERE id = ?1",
         )?
         .query_row([id], |row| {
             Ok(Step {
@@ -234,7 +290,8 @@ pub fn step(app: &App, id: &str) -> AppResult<Option<Step>> {
                 title: row.get(2)?,
                 undoes: row.get(3)?,
                 undone: row.get(4)?,
-                added: serde_json::from_str(&row.get::<_, String>(5)?).unwrap_or_default(),
+                added: json_of(&row.get::<_, String>(5)?)?,
+                logins: json_of(&row.get::<_, String>(6)?)?,
             })
         })
         .optional()
@@ -283,19 +340,23 @@ pub fn edited_since(
 
 pub fn last_seen(app: &App) -> AppResult<HashMap<String, LastSeen>> {
     app.store().with(|conn| {
-        conn.prepare_cached("SELECT device_id, switch_id, port, others, at FROM camera_last")?
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    LastSeen {
-                        switch_id: row.get(1)?,
-                        port: row.get(2)?,
-                        others: row.get(3)?,
-                        at: row.get(4)?,
-                    },
-                ))
-            })?
-            .collect()
+        conn.prepare_cached(
+            "SELECT device_id, switch_id, port, others, at, mac, address FROM camera_last",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                LastSeen {
+                    switch_id: row.get(1)?,
+                    port: row.get(2)?,
+                    others: row.get(3)?,
+                    at: row.get(4)?,
+                    mac: row.get(5)?,
+                    address: row.get(6)?,
+                },
+            ))
+        })?
+        .collect()
     })
 }
 
@@ -306,17 +367,19 @@ pub fn remember_seen(app: &App, seen: &[(String, LastSeen)]) -> AppResult<()> {
     app.store().transaction(|tx| {
         for (device_id, last) in seen {
             tx.prepare_cached(
-                "INSERT INTO camera_last (device_id, switch_id, port, others, at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO camera_last (device_id, switch_id, port, others, at, mac, address)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT (device_id) DO UPDATE
-                 SET switch_id = ?2, port = ?3, others = ?4, at = ?5",
+                 SET switch_id = ?2, port = ?3, others = ?4, at = ?5, mac = ?6, address = ?7",
             )?
             .execute(params![
                 device_id,
                 last.switch_id,
                 last.port,
                 last.others,
-                last.at
+                last.at,
+                last.mac,
+                last.address
             ])?;
         }
         Ok(())
@@ -374,6 +437,11 @@ impl World {
         self.records
             .get(device_id)
             .map_or(&self.empty, |kept| &kept.camera)
+    }
+
+    /// Whether anything was ever written about it here.
+    pub fn has_record(&self, device_id: &str) -> bool {
+        self.records.contains_key(device_id)
     }
 
     pub fn kept(&self, device_id: &str) -> Kept {

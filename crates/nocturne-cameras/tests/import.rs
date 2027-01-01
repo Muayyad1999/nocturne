@@ -82,8 +82,7 @@ async fn a_list_from_a_spreadsheet_becomes_cameras_and_its_passwords_do_not() {
     let yard = net.rpc("cameras.list", json!({"q": "yard"})).await;
     assert_eq!(
         yard["rows"][0]["where"]["line"],
-        "ATTIC-B port 3 (list, today) · hangs on SW-B2 port 12 · Building B (written)"
-            .replace(" (written)", "")
+        "ATTIC-B port 3 (list, today) · hangs on SW-B2 port 12 · Building B"
     );
 }
 
@@ -123,6 +122,21 @@ async fn the_passwords_go_into_the_vault_only_when_somebody_says_so() {
     // Once only.
     let err = net.refused("cameras.add", params).await;
     assert!(err.message.contains("read it again"), "{err:?}");
+
+    // Taken back, they leave the vault with their cameras, unless something
+    // else uses them by now. Then somebody is told which stays.
+    net.rpc(
+        "devices.create",
+        json!({"name": "SW-9", "address": "198.51.100.9", "credential_id": vault[1]["id"]}),
+    )
+    .await;
+    let undone = net
+        .rpc("cameras.undo", json!({"step": outcome["step"]}))
+        .await;
+    assert_eq!(undone["logins_kept"], json!(["Cameras out of a list 2"]));
+    let vault = net.rpc("credentials.list", json!({})).await;
+    assert_eq!(vault.as_array().unwrap().len(), 1, "{vault:#}");
+    assert_eq!(vault[0]["name"], "Cameras out of a list 2");
 }
 
 /// The file goes through this program and stays nowhere: every file of the

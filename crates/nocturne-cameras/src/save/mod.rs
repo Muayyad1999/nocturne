@@ -6,16 +6,19 @@
 //! not overwritten but comes back as a conflict, with what stands there now
 //! and who wrote it. Every other field of the same press is saved.
 
+pub mod whole;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::inventory::{self, DeviceInput};
 use nocturne_app::model::{Device, MonitorSpec};
 use nocturne_app::util::{new_id, now_ms};
-use nocturne_app::{App, AppBuilder};
+use nocturne_app::{App, AppBuilder, credentials};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use self::whole::Before;
 use crate::changed::{self, What};
 use crate::db::{self, Edit, Kept, Step, World, Writing};
 use crate::model::{DEVICE_FIELDS, Kind, Ports, RECORD_FIELDS, address, limits, refused, who};
@@ -74,6 +77,10 @@ pub struct Saved {
     /// Devices it had added that somebody has worked on since. They stay.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<String>,
+    /// Entries of the vault the step had made and that stay there, by name:
+    /// something else uses them, or somebody has changed them since.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub logins_kept: Vec<String>,
 }
 
 /// What a field holds at this moment.
@@ -455,11 +462,17 @@ pub fn write(
     // The inventory writes device by device and may refuse the tenth (a vault
     // entry that is gone, an address a device cannot be without). Then the
     // nine before it are put back: a step is done whole or not at all.
-    let mut touched: Vec<&Device> = Vec::new();
-    let written = write_devices(app, &changed, names, &mut kept, &mut touched)
+    let before = Before {
+        at,
+        devices: changed.iter().map(|draft| draft.device.clone()).collect(),
+        ..Before::default()
+    };
+    db::begin(app, &step.id, &before)?;
+    let written = write_devices(app, &changed, names, &mut kept)
         .and_then(|()| db::commit(app, &step, &edits, &kept));
     if let Err(err) = written {
-        put_devices_back(app, &touched);
+        whole::take_back(app, &before)?;
+        db::finished(app, &step.id)?;
         return Err(err);
     }
 
@@ -492,17 +505,13 @@ pub fn write(
     Ok(saved)
 }
 
-fn write_devices<'a>(
+fn write_devices(
     app: &App,
-    changed: &[&'a Draft],
+    changed: &[&Draft],
     names: Vec<(String, String)>,
     kept: &mut [Kept],
-    touched: &mut Vec<&'a Device>,
 ) -> AppResult<()> {
-    let mut update = |draft: &'a Draft, input: DeviceInput| {
-        if !touched.iter().any(|device| device.id == draft.device.id) {
-            touched.push(&draft.device);
-        }
+    let update = |draft: &Draft, input: DeviceInput| {
         inventory::update(app, &draft.device.id, input).map_err(|err| {
             let details = json!({"device_id": draft.device.id});
             AppError::new(err.code, format!("{}: {}", draft.device.name, err.message))
@@ -531,38 +540,6 @@ fn write_devices<'a>(
         kept.device_at = inventory::get(app, &draft.device.id)?.updated_at;
     }
     Ok(())
-}
-
-fn put_devices_back(app: &App, touched: &[&Device]) {
-    // Two that had changed names with each other are in each other's way, so
-    // every name is free before the first is given back.
-    let aside = touched.iter().map(|device| {
-        let input = DeviceInput {
-            name: Some(format!("{} ({})", device.name, new_id())),
-            ..DeviceInput::default()
-        };
-        (device, input)
-    });
-    let back = touched.iter().map(|device| (device, as_it_was(device)));
-    for (device, input) in aside.chain(back) {
-        if let Err(err) = inventory::update(app, &device.id, input) {
-            tracing::error!(device = %device.id, %err, "a device could not be put back");
-        }
-    }
-}
-
-/// Everything of a device that can be written here.
-fn as_it_was(device: &Device) -> DeviceInput {
-    DeviceInput {
-        name: Some(device.name.clone()),
-        address: Some(device.address.clone()),
-        port: Some(device.port.unwrap_or_default()),
-        notes: Some(device.notes.clone()),
-        tags: Some(device.tags.clone()),
-        role: Some(device.role.clone()),
-        monitor: Some(device.monitor.clone()),
-        ..DeviceInput::default()
-    }
 }
 
 /// A record with a field as it once stood there.
@@ -668,6 +645,15 @@ fn check_references(world: &World, drafts: &[Draft]) -> AppResult<()> {
                                 format!("`{}` is a camera, not a switch", device.name),
                             ));
                         }
+                    }
+                }
+                "direct" => {
+                    if let Some(direct) = &draft.after.camera.direct
+                        && world
+                            .device(&direct.switch)
+                            .is_none_or(|device| Kind::of(device).is_some())
+                    {
+                        return Err(refused(id, "direct", "that is no switch of this inventory"));
                     }
                 }
                 "through" => {
@@ -902,7 +888,28 @@ fn undo(app: &App, step: &str) -> AppResult<Saved> {
         Mode::PutBack,
     )?;
     saved.conflicts.append(&mut conflicts);
+    let gone = finish_undo(app, step)?;
+    db::finished(app, step)?;
+    Ok(Saved {
+        removed: gone.removed,
+        kept: gone.kept,
+        logins_kept: gone.logins_kept,
+        ..saved
+    })
+}
 
+/// The second half of taking a step back: what it had added goes again. It is
+/// done once more when the program was ended between the two halves.
+fn finish_undo(app: &App, step: &str) -> AppResult<Saved> {
+    let mut saved = Saved::default();
+    let Some(done) = db::step(app, step)? else {
+        return Ok(saved);
+    };
+    let added: HashSet<&str> = done
+        .added
+        .iter()
+        .map(|added| added.device_id.as_str())
+        .collect();
     // What the step added and nobody has touched since goes again.
     let world = World::load(app)?;
     for one in &done.added {
@@ -925,7 +932,36 @@ fn undo(app: &App, step: &str) -> AppResult<Saved> {
         tracing::warn!(%err, "what a step had added stays");
         saved.kept.append(&mut saved.removed);
     }
+    if !done.logins.is_empty() {
+        saved.logins_kept = take_logins_out(app, &done)?;
+    }
     Ok(saved)
+}
+
+/// The passwords of a list leave the vault with the cameras they came with.
+/// Which of them stay is answered, by name: nobody else would ever look.
+fn take_logins_out(app: &App, done: &Step) -> AppResult<Vec<String>> {
+    let world = World::load(app)?;
+    let mut stay = Vec::new();
+    for entry in credentials::list(app)? {
+        if !done.logins.contains(&entry.id) {
+            continue;
+        }
+        let written = world.rows.iter().any(|row| {
+            let logins = world.camera(&row.device.id).logins.as_ref();
+            logins.is_some_and(|logins| {
+                [&logins.changes, &logins.onvif].contains(&&Some(entry.id.clone()))
+            })
+        });
+        // The vault refuses by itself where a device uses it.
+        let went = !written
+            && entry.updated_at == entry.created_at
+            && credentials::delete(app, &entry.id).is_ok();
+        if !went {
+            stay.push(entry.name);
+        }
+    }
+    Ok(stay)
 }
 
 fn taken_back() -> AppError {
@@ -946,6 +982,11 @@ fn hung_on(world: &World, device_id: &str, going: &HashSet<&str>) -> bool {
 }
 
 pub fn init(builder: &mut AppBuilder) {
+    builder.on_start(|app| {
+        if let Err(err) = whole::recover(app) {
+            tracing::error!(%err, "a step that was cut off could not be put back");
+        }
+    });
     builder
         .router
         .add("cameras.save", |app: App, params: Params| async move {

@@ -46,12 +46,24 @@ pub struct Sighting {
     pub macs_on_port: usize,
 }
 
+/// Another device some router has seen at the same IP address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct OtherMac {
+    pub mac: String,
+    pub at: i64,
+}
+
 /// What became of one question.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     /// The MAC address it was looked for by; none where no router lists the
     /// IP address.
     pub mac: Option<String>,
+    /// When the router was read that says which MAC address an IP address has.
+    pub mac_at: Option<i64>,
+    /// What the other routers say that has it, each with when it was read.
+    pub other_macs: Vec<OtherMac>,
     pub sightings: Vec<Sighting>,
     pub how: Vec<String>,
 }
@@ -98,6 +110,8 @@ pub struct Tables {
     /// Ports with glass in them, by switch and short name. Copper ends after a
     /// hundred metres; the far end of a fibre is often another building.
     pub fibre: HashSet<(String, String)>,
+    /// Ports somebody made to carry many networks, in the same words.
+    pub trunks: HashSet<(String, String)>,
     /// The build has nobody who answers.
     pub missing: Option<String>,
 }
@@ -182,6 +196,22 @@ pub fn questions(
     questions
 }
 
+/// Whether the place remembered for a camera is still one of its own: found by
+/// an address nobody has corrected since.
+pub fn still_its_own(
+    last: &LastSeen,
+    device: &Device,
+    world: &World,
+    own: &HashMap<String, Vec<String>>,
+) -> bool {
+    let macs = macs_of(device, world, own);
+    if macs.is_empty() {
+        ip_of(device).is_some_and(|ip| ip == last.address)
+    } else {
+        macs.contains(&last.mac)
+    }
+}
+
 /// What the network says, and whether it is being read anew at this moment.
 pub async fn tables(app: &App, world: &World) -> AppResult<(Arc<Tables>, bool)> {
     let asked = app.state::<Asked>();
@@ -193,7 +223,14 @@ pub async fn tables(app: &App, world: &World) -> AppResult<(Arc<Tables>, bool)> 
     {
         return Ok((tables.clone(), false));
     }
-    let task = tokio::spawn(read(app.clone(), wanted));
+    let (reader, stopped) = (app.clone(), app.shutdown_token());
+    let task = tokio::spawn(async move {
+        tokio::select! {
+            outcome = read(reader, wanted) => outcome,
+            // Nobody is left to tell, and the folder is to be let go of.
+            () = stopped.cancelled() => Err(AppError::internal("Nocturne is being closed")),
+        }
+    });
     match tokio::time::timeout(PATIENCE, task).await {
         Ok(Ok(outcome)) => outcome.map(|tables| (tables, false)),
         Ok(Err(_)) => Err(AppError::internal(
@@ -333,7 +370,8 @@ fn names_one(mac: &str) -> bool {
         && u8::from_str_radix(&mac[..2], 16).is_ok_and(|first| first & 1 == 0)
 }
 
-/// Whose MAC address is whose, and which ports end in glass.
+/// Whose MAC address is whose, which ports end in glass and which carry many
+/// networks.
 fn own_addresses(app: &App, world: &World, tables: &mut Tables) -> AppResult<()> {
     for stored in collect::latest_all(app, Table::Interfaces)? {
         let Some(device) = world.device(&stored.device_id) else {
@@ -344,6 +382,11 @@ fn own_addresses(app: &App, world: &World, tables: &mut Tables) -> AppResult<()>
             if fibre(&interface.kind) {
                 tables
                     .fibre
+                    .insert((device.id.clone(), ifname::short(&interface.name)));
+            }
+            if interface.mode.trim().eq_ignore_ascii_case("trunk") {
+                tables
+                    .trunks
                     .insert((device.id.clone(), ifname::short(&interface.name)));
             }
             if let Some(mac) = mac(&interface.mac).filter(|mac| names_one(mac))
@@ -413,17 +456,18 @@ fn found(row: &Value) -> Found {
     if answer.is_object() {
         return Found {
             mac: answer["mac"].as_str().map(str::to_string),
+            mac_at: answer["mac_at"].as_i64(),
+            other_macs: Deserialize::deserialize(&answer["other_macs"]).unwrap_or_default(),
             sightings: Deserialize::deserialize(&answer["locations"]).unwrap_or_default(),
             how: Deserialize::deserialize(&answer["how"]).unwrap_or_default(),
         };
     }
     Found {
-        mac: None,
-        sightings: Vec::new(),
         how: row["error"]["message"]
             .as_str()
             .map(|message| vec![message.to_string()])
             .unwrap_or_default(),
+        ..Found::default()
     }
 }
 
@@ -475,11 +519,15 @@ fn remember(app: &App, world: &World, tables: &Tables) -> AppResult<()> {
                 port: seen.port.clone(),
                 others: u32::try_from(seen.others).unwrap_or(u32::MAX),
                 at: seen.at.min(now),
+                mac: looked.mac(&row.device.id).unwrap_or_default().to_string(),
+                address: ip_of(&row.device).unwrap_or_default(),
             };
             let news = tables.last.get(&row.device.id).is_none_or(|known| {
                 known.switch_id != last.switch_id
                     || known.port != last.port
                     || known.others != last.others
+                    || known.mac != last.mac
+                    || known.address != last.address
                     || last.at - known.at > REMEMBER_EVERY_MS
             });
             news.then(|| (row.device.id.clone(), last))

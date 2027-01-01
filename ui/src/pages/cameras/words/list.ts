@@ -209,6 +209,8 @@ export const SAVED = {
   loginOpen: 'Open the vault',
   kept: (count: number) =>
     count === 1 ? 'One camera stays: it was changed since.' : `${formatCount(count)} cameras stay: they were changed since.`,
+  loginsKept: (names: readonly string[]) =>
+    `Still in the vault, because something else uses it or it was changed: ${names.join(', ')}`,
 };
 
 export const JOB = {

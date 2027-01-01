@@ -29,7 +29,10 @@ use crate::model::{
     Camera, How, Kind, Label, OnBox, Ports, Streams, Through, address, limits, mac, who,
 };
 use crate::place;
-use crate::save;
+use crate::save::{
+    self,
+    whole::{self, Before},
+};
 
 /// Where a camera is knocked at that does not answer an echo.
 const KNOCK_AT: u32 = 554;
@@ -1385,198 +1388,272 @@ fn take_in(
     let Plan {
         drafts,
         fills,
-        mut outcome,
+        outcome,
     } = planner.plan(rows);
-    // Before anything else is written: a locked vault refuses, and then nothing
-    // has happened yet. Only those a camera is taken in with: a row that was
-    // refused, or whose camera is here, leaves no password behind.
-    let mut vault: HashMap<usize, String> = HashMap::new();
-    for at in drafts.iter().filter_map(|draft| draft.login) {
-        let Some(login) = logins.get(at).filter(|_| !vault.contains_key(&at)) else {
-            continue;
-        };
-        let entry = credentials::create(
-            app,
-            credentials::CredentialInput {
-                // Without the user name: a name is written into the history of
-                // what was done, and the vault shows the user beside it.
-                name: Some(free_name(app, "Cameras out of a list")?),
-                username: Some(login.user.clone()),
-                password: Some(login.password.to_string()),
-                notes: Some("Out of a list of cameras".into()),
-                ..credentials::CredentialInput::default()
-            },
-        )?;
-        vault.insert(at, entry.id);
-    }
-    outcome.logins = vault.len();
-    outcome.added.clear();
-
-    let mut added: Vec<Added> = Vec::new();
-    let mut boxes: HashMap<String, String> = HashMap::new();
-    for one in &params.boxes {
-        let made = inventory::create(
-            app,
-            DeviceInput {
-                name: Some(one.name.trim().to_string()),
-                address: Some(String::new()),
-                transport: Some(Transport::None),
-                role: Some("switch".into()),
-                site: filled(&one.building),
-                ..DeviceInput::default()
-            },
-        );
-        // Those before it are there already, and the step that takes them back
-        // has to be written all the same.
-        let device = match made {
-            Ok(row) => row.device,
-            Err(err) => {
-                ctx.warn(format!("{}: {}", one.name.trim(), err.message));
-                continue;
-            }
-        };
-        if let Some(cell) = filled(&one.hangs_on)
-            && let Some((Carrier::Device(above), port)) = hangs_on(&world, &[], &cell)
-        {
-            let port = port.or_else(|| filled(&one.port));
-            links.push((
-                device.name.clone(),
-                json!({
-                    "a": {"device": device.id},
-                    "b": {"device": above.id, "interface": port},
-                }),
-            ));
-        }
-        boxes.insert(to_come(&one.name), device.id.clone());
-        added.push(Added {
-            device_id: device.id,
-            at: device.updated_at,
-        });
-    }
-    // A box that was to come is there now.
-    let settle = |camera: &mut Camera| {
-        if let Some(on) = &mut camera.on_box
-            && on.device.starts_with(TO_COME)
-        {
-            match boxes.get(&on.device) {
-                Some(id) => on.device.clone_from(id),
-                None => camera.on_box = None,
-            }
-        }
+    let mut before = Before {
+        at,
+        devices: fills
+            .iter()
+            .filter_map(|fill| world.device(&fill.device_id).cloned())
+            .collect(),
+        makes: drafts
+            .iter()
+            .filter_map(|draft| draft.input.name.clone())
+            .chain(params.boxes.iter().map(|one| one.name.trim().to_string()))
+            .collect(),
+        logins: Vec::new(),
     };
-
-    let mut kept: Vec<Kept> = Vec::new();
-    for draft in drafts {
-        if ctx.is_cancelled() {
-            break;
-        }
-        let mut input = draft.input;
-        if let Some(id) = draft.login.and_then(|login| vault.get(&login)) {
-            input.credential_id = Some(id.clone());
-        }
-        let name = input.name.clone().unwrap_or_default();
-        match inventory::create(app, input) {
-            Ok(row) => {
-                let mut camera = draft.camera;
-                settle(&mut camera);
-                camera.device_id = row.device.id.clone();
-                camera.rev = at;
-                kept.push(Kept {
-                    camera,
-                    device_at: row.device.updated_at,
-                });
-                outcome.added.push(New {
-                    row: draft.row,
-                    name: row.device.name.clone(),
-                    device_id: Some(row.device.id.clone()),
-                    place: String::new(),
-                });
-                added.push(Added {
-                    device_id: row.device.id,
-                    at: row.device.updated_at,
-                });
-            }
-            Err(err) => outcome.refused.push(Refused {
-                row: draft.row,
-                name,
-                field: None,
-                word: Refusal::Wrong,
-                why: err.message,
-                device_id: None,
-                place: String::new(),
-                propose: None,
-            }),
-        }
-        ctx.advance("");
+    let work = Work {
+        world: &world,
+        planner: &planner,
+        params,
+        logins,
+        step: new_id(),
+        at,
+        by,
+    };
+    db::begin(app, &work.step, &before)?;
+    let plan = Plan {
+        drafts,
+        fills,
+        outcome,
+    };
+    let made = work.make(app, ctx, plan, links, &mut before);
+    if made.is_err() {
+        whole::take_back(app, &before)?;
     }
-    let mut edits = Vec::new();
-    for mut fill in fills {
-        settle(&mut fill.camera);
-        for edit in &mut fill.edits {
-            if edit.field == "on_box" {
-                edit.after = json!(fill.camera.on_box);
-            }
+    db::finished(app, &work.step)?;
+    made
+}
+
+/// One press, planned and about to be carried out.
+struct Work<'a> {
+    world: &'a World,
+    planner: &'a Planner<'a>,
+    params: &'a Params,
+    logins: &'a [Login],
+    step: String,
+    at: i64,
+    by: String,
+}
+
+impl Work<'_> {
+    fn make(
+        &self,
+        app: &App,
+        ctx: &jobs::JobCtx,
+        plan: Plan,
+        links: &mut Vec<(String, Value)>,
+        before: &mut Before,
+    ) -> AppResult<Outcome> {
+        let Work {
+            world,
+            planner,
+            params,
+            logins,
+            at,
+            ..
+        } = *self;
+        let Plan {
+            drafts,
+            fills,
+            mut outcome,
+        } = plan;
+        // Before anything else is written: a locked vault refuses, and then nothing
+        // has happened yet. Only those a camera is taken in with: a row that was
+        // refused, or whose camera is here, leaves no password behind.
+        let mut vault: HashMap<usize, String> = HashMap::new();
+        for at in drafts.iter().filter_map(|draft| draft.login) {
+            let Some(login) = logins.get(at).filter(|_| !vault.contains_key(&at)) else {
+                continue;
+            };
+            let name = free_name(app, "Cameras out of a list")?;
+            before.logins.push(name.clone());
+            db::begin(app, &self.step, before)?;
+            let entry = credentials::create(
+                app,
+                credentials::CredentialInput {
+                    // Without the user name: a name is written into the history of
+                    // what was done, and the vault shows the user beside it.
+                    name: Some(name),
+                    username: Some(login.user.clone()),
+                    password: Some(login.password.to_string()),
+                    notes: Some("Out of a list of cameras".into()),
+                    ..credentials::CredentialInput::default()
+                },
+            )?;
+            vault.insert(at, entry.id);
         }
-        let device_at = if fill.input == DeviceInput::default() {
-            world.kept(&fill.device_id).device_at
-        } else {
-            match inventory::update(app, &fill.device_id, fill.input) {
-                Ok(row) => row.device.updated_at,
-                // Those before it are in the inventory already: the step that
-                // takes them back has to be written all the same.
+        outcome.logins = vault.len();
+        outcome.added.clear();
+
+        let mut added: Vec<Added> = Vec::new();
+        let mut boxes: HashMap<String, String> = HashMap::new();
+        for one in &params.boxes {
+            let made = inventory::create(
+                app,
+                DeviceInput {
+                    name: Some(one.name.trim().to_string()),
+                    address: Some(String::new()),
+                    transport: Some(Transport::None),
+                    role: Some("switch".into()),
+                    site: filled(&one.building),
+                    ..DeviceInput::default()
+                },
+            );
+            // Those before it are there already, and the step that takes them back
+            // has to be written all the same.
+            let device = match made {
+                Ok(row) => row.device,
                 Err(err) => {
-                    ctx.warn(format!(
-                        "{}: {}",
-                        planner.called(&fill.device_id),
-                        err.message
-                    ));
+                    ctx.warn(format!("{}: {}", one.name.trim(), err.message));
                     continue;
+                }
+            };
+            if let Some(cell) = filled(&one.hangs_on)
+                && let Some((Carrier::Device(above), port)) = hangs_on(&world, &[], &cell)
+            {
+                let port = port.or_else(|| filled(&one.port));
+                links.push((
+                    device.name.clone(),
+                    json!({
+                        "a": {"device": device.id},
+                        "b": {"device": above.id, "interface": port},
+                    }),
+                ));
+            }
+            boxes.insert(to_come(&one.name), device.id.clone());
+            added.push(Added {
+                device_id: device.id,
+                at: device.updated_at,
+            });
+        }
+        // A box that was to come is there now.
+        let settle = |camera: &mut Camera| {
+            if let Some(on) = &mut camera.on_box
+                && on.device.starts_with(TO_COME)
+            {
+                match boxes.get(&on.device) {
+                    Some(id) => on.device.clone_from(id),
+                    None => camera.on_box = None,
                 }
             }
         };
-        fill.camera.rev = at.max(world.camera(&fill.device_id).rev + 1);
-        edits.append(&mut fill.edits);
-        kept.push(Kept {
-            camera: fill.camera,
-            device_at,
-        });
-    }
 
-    if !added.is_empty() || !edits.is_empty() {
-        let step = Step {
-            id: new_id(),
-            at,
-            who: by,
-            title: title_of(&outcome, params.boxes.len()),
-            added,
-            ..Step::default()
-        };
-        db::commit(app, &step, &edits, &kept)?;
-        let ids: Vec<String> = step
-            .added
-            .iter()
-            .map(|added| added.device_id.clone())
-            .collect();
-        save::audit(
-            app,
-            "cameras.add",
-            &step,
-            &ids,
-            json!({
-                "how": params.how,
-                "joined": outcome.joined.len(),
-                "refused": outcome.refused.len(),
-                "logins": outcome.logins,
-            }),
-        );
-        let all: Vec<String> = kept
-            .iter()
-            .map(|one| one.camera.device_id.clone())
-            .collect();
-        changed::tell(app, &all, What::Record);
-        outcome.step = Some(step.id);
+        let mut kept: Vec<Kept> = Vec::new();
+        for draft in drafts {
+            if ctx.is_cancelled() {
+                break;
+            }
+            let mut input = draft.input;
+            if let Some(id) = draft.login.and_then(|login| vault.get(&login)) {
+                input.credential_id = Some(id.clone());
+            }
+            let name = input.name.clone().unwrap_or_default();
+            match inventory::create(app, input) {
+                Ok(row) => {
+                    let mut camera = draft.camera;
+                    settle(&mut camera);
+                    camera.device_id = row.device.id.clone();
+                    camera.rev = at;
+                    kept.push(Kept {
+                        camera,
+                        device_at: row.device.updated_at,
+                    });
+                    outcome.added.push(New {
+                        row: draft.row,
+                        name: row.device.name.clone(),
+                        device_id: Some(row.device.id.clone()),
+                        place: String::new(),
+                    });
+                    added.push(Added {
+                        device_id: row.device.id,
+                        at: row.device.updated_at,
+                    });
+                }
+                Err(err) => outcome.refused.push(Refused {
+                    row: draft.row,
+                    name,
+                    field: None,
+                    word: Refusal::Wrong,
+                    why: err.message,
+                    device_id: None,
+                    place: String::new(),
+                    propose: None,
+                }),
+            }
+            ctx.advance("");
+        }
+        let mut edits = Vec::new();
+        for mut fill in fills {
+            settle(&mut fill.camera);
+            for edit in &mut fill.edits {
+                if edit.field == "on_box" {
+                    edit.after = json!(fill.camera.on_box);
+                }
+            }
+            let device_at = if fill.input == DeviceInput::default() {
+                world.kept(&fill.device_id).device_at
+            } else {
+                match inventory::update(app, &fill.device_id, fill.input) {
+                    Ok(row) => row.device.updated_at,
+                    // Those before it are in the inventory already: the step that
+                    // takes them back has to be written all the same.
+                    Err(err) => {
+                        ctx.warn(format!(
+                            "{}: {}",
+                            planner.called(&fill.device_id),
+                            err.message
+                        ));
+                        continue;
+                    }
+                }
+            };
+            fill.camera.rev = at.max(world.camera(&fill.device_id).rev + 1);
+            edits.append(&mut fill.edits);
+            kept.push(Kept {
+                camera: fill.camera,
+                device_at,
+            });
+        }
+
+        if !added.is_empty() || !edits.is_empty() {
+            let step = Step {
+                id: self.step.clone(),
+                at,
+                who: self.by.clone(),
+                title: title_of(&outcome, params.boxes.len()),
+                added,
+                logins: vault.into_values().collect(),
+                ..Step::default()
+            };
+            db::commit(app, &step, &edits, &kept)?;
+            let ids: Vec<String> = step
+                .added
+                .iter()
+                .map(|added| added.device_id.clone())
+                .collect();
+            save::audit(
+                app,
+                "cameras.add",
+                &step,
+                &ids,
+                json!({
+                    "how": params.how,
+                    "joined": outcome.joined.len(),
+                    "refused": outcome.refused.len(),
+                    "logins": outcome.logins,
+                }),
+            );
+            let all: Vec<String> = kept
+                .iter()
+                .map(|one| one.camera.device_id.clone())
+                .collect();
+            changed::tell(app, &all, What::Record);
+            outcome.step = Some(step.id);
+        }
+        Ok(outcome)
     }
-    Ok(outcome)
 }
 
 /// An entry of the vault with this name, or the next that is free.

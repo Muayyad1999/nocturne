@@ -119,6 +119,12 @@ export function useSaving(): Saving {
       });
     }
     if (saved.kept?.length) toast.warning(SAVED.kept(saved.kept.length));
+    if (saved.logins_kept?.length) {
+      toast.warning(SAVED.loginsKept(saved.logins_kept), {
+        duration: null,
+        action: { label: SAVED.loginOpen, onSelect: () => void navigate('/settings/credentials') },
+      });
+    }
   };
 
   const undo = async (step = useSteps.getState().steps.at(-1)) => {

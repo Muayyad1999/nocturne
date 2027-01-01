@@ -64,6 +64,14 @@ pub struct Located {
     pub also_in: Vec<Network>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac: Option<String>,
+    /// When the ARP table was read that gives an IP address asked for this MAC
+    /// address. An address changes hands; the MAC tables may be younger.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac_at: Option<i64>,
+    /// The MAC addresses other ARP tables have for it, each with the time of
+    /// the youngest of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_macs: Vec<MacAt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,6 +84,13 @@ pub struct Located {
     /// The reasoning, step by step. With more than one network the first
     /// step says which was looked in.
     pub how: Vec<String>,
+}
+
+/// What an ARP table said at one moment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MacAt {
+    pub mac: String,
+    pub at: i64,
 }
 
 /// Why a network has no answer, and at which step it ran out.
@@ -98,6 +113,8 @@ fn everything(collected: &Collected) -> BTreeSet<String> {
 /// explain how.
 struct Resolved {
     mac: String,
+    mac_at: Option<i64>,
+    other_macs: Vec<MacAt>,
     ip: Option<String>,
     how: Vec<String>,
 }
@@ -309,7 +326,13 @@ fn search(
     resolved: Resolved,
     also_in: Vec<Network>,
 ) -> Located {
-    let Resolved { mac, ip, mut how } = resolved;
+    let Resolved {
+        mac,
+        mac_at,
+        other_macs,
+        ip,
+        mut how,
+    } = resolved;
     let collected = tables.collected;
     let sightings = tables.sightings(config, &mac);
     let best = endpoints::best_sighting(&sightings);
@@ -385,6 +408,8 @@ fn search(
         also_in,
         vendor: nocturne_tools::mac::vendor(&pretty(&mac)),
         mac: Some(pretty(&mac)),
+        mac_at,
+        other_macs,
         ip,
         locations,
         best,
@@ -412,7 +437,13 @@ fn resolve_address(tables: &Tables, address: &str) -> Result<Resolved, Unanswere
                 pretty(&mac)
             ));
         }
-        return Ok(Resolved { mac, ip, how });
+        return Ok(Resolved {
+            mac,
+            mac_at: None,
+            other_macs: Vec::new(),
+            ip,
+            how,
+        });
     }
 
     let wanted = address.to_ascii_lowercase();
@@ -432,16 +463,28 @@ fn resolve_address(tables: &Tables, address: &str) -> Result<Resolved, Unanswere
         tables.collected.name_of(device_id),
         timestamp(at)
     ));
-    let distinct: BTreeSet<&String> = found.iter().map(|(mac, ..)| mac).collect();
-    if distinct.len() > 1 {
+    // The newest first, so the first of each is its youngest.
+    let mut other_macs: Vec<MacAt> = Vec::new();
+    for (other, _, at) in found {
+        let other = pretty(other);
+        if other != pretty(&mac) && !other_macs.iter().any(|known| known.mac == other) {
+            other_macs.push(MacAt {
+                mac: other,
+                at: *at,
+            });
+        }
+    }
+    if !other_macs.is_empty() {
         how.push(format!(
             "{} different MAC addresses are recorded for {address}; the most recently collected \
              one is used",
-            distinct.len()
+            other_macs.len() + 1
         ));
     }
     Ok(Resolved {
         mac,
+        mac_at: Some(at),
+        other_macs,
         ip: Some(wanted),
         how,
     })
@@ -523,6 +566,8 @@ fn resolve_name(collected: &Collected, query: &str, place: &str) -> Result<Resol
     ));
     Ok(Resolved {
         mac,
+        mac_at: None,
+        other_macs: Vec::new(),
         ip: Some(device.address.clone()).filter(|address| !address.is_empty()),
         how,
     })
