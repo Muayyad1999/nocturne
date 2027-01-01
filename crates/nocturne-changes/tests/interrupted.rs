@@ -411,7 +411,7 @@ async fn a_switch_that_still_has_to_fire_is_named_whatever_the_clock_says_of_the
     let app = &lab.app;
     let change = over(app, &lab.ids(), json!({})).await;
     let id = change["id"].as_str().unwrap();
-    let now = nocturne_app::now_ms();
+    let now = nocturne_app::util::now_ms();
     let mut stored: Value = app.store().get("changes", id).unwrap().unwrap();
     stored["state"] = json!("applying");
     stored["targets"][0]["result"] = json!({"state": "applying", "started_at": now + 3_600_000});
