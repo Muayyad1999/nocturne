@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use super::session::{self, SnmpState, Target};
 use crate::app::App;
 use crate::error::AppResult;
+use crate::inventory;
 use crate::model::Device;
 
 /// How long the tables of one kind may take together. An agent that needs a
@@ -84,7 +85,9 @@ impl<const N: usize> Row<N> {
 
 /// One device's agent.
 pub struct Agent {
-    device_id: String,
+    app: App,
+    /// As it was when the read began.
+    device: Device,
     sessions: Arc<SnmpState>,
     target: Target,
     patience: Duration,
@@ -98,7 +101,8 @@ pub struct Agent {
 impl Agent {
     pub fn of(app: &App, device: &Device) -> AppResult<Agent> {
         Ok(Agent {
-            device_id: device.id.clone(),
+            app: app.clone(),
+            device: device.clone(),
             sessions: app.state::<SnmpState>(),
             target: session::target(app, device)?,
             patience: PATIENCE,
@@ -111,6 +115,7 @@ impl Agent {
     /// Give up on a kind after this long.
     pub fn patience(mut self, patience: Duration) -> Agent {
         self.patience = patience;
+        self.until = Instant::now() + patience;
         self
     }
 
@@ -124,10 +129,37 @@ impl Agent {
     /// enough for one request, so that a poll that is due in the middle of a
     /// long table waits for a page and not for the table.
     async fn lease(&self) -> Asked<session::Lease> {
-        self.sessions
-            .acquire(&self.device_id, &self.target, self.sessions.timeout())
+        let lease = self
+            .sessions
+            .acquire(&self.device.id, &self.target, self.sessions.timeout())
             .await
-            .map_err(trouble)
+            .map_err(trouble)?;
+        // Asked with the session in hand: whoever deletes the device after
+        // this drops the session too.
+        self.still_wanted().map_err(Trouble::Bad)?;
+        Ok(lease)
+    }
+
+    /// Whether this is still a read of the device the inventory has, and if
+    /// not, why. A long table takes minutes, in which somebody may delete the
+    /// device, switch SNMP off for it, or find out that its address is
+    /// another switch's.
+    pub fn still_wanted(&self) -> Result<(), String> {
+        let changed = match inventory::get(&self.app, &self.device.id) {
+            Ok(now) if !now.monitor.snmp => "SNMP was switched off for the device",
+            Ok(now)
+                if (&now.address, now.monitor.snmp_port)
+                    != (&self.device.address, self.device.monitor.snmp_port) =>
+            {
+                "the device was given another address"
+            }
+            Ok(_) => return Ok(()),
+            Err(_) => {
+                self.sessions.forget(&self.device.id);
+                "the device was deleted"
+            }
+        };
+        Err(format!("{changed} while it was being read"))
     }
 
     /// Single objects, each `None` where the agent does not have it.
@@ -333,7 +365,10 @@ fn trouble(message: String) -> Trouble {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::testing::snmp::{Mib, Network, device};
 
     #[test]
     fn no_answer_is_told_from_an_answer_that_is_an_error() {
@@ -343,5 +378,27 @@ mod tests {
         }
         let agent = SnmpError::Auth("wrong digest".into());
         assert!(matches!(trouble(agent.to_string()), Trouble::Bad(_)));
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_devices_turn_does_not_use_up_the_agents_time() {
+        let app = crate::testing::builder().build();
+        let network = Network::of(&app);
+        let mut mib = Mib::named("SW1", "Synthetic switch");
+        mib.port(1, "Gi0/1", "GigabitEthernet0/1");
+        let _host = network.host("10.0.0.2", &mib).await;
+        let id = device(&app, "SW1", "10.0.0.2", json!({"profile": "generic"})).await;
+        let known = inventory::get(&app, &id).unwrap();
+        let patience = Duration::from_secs(2);
+        let agent = Agent::of(&app, &known).unwrap().patience(patience);
+        // Somebody else's read of a long table comes first.
+        tokio::time::sleep(patience + Duration::from_millis(100)).await;
+        let make = super::super::Make::of(None);
+        let kinds = [Kind::Interfaces];
+        let read = super::super::read_from(agent, Default::default(), make, false, &kinds)
+            .await
+            .unwrap();
+        let interfaces = read.snapshot.interfaces.expect("it was asked");
+        assert_eq!(interfaces[0].name, "Gi0/1", "{:?}", read.snapshot.problems);
     }
 }

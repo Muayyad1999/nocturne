@@ -24,8 +24,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nocturne_app::collect::{self, Line, Reach};
+use nocturne_app::collect::{self, Failure, Line, Reach};
 use nocturne_app::model::Device;
+use nocturne_app::vault::VaultState;
 use nocturne_app::{App, AppError, inventory};
 use nocturne_drivers::model::Kind;
 use tokio::sync::Semaphore;
@@ -87,6 +88,9 @@ pub struct TablesRuntime {
     last_line: Option<i64>,
     failed: u32,
     given_up: Option<i64>,
+    /// What kept its tables from being read may be over: in the next turn
+    /// the kinds that keep failing are asked for as well.
+    mended: bool,
 }
 
 /// How a credential has fared since it last let somebody in.
@@ -101,6 +105,8 @@ pub struct Refusals {
 struct Turn {
     /// The kinds of [`SELDOM`] as well.
     slow: bool,
+    /// Also what has failed so often that it waits for the slower pace.
+    failing: bool,
     /// What becomes of the kinds that are the command line's.
     line: Line,
 }
@@ -136,20 +142,39 @@ impl TablesRuntime {
         } else {
             Line::NotNow
         };
+        let slow = due(self.last_slow, slow);
         Some(Turn {
-            slow: due(self.last_slow, slow),
+            slow,
+            failing: slow || self.mended,
             line,
         })
     }
 
     fn begin(&mut self, turn: Turn, now: i64) {
         self.last = Some(now);
+        self.mended = false;
         if turn.slow {
             self.last_slow = Some(now);
         }
         if turn.line.is_tried() {
             self.last_line = Some(now);
         }
+    }
+
+    /// The turn `before` was followed by was not taken after all, and is
+    /// still the device's.
+    fn hand_back(&mut self, before: TablesRuntime) {
+        *self = TablesRuntime {
+            failed: self.failed,
+            given_up: self.given_up,
+            mended: self.mended || before.mended,
+            ..before
+        };
+    }
+
+    /// The agent answers again, or is asked with something else now.
+    pub fn mend(&mut self) {
+        self.mended = true;
     }
 
     /// The command line was asked at `now`, and this is what came of it:
@@ -184,7 +209,7 @@ pub fn start_due(
     gate: &Arc<Semaphore>,
     now: i64,
 ) {
-    if !settings.tables_enabled {
+    if !may_read(app, settings) {
         return;
     }
     for device in devices {
@@ -192,7 +217,7 @@ pub fn start_due(
         if !device.monitor.snmp || device.lab.is_some() {
             continue;
         }
-        let mut turn = {
+        let (mut turn, before) = {
             let mut runtime = state.runtime.lock();
             if runtime.tables_in_flight.contains(&device.id) {
                 continue;
@@ -204,15 +229,27 @@ pub fn start_due(
             let Some(turn) = entry.tables.turn(&device.id, settings, now) else {
                 continue;
             };
+            let before = entry.tables;
             entry.tables.begin(turn, now);
             runtime.tables_in_flight.insert(device.id.clone());
-            turn
+            (turn, before)
         };
         let (app, state, gate) = (app.clone(), state.clone(), gate.clone());
         let device_id = device.id.clone();
         let slow = ms(settings.tables_slow_interval_s);
         tokio::spawn(async move {
             let _permit = gate.acquire_owned().await;
+            // Behind a few slow switches the wait can be minutes, in which
+            // somebody may have said that this is not to be read, or the
+            // device may have gone down with the rest of its building.
+            if !is_still_due(&app, &state, &device_id) {
+                let mut runtime = state.runtime.lock();
+                if let Some(entry) = runtime.devices.get_mut(&device_id) {
+                    entry.tables.hand_back(before);
+                }
+                runtime.tables_in_flight.remove(&device_id);
+                return;
+            }
             // Asked here and not when the turn came: the devices before this
             // one may have shown what the credential is worth.
             if turn.line.is_tried() && is_turned_away(&app, &state, &device_id, slow) {
@@ -224,18 +261,49 @@ pub fn start_due(
     }
 }
 
-async fn read(app: &App, state: &MonitorState, device_id: &str, turn: Turn) {
+/// Whether tables are to be read at all. With the vault locked there is no
+/// community to ask with, which is not the devices' failure: two hundred of
+/// them would be recorded as failing until somebody comes to unlock it.
+fn may_read(app: &App, settings: &MonitorSettings) -> bool {
+    settings.enabled && settings.tables_enabled && app.vault().state() != VaultState::Locked
+}
+
+/// Whether a device whose turn came a while ago is still to be read.
+fn is_still_due(app: &App, state: &MonitorState, device_id: &str) -> bool {
+    let down = state
+        .runtime
+        .lock()
+        .devices
+        .get(device_id)
+        .is_none_or(|device| device.down);
+    !down
+        && may_read(app, &MonitorSettings::load(app))
+        && inventory::get(app, device_id)
+            .is_ok_and(|device| device.monitor.enabled && device.monitor.snmp)
+}
+
+/// The kinds to ask for in a turn, with what has failed so far.
+fn kinds_of(turn: Turn, failures: &[Failure]) -> Vec<Kind> {
     let mut kinds = OFTEN.to_vec();
     if turn.slow {
         kinds.extend(SELDOM);
-    } else {
-        let failing = collect::failures(app, Some(device_id), None).unwrap_or_default();
+    }
+    if !turn.failing {
+        // The agent's failures alone. How often a command line that fails is
+        // tried is its own matter ([`TablesRuntime::asked`]), and the agent
+        // can bring what it does not.
         kinds.retain(|kind| {
-            !failing
-                .iter()
-                .any(|failure| failure.kind == *kind && failure.attempts >= FAILING)
+            !failures.iter().any(|failure| {
+                failure.kind == *kind && failure.source == "snmp" && failure.attempts >= FAILING
+            })
         });
     }
+    kinds
+}
+
+async fn read(app: &App, state: &MonitorState, device_id: &str, turn: Turn) {
+    let failures = collect::failures(app, Some(device_id), None).unwrap_or_default();
+    let kinds = kinds_of(turn, &failures);
     if kinds.is_empty() {
         return;
     }
@@ -305,12 +373,13 @@ fn credential_of(app: &App, device_id: &str) -> Option<String> {
 }
 
 /// Somebody changed a credential or a device, or opened the vault: whatever
-/// was turned away may be let in now.
+/// was turned away may be let in now, and whoever did not answer may answer.
 pub fn forget_refusals(state: &MonitorState) {
     let mut runtime = state.runtime.lock();
     runtime.logins.clear();
     for device in runtime.devices.values_mut() {
         device.tables.asked(0, None);
+        device.tables.mend();
     }
 }
 
@@ -443,6 +512,44 @@ mod tests {
         assert_eq!((runtime.failed, runtime.given_up), (2, None));
     }
 
+    #[test]
+    fn a_kind_rests_when_the_agent_keeps_failing_and_not_when_the_command_line_does() {
+        let failure = |kind, source: &str, attempts| Failure {
+            device_id: "a device".into(),
+            kind,
+            source: source.into(),
+            at: 0,
+            since: 0,
+            attempts,
+            message: "not today".into(),
+            last_good_at: None,
+        };
+        let failures = [
+            // The agent could bring this one, and after a while does.
+            failure(Kind::MacTable, "cli", 9),
+            failure(Kind::Arp, "snmp", FAILING),
+            failure(Kind::Poe, "snmp", FAILING - 1),
+        ];
+        let mut runtime = TablesRuntime::default();
+        runtime.begin(
+            runtime.turn("a device", &settings(), 299_000).unwrap(),
+            299_000,
+        );
+        let turn = runtime.turn("a device", &settings(), 599_000).unwrap();
+        assert!(!turn.slow);
+        assert_eq!(
+            kinds_of(turn, &failures),
+            [Kind::MacTable, Kind::Interfaces, Kind::Poe, Kind::PoeBudget]
+        );
+        // Somebody has changed something: everything may work again.
+        runtime.mend();
+        let turn = runtime.turn("a device", &settings(), 599_000).unwrap();
+        assert_eq!(kinds_of(turn, &failures), OFTEN);
+        runtime.begin(turn, 599_000);
+        let next = runtime.turn("a device", &settings(), 899_000).unwrap();
+        assert!(!next.failing, "once");
+    }
+
     #[tokio::test]
     async fn a_password_nobody_accepts_is_not_tried_on_every_switch() {
         let harness = Harness::new().await;
@@ -494,6 +601,7 @@ mod tests {
 
         forget_refusals(&state);
         assert!(!left_alone(&ids[3]), "somebody has changed the password");
+        assert!(state.device(&ids[0], |runtime| runtime.tables.mended));
         assert!(state.device(&ids[0], |runtime| runtime.tables.given_up.is_none()));
     }
 }

@@ -215,7 +215,15 @@ impl TableWalk {
             let wanted = *self.repetitions.get_or_insert(client.max_repetitions);
             let asked = wanted.min(u32::try_from(room).unwrap_or(u32::MAX));
             let mut granted = asked;
-            let binds = client.bulk(&cursors, 0, &mut granted).await?;
+            let binds = match client.bulk(&cursors, 0, &mut granted).await {
+                // Not one row of this many columns fits into an answer of this agent, which
+                // says nothing about one column of it.
+                Err(error) if error.is_too_big() && width > 1 => {
+                    self.alone = true;
+                    return Ok(true);
+                }
+                outcome => outcome?,
+            };
             if granted < asked {
                 // The agent found the request tooBig; stay at the size it could answer.
                 self.repetitions = Some(granted);
