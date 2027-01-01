@@ -1,0 +1,135 @@
+[
+ {
+  "name": "a refused key from the terminal is an error that stays as well",
+  "file": "ui/src/app/wayBackIn.ts",
+  "old": "  if (key) lookAtHostKey(key);\n",
+  "new": "  if (key) { lookAtHostKey(key); toast.error(title, { description: error.message }); }\n",
+  "test": "pnpm --dir ui exec vitest run src/app/wayBackIn.test.ts"
+ },
+ {
+  "name": "a login behind the vault is only an error",
+  "file": "ui/src/app/wayBackIn.ts",
+  "old": "  else if (isBehindTheVault(error)) openVaultGate();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/wayBackIn.test.ts"
+ },
+ {
+  "name": "the band goes away behind the question",
+  "file": "ui/src/app/VaultGate/VaultBand.tsx",
+  "old": "  return useGate() ? <Band /> : null;",
+  "new": "  return useGate()?.state === 'passed' ? <Band /> : null;",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "a button to the question does nothing once the vault is open",
+  "file": "ui/src/app/VaultGate/VaultGate.tsx",
+  "old": "    if (state !== 'locked') toast.info(",
+  "new": "    if (state === undefined) toast.info(",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "an answer about a key outlives what was decided since",
+  "file": "ui/src/app/HostKeyDialog/asked.ts",
+  "old": " instead of ${known?.fingerprint ?? 'none'}`",
+  "new": "${known ? '' : ''}`",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a key that was forgotten is not said again",
+  "file": "ui/src/app/HostKeyDialog/HostKeyDialog.tsx",
+  "old": "announced.keys.delete(key);",
+  "new": "announced.toasts.delete(key);",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a button to a key that is settled does nothing",
+  "file": "ui/src/app/HostKeyDialog/HostKeyDialog.tsx",
+  "old": "        if (!answer.isError) {\n",
+  "new": "        if (answer.isError) {\n",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a message to the assistant is lost behind the locked vault",
+  "file": "ui/src/pages/assistant/Conversation.tsx",
+  "old": "    if (locked) {\n",
+  "new": "    if (locked && text === '') {\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "the assistant goes on saying that the vault is locked",
+  "file": "ui/src/pages/assistant/Conversation.tsx",
+  "old": "    if (!locked) setRefused(null);\n",
+  "new": "    if (locked) setRefused(null);\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "a first password is offered while nothing is known of the vault",
+  "file": "ui/src/pages/settings/Security.tsx",
+  "old": "              state !== undefined && (",
+  "new": "              state !== 'locked' && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings"
+ },
+ {
+  "name": "a muted alert is named as ringing",
+  "file": "ui/src/app/VaultGate/Firing.tsx",
+  "old": "      !alert.muted_by_maintenance &&\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "a channel that is switched off is said to send nothing",
+  "file": "ui/src/app/VaultGate/standstill.ts",
+  "old": "channel.enabled && channel.locked",
+  "new": "channel.locked",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate"
+ },
+ {
+  "name": "the beginning of a fingerprint is enough",
+  "file": "ui/src/app/HostKeyDialog/words.ts",
+  "old": "  if ([sha, blob].some((form) => form && text.includes(form))) return true;",
+  "new": "  if ([sha, blob].some((form) => form && text.includes(form.slice(0, 20)))) return true;",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a shared address is trusted by the name of one of its devices",
+  "file": "ui/src/app/HostKeyDialog/words.ts",
+  "old": "  return only && others.length === 0 ? only.name : addressOf(key);",
+  "new": "  return only && others.length >= 0 ? only.name : addressOf(key);",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "two questions lie over each other",
+  "file": "ui/src/app/HostKeyDialog/HostKeyDialog.tsx",
+  "old": "  if (!row || vaultAsks) return null;",
+  "new": "  if (!row || (vaultAsks && false)) return null;",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ },
+ {
+  "name": "a press beside the question closes it",
+  "file": "ui/src/design/Dialog/Dialog.tsx",
+  "old": "    onPressOutside: closeOnPressOutside ? close : undefined,",
+  "new": "    onPressOutside: close ?? (closeOnPressOutside ? close : undefined),",
+  "test": "pnpm --dir ui exec vitest run src/design src/app/VaultGate src/app/HostKeyDialog"
+ },
+ {
+  "name": "a channel that waits shows no way to the password",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "channel?.locked && !channel.refused && (",
+  "new": "channel?.locked && channel.refused && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "the vault in the strip of monitoring has no button",
+  "file": "ui/src/pages/monitoring/StatusStrip.tsx",
+  "old": "problem.kind === 'vault_locked' && (",
+  "new": "problem.kind === 'locked' && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "what somebody typed is trusted by part of the name",
+  "file": "ui/src/app/HostKeyDialog/words.ts",
+  "old": "  return typed.trim().toLowerCase() === name.trim().toLowerCase();",
+  "new": "  return typed !== '' && name.trim().toLowerCase().startsWith(typed.trim().toLowerCase());",
+  "test": "pnpm --dir ui exec vitest run src/app/HostKeyDialog"
+ }
+]
