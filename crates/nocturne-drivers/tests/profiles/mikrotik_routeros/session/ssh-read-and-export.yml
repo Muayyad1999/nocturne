@@ -2,7 +2,8 @@ description: >-
   An SSH session on RouterOS 7. The transport has already authenticated, so
   the device opens with its banner and the prompt. Nothing is sent after
   login — RouterOS has no command that turns paging off — so a long listing
-  still meets the pager, which is driven with `d` (dump). Then a command the
+  still meets the pager, which is asked for the next page, as often as it
+  comes (`D dump` writes a file on the router). Then a command the
   parser refuses, and the configuration fetched with `/export terse`, whose
   dated header must be gone from what the driver returns. Scripted, not
   recorded.
@@ -13,10 +14,13 @@ dialogue:
     send: "/system identity print\r\n  name: core-rtr\r\n\r\n[nocturne-ro@core-rtr] > "
   # A listing long enough for the pager of an interactive terminal.
   - recv: /ip address print detail
-    send: "/ip address print detail\r\nFlags: X - disabled, I - invalid, D - dynamic \r\n 0   address=192.0.2.1/24 network=192.0.2.0 interface=bridge actual-interface=bridge \r\n\r\n 1   address=10.0.0.1/30 network=10.0.0.0 interface=ether1 actual-interface=ether1 \r\n-- [Q quit|D dump|down]"
-  # `d` prints the rest in one go; RouterOS redraws the line it was on.
-  - key: "d"
-    send: "\r                        \r\r\n 2 D address=10.9.9.9/32 network=10.9.9.9 interface=pppoe-out1 actual-interface=pppoe-out1 \r\n\r\n[nocturne-ro@core-rtr] > "
+    send: "/ip address print detail\r\nFlags: X - disabled, I - invalid, D - dynamic \r\n 0   address=192.0.2.1/24 network=192.0.2.0 interface=bridge actual-interface=bridge \r\n\r\n 1   address=10.0.0.1/30 network=10.0.0.0 interface=ether1 actual-interface=ether1 \r\n\r\n-- [Q quit|D dump|down]"
+  # The pager as 7.16.2 draws it: the line is taken back with a carriage
+  # return, and a page may be followed by another.
+  - key: " "
+    send: "\r 2 D address=10.9.9.9/32 network=10.9.9.9 interface=pppoe-out1 actual-interface=pppoe-out1 \r\n\r\n-- [Q quit|D dump|right|down]\r"
+  - key: " "
+    send: " 3   address=10.9.9.10/32 network=10.9.9.10 interface=lo actual-interface=lo \r\n\r\n\r\r\r\r[nocturne-ro@core-rtr] >                                  \r[nocturne-ro@core-rtr] > "
   - recv: /ip adress print
     send: "/ip adress print\r\nbad command name adress (line 1 column 5)\r\n\r\n[nocturne-ro@core-rtr] > "
   - recv: /export terse
@@ -39,6 +43,8 @@ actions:
        1   address=10.0.0.1/30 network=10.0.0.0 interface=ether1 actual-interface=ether1
 
        2 D address=10.9.9.9/32 network=10.9.9.9 interface=pppoe-out1 actual-interface=pppoe-out1
+
+       3   address=10.9.9.10/32 network=10.9.9.10 interface=lo actual-interface=lo
   - exec: /ip adress print
     error: bad command name adress (line 1 column 5)
   - fetch_config: running

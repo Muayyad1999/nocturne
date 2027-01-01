@@ -212,7 +212,11 @@ impl Remediation {
 }
 
 /// Compute the commands that transform `running` into `intended`.
-pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
+///
+/// Not public: a caller outside this crate asks the device type
+/// (`ConfigSpec::remediate`), which knows whether what comes out of here may
+/// be used on it.
+pub(crate) fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
     match syntax {
         Syntax::Ios | Syntax::Vrp => {
             let grammar = Grammar::for_syntax(syntax);

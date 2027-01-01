@@ -17,8 +17,10 @@
 
 .summary {
   display: flex;
+  /* A device may carry several marks; its own name has to stay readable. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-8);
+  gap: var(--sp-6) var(--sp-8);
   width: 100%;
   min-height: 40px;
   padding: var(--sp-6) var(--sp-12);

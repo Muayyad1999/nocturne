@@ -21,8 +21,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_drivers::hier::{self, ConfigTree, Node, Syntax};
+use nocturne_drivers::hier::{self, ConfigTree, Node, Remediation, Syntax};
+use nocturne_drivers::profile::ConfigSpec;
 use nocturne_netsim::{Lab, NodeId};
+
+/// What is worked out for a device of the IOS grammar.
+fn remediate(running: &str, intended: &str) -> Remediation {
+    let ios = ConfigSpec {
+        syntax: Syntax::Ios,
+        ..ConfigSpec::default()
+    };
+    ios.remediate(running, intended)
+}
 
 // ------------------------------------------------------------- the generator
 
@@ -442,7 +452,7 @@ fn pair(rng: &mut Rng) -> (String, String) {
 /// commands of an intended configuration, then the plan's own rollback, which
 /// is worked out from the prediction and not from the device.
 fn there_and_back(a: &str, b: &str) -> Result<(), String> {
-    let there = hier::remediate(a, b, Syntax::Ios).commands;
+    let there = remediate(a, b).commands;
     if let Some(refusal) = hier::qos_refusal(a, &there) {
         return Err(format!(
             "there: planning would refuse its own commands: {}\n{}",
@@ -456,7 +466,7 @@ fn there_and_back(a: &str, b: &str) -> Result<(), String> {
     }
     let mut predicted = ConfigTree::parse(a, Syntax::Ios);
     predicted.apply(&there, Syntax::Ios);
-    let back = hier::remediate(&predicted.render(), a, Syntax::Ios).commands;
+    let back = remediate(&predicted.render(), a).commands;
     let mut router = Router::with(a).ok_or("the router does not take what it printed")?;
     goes(&mut router, &there, b, "there")?;
     goes(&mut router, &back, a, "back")
@@ -541,10 +551,10 @@ fn between_policies_that_are_rare_no_line_of_the_way_is_refused_either() {
 /// then what is left, worked out from what the device holds. Gives back
 /// whether that second pass was needed.
 fn back_from_half_way(a: &str, b: &str, sent: usize) -> Result<bool, String> {
-    let there = hier::remediate(a, b, Syntax::Ios).commands;
+    let there = remediate(a, b).commands;
     let mut predicted = ConfigTree::parse(a, Syntax::Ios);
     predicted.apply(&there, Syntax::Ios);
-    let back = hier::remediate(&predicted.render(), a, Syntax::Ios).commands;
+    let back = remediate(&predicted.render(), a).commands;
 
     let mut router = Router::with(a).ok_or("the router does not take what it printed")?;
     router.send(&there[..sent.min(there.len())]);
@@ -558,7 +568,7 @@ fn back_from_half_way(a: &str, b: &str, sent: usize) -> Result<bool, String> {
     if facts(&now) == facts(a) {
         return Ok(false);
     }
-    let rest = hier::remediate(&now, a, Syntax::Ios).commands;
+    let rest = remediate(&now, a).commands;
     goes(&mut router, &rest, a, "the second pass")?;
     Ok(true)
 }
@@ -572,7 +582,7 @@ fn from_anywhere_between_two_policies_the_router_is_put_back_as_it_was() {
     for round in 0..200_u32 {
         let seed = rng.0;
         let (a, b) = pair(&mut rng);
-        let lines = hier::remediate(&a, &b, Syntax::Ios).commands.len() as u64;
+        let lines = remediate(&a, &b).commands.len() as u64;
         let sent = rng.between(0, lines) as usize;
         if let Err(problem) = back_from_half_way(&a, &b, sent) {
             panic!(
