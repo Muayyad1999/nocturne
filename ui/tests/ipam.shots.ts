@@ -226,6 +226,12 @@ for (const theme of THEMES) {
     await expect(page.getByRole('heading', { name: '10.20.1.0/24' })).toBeVisible();
     await shoot(page, theme, 'documented-block');
 
+    // What no router says is typed in: the form opens at the field.
+    await page.getByRole('button', { name: 'Type in: DNS servers' }).click();
+    await expect(page.getByLabel('DNS servers')).toBeFocused();
+    await shoot(page, theme, 'handed-out-form');
+    await page.keyboard.press('Escape');
+
     // A discovered block: its provenance, and the grid with all four states.
     await block(page, labStaffCidr).click();
     await expect(page.getByRole('heading', { name: labStaffCidr })).toBeVisible();
