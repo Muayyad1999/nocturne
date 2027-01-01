@@ -22,6 +22,8 @@
 //! * [`policy`] — classifies a command as read-only, state-changing,
 //!   disruptive (it interrupts service while it runs) or dangerous before
 //!   anything is sent.
+//! * [`radio`] — what is particular to a platform's radios: which stacks it
+//!   has, and what may be put into a command that is run for one radio.
 
 pub mod camera;
 pub mod collect;
@@ -33,6 +35,7 @@ pub mod model;
 pub mod parse;
 pub mod policy;
 pub mod profile;
+pub mod radio;
 pub mod session;
 pub mod term;
 pub mod web;

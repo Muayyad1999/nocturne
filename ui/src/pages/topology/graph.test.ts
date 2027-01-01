@@ -4,6 +4,7 @@ import {
   NODE_H,
   NODE_W,
   bows,
+  canBeAdded,
   dataAge,
   drawableGroups,
   deviceIdsOf,
@@ -255,6 +256,12 @@ describe('a name that does not fit its card', () => {
       expect(fitName(name).length).toBeLessThanOrEqual(14);
     }
   });
+
+  it('cuts the name of an outline to the room the outline has', () => {
+    const name = 'Lab Twin of the main building, spring rebuild';
+    expect(fitName(name, name.length)).toBe(name);
+    expect(fitName(name, 24)).toBe('Lab Twin of the m…ebuild');
+  });
 });
 
 describe('group outlines', () => {
@@ -272,9 +279,64 @@ describe('group outlines', () => {
     expect(drawn[0]?.label).toBe('HQ · Lab 1');
   });
 
+  it('says the name of a lab once, although its site is called after it too', () => {
+    const campus = (id: string, label: string) => ({ ...lab, id, label });
+    const drawn = drawableGroups([
+      campus('site:Lab: Campus@campus', 'Lab: Campus'),
+      campus('lab:campus', 'Lab Campus'),
+    ]);
+    expect(drawn.map((group) => group.label)).toEqual(['Lab: Campus']);
+  });
+
+  it('draws the outline of a lab as a lab’s, whatever site its devices are given', () => {
+    const [drawn] = drawableGroups([{ ...lab, id: 'site:Test', kind: 'site', label: 'Test' }, lab]);
+    expect(drawn).toMatchObject({ kind: 'lab', label: 'Test · Lab 1' });
+  });
+
   it('keeps groups that cover different nodes, biggest first', () => {
     const drawn = drawableGroups([subnet, site]);
     expect(drawn.map((group) => group.id)).toEqual(['site:HQ', 'net']);
+  });
+
+  const depths = (...members: string[][]) =>
+    drawableGroups(members.map((nodes, index) => ({ ...site, id: String(index), nodes }))).map(
+      ({ id, depth }) => [id, depth],
+    );
+
+  it('moves no outline because of a lab or a site that stands beside it', () => {
+    expect(depths(['a', 'b', 'c', 'd'], ['e', 'f', 'g'], ['h', 'i'])).toEqual([
+      ['0', 0],
+      ['1', 0],
+      ['2', 0],
+    ]);
+  });
+
+  it('draws an outline inside every bigger one around the same node', () => {
+    expect(depths(['a', 'b', 'c', 'd'], ['a', 'b', 'c'], ['c', 'd'], ['e', 'f'])).toEqual([
+      ['0', 0],
+      ['1', 1],
+      ['2', 2],
+      ['3', 0],
+    ]);
+  });
+});
+
+describe('what can be made a device', () => {
+  const network = { lab_id: 'campus', name: 'Campus' };
+
+  it('is a neighbour somebody can walk to', () => {
+    expect(canBeAdded(node('u:ap-lobby', { unmanaged: true }))).toBe(true);
+  });
+
+  it('is nothing a lab has seen, which would be a real device that does not exist', () => {
+    expect(canBeAdded(node('u:ap-lobby@campus', { unmanaged: true, lab: true, network }))).toBe(
+      false,
+    );
+  });
+
+  it('is neither a host from a MAC table nor a name somebody typed', () => {
+    expect(canBeAdded(node('h:001b21aa0055', { unmanaged: true }))).toBe(false);
+    expect(canBeAdded(node('m:isp uplink', { unmanaged: true }))).toBe(false);
   });
 });
 

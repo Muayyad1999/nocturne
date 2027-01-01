@@ -11,6 +11,7 @@ use nocturne_drivers::ifname;
 
 use crate::data::{Collected, Matched};
 use crate::model::{Confidence, End, Link, LinkKind, NodeKind};
+use crate::warning::Warning;
 
 /// A neighbour that is not in the inventory.
 #[derive(Clone, Debug, Default)]
@@ -61,7 +62,7 @@ impl Observation {
 pub struct Reported {
     pub links: Vec<Link>,
     pub unmanaged: Vec<Unmanaged>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
     /// Capabilities other devices reported about a node, for guessing its kind.
     pub capabilities: BTreeMap<String, String>,
     /// Interfaces of a device that face another network device.
@@ -76,15 +77,15 @@ fn canonical(name: &str) -> Option<String> {
     Some(ifname::long(trimmed))
 }
 
-/// Read every device's neighbour table and work out the cables.
+/// Read every device's neighbour table and work out the cables of one network.
 ///
-/// `scope` is the set of devices the view covers; a link to a managed device
-/// outside it is left out, an unmanaged neighbour is always kept.
+/// `scope` is the set of its devices the view covers; a link to a managed
+/// device outside it is left out, an unmanaged neighbour is always kept.
 pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
     let mut observations: Vec<Observation> = Vec::new();
     let mut unmanaged: BTreeMap<String, Unmanaged> = BTreeMap::new();
     let mut capabilities: BTreeMap<String, String> = BTreeMap::new();
-    let mut warnings: BTreeSet<String> = BTreeSet::new();
+    let mut warnings: BTreeSet<Warning> = BTreeSet::new();
 
     for device_id in scope {
         let Some(aged) = collected.neighbors.get(device_id) else {
@@ -99,25 +100,38 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                 .resolve(&neighbor.device, &neighbor.address)
             {
                 Matched::Device { device_id, .. } => (device_id, None),
-                Matched::Unmanaged { key, name } => (key.clone(), Some((key, name))),
-                Matched::Ambiguous { name } => {
-                    warnings.insert(format!(
-                        "{} reports a neighbour called `{name}` on {}, and more than one device \
-                         answers to that name — the link is left out rather than drawn wrongly",
-                        collected.name_of(device_id),
-                        from_if.clone().unwrap_or_else(|| "an unnamed port".into())
+                Matched::Unmanaged { key, name } => {
+                    let id = collected.own_id(&key);
+                    (id.clone(), Some((id, name)))
+                }
+                Matched::Ambiguous { name, ids } => {
+                    warnings.insert(Warning::about(
+                        // It is as much about the devices the name could mean:
+                        // each of them may be the one that is short of a link.
+                        std::iter::once(device_id).chain(&ids),
+                        format!(
+                            "{} reports a neighbour called `{name}` on {}, and more than one \
+                             device answers to that name — the link is left out rather than drawn \
+                             wrongly",
+                            collected.name_of(device_id),
+                            from_if.clone().unwrap_or_else(|| "an unnamed port".into())
+                        ),
                     ));
                     continue;
                 }
                 Matched::Nothing => {
-                    warnings.insert(format!(
-                        "{} reports a neighbour with neither a name nor an address on {}",
-                        collected.name_of(device_id),
-                        from_if.clone().unwrap_or_else(|| "an unnamed port".into())
+                    warnings.insert(Warning::about(
+                        [device_id],
+                        format!(
+                            "{} reports a neighbour with neither a name nor an address on {}",
+                            collected.name_of(device_id),
+                            from_if.clone().unwrap_or_else(|| "an unnamed port".into())
+                        ),
                     ));
                     continue;
                 }
             };
+            let managed = remote_name.is_none();
             if let Some((key, name)) = remote_name {
                 let entry = unmanaged.entry(key.clone()).or_insert_with(|| Unmanaged {
                     id: key,
@@ -139,7 +153,7 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                     .or_insert_with(|| neighbor.capabilities.trim().to_string());
             }
             // A managed neighbour outside the view is simply not drawn.
-            if !to.starts_with("u:") && !scope.contains(&to) {
+            if managed && !scope.contains(&to) {
                 continue;
             }
             merge_observation(
