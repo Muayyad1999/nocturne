@@ -780,16 +780,16 @@ pub async fn run(app: &App, params: RunParams) -> AppResult<Value> {
                 timeout,
             )
             .await;
-            let results = match results {
+            let mut results = match results {
                 Ok(results) => results,
                 Err(err) => {
                     record.cancelled = ctx.is_cancelled();
-                    runner::finish(&app_for_job, &mut record, &[])?;
+                    runner::finish(&app_for_job, &mut record, &mut [])?;
                     return Err(err);
                 }
             };
             record.cancelled = ctx.is_cancelled();
-            runner::finish(&app_for_job, &mut record, &results)?;
+            runner::finish(&app_for_job, &mut record, &mut results)?;
             if record.cancelled {
                 // The record is stored; the job ends as what it was.
                 return Err(jobs::cancelled());
@@ -841,7 +841,7 @@ async fn execute(
 
     for device in selected {
         if let Some(reason) = unreachable_by_design(&device) {
-            ctx.device(&device.id, "warn", format!("{}: {reason}", device.name));
+            ctx.skipped(&device.id, format!("{}: {reason}", device.name));
             results.push(
                 DeviceResult {
                     device_id: device.id.clone(),
@@ -863,7 +863,7 @@ async fn execute(
                     "`{}` is already being worked on by the run `{}`",
                     device.name, busy.run_name
                 );
-                ctx.device(&device.id, "warn", reason.clone());
+                ctx.skipped(&device.id, reason.clone());
                 results.push(
                     DeviceResult {
                         device_id: device.id.clone(),
@@ -1075,18 +1075,29 @@ async fn execute(
     let text = transcript.lock().clone();
     let recap = parse_recap(&text);
     let cancelled = status.is_none();
+    // Ansible that ended badly and reported on no host at all: a playbook it
+    // could not read, or one that was stopped. Nobody knows how far it came, so
+    // no host was merely left out of it.
+    let mut died = None;
     let exit = match status {
-        Some(Ok(status)) => Some(status),
+        Some(Ok(status)) => {
+            if !status.success() {
+                died = Some(format!("ansible-playbook exited with {}", ended(status)));
+            }
+            Some(status)
+        }
         Some(Err(err)) => {
             ctx.error(err.to_string());
+            died = Some(err.to_string());
             None
         }
         None => None,
     };
+    let died = died.filter(|_| recap.is_empty());
 
     for (device, host) in runnable.iter().zip(&names) {
-        let result = match recap.get(host) {
-            Some(counts) => {
+        let result = match (recap.get(host), &died) {
+            (Some(counts), _) => {
                 let state = if counts.unreachable > 0 {
                     DeviceState::Unreached
                 } else if counts.failed > 0 {
@@ -1124,7 +1135,16 @@ async fn execute(
                 }
                 .with_state(state)
             }
-            None => {
+            (None, Some(why)) => DeviceResult {
+                device_id: device.id.clone(),
+                name: device.name.clone(),
+                error: Some(format!(
+                    "{why}, without a PLAY RECAP: what became of `{host}` is not known"
+                )),
+                ..DeviceResult::default()
+            }
+            .with_state(DeviceState::Failed),
+            (None, None) => {
                 let reason = if cancelled {
                     "the run was stopped before Ansible reported on this host".to_string()
                 } else {
@@ -1133,6 +1153,7 @@ async fn execute(
                          pattern or a `--limit` left it out, so nothing was done to it"
                     )
                 };
+                ctx.skipped(&device.id, format!("{}: {reason}", device.name));
                 DeviceResult {
                     device_id: device.id.clone(),
                     name: device.name.clone(),
@@ -1142,23 +1163,29 @@ async fn execute(
                 .with_state(DeviceState::Skipped)
             }
         };
+        if matches!(result.state, DeviceState::Failed | DeviceState::Unreached) {
+            let line = runner::went_wrong(app, &result).await;
+            ctx.device(&device.id, "error", line);
+        }
         results.push(result);
     }
 
     if let Some(exit) = exit
         && !exit.success()
     {
-        ctx.warn(format!(
-            "ansible-playbook exited with {}",
-            exit.code()
-                .map(|code| code.to_string())
-                .unwrap_or_else(|| "a signal".into())
-        ));
+        ctx.warn(format!("ansible-playbook exited with {}", ended(exit)));
     }
     // The leases and the temporary directory go here, together.
     drop(leases);
     drop(directory);
     Ok(results)
+}
+
+/// What a process ended with, in a word.
+fn ended(status: std::process::ExitStatus) -> String {
+    status
+        .code()
+        .map_or_else(|| "a signal".into(), |code| code.to_string())
 }
 
 /// Write a file only this user can read.

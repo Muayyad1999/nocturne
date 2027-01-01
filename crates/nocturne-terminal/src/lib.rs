@@ -54,6 +54,11 @@ pub fn init(builder: &mut AppBuilder) {
     builder.on_start(|app| {
         app.spawn("terminal.idle", session::reap_idle(app.clone()));
         app.spawn("terminal.sftp_idle", sftp::reap_idle(app.clone()));
+        if cfg!(unix)
+            && let Some(root) = logs::sessions_dir(&app)
+        {
+            tokio::task::spawn_blocking(move || logs::only_their_owners(&root));
+        }
         let app = app.clone();
         // Not `app.spawn`: this task's whole purpose is to run *at* shutdown.
         tokio::spawn(async move {

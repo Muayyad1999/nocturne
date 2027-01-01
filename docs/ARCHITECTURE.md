@@ -232,10 +232,9 @@ the umask, files from older versions included; on Windows the data directory
 lies in the user's profile, whose access list keeps other users out (not
 administrators). A data directory put elsewhere with `--data-dir` has
 whatever that place allows on Windows. Session logs of the terminal are plain
-text files in `sessions/` beside the database, with the mode the umask gives
-them. Whoever
-copies any of it away, a backup of the machine included, copies the secrets:
-encrypt the disk and the backup.
+text files in `sessions/` beside the database and are protected the same way.
+Whoever copies any of it away, a backup of the machine included, copies the
+secrets: encrypt the disk and the backup.
 
 ## Process model
 

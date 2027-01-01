@@ -41,7 +41,7 @@ export function askToExportSecrets(): Promise<boolean> {
 export function secretsSentence(redacted: boolean, hidden: number): string {
   const values = hidden === 1 ? '1 password, key or community' : `${formatCount(hidden)} passwords, keys or communities`;
   return redacted
-    ? `${values} in what the devices answered, each shown as a marker. The same marker is the same value.`
+    ? `${values} in what the devices answered, each shown as a marker. The same marker is the same value. A value Nocturne does not recognise stays visible.`
     : `${values} in place, as the devices printed ${hidden === 1 ? 'it' : 'them'}. This was recorded in the audit trail.`;
 }
 

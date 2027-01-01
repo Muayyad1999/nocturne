@@ -401,7 +401,8 @@ pub fn export(
                 (_, 0) => "# No password, key or community was recognised in it.\n".to_string(),
                 (true, n) => format!(
                     "# Passwords, keys and communities are hidden: {n} different value(s), \
-                     each written as <secret:N>.\n"
+                     each written as <secret:N>.\n\
+                     # A value Nocturne does not recognise stays visible.\n"
                 ),
                 (false, n) => format!(
                     "# WITH ITS SECRETS: {n} password(s), key(s) or communities are in this \

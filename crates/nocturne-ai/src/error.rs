@@ -100,3 +100,24 @@ impl From<reqwest::Error> for AiError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every hint a status can add, in one text.
+    fn sentences() -> String {
+        (400..=599)
+            .map(|status| api_message(status, "", "") + "\n")
+            .collect()
+    }
+
+    #[test]
+    fn no_sentence_sends_people_to_a_place_that_is_not_there() {
+        // The models are a tab of the assistant; Settings has no section for
+        // them, under any name.
+        let all = sentences();
+        assert!(all.contains("Assistant → Models"), "{all}");
+        assert!(!all.contains("Settings"), "{all}");
+    }
+}

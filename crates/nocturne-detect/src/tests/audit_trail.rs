@@ -97,6 +97,78 @@ async fn the_fifth_unredacted_view_in_ten_minutes_is_a_hit_naming_the_five_audit
     );
 }
 
+/// What `nocturne-automation` audits when a run is shown with its secrets: an
+/// entry for each device, and again when the page asks for the comparison.
+fn run_viewed(app: &App, run_id: &str, ago: i64) {
+    for method in ["runner.get", "runner.compare"] {
+        for device in ["a", "b", "c"] {
+            app.store()
+                .log_append(&LogEntry {
+                    id: 0,
+                    ts: now() - ago,
+                    stream: "audit".into(),
+                    device_id: Some(device.into()),
+                    severity: Some(6),
+                    source: "config.view_unredacted".into(),
+                    message: "Viewed unredacted output".into(),
+                    body: Some(json!({"run_id": run_id, "method": method})),
+                })
+                .map(|_| ())
+                .unwrap();
+        }
+    }
+}
+
+/// The last entry of a look, said aloud as every entry is.
+fn run_viewed_now(app: &App, run_id: &str) {
+    for device in ["a", "b", "c"] {
+        app.audit(
+            "config.view_unredacted",
+            Some(device),
+            "Viewed unredacted output",
+            json!({"run_id": run_id, "method": "runner.get"}),
+        );
+    }
+}
+
+#[tokio::test]
+async fn one_look_at_a_run_is_one_view_however_many_devices_it_covers() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    // The same run twice, minutes apart, is two looks; with two other runs
+    // that is four, in twenty-one entries.
+    run_viewed(app, "r1", 5 * MINUTE);
+    run_viewed(app, "r1", 3 * MINUTE);
+    run_viewed(app, "r2", 2 * MINUTE);
+    run_viewed_now(app, "r3");
+    settle(app).await;
+    assert_eq!(
+        hits_of(app, UNREDACTED_CONFIG_VIEWS).await,
+        Vec::<Value>::new()
+    );
+
+    run_viewed_now(app, "r4");
+    settle(app).await;
+    let hits = hits_of(app, UNREDACTED_CONFIG_VIEWS).await;
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(
+        hits[0]["title"],
+        "5 unredacted configuration views in 10 minutes"
+    );
+    assert_eq!(hits[0]["evidence"]["count"], 5);
+
+    // What is left of the look that made it five, and four more, are four.
+    run_viewed_now(app, "r4");
+    for run in ["r5", "r6", "r7", "r8"] {
+        run_viewed_now(app, run);
+    }
+    settle(app).await;
+    assert_eq!(hits_of(app, UNREDACTED_CONFIG_VIEWS).await.len(), 1);
+    run_viewed_now(app, "r9");
+    settle(app).await;
+    assert_eq!(hits_of(app, UNREDACTED_CONFIG_VIEWS).await.len(), 2);
+}
+
 #[tokio::test]
 async fn a_reported_run_of_views_is_not_reported_again_view_by_view() {
     let world = world(Build::FULL).await;

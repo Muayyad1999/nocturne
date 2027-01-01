@@ -5,12 +5,15 @@
 //! so none of these can say who — only what was done, how often, and which
 //! audit entries say so.
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use nocturne_app::App;
 use nocturne_app::store::{LogEntry, LogQuery};
 
 use super::compact;
+use crate::DetectState;
 use crate::catalogue::{
     FAILED_UNLOCKS, SECRETS_CHANGED, UNREDACTED_CONFIG_VIEWS, UNREDACTED_TERMINAL_VIEWS,
 };
@@ -51,9 +54,42 @@ const WINDOW_CAP: u32 = 5_000;
 /// How many entry ids a hit names. The count is exact either way.
 const NAMED: usize = 50;
 
+/// How many times that is read of the views, of which one look at a run over
+/// the whole network writes thousands.
+const PAGES: usize = 10;
+
 /// The entries of one action in a window, oldest first.
 fn entries(app: &App, action: &str, since: i64, until: i64) -> Result<Vec<LogEntry>, Gap> {
-    let mut entries: Vec<LogEntry> = app
+    let (mut entries, _) = page(app, action, since, until, None)?;
+    entries.reverse();
+    Ok(entries)
+}
+
+/// The same, as far back as [`PAGES`] go.
+fn many_entries(app: &App, action: &str, since: i64, until: i64) -> Result<Vec<LogEntry>, Gap> {
+    let mut entries = Vec::new();
+    let mut before = None;
+    for _ in 0..PAGES {
+        let (more, last) = page(app, action, since, until, before)?;
+        entries.extend(more);
+        before = last;
+        if before.is_none() {
+            break;
+        }
+    }
+    entries.reverse();
+    Ok(entries)
+}
+
+/// One page of them, newest first, and where the next one begins.
+fn page(
+    app: &App,
+    action: &str,
+    since: i64,
+    until: i64,
+    before_id: Option<i64>,
+) -> Result<(Vec<LogEntry>, Option<i64>), Gap> {
+    let read = app
         .store()
         .log_query(&LogQuery {
             stream: Some("audit".into()),
@@ -63,14 +99,15 @@ fn entries(app: &App, action: &str, since: i64, until: i64) -> Result<Vec<LogEnt
             // is checked below.
             text: Some(action.to_string()),
             limit: Some(WINDOW_CAP),
+            before_id,
             ..LogQuery::default()
         })
-        .map_err(|err| Gap::failed(TRAIL, err.message))?
-        .into_iter()
-        .filter(|entry| entry.source == action)
-        .collect();
-    entries.reverse();
-    Ok(entries)
+        .map_err(|err| Gap::failed(TRAIL, err.message))?;
+    let next = (read.len() == WINDOW_CAP as usize)
+        .then(|| read.last().map(|entry| entry.id))
+        .flatten();
+    let entries = read.into_iter().filter(|entry| entry.source == action);
+    Ok((entries.collect(), next))
 }
 
 /// The newest audit entry an earlier hit already counted.
@@ -101,6 +138,37 @@ fn ids(entries: &[&LogEntry]) -> Vec<i64> {
         .collect()
 }
 
+/// How long the entries about one automation run are one look at it. Opening a
+/// run writes one for each device whose secrets it shows, and the page asks
+/// for the run and for its comparison.
+const ONE_LOOK_MS: i64 = 60_000;
+
+/// The automation run an entry is about, if it is about one.
+fn run_of(view: &LogEntry) -> Option<&str> {
+    view.body.as_ref()?["run_id"].as_str()
+}
+
+/// `views`, oldest first, as the looks they were: the entries that name the
+/// same run within a minute of the first are one, every other is its own.
+fn looks(views: &[LogEntry]) -> Vec<Vec<&LogEntry>> {
+    let mut looks: Vec<Vec<&LogEntry>> = Vec::new();
+    let mut open: HashMap<&str, usize> = HashMap::new();
+    for view in views {
+        let run = run_of(view);
+        if let Some(look) = run.and_then(|run| open.get(run)).copied()
+            && view.ts - looks[look][0].ts < ONE_LOOK_MS
+        {
+            looks[look].push(view);
+            continue;
+        }
+        if let Some(run) = run {
+            open.insert(run, looks.len());
+        }
+        looks.push(vec![view]);
+    }
+    looks
+}
+
 /// `unredacted_config_views` and `unredacted_terminal_views`: `<n>
 /// unredacted configuration views in <m> minutes`, or terminal views. Both
 /// are held to the one threshold setting, and counted apart.
@@ -124,14 +192,36 @@ pub fn unredacted_views(
         ),
         _ => return Ok(None),
     };
+    // The entries after the first change nothing of how many looks there were,
+    // and a run over the whole network writes thousands at once: each of them
+    // would read all the others.
+    let state = app.state::<DetectState>();
+    if run_of(entry).is_some_and(|run| state.in_a_look_already_judged(run, entry.ts)) {
+        return Ok(None);
+    }
     let threshold = settings.unredacted_views;
     let since = entry.ts - threshold.window_ms();
     let counted = already_counted(app, detection, None, since)?;
-    let views = entries(app, action, since, entry.ts)?;
-    let fresh: Vec<&LogEntry> = views.iter().filter(|view| view.id > counted).collect();
-    if (fresh.len() as u64) < u64::from(threshold.count) {
+    // From a little earlier, to see where a look that reaches into the window
+    // began. One that began before the window, or that an earlier hit counted
+    // by its first entry, is not new for the entries that came after.
+    let views = many_entries(app, action, since - ONE_LOOK_MS, entry.ts)?;
+    let looks = looks(&views);
+    if let Some(run) = run_of(entry)
+        && let Some(look) = looks.iter().rfind(|look| run_of(look[0]) == Some(run))
+    {
+        state.judged_look(run, look[0].ts + ONE_LOOK_MS);
+    }
+    let fresh: Vec<Vec<&LogEntry>> = looks
+        .into_iter()
+        .filter(|look| look[0].id > counted && look[0].ts >= since)
+        .collect();
+    let count = fresh.len();
+    if (count as u64) < u64::from(threshold.count) {
         return Ok(None);
     }
+    let mut fresh: Vec<&LogEntry> = fresh.into_iter().flatten().collect();
+    fresh.sort_by_key(|view| view.id);
     let mut devices: Vec<&str> = fresh
         .iter()
         .filter_map(|view| view.device_id.as_deref())
@@ -146,14 +236,13 @@ pub fn unredacted_views(
         device_id: None,
         severity: Severity::Medium,
         title: format!(
-            "{} unredacted {viewed} views in {} minutes",
-            fresh.len(),
+            "{count} unredacted {viewed} views in {} minutes",
             threshold.window_min
         ),
         evidence: json!({
             "decided_from": "audit",
             "action": action,
-            "count": fresh.len(),
+            "count": count,
             "window_min": threshold.window_min,
             "audit_entry_ids": ids(&fresh),
             "through_audit_id": fresh.last().map(|view| view.id),

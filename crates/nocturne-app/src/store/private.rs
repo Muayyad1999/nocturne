@@ -56,7 +56,7 @@ pub(super) fn before_open(path: &Path) {
 #[cfg(unix)]
 fn restrict_all(path: &Path) {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        restrict(path);
+        only_its_owner(path);
         return;
     };
     let folder = super::folder_of(path);
@@ -68,7 +68,7 @@ fn restrict_all(path: &Path) {
             for suffix in ["", "-wal", "-shm", "-journal"] {
                 let file = path.with_file_name(format!("{name}{suffix}"));
                 if file.exists() {
-                    restrict(&file);
+                    only_its_owner(&file);
                 }
             }
             return;
@@ -85,18 +85,20 @@ fn restrict_all(path: &Path) {
         // database itself may be one: its owner keeps it elsewhere.
         let leads_away = !rest.is_empty() && entry.file_type().is_ok_and(|kind| kind.is_symlink());
         if ours && !leads_away {
-            restrict(&entry.path());
+            only_its_owner(&entry.path());
         }
     }
 }
 
-/// Take every right of the group and of everybody else away from a file.
+/// Take every right of the group and of everybody else away from a file that
+/// holds what devices said as they said it. Nothing to do on Windows, where
+/// the folder decides.
 ///
 /// A file somebody else owns, or a file system that knows no owners, refuses:
 /// that is said in the log and does not keep Nocturne from starting, because
 /// the person could do nothing about it from a program that will not open.
 #[cfg(unix)]
-fn restrict(path: &Path) {
+pub fn only_its_owner(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let made = std::fs::metadata(path).and_then(|found| {
         let mode = found.permissions().mode();
@@ -121,13 +123,16 @@ fn restrict(path: &Path) {
         ),
         Err(err) => tracing::warn!(
             file = %path.display(), %err,
-            "other users of this machine may be able to read this file, and it could not be changed; it holds configurations and what devices answered, as they are"
+            "other users of this machine may be able to read this file, and it could not be changed; it holds what devices said, passwords included"
         ),
     }
 }
 
 #[cfg(not(unix))]
 fn restrict_all(_path: &Path) {}
+
+#[cfg(not(unix))]
+pub fn only_its_owner(_path: &Path) {}
 
 #[cfg(test)]
 mod tests;

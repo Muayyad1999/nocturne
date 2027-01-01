@@ -60,23 +60,33 @@ configurations, and is treated as they are (`config.get`):
   They are in the database file in clear (`docs/ARCHITECTURE.md`, "What is
   encrypted and what is not").
 * **Hidden whenever it is read**, by the redactor configurations go through
-  (`nocturne_ai::Redactor`), with the rules of each device's type: a value is
-  `<secret:N>`, the same one the same `N` within one answer, a well-known one
-  `<secret:N:weak>`. That covers outputs, parsed rows, errors, steps, the
-  commands and the name of the run, and a value one device printed where
-  another names it. What older versions stored is read the same way; nothing
-  stored is rewritten.
+  (`nocturne_ai::Redactor`), with the rules of the type each device was driven
+  as (`device_type` of its result) and of the type it has today; where either
+  is not known, because the run is older than this or the device is gone, with
+  the rules of every type. A value is `<secret:N>`, the same one the same `N`
+  within one answer, a well-known one `<secret:N:weak>`. That covers outputs,
+  parsed rows, errors, steps, the commands and the name of the run, and a
+  value one device printed wherever in the run it stands again. What older
+  versions stored is read the same way; nothing stored is rewritten.
+* **A rule that cannot be used costs itself only.** A device type may bring a
+  pattern that does not compile: it is left out and named in the application's
+  log, and every other rule still hides.
 * **In clear only for who asks**: `redact: false` on `runner.get`, `.compare`,
   `.search`, `.export` and `playbooks.run_get`. Each such answer writes
   `config.view_unredacted` to the audit trail for every device whose part of
-  it holds a hidden value, with `{run_id, method}`. The assistant's tools never
-  pass it.
+  it holds a hidden value, with `{run_id, method}`; where only the run's own
+  commands or name hold one, a single entry without a device. The assistant's
+  tools never pass it.
+* **Asked for as it was shown**: `runner.compare` takes `command` with its
+  placeholders, as `runner.get` gave it. One that names the value itself is
+  answered like a command that was never sent, so it cannot be guessed at.
 * **Never in clear at all**: what has no switch. Job titles and logs (an
   Ansible run's streamed lines too), job results, `automation.runs.changed`,
   `runner.runs`, `playbooks.runs` and a schedule's `last_error` say `<hidden>`.
 
 Where the redactor knows no rule, nothing is hidden: a password somebody
-typed as the description of an interface is a description.
+typed as the description of an interface is a description. The note beside the
+answers and the head of a text export say so.
 
 ## Templates (contract)
 
@@ -442,7 +452,7 @@ policy of each device it runs on.
 struct Schedule { id, name, enabled,
     when: When,            // {type: "interval", every_s} | {type: "daily", at: "02:30", days?: [mon..sun]} | {type: "cron", expr} (5-field, local time)
     action: Action,        // {method, params} from an allow-list
-    last_run_at, last_job_id, last_ok, next_run_at, created_at }
+    last_run_at, last_job_id, last_ok, last_error, next_run_at, created_at }
 ```
 
 Allow-listed methods (anything that changes a device is not on it, and
@@ -462,6 +472,13 @@ runs actions by `app.rpc`, records the outcome, never runs the same schedule
 twice concurrently, catches up at most once after downtime (a backup missed
 while the laptop was closed runs once at start, not seven times), and uses
 the local time zone for `daily`/`cron`. Time must be injectable for tests.
+
+**What a run came to.** `last_ok` is the state of the action's job: `true`
+when it succeeded, `false` with the job's error in `last_error` when it failed
+or was cancelled. A job that did not work for some of its devices succeeded
+(see `Job.failed`), and then `last_error` holds its words, "6 of 40 failed",
+beside `last_ok: true`: the page draws such a schedule as *Ran in part*, in
+amber.
 
 **A run in flight.** Before the action is called the stored schedule is
 moved on to its next slot and records the run as started (`last_run_at` set,
@@ -569,7 +586,7 @@ node — so this is interop, not a dependency.
 |---|---|
 | `ansible.status` | → `{installed, version?, path?, collections?: [..]}` (looks for `ansible-playbook` on PATH; local access only) |
 | `ansible.export_playbook` | `{change_id}` or `{template_id, device_ids, vars}` → `{playbook: yaml, inventory: yaml}` — an Ansible playbook that pushes the same lines with the platform's config module (`cisco.ios.ios_config` with `lines`/`parents`, `community.routeros.command`, `arista.eos.eos_config`, `junipernetworks.junos.junos_config`, … only for platforms you can map correctly; others return `unsupported` naming the platform) plus the matching inventory (the core's `devices.export` in `ansible` format). No passwords in either. A change that holds a hidden value (the change engine answers passwords, keys and communities as `<secret:N>` or `<hidden>`, and says how many in `hidden`) is refused `invalid`, never exported: a playbook would carry the value in clear or the placeholder as the value itself; such a change is applied through the change pipeline. |
-| `ansible.run` | `{playbook_path, device_ids?, limit?, check?: true, extra_args?: [..]}` → `{job_id}` — runs `ansible-playbook` with a generated temporary inventory, streaming its output as job log lines (passwords, keys and communities in them as `<hidden>`, a private key over several lines too); credentials are passed **only through the environment** (`ansible_password: "{{ lookup('env', 'NOCTURNE_PW_<n>') }}"`), temp files are `0600` and removed; `--check` by default. Local access only. |
+| `ansible.run` | `{playbook_path, device_ids?, limit?, check?: true, extra_args?: [..]}` → `{job_id}` — runs `ansible-playbook` with a generated temporary inventory, streaming its output as job log lines (passwords, keys and communities in them as `<hidden>`, a private key over several lines too); credentials are passed **only through the environment** (`ansible_password: "{{ lookup('env', 'NOCTURNE_PW_<n>') }}"`), temp files are `0600` and removed; `--check` by default. Local access only. A host missing from the PLAY RECAP was left out by the playbook and is skipped; when Ansible ended badly without any recap, every host has failed with what it ended with, because nobody knows how far it came |
 
 ## Tests
 

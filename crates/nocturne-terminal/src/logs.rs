@@ -115,6 +115,24 @@ pub(crate) fn sessions_dir(app: &App) -> Option<PathBuf> {
     app.data_dir().map(|dir| dir.join("sessions"))
 }
 
+/// Make the logs earlier versions left readable by their owner only, as new
+/// ones are made. Once at a start: there may be tens of thousands.
+pub(crate) fn only_their_owners(root: &Path) {
+    let inside = |folder: &Path| {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        // A link leads to a file that is none of ours.
+        entries.filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_symlink()))
+    };
+    for month in inside(root) {
+        for log in inside(&month.path()) {
+            let name = log.path();
+            if name.extension().is_some_and(|extension| extension == "log") {
+                nocturne_app::store::only_its_owner(&name);
+            }
+        }
+    }
+}
+
 /// Add a log that is about to be written to the index.
 pub(crate) fn record(app: &App, record: &LogRecord) -> AppResult<ActiveLog> {
     app.store().with(|conn| {

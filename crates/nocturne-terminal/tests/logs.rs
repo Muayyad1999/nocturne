@@ -36,6 +36,49 @@ async fn logged_app(dir: &std::path::Path) -> common::Scripted {
     .await
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn nobody_else_on_the_machine_can_read_a_session_log_old_or_new() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mode = |path: &std::path::Path| {
+        let found = std::fs::metadata(path).expect("a file");
+        found.permissions().mode() & 0o777
+    };
+    let dir = tempfile::tempdir().expect("a directory");
+    let month = dir.path().join("sessions/2026-03");
+    std::fs::create_dir_all(&month).expect("a month");
+    // What an earlier version left, and a file of somebody else's behind a
+    // link that looks like one.
+    let old = month.join("CORE-20260301-120000.log");
+    let not_ours = dir.path().join("notes");
+    for file in [&old, &not_ours] {
+        std::fs::write(file, b"enable secret Wh1skers\n").expect("written");
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).expect("open");
+    }
+    symlink(&not_ours, month.join("LINK-20260301-120000.log")).expect("a link");
+
+    let lab = logged_app(dir.path()).await;
+    for _ in 0..200 {
+        if mode(&old) == 0o600 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(mode(&old), 0o600);
+    assert_eq!(mode(&not_ours), 0o644, "only what is ours");
+
+    let info = lab
+        .app
+        .rpc(
+            "terminal.open",
+            json!({"device_id": lab.id("CON1"), "cols": 100, "rows": 30, "log": true}),
+        )
+        .await
+        .expect("open");
+    let name = info["logging"].as_str().expect("a log name");
+    assert_eq!(mode(&dir.path().join("sessions").join(name)), 0o600);
+}
+
 #[tokio::test]
 async fn a_session_is_written_to_a_file_as_plain_timestamped_text() {
     let dir = tempfile::tempdir().expect("a directory");

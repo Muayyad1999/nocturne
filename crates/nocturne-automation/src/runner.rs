@@ -7,6 +7,7 @@
 //! number of results always equals the number of devices the selector picked.
 //! A run never shrinks quietly.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -144,7 +145,7 @@ pub fn fan_out_then(
                                     busy.run_name,
                                     (state.now_ms() - busy.since).max(0) / 1000
                                 );
-                                ctx.device(&device.id, "warn", reason.clone());
+                                ctx.skipped(&device.id, reason.clone());
                                 return Ok(DeviceResult {
                                     device_id: device.id.clone(),
                                     name: device.name.clone(),
@@ -154,35 +155,21 @@ pub fn fan_out_then(
                                 .with_state(DeviceState::Skipped));
                             }
                         };
+                        let taken_for = type_of(&app, &device);
                         let mut result = work(ctx.clone(), device.clone()).await;
                         drop(lease);
+                        // What the session was opened as, when the work says it.
+                        result.device_type = result.device_type.or(taken_for);
                         result.device_id = device.id.clone();
                         result.name = device.name.clone();
                         result.ok = result.state == DeviceState::Ok;
                         result.elapsed_ms = started.elapsed().as_millis() as u64;
-                        // The log is read by everybody, and an error quotes
-                        // what the device said.
-                        let told = redact::outcome(&app, &result).await;
                         match result.state {
                             DeviceState::Ok => ctx.device(&device.id, "info", format!("{} ok", device.name)),
-                            DeviceState::Unreached => ctx.device(
-                                &device.id,
-                                "error",
-                                format!(
-                                    "{} could not be reached: {}",
-                                    device.name,
-                                    told.error.unwrap_or_else(|| "no reason given".into())
-                                ),
-                            ),
-                            DeviceState::Failed => ctx.device(
-                                &device.id,
-                                "error",
-                                format!(
-                                    "{} failed: {}",
-                                    device.name,
-                                    told.error.unwrap_or_else(|| "no reason given".into())
-                                ),
-                            ),
+                            DeviceState::Unreached | DeviceState::Failed => {
+                                let line = went_wrong(&app, &result).await;
+                                ctx.device(&device.id, "error", line);
+                            }
                             DeviceState::Skipped => {}
                         }
                         Ok(result)
@@ -217,10 +204,23 @@ pub fn fan_out_then(
                 }
             }
 
+            let worked: HashSet<String> = results
+                .iter()
+                .filter(|result| result.state == DeviceState::Ok)
+                .map(|result| result.device_id.clone())
+                .collect();
             let mut results = match &after {
                 Some(after) => after(app_for_job.clone(), results).await,
                 None => results,
             };
+            // What came of every device together (the change a playbook ends
+            // in) can still go wrong, after its line said "ok".
+            for result in &results {
+                if result.state == DeviceState::Failed && worked.contains(&result.device_id) {
+                    let line = went_wrong(&app_for_job, result).await;
+                    ctx.device(&result.device_id, "error", line);
+                }
+            }
             for result in &mut results {
                 result.ok = result.state == DeviceState::Ok;
             }
@@ -229,7 +229,7 @@ pub fn fan_out_then(
             // returned: that one was cloned while the id was still empty, so
             // storing it here is what loses a finished run's link to its log.
             record.job_id = ctx.id().to_string();
-            finish(&app_for_job, &mut record, &results)?;
+            finish(&app_for_job, &mut record, &mut results)?;
             ctx.info(format!(
                 "{} ok, {} failed, {} unreached, {} skipped",
                 record.ok, record.failed, record.unreached, record.skipped
@@ -258,6 +258,22 @@ pub fn fan_out_then(
     Ok(json!({"job_id": job.id, "run_id": run.id}))
 }
 
+/// The line of a job's log about a device the run did not work for. The log is
+/// read by everybody and an error quotes what the device said, so the line is
+/// written without the secrets in it.
+pub async fn went_wrong(app: &App, result: &DeviceResult) -> String {
+    let error = redact::told_error(app, result).await;
+    format!(
+        "{} {}: {}",
+        result.name,
+        match result.state {
+            DeviceState::Unreached => "could not be reached",
+            _ => "failed",
+        },
+        error.as_deref().unwrap_or("no reason given")
+    )
+}
+
 fn count(results: &[DeviceResult], state: DeviceState) -> usize {
     results
         .iter()
@@ -269,8 +285,15 @@ fn count(results: &[DeviceResult], state: DeviceState) -> usize {
 ///
 /// Shared with the Ansible path, which runs one process for every device at
 /// once and so cannot use [`fan_out`], but must still leave the same record.
-pub fn finish(app: &App, run: &mut Run, results: &[DeviceResult]) -> AppResult<()> {
+pub fn finish(app: &App, run: &mut Run, results: &mut [DeviceResult]) -> AppResult<()> {
     let state = app.state::<AutomationState>();
+    // Ansible's, and those the run never got to: what the inventory says now,
+    // a moment after.
+    for result in results.iter_mut().filter(|it| it.device_type.is_none()) {
+        result.device_type = inventory::get(app, &result.device_id)
+            .ok()
+            .and_then(|device| type_of(app, &device));
+    }
     run.finished_at = Some(state.now_ms());
     run.devices = results.len().max(run.devices);
     run.ok = count(results, DeviceState::Ok);
@@ -319,7 +342,7 @@ pub fn close_interrupted(app: &App) {
         let device_ids = jobs::get(app, &run.job_id)
             .map(|job| job.device_ids)
             .unwrap_or_default();
-        let results: Vec<DeviceResult> = device_ids
+        let mut results: Vec<DeviceResult> = device_ids
             .iter()
             .map(|device_id| {
                 DeviceResult {
@@ -334,7 +357,7 @@ pub fn close_interrupted(app: &App) {
             })
             .collect();
         run.cancelled = true;
-        if let Err(err) = finish(app, &mut run, &results) {
+        if let Err(err) = finish(app, &mut run, &mut results) {
             tracing::warn!(run = %run.id, %err, "a run cut short could not be closed");
             continue;
         }
@@ -389,6 +412,10 @@ pub fn known_platform(app: &App, device: &Device) -> Option<Arc<Platform>> {
         .ok()
         .and_then(|state| state.detected_profile)
         .and_then(|id| profiles::registry(app).get(&id))
+}
+
+fn type_of(app: &App, device: &Device) -> Option<String> {
+    known_platform(app, device).map(|platform| platform.profile.id.clone())
 }
 
 /// A command that is not a read on a device it is meant for.
@@ -521,6 +548,10 @@ pub async fn run_commands(
         }
     };
     let platform = cli.platform.clone();
+    let base = DeviceResult {
+        device_type: Some(platform.profile.id.clone()),
+        ..base
+    };
     let mut outputs = Vec::with_capacity(commands.len());
     let mut failure: Option<String> = None;
     for command in commands {
@@ -641,17 +672,25 @@ impl Stored {
     }
 
     /// The same without its secrets, and how many different ones there were.
-    ///
-    /// The head first and then device by device, whatever was asked: so a
-    /// value has the same placeholder in the run, in its comparison and in
-    /// its export.
     fn hide(mut self, app: &App) -> (Stored, usize) {
-        let devices = self.results.iter().map(|result| result.device_id.as_str());
-        let hidden = redact::Hidden::for_devices(app, devices);
-        hidden.run(&mut self.run);
-        hidden.results(&mut self.results);
+        let hidden = redact::Hidden::for_results(app, &self.results);
+        hidden.whole(&mut self.run, &mut self.results);
         let count = hidden.count();
         (self, count)
+    }
+
+    /// Write down that this was shown where `shown` would have hidden
+    /// something: once for each device, and once for the run when it is only
+    /// in its commands.
+    fn audit_all_of_it(&self, app: &App, method: &str, shown: &Stored) {
+        let mut holding =
+            that_hold_secrets(&self.results, &shown.results, |clear, shown| clear != shown)
+                .peekable();
+        if holding.peek().is_some() {
+            redact::audit_unredacted(app, &self.run.id, method, holding);
+        } else if self.run != shown.run {
+            redact::audit_unredacted_head(app, &self.run.id, method);
+        }
     }
 }
 
@@ -698,10 +737,7 @@ pub(crate) async fn detail(
         let (shown, hidden) = stored.hide(&app);
         let Stored { run, results } = match clear {
             Some(clear) => {
-                let holding = that_hold_secrets(&clear.results, &shown.results, |clear, shown| {
-                    clear != shown
-                });
-                redact::audit_unredacted(&app, &run_id, method, holding);
+                clear.audit_all_of_it(&app, method, &shown);
                 clear
             }
             None => shown,
@@ -958,11 +994,7 @@ pub fn register(builder: &mut AppBuilder) {
                 let Stored { run, results } = clear.as_ref().unwrap_or(&shown);
                 let text = compare::export(run, results, &format, params.redact, hidden)?;
                 if let Some(clear) = &clear {
-                    let holding =
-                        that_hold_secrets(&clear.results, &shown.results, |clear, shown| {
-                            clear != shown
-                        });
-                    redact::audit_unredacted(&app, &params.run_id, "runner.export", holding);
+                    clear.audit_all_of_it(&app, "runner.export", &shown);
                 }
                 Ok(json!({"text": text, "redacted": params.redact, "hidden": hidden}))
             })

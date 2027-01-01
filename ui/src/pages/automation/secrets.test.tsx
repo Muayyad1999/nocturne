@@ -233,7 +233,7 @@ describe('a run with a secret in its answers', () => {
 describe('the words', () => {
   it('count what is there and never call a hidden value shown', () => {
     expect(secretsSentence(true, 3)).toBe(
-      '3 passwords, keys or communities in what the devices answered, each shown as a marker. The same marker is the same value.',
+      '3 passwords, keys or communities in what the devices answered, each shown as a marker. The same marker is the same value. A value Nocturne does not recognise stays visible.',
     );
     expect(secretsSentence(false, 1)).toContain('in place, as the devices printed it.');
   });

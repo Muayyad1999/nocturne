@@ -6,7 +6,7 @@
 //! and report through the [`JobCtx`] they are handed; the UI follows along
 //! through the `jobs.changed` event and never has to poll.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use futures::StreamExt;
@@ -26,6 +26,11 @@ const HISTORY: usize = 300;
 const LOG_LINES: usize = 400;
 /// Minimum spacing of progress announcements per job.
 const ANNOUNCE_EVERY_MS: i64 = 150;
+/// The change engine says itself how each device ended, in the change. It
+/// writes a line of level `error` for every step that went wrong, also where
+/// the change held (the saving at the end, for instance), so its lines are no
+/// count of failed devices: see [`JobCtx::judged`].
+const JUDGES_ITS_OWN_DEVICES: [&str; 2] = ["changes.plan", "changes.apply"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,10 +69,13 @@ pub struct Job {
     /// Who started it: `user`, `schedule`, `assistant` or `system`.
     pub origin: String,
     pub device_ids: Vec<String>,
+    /// The devices it did not work for, each once: those an `error` line was
+    /// written about, and for a change those it did not take hold on.
+    pub failed: Vec<String>,
     pub done: u64,
     /// `0` while the amount of work is unknown.
     pub total: u64,
-    /// What it is doing right now.
+    /// What it is doing right now; once it is over, how many failed.
     pub message: String,
     pub started_at: i64,
     pub finished_at: Option<i64>,
@@ -88,6 +96,7 @@ impl Default for Job {
             state: JobState::Running,
             origin: "user".into(),
             device_ids: Vec::new(),
+            failed: Vec::new(),
             done: 0,
             total: 0,
             message: String::new(),
@@ -140,6 +149,14 @@ impl JobSpec {
 
 struct Running {
     job: Job,
+    /// The devices there was nothing to do for: see [`JobCtx::skipped`].
+    skipped: HashSet<String>,
+    /// How many of `job.failed` were refused because the vault is locked.
+    locked_out: usize,
+    /// The work ended early because it was cancelled, with a result all the same.
+    cut_short: bool,
+    /// What the work says itself when nothing at all came of it.
+    nothing_done: Option<String>,
     cancel: CancellationToken,
     announced_at: i64,
 }
@@ -298,9 +315,76 @@ impl JobCtx {
         self.line("error", None, message.into());
     }
 
-    /// A log line about one device.
+    /// A log line about one device. `error` says that the job failed for this
+    /// device; a step that went wrong where the rest was done is a `warn`.
     pub fn device(&self, device_id: &str, level: &str, message: impl Into<String>) {
-        self.line(level, Some(device_id), message.into());
+        let message = message.into();
+        if level == "error" {
+            self.count_failed(device_id, &message);
+        }
+        self.line(level, Some(device_id), message);
+    }
+
+    /// A log line about a device the job passed over: it is not one it is for,
+    /// or somebody else is at work on it. No failure of the job's, and not
+    /// something it did either: where every other device failed, a job that
+    /// skipped this one worked for none.
+    pub fn skipped(&self, device_id: &str, message: impl Into<String>) {
+        let state = self.app.state::<JobsState>();
+        if let Some(entry) = state.running.lock().get_mut(&self.id) {
+            entry.skipped.insert(device_id.to_string());
+        }
+        self.line("warn", Some(device_id), message.into());
+    }
+
+    /// Counted as the lines come and not from the log, which loses its middle.
+    fn count_failed(&self, device_id: &str, message: &str) {
+        let state = self.app.state::<JobsState>();
+        let mut running = state.running.lock();
+        let Some(entry) = running.get_mut(&self.id) else {
+            return;
+        };
+        let job = &mut entry.job;
+        if JUDGES_ITS_OWN_DEVICES.contains(&job.kind.as_str())
+            || job.failed.iter().any(|known| known == device_id)
+        {
+            return;
+        }
+        job.failed.push(device_id.to_string());
+        // The words and not the code: a run puts the name of the device first.
+        if message.contains(&AppError::vault_locked().message) {
+            entry.locked_out += 1;
+        }
+    }
+
+    /// End the job as cancelled and keep `result`, which says how far it came.
+    ///
+    /// For the work to say, because only it knows: a cancel that arrives with
+    /// the last device cut nothing short, and what runs until it is cancelled
+    /// (a server, a listener) ends well that way.
+    pub fn cut_short(&self, result: Value) -> AppResult<Value> {
+        let state = self.app.state::<JobsState>();
+        if let Some(entry) = state.running.lock().get_mut(&self.id) {
+            entry.cut_short = true;
+        }
+        Ok(result)
+    }
+
+    /// For work that judges its devices itself: `failed` are those it did not
+    /// work for. With `nothing_done` no device is the better for it, and the
+    /// job ends as failed for that reason and keeps `result`.
+    pub fn judged(
+        &self,
+        failed: Vec<String>,
+        nothing_done: Option<String>,
+        result: Value,
+    ) -> AppResult<Value> {
+        let state = self.app.state::<JobsState>();
+        if let Some(entry) = state.running.lock().get_mut(&self.id) {
+            entry.job.failed = failed;
+            entry.nothing_done = nothing_done;
+        }
+        Ok(result)
     }
 
     /// Run `work` for every item with at most `concurrency` at a time,
@@ -384,6 +468,10 @@ where
         job.id.clone(),
         Running {
             job: job.clone(),
+            skipped: HashSet::new(),
+            locked_out: 0,
+            cut_short: false,
+            nothing_done: None,
             cancel: cancel.clone(),
             announced_at: now_ms(),
         },
@@ -421,9 +509,44 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
     let job = &mut entry.job;
     job.finished_at = Some(now_ms());
     match outcome {
-        Ok(result) => {
-            job.state = JobState::Succeeded;
+        Ok(result) if entry.cut_short => {
+            job.state = JobState::Cancelled;
             job.result = (!result.is_null()).then_some(result);
+        }
+        Ok(result) => {
+            // Kept whatever became of the devices: it says for each what
+            // went wrong.
+            job.result = (!result.is_null()).then_some(result);
+            let asked: HashSet<&String> = job.device_ids.iter().collect();
+            let failed = (job.failed.iter().filter(|id| asked.contains(id))).count();
+            let skipped = (asked.iter())
+                .filter(|id| entry.skipped.contains(**id) && !job.failed.contains(id))
+                .count();
+            if let Some(reason) = entry.nothing_done.take() {
+                job.state = JobState::Failed;
+                job.error = Some(reason);
+            } else if failed > 0 && failed + skipped == asked.len() {
+                // The work ran to its end and did nothing. Schedules, tasks
+                // and triggers go by this word.
+                job.state = JobState::Failed;
+                job.error = Some(nothing_worked(job, failed, skipped, entry.locked_out));
+            } else if entry.locked_out > 0 {
+                // Stopped half way, by one thing that has nothing to do with
+                // the devices: whoever unlocks the vault has to start it again.
+                job.state = JobState::Failed;
+                job.error = Some(behind_the_lock(
+                    format!("{failed} of {} failed", asked.len()),
+                    failed,
+                    entry.locked_out,
+                ));
+            } else {
+                job.state = JobState::Succeeded;
+                if failed > 0 {
+                    // Not "4 of 10, 6 failed": what was skipped was not done
+                    // either, and the job does not know how many that were.
+                    job.message = format!("{failed} of {} failed", asked.len());
+                }
+            }
         }
         Err(err) if err.code == "cancelled" || was_cancelled => {
             job.state = JobState::Cancelled;
@@ -437,6 +560,37 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
     persist(app, job);
     prune(app);
     app.publish("jobs.changed", &summary(job));
+}
+
+/// The error of a job that worked for no device. With one device that is what
+/// went wrong with it, in its own words.
+fn nothing_worked(job: &Job, failed: usize, skipped: usize, locked_out: usize) -> String {
+    if skipped > 0 {
+        let asked = failed + skipped;
+        let how_many = format!("{failed} of {asked} failed, {skipped} skipped; it worked for none");
+        return behind_the_lock(how_many, failed, locked_out);
+    }
+    let only = match failed {
+        1 => job.log.iter().rev().find(|line| {
+            line.level == "error" && line.device_id.as_ref() == job.device_ids.first()
+        }),
+        _ => None,
+    };
+    match only {
+        Some(line) => line.message.clone(),
+        None => behind_the_lock(format!("all {failed} failed"), failed, locked_out),
+    }
+}
+
+/// `how_many`, with the locked vault named as the reason, once for all the
+/// devices it kept out.
+fn behind_the_lock(how_many: String, failed: usize, locked_out: usize) -> String {
+    let reason = AppError::vault_locked().message;
+    match locked_out {
+        0 => how_many,
+        _ if locked_out >= failed => format!("{how_many}: {reason}"),
+        _ => format!("{how_many}, {locked_out} of them because {reason}"),
+    }
 }
 
 fn persist(app: &App, job: &Job) {
@@ -726,6 +880,207 @@ mod tests {
         let panicked = wait(&app, &panicked.id).await.unwrap();
         assert_eq!(panicked.state, JobState::Failed);
         assert!(panicked.error.unwrap().contains("unexpectedly"));
+    }
+
+    /// Run a job of `kind` over `devices` devices that fails for the first
+    /// `failing` of them, and say how it ended.
+    async fn run_over(app: &App, kind: &str, devices: usize, failing: usize) -> Job {
+        let ids: Vec<String> = (1..=devices).map(|n| format!("sw{n}")).collect();
+        let job = start(
+            app,
+            JobSpec::new(kind, "Over some devices").devices(&ids),
+            move |ctx| async move {
+                for (index, id) in ids.iter().enumerate() {
+                    if index < failing {
+                        ctx.device(id, "error", format!("{id} did not answer"));
+                        // A second line about it does not make it two devices.
+                        ctx.device(id, "error", format!("{id} refused the login"));
+                    } else {
+                        ctx.device(id, "warn", "a table could not be read");
+                    }
+                    ctx.advance(format!("looked at {id}"));
+                }
+                Ok(json!({"devices": ids.len()}))
+            },
+        );
+        wait(app, &job.id).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_job_in_which_all_failed_has_failed() {
+        let app = app();
+        let mut events = app.subscribe();
+        let done = run_over(&app, "config.backup", 6, 6).await;
+        assert_eq!(done.state, JobState::Failed);
+        assert_eq!(done.error.as_deref(), Some("all 6 failed"));
+        assert_eq!(done.failed, ["sw1", "sw2", "sw3", "sw4", "sw5", "sw6"]);
+        // What went wrong with each is still to be read.
+        assert_eq!(done.result, Some(json!({"devices": 6})));
+
+        // The event and the list, which carry no log, say the same.
+        let mut last = Value::Null;
+        while let Ok(event) = events.try_recv() {
+            if event.topic == "jobs.changed" {
+                last = event.payload.clone();
+            }
+        }
+        assert_eq!(
+            (&last["state"], &last["error"], last["failed"][5].as_str()),
+            (&json!("failed"), &json!("all 6 failed"), Some("sw6"))
+        );
+        let listed = app.rpc("jobs.list", json!({"state": "failed"})).await;
+        assert_eq!(
+            listed.unwrap()[0]["failed"].as_array().map(Vec::len),
+            Some(6)
+        );
+
+        // For one device the reason is its own, not "all 1 failed".
+        let one = run_over(&app, "collect.run", 1, 1).await;
+        assert_eq!(
+            (one.state, one.error.as_deref()),
+            (JobState::Failed, Some("sw1 refused the login"))
+        );
+
+        // A device named twice is one device.
+        let ids = ["sw1".to_string(), "sw1".to_string()];
+        let job = start(
+            &app,
+            JobSpec::new("monitor.poll", "Twice the same").devices(&ids),
+            |ctx| async move {
+                ctx.device("sw1", "error", "the device is not in the inventory");
+                Ok(Value::Null)
+            },
+        );
+        let twice = wait(&app, &job.id).await.unwrap();
+        assert_eq!(twice.state, JobState::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_job_in_which_six_failed_does_not_read_succeeded() {
+        let app = app();
+        let done = run_over(&app, "config.backup", 40, 6).await;
+        // Most of it was done, so the state stays; the words do not claim
+        // all of it.
+        assert_eq!((done.state, done.error), (JobState::Succeeded, None));
+        assert_eq!(done.message, "6 of 40 failed");
+        assert_eq!(done.failed.len(), 6);
+
+        let well = run_over(&app, "config.backup", 3, 0).await;
+        assert_eq!(well.state, JobState::Succeeded);
+        assert_eq!(well.message, "looked at sw3");
+        assert!(well.failed.is_empty());
+
+        // A job over addresses has no devices to have failed for.
+        let sweep = run_over(&app, "probe.sweep", 0, 0).await;
+        assert_eq!((sweep.state, sweep.error), (JobState::Succeeded, None));
+    }
+
+    /// A job that worked for nobody has failed, and one it had no business with
+    /// does not change that.
+    #[tokio::test]
+    async fn a_job_that_failed_for_all_it_did_not_skip_has_failed() {
+        let app = app();
+        let run = |failing: usize, skipping: usize, working: usize| {
+            let ids: Vec<String> = (0..failing + skipping + working)
+                .map(|n| format!("sw{n}"))
+                .collect();
+            let job = start(
+                &app,
+                JobSpec::new("config.backup", "Back up").devices(&ids),
+                move |ctx| async move {
+                    for (index, id) in ids.iter().enumerate() {
+                        if index < failing {
+                            ctx.device(id, "error", "did not answer");
+                        } else if index < failing + skipping {
+                            ctx.skipped(id, "skipped: monitor-only");
+                        }
+                    }
+                    Ok(json!({"devices": ids.len()}))
+                },
+            );
+            let app = app.clone();
+            async move { wait(&app, &job.id).await.unwrap() }
+        };
+
+        let none = run(5, 1, 0).await;
+        assert_eq!(none.state, JobState::Failed);
+        assert_eq!(
+            none.error.as_deref(),
+            Some("5 of 6 failed, 1 skipped; it worked for none")
+        );
+        assert_eq!(none.failed.len(), 5, "the one skipped did not fail");
+        assert_eq!(none.result, Some(json!({"devices": 6})));
+        assert!(none.log.iter().any(|line| {
+            (line.level.as_str(), line.message.as_str()) == ("warn", "skipped: monitor-only")
+        }));
+
+        // One device is the better for it.
+        let some = run(4, 1, 1).await;
+        assert_eq!((some.state, some.error), (JobState::Succeeded, None));
+        assert_eq!(some.message, "4 of 6 failed");
+
+        // Nothing to do is not something that went wrong.
+        let skipped = run(0, 3, 0).await;
+        assert_eq!((skipped.state, skipped.error), (JobState::Succeeded, None));
+    }
+
+    /// Somebody locks the vault in the middle: the rest is refused for one
+    /// reason, which is no device's fault.
+    #[tokio::test]
+    async fn a_job_the_vault_was_locked_under_has_failed_and_names_the_lock_once() {
+        let app = app();
+        let run = |devices: usize, silent: usize, refused: usize| {
+            let ids: Vec<String> = (1..=devices).map(|n| format!("sw{n}")).collect();
+            let job = start(
+                &app,
+                JobSpec::new("config.backup", "Back up").devices(&ids),
+                move |ctx| async move {
+                    for (index, id) in ids.iter().enumerate() {
+                        if index < silent {
+                            ctx.device(id, "error", "did not answer");
+                        } else if index < silent + refused {
+                            let locked = AppError::vault_locked().message;
+                            // As a run says it, with the name first.
+                            ctx.device(id, "error", format!("{id} failed: {locked}"));
+                        }
+                    }
+                    Ok(json!({"devices": ids.len()}))
+                },
+            );
+            let app = app.clone();
+            async move { wait(&app, &job.id).await.unwrap() }
+        };
+        const LOCKED: &str =
+            "the credential vault is locked; enter the master password to continue";
+
+        // More devices than the log has lines for.
+        let most = run(600, 0, 588).await;
+        assert_eq!(most.state, JobState::Failed);
+        assert_eq!(most.error, Some(format!("588 of 600 failed: {LOCKED}")));
+        assert_eq!(most.failed.len(), 588);
+        assert_eq!(most.result, Some(json!({"devices": 600})));
+
+        let all = run(3, 0, 3).await;
+        assert_eq!(all.error, Some(format!("all 3 failed: {LOCKED}")));
+
+        // The lock is not blamed for a device that did not answer.
+        let both = run(10, 2, 5).await;
+        assert_eq!(both.state, JobState::Failed);
+        assert_eq!(
+            both.error,
+            Some(format!("7 of 10 failed, 5 of them because {LOCKED}"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_recorded_before_it_counted_failures_is_still_read() {
+        let app = app();
+        let old = json!({"id": "old", "kind": "config.backup", "title": "Back up", "state": "succeeded",
+                         "origin": "schedule", "device_ids": ["sw1"], "done": 1, "total": 1, "started_at": 1,
+                         "finished_at": 2, "log": []});
+        app.store().put(COLLECTION, "old", &old).unwrap();
+        let read = get(&app, "old").unwrap();
+        assert_eq!((read.state, read.failed.len()), (JobState::Succeeded, 0));
     }
 
     #[tokio::test]

@@ -35,6 +35,8 @@ use crate::util::now_ms;
 
 mod private;
 
+pub use private::only_its_owner;
+
 const SCHEMA: &[&str] = &[
     // v1
     "

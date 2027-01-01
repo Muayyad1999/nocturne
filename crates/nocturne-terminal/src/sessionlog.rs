@@ -182,12 +182,13 @@ async fn create_unique(directory: &Path, stem: &str) -> AppResult<(String, File)
             format!("{stem}-{attempt}.log")
         };
         let path = directory.join(&file_name);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .await
-        {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // A session holds what the device printed, `show running-config` with
+        // its passwords included: nobody else on this machine reads it.
+        #[cfg(unix)]
+        options.mode(0o600);
+        match options.open(&path).await {
             Ok(file) => return Ok((file_name, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(cannot_write(&path, &err)),

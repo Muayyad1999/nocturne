@@ -12,9 +12,9 @@
 //! Over-redaction is the safe failure mode: a non-secret word hidden behind a
 //! placeholder costs nothing, a leaked credential cannot be taken back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::{Deserialize, Serialize};
@@ -164,13 +164,46 @@ impl Redactor {
             .iter()
             .map(|pattern| per_line(pattern.as_ref()))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Redactor {
+        Ok(Redactor::of(extra))
+    }
+
+    /// As [`Redactor::with_rules`], for rules that come with device types: it
+    /// has them all but those that cannot be compiled.
+    ///
+    /// There is no error to take the wrong way. Whoever falls back to the
+    /// built-in rules because one pattern is broken shows in clear what every
+    /// other pattern would have hidden. Each is compiled the way it is used
+    /// here, because one that compiles by itself may be too large with the
+    /// flags that make it read line by line. What was left out is in the log,
+    /// once for each pattern.
+    pub fn with_usable<S: AsRef<str>>(patterns: &[S]) -> Redactor {
+        static SAID: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+        let mut usable = Vec::with_capacity(patterns.len());
+        for pattern in patterns.iter().map(AsRef::as_ref) {
+            match per_line(pattern) {
+                Ok(rule) => usable.push(rule),
+                Err(err) => {
+                    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+                    if said.insert(pattern.to_string()) {
+                        tracing::warn!(
+                            pattern, %err,
+                            "a secret pattern of a device type cannot be used; what only it would find is shown in clear"
+                        );
+                    }
+                }
+            }
+        }
+        Redactor::of(usable)
+    }
+
+    fn of(rules: Vec<Regex>) -> Redactor {
+        Redactor {
             extra: Arc::new(Extra {
-                rules: extra,
+                rules,
                 together: OnceLock::new(),
             }),
             table: Mutex::new(Table::default()),
-        })
+        }
     }
 
     /// The same rules with an empty table: for the next answer, whose
@@ -298,9 +331,7 @@ impl Redactor {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Table> {
         // A poisoned table is still a valid table; redaction must keep working.
-        self.table
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -402,6 +433,38 @@ mod tests {
             "snmp-server community <secret:1> RO\nsqueak <secret:2>\n"
         );
         assert_eq!(first.export().entries.len(), 2);
+    }
+
+    /// A pattern can be right by itself and too large with the flags a rule
+    /// is compiled with. The largest `.{n}` shows it: under `(?R)` a dot
+    /// leaves out one character more, and takes more room.
+    #[test]
+    fn a_rule_that_cannot_be_used_costs_itself_and_no_other() {
+        let too_large = |n: usize| format!("(?P<secret>.{{{n}}})");
+        let (mut fits, mut not) = (1, 100_000);
+        while not - fits > 1 {
+            let n = (fits + not) / 2;
+            match Regex::new(&too_large(n)) {
+                Ok(_) => fits = n,
+                Err(_) => not = n,
+            }
+        }
+        let alone = too_large(fits);
+        assert!(Regex::new(&alone).is_ok());
+        assert!(per_line(&alone).is_err(), "{fits}");
+
+        let patterns = [
+            "squeak (?P<secret>\\S+)",
+            "(",
+            &alone,
+            "purr (?P<secret>\\S+)",
+        ];
+        assert!(Redactor::with_rules(&patterns).is_err());
+        let redactor = Redactor::with_usable(&patterns);
+        assert_eq!(
+            redactor.redact("squeak Wh1skers\npurr Tail-22\nsnmp-server community S3cr3tOne RO\n"),
+            "squeak <secret:1>\npurr <secret:2>\nsnmp-server community <secret:3> RO\n"
+        );
     }
 
     /// A careless pattern in one device type must not shift the placeholders

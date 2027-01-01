@@ -337,18 +337,124 @@ async fn a_command_that_names_a_value_is_told_without_it_and_can_still_be_compar
         "runner.export",
         &ask(&lab, "runner.export", json!({"run_id": run_id})).await,
     );
-    // The screen asks for the command it is shown, a script for the one it
-    // sent: both are this one.
-    for command in [told, asked.as_str()] {
-        let compared = ask(
+    let compare = |command: String| {
+        let params = json!({"run_id": run_id, "command": command});
+        let lab = &lab;
+        async move { ask(lab, "runner.compare", params).await }
+    };
+    // The command is asked for as it is shown. A guess at what is hidden in it
+    // is answered like any other command that was never sent.
+    let compared = compare(told.into()).await;
+    assert_eq!(compared["devices"], 2, "{compared:#}");
+    assert_eq!(compared["missing"], json!([]));
+    let guessed = compare(asked.clone()).await;
+    let never_sent = compare("show clock".into()).await;
+    assert_eq!(guessed["groups"], never_sent["groups"]);
+    assert_eq!(guessed["missing"], never_sent["missing"]);
+}
+
+#[tokio::test]
+async fn a_secret_that_is_only_in_a_command_is_seen_in_clear_with_an_entry_too() {
+    let lab = lab(&["SW1"]).await;
+    let command = format!("test aaa group radius probe password {KEY}");
+    db::save_run(
+        &lab.app,
+        &Run {
+            id: "never-began".into(),
+            name: command.clone(),
+            commands: vec![command],
+            started_at: 1,
+            finished_at: Some(2),
+            ..Run::default()
+        },
+    )
+    .expect("stored");
+    db::save_results(&lab.app, "never-began", &[]).expect("stored");
+    for method in ["runner.get", "runner.export"] {
+        let hidden = ask(&lab, method, json!({"run_id": "never-began"})).await;
+        shows_no_secret(method, &hidden);
+        assert!(looks(&lab).await.len() < 2, "hidden, nobody saw it");
+        let clear = ask(
             &lab,
-            "runner.compare",
-            json!({"run_id": run_id, "command": command}),
+            method,
+            json!({"run_id": "never-began", "redact": false}),
         )
         .await;
-        assert_eq!(compared["devices"], 2, "{command}: {compared:#}");
-        assert_eq!(compared["missing"], json!([]), "{command}");
+        assert!(clear.to_string().contains(KEY), "{clear}");
     }
+    let mut seen = looks(&lab).await;
+    seen.sort_by_key(|(_, method)| method.to_string());
+    assert_eq!(
+        seen,
+        [
+            (String::new(), json!("runner.export")),
+            (String::new(), json!("runner.get")),
+        ]
+    );
+}
+
+/// What only one device type's own rule recognises: `squeak <password>`.
+fn cat(id: &str, rule: &str) -> String {
+    format!(
+        "id: {id}\nname: {id}\nvendor: Test\nos: Cat\n\
+         cli:\n  prompt: '^cat# '\n\
+         config:\n  running: 'show run'\n  secrets: ['{rule}']\n"
+    )
+}
+
+#[tokio::test]
+async fn a_run_is_read_by_what_its_devices_were_and_not_only_by_what_they_are() {
+    let lab = lab(&["SW1"]).await;
+    let sw1 = lab.id("SW1");
+    nocturne_app::profiles::save(&lab.app, &cat("tabby", r"squeak (?P<secret>\S+)"))
+        .expect("a device type");
+    let keep = |id: &str, device_type: Option<&str>| {
+        let run = Run {
+            id: id.into(),
+            commands: vec!["show run".into()],
+            started_at: 1,
+            finished_at: Some(2),
+            ..Run::default()
+        };
+        db::save_run(&lab.app, &run).expect("stored");
+        let result = DeviceResult {
+            device_id: sw1.clone(),
+            device_type: device_type.map(str::to_string),
+            outputs: vec![CommandResult {
+                command: "show run".into(),
+                output: "squeak Wh1skers\n".into(),
+                ..CommandResult::default()
+            }],
+            ..DeviceResult::default()
+        };
+        db::save_results(&lab.app, id, &[result.with_state(DeviceState::Ok)]).expect("stored");
+    };
+    // The device is a Cisco switch today. Once it was driven as a tabby; what
+    // an earlier version stored does not say; and one type is gone.
+    keep("tabby-then", Some("tabby"));
+    keep("nobody-knows", None);
+    keep("type-gone", Some("siamese"));
+    for run_id in ["tabby-then", "nobody-knows", "type-gone"] {
+        let detail = ask(&lab, "runner.get", json!({"run_id": run_id})).await;
+        assert_eq!(
+            detail["results"][0]["outputs"][0]["output"], "squeak <secret:1>\n",
+            "{run_id}"
+        );
+    }
+    // And a run of today says what its devices are.
+    lab.fake("SW1").with(|state| {
+        state
+            .outputs
+            .insert("show version".into(), "version 15\n".into());
+    });
+    let today = run(&lab, json!({"filter": {}, "commands": ["show version"]})).await;
+    let detail = ask(&lab, "runner.get", json!({"run_id": today})).await;
+    let now = ask(&lab, "devices.get", json!({"id": sw1})).await;
+    let profile = now["profile"]
+        .as_str()
+        .or(now["device"]["profile"].as_str())
+        .expect("its type");
+    assert_eq!(detail["results"][0]["device_type"], profile);
 }
 
 /// What a version before this one stored: the answer, its table and its error

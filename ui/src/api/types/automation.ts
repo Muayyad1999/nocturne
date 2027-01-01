@@ -174,6 +174,8 @@ export interface DeviceResult {
   /** Per step, for a playbook or Ansible run. */
   steps: StepResult[];
   change_id?: string;
+  /** The type it was driven as; missing in runs older than this. */
+  device_type?: string;
   elapsed_ms: number;
 }
 
@@ -710,6 +712,7 @@ export interface Schedule {
   last_run_at?: number;
   last_job_id?: string;
   last_ok?: boolean;
+  /** Why it failed; beside `last_ok: true`, for how many devices it did not work: "6 of 40 failed". */
   last_error?: string;
   /** `null` while the schedule is disabled. */
   next_run_at?: number;
