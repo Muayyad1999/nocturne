@@ -504,17 +504,15 @@ impl Typing {
                 .next()
                 .is_some_and(|sign| letters.any(|letter| letter == sign))
         };
-        let word = found[1].to_ascii_lowercase();
-        let cut_short = self.banners.iter().any(|kind| kind.starts_with(&word));
         // A kind begins with a letter; anything else is the sign of the text.
-        let may_be_kind = word.starts_with(|first: char| first.is_ascii_alphabetic());
+        let may_be_kind = found[1].starts_with(|first: char| first.is_ascii_alphabetic());
         let ends = found
             .iter()
             .skip(1)
             .take(if may_be_kind { 2 } else { 1 })
             .flatten()
             .all(|part| closed(part.start()));
-        if !text.contains('\n') && !cut_short && ends {
+        if !text.contains('\n') && ends {
             return Ok(());
         }
         let at = found.get(1).map_or(0, |word| word.start());
@@ -1161,6 +1159,7 @@ mod tests {
         for text in [
             // The word after the line break is no kind of banner.
             "banner\ndo reload in 5 r",
+            "banner\nmotd #hi#",
             // IOS takes a text without a kind: this one ends in line 2.
             "banner # b\n#\ndo reload\nb",
             // Not a kind this console has.
