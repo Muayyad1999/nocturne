@@ -303,8 +303,12 @@ Layer 3
     and AS-1 twice, serial NV03194105", with both to open. Neither half is
     enough alone: a cloned virtual machine has the serial number of its
     original, and a number shorter than four characters, one character
-    repeated, or a placeholder firmware ships with is nobody's. Nothing is merged;
-    deleting one entry does it.
+    repeated, or a placeholder firmware ships with is nobody's. A device that
+    reports no serial number, as a virtual RouterOS does, is known by its host
+    name and its lowest hardware address together (subject `MAC address …`):
+    the name alone may be the factory's, and the leaves of a fabric share a MAC
+    address and have names of their own. Nothing is merged; deleting one entry
+    does it.
   * A holder whose data is older than `stale_data_hours` is neither a clash nor
     the end of one.
 * `subnet_mask_mismatch` — interfaces in the same L2 segment (link) with
