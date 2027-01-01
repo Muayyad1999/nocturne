@@ -58,6 +58,7 @@ jobs:
   plan:
     name: What to run
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     outputs:
       lint: ${{ steps.plan.outputs.lint }}
       tests: ${{ steps.plan.outputs.tests }}
@@ -95,6 +96,7 @@ jobs:
       matrix:
         crates: ${{ fromJSON(needs.plan.outputs.lint) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -122,6 +124,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.tests) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -154,6 +157,7 @@ jobs:
     continue-on-error: true
     if: inputs.desktop
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -171,6 +175,7 @@ jobs:
     continue-on-error: true
     if: inputs.ui
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/check-case-collisions.sh
@@ -197,6 +202,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -214,11 +220,21 @@ jobs:
       - run: pnpm --dir ui install --frozen-lockfile
       - run: pnpm --dir ui exec playwright install --with-deps chromium
       - run: pnpm --dir ui build
-      - run: cargo build -p nocturne-server
+      # Both editions, each under a name of its own, before any test's clock
+      # runs. Left to themselves the tests start the server with `cargo run`,
+      # and two that want different editions side by side would swap the
+      # program under each other's feet.
+      - name: Build the server, both editions
+        run: |
+          cargo build -p nocturne-server --features isp
+          cp target/debug/nocturne-server target/debug/nocturne-server-isp
+          cargo build -p nocturne-server
       - name: Browser tests
         env:
           SPECS: ${{ inputs.specs }}
           SHARD: ${{ matrix.shard }}
+          NOCTURNE_SERVER_BIN: ${{ github.workspace }}/target/debug/nocturne-server
+          NOCTURNE_ISP_SERVER_BIN: ${{ github.workspace }}/target/debug/nocturne-server-isp
         run: |
           files=()
           if [ "$SPECS" != all ]; then

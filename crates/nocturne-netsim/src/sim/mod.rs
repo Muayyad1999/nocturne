@@ -6,6 +6,7 @@
 //! every forwarding decision.
 
 pub(crate) mod acl;
+pub(crate) mod air;
 pub(crate) mod arp;
 pub(crate) mod dhcp;
 pub(crate) mod edit;
@@ -29,12 +30,14 @@ pub(crate) mod radio;
 pub(crate) mod reconcile;
 pub(crate) mod rib;
 pub(crate) mod rip;
+pub(crate) mod scan;
 pub(crate) mod stp;
 pub(crate) mod switching;
 pub(crate) mod syslog;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::Arc;
 
 use crate::api::{
     CableKind, Fault, FaultId, FlowId, LabEvent, LinkId, NodeId, PacketEventKind, SimTime, TraceId,
@@ -127,7 +130,8 @@ pub(crate) enum Event {
     Flap {
         fault: FaultId,
     },
-    /// A radio is due to find a root at this instant.
+    /// Something happens in the radio medium at this instant: a find, a root
+    /// that serves at last or leaves its channel, a link that drops.
     Radio {
         at: SimTime,
     },
@@ -213,7 +217,8 @@ pub(crate) struct World {
     open_traces: u32,
     pub(crate) faults: BTreeMap<FaultId, Fault>,
     pub(crate) next_fault: FaultId,
-    /// When each `InterfaceErrors` fault last credited its counters.
+    /// When each `InterfaceErrors` fault last credited its counters, and since
+    /// when each `Radar` fault stands.
     pub(crate) fault_clock: BTreeMap<FaultId, SimTime>,
     pub(crate) flows: BTreeMap<FlowId, flows::FlowRuntime>,
     pub(crate) next_flow: FlowId,
@@ -229,6 +234,9 @@ pub(crate) struct World {
     pub(crate) session_keys: u64,
     /// Instants at which the radio medium has a wake-up queued.
     pub(crate) radio_wakeups: BTreeSet<SimTime>,
+    /// What transmits besides the lab's radios. Shared, so that the scratch
+    /// copy of a probe costs nothing.
+    pub(crate) air: Arc<air::Air>,
 }
 
 impl World {
@@ -269,6 +277,7 @@ impl World {
             lossless: false,
             session_keys: 0,
             radio_wakeups: BTreeSet::new(),
+            air: Arc::default(),
         }
     }
 
@@ -414,8 +423,13 @@ impl World {
             state.counters.last_out = Some(now);
             let targets = self.air_targets(node_id, port, frame.dst);
             // The air has no duplex to mismatch: a radio sends as full duplex.
+            let lost = if targets.len() > 1 {
+                Why::CopyLost
+            } else {
+                Why::Fatal
+            };
             for link_id in targets {
-                self.send_on(link_id, node_id, port, true, frame.clone());
+                self.send_on(link_id, (node_id, port), true, frame.clone(), lost);
             }
             return;
         }
@@ -427,17 +441,18 @@ impl World {
         state.counters.out_octets += frame.wire_len();
         state.counters.last_out = Some(now);
         let sender_full = state.full_duplex;
-        self.send_on(link_id, node_id, port, sender_full, frame);
+        self.send_on(link_id, (node_id, port), sender_full, frame, Why::Fatal);
     }
 
-    /// Put a frame on one link: lost to a fault, or on its way to the far end.
+    /// Put a frame on one link: lost on it, which means `if_lost` to whoever
+    /// follows the frame, or on its way to the far end.
     fn send_on(
         &mut self,
         link_id: LinkId,
-        node_id: NodeId,
-        port: IfId,
+        (node_id, port): (NodeId, IfId),
         sender_full: bool,
         frame: Frame,
+        if_lost: Why,
     ) {
         let now = self.now;
         let Some(link) = self.links.get(&link_id) else {
@@ -463,14 +478,23 @@ impl World {
         // busy, a share of the frames dies in late collisions.
         let collided =
             !self.lossless && loaded && sender_full != receiver_full && dice >> 8 & 7 == 0;
-        if lost || collided {
+        // A second in which the far end of a radio link understands nothing.
+        let drowned =
+            !self.lossless && link.is_radio() && !self.air_carries((node_id, port), link_id);
+        if lost || collided || drowned {
             if collided {
                 self.count_collision(node_id, port, peer, peer_port, sender_full);
             }
+            let to = self.nodes.get(&peer).map_or("", |n| n.name.as_str());
             let mut fx = self.fx();
-            fx.dropped(node_id, &frame, Some(port), Why::Fatal, || {
+            fx.dropped(node_id, &frame, Some(port), if_lost, || {
                 if lost {
                     format!("The frame is lost on the cable (packet-loss fault on the link out of {}).", port.short())
+                } else if drowned {
+                    format!(
+                        "The frame is lost in the air: in this second {to}, at the far end of a link out of {}, cannot make out even the slowest rate.",
+                        port.short()
+                    )
                 } else {
                     format!(
                         "The frame is destroyed by a late collision: the two ends of the link out of {} disagree about duplex.",
@@ -634,8 +658,12 @@ impl World {
                     .nodes
                     .get(&node)
                     .is_some_and(|n| n.powered && n.epoch == epoch);
-                if live {
-                    self.with_node(node, |n, fx| n.on_timer(fx, timer));
+                match timer {
+                    _ if !live => {}
+                    Timer::Scan { id } => self.scan_listened(node, id),
+                    _ => {
+                        self.with_node(node, |n, fx| n.on_timer(fx, timer));
+                    }
                 }
             }
             Event::FlowTick => flows::tick(self),
