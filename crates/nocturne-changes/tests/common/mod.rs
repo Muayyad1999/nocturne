@@ -471,15 +471,7 @@ pub fn cut_after(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool)
     cut(lab, name, line, true, 0, times, reachable);
 }
 
-fn cut(
-    lab: &Lab,
-    name: &str,
-    line: &str,
-    arrives: bool,
-    spared: u32,
-    times: u32,
-    reachable: bool,
-) {
+fn cut(lab: &Lab, name: &str, line: &str, arrives: bool, spared: u32, times: u32, reachable: bool) {
     lab.app
         .state::<nocturne_app::connect::ConnectState>()
         .set_sim_connector(std::sync::Arc::new(Cut {

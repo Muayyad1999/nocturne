@@ -414,7 +414,8 @@ export function stepper(result: TargetResult | undefined, options: { guard?: boo
   if (!running) return rows;
 
   const reported = new Set(steps.map((step) => step.name));
-  const failed = steps.some((step) => !step.ok);
+  // A snapshot that could not read everything only leaves a check out.
+  const failed = steps.some((step) => !step.ok && step.name !== 'snapshot');
   const upcoming = APPLY_STEPS.filter((name) => {
     if (reported.has(name)) return false;
     if (name === 'arm guard' || name === 'disarm guard') return options.guard === true;
