@@ -615,6 +615,7 @@ mod tests {
     use super::super::tests::ssh_server;
     use super::super::{CliOptions, cli};
     use super::*;
+    use crate::app::{AppBuilder, AppConfig};
     use crate::testing::{self, Lab, lab};
 
     const HOST: &str = "192.0.2.10";
@@ -908,7 +909,8 @@ mod tests {
 
     #[test]
     fn a_key_remembered_under_another_spelling_is_still_the_one_it_has_to_be() {
-        let store = Store::in_memory().unwrap();
+        let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
+        let store = builder.store().clone();
         let known = |host: &str, fingerprint: &str, last_seen| KnownHost {
             host: host.into(),
             port: 22,
@@ -925,9 +927,9 @@ mod tests {
             let id = format!("{}:{}", known.host, known.port);
             store.put(KNOWN_HOSTS, &id, &known).unwrap();
         }
+        crate::init(&mut builder);
         // Every start looks; the second has nothing to do.
         for _ in 0..2 {
-            respell(&store).unwrap();
             let mut listed: Vec<KnownHost> = store.list(KNOWN_HOSTS).unwrap();
             listed.sort_by(|a, b| a.host.cmp(&b.host));
             let listed: Vec<(&str, &str)> = listed
@@ -944,6 +946,7 @@ mod tests {
             );
             let found: Option<KnownHost> = store.get(KNOWN_HOSTS, "2001:db8::1:22").unwrap();
             assert_eq!(found.unwrap().fingerprint, "SHA256:one");
+            respell(&store).unwrap();
         }
     }
 
