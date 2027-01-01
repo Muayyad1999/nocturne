@@ -676,6 +676,9 @@ test reads the schema back to keep it that way. TypeScript:
       before the month it was entered in is on no bill and nothing proposes
       one. `closing.billed_to` is then null, and the screen says that no
       bill has those days, why none is offered, and how to make it.
+      A bill that reaches back to such days of a quarter or a year, and
+      charges only the quarter after them, names them in `skipped` with the
+      quarter they belong to.
 22. **Cancelling an account ends its plans.** An account that is closed
     while its plans run on has no last day anywhere, and a billing run would
     have to choose between charging somebody who left and forgetting the

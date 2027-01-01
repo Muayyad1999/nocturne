@@ -554,8 +554,9 @@ fn share_of<'a>(
         }
         let mut charged = false;
         let mut missing: Option<Days> = None;
-        for own in plan
-            .own_start(period, business)
+        let mut asked_about: Vec<Days> = taken.clone();
+        let start = plan.own_start(period, business);
+        for own in start
             .into_iter()
             .flat_map(|start| own_periods(start, period))
             .take_while(|own| own.first < window.days.end)
@@ -571,6 +572,7 @@ fn share_of<'a>(
                 continue;
             };
             let whole = Days::new(first.first, last.end);
+            asked_about.push(whole);
             if window.days.holds(whole) {
                 for (terms, days) in its {
                     share.parts.extend(part(terms, days, own));
@@ -578,6 +580,31 @@ fn share_of<'a>(
                 charged = true;
             } else if missing.is_none() && !whole.meet(window.days).is_empty() {
                 missing = Some(whole);
+            }
+        }
+        if missing.is_none() {
+            // What was on paper before the plan was entered is in no quarter
+            // that is proposed. A bill that reaches back to those days and
+            // charges the quarter after them still says that it leaves them.
+            let earlier = in_force
+                .iter()
+                .filter(|(terms, _)| terms.period == period)
+                .find_map(|(_, days)| days.without(&asked_about).first().copied());
+            let on_them = plan
+                .terms
+                .iter()
+                .filter(|(terms, _)| terms.period == period)
+                .map(|(_, days)| *days)
+                .reduce(|one, other| Days::new(one.first.min(other.first), one.end.max(other.end)));
+            if let Some((earlier, on_them)) = earlier.zip(on_them) {
+                missing = own_periods(on_them.first, period)
+                    .find(|own| own.end > earlier.first)
+                    .map(|own| {
+                        // No further than the quarters that are proposed.
+                        let until = start.filter(|start| *start > earlier.first);
+                        own.meet(on_them)
+                            .meet(Days::new(own.first, until.unwrap_or(own.end)))
+                    });
             }
         }
         if charged && missing.is_none() {
@@ -2492,6 +2519,47 @@ mod tests {
             share("2025-10-01", "2026-04-09"),
             (vec![9_000, 9_000], None)
         );
+    }
+
+    /// Entered in January, by the quarter from 9 July and by the month from
+    /// November. February is billed. A bill for October charges the quarter
+    /// that was cut short on the 31st, and the eight days before it belong to
+    /// a quarter that only paper knows of.
+    #[test]
+    fn a_bill_that_reaches_back_before_the_plan_was_entered_names_the_days_it_leaves() {
+        let entered = day("2026-01-01") * DAY_MS;
+        let mut quarterly = plan("q", None, 9_200, day("2025-07-09"), Some(day("2025-11-01")));
+        quarterly.period = Period::Quarterly;
+        quarterly.created_at = entered;
+        let mut monthly = plan("m", Some("q"), 3_100, day("2025-11-01"), None);
+        monthly.created_at = entered;
+        let terms = [quarterly, monthly];
+        let usd = Currency::of("USD").expect("a currency");
+        let february = Invoice {
+            id: "february".to_string(),
+            lines: vec![InvoiceLine {
+                subscription_id: Some("m".to_string()),
+                period_start: Some(day("2026-02-01") * DAY_MS),
+                period_end: Some(day("2026-03-01") * DAY_MS),
+                ..InvoiceLine::default()
+            }],
+            ..Invoice::default()
+        };
+        let bills = [february];
+        let found = plans::plans(&terms, &bills, &utc());
+        let share = share_of(&found[0], asked("2025-10-01", "2025-10-31"), usd, &utc());
+        let charged: Vec<String> = share.parts.iter().map(|part| part.days.text()).collect();
+        assert_eq!(charged, ["2025-10-09 to 2025-10-31"]);
+        let own = share.skipped[0].own_period.clone().expect("the quarter");
+        assert_eq!(
+            (own.first_day.as_str(), own.last_day.as_str()),
+            ("2025-07-09", "2025-10-08")
+        );
+        // And what is named can be drafted by its dates.
+        let named = asked(&own.first_day, &own.last_day);
+        let share = share_of(&found[0], named, usd, &utc());
+        assert_eq!(share.parts[0].days, named.days);
+        assert!(share.skipped.is_empty());
     }
 
     #[test]
