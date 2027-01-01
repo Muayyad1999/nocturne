@@ -404,6 +404,16 @@
   gap: var(--sp-4) var(--sp-8);
 }
 
+/* What these buttons say has a frequency in it and can be wider than a phone. */
+.actions .action > button {
+  height: auto;
+  min-height: var(--control-sm);
+  max-width: 100%;
+  padding-block: 2px;
+  line-height: 1.3;
+  white-space: normal;
+}
+
 .why {
   flex: 1 1 220px;
   min-width: 0;

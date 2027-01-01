@@ -219,6 +219,7 @@ test.describe('a narrow window', () => {
         id: 'rl-long',
         master: { name: `${long}-A`, device_id: 'd-hq', mac: '48:8f:5a:00:00:21' },
         slave: { name: `${long}-B`, device_id: 'd-depot', mac: '48:8f:5a:00:00:22' },
+        evaluation: evaluation('rl-long'),
       }),
     );
     await openApp(page, '/monitoring/alerts', { backend: await world.serve(page), navCollapsed: true });
