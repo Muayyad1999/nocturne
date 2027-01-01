@@ -1,0 +1,114 @@
+[
+ {
+  "name": "less severe: the same reading counts again",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "Some(first) if reading.is_after(first) => {}",
+  "new": "Some(first) if reading.is_after(first) || first == &reading => {}",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ },
+ {
+  "name": "less severe: samples never end it",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "Some(first) if first.is_empty() && reading.is_empty() => {}",
+  "new": "Some(first) if first.is_empty() && !reading.is_empty() => {}",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ },
+ {
+  "name": "back above the level, the first look is kept",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "                    severity: *severity,\n                    below: None,",
+  "new": "                    severity: *severity,\n                    below: told[id].below.clone(),",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ },
+ {
+  "name": "the time Nocturne was closed counts",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "    if pause > 0 {",
+  "new": "    if pause > i64::MAX - 1 {",
+  "test": "cargo test -p nocturne-insights --lib db::"
+ },
+ {
+  "name": "the finding does not say what it waits for",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "insight.not_found_in = reading.sources();",
+  "new": "insight.not_found_in = Vec::new();",
+  "test": "cargo test -p nocturne-insights --test rpc"
+ },
+ {
+  "name": "what it waited for stays when it is over",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "    insight.not_found_in.clear();\n    judged(conn, &insight.id)?;",
+  "new": "    judged(conn, &insight.id)?;",
+  "test": "cargo test -p nocturne-insights --test rpc"
+ },
+ {
+  "name": "the severity is judged without the far end",
+  "file": "crates/nocturne-insights/src/readings.rs",
+  "old": "once(insight.device_id.as_str()).chain(related)",
+  "new": "once(insight.device_id.as_str()).chain(related.take(0))",
+  "test": "cargo test -p nocturne-insights --lib db::"
+ },
+ {
+  "name": "port gone: the same listing counts as the second",
+  "file": "crates/nocturne-insights/src/checks/mod.rs",
+  "old": "Some(since) if since < listing.at =>",
+  "new": "Some(since) if since <= listing.at =>",
+  "test": "cargo test -p nocturne-insights "
+ },
+ {
+  "name": "an empty listing is a device without ports",
+  "file": "crates/nocturne-insights/src/checks/mod.rs",
+  "old": ".filter(|read| !read.rows.is_empty())",
+  "new": ".filter(|read| read.at > 0)",
+  "test": "cargo test -p nocturne-insights "
+ },
+ {
+  "name": "a QoS page that says an error is trusted",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "if !device[\"error\"].is_null() {",
+  "new": "if device[\"error\"] == 1 {",
+  "test": "cargo test -p nocturne-insights "
+ },
+ {
+  "name": "clear that fails is forgotten",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "            Ok(()) => db::untell(app.store(), id)?,\n            Err(err) => note_failure(err),",
+  "new": "            Ok(()) => db::untell(app.store(), id)?,\n            Err(err) => {\n                db::untell(app.store(), id)?;\n                note_failure(err)\n            }",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ },
+ {
+  "name": "a stale table puts two on one network",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "Segments::of(world, devices, oldest)",
+  "new": "Segments::of(world, devices, oldest - oldest)",
+  "test": "cargo test -p nocturne-insights --lib l3"
+ },
+ {
+  "name": "ui: no scan after the backup",
+  "file": "ui/src/pages/insights/Repaired.tsx",
+  "old": "  useFinished(backup.job, look);",
+  "new": "  useFinished(undefined, look);",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ },
+ {
+  "name": "ui: only the near end is read",
+  "file": "ui/src/pages/insights/Repaired.tsx",
+  "old": ", ...insight.related.map((other) => other.device_id)",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ },
+ {
+  "name": "ui: Read now for the configuration too",
+  "file": "ui/src/pages/insights/Repaired.tsx",
+  "old": "{byReading && (",
+  "new": "{(byReading || byConfig) && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ },
+ {
+  "name": "ui: a configuration waits for a reading",
+  "file": "ui/src/pages/insights/insight.ts",
+  "old": "  if (!sources.includes('config')) return 'reading';",
+  "new": "  if (sources.length < 9) return 'reading';",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ }
+]
