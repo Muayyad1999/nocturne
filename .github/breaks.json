@@ -1,0 +1,121 @@
+[
+ {
+  "name": "a cancelled job under an applying change is taken for work going on",
+  "file": "ui/src/pages/changes/live.ts",
+  "old": "  if (job && job.state !== 'running') {",
+  "new": "  if (job && job.state === 'failed') {",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/live.test.ts"
+ },
+ {
+  "name": "a failed last read of the witness announces a way back",
+  "file": "ui/src/pages/changes/radio/order.ts",
+  "old": "!step.ok && !DECIDED.has(step.name)",
+  "new": "!step.ok && DECIDED.size > 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/order.test.ts"
+ },
+ {
+  "name": "a dead-man nobody read as gone is passed over",
+  "file": "ui/src/pages/changes/radio/order.ts",
+  "old": ".at(-1)?.ok === false) return rows;",
+  "new": ".at(-1)?.ok === undefined && steps.length < 0) return rows;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/order.test.ts"
+ },
+ {
+  "name": "a move home's name confirms less than was found",
+  "file": "ui/src/pages/changes/radio/statement.ts",
+  "old": "    ? moveHome(facts, armed, found)",
+  "new": "    ? moveHome(facts, armed, found.slice(0, 0))",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/statement.test.ts"
+ },
+ {
+  "name": "a figure of one side only is called a difference",
+  "file": "ui/src/pages/changes/radio/figures.ts",
+  "old": "left === undefined || right === undefined ? 'one side only' : left",
+  "new": "left",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/figures.test.ts"
+ },
+ {
+  "name": "a revert's value can turn the line",
+  "file": "ui/src/pages/changes/radio/ledger.ts",
+  "old": "back to ${airText(value)}",
+  "new": "back to ${[value, airText('')].join('')}",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/ledger.test.ts"
+ },
+ {
+  "name": "the far end's reverts are found by its id only",
+  "file": "ui/src/pages/changes/radio/ledger.ts",
+  "old": "if (entry.device_id !== peer.deviceId && !sameMac(entry.mac, peer.mac)) continue;",
+  "new": "if (entry.device_id !== peer.deviceId || (sameMac(entry.mac, '') && true)) continue;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/ledger.test.ts"
+ },
+ {
+  "name": "the far end's deadline forgets the follow",
+  "file": "ui/src/pages/changes/radio/timing.ts",
+  "old": "at_s: plan.follow_deadline_s + plan.management_return_s,\n        title: `${peer.name} answers Nocturne",
+  "new": "at_s: plan.management_return_s,\n        title: `${peer.name} answers Nocturne",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/timing.test.ts"
+ },
+ {
+  "name": "a plan lapses after minutes, not hours",
+  "file": "ui/src/pages/changes/radio/timing.ts",
+  "old": "validHours * 3_600_000",
+  "new": "validHours * 60_000",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/timing.test.ts"
+ },
+ {
+  "name": "a move that was put back is said to be on the new channel",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "`Put back: ${device} is on ${channelText(plan.from)} again.`",
+  "new": "`Put back: ${device} is on ${channelText(plan.to ?? plan.from)} again.`",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/words.test.ts"
+ },
+ {
+  "name": "the two ends' signal limits are exchanged",
+  "file": "ui/src/pages/changes/radio/holds.ts",
+  "old": "const [master, slave] = verify",
+  "new": "const [slave, master] = verify",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/holds.test.ts"
+ },
+ {
+  "name": "a gap in a survey's coverage is closed over",
+  "file": "ui/src/pages/changes/radio/survey.ts",
+  "old": "const STEP_MHZ = 20;",
+  "new": "const STEP_MHZ = 600;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/radio/survey.test.ts"
+ },
+ {
+  "name": "a refusal is shown over a plan that was made",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "  if (change.targets.every((target) => target.plan != null)) return undefined;\n  // With",
+  "new": "  // With",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes/change.test.ts"
+ },
+ {
+  "name": "the change is never read again after its job ended",
+  "file": "ui/src/pages/changes/ChangePage.tsx",
+  "old": "      if (answer.isSuccess) setReadAfter(endedJob);",
+  "new": "      if (answer.isError) setReadAfter(endedJob);",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"ordinary close\""
+ },
+ {
+  "name": "an old list of reverts is shown as today's",
+  "file": "ui/src/pages/changes/radio/useLedger.ts",
+  "old": "  if (ledger) return { status: 'read', ledger, failed };",
+  "new": "  if (ledger) return { status: 'read', ledger };",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"cannot be read again\""
+ },
+ {
+  "name": "a test that no longer counts is shown as the proof",
+  "file": "ui/src/pages/changes/radio/ProofLine.tsx",
+  "old": "tests.find((test) => test.valid) ?? tests[0]",
+  "new": "tests[0] ?? tests.find((test) => test.valid)",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"ever seen to work here\""
+ },
+ {
+  "name": "what a survey left out is not said",
+  "file": "ui/src/pages/changes/radio/SurveyResult.tsx",
+  "old": "{survey.removed.length > 0 && (",
+  "new": "{survey.removed.length > 99 && (",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"what a survey heard\""
+ }
+]
