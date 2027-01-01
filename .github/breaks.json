@@ -1,0 +1,170 @@
+[
+ {
+  "name": "neighbour's occupancy not named",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "model.assumed = model.own_assumed();",
+  "new": "model.assumed = Vec::new();",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a blind neighbour's present figures called an assumption",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "            .filter(|evidence| evidence.observed)\n            .filter_map",
+  "new": "            .filter_map",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a neighbour's even split not named",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "if self.split_assumed {",
+  "new": "if false && self.split_assumed {",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a neighbour's assumptions of its slave end only",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "let mut assumed: Vec<String> = [&self.master, &self.slave]",
+  "new": "let mut assumed: Vec<String> = [&self.slave, &self.slave]",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "level beside not read, unnamed",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "            busy_level |= level_not_read(bin);\n            let leaked",
+  "new": "            let leaked",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "level inside not read, unnamed",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "            busy_level |= level_not_read(bin);\n            occupancy",
+  "new": "            occupancy",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "level assumed state ignored",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "bin.p_assumed || bin.state == BinState::LevelAssumed",
+  "new": "bin.p_assumed",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "achieved: mean over hours instead of median",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "    Some(if n % 2 == 1 {\n        means[n / 2]",
+  "new": "    Some(if n % 2 == 1 {\n        total(means.clone()) / n as f64",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "p95 headroom also on committed",
+  "file": "crates/nocturne-rf/src/need.rs",
+  "old": "committed.unwrap_or(0.0).max(p95.unwrap_or(0.0) * headroom)",
+  "new": "(committed.unwrap_or(0.0) * headroom).max(p95.unwrap_or(0.0) * headroom)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "top rate is the highest modulation that has a requirement over 27",
+  "file": "crates/nocturne-rf/src/rate.rs",
+  "old": "self.bits.len().checked_sub(1)?",
+  "new": "self.bits.len().checked_sub(2)?",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "quarantine compares the whole channel away",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "input.quarantined.iter().any(|q| q.span() == span)",
+  "new": "input.quarantined.iter().any(|q| q.width_mhz == c.width_mhz && q.control_mhz == c.control_mhz + 1)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "indoor mark read of the first row alone",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "let marked = rows_spanned(c, rows).rows.iter().any(",
+  "new": "let marked = rows_spanned(c, rows).rows.iter().take(1).any(",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "country compared only when both lists are checked",
+  "file": "crates/nocturne-rf/src/score/rules.rs",
+  "old": "&& m != s",
+  "new": "&& m != s && link.master.radio.as_ref().and_then(checked_rows).is_none()",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "anchor of a tie moves with the group",
+  "file": "crates/nocturne-rf/src/score/rank.rs",
+  "old": "a[group[0]].saturating_sub",
+  "new": "a[*group.last().unwrap()].saturating_sub",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "the gap of a tie ignores the slave's networks",
+  "file": "crates/nocturne-rf/src/score/mod.rs",
+  "old": "            .chain(&self.slave.heard)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "way home counts one follow",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "let return_deadline = 2 * follow + wait;",
+  "new": "let return_deadline = follow + wait;",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "room forgets the way home",
+  "file": "crates/nocturne-rf/src/timers.rs",
+  "old": "        .min(max.saturating_sub(wait) / 2);",
+  "new": ";",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "lin: fourteen terms become seven",
+  "file": "crates/nocturne-rf/src/level.rs",
+  "old": "for n in (1..=14u32).rev()",
+  "new": "for n in (1..=7u32).rev()",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "ln 10 over 10 one unit in the last place down",
+  "file": "crates/nocturne-rf/src/level.rs",
+  "old": "0.230_258_509_299_404_56",
+  "new": "0.230_258_509_299_404_53",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "a peer written another way is a stranger",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "        hex\n    } else {",
+  "new": "        address.to_string()\n    } else {",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "failed survey still gives bins",
+  "file": "crates/nocturne-rf/src/survey.rs",
+  "old": "        if !self.ok {\n            return Bins::new();\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "overlap share of this channel's width",
+  "file": "crates/nocturne-rf/src/score/end.rs",
+  "old": "(overlap as f64 / width_j as f64)",
+  "new": "(overlap as f64 / width_c as f64)",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "row 7 forgets the present channel's bins",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "cur_bins.iter().chain(best_counting)",
+  "new": "best_counting.iter()",
+  "test": "cargo test -p nocturne-rf"
+ },
+ {
+  "name": "proposal on a radar base without its price",
+  "file": "crates/nocturne-rf/src/score/decide.rs",
+  "old": "a_cur.max(k_cur * qach)",
+  "new": "a_cur.max(qach)",
+  "test": "cargo test -p nocturne-rf"
+ }
+]
