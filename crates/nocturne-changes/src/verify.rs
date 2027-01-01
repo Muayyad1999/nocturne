@@ -564,7 +564,7 @@ fn neighbor_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check
         return Check {
             name,
             ok: true,
-            detail: not_run("neighbours", baseline),
+            detail: not_run("neighbours", baseline, baseline.neighbors.is_some()),
             not_run: true,
         };
     };
@@ -614,7 +614,7 @@ fn interface_check(
         return Check {
             name,
             ok: true,
-            detail: not_run("interfaces", baseline),
+            detail: not_run("interfaces", baseline, baseline.interfaces.is_some()),
             not_run: true,
         };
     };
@@ -689,7 +689,7 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
         return Check {
             name,
             ok: true,
-            detail: not_run("routes", baseline),
+            detail: not_run("routes", baseline, baseline.routes.is_some()),
             not_run: true,
         };
     };
@@ -736,7 +736,14 @@ fn route_check(baseline: &Baseline, now: Option<&collect::Snapshot>) -> Check {
     }
 }
 
-fn not_run(kind: &str, baseline: &Baseline) -> String {
+/// Why a check compared nothing. `before` is whether the device showed its
+/// `kind` before the change: then it was the look afterwards that failed.
+fn not_run(kind: &str, baseline: &Baseline, before: bool) -> String {
+    if before {
+        return format!(
+            "not checked: the {kind} could not be read after the change, so what became of them is not known"
+        );
+    }
     match baseline
         .notes
         .iter()
@@ -923,6 +930,14 @@ mod tests {
             check
                 .detail
                 .ends_with("switched off during this change: vlan20"),
+            "{}",
+            check.detail
+        );
+        // A look that failed afterwards is no fault of the device type.
+        let check = interface_check(&baseline, None, &none, true);
+        assert!(check.not_run);
+        assert!(
+            check.detail.contains("could not be read after"),
             "{}",
             check.detail
         );
