@@ -68,7 +68,8 @@ name for each.
   once, and so does that of a call begun before and ended after, as soon as
   whoever waits has it. What the methods answer that are there to hand one out (a
   password made, a configuration in clear, what a device printed; the list is in
-  `calls.rs`) is never kept. Each time the name stays, and a repetition gets the
+  `calls.rs`) is never kept, nor is any answer that was asked for with `redact:
+  false`, whatever the method. Each time the name stays, and a repetition gets the
   `409`.
 * A call that fails inside Nocturne without an answer is over like any other, and
   its name is forgotten with the rest.

@@ -183,6 +183,12 @@ Every RPC method has at least one test through `app.rpc(...)` (the real
 wire shape), including its failure modes. Tests must not need the network,
 fixed ports, real time (`tokio::time::pause` where timing matters) or root.
 
+Every RPC method stands in `ui/src/api/methods.json`, under `reads` if it only
+reads and under `changes` otherwise: a page in a browser asks a read again after
+a lost connection, and never a change. One whose answer is a password, a key or
+text in clear also stands in `SECRET_ANSWERS` (`crates/nocturne-server/src/calls.rs`).
+A test of the server names every method that is in neither list.
+
 ## TypeScript types
 
 Write `ui/src/api/types/<area>.ts` mirroring every param and result struct of

@@ -28,7 +28,8 @@ pub(crate) struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
-    details: Option<Value>,
+    /// Nobody can say any more what became of it; the page reads this in the details.
+    is_outcome_unknown: bool,
     header: Option<(HeaderName, HeaderValue)>,
 }
 
@@ -38,7 +39,7 @@ impl ApiError {
             status,
             code,
             message: message.into(),
-            details: None,
+            is_outcome_unknown: false,
             header: None,
         }
     }
@@ -87,7 +88,7 @@ impl ApiError {
     /// differently: a screen reads that as "it was refused, nothing was done".
     pub(crate) fn outcome_unknown(message: impl Into<String>) -> ApiError {
         ApiError {
-            details: Some(json!({"outcome": "unknown"})),
+            is_outcome_unknown: true,
             ..ApiError::new(StatusCode::CONFLICT, "timeout", message)
         }
     }
@@ -106,8 +107,8 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut error = json!({"code": self.code, "message": self.message});
-        if let Some(details) = self.details {
-            error["details"] = details;
+        if self.is_outcome_unknown {
+            error["details"] = json!({"outcome": "unknown"});
         }
         let body = json!({"ok": false, "error": error});
         let mut response = (self.status, Json(body)).into_response();
