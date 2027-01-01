@@ -1,0 +1,100 @@
+[
+ {
+  "name": "a port with several and no name gives a building all the same",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "                    said.shown.word = Word::Behind;\n",
+  "new": "                    said.shown.word = Word::Behind;\n                    said.shown.building = building_of(switch, \"switch\", true);\n",
+  "test": "cargo test -p nocturne-cameras --test place"
+ },
+ {
+  "name": "a building nobody wrote is said as sure",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "            said.shown.building = building_of(switch, \"switch\", false);\n        }",
+  "new": "            said.shown.building = building_of(switch, \"switch\", true);\n        }",
+  "test": "cargo test -p nocturne-cameras --test place"
+ },
+ {
+  "name": "a lab and the real network are one",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": ".is_some_and(|switch| lab(switch) == lab(device))",
+  "new": ".is_some_and(|_| lab(device) == lab(device))",
+  "test": "cargo test -p nocturne-cameras"
+ },
+ {
+  "name": "a login stays in the address",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "            if take_apart(&mut row, &before)? {\n                saved.login_left_out.push(row.device_id.clone());\n            }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --test list"
+ },
+ {
+  "name": "two people in one cell: the last one wins",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "                && mode == Mode::Typed\n                && field != \"monitor\"",
+  "new": "                && mode == Mode::PutBack\n                && field != \"monitor\"",
+  "test": "cargo test -p nocturne-cameras --test list"
+ },
+ {
+  "name": "taking back overwrites what somebody wrote since",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "        if same(&now, &edit.after) {",
+  "new": "        if same(&now, &edit.after) || !now.is_null() {",
+  "test": "cargo test -p nocturne-cameras --test list"
+ },
+ {
+  "name": "a removed list takes the cameras somebody worked on",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "                if device.updated_at == one.at\n                    && world.camera(&one.device_id).rev <= done.at\n                    && ",
+  "new": "                if device.updated_at >= one.at\n                    && ",
+  "test": "cargo test -p nocturne-cameras --test list"
+ },
+ {
+  "name": "open lists are not told of a changed switch",
+  "file": "crates/nocturne-cameras/src/changed.rs",
+  "old": "            if others {\n                tell(app, &[], What::Where);\n            }",
+  "new": "            let _ = others;",
+  "test": "cargo test -p nocturne-cameras"
+ },
+ {
+  "name": "a switch of no known type is not listed",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "(row.device.role == \"switch\" || could(row))",
+  "new": "could(row)",
+  "test": "cargo test -p nocturne-cameras --test place"
+ },
+ {
+  "name": "a list joins the copy of a camera in a lab",
+  "file": "crates/nocturne-cameras/src/add/mod.rs",
+  "old": "            if row.device.lab.is_some() {\n                continue;",
+  "new": "            if false {\n                continue;",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "the passwords of a list can be taken twice",
+  "file": "crates/nocturne-cameras/src/import/mod.rs",
+  "old": "        .remove(token)\n        .map(|(_, logins)| logins)",
+  "new": "        .get(token)\n        .map(|(_, logins)| logins.iter().map(|one| Login { user: one.user.clone(), password: one.password.clone() }).collect())",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "the heading of a group is no line of the table",
+  "file": "ui/src/design/Table/order.ts",
+  "old": "entryOfRow.push(entries.length)",
+  "new": "entryOfRow.push(index)",
+  "test": "pnpm --dir ui exec vitest run src/design"
+ },
+ {
+  "name": "a second try sends the passwords that are used up",
+  "file": "ui/src/pages/cameras/add/AddDialog.tsx",
+  "old": "      if (passwords) setAgain((now) => now + 1);",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras/add"
+ },
+ {
+  "name": "passwords go to the vault without a tick",
+  "file": "ui/src/pages/cameras/add/AddDialog.tsx",
+  "old": "...(passwords && read?.logins ? { logins: read.logins } : {}),",
+  "new": "...(read?.logins ? { logins: read.logins } : {}),",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras/add"
+ }
+]
