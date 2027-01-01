@@ -20,7 +20,7 @@ makers
   lg lg_innotek lifesize ligowave lilin linksys liteon lorex loxone marantz march_networks
   mercury_security mersive microsoft mikrotik milesight mimosa mindray mitel mitsubishi_electric
   mobotix motorola moxa msi murata nanoleaf ncomputing nec netapp netatmo netbotz netgate
-  netgear netio nokia nortel nuuo nvidia oce oki omron onkyo opnsense oracle overland paloalto
+  netgear netio nokia nortel nuuo nvidia oce oki omron onkyo onv opnsense oracle overland paloalto
   panasonic pantum paradyne patton pax paxton pelco peplink philips phoenix_contact planet
   polycom proxim proxmox pulse_secure pure_storage qnap qsc radwin raritan raspberry raysharp
   reolink ricoh riello ring risco rittal riverbed rockwell rohde_schwarz roku ruckus ruggedcom
