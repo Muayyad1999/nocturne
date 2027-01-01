@@ -1,15 +1,14 @@
-//! TEMPORARY, to be taken out again: what a Windows machine says about echoes behind a real
-//! router (a small Linux in WSL2). It asserts nothing.
+//! TEMPORARY, to be taken out again: what the finished pinger says on Windows behind a real router
+//! (a small Linux in WSL2), each way against the others. It asserts nothing.
 #![cfg(windows)]
 
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use nocturne_netprobe::ping::{Method, Pinger};
-use socket2::{Domain, Protocol, Socket, Type};
+use nocturne_netprobe::ping::{EchoOptions, Method, Pinger};
 use winping::{AsyncPinger, Buffer, IpPair};
 
 /// Past the test runner, which keeps the output of a test that passes to itself.
@@ -144,116 +143,48 @@ async fn helper(ask: Ask) {
     ));
 }
 
-/// What a raw ICMP socket of ours is shown after one echo request, for two seconds.
-fn raw(target: &str, ttl: u32, size: usize) {
-    let target: IpAddr = target.parse().unwrap();
-    let v6 = target.is_ipv6();
-    let started = Instant::now();
-    let attempt = || -> std::io::Result<Vec<String>> {
-        let socket = if v6 {
-            Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))?
-        } else {
-            Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))?
-        };
-        if v6 {
-            socket.set_unicast_hops_v6(ttl)?;
-        } else {
-            socket.set_ttl_v4(ttl)?;
-        }
-        socket.set_read_timeout(Some(Duration::from_millis(300)))?;
-        let mut request = vec![if v6 { 128 } else { 8 }, 0, 0, 0, 0x4e, 0x6f, 0, 7];
-        request.extend((0..size).map(|index| index as u8));
-        if !v6 {
-            let mut sum = 0u32;
-            for pair in request.chunks(2) {
-                sum += u32::from(pair[0]) << 8 | u32::from(*pair.get(1).unwrap_or(&0));
-            }
-            while sum >> 16 != 0 {
-                sum = (sum & 0xffff) + (sum >> 16);
-            }
-            request[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
-        }
-        let socket: UdpSocket = socket.into();
-        socket.send_to(&request, SocketAddr::new(target, 0))?;
-        let mut seen = Vec::new();
-        let mut buffer = vec![0u8; 70_000];
-        while started.elapsed() < Duration::from_millis(2500) {
-            match socket.recv_from(&mut buffer) {
-                Ok((len, from)) => {
-                    let icmp = if v6 { &buffer[..len] } else { &buffer[20..len] };
-                    // Neighbour discovery and the like are not what this is about.
-                    if !(v6 && (130..=143).contains(&icmp[0])) {
-                        seen.push(format!(
-                            "type {} code {} rest {:?} from {} after {:?}",
-                            icmp[0],
-                            icmp[1],
-                            &icmp[4..8],
-                            from.ip(),
-                            started.elapsed()
-                        ));
-                    }
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
-                Err(error) => seen.push(format!("receive failed: {error:?}")),
-            }
-            if !seen.is_empty() && started.elapsed() > Duration::from_millis(600) {
-                break;
-            }
-        }
-        Ok(seen)
-    };
-    say(format!(
-        "   raw socket {target} ttl {ttl} size {size} -> {:?}",
-        attempt()
-    ));
-}
+const WAYS: [Method; 3] = [Method::IcmpHelper, Method::IcmpRaw, Method::SystemCommand];
 
-async fn ours(method: Method, target: &str) {
-    let pinger = Pinger::with_method(method);
-    let started = Instant::now();
-    let outcome = pinger
-        .ping_once(target.parse().unwrap(), Duration::from_millis(2500), 32)
-        .await;
-    say(format!(
-        "   {method:?} {target} -> {outcome:?} in {:?}",
-        started.elapsed()
-    ));
-}
-
-async fn all(target: &str, ttl: u8, size: usize) {
-    say(format!("-- {target} ttl {ttl} size {size}"));
-    helper(Ask {
-        ttl,
-        size,
-        ..ask(target)
-    })
-    .await;
-    raw(target, u32::from(ttl), size);
-    if ttl == 128 && size == 32 {
-        ours(Method::IcmpRaw, target).await;
-        ours(Method::SystemCommand, target).await;
+fn options(timeout_ms: u64) -> EchoOptions {
+    EchoOptions {
+        timeout_ms,
+        payload: 32,
+        ..EchoOptions::default()
     }
-    ping_exe(&[
-        "-n",
-        "1",
-        "-w",
-        "2500",
-        "-i",
-        &ttl.to_string(),
-        "-l",
-        &size.to_string(),
-        target,
-    ])
-    .await;
+}
+
+/// The finished thing, each way.
+async fn ways(what: &str, target: &str, options: &EchoOptions) {
+    say(format!("-- {what}: {target} {options:?}"));
+    let mut told = Vec::new();
+    for way in WAYS {
+        let started = Instant::now();
+        let outcome = Pinger::with_method(way)
+            .echo(target.parse().unwrap(), options)
+            .await;
+        let took = started.elapsed();
+        let words = match &outcome {
+            Ok(reply) => format!("REPLY {reply:?}"),
+            Err(error) => error.to_string(),
+        };
+        say(format!("   {way:?}: {words} [{took:?}]"));
+        told.push(match outcome {
+            Ok(reply) => format!("{:?} {}", reply.ttl, reply.bytes),
+            Err(error) => error.to_string(),
+        });
+    }
+    say(if told.iter().all(|words| *words == told[0]) {
+        "   ALL THREE THE SAME"
+    } else if told[0] == told[2] {
+        "   the call and the program the same"
+    } else {
+        "   DIFFERENT"
+    });
 }
 
 const ROUTER: &str = r#"
 exec 2>&1
-apk add --no-cache iproute2 iproute2-tc iptables tcpdump > /tmp/apk.log || tail -3 /tmp/apk.log
+apk add --no-cache iproute2 iproute2-tc iptables python3 > /tmp/apk.log || tail -3 /tmp/apk.log
 sysctl -qw net.ipv4.ip_forward=1 net.ipv4.icmp_ratelimit=0 net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.eth0.send_redirects=0 net.ipv6.conf.all.forwarding=1 net.ipv6.icmp.ratelimit=0
 sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.eth0.rp_filter=0
 ip link add d0 type dummy; ip link set d0 up
@@ -280,53 +211,110 @@ n=0
 for kind in icmp6-no-route icmp6-adm-prohibited icmp6-addr-unreachable icmp6-port-unreachable icmp6-policy-fail icmp6-reject-route; do
   n=$((n+1)); ip6tables -A FORWARD -d fd77:0:0:7::$n -j REJECT --reject-with $kind || echo "no $kind"
 done
+ip route add blackhole 10.78.0.0/16
+ip -6 route add blackhole fd78::/64
 modprobe sch_netem; uname -r; ip -br addr; ip route; ip -6 route | grep fd77
 "#;
 
+/// Answers every echo to 10.78.T.C with the ICMP message of type T and code C, and the same for
+/// fd78::T:C. From 200 on: replies that are not as they should be. 201: a plain reply; what was
+/// asked is written down.
+const FORGER: &str = r#"
+import socket, struct, threading, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+s.bind(('eth0', 0))
+log = open('/tmp/asked.txt', 'w', 1)
+def csum(b):
+    if len(b) % 2: b += b'\0'
+    t = sum(struct.unpack('!%dH' % (len(b) // 2), b))
+    while t >> 16: t = (t & 0xffff) + (t >> 16)
+    return ~t & 0xffff
+def ip4(src, dst, payload, ttl=61):
+    h = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(payload), 4711, 0, ttl, 1, 0, src, dst)
+    return h[:10] + struct.pack('!H', csum(h)) + h[12:] + payload
+def msg4(t, c, rest, data):
+    m = struct.pack('!BBH', t, c, 0) + rest + data
+    return m[:2] + struct.pack('!H', csum(m)) + m[4:]
+def ip6(src, dst, payload, hlim=61):
+    return struct.pack('!IHBB', 0x60000000, len(payload), 58, hlim) + src + dst + payload
+def msg6(src, dst, t, c, rest, data):
+    m = struct.pack('!BBH', t, c, 0) + rest + data
+    pseudo = src + dst + struct.pack('!IxxxB', len(m), 58)
+    return m[:2] + struct.pack('!H', csum(pseudo + m)) + m[4:]
+R4 = socket.inet_aton('10.78.255.1')
+O4 = socket.inet_aton('10.78.255.9')
+R6 = socket.inet_pton(socket.AF_INET6, 'fd78::ffff:1')
+O6 = socket.inet_pton(socket.AF_INET6, 'fd78::ffff:9')
+def odd(c, data):
+    if c == 1: return data + bytes(200)
+    if c == 2: return data[:len(data) // 2]
+    if c == 3: return bytes(b ^ 255 for b in data)
+    return data
+while True:
+    f, a = s.recvfrom(65535)
+    if a[2] == 4: continue
+    back = f[6:12] + f[0:6] + f[12:14]
+    kind = struct.unpack('!H', f[12:14])[0]
+    if kind == 0x0800:
+        ip = f[14:]
+        ip = ip[:struct.unpack('!H', ip[2:4])[0]]
+        n = (ip[0] & 15) * 4
+        src, dst, m = ip[12:16], ip[16:20], ip[n:]
+        if ip[9] != 1 or m[0] != 8 or dst[:2] != b'\x0a\x4e': continue
+        t, c = dst[2], dst[3]
+        flags = struct.unpack('!H', ip[6:8])[0]
+        log.write('%s -> %s ttl %d bytes %d data %d flags %x\n' % (socket.inet_ntoa(src), socket.inet_ntoa(dst), ip[8], len(ip), len(m) - 8, flags))
+        if t < 200:
+            rest = struct.pack('!HH', 0, 900) if (t, c) == (3, 4) else bytes(4)
+            out = [ip4(R4, src, msg4(t, c, rest, ip[:520]))]
+        else:
+            who = O4 if (t, c) == (200, 4) else dst
+            reply = ip4(who, src, msg4(0, 0, m[4:8], odd(c, m[8:]) if t == 200 else m[8:]))
+            out = [reply] * (3 if (t, c) == (200, 5) else 1)
+    elif kind == 0x86dd:
+        ip = f[14:]
+        ip = ip[:40 + struct.unpack('!H', ip[4:6])[0]]
+        src, dst, m = ip[8:24], ip[24:40], ip[40:]
+        if ip[6] != 58 or m[0] != 128 or dst[:2] != b'\xfd\x78': continue
+        t, c = struct.unpack('!HH', dst[12:16])
+        log.write('%s -> %s hops %d bytes %d data %d\n' % (socket.inet_ntop(10, src), socket.inet_ntop(10, dst), ip[7], len(ip), len(m) - 8))
+        if t < 0x200:
+            rest = struct.pack('!I', 1280) if t == 2 else bytes(4)
+            out = [ip6(R6, src, msg6(R6, src, t, c, rest, ip[:1200]))]
+        else:
+            who = O6 if (t, c) == (0x200, 4) else dst
+            reply = ip6(who, src, msg6(who, src, 129, 0, m[4:8], odd(c, m[8:]) if t == 0x200 else m[8:]))
+            out = [reply] * (3 if (t, c) == (0x200, 5) else 1)
+    else:
+        continue
+    def send(frames=out, back=back):
+        for frame in frames: s.send(back + frame)
+    late = (t, c) in ((200, 6), (0x200, 6))
+    threading.Timer(1.5, send).start() if late else send()
+"#;
+
+async fn in_router(args: &[&str]) -> String {
+    let mut all = vec!["-d", "router", "-u", "root", "--"];
+    all.extend_from_slice(args);
+    output_of("wsl", &all).await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn look() {
-    say("==== without an administrator's rights");
-    let exe = std::env::current_exe().unwrap();
-    let public = std::path::PathBuf::from(r"C:\Users\Public\nocturne-echo");
-    let _ = std::fs::create_dir_all(&public);
-    let copy = public.join("child.exe");
-    say(format!(
-        "copied: {:?}",
-        std::fs::copy(&exe, &copy).map(|_| ())
-    ));
-    let file = public.join("child.txt");
-    let _ = std::fs::remove_file(&file);
-    // The account lives as long as this machine, which is thrown away in a few minutes.
-    say(shell(&format!(
-        "$plain = -join ((48..57)+(65..90)+(97..122) | Get-Random -Count 20 | % {{[char]$_}}) + 'aA1!'; \
-         $secret = ConvertTo-SecureString $plain -AsPlainText -Force; \
-         New-LocalUser -Name echotest -Password $secret | Out-String; \
-         Add-LocalGroupMember -SID S-1-5-32-545 -Member echotest; \
-         icacls '{dir}' /grant 'echotest:(OI)(CI)M' | Out-String; \
-         $credential = New-Object PSCredential('echotest', $secret); \
-         Start-Process -FilePath '{exe}' -ArgumentList '--exact','child','--ignored','--nocapture' \
-           -Credential $credential -WorkingDirectory '{dir}' -Wait -PassThru | Format-List ExitCode | Out-String",
-        dir = public.display(),
-        exe = copy.display(),
-    )).await);
-    for _ in 0..100 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        if std::fs::read_to_string(&file).is_ok_and(|text| text.contains("the end")) {
-            break;
-        }
-    }
-    say(format!(
-        "the child wrote: {:?}",
-        std::fs::read_to_string(&file)
-    ));
-
+    say(format!("Pinger::new() takes {:?}", Pinger::new().method()));
     say("==== a router in WSL");
     let dir = std::env::temp_dir().join("nocturne-router");
     std::fs::create_dir_all(&dir).unwrap();
     let root = dir.join("root.tar.gz");
-    let script = dir.join("router.sh");
-    std::fs::write(&script, ROUTER).unwrap();
-    run("wsl", &["--version"]).await;
+    std::fs::write(dir.join("router.sh"), ROUTER).unwrap();
+    std::fs::write(dir.join("forger.py"), FORGER).unwrap();
+    let inside = |file: &str| {
+        let path = dir.join(file).display().to_string().replace('\\', "/");
+        format!(
+            "/mnt/c{}",
+            path.trim_start_matches("C:").trim_start_matches("c:")
+        )
+    };
     run(
         "curl",
         &[
@@ -336,11 +324,16 @@ async fn look() {
             "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz",
         ],
     ).await;
-    say(shell(&format!(
+    let sum = shell(&format!(
         "(Get-FileHash '{}' -Algorithm SHA256).Hash.ToLower()",
         root.display()
     ))
-    .await);
+    .await;
+    say(&sum);
+    assert!(
+        sum.contains("412454ed98025ad9cd910d13f3d448b184e81502baa83180e89f98d0f13674be"),
+        "not the archive that was looked at before"
+    );
     run(
         "wsl",
         &[
@@ -353,29 +346,13 @@ async fn look() {
         ],
     )
     .await;
-    run("wsl", &["-l", "-v"]).await;
     let mut alive = Command::new("wsl")
-        .args(["-d", "router", "-u", "root", "--", "sleep", "900"])
+        .args(["-d", "router", "-u", "root", "--", "sleep", "1200"])
         .stdin(Stdio::null())
         .spawn()
         .unwrap();
-    let inside = format!(
-        "/mnt/c{}",
-        script
-            .display()
-            .to_string()
-            .replace('\\', "/")
-            .trim_start_matches("C:")
-            .trim_start_matches("c:")
-    );
-    run("wsl", &["-d", "router", "-u", "root", "--", "sh", &inside]).await;
-    let address = output_of(
-        "wsl",
-        &[
-            "-d", "router", "-u", "root", "--", "ip", "-4", "-o", "addr", "show", "eth0",
-        ],
-    )
-    .await;
+    say(in_router(&["sh", &inside("router.sh")]).await);
+    let address = in_router(&["ip", "-4", "-o", "addr", "show", "eth0"]).await;
     say(format!("router's address: {address}"));
     let router = address
         .split("inet ")
@@ -385,18 +362,13 @@ async fn look() {
         .trim()
         .to_owned();
     if router.parse::<Ipv4Addr>().is_ok() {
-        run(
-            "route",
-            &["add", "10.77.0.0", "mask", "255.255.0.0", &router],
-        )
-        .await;
+        for network in ["10.77.0.0", "10.78.0.0"] {
+            run("route", &["add", network, "mask", "255.255.0.0", &router]).await;
+        }
         say(shell(
-            "Get-NetRoute -DestinationPrefix 10.77.0.0/16 | Format-List InterfaceAlias,NextHop; Get-NetFirewallProfile | Format-Table Name,Enabled",
+            "$alias = (Get-NetRoute -DestinationPrefix 10.77.0.0/16).InterfaceAlias; New-NetIPAddress -InterfaceAlias $alias -IPAddress fd77::2 -PrefixLength 64 -SkipAsSource $false | Out-Null; New-NetRoute -InterfaceAlias $alias -DestinationPrefix fd77::/48 -NextHop fd77::1 | Out-Null; New-NetRoute -InterfaceAlias $alias -DestinationPrefix fd78::/64 -NextHop fd77::1 | Out-Null; Start-Sleep 3; Get-NetIPAddress | Format-Table IPAddress,InterfaceAlias | Out-String",
         ).await);
-        say(shell(
-            "$alias = (Get-NetRoute -DestinationPrefix 10.77.0.0/16).InterfaceAlias; New-NetIPAddress -InterfaceAlias $alias -IPAddress fd77::2 -PrefixLength 64 -SkipAsSource $false | Out-String; New-NetRoute -InterfaceAlias $alias -DestinationPrefix fd77::/48 -NextHop fd77::1 | Out-String; Start-Sleep 3; netsh interface ipv6 show addresses $alias",
-        ).await);
-        let mut dump = Command::new("wsl")
+        let mut forger = Command::new("wsl")
             .args([
                 "-d",
                 "router",
@@ -404,108 +376,172 @@ async fn look() {
                 "root",
                 "--",
                 "timeout",
-                "240",
-                "tcpdump",
-                "-l",
-                "-n",
-                "-v",
-                "-i",
-                "eth0",
-                "icmp or icmp6",
+                "600",
+                "python3",
+                "-u",
+                &inside("forger.py"),
             ])
             .stdin(Stdio::null())
-            .stdout(std::fs::File::create(dir.join("dump.txt")).unwrap())
-            .stderr(Stdio::null())
+            .stderr(std::fs::File::create(dir.join("forger.txt")).unwrap())
             .spawn()
             .unwrap();
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        all("10.77.0.1", 128, 32).await;
-        all("10.77.5.9", 1, 32).await;
-        all("10.77.5.9", 128, 32).await;
-        all("10.77.1.9", 128, 32).await;
-        all("10.77.2.9", 128, 32).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+
+        say("==== answers and errors of a real router");
+        let patient = options(4000);
+        let with_ttl = |ttl| EchoOptions {
+            ttl: Some(ttl),
+            ..options(2000)
+        };
+        ways("the router", "10.77.0.1", &patient).await;
+        ways("time to live 1", "10.77.5.9", &with_ttl(1)).await;
+        ways("time to live 2, silence", "10.77.5.9", &with_ttl(2)).await;
+        ways("prohibited", "10.77.1.9", &options(2000)).await;
+        ways("unreachable", "10.77.2.9", &options(2000)).await;
         for last in 1..=7 {
-            all(&format!("10.77.7.{last}"), 128, 32).await;
+            ways("rejected", &format!("10.77.7.{last}"), &options(2000)).await;
         }
-        all("10.77.6.9", 128, 1400).await;
-        helper(Ask {
-            df: true,
-            size: 1400,
-            ..ask("10.77.6.9")
-        })
-        .await;
-        ping_exe(&["-n", "1", "-w", "2500", "-f", "-l", "1400", "10.77.6.9"]).await;
-        helper(Ask {
-            df: true,
-            size: 1400,
-            ..ask("10.77.6.9")
-        })
-        .await;
-        all("fd77::1", 128, 32).await;
-        all("fd77:0:0:1::1", 128, 32).await;
-        all("fd77:0:0:5::9", 1, 32).await;
-        all("fd77:0:0:11::9", 128, 32).await;
-        all("fd77:0:0:12::9", 128, 32).await;
+        ways("the router", "fd77::1", &patient).await;
+        ways("hop limit 1", "fd77:0:0:5::9", &with_ttl(1)).await;
+        ways("prohibited", "fd77:0:0:11::9", &options(2000)).await;
+        ways("unreachable", "fd77:0:0:12::9", &options(2000)).await;
         for last in 1..=6 {
-            all(&format!("fd77:0:0:7::{last}"), 128, 32).await;
+            ways("rejected", &format!("fd77:0:0:7::{last}"), &options(2000)).await;
         }
-        all("fd77:0:0:6::9", 128, 1400).await;
-        all("fd77:0:0:6::9", 128, 1400).await;
-        for delay in ["5200us", "5800us", "20900us"] {
-            say(output_of(
-                "wsl",
-                &[
-                    "-d", "router", "-u", "root", "--", "tc", "qdisc", "replace", "dev", "eth0",
-                    "root", "netem", "delay", delay,
-                ],
-            )
-            .await);
-            for _ in 0..6 {
-                helper(ask("10.77.0.1")).await;
+        for (way, last) in WAYS.into_iter().zip([11, 12, 13]) {
+            let large = EchoOptions {
+                payload: 1400,
+                ..options(2000)
+            };
+            for target in [format!("10.77.6.{last}"), format!("fd77:0:0:6::{last}")] {
+                let outcome = Pinger::with_method(way)
+                    .echo(target.parse().unwrap(), &large)
+                    .await;
+                say(format!("-- too large: {way:?} {target}: {outcome:?}"));
             }
-            ping_exe(&["-n", "4", "-w", "1000", "10.77.0.1"]).await;
         }
-        let _ = dump.kill();
-        say("==== what the router saw");
-        let text = std::fs::read_to_string(dir.join("dump.txt")).unwrap_or_default();
-        for line in text.lines().take(420) {
-            say(line);
+        ping_exe(&["-n", "1", "-w", "2000", "-l", "1400", "fd77:0:0:6::14"]).await;
+
+        say("==== every ICMP message, forged");
+        for (kind, codes) in [(3u16, 0..16u16), (11, 0..2), (12, 0..2), (4, 0..1)] {
+            for code in codes {
+                let target = format!("10.78.{kind}.{code}");
+                helper(Ask {
+                    timeout: 1000,
+                    ..ask(&target)
+                })
+                .await;
+                ways("forged", &target, &options(1000)).await;
+                ping_exe(&["-n", "1", "-w", "1000", &target]).await;
+            }
         }
+        for (kind, codes) in [(1u16, 0..8u16), (2, 0..1), (3, 0..2), (4, 0..3)] {
+            for code in codes {
+                let target = format!("fd78::{kind:x}:{code:x}");
+                helper(Ask {
+                    timeout: 1000,
+                    ..ask(&target)
+                })
+                .await;
+                ways("forged", &target, &options(1000)).await;
+                ping_exe(&["-n", "1", "-w", "1000", &target]).await;
+            }
+        }
+
+        say("==== replies that are not as they should be");
+        for (what, code) in [
+            ("200 bytes more", 1),
+            ("half the data", 2),
+            ("other data", 3),
+            ("from another address", 4),
+            ("three times", 5),
+            ("half a second late", 6),
+            ("half a second late, asked again at once", 6),
+        ] {
+            for target in [format!("10.78.200.{code}"), format!("fd78::200:{code}")] {
+                helper(Ask {
+                    timeout: 1000,
+                    ..ask(&target)
+                })
+                .await;
+                ways(what, &target, &options(1000)).await;
+                ping_exe(&["-n", "1", "-w", "1000", &target]).await;
+            }
+        }
+
+        say("==== what is sent");
+        for target in ["10.78.201.1", "fd78::201:1"] {
+            ways("as it is", target, &options(1000)).await;
+            ways("time to live 7", target, &with_ttl(7)).await;
+            ways(
+                "1400 bytes",
+                target,
+                &EchoOptions {
+                    payload: 1400,
+                    ..options(1000)
+                },
+            )
+            .await;
+        }
+        // Another address of this machine as the source: the router has a way back to it.
+        for address in shell(
+            "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -ne '127.0.0.1' }).IPAddress",
+        )
+        .await
+        .lines()
+        .filter_map(|line| line.trim().parse::<IpAddr>().ok())
+        {
+            ways(
+                "from another of our addresses",
+                "10.78.201.2",
+                &EchoOptions {
+                    source: Some(address),
+                    ..options(1000)
+                },
+            )
+            .await;
+        }
+        say(in_router(&["cat", "/tmp/asked.txt"])
+            .await
+            .lines()
+            .filter(|line| line.contains("201"))
+            .collect::<Vec<_>>()
+            .join("\n"));
+
+        say("==== a rule of this machine's firewall");
+        say(shell(
+            "New-NetFirewallRule -DisplayName look4 -Direction Outbound -Protocol ICMPv4 -RemoteAddress 10.77.0.1 -Action Block | Out-Null; New-NetFirewallRule -DisplayName look6 -Direction Outbound -Protocol ICMPv6 -RemoteAddress fd77::1 -Action Block | Out-Null; Start-Sleep 2; 'made'",
+        ).await);
+        for target in ["10.77.0.1", "fd77::1"] {
+            helper(Ask {
+                timeout: 1000,
+                ..ask(target)
+            })
+            .await;
+            ways("blocked", target, &options(1000)).await;
+            ping_exe(&["-n", "1", "-w", "1000", target]).await;
+        }
+        say(shell(
+            "Remove-NetFirewallRule -DisplayName look4; Remove-NetFirewallRule -DisplayName look6; 'gone'",
+        ).await);
+
+        say("==== round trips");
+        for delay in ["400us", "5800us", "20900us"] {
+            say(in_router(&[
+                "tc", "qdisc", "replace", "dev", "eth0", "root", "netem", "delay", delay,
+            ])
+            .await);
+            for _ in 0..3 {
+                ways(delay, "10.77.0.1", &options(1000)).await;
+            }
+        }
+        let _ = forger.kill();
+        say(format!(
+            "the forger said: {}",
+            std::fs::read_to_string(dir.join("forger.txt")).unwrap_or_default()
+        ));
     }
     let _ = alive.kill();
     run("wsl", &["--unregister", "router"]).await;
     say("==== done");
-}
-
-/// Started by `look` without an administrator's rights; writes down what it finds.
-#[tokio::test]
-#[ignore = "started by look"]
-async fn child() {
-    let file = r"C:\Users\Public\nocturne-echo\child.txt";
-    let pinger = Pinger::new();
-    let whoami = output_of("whoami", &["/groups"]).await;
-    let mut text = format!("Pinger::new() takes {:?}\n", pinger.method());
-    let raw = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4)).map(|_| ());
-    let _ = writeln!(text, "raw socket: {raw:?}");
-    let datagram = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4)).map(|_| ());
-    let _ = writeln!(text, "datagram socket: {datagram:?}");
-    let _ = writeln!(text, "handles: {:?}", winping::Pinger::new().map(|_| ()));
-    let helper = AsyncPinger::new();
-    for target in ["127.0.0.1", "::1", "192.0.2.1"] {
-        let outcome = helper
-            .send(target.parse().unwrap(), Buffer::with_data(vec![1; 32]))
-            .await;
-        let _ = writeln!(
-            text,
-            "helper {target}: {:?} by {:?}",
-            outcome.result,
-            outcome.buffer.responding_ip()
-        );
-        let outcome = pinger
-            .ping_once(target.parse().unwrap(), Duration::from_secs(1), 32)
-            .await;
-        let _ = writeln!(text, "{:?} {target}: {outcome:?}", pinger.method());
-    }
-    let _ = writeln!(text, "{whoami}\nthe end");
-    let _ = std::fs::write(file, text);
 }

@@ -109,6 +109,9 @@ enum LastWay<'a> {
 }
 
 /// What a person is told when no way of sending an echo is left, and what helps on `system`.
+///
+/// "Not supported" also where permission was denied: that is what a search is told for an
+/// address this machine may not send to, and it goes on to the next one. Here it has to end.
 fn no_way_left(system: &str, program: &str, last: LastWay<'_>) -> ProbeError {
     let what = match last {
         LastWay::Missing => "was not found".to_owned(),
@@ -134,14 +137,10 @@ fn no_way_left(system: &str, program: &str, last: LastWay<'_>) -> ProbeError {
         }
         _ => "Start this program with the rights of an administrator",
     };
-    let message = format!(
+    ProbeError::unsupported(format!(
         "this program may not send echo requests itself, and the system's `{program}` program \
          {what}. {help}"
-    );
-    match last {
-        LastWay::Missing => ProbeError::Unsupported(message),
-        LastWay::MayNotStart(_) | LastWay::MayNotSend(_) => ProbeError::Permission(message),
-    }
+    ))
 }
 
 /// Whether a program was not started because somebody forbade it, not for want of memory or
@@ -1096,7 +1095,7 @@ mod tests {
         let error = no_way_left("windows", "ping", LastWay::MayNotStart(&blocked));
         assert_eq!(
             error.to_string(),
-            "permission denied: this program may not send echo requests itself, and the system's \
+            "not supported: this program may not send echo requests itself, and the system's \
              `ping` program could not be started (This program is blocked by group policy.). Have \
              ping.exe in the System32 folder of Windows allowed on this machine, or start this \
              program as an administrator"
@@ -1111,7 +1110,7 @@ mod tests {
             "ping",
             LastWay::MayNotSend("Operation not permitted"),
         );
-        assert!(matches!(error, ProbeError::Permission(_)), "{error:?}");
+        assert!(matches!(error, ProbeError::Unsupported(_)), "{error:?}");
         assert!(error.to_string().contains("CAP_NET_RAW"), "{error}");
     }
 
