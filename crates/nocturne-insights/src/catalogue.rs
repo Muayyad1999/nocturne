@@ -330,8 +330,9 @@ pub static CHECKS: &[Check] = &[
             virtual MACs) and anycast addresses are not duplicates and are excluded. Where \
             Nocturne could not read whether a device shares the address on purpose, or not tell \
             whether the devices are on one network (they are at different sites, or more than two \
-            have it), the finding says so and is less severe. Two entries with one serial number and an address in \
-            common are one device entered twice, which is a low finding of its own.",
+            have it), the finding says so and is less severe. Two entries with one serial number \
+            and an address in common are one device entered twice, which is a low finding of its \
+            own.",
         not_evaluated: "No interface addresses and no ARP table collected, or a device whose data \
             is older than the staleness threshold. ARP tables collected too far apart are not \
             compared.",

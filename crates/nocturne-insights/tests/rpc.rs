@@ -861,6 +861,43 @@ async fn collections_and_configuration_changes_start_a_debounced_scan() {
     );
 }
 
+/// An event names one device. Until one scan has covered all of them there
+/// are devices nobody has looked at, which no event need ever name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_scan_after_an_event_covers_every_device_and_the_next_only_its_own() {
+    let lab = common::lab(&["SW1", "SW2"], With::default()).await;
+    let (app, one) = (&lab.app, lab.id("SW1"));
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"auto_scan_delay_ms": 20}}),
+    )
+    .await
+    .unwrap();
+    // A budget for a scan that never comes, and not a wait.
+    let scanned = async |not: Option<i64>| {
+        for _ in 0..500 {
+            let coverage = app.rpc("insights.coverage", json!({})).await.unwrap();
+            if coverage["scanned_at"].as_i64() != not {
+                return coverage;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("no scan followed the collection");
+    };
+    let facts = || vec![json!({"hostname": "SW1", "model": "WS-C2960-24TT-L"})];
+
+    collected(app, &one, Kind::Facts, facts());
+    let first = scanned(None).await;
+    assert_eq!(
+        (&first["scanned"], &first["devices"]),
+        (&json!(2), &json!(2))
+    );
+    collected(app, &one, Kind::Facts, facts());
+    let next = scanned(first["scanned_at"].as_i64()).await;
+    assert_eq!((&next["scanned"], &next["devices"]), (&json!(1), &json!(2)));
+    assert_eq!(next["full_at"], first["full_at"]);
+}
+
 /// A monitored network collects something every second. The scan waited for a
 /// pause, and there was none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

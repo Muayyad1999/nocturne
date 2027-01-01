@@ -68,12 +68,12 @@ fn addresses(data: &DeviceData) -> Vec<(&Interface, Cidr)> {
 ///
 /// Two holders are left then. Where they stand at different sites, or there
 /// are more than two, each may be the gateway of a network of its own, and the
-/// finding says that it could not tell. Otherwise, where each of them could be asked whether it
-/// shares the address — its configuration is stored in a grammar this reads,
-/// or its interfaces would show it — they clash. Where one could not, the
-/// finding says whom, and is less severe: a printer with the gateway's
-/// address is exactly as unreadable as a redundancy group, and silence about
-/// both would be the worse mistake.
+/// finding says that it could not tell. Otherwise, where each of them could be
+/// asked whether it shares the address — its configuration is stored in a
+/// grammar this reads, or its interfaces would show it — they clash. Where one
+/// could not, the finding says whom, and is less severe: a printer with the
+/// gateway's address is exactly as unreadable as a redundancy group, and
+/// silence about both would be the worse mistake.
 pub fn duplicate_ip(world: &World, settings: &Settings, report: &mut CheckReport) {
     let stale_hours = settings.thresholds.stale_data_hours;
     let networks = world.networks();
