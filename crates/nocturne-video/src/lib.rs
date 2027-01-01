@@ -11,6 +11,7 @@ pub mod h265;
 pub mod jpeg;
 mod media;
 mod metadata;
+pub mod mp4;
 mod pictures;
 mod rtp;
 mod rtsp;

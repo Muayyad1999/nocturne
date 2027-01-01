@@ -133,6 +133,12 @@ impl Pictures {
         self.describe(set)
     }
 
+    /// Whoever holds the pictures knows already that they come in another order
+    /// than they are shown.
+    pub(crate) fn out_of_order(&mut self) {
+        self.reordered = true;
+    }
+
     /// Pictures that were left out since the start: broken ones, those that
     /// leaned on them, and what came before the first whole picture.
     pub(crate) fn dropped(&self) -> u64 {

@@ -2,9 +2,10 @@
 
 use chrono::{NaiveDate, TimeDelta};
 
+use crate::camera;
 use crate::camera::picture::{self, Moment, Painted, Scene};
 use crate::camera::strict::{self, Shown};
-use crate::{Codec, Description, Unit};
+use crate::{Codec, Description, Kind, Unit};
 
 /// Bytes from the hexadecimal digits a test is easier to read with.
 pub(crate) fn hex(digits: &str) -> Vec<u8> {
@@ -147,4 +148,39 @@ pub(crate) fn lengths(mut body: &[u8]) -> Vec<Vec<u8>> {
     }
     assert!(body.is_empty());
     units
+}
+
+/// What the camera sends of a stream, up to so many pictures: the units as
+/// a viewer gets them.
+pub(crate) fn watched(stream: camera::Stream, pictures: usize) -> Vec<Unit> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let noon = NaiveDate::from_ymd_opt(2026, 12, 25).and_then(|day| day.and_hms_opt(12, 0, 0));
+    let tracks = crate::Tracks {
+        video: true,
+        sound: stream.sound,
+        metadata: stream.metadata,
+    };
+    let camera = camera::Camera::new(camera::Setup::new(stream, noon.unwrap().and_utc()));
+    runtime.block_on(async {
+        let (near, far) = tokio::io::duplex(256 * 1024);
+        tokio::spawn(async move { camera.serve(far, "198.51.100.7").await });
+        let (url, _) = crate::Address::take_apart("rtsp://192.0.2.64/live").unwrap();
+        let ask = crate::Ask {
+            tracks,
+            ..crate::Ask::new(url)
+        };
+        let mut session = crate::open(near, ask).await.unwrap();
+        session.play(crate::Play::default()).await.unwrap();
+        let (mut units, mut seen) = (Vec::new(), 0);
+        while seen < pictures {
+            let unit = session.next().await.unwrap().unwrap();
+            seen += usize::from(matches!(unit.kind, Kind::Key | Kind::Picture));
+            units.push(unit);
+        }
+        units
+    })
 }

@@ -15,3 +15,6 @@ crates/nocturne-drivers/tests/profiles/** -text
 crates/nocturne-textfsm/tests/** -text
 crates/nocturne-textfsm/templates/** -text
 crates/nocturne-tools/tests/data/** -text
+
+# Streams and films other programs made, compared by bytes.
+crates/nocturne-video/tests/** -text

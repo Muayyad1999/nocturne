@@ -1,0 +1,538 @@
+//! Films written, cut off, finished and read back.
+
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+
+use super::boxes::Found;
+use super::*;
+use crate::camera::{Coding, Stream, h264};
+use crate::testkit::{Eye, small, watched};
+use crate::{Codec, Description, Kind, Unit};
+
+const H264: Coding = Coding::H264(h264::Says::NoOrder);
+
+fn noon() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 25, 12, 0, 0).unwrap()
+}
+
+/// So many pictures with their sound, a whole one every 25.
+fn units(coding: Coding, sound: bool, pictures: usize) -> Vec<Unit> {
+    let stream = Stream {
+        coding,
+        sound,
+        every: 25,
+        ..Stream::new(small())
+    };
+    watched(stream, pictures)
+}
+
+fn description(units: &[Unit], kind: Kind) -> Option<Description> {
+    let unit = units.iter().find(|unit| unit.kind == kind)?;
+    unit.description.as_deref().cloned()
+}
+
+type Memory = Cursor<Vec<u8>>;
+
+fn begun(units: &[Unit]) -> Clip<Memory> {
+    Clip::begin(
+        Memory::default(),
+        Start::new(noon()),
+        &description(units, Kind::Key).unwrap(),
+        description(units, Kind::Sound).as_ref(),
+    )
+    .unwrap()
+}
+
+/// The clip, and where each of its pieces ends and how many pictures are in
+/// the file by then.
+fn in_pieces(units: &[Unit]) -> (Vec<u8>, Vec<(usize, u64)>) {
+    let start = Start::new(noon());
+    let sound = description(units, Kind::Sound);
+    let mut pieces = Pieces::new(
+        start,
+        &description(units, Kind::Key).unwrap(),
+        sound.as_ref(),
+    )
+    .unwrap();
+    let mut file = pieces.head();
+    let (mut ends, mut pictures) = (Vec::new(), 0);
+    for unit in units {
+        let Pushed::Taken(piece) = pieces.push(unit) else {
+            panic!("{unit:?}");
+        };
+        if !piece.is_empty() {
+            file.extend_from_slice(&piece);
+            ends.push((file.len(), pictures));
+        }
+        pictures += u64::from(unit.kind != Kind::Sound);
+    }
+    file.extend_from_slice(&pieces.rest());
+    ends.push((file.len(), pictures));
+    (file, ends)
+}
+
+/// Everything in a film.
+fn read(file: Vec<u8>) -> Vec<Unit> {
+    let mut film = Film::open(Cursor::new(file)).unwrap();
+    let mut units = Vec::new();
+    while let Some(unit) = film.next_unit().unwrap() {
+        units.push(unit);
+    }
+    units
+}
+
+fn pictures(units: &[Unit]) -> Vec<&Unit> {
+    units
+        .iter()
+        .filter(|unit| unit.kind != Kind::Sound)
+        .collect()
+}
+
+/// Every picture of `read` is the one that was filmed, and stands where it
+/// stood in the stream.
+fn same(filmed: &[Unit], read: &[Unit]) {
+    let (filmed, read) = (pictures(filmed), pictures(read));
+    let begins = filmed[0].stream_us;
+    let mut eye = Eye::default();
+    for (filmed, read) in filmed.iter().zip(&read) {
+        assert_eq!(filmed.kind, read.kind);
+        assert!(filmed.body == read.body);
+        let off = filmed.stream_us - begins - read.stream_us;
+        assert!(off.abs() <= 12, "{off} microseconds, and a tick has 11");
+        eye.reads(read).expect("a picture that says which it is");
+    }
+}
+
+fn kinds(file: &[u8]) -> Vec<String> {
+    let mut file = Cursor::new(file);
+    let length = file.get_ref().len() as u64;
+    let (mut at, mut kinds) = (0, Vec::new());
+    while let Some(found) = Found::at(&mut file, at, length).unwrap() {
+        kinds.push(String::from_utf8(found.kind.to_vec()).unwrap());
+        at = found.end;
+    }
+    assert_eq!(at, length, "nothing behind the last box");
+    kinds
+}
+
+#[test]
+fn a_finished_recording_is_a_plain_mp4() {
+    for coding in [H264, Coding::H265, Coding::Jpeg] {
+        let units = units(coding, true, 120);
+        let mut clip = begun(&units);
+        for unit in &units {
+            assert!(clip.push(unit).unwrap());
+        }
+        let written = clip.bytes();
+        let (file, made) = clip.finish().unwrap();
+        let file = file.into_inner();
+        assert!(made.bytes > written);
+        assert_eq!((made.pictures, made.lost), (120, 0));
+        assert_eq!(made.bytes, file.len() as u64);
+        // 120 pictures of 40 ms.
+        assert!(
+            (4_790..=4_810).contains(&made.length.as_millis()),
+            "{made:?}"
+        );
+        assert_eq!(kinds(&file), ["ftyp", "mdat", "moov"]);
+        // Nothing of the pieces is left in what a player reads.
+        let index = file.windows(4).rposition(|name| name == b"moov").unwrap();
+        for name in [b"mvex", b"moof", b"trex"] {
+            assert!(!file[index..].windows(4).any(|four| four == name));
+        }
+
+        let read = read(file.clone());
+        assert_eq!(pictures(&read).len(), 120);
+        same(&units, &read);
+        // The film is untouched: the sets are the camera's own, not ours.
+        let (ours, theirs) = (
+            description(&read, Kind::Key),
+            description(&units, Kind::Key),
+        );
+        let (ours, theirs) = (ours.unwrap(), theirs.unwrap());
+        assert_eq!(ours.own_record, theirs.own_record);
+        assert_eq!(ours.name, theirs.name);
+        assert_eq!((ours.width, ours.height), (320, 192));
+
+        let samples = |units: &[Unit]| -> Vec<u8> {
+            let sound = units.iter().filter(|unit| unit.kind == Kind::Sound);
+            sound.flat_map(|unit| unit.body.to_vec()).collect()
+        };
+        let heard: Vec<u8> = samples(&units)
+            .iter()
+            .flat_map(|&byte| crate::sound::from_alaw(byte).to_le_bytes())
+            .collect();
+        assert!(samples(&read) == heard);
+
+        // Once is enough, and twice does no harm.
+        let mut again = Cursor::new(file.clone());
+        let twice = finish(&mut again).unwrap();
+        assert_eq!((twice.pictures, twice.bytes), (made.pictures, made.bytes));
+        assert!(again.into_inner() == file);
+    }
+}
+
+#[test]
+fn a_recording_cut_at_any_byte_keeps_every_whole_second() {
+    let units = units(H264, true, 110);
+    let (file, ends) = in_pieces(&units);
+    assert!(ends.len() >= 5, "{ends:?}");
+    // Every byte around the heads of the pieces, where a cut can do most, and
+    // a few hundred places everywhere.
+    let near = |at: usize| {
+        at % 1499 == 0
+            || ends
+                .iter()
+                .any(|&(end, _)| (-40..700).contains(&(at as i64 - end as i64)))
+    };
+    for at in (0..=file.len()).filter(|&at| near(at)) {
+        let mut cut = Cursor::new(file[..at].to_vec());
+        let whole = ends.iter().rev().find(|(end, _)| *end <= at);
+        let result = finish(&mut cut);
+        let Some(&(end, pictures)) = whole else {
+            assert!(matches!(result, Err(Error::Empty)), "{at}: {result:?}");
+            continue;
+        };
+        let made = result.unwrap();
+        assert_eq!(
+            (made.pictures, made.lost),
+            (pictures, (at - end) as u64),
+            "cut at {at}"
+        );
+        let film = cut.into_inner();
+        assert_eq!(kinds(&film), ["ftyp", "mdat", "moov"]);
+        if at % 7 == 0 {
+            let read = read(film);
+            assert_eq!(super::tests::pictures(&read).len() as u64, pictures);
+            same(&units, &read);
+        }
+    }
+}
+
+#[test]
+fn a_disk_that_kept_the_length_and_not_the_bytes_loses_only_those() {
+    let units = units(H264, false, 110);
+    let (file, ends) = in_pieces(&units);
+    for (keep, zeros) in [(2, 1), (1, 300_000), (3, 40_000)] {
+        // From the middle of a piece on there are zeros, as far as the file
+        // had grown.
+        let (end, pictures) = ends[keep];
+        let (next, _) = ends[keep + 1];
+        let mut kept = file[..end + 900].to_vec();
+        kept.resize(next.max(end + zeros), 0);
+        let made = finish(&mut Cursor::new(kept)).unwrap();
+        assert_eq!(made.pictures, pictures);
+    }
+}
+
+/// Remembers how the file looked after every single write.
+struct Camcorder {
+    file: Cursor<Vec<u8>>,
+    seen: Vec<Vec<u8>>,
+}
+
+impl Read for Camcorder {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.file.read(into)
+    }
+}
+
+impl Seek for Camcorder {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl Write for Camcorder {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // A disk takes what it likes.
+        let taken = self.file.write(&bytes[..bytes.len().min(301)])?;
+        self.seen.push(self.file.get_ref().clone());
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Storage for Camcorder {
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn cut(&mut self, length: u64) -> io::Result<()> {
+        self.file.cut(length)?;
+        self.seen.push(self.file.get_ref().clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_power_cut_while_it_is_finished_leaves_a_good_film() {
+    let units = units(H264, true, 60);
+    let (file, ends) = in_pieces(&units);
+    let mut camcorder = Camcorder {
+        file: Cursor::new([&file[..], b"half a piece"].concat()),
+        seen: Vec::new(),
+    };
+    let made = finish(&mut camcorder).unwrap();
+    let whole = camcorder.file.into_inner();
+    assert!(camcorder.seen.len() > 4);
+    for seen in camcorder.seen {
+        // It plays as it is, and can still be finished.
+        assert_eq!(
+            pictures(&read(seen.clone())).len() as u64,
+            ends.last().unwrap().1
+        );
+        let mut later = Cursor::new(seen);
+        assert_eq!(finish(&mut later).unwrap().pictures, made.pictures);
+        assert!(later.into_inner() == whole);
+    }
+}
+
+#[test]
+fn a_clip_is_a_file_that_others_can_read_while_it_grows() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("clip.mp4");
+    let units = units(H264, false, 60);
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    let mut clip = Clip::begin(
+        file,
+        Start::new(noon()),
+        &description(&units, Kind::Key).unwrap(),
+        None,
+    )
+    .unwrap();
+    for unit in &units {
+        clip.push(unit).unwrap();
+    }
+    let sofar = Film::open(std::fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!(sofar.length().num_milliseconds(), 2000);
+    let (_, made) = clip.finish().unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), made.bytes);
+    let film = Film::open(std::fs::File::open(&path).unwrap()).unwrap();
+    assert_eq!(film.created(), Some(noon()));
+    assert_eq!(film.length().num_milliseconds(), 2400);
+}
+
+/// Moves a unit on in the stream.
+fn later(unit: &Unit, ms: i64) -> Unit {
+    Unit {
+        stream_us: unit.stream_us + ms * 1000,
+        ..unit.clone()
+    }
+}
+
+#[test]
+fn a_hole_shows_the_last_picture_and_a_long_one_begins_another_film() {
+    let units = units(H264, true, 75);
+    let second = units
+        .iter()
+        .enumerate()
+        .filter(|(_, unit)| unit.kind == Kind::Key)
+        .nth(1)
+        .unwrap()
+        .0;
+    let mut clip = begun(&units);
+    // Twenty seconds are missing before the second whole picture.
+    for (at, unit) in units.iter().enumerate() {
+        let unit = if at < second {
+            unit.clone()
+        } else {
+            later(unit, 20_000)
+        };
+        assert!(clip.push(&unit).unwrap());
+    }
+    // And then 31.
+    let key = later(&units[second], 20_000 + 31_000 + 2000);
+    assert!(!clip.push(&key).unwrap());
+    let (file, made) = clip.finish().unwrap();
+    assert_eq!(made.pictures, 75);
+    assert_eq!(made.length.as_millis() / 100, 230);
+    let read = read(file.into_inner());
+    let (before, after) = (pictures(&read)[24].stream_us, pictures(&read)[25].stream_us);
+    assert_eq!((after - before) / 1000, 20_040);
+    // The sound lies where the pictures are, on both sides of the hole.
+    let sound = read.iter().filter(|unit| unit.kind == Kind::Sound);
+    let places: Vec<i64> = sound.map(|unit| unit.stream_us / 1000).collect();
+    assert!(
+        places.iter().all(|at| !(1100..20_900).contains(at)),
+        "{places:?}"
+    );
+    assert!(
+        places.iter().any(|at| (20_900..21_100).contains(at)),
+        "{places:?}"
+    );
+
+    // For a picture a minute the gap is no gap.
+    let start = Start {
+        longest_gap: Duration::from_secs(3600),
+        ..Start::new(noon())
+    };
+    let setup = description(&units, Kind::Key).unwrap();
+    let mut clip = Clip::begin(Memory::default(), start, &setup, None).unwrap();
+    for minute in 0..5 {
+        assert!(clip.push(&later(&units[0], minute * 60_000)).unwrap());
+    }
+    let (_, made) = clip.finish().unwrap();
+    assert_eq!((made.pictures, made.length.as_secs()), (5, 300));
+}
+
+#[test]
+fn another_size_begins_another_film_and_documents_are_left_out() {
+    let units = units(H264, false, 30);
+    let mut clip = begun(&units);
+    // Nothing before the first whole picture.
+    assert!(clip.push(&units[3]).unwrap());
+    for unit in &units {
+        assert!(clip.push(unit).unwrap());
+    }
+    let document = Unit {
+        kind: Kind::Metadata,
+        ..units[1].clone()
+    };
+    assert!(clip.push(&document).unwrap());
+    let other = super::tests::units(Coding::H265, false, 1);
+    assert!(!clip.push(&other[0]).unwrap());
+    assert_eq!(clip.finish().unwrap().1.pictures, 30);
+
+    let none = begun(&units).finish();
+    assert!(matches!(none, Err(Error::Empty)));
+    let opus = Description {
+        codec: Codec::Opus,
+        name: "opus".to_owned(),
+        ..description(&units, Kind::Key).unwrap()
+    };
+    let pictures = description(&units, Kind::Key).unwrap();
+    for (pictures, sound) in [(&opus, None), (&pictures, Some(&opus))] {
+        let error = Pieces::new(Start::new(noon()), pictures, sound)
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "a film file cannot hold opus");
+    }
+}
+
+#[test]
+fn a_film_goes_on_from_the_whole_picture_before_any_moment() {
+    let units = units(H264, true, 120);
+    let (pieces, _) = in_pieces(&units);
+    let mut finished = Cursor::new(pieces.clone());
+    finish(&mut finished).unwrap();
+    for file in [pieces, finished.into_inner()] {
+        let mut film = Film::open(Cursor::new(file)).unwrap();
+        for (moment, expected) in [
+            (2_500, 2_000),
+            (2_000, 2_000),
+            (1_999, 1_000),
+            (0, 0),
+            (-5, 0),
+            (99_000, 4_000),
+            (3_300, 3_000),
+        ] {
+            film.go_to(moment * 1000);
+            let (mut picture, mut sound) = (None, None);
+            while picture.is_none() || sound.is_none() {
+                let unit = film.next_unit().unwrap().unwrap();
+                match unit.kind {
+                    Kind::Sound => sound = sound.or(Some(unit)),
+                    _ => picture = picture.or(Some(unit)),
+                }
+            }
+            let (picture, sound) = (picture.unwrap(), sound.unwrap());
+            assert_eq!(picture.kind, Kind::Key);
+            assert!((picture.stream_us / 1000 - expected).abs() <= 1, "{moment}");
+            assert!((sound.stream_us - picture.stream_us).abs() < 600_000);
+            assert!(picture.description.is_some() && sound.description.is_some());
+            Eye::default().reads(&picture).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_time_the_film_began_is_said_by_every_unit() {
+    let units = units(Coding::Jpeg, false, 30);
+    let (file, _) = in_pieces(&units);
+    for unit in read(file) {
+        let since = TimeDelta::microseconds(unit.stream_us);
+        assert_eq!(unit.filmed, Some(noon() + since));
+    }
+}
+
+/// Films ffmpeg 6.1.1 made of its own test pictures and tones; the times and
+/// the whole pictures are what its ffprobe says of them.
+#[test]
+fn films_of_another_program_are_read_as_it_reads_them() {
+    const PLAIN: &[i64] = &[
+        0, 300, 100, 200, 500, 400, 800, 600, 700, 900, 1000, 1300, 1100, 1200, 1600, 1400, 1500,
+        1900, 1700, 1800,
+    ];
+    const PIECES: &[i64] = &[
+        200, 500, 400, 300, 800, 700, 600, 1000, 900, 1200, 1100, 1400, 1300, 1600, 1500, 1900,
+        1800, 1700, 2100, 2000,
+    ];
+    const JPEG: &[i64] = &[0, 200, 400, 600, 800];
+    let plain = include_bytes!("../../tests/films/plain.mp4");
+    let pieces = include_bytes!("../../tests/films/pieces.mp4");
+    let jpeg = include_bytes!("../../tests/films/jpeg.mov");
+    let cases: [(&[u8], Codec, &[i64], &[usize], Codec); 3] = [
+        (plain, Codec::H264, PLAIN, &[0, 10], Codec::Aac),
+        (pieces, Codec::H265, PIECES, &[0, 9], Codec::Aac),
+        (jpeg, Codec::Jpeg, JPEG, &[0, 1, 2, 3, 4], Codec::Pcm),
+    ];
+    for (file, codec, times, keys, heard) in cases {
+        let units = read(file.to_vec());
+        let seen = pictures(&units);
+        let said: Vec<i64> = seen.iter().map(|unit| unit.stream_us / 1000).collect();
+        assert_eq!(said, times);
+        for (number, unit) in seen.iter().enumerate() {
+            assert_eq!(unit.kind == Kind::Key, keys.contains(&number), "{number}");
+        }
+        let setup = seen[0].description.clone().unwrap();
+        assert_eq!(setup.codec, codec);
+        assert_eq!((setup.width, setup.height), (176, 144));
+        assert_eq!(setup.reordered, codec != Codec::Jpeg);
+        let sound: Vec<&Unit> = units.iter().filter(|u| u.kind == Kind::Sound).collect();
+        let tone = sound[0].description.clone().unwrap();
+        assert_eq!(tone.codec, heard);
+        if heard == Codec::Aac {
+            assert!((32..=34).contains(&sound.len()), "{}", sound.len());
+            assert_eq!(tone.name, "mp4a.40.2");
+        } else {
+            // Samples with the high byte first are turned round.
+            let all: Vec<u8> = sound.iter().flat_map(|unit| unit.body.to_vec()).collect();
+            assert_eq!(all.len(), 16_000);
+            let samples: Vec<i16> = all
+                .chunks(2)
+                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            // A tone of 440 Hz goes through zero 880 times a second.
+            let turns = samples
+                .windows(2)
+                .filter(|two| (two[0] < 0) != (two[1] < 0));
+            assert!((870..=890).contains(&turns.count()));
+        }
+
+        // Written anew by us it is the same film.
+        let start = Start::new(noon());
+        let mut clip = Clip::begin(Memory::default(), start, &setup, Some(&tone)).unwrap();
+        for unit in &units {
+            clip.push(unit).unwrap();
+        }
+        let ours = read(clip.finish().unwrap().0.into_inner());
+        let ours = pictures(&ours);
+        assert_eq!(ours.len(), seen.len());
+        for (ours, theirs) in ours.iter().zip(&seen) {
+            let off = ours.stream_us - (theirs.stream_us - seen[0].stream_us);
+            assert!(off.abs() <= 12, "{off}");
+            assert!(ours.body == theirs.body && ours.kind == theirs.kind);
+        }
+    }
+}
