@@ -71,6 +71,8 @@ detect:
   priority: 60
 
 cli:
+  # Without a count it goes on until somebody stops it.
+  ping: ping {address} count {count}
   typing:
     # CLI User Guide, "Online Help in the CLI"
     # (https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/online-help.html):
@@ -87,8 +89,6 @@ cli:
     # an SSH public key typed on one (`set system login user … authentication
     # ssh-rsa "…"`), up to 800 letters, so it is more than that.
     longest_line: 1024
-  # Without a count it goes on until somebody stops it.
-  ping: ping {address} count {count}
   # admin@edge-rtr>          operational mode
   # admin@edge-rtr#          configuration mode
   # root@edge-rtr%           the FreeBSD shell — deliberately NOT matched: a

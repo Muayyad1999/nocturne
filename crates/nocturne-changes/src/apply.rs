@@ -871,6 +871,10 @@ async fn apply_device(
             return lost(run, cli, &undo, Loss::of_the_change(err)).await;
         }
         Err(err) => {
+            if matches!(err, DriverError::Untypable { .. }) {
+                // Every line is looked at before the first one is typed.
+                run.accepted = Some(0);
+            }
             run.step("apply", false, err.to_string());
             Some(err.to_string())
         }
