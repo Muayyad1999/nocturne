@@ -117,7 +117,7 @@ pub fn state(app: &App, device_ids: Option<&[String]>) -> AppResult<Vec<LoginSta
             .find(|credential| credential.id == id)
             .map(|credential| credential.login_version)
     };
-    let now = now_ms();
+    let now = ledger.now();
     let mut rows = Vec::new();
     let mut devices: Vec<Device> = app.store().list(DEVICES)?;
     devices.sort_by_key(|device| device.name.to_lowercase());
@@ -184,7 +184,7 @@ fn forget(app: &App, params: &ForgetParams) -> AppResult<Vec<LoginState>> {
     let device = inventory::get(app, &params.device_id)?;
     let ledger = app.state::<Ledger>();
     let make = make_of(app, &device);
-    let now = now_ms();
+    let now = ledger.now();
     let (ids, ends_by_itself) = ledger.view(&device, manual(make.as_deref()), now, |view| {
         let mut ids: Vec<String> = view.copies.iter().map(|b| b.device_id.clone()).collect();
         ids.push(device.id.clone());

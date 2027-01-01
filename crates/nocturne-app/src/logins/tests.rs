@@ -848,6 +848,29 @@ async fn standard(app: &App, fake: &Fake, device: &Device, login: &str, by: By) 
     crate::stream::standard::try_login(app, &visitor, offered, reach).await
 }
 
+/// A server without a battery in its clock learns the time a minute after it
+/// started. Its tries are a minute old then, and not ten years.
+#[tokio::test]
+async fn a_clock_that_is_set_forgets_no_try_and_keeps_none_too_long() {
+    const YEARS: i64 = 10 * 365 * 24 * 60 * 60_000;
+    let (app, fake, device, _) = guarded(3, "uniview_camera").await;
+    for number in 0..2 {
+        by_hand(&app, &fake, &device, wrong(number)).await.unwrap();
+    }
+    let ledger = app.state::<Ledger>();
+    let tries = |now: i64| ledger.view(&device, Manual::default(), now, |view| view.ours());
+    let (steady, wall) = (Instant::now(), now_ms());
+    let minute = Duration::from_secs(60);
+    // Time goes by, and nothing else happens.
+    assert_eq!(tries(ledger.look_at(steady + minute, wall + 60_000)), 2);
+    for by in [YEARS, -YEARS] {
+        let set = ledger.look_at(steady + minute, wall + by);
+        assert_eq!(tries(set), 2, "set by {by}");
+        assert_eq!(tries(set + 20 * 60_000), 2);
+        assert_eq!(tries(set + 31 * 60_000), 0, "set by {by}");
+    }
+}
+
 /// The words of the ledger have no password in them, nor the name of an
 /// account.
 #[tokio::test]
@@ -1058,6 +1081,20 @@ mod arithmetic {
         assert_eq!(asks(Turn::Stream), Answer::Wait);
         // Also the stop: two that go at once could be two wrong tries.
         assert_eq!(asks(Turn::Now), Answer::Wait);
+    }
+
+    /// The program ran with a clock that was ahead, and was started again with
+    /// the right one.
+    #[test]
+    fn a_try_from_tomorrow_counts_from_now() {
+        let mut book = Book::default();
+        book.worked(&key(1), 900 * MINUTE);
+        book.tries.push(tried(1, 900 * MINUTE, 2, Went::Refused));
+        book.locked_until = Some(i64::MAX);
+        not_from_tomorrow(&mut book, MINUTE);
+        assert_eq!(book.tries[0].at, MINUTE);
+        assert_eq!(book.logins[0].worked_at, Some(MINUTE));
+        assert_eq!(book.locked_until, Some((24 * 60 + 1) * MINUTE));
     }
 
     #[test]

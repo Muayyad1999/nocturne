@@ -32,7 +32,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use nocturne_drivers::web::Make;
@@ -115,7 +115,19 @@ pub(crate) struct Ledger {
     tables: Tables,
     /// Something came of a try.
     settled: Notify,
+    clock: Mutex<Clock>,
 }
+
+/// What the clock on the wall showed at a moment of the one that cannot be
+/// set.
+struct Clock {
+    steady: Instant,
+    wall: i64,
+}
+
+/// The two drift apart by less than this between two looks, and a clock that
+/// was set by less does no harm.
+const SET: i64 = 10_000;
 
 /// What of a login changed for whoever shows it.
 type Shown = (Word, bool);
@@ -131,6 +143,7 @@ impl Ledger {
                     t.went = Went::Unsure;
                 }
             }
+            book::not_from_tomorrow(&mut book, now);
             book::prune(&mut book, now);
             books.insert(book.device_id.clone(), book);
         }
@@ -139,7 +152,33 @@ impl Ledger {
             store,
             tables: Tables::default(),
             settled: Notify::new(),
+            clock: Mutex::new(Clock {
+                steady: Instant::now(),
+                wall: now,
+            }),
         })
+    }
+
+    /// The time, by which the tries are counted. Looked at before every use of
+    /// the books, so that a clock that was set moves them along.
+    fn now(&self) -> i64 {
+        self.look_at(Instant::now(), now_ms())
+    }
+
+    fn look_at(&self, steady: Instant, wall: i64) -> i64 {
+        let mut clock = self.clock.lock();
+        let passed = i64::try_from(steady.saturating_duration_since(clock.steady).as_millis());
+        let by = wall - (clock.wall + passed.unwrap_or(0));
+        *clock = Clock { steady, wall };
+        if by.abs() > SET {
+            for (id, book) in self.books.lock().iter_mut() {
+                book::clock_was_set(book, by, wall);
+                if let Err(err) = self.store.put(LOGINS, id, book) {
+                    tracing::error!(%err, "the ledger of logins could not be moved along with the clock");
+                }
+            }
+        }
+        wall
     }
 
     /// Changes the book of a device and keeps it. Nothing of the change holds
@@ -150,13 +189,14 @@ impl Ledger {
         lightly: bool,
         change: impl FnOnce(&mut Book) -> T,
     ) -> AppResult<T> {
+        let now = self.now();
         let mut books = self.books.lock();
         let mut book = books.get(device_id).cloned().unwrap_or_else(|| Book {
             device_id: device_id.to_string(),
             ..Book::default()
         });
         let value = change(&mut book);
-        book::prune(&mut book, now_ms());
+        book::prune(&mut book, now);
         if lightly {
             self.store.put_lightly(LOGINS, device_id, &book)?;
         } else {
@@ -342,7 +382,7 @@ pub(crate) struct Before {
 pub(crate) fn recognise(app: &App, visitor: &Visitor) -> AppResult<Before> {
     let ledger = app.state::<Ledger>();
     let device = &visitor.device;
-    let now = now_ms();
+    let now = ledger.now();
     let known = ledger.book(&device.id).known;
     let here = address::look(&ledger.tables, app, device, &known, now);
     address::check(device, &here, visitor.by, visitor.this_one)?;
@@ -365,10 +405,11 @@ pub(crate) fn recognise(app: &App, visitor: &Visitor) -> AppResult<Before> {
 /// a nonce it gave for an earlier question. A no to that may mean the nonce, and
 /// one more answer is needed to know.
 pub(crate) fn has_two(app: &App, visitor: &Visitor) -> bool {
-    app.state::<Ledger>().view(
+    let ledger = app.state::<Ledger>();
+    ledger.view(
         &visitor.device,
         manual(visitor.make.as_deref()),
-        now_ms(),
+        ledger.now(),
         |view| view.has_two(),
     )
 }
@@ -407,7 +448,7 @@ pub(crate) async fn place(
         tokio::pin!(settled);
         // Before the look, or an end in between would be missed.
         settled.as_mut().enable();
-        let now = now_ms();
+        let now = ledger.now();
         let answer = {
             let mut books = ledger.books.lock();
             let empty = Book::default();
@@ -500,6 +541,10 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    fn now(&self) -> i64 {
+        self.app.state::<Ledger>().now()
+    }
+
     /// The next thing that happens is that the login goes out.
     pub fn leaves(&mut self) {
         self.state = Leaves::Left;
@@ -514,7 +559,7 @@ impl Place {
     /// have counted each.
     pub fn and_more(&self, times: u32) {
         let (id, key, host) = (self.id, self.key.clone(), address::host(&self.device));
-        let now = now_ms();
+        let now = self.now();
         let ledger = self.app.state::<Ledger>();
         let written = ledger.write(&self.device.id, false, |book| {
             let newest = book.tries.iter().map(|t| t.id).max().unwrap_or(id);
@@ -542,7 +587,7 @@ impl Place {
     /// The device let it in, at this address and by this name of its own.
     pub fn worked(mut self, realm: Option<&str>, reach: Reach) {
         let (id, key, way) = (self.id, self.key.clone(), self.way);
-        let (now, host) = (now_ms(), address::host(&self.device));
+        let (now, host) = (self.now(), address::host(&self.device));
         let shown = {
             let ledger = self.app.state::<Ledger>();
             ledger.tables.shown(&self.app, &self.device, now)
@@ -567,7 +612,7 @@ impl Place {
     /// The device refused it, in the sense the word says.
     pub fn refused(mut self, word: Word) {
         let (id, key) = (self.id, self.key.clone());
-        let now = now_ms();
+        let now = self.now();
         let locked = (word == Word::Locked).then(|| {
             let make = make_of(&self.app, &self.device);
             let ledger = self.app.state::<Ledger>();
@@ -686,6 +731,7 @@ impl Drop for Place {
 pub(crate) fn refused_after_all(app: &App, device: &Device, offered: &Offered) -> AppResult<()> {
     let ledger = app.state::<Ledger>();
     let word = Word::RefusedOrLocked;
+    let now = ledger.now();
     let book = ledger.book(&device.id);
     if book.login(&offered.key).is_some_and(|login| login.stopped) {
         return Ok(());
@@ -696,7 +742,7 @@ pub(crate) fn refused_after_all(app: &App, device: &Device, offered: &Offered) -
                 t.went = Went::Refused;
             }
         }
-        book.refused(&offered.key, word, now_ms());
+        book.refused(&offered.key, word, now);
     })?;
     ledger.settled.notify_waiters();
     changed(app, &device.id, offered.key.list, word);
@@ -710,8 +756,9 @@ pub(crate) fn told(
     left: Option<u32>,
     locked_s: Option<u32>,
 ) -> AppResult<()> {
-    let now = now_ms();
-    app.state::<Ledger>().write(&device.id, false, |book| {
+    let ledger = app.state::<Ledger>();
+    let now = ledger.now();
+    ledger.write(&device.id, false, |book| {
         if let Some(left) = left {
             book.told = Some(Told { left, at: now });
         }

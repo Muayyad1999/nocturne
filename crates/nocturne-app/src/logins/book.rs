@@ -524,6 +524,42 @@ impl View<'_> {
     }
 }
 
+/// The clock of this computer was set, by so much. What was written down by
+/// the old one is moved along: a wrong try is as old as it is, and a server
+/// that learns the right time a minute after it started must neither forget
+/// its tries nor keep them for a year.
+pub(super) fn clock_was_set(book: &mut Book, by: i64, now: i64) {
+    for t in &mut book.tries {
+        t.at = (t.at + by).min(now);
+    }
+    if let Some(told) = &mut book.told {
+        told.at = (told.at + by).min(now);
+    }
+    if let Some(until) = &mut book.locked_until {
+        *until += by;
+    }
+    not_from_tomorrow(book, now);
+}
+
+/// What was written down by a clock that went ahead, before the program was
+/// started again, counts from now.
+pub(super) fn not_from_tomorrow(book: &mut Book, now: i64) {
+    for t in &mut book.tries {
+        t.at = t.at.min(now);
+    }
+    if let Some(told) = &mut book.told {
+        told.at = told.at.min(now);
+    }
+    for login in &mut book.logins {
+        login.at = login.at.min(now);
+        login.worked_at = login.worked_at.map(|at| at.min(now));
+    }
+    // No lock we know of lasts longer than a day.
+    book.locked_until = book
+        .locked_until
+        .map(|until| until.min(now + 24 * 60 * MINUTE));
+}
+
 /// Anything that does not count any more. A device that never forgets keeps
 /// all of them.
 pub(super) fn prune(book: &mut Book, now: i64) {
