@@ -328,7 +328,7 @@ export function addressHits(addresses: readonly Address[]): AddressHit[] {
 export type PlanMark = 'gateway' | 'dhcp';
 
 /**
- * The gateway and the DHCP range of a block, as a lookup for the grid.
+ * The gateway of a block and what is handed out in it, as a lookup for the grid.
  *
  * These are what somebody wrote down or configured, not sightings, and the
  * mark says so. Returns `null` for every address when neither is known, so a
@@ -336,10 +336,13 @@ export type PlanMark = 'gateway' | 'dhcp';
  * gateway "should" be.
  */
 export function planMarks(
-  facts: Pick<PrefixFacts, 'gateway' | 'range'>,
+  facts: Pick<PrefixFacts, 'gateway' | 'range' | 'within'>,
 ): (ip: string) => PlanMark | null {
   const gateways = new Set(facts.gateway?.value);
-  const ranges = facts.range?.value ?? [];
+  const ranges = [
+    ...(facts.range?.value ?? []),
+    ...facts.within.flatMap((network) => network.range ?? []),
+  ];
   return (ip: string) => {
     if (gateways.has(ip)) return 'gateway';
     return ranges.some(

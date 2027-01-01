@@ -92,6 +92,7 @@ const detail: PrefixDetail = {
     servers: [],
     relays: [],
     fill: null,
+    within: [],
   },
   one_for_many: [{ who: firewall, addresses: 20, here: 20 }],
   coverage: [],
@@ -112,6 +113,7 @@ it('a block says beside its addresses what its tables cannot tell', () => {
           rereading={false}
           onReread={nothing}
           onEdit={nothing}
+          onMakeBlock={nothing}
           onSplit={nothing}
           onFreeSpace={nothing}
           onReserve={nothing}

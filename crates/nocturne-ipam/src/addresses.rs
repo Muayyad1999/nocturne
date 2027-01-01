@@ -991,7 +991,7 @@ pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<
     }
     if !serving.is_empty() {
         warnings.push(format!(
-            "{} hands out addresses in this network, and which is not known: look there whether one of these is leased",
+            "{} hands out addresses in this network, and nobody knows which: look there whether one of these is leased",
             serving.join(" and ")
         ));
     }

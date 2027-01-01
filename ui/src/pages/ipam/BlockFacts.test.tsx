@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Fill, PrefixFacts } from '@/api/types/ipam';
-import { DhcpFill, DhcpNotes, FactList } from './BlockFacts';
+import { DhcpFill, DhcpNotes, DhcpWithin, FactList } from './BlockFacts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -48,6 +48,7 @@ const facts: PrefixFacts = {
     },
   ],
   fill: null,
+  within: [],
 };
 
 const fill: Fill = {
@@ -86,7 +87,7 @@ it('a full range says what that means, and that it is an estimate', () => {
   show(<DhcpFill fill={fill} onLimit={() => undefined} />);
   expect(host.textContent).toContain('2 of 2 seen in use: nobody new will get an address');
   expect(host.textContent).toContain('An estimate from the ARP table of HQ-EDGE.');
-  expect(host.textContent).toContain('An alert is raised at 90 %');
+  expect(host.textContent).toContain('An alert is raised at 90%');
   expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('100');
 });
 
@@ -108,4 +109,39 @@ it('a relay names whom it asks', () => {
   expect(host.textContent).toBe(
     'DS2 (Vlan10) sends DHCP questions on to 10.255.0.2, which is DS1',
   );
+});
+
+it('a full network in a wider block is told, and a block can be made of it', () => {
+  const make = vi.fn();
+  const server = {
+    device_id: 'r1',
+    device: 'HQ-EDGE',
+    pool: 'MEETING',
+    cidr: '10.1.1.0/24',
+    ranges: null,
+    gateways: [],
+    dns: [],
+    lease: { seconds: null, from: 'not_read' as const },
+    interface: null,
+    vrf: null,
+    not_understood: ['class'],
+    read_at: 1,
+  };
+  const networks = [
+    { cidr: '10.1.1.0/24', range: facts.range?.value ?? [], servers: [server], fill },
+    { cidr: '10.1.2.0/24', range: null, servers: [server], fill: null },
+  ];
+  show(
+    <>
+      <DhcpWithin networks={networks} onMake={make} />
+      <DhcpNotes facts={{ ...facts, relays: [], within: [networks[1]!] }} />
+    </>,
+  );
+  const rows = [...host.querySelectorAll('[aria-label="Networks with DHCP in this block"] li')];
+  expect(rows[0]?.textContent).toContain('100%2 of 2 seen in use: nobody new will get an address');
+  expect(rows[0]?.textContent).toContain('handed out by HQ-EDGE (MEETING)');
+  expect(rows[1]?.textContent).toContain('range not known');
+  expect(host.textContent).toContain('Not understood in MEETING on HQ-EDGE: class');
+  act(() => host.querySelector<HTMLElement>('[aria-label="Make a block of 10.1.2.0/24"]')?.click());
+  expect(make).toHaveBeenCalledWith('10.1.2.0/24');
 });

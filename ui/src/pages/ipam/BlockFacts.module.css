@@ -29,6 +29,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-4);
+  /* The button is higher than a line: its words stay on the line of the label. */
+  margin-block: calc(-1 * var(--sp-4));
   color: var(--text-3);
 }
 
@@ -116,6 +118,49 @@
   cursor: pointer;
   font: inherit;
   text-decoration: underline;
+}
+
+/* ------------------------------------------- networks without a block yet */
+
+.within {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.networks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  list-style: none;
+}
+
+.network {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  padding: var(--sp-6) var(--sp-8);
+}
+
+.network + .network {
+  border-top: 1px solid var(--line);
+}
+
+.networkText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The button keeps its words on one line; the text beside it breaks. */
+.network > button {
+  flex: none;
 }
 
 .notes {

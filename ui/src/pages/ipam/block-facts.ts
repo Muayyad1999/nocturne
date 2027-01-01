@@ -9,6 +9,7 @@
 
 import type {
   DhcpRange,
+  DhcpServed,
   Fill,
   Filled,
   PrefixFacts,
@@ -136,7 +137,7 @@ export function fillTone(fill: Pick<Fill, 'pct' | 'limit_pct'>): StatusTone {
 export function limitText(fill: Pick<Fill, 'limit_pct'>): string {
   return fill.limit_pct === null
     ? 'No alert is raised when it runs out'
-    : `An alert is raised at ${fill.limit_pct} %`;
+    : `An alert is raised at ${fill.limit_pct}%`;
 }
 
 /** The lines of a server that were not understood, by server. */
@@ -148,7 +149,7 @@ export interface NotUnderstood {
 }
 
 export function notUnderstood(facts: PrefixFacts): NotUnderstood[] {
-  return facts.servers
+  return [...facts.servers, ...facts.within.flatMap((network) => network.servers)]
     .filter((server) => server.not_understood.length > 0)
     .map((server) => ({
       device_id: server.device_id,
@@ -156,6 +157,13 @@ export function notUnderstood(facts: PrefixFacts): NotUnderstood[] {
       pool: server.pool ?? null,
       words: server.not_understood,
     }));
+}
+
+/** "HQ-EDGE (MEETING)": who hands out addresses in a network. */
+export function serversText(servers: readonly Pick<DhcpServed, 'device' | 'pool'>[]): string {
+  return servers
+    .map(({ device, pool }) => (pool ? `${device} (${pool})` : device))
+    .join(', ');
 }
 
 /** Is an address in one of these runs? */

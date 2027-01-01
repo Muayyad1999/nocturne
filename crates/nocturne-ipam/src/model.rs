@@ -701,6 +701,19 @@ pub struct Facts {
     pub servers: Vec<DhcpServed>,
     pub relays: Vec<Relay>,
     pub fill: Option<Fill>,
+    /// The smaller networks in here that somebody hands out addresses in and
+    /// that have no block of their own. None of the facts above is theirs.
+    pub within: Vec<Within>,
+}
+
+/// A network with DHCP inside a block that is planned no finer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Within {
+    pub cidr: String,
+    /// `None`: not known from where to where.
+    pub range: Option<Vec<DhcpRange>>,
+    pub servers: Vec<DhcpServed>,
+    pub fill: Option<Fill>,
 }
 
 /// One MAC that answers for so many addresses that it is no holder of them.

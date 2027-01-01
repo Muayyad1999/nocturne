@@ -8,10 +8,10 @@
  * stands beside it. Where nobody says anything there is a way to type it.
  */
 
-import { Gauge, Pencil } from 'lucide-react';
+import { Gauge, Network, Pencil, Plus } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link } from 'react-router';
-import type { Fill, PrefixFacts } from '@/api/types/ipam';
+import type { Fill, PrefixFacts, ServedWithin } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
@@ -25,7 +25,9 @@ import {
   fillTone,
   limitText,
   notUnderstood,
+  rangesText,
   readAt,
+  serversText,
   type FactField,
   type FactRow,
   type FactSide,
@@ -165,6 +167,72 @@ export function DhcpFill({ fill, onLimit }: { fill: Fill; onLimit: () => void })
           Change the limit
         </button>
       </p>
+    </section>
+  );
+}
+
+/**
+ * The networks with DHCP in a block that is planned no finer. Each has its own
+ * range and its own room: what is left in one of them helps nobody in another.
+ */
+export function DhcpWithin({
+  networks,
+  onMake,
+}: {
+  networks: readonly ServedWithin[];
+  /** Opens the form for a block of that network. */
+  onMake: (cidr: string) => void;
+}) {
+  if (networks.length === 0) return null;
+  return (
+    <section className={styles.within} aria-label="Networks with DHCP in this block">
+      <p className={styles.head}>
+        <Icon icon={Network} size={14} />
+        <span className={styles.what}>
+          {networks.length === 1
+            ? 'A network in here with DHCP has no block of its own'
+            : `${networks.length} networks in here with DHCP have no block of their own`}
+        </span>
+      </p>
+      <ul className={styles.networks}>
+        {networks.map(({ cidr, range, servers, fill }) => {
+          const tone = fill === null ? 'idle' : fillTone(fill);
+          return (
+            <li key={cidr} className={styles.network}>
+              <span className={styles.networkText}>
+                <span className={styles.head}>
+                  <span className="mono">{cidr}</span>
+                  {fill !== null && fill.pct !== null && (
+                    <span className={styles.pct} data-tone={tone}>
+                      {formatPercent(fill.pct)}
+                    </span>
+                  )}
+                  {fill !== null && (
+                    <span className={styles.says} data-tone={tone}>
+                      {fill.says}
+                    </span>
+                  )}
+                </span>
+                <span className={styles.source}>
+                  <span className="mono">
+                    {range === null ? 'range not known' : rangesText(range)}
+                  </span>
+                  , handed out by {serversText(servers)}
+                </span>
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={Plus}
+                aria-label={`Make a block of ${cidr}`}
+                onClick={() => onMake(cidr)}
+              >
+                Make a block
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

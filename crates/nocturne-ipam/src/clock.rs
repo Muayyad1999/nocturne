@@ -288,6 +288,16 @@ pub fn moved(app: &App) -> AppResult<Option<MovedRow>> {
 /// move them back to where they can have been.
 pub fn confirm(app: &App) -> AppResult<MovedRow> {
     sync::alone(app, || {
+        let store = app.store();
+        // A power cut in the middle of the last one left times that are half
+        // moved. They go back before anybody looks: with all of them moved
+        // nothing is left to doubt, and what is half moved is no way back.
+        if let Some(half) = store
+            .kv_get::<Moved>(MOVED)?
+            .filter(|moved| !moved.way_back.finished)
+        {
+            take_back(app, &half)?;
+        }
         let clock = look(app)?;
         let Some(doubt) = &clock.doubt else {
             return Err(AppError::conflict(
@@ -302,15 +312,6 @@ pub fn confirm(app: &App) -> AppResult<MovedRow> {
                 day(MADE)
             )));
         };
-        let store = app.store();
-        // A power cut in the middle of the last one left times that are half
-        // moved. They go back first, or there would be no way back at all.
-        if let Some(half) = store
-            .kv_get::<Moved>(MOVED)?
-            .filter(|moved| !moved.way_back.finished)
-        {
-            take_back(app, &half)?;
-        }
         let (stays, looks) = holders::later_than(store, clock.now)?;
         // The note first and the times after it: whatever stops this, what was
         // moved can be taken back.
