@@ -557,3 +557,88 @@ async fn a_lab_being_started_counts_against_the_limit() {
         1
     );
 }
+
+/// The names of the nodes and, by name, the ends of the cables that
+/// `labs.get` answers with.
+async fn what_is_in(app: &App, lab: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let view = app.rpc("labs.get", json!({ "id": lab })).await.unwrap();
+    let nodes = view["snapshot"]["nodes"].as_array().unwrap();
+    let name = |id: &Value| {
+        let node = nodes.iter().find(|node| node["id"] == *id);
+        node.expect("a node")["name"].as_str().unwrap().to_string()
+    };
+    (
+        nodes.iter().map(|node| name(&node["id"])).collect(),
+        view["snapshot"]["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|link| (name(&link["a"]), name(&link["b"])))
+            .collect(),
+    )
+}
+
+/// The monitor starts a lab by asking one of its devices for a console, so
+/// this happens to somebody who is drawing a lab and never pressed Start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_drawn_while_a_lab_is_being_started_is_in_the_lab_that_runs() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let (_, cables) = what_is_in(&app, &ring).await;
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let drawn = Instant::now();
+    for name in ["PC1", "PC2"] {
+        app.rpc(
+            "labs.node.add",
+            json!({"lab_id": ring, "model": "pc", "x": 1.0, "y": 1.0, "name": name}),
+        )
+        .await
+        .expect("a device is added while the lab is being started");
+    }
+    app.rpc(
+        "labs.link.add",
+        json!({"lab_id": ring, "a": {"node": "PC1"}, "b": {"node": "PC2"}}),
+    )
+    .await
+    .expect("a cable is drawn while the lab is being started");
+    let start = start.await.unwrap();
+    still_busy(&start, drawn, "labs.node.add");
+    start.result.expect("the lab starts");
+
+    let drawn = ("PC1".to_string(), "PC2".to_string());
+    let (nodes, running) = what_is_in(&app, &ring).await;
+    assert!(
+        nodes.contains(&drawn.0) && nodes.contains(&drawn.1),
+        "{nodes:?}"
+    );
+    assert_eq!(running.len(), cables.len() + 1);
+    assert!(running.contains(&drawn), "{running:?}");
+
+    // And it is what the lab is kept as, not only what it shows.
+    app.rpc("labs.stop", json!({ "id": ring })).await.unwrap();
+    let (_, stored) = what_is_in(&app, &ring).await;
+    assert!(stored.contains(&drawn), "{stored:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lab_deleted_while_it_is_being_started_neither_runs_nor_leaves_a_device() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let asked = Instant::now();
+    app.rpc("labs.delete", json!({ "id": ring }))
+        .await
+        .expect("the lab is deleted");
+    let start = start.await.unwrap();
+    still_busy(&start, asked, "labs.delete");
+    let err = start.result.expect_err("a deleted lab does not start");
+    assert_eq!(err.code, "not_found", "{err:?}");
+    let left = app.rpc("devices.list", json!({})).await.unwrap();
+    assert!(!left.to_string().contains("Ring/"), "{left}");
+}

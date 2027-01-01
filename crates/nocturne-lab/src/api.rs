@@ -696,7 +696,6 @@ fn read_file<E: std::fmt::Display>(
 }
 
 async fn update(app: &App, params: UpdateParams) -> AppResult<LabView> {
-    let running = runtime::running(app, &params.id);
     let (before, record) = runtime::change_record(app, &params.id, |record| {
         let before = record.name().to_string();
         if let Some(name) = &params.name {
@@ -712,7 +711,7 @@ async fn update(app: &App, params: UpdateParams) -> AppResult<LabView> {
         if let Some(notes) = &params.notes {
             record.spec.notes = notes.clone();
         }
-        if let Some(lab) = &running {
+        if let Some(lab) = runtime::running(app, &params.id) {
             // In one go, before anything is stored: refused whole while the
             // lab is being reset.
             lab.with(|sim| {
@@ -741,8 +740,12 @@ async fn delete(app: &App, id: &str) -> AppResult<Value> {
     let record = model::load(app, id)?;
     runtime::discard(app, id, "the lab was deleted");
     expose::close_lab(app, id).await;
-    let removed = devices::remove_all(app, id)?;
+    let mut removed = devices::remove_all(app, id)?;
     runtime::delete_record(app, id)?;
+    // A start that was under way may have finished in between, with devices
+    // of its own. None finishes any more now that the record is gone.
+    runtime::discard(app, id, "the lab was deleted");
+    removed += devices::remove_all(app, id)?;
     let login = login::forget(app, &record);
     app.audit(
         "labs.delete",

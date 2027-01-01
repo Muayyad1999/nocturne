@@ -106,7 +106,16 @@ test.describe('a running lab', () => {
   test('has a clock that moves and lights, and a stopped one has neither', async ({ page, request }) => {
     const consoleWatch = watchConsole(page);
     const rpc = rpcFor(request, backend);
-    const lab = await rpc<{ id: string }>('labs.create', { name: 'Clock', example: 'basic_switching' });
+    const lab = await rpc<{ id: string; devices: Record<string, string> }>('labs.create', {
+      name: 'Clock',
+      example: 'basic_switching',
+    });
+    // The monitor asks each device it watches for a console once a minute,
+    // and a console starts a stopped lab (docs/dev/features/lab.md, "Who
+    // starts a stopped lab"): this test is about a lab nobody starts.
+    for (const id of Object.values(lab.devices)) {
+      await rpc('devices.update', { id, monitor: { enabled: false } });
+    }
     await openApp(page, `/lab/${lab.id}`, { backend });
     await expect(node(page, 'SW1')).toBeVisible();
     expect(await lights(page)).toEqual(['var(--idle)']);
@@ -174,7 +183,7 @@ test.describe('a copy of real switches', () => {
     await expect(drawer.getByText(/This will not be a twin of that network: 1 of 1 copy/)).toBeVisible();
     await drawer.getByRole('checkbox', { name: /branch-mikrotik/ }).uncheck();
     await expect(drawer.getByText(/This will not be a twin/)).toHaveCount(0);
-    await rpc('devices.delete', { id: router.id });
+    await rpc('devices.delete', { ids: [router.id] });
   });
 
   test('has their VLANs, takes their login, and stands beside them', async ({ page, request }) => {

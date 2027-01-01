@@ -623,41 +623,61 @@ pub async fn bring_up(app: &App, id: &str) -> AppResult<(Arc<RunningLab>, bool)>
     if let Some(lab) = running(app, id) {
         return Ok((lab, false));
     }
-    let record = model::load(app, id)?;
+    let mut record = model::load(app, id)?;
     let settings = model::settings(app);
     let place = Place::take(&state, &record, settings.max_running.max(1) as usize)?;
 
-    let spec = record.spec.clone();
     let settle_us = settings.settle_s.clamp(1, 600).saturating_mul(1_000_000);
     let realistic = settings.realistic_timers;
     // The lab's own token from the first moment, so that shutting the
     // application down abandons a long settle rather than waiting for it.
     let cancel = app.shutdown_token().child_token();
-    let abandon = cancel.clone();
-    let built = tokio::task::spawn_blocking(move || {
-        let mut lab = Lab::from_spec(&spec)?;
-        lab.set_realistic_timers(realistic);
-        if !settle(&mut lab, settle_us, &abandon) {
-            return Ok(None);
-        }
-        let measured = measure_configs(&lab, &configured_nodes(&lab));
-        Ok::<_, nocturne_netsim::LabError>(Some((lab, measured)))
-    })
-    .await
-    .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
-    .map_err(model::sim_error)?;
-    let Some((built, measured)) = built else {
-        return Err(AppError::unavailable("the application is shutting down"));
-    };
+    let lab = loop {
+        let spec = record.spec.clone();
+        let abandon = cancel.clone();
+        let built = tokio::task::spawn_blocking(move || {
+            let mut lab = Lab::from_spec(&spec)?;
+            lab.set_realistic_timers(realistic);
+            if !settle(&mut lab, settle_us, &abandon) {
+                return Ok(None);
+            }
+            let measured = measure_configs(&lab, &configured_nodes(&lab));
+            Ok::<_, nocturne_netsim::LabError>(Some((lab, measured)))
+        })
+        .await
+        .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
+        .map_err(model::sim_error)?;
+        let Some((built, measured)) = built else {
+            return Err(AppError::unavailable("the application is shutting down"));
+        };
 
-    let lab = Arc::new(RunningLab::new(record.id.clone(), built, &settings, cancel));
-    lab.rebaseline(measured);
-    // The devices may need creating (a lab that was imported while stopped).
-    // Before the lab is seen to run, so that a failure here leaves no lab
-    // running without a ticker.
-    devices::sync(app, &record)?;
-    refresh_devices(app, &lab, &record)?;
-    place.fill(lab.clone());
+        // Until now the lab was a stopped one to everybody else, and a
+        // stopped lab is edited (or deleted) in its record. Under the
+        // record's lock nobody does, until the lab is seen to run and is
+        // edited there. What was drawn while it loaded is not in what was
+        // loaded, and the next save would have wiped it out: load it again.
+        let lock = state.record_lock(id);
+        let _nobody_edits = lock.lock();
+        let now = model::load(app, id)?;
+        if now.spec != record.spec {
+            record = now;
+            continue;
+        }
+        let lab = Arc::new(RunningLab::new(
+            record.id.clone(),
+            built,
+            &settings,
+            cancel.clone(),
+        ));
+        lab.rebaseline(measured);
+        // The devices may need creating (a lab that was imported while
+        // stopped). Before the lab is seen to run, so that a failure here
+        // leaves no lab running without a ticker.
+        devices::sync(app, &record)?;
+        refresh_devices(app, &lab, &record)?;
+        place.fill(lab.clone());
+        break lab;
+    };
 
     app.spawn("labs.ticker", ticker(app.clone(), lab.clone()));
     app.audit(
@@ -713,8 +733,18 @@ pub fn stop(app: &App, id: &str) -> AppResult<Vec<String>> {
     // Refused only while a reset has the simulator, and then every node is
     // rebooting from its saved configuration: nothing unsaved is left to lose.
     let unsaved = lab.unsaved_nodes().unwrap_or_default();
-    save_spec(app, &lab)?;
-    app.state::<LabsState>().labs.lock().running.remove(id);
+    {
+        // In one go: an edit in between would be made to a simulator that is
+        // about to be thrown away.
+        let state = app.state::<LabsState>();
+        let lock = state.record_lock(id);
+        let _nobody_edits = lock.lock();
+        change_locked(app, id, |record| {
+            take_spec(&lab, record);
+            Ok(())
+        })?;
+        state.labs.lock().running.remove(id);
+    }
     lab.close("the lab was stopped");
     app.audit(
         "labs.stop",
@@ -753,6 +783,15 @@ pub fn change_record<T>(
 ) -> AppResult<T> {
     let lock = app.state::<LabsState>().record_lock(id);
     let _one_at_a_time = lock.lock();
+    change_locked(app, id, change)
+}
+
+/// [`change_record`] for whoever holds the record's lock already.
+fn change_locked<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut LabRecord) -> AppResult<T>,
+) -> AppResult<T> {
     let mut record = model::load(app, id)?;
     let before = record.clone();
     let outcome = change(&mut record)?;
@@ -780,13 +819,17 @@ pub fn save_spec(app: &App, lab: &RunningLab) -> AppResult<()> {
     // next save, and must not be taken for saved.
     lab.dirty.store(false, Ordering::Relaxed);
     change_record(app, &lab.id, |record| {
-        let mut spec = lab.spec();
-        spec.name = record.spec.name.clone();
-        spec.description = record.spec.description.clone();
-        record.spec = spec;
+        take_spec(lab, record);
         Ok(())
     })
     .inspect_err(|_| lab.dirty.store(true, Ordering::Relaxed))
+}
+
+fn take_spec(lab: &RunningLab, record: &mut LabRecord) {
+    let mut spec = lab.spec();
+    spec.name = record.spec.name.clone();
+    spec.description = record.spec.description.clone();
+    record.spec = spec;
 }
 
 /// Bring the stored specification and the inventory in line with a lab that
@@ -796,6 +839,10 @@ pub fn settle_devices(app: &App, lab_id: &str) -> AppResult<()> {
     if let Some(lab) = running(app, lab_id) {
         save_spec(app, &lab)?;
     }
+    // A start brings the devices in line as well: two at once would both
+    // create the new ones.
+    let lock = app.state::<LabsState>().record_lock(lab_id);
+    let _one_at_a_time = lock.lock();
     let record = model::load(app, lab_id)?;
     devices::sync(app, &record)?;
     if let Some(lab) = running(app, lab_id) {
@@ -1159,14 +1206,17 @@ pub fn publish_changed(app: &App, lab_id: &str, reason: &str) {
 
 /// Apply a change to a lab whether or not it is running: a running lab is
 /// edited in place, a stopped one through a temporary simulator so that every
-/// validation rule is the simulator's own.
+/// validation rule is the simulator's own. Which of the two it is, is decided
+/// under the record's lock, where a start and a stop change it.
 pub fn edit<T>(app: &App, id: &str, change: impl FnOnce(&mut Lab) -> AppResult<T>) -> AppResult<T> {
+    let lock = app.state::<LabsState>().record_lock(id);
+    let _one_at_a_time = lock.lock();
     if let Some(lab) = running(app, id) {
         let outcome = lab.try_with(change)?;
         lab.touch();
         return Ok(outcome);
     }
-    change_record(app, id, |record| {
+    change_locked(app, id, |record| {
         let mut lab = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
         let outcome = change(&mut lab)?;
         let mut spec = lab.to_spec();

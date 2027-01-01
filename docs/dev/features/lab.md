@@ -45,6 +45,20 @@ clock; this crate gives it a life: real-time ticking, consoles as
   for the first and answering with it. A lab being loaded already counts
   against the limit of labs that run at once, so two starts side by side
   cannot both take the last place: one of them is refused (`conflict`).
+* **What is done to a lab while it is being started** is done to a stopped
+  lab, whose record is what is edited. So a start looks at the record again
+  before the lab is seen to run: if a device was added, a cable drawn or a
+  configuration set meanwhile, the lab is loaded again from what it is now
+  (or a cable drawn in those seconds would be missing from the lab that
+  runs, and then from its record); and if the lab was deleted meanwhile, the
+  start ends in `not_found` and leaves neither a running lab nor a device.
+* **Who starts a stopped lab.** Whoever asks one of its devices for a
+  console, and the monitor does so once a minute for every device it
+  watches. A lab with a switch or a router in it therefore does not stay
+  stopped for longer than that, whoever stopped it, unless monitoring is off
+  for its devices. This is how it is, not how it should be: it can only be
+  put right in the core and the monitor, together with what a device of a
+  stopped lab then counts as.
 * **While a lab is being reset** its simulator is away on that blocking
   thread, and whatever needs it is **refused at once** — `unavailable`, "the
   lab `<name>` is being reset; try again once every node has rebooted" —
@@ -416,7 +430,9 @@ over; a stop gives a reset up (and a reset of a lab with no node to
 power-cycle gives up in the settle itself); while a large lab starts, a new
 session on another running lab and the start of another lab do not wait
 for it; two starts of one lab make one running lab; a lab being loaded
-counts against the limit; the campus reset twice, side by side, ends in
+counts against the limit; what is drawn while a lab is being started is in
+the lab that runs and in its record; a lab deleted while it is being started
+does not run and leaves no device; the campus reset twice, side by side, ends in
 the same state (clock, canvas, every device's tables). The sliced settle
 against one long settle, from six phases of a slice, loaded and rebooted
 with a console on every device. Capture across the sequence-number wrap
