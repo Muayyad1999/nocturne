@@ -966,6 +966,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_alert_in_the_summary_is_one_alert_however_often_it_is_heard_of() {
+        let (mut notices, window, _events) = by_hand().await;
+        let at = wall_clock_ms();
+        let firing = |id: &str, notification: Option<&str>, snoozed_until: Option<i64>| Event {
+            topic: "alerts.changed".into(),
+            payload: json!({"notification": notification, "alert": {
+                "id": id, "severity": "critical", "state": "firing", "rule_name": "Device down",
+                "snoozed_until": snoozed_until, "screens": [crate::testing::BUILTIN],
+            }}),
+            at,
+        };
+        notices.hear(firing("core", Some("firing"), None)).await;
+        assert_eq!(window.shown().len(), 1);
+        notices.hear(firing("link", Some("firing"), None)).await;
+        notices.hear(firing("link", Some("firing"), None)).await;
+        // Seen again after somebody's snooze of it ran out: it rings.
+        notices.hear(firing("link", None, Some(at - 1))).await;
+        notices.gap_over().await;
+        assert_eq!(
+            window.shown(),
+            [words("Nocturne", "1 more alert needs attention")]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_summary_is_decided_when_it_is_due_not_when_its_alerts_came() {
         let desktop = Desktop::start().await;
         // Two come while the person is away; before the gap ends the person
