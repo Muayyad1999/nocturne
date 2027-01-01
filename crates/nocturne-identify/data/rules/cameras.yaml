@@ -1,0 +1,136 @@
+# Traces of cameras, recorders and door stations, and what each gives.
+#
+# A camera's label and its firmware are two questions: `brand` and `builder`. A rule that knows the firmware by its video server or its
+# makers' interface also knows what sort of thing runs such a server; that is written beside it, because an open video port alone
+# tells nothing any more: every media server has one.
+rules:
+  # ---- the video server
+
+  - {id: rtsp_answers, see: rtsp.status, in: [200, 401, 404, 454], gives: {kind: [camera, recorder, encoder, intercom]},
+     strength: E, from: known, note: 'a habit: every media server answers here as well, on a NAS or beside a television',
+     match: [401, 200], reject: [500, closed]}
+  - {id: dahua_sdp_attribute, see: rtsp.sdp, line: '^a=(?:packetization|rtppayload)-supported:DH$',
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom]}, strength: C, from: retina,
+     match: ["v=0\ns=Media Server\na=packetization-supported:DH\na=rtppayload-supported:DH"],
+     reject: ["v=0\ns=Media Server\nm=video 0 RTP/AVP 96", 'a=packetization-supported:DHX']}
+  - {id: dahua_rtsp_realm, see: rtsp.realm, re: '^Login to [0-9A-Za-z]{8,40}$',
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom]}, strength: C, from: go2rtc,
+     note: 'may hold the serial number: keep the value out of exports',
+     match: [Login to 4K0ABCDPAJ12345, Login to 7ad8b2c5f0a14d0e9c3b1a2f4e5d6c7b],
+     reject: [Login to device, IP Camera(23435), Streaming Server]}
+  - {id: dahua_rtsp_realm_weak, see: rtsp.realm, re: '^Login to \S', gives: {builder: dahua}, strength: E, from: maker_seen,
+     note: some units put a name or a model there, match: [Login to Gate 3], reject: [Please login]}
+  - {id: dahua_rtsp_server, see: rtsp.server, is: Dahua Rtsp Server,
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom]}, strength: C, from: recog,
+     match: [Dahua Rtsp Server], reject: [Rtsp Server/3.0, Rtsp Server/2.0]}
+  - {id: uniview_sdp, see: rtsp.sdp, line: '^s=VCP IPC Realtime stream$|DecoderTag=h3c-v3',
+     gives: {builder: uniview, kind: [camera, recorder, encoder, intercom]}, strength: C, from: retina,
+     note: recorded from a GeoVision that Uniview built,
+     match: ["v=0\ns=VCP IPC Realtime stream\nm=video 0 RTP/AVP 105", 'a=fmtp:107 DecoderTag=h3c-v3 RTCP=0'],
+     reject: ['s=Media Presentation', 's=Session streamed by "preview"']}
+  - {id: tplink_sdp, see: rtsp.sdp, line: '^s=Session streamed by "TP-LINK RTSP Server"$',
+     gives: {builder: tp_link, kind: [camera, recorder]}, strength: C, from: retina,
+     match: ['s=Session streamed by "TP-LINK RTSP Server"'], reject: ['s=Session streamed by "preview"']}
+  - {id: vigi_realm, see: rtsp.realm, is: vigi, gives: {brand: tp_link, builder: tp_link, kind: recorder}, strength: C,
+     from: maker, match: [vigi], reject: [vigilant]}
+  - {id: reolink_sdp, see: rtsp.sdp, line: '^s=Session streamed by "preview"$|^a=tool:BC Streaming Media ',
+     gives: {builder: reolink, kind: [camera, recorder]}, strength: C, from: retina,
+     match: ["s=Session streamed by \"preview\"\na=tool:BC Streaming Media v202210012022.10.01"],
+     reject: ['s=Session streamed by "TP-LINK RTSP Server"']}
+  - {id: protect_rtsp_server, see: rtsp.server, has: '(www.ui.com)',
+     gives: {brand: ubiquiti, builder: ubiquiti, kind: recorder}, strength: C, from: retina,
+     match: [Media Server (www.ui.com)], reject: [Media Server]}
+  - {id: hikvision_sdp, see: rtsp.sdp, line: '^s=Media Presentation$', gives: {builder: hikvision}, strength: E, from: retina,
+     note: 'seen on another make as well, so not more than E', match: ['s=Media Presentation'], reject: ['s=Media Server']}
+  - {id: xiongmai_rtsp_server, see: rtsp.server, re: '^H264DVR \d', gives: {builder: xiongmai, kind: [recorder, camera]},
+     strength: C, from: go2rtc, match: [H264DVR 1.0], reject: [Rtsp Server/2.0]}
+
+  # ---- the makers' own questions, asked without a login: the refusal is the answer
+
+  - {id: dahua_cgi_challenge, see: ask.dahua_cgi.realm, re: '^(?:Login to \S.*|(?:Device|DH)_[0-9A-Fa-f]{12}|Device_CGI)$',
+     gives: {builder: dahua, kind: [camera, recorder, encoder, intercom, access_control]}, strength: C, from: maker_seen,
+     match: [Login to 4K0ABCDPAJ12345, Device_00408CA5EA04, Device_CGI], reject: [IP Camera(23435), '48ea63f130b4']}
+  - {id: uniview_lapi_challenge, see: ask.uniview_lapi.body, has: '"ResponseURL":"/LAPI/V1.0/',
+     gives: {builder: uniview, kind: [camera, recorder, encoder, intercom, access_control]}, strength: C, from: maker_seen,
+     match: ['{"Response":{"ResponseURL":"/LAPI/V1.0/System/DeviceBasicInfo","ResponseCode":3}}'],
+     reject: ['<html>404 Not Found</html>']}
+  - {id: hikvision_isapi_challenge, see: ask.hikvision_isapi.status, in: [401], unless: {http.status: [401]},
+     gives: {builder: hikvision}, strength: E, from: known,
+     note: 'counts only where / itself asks for no login: small web servers say 401 to every address',
+     match: [401], reject: [404, 200, 403]}
+
+  # ---- the makers' own searches
+
+  - {id: dahua_search_answers, see: maker.search, is: dahua_search, gives: {builder: dahua}, strength: B, from: maker_seen,
+     note: "whoever answers this question runs Dahua's firmware; the label on the box is another matter",
+     match: [dahua_search], reject: [hikvision_search]}
+  - {id: hikvision_search_answers, see: maker.search, is: hikvision_search, gives: {builder: hikvision}, strength: B,
+     from: maker_seen, match: [hikvision_search], reject: [dahua_search]}
+  - {id: ubiquiti_search_answers, see: maker.search, is: ubiquiti_search, gives: {brand: ubiquiti, builder: ubiquiti},
+     strength: B, from: unifi, match: [ubiquiti_search], reject: [dahua_search]}
+  - {id: dahua_class, see: maker.class,
+     table: {IPC: camera, SD: camera, NVR: recorder, DVR: recorder, HDVR: recorder, XVR: recorder, VTO: intercom, VTH: intercom},
+     gives: {kind: '${table}'}, strength: B, from: maker_seen, match: [{v: IPC, kind: camera}, {v: VTO, kind: intercom}],
+     reject: [General]}
+  - {id: maker_oem, see: maker.oem, re: '^(?P<label>\S.*)$', gives: {brand: '${label}', builder: hikvision}, strength: B,
+     from: maker, match: [{v: LTS, builder: hikvision}], reject: ['']}
+
+  # ---- the page
+
+  - {id: hikvision_web_server, see: http.server, re: '^(?:Hikvision|DNVRS|DVRDVS)-Webs$', gives: {builder: hikvision},
+     strength: C, from: recog, match: [Hikvision-Webs, DNVRS-Webs, DVRDVS-Webs], reject: [App-webs/, webserver]}
+  - {id: icon_hash, see: http.icon.mmh3,
+     table: {2019488876: dahua, 833190513: dahua, 1653394551: dahua, -1466785234: dahua, 1281253102: dahua,
+        -1240222446: uniview, 999357577: hikvision, -1616143106: axis, -1654229048: vivotek, -1702769256: bosch,
+        661332347: mobotix, -38705358: reolink, 1318124267: avigilon, 768816037: ubiquiti},
+     gives: {builder: '${table}'}, strength: C, from: nuclei,
+     match: [{v: -1240222446, builder: uniview}, {v: 999357577, builder: hikvision}], reject: [0, 116323821]}
+  - {id: xiongmai_title, see: http.title, is: NETSurveillance WEB, gives: {builder: xiongmai, kind: [recorder, camera]},
+     strength: C, from: known, match: [NETSurveillance WEB], reject: [WEB SERVICE]}
+  - {id: dahua_title, see: http.title, is: WEB SERVICE, gives: {builder: dahua}, strength: E, from: recog,
+     note: 'ordinary words, so E', match: [WEB SERVICE], reject: [WEB SERVICES, NETSurveillance WEB]}
+  - {id: vigi_web_realm, see: http.realm, is: TP-LINK NVR, gives: {brand: tp_link, builder: tp_link, kind: recorder},
+     strength: C, from: maker, match: [TP-LINK NVR], reject: [TP-LINK]}
+
+  # ---- what it says to the network's own services
+
+  - {id: axis_dhcp_class, see: dhcp.class, re: '^AXIS,(?:PTZ Dome )?Network Camera,(?P<model>.*),(?P<firmware>[\d.]+)$',
+     gives: {brand: axis, builder: axis, kind: camera, model: '${model}', firmware: '${firmware}'}, strength: B, from: recog,
+     match: [{v: 'AXIS,Network Camera,P3225-LV Mk II,9.70.1.5', model: P3225-LV Mk II, firmware: '9.70.1.5'}],
+     reject: ['AXIS,Network IO Audio Module,P8221,5.10.2', udhcp 1.19.4]}
+  - {id: axis_sysdescr, see: snmp.sys_descr, re: '^ ?; AXIS (?P<model>[^;]+); Network Camera; (?P<firmware>[\d.]+);',
+     gives: {brand: axis, builder: axis, kind: camera, model: '${model}', firmware: '${firmware}'}, strength: B,
+     from: librenms,
+     match: [{v: ' ; AXIS P1435-LE; Network Camera; 9.80.69; Aug 27 2021 12:38; 70D; 1;', model: P1435-LE, firmware: '9.80.69'}],
+     reject: [AXIS 5470e Network Print Server V6.21 Dec  5 2000]}
+  - {id: dahua_sysdescr_model, see: snmp.sys_descr, re: '^(?P<model>DHI?-[A-Z0-9][A-Z0-9-]{4,40})$',
+     gives: {builder: dahua, model: '${model}'}, strength: B, from: librenms,
+     match: [{v: DH-NVR4108HS-8P-4KS2, model: DH-NVR4108HS-8P-4KS2}], reject: [Linux DH-HOST 4.4.0, DHCP-SERVER]}
+  - {id: hikvision_sysdescr, see: snmp.sys_descr, has: Hikvision company products, gives: {builder: hikvision}, strength: B,
+     from: librenms, match: [Hikvision company products], reject: [Hikvisio]}
+  - {id: hanwha_sysdescr, see: snmp.sys_descr, re: '^SAMSUNG iPolis (?P<model>\S+)',
+     gives: {brand: hanwha, builder: hanwha, kind: camera, model: '${model}'}, strength: B, from: librenms,
+     match: [{v: SAMSUNG iPolis SND-6084R, model: SND-6084R}], reject: [SAMSUNG SL-M4080FX]}
+
+  # ---- the open camera standard
+
+  - {id: onvif_is_video, see: onvif.answers, is: true,
+     gives: {kind: [camera, recorder, encoder, intercom, access_control, speaker]}, strength: C, from: std, match: [true],
+     reject: [false]}
+  - {id: onvif_hardware_type, see: onvif.hardware_type,
+     table: {Camera: camera, MultiSensorCamera: camera, Encoder: encoder, Intercom: intercom, AccessControl: access_control,
+        Speaker: speaker, Recorder: recorder},
+     gives: {kind: '${table}'}, strength: B, from: std, match: [{v: Recorder, kind: recorder}], reject: [Display]}
+
+  # ---- habits
+
+  - {id: port_554, see: ports.tcp, contains: 554, unless: {rtsp.status: [200, 401, 404, 454]},
+     gives: {kind: [camera, recorder, encoder, intercom]}, strength: E, from: known,
+     note: 'once it has answered there, `rtsp_answers` says the same: the open port and the answer behind it are one sign and not two',
+     match: [[80, 554]], reject: [[80, 443]]}
+  - {id: port_37777, see: ports.tcp, contains: 37777, gives: {kind: [camera, recorder], builder: dahua}, strength: E,
+     from: known, match: [[80, 554, 37777]], reject: [[80, 554]]}
+  - {id: port_34567, see: ports.tcp, contains: 34567, gives: {kind: [recorder, camera], builder: xiongmai}, strength: E,
+     from: known, match: [[80, 34567]], reject: [[80]]}
+  - {id: port_only_sends_video, see: port.traffic_shape, is: steady-in, gives: {kind: [camera, encoder]}, strength: E,
+     from: idea, match: [steady-in], reject: [mixed]}

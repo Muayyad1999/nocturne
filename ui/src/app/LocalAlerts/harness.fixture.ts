@@ -52,6 +52,8 @@ export function screenChannel(id: string, patch: Partial<ChannelRow> = {}, scree
     updated_at: T0 - 86_400_000,
     builtin: id === 'builtin.screens',
     refused: null,
+    locked: false,
+    held: 0,
     ...patch,
     screen: { ...DEFAULT_SCREEN, ...screen },
   };

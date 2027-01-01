@@ -5,7 +5,7 @@ mod common;
 
 use common::http::{Reply, Server};
 use common::{Harness, Options};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// An app with the assistant and nothing scripted: these tests drive the
 /// provider methods, not a conversation.
@@ -327,7 +327,7 @@ async fn testing_a_provider_reports_a_rejected_key_as_a_failure_not_a_crash() {
     let message = result["error"].as_str().unwrap_or_default();
     assert!(message.contains("invalid x-api-key"), "{message}");
     assert!(
-        message.contains("Settings → AI"),
+        message.contains("Assistant → Models"),
         "and what to do about it: {message}"
     );
     // One attempt only: a rejected key is not retried with another tool mode.
@@ -609,4 +609,31 @@ async fn usage_is_recorded_per_provider_and_model() {
         .unwrap();
     assert_eq!(later["totals"]["turns"], 0);
     assert!(later["by"].as_array().unwrap().is_empty());
+}
+
+/// Not "add the key again", which is what one whose key cannot be read hears.
+#[tokio::test]
+async fn a_provider_tested_behind_a_locked_vault_is_said_to_be_behind_it() {
+    let harness = harness().await;
+    harness.real_providers();
+    let call = async |method: &str, params: Value| -> Value {
+        harness.app().rpc(method, params).await.expect(method)
+    };
+    let entry = call(
+        "ai.providers.save",
+        json!({"name": "Local", "kind": "openai", "model": "any",
+               "base_url": "http://127.0.0.1:9/v1", "api_key": "not-a-real-key"}),
+    )
+    .await;
+    call(
+        "vault.set_password",
+        json!({"new": "correct horse battery"}),
+    )
+    .await;
+    call("vault.lock", json!({})).await;
+    let tested = call("ai.providers.test", json!({"id": entry["id"]})).await;
+    assert_eq!(tested["ok"], false);
+    let said = tested["error"].as_str().expect("why not");
+    assert!(said.contains("vault is locked"), "{said}");
+    assert!(!said.contains("Add it again"), "{said}");
 }

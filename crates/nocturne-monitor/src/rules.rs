@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::alerts::{self, AlertSpec};
 use crate::checks::model::CheckStatus;
+use crate::checks::run::VAULT_LOCKED;
 use crate::db::collections::RULES;
 use crate::metrics::{self, glob};
 use crate::model::{
@@ -590,6 +591,15 @@ pub fn evaluate_rule(
                     (_, CheckStatus::Unknown) => Verdict::Unknown,
                     (CheckAlertState::Down, CheckStatus::Down) => Verdict::Active,
                     (CheckAlertState::Warning, CheckStatus::Warning) => Verdict::Active,
+                    // One cause, one alert. A locked vault stops every SNMP
+                    // check at once and is an alert of its own
+                    // (`held::watch`), which one more for each check would
+                    // bury.
+                    (CheckAlertState::CannotRun, CheckStatus::CannotRun)
+                        if current.code == VAULT_LOCKED =>
+                    {
+                        Verdict::Unknown
+                    }
                     (CheckAlertState::CannotRun, CheckStatus::CannotRun) => Verdict::Active,
                     // A check that cannot run has not found the service
                     // healthy — it has found nothing. Resolving a
@@ -743,6 +753,13 @@ fn evaluate_inner(app: &App, poll: &Poll) -> AppResult<()> {
     // condition anybody is watching.
     if !device.monitor.enabled {
         return stand_down(app, &device, now);
+    }
+    // It asked nothing, or could not: it has found out neither that anything
+    // is wrong nor that anything is over. Judged all the same, the verdict
+    // from before would count as another sighting, and an alert from before
+    // the start as looked at again.
+    if poll.unknown {
+        return Ok(());
     }
     let facts = Facts::Live(poll);
     for rule in list(app)? {

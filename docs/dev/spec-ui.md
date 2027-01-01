@@ -157,6 +157,9 @@ focus (`:focus-visible`).
   header, a scrollable transcript area and a composer; the Assistant slice
   fills it in. Uses `--ai` for its accents.
 
+* **Above every page**: the question for the master password and the band of a
+  locked vault, and the question about a host key (`docs/dev/spec-way-back-in.md`).
+
 * **Status bar** (24px): small, quiet, always true. Slots are filled from a
   `useStatusItems()` store that slices register into.
 
@@ -173,7 +176,9 @@ focus (`:focus-visible`).
   removed, the focus goes to the nearest control left there that is not a
   text field, else to the layer or `main` itself, never to the page: until
   the user's next key or press. A screen that moves the focus on purpose, in
-  the same commit, is left alone.
+  the same commit, is left alone. A dialog that comes by itself, over whatever
+  somebody was doing (the vault, a host key), does not close for a press beside
+  it (`closeOnPressOutside={false}`): that press was meant for the page.
 
 ## Component library (`src/design/`)
 

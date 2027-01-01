@@ -113,6 +113,7 @@ const READS = new Set(
   handover.get
   handover.list
   hostkeys.list
+  hostkeys.refused
   incidents.get
   incidents.list
   incidents.suggest_links
