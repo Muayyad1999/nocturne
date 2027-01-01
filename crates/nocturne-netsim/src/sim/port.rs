@@ -96,8 +96,15 @@ impl Node {
             state.counters.last_in = Some(fx.now);
         }
         let Frame {
-            src, body, meta, ..
+            src,
+            dst,
+            body,
+            mut meta,
+            ..
         } = frame;
+        // Of the copies a flood made, this one got where it was meant to go:
+        // what comes of it from here on comes of the PDU.
+        meta.copy &= dst.is_multicast();
         match body {
             Body::Arp(arp) => self.arp_rx(fx, iface, arp, meta),
             Body::Ip(packet) => self.ip_rx(fx, iface, packet, meta, src),
@@ -152,7 +159,10 @@ impl Node {
             return;
         }
         let vlan = frame.tag.unwrap_or(0);
-        let learned = !frame.src.is_multicast() && self.macs.learn(vlan, frame.src, port, fx.now);
+        let learned = !frame.src.is_multicast() && {
+            let on = self.learns_on(port, frame.src);
+            self.macs.learn(vlan, frame.src, on, fx.now)
+        };
         if learned && self.role() == Role::Radio {
             fx.changed = true;
         }
@@ -177,7 +187,8 @@ impl Node {
         }
         let known = (!frame.dst.is_multicast())
             .then(|| self.macs.lookup(vlan, frame.dst, fx.now))
-            .flatten();
+            .flatten()
+            .map(IfId::parent);
         let out: Vec<IfId> = match known {
             Some(p) if p == port => Vec::new(),
             Some(p) => vec![p],
@@ -205,7 +216,8 @@ impl Node {
     fn bridge_tx_from_cpu(&mut self, fx: &mut Fx, frame: Frame) {
         let known = (!frame.dst.is_multicast())
             .then(|| self.macs.lookup(0, frame.dst, fx.now))
-            .flatten();
+            .flatten()
+            .map(IfId::parent);
         let out: Vec<IfId> = match known {
             Some(p) => vec![p],
             None => self

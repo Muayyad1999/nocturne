@@ -53,7 +53,7 @@ fn set(cx: &mut Cx, a: &Args) {
     if let Err(refusal) = next.set(property, a.text("value").unwrap_or("")) {
         return cx.fail(refusal.text());
     }
-    take(cx, port, next);
+    take(cx, port, next, &[*property]);
 }
 
 /// Take a radio off the air and listen on every channel of its list. Without
@@ -88,8 +88,18 @@ fn set_line(cx: &mut Cx, a: &Args) {
     let Some(current) = cx.n.cfg.radios.get(&port) else {
         return cx.fail("% unknown radio");
     };
-    match current.with_pairs(a.text("pairs").unwrap_or("")) {
-        Ok(next) => take(cx, port, next),
+    let pairs = a.text("pairs").unwrap_or("");
+    let named: Vec<&'static str> = PROPERTIES
+        .iter()
+        .filter(|property| {
+            pairs
+                .split_whitespace()
+                .any(|pair| pair.split('=').next() == Some(**property))
+        })
+        .copied()
+        .collect();
+    match current.with_pairs(pairs) {
+        Ok(next) => take(cx, port, next, &named),
         Err(refusal) => cx.fail(refusal.text()),
     }
 }
@@ -97,18 +107,19 @@ fn set_line(cx: &mut Cx, a: &Args) {
 /// New settings for a radio: refused where they would put it on a channel
 /// its country does not allow, unless the node accepts what is disallowed
 /// (and then goes down on it); otherwise in effect and stored. A success
-/// prints nothing.
-fn take(cx: &mut Cx, port: IfId, next: RadioSettings) {
+/// prints nothing. `named` are the properties that were set.
+fn take(cx: &mut Cx, port: IfId, mut next: RadioSettings, named: &[&'static str]) {
+    let Some(current) = cx.n.cfg.radios.get(&port).cloned() else {
+        return cx.fail("% unknown radio");
+    };
     // Only what decides whether a channel is allowed is checked: a name
     // change is not refused for a channel taken earlier.
-    let decides = cx.n.cfg.radios.get(&port).is_none_or(|current| {
-        (
-            current.channel,
-            current.width,
-            current.country,
-            current.regulatory,
-        ) != (next.channel, next.width, next.country, next.regulatory)
-    });
+    let decides = (
+        current.channel,
+        current.width,
+        current.country,
+        current.regulatory,
+    ) != (next.channel, next.width, next.country, next.regulatory);
     // A device loads what it stored. A channel taken while the node accepted
     // what is disallowed (or written so in a lab file) comes back after a
     // restart, and the radio is down on it: refusing it here would throw
@@ -119,6 +130,18 @@ fn take(cx: &mut Cx, port: IfId, next: RadioSettings) {
         && !cx.n.options.accepts_disallowed
     {
         return cx.fail(refusal.text());
+    }
+    if !cx.n.booting {
+        for lost in cx.n.faulty.not_taken.iter().filter(|p| named.contains(p)) {
+            // It had this value, so the property takes it.
+            let _ = next.set(lost, &current.value(lost));
+        }
+        for drifts in &cx.n.faulty.also_changes {
+            if named.iter().any(|property| property != drifts) {
+                next.drift(drifts);
+            }
+        }
+        cx.n.start_again(cx.fx.now, port, &current, &next, named);
     }
     cx.n.cfg.radios.insert(port, next);
     store(cx.n);

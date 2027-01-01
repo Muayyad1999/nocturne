@@ -340,7 +340,7 @@ impl World {
                 },
             );
         }
-        for (port, frame) in fx.tx {
+        for (port, frame) in mark_copies(fx.tx) {
             self.transmit(node_id, port, frame);
         }
         if fx.dirty {
@@ -385,6 +385,11 @@ impl World {
                 }
                 (PacketEventKind::Delivered, _) if note.event.pdu == state.request_pdu => {
                     state.delivered = Some(note.event.seq);
+                    // What held it up or cost a copy before did not keep it
+                    // from getting there.
+                    if matches!(&state.worst, Some((why, ..)) if *why < Why::Fatal) {
+                        state.worst = None;
+                    }
                 }
                 _ => {}
             }
@@ -403,7 +408,7 @@ impl World {
 
     // ------------------------------------------------------------- the wire
 
-    fn transmit(&mut self, node_id: NodeId, port: IfId, frame: Frame) {
+    fn transmit(&mut self, node_id: NodeId, port: IfId, mut frame: Frame) {
         let now = self.now;
         let Some(node) = self.nodes.get_mut(&node_id) else {
             return;
@@ -423,14 +428,11 @@ impl World {
             state.counters.out_octets += frame.wire_len();
             state.counters.last_out = Some(now);
             let targets = self.air_targets(node_id, port, frame.dst);
-            // The air has no duplex to mismatch: a radio sends as full duplex.
-            let lost = if targets.len() > 1 {
-                Why::CopyLost
-            } else {
-                Why::Fatal
-            };
+            // One for each of several stations.
+            frame.meta.copy |= targets.len() > 1;
             for link_id in targets {
-                self.send_on(link_id, (node_id, port), true, frame.clone(), lost);
+                // The air has no duplex to mismatch: a radio sends as full duplex.
+                self.send_on(link_id, (node_id, port), true, frame.clone());
             }
             return;
         }
@@ -442,18 +444,16 @@ impl World {
         state.counters.out_octets += frame.wire_len();
         state.counters.last_out = Some(now);
         let sender_full = state.full_duplex;
-        self.send_on(link_id, (node_id, port), sender_full, frame, Why::Fatal);
+        self.send_on(link_id, (node_id, port), sender_full, frame);
     }
 
-    /// Put a frame on one link: lost on it, which means `if_lost` to whoever
-    /// follows the frame, or on its way to the far end.
+    /// Put a frame on one link: lost on it, or on its way to the far end.
     fn send_on(
         &mut self,
         link_id: LinkId,
         (node_id, port): (NodeId, IfId),
         sender_full: bool,
         frame: Frame,
-        if_lost: Why,
     ) {
         let now = self.now;
         let Some(link) = self.links.get(&link_id) else {
@@ -487,8 +487,13 @@ impl World {
                 self.count_collision(node_id, port, peer, peer_port, sender_full);
             }
             let to = self.nodes.get(&peer).map_or("", |n| n.name.as_str());
+            let why = if frame.meta.copy {
+                Why::CopyLost
+            } else {
+                Why::Lost
+            };
             let mut fx = self.fx();
-            fx.dropped(node_id, &frame, Some(port), if_lost, || {
+            fx.dropped(node_id, &frame, Some(port), why, || {
                 if lost {
                     format!("The frame is lost on the cable (packet-loss fault on the link out of {}).", port.short())
                 } else if drowned {
@@ -776,7 +781,33 @@ impl World {
     }
 }
 
-/// One sentence describing how a trace ended.
+/// Mark the frames of which a node sends out several at once: a flooded frame
+/// leaves by every port that could lead to its destination, and at most one
+/// does.
+fn mark_copies(mut frames: Vec<(IfId, Frame)>) -> Vec<(IfId, Frame)> {
+    // Only whoever follows a frame asks what became of its copies.
+    if frames.iter().all(|(_, frame)| frame.meta.trace.is_none()) {
+        return frames;
+    }
+    for at in 1..frames.len() {
+        let (before, rest) = frames.split_at_mut(at);
+        let Some((_, frame)) = rest.first_mut() else {
+            break;
+        };
+        for (_, other) in before {
+            if other.meta.pdu == frame.meta.pdu && other.dst == frame.dst {
+                other.meta.copy = true;
+                frame.meta.copy = true;
+            }
+        }
+    }
+    frames
+}
+
+/// One sentence describing how a trace ended. What the origin got as its final
+/// answer comes before what was lost or not ready on the way there; only a
+/// device that turned the PDU down says more, because that is what the answer
+/// is about.
 pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) -> String {
     if state.ok {
         let micros = state
@@ -791,11 +822,15 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
         );
     }
     match (&state.worst, &state.verdict) {
-        (Some((why, _, node, text)), _) if *why >= Why::ArpPending => {
+        (Some((Why::Fatal, _, node, text)), _) => {
             let name = nodes.get(node).map_or("?", |n| n.name.as_str());
             format!("{} failed at {name}: {text}", state.what)
         }
         (_, Some(verdict)) => format!("{} failed: {verdict}", state.what),
+        (Some((why, _, node, text)), _) if *why >= Why::ArpPending => {
+            let name = nodes.get(node).map_or("?", |n| n.name.as_str());
+            format!("{} failed at {name}: {text}", state.what)
+        }
         (Some((_, _, node, text)), None) if state.delivered.is_none() => {
             let name = nodes.get(node).map_or("?", |n| n.name.as_str());
             format!("{} failed at {name}: {text}", state.what)

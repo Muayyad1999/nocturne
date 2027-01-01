@@ -19,9 +19,10 @@
 use std::collections::BTreeMap;
 
 use crate::api::{Fault, LabEvent, LinkId, NodeId, SimTime};
-use crate::device::radio::{RadioRole, RadioSettings, Regulatory, Span};
+use crate::device::radio::{Mark, RadioRole, RadioSettings, Regulatory, Span};
 use crate::ifname::{IfId, IfKind};
 use crate::sim::air::{Look, Path, Reception, Second, Watch, look};
+use crate::sim::node::Node;
 use crate::sim::{Event, World};
 use crate::util::mac::Mac;
 
@@ -123,6 +124,12 @@ pub(crate) struct RadioRun {
     pub(crate) assoc: Option<Assoc>,
     /// The list it walks, as last worked out.
     list: Vec<u32>,
+    /// It starts again although nothing it was started with changed: what a
+    /// node option makes of a setting.
+    restart: bool,
+    /// A root that has answered a `set channel` and stays on its old channel
+    /// until then (`NodeOptions::retune_after_ms`).
+    stays_until: Option<SimTime>,
     /// The instant a find of this radio is due, while one is.
     next_find: Option<SimTime>,
     /// `up`, `searching`, `radar-wait`, `scanning` or `down`.
@@ -135,6 +142,9 @@ pub(crate) struct RadioRun {
     /// A root with several stations: the station a source address was last
     /// heard from, so that a frame for it goes to that station only.
     pub(crate) heard: BTreeMap<Mac, LinkId>,
+    /// A root whose node has the option: the number of each station's own port,
+    /// the lowest that was free when it joined.
+    station_ports: BTreeMap<LinkId, u32>,
 }
 
 impl RadioRun {
@@ -156,6 +166,92 @@ impl RadioRun {
     /// is not modelled.
     pub(crate) fn sends_tenths(&self, at: Second) -> Option<u64> {
         self.peers.iter().map(|p| p.there.rate_tenths(at)).max()
+    }
+}
+
+impl Signature {
+    /// Does only the channel lie between the two?
+    fn retunes_to(&self, other: &Signature) -> bool {
+        match (self.clone(), other) {
+            (
+                Signature::Root {
+                    ssid,
+                    key,
+                    country,
+                    regulatory,
+                    width,
+                    offset,
+                    ..
+                },
+                Signature::Root { serving, .. },
+            ) => {
+                *other
+                    == Signature::Root {
+                        ssid,
+                        key,
+                        country,
+                        regulatory,
+                        serving: *serving,
+                        width,
+                        offset,
+                    }
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Node {
+    /// What the node's options make of settings that were just accepted for
+    /// one of its radios. What the settings themselves bring about,
+    /// `World::radio_solve` sees.
+    pub(crate) fn start_again(
+        &mut self,
+        now: SimTime,
+        port: IfId,
+        old: &RadioSettings,
+        new: &RadioSettings,
+        named: &[&'static str],
+    ) {
+        let options = &self.options;
+        let same_value = options.same_value_restarts
+            && named
+                .iter()
+                .any(|property| old.value(property) == new.value(property));
+        let new_list = options.list_change_restarts
+            && new.role == RadioRole::NonRoot
+            && old.scan_list != new.scan_list;
+        // Only what follows a `set channel` waits; anything else that starts a
+        // radio does so at once, and takes a retune that was waiting with it.
+        let retunes =
+            new.role == RadioRole::Root && named.contains(&"channel") && (
+                old.channel != new.channel || same_value
+            );
+        let wait = u64::from(options.retune_after_ms) * 1000;
+        if !(same_value || new_list || retunes) {
+            return;
+        }
+        let run = self.radio_run.entry(port).or_default();
+        run.restart |= same_value || new_list;
+        run.stays_until = (retunes && wait > 0).then(|| now.saturating_add(wait));
+    }
+
+    /// Where a bridge learns what is behind a source it heard over the air: on
+    /// the radio, or on the port of the station it came from.
+    pub(crate) fn learns_on(&self, port: IfId, src: Mac) -> IfId {
+        let station = self.radio_run.get(&port).and_then(|run| {
+            let link = run.heard.get(&src)?;
+            run.station_ports.get(link)
+        });
+        station.map_or(port, |number| port.with_sub(*number))
+    }
+
+    /// The ports of the stations its roots have now.
+    pub(crate) fn station_ports(&self) -> Vec<IfId> {
+        self.radio_run
+            .iter()
+            .flat_map(|(port, run)| run.station_ports.values().map(|n| port.with_sub(*n)))
+            .collect()
     }
 }
 
@@ -205,12 +301,14 @@ impl World {
             .collect()
     }
 
-    /// Is a radio on its way to something: a find that is due, or the end of a
-    /// root's wait for radar?
+    /// Is a radio on its way to something: a find that is due, the end of a
+    /// root's wait for radar, or a retune it has answered for?
     pub(crate) fn radio_converging(&self) -> bool {
         self.nodes.values().any(|n| {
             n.radio_run.values().any(|run| {
-                run.next_find.is_some() || (run.on.is_some() && run.serves_from > self.now)
+                run.next_find.is_some()
+                    || (run.on.is_some() && run.serves_from > self.now)
+                    || run.stays_until.is_some_and(|at| at > self.now)
             })
         })
     }
@@ -296,7 +394,15 @@ impl World {
                 continue;
             };
             let run = node.radio_run.entry(radio.1).or_default();
-            if run.sig.as_ref() != Some(&sig) {
+            // A radio that stays on its channel a little longer is left alone
+            // until then, unless something else starts it again.
+            let stays = run.stays_until.is_some_and(|at| at > now)
+                && run.sig.as_ref().is_some_and(|old| old.retunes_to(&sig));
+            if stays {
+                continue;
+            }
+            run.stays_until = None;
+            if std::mem::take(&mut run.restart) || run.sig.as_ref() != Some(&sig) {
                 run.sig = Some(sig);
                 run.assoc = None;
                 run.list = list;
@@ -402,6 +508,8 @@ impl World {
             let (drops_at, look_again_at) = run.assoc.as_ref().map_or((None, None), |assoc| {
                 (assoc.watch.drops_at, assoc.watch.look_again_at)
             });
+            let stays_until = run.stays_until;
+            self.wake_radios(stays_until);
             self.wake_radios(serves_from);
             self.wake_radios(drops_at);
             self.wake_radios(look_again_at);
@@ -427,6 +535,7 @@ impl World {
             (Some(settings), Some(mhz)) => settings.radar_wait_s(mhz) * SECOND,
             _ => 0,
         };
+        let wait = wait.max(self.unmarked_wait(radio, on));
         if let Some(run) = self.run_mut(radio) {
             run.epoch = run.epoch.wrapping_add(1);
             run.started = now;
@@ -434,6 +543,24 @@ impl World {
             run.serves_from = now.saturating_add(wait);
             run.open_since = run.serves_from;
             run.full = false;
+        }
+    }
+
+    /// How long a root waits on a channel because its node treats a frequency
+    /// as a radar channel that the list does not mark.
+    fn unmarked_wait(&self, radio: (NodeId, IfId), on: Option<u32>) -> u64 {
+        let unmarked = self
+            .nodes
+            .get(&radio.0)
+            .and_then(|node| node.options.unmarked_radar);
+        let (Some(unmarked), Some(on), Some(settings)) = (unmarked, on, self.radio_settings(radio))
+        else {
+            return 0;
+        };
+        if settings.span(on).overlaps(Span::row(unmarked)) {
+            Mark::Radar.wait_s() * SECOND
+        } else {
+            0
         }
     }
 
@@ -865,6 +992,13 @@ impl World {
                 if !carrier || run.peers.len() < 2 {
                     run.heard.clear();
                 }
+                let has_ports = node.options.station_ports
+                    && matches!(run.sig, Some(Signature::Root { .. }));
+                let gone = number_stations(run, has_ports);
+                // The next station to take the number has other things behind it.
+                for number in gone {
+                    node.macs.flush_port(radio.1.with_sub(number));
+                }
             }
             let Some(port) = node.ifs.get_mut(&radio.1) else {
                 continue;
@@ -904,7 +1038,7 @@ impl World {
         let Some(run) = self.run_mut((node, port)) else {
             return;
         };
-        if run.peers.len() < 2 {
+        if run.peers.len() < 2 && run.station_ports.is_empty() {
             return;
         }
         // Bounded: a flood of invented source addresses must not grow it.
@@ -933,7 +1067,31 @@ impl World {
     }
 }
 
+/// Number the ports of a root's stations: one that stays keeps its number, a
+/// new one gets the lowest that is free. Returns the numbers that are not any
+/// station's now and were before.
+fn number_stations(run: &mut RadioRun, has_ports: bool) -> Vec<u32> {
+    let links: Vec<LinkId> = if has_ports {
+        run.peers.iter().map(|peer| peer.link).collect()
+    } else {
+        Vec::new()
+    };
+    let gone = run
+        .station_ports
+        .iter()
+        .filter(|(link, _)| !links.contains(link))
+        .map(|(_, number)| *number)
+        .collect();
+    run.station_ports.retain(|link, _| links.contains(link));
+    for link in links {
+        let taken: Vec<u32> = run.station_ports.values().copied().collect();
+        let free = (1..).find(|n| !taken.contains(n)).unwrap_or(u32::MAX);
+        run.station_ports.entry(link).or_insert(free);
+    }
+    gone
+}
+
 /// Is this a radio port of a lab radio (one that takes radio cables)?
-pub(crate) fn is_radio_port(node: &crate::sim::node::Node, port: IfId) -> bool {
+pub(crate) fn is_radio_port(node: &Node, port: IfId) -> bool {
     port.kind == IfKind::Dot11Radio && node.cfg.radios.contains_key(&port)
 }

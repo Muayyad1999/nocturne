@@ -3,9 +3,10 @@
 
 use std::net::Ipv4Addr;
 
-use crate::api::{CableKind, CliKind, Fault, LabError, LinkId, NodeId, NodeKind};
+use crate::api::{CableKind, CliKind, Fault, LabError, LinkId, NodeId, NodeKind, NodeOptions};
 use crate::catalog::{self, Model, Role};
 use crate::device::config::DeviceConfig;
+use crate::device::radio::{CARD_HIGH_MHZ, CARD_LOW_MHZ};
 use crate::ifname::IfId;
 use crate::sim::node::Node;
 use crate::sim::{ConsoleLink, Link, World};
@@ -59,6 +60,45 @@ impl World {
             .map(|n| format!("{prefix}{n}"))
             .find(|name| self.node_by_name(name).is_none())
             .unwrap_or_default()
+    }
+
+    /// Give a node its options, or say which of them cannot be.
+    pub(crate) fn set_options(
+        &mut self,
+        id: NodeId,
+        options: NodeOptions,
+    ) -> Result<(), LabError> {
+        let node = self.nodes.get_mut(&id).ok_or(LabError::UnknownNode(id))?;
+        let wrong = |what: String| Err(LabError::InvalidSpec(format!("{}: {what}", node.name)));
+        // It is printed inside a line of `show version`, where a comma ends it.
+        let version = |text: &str| {
+            !text.is_empty()
+                && text.len() <= 64
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-+()".contains(&b))
+        };
+        if let Some(software) = options.software.as_deref().filter(|text| !version(text)) {
+            return wrong(format!(
+                "a software version is 1 to 64 letters, digits and ._-+(), not {software:?}"
+            ));
+        }
+        if let Some(mhz) = options.unmarked_radar
+            && !(CARD_LOW_MHZ..=CARD_HIGH_MHZ).contains(&mhz)
+        {
+            return wrong(format!(
+                "a lab radio tunes {CARD_LOW_MHZ} to {CARD_HIGH_MHZ} MHz, and waits for no radar on {mhz}"
+            ));
+        }
+        if let Some(site) = &options.site
+            && (site.trim().is_empty() || site.len() > 64 || site.chars().any(char::is_control))
+        {
+            return wrong(format!(
+                "a site is a name of 1 to 64 characters, not {site:?}"
+            ));
+        }
+        node.options = options;
+        Ok(())
     }
 
     /// Create a node without booting it (callers fill in saved state first).
