@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a carriage return in a comment draws over the line",
+  "file": "crates/nocturne-drivers/src/term.rs",
+  "old": "            '\\r' => self.returned = true,\n            '\\t'",
+  "new": "            '\\r' => self.text(ch),\n            '\\t'",
+  "test": "cargo test -p nocturne-drivers --lib term::"
+ },
+ {
+  "name": "a session does not tell its screen what free text is",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "let mark = self.verbatim.then_some(COMMENT_MARK);",
+  "new": "let mark = (self.verbatim && command.is_empty()).then_some(COMMENT_MARK);",
+  "test": "cargo test -p nocturne-drivers --lib what_a_comment"
+ },
+ {
+  "name": "an item that makes no sense is read as it seems",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                    if truth {\n                        mapped.left_out = true;\n                        if first {",
+  "new": "                    if truth && !first {\n                        mapped.left_out = true;\n                        if first {",
+  "test": "cargo test -p nocturne-drivers --lib an_item_that_makes_no_sense"
+ },
+ {
+  "name": "an item that makes no sense is left out without a word",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                            mapped.unread += 1;\n                            mapped.first_unread",
+  "new": "                            mapped.unread += 1;\n                            let _ = &mut mapped.first_unread;\n                            let _ = None::<String>",
+  "test": "cargo test -p nocturne-drivers --lib an_item_that_makes_no_sense"
+ },
+ {
+  "name": "a list to look things up in that is none is an empty one",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                if parsed.rows.is_empty() {\n                    let first = self.quote",
+  "new": "                if parsed.rows.is_empty() && command.is_empty() {\n                    let first = self.quote",
+  "test": "cargo test -p nocturne-drivers --lib a_listing_the_device_does_not_have"
+ },
+ {
+  "name": "a quoted line is cut before its secrets are hidden",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "        let line = self.secrets(platform).hide(line);\n        beginning(&line, LINE_LIMIT).to_string()",
+  "new": "        let _ = platform;\n        beginning(line, LINE_LIMIT).to_string()",
+  "test": "cargo test -p nocturne-drivers --lib a_secret_at_the_place"
+ },
+ {
+  "name": "a route that now leads nowhere counts as still there",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "            route.next_hop.trim().to_ascii_lowercase(),\n            route.action,\n",
+  "new": "            route.next_hop.trim().to_ascii_lowercase(),\n",
+  "test": "cargo test -p nocturne-changes --lib a_route_that_is_still_listed"
+ },
+ {
+  "name": "a VLAN that only a bridge carries is called unused",
+  "file": "crates/nocturne-insights/src/checks/l2.rs",
+  "old": "if used_by_port || has_svi || has_members {",
+  "new": "if used_by_port || has_svi && !has_members || has_svi {",
+  "test": "cargo test -p nocturne-insights --lib l2"
+ },
+ {
+  "name": "a neighbour found by three protocols has the link of one",
+  "file": "crates/nocturne-topology/src/model.rs",
+  "old": "            .filter_map(LinkKind::from_protocol)\n            .collect();\n        kinds.sort",
+  "new": "            .filter_map(LinkKind::from_protocol)\n            .take(1)\n            .collect();\n        kinds.sort",
+  "test": "cargo test -p nocturne-topology --lib model"
+ },
+ {
+  "name": "a byte that is no text ends what a playbook says",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "            let text = String::from_utf8_lossy(&line);\n            let text = text.strip_suffix",
+  "new": "            let text = String::from_utf8(line.clone()).ok()?;\n            let text = text.strip_suffix",
+  "test": "cargo test -p nocturne-automation --lib ansible"
+ },
+ {
+  "name": "the page says In use of a route nobody asked about",
+  "file": "ui/src/pages/devices/collected.tsx",
+  "old": "  if (row.active === true) return { tone: 'ok', label: 'In use' };\n",
+  "new": "  if (row.active !== null) return { tone: 'ok', label: 'In use' };\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/collected.test.tsx"
+ },
+ {
+  "name": "a lease shows a client id as if it were a MAC address",
+  "file": "ui/src/pages/devices/collected.tsx",
+  "old": "`client id ${row.client_id}`",
+  "new": "row.client_id",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/collected.test.tsx"
+ }
+]
