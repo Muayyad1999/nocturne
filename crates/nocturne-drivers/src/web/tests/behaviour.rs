@@ -2172,7 +2172,9 @@ fn a_dome_turns_the_way_it_was_pushed_and_stops_when_let_go() {
         start.contains("770") && end.contains("769"),
         "{start} {end}"
     );
-    let (start, end, _) = body("hikvision_camera", &[("pan", 0.001), ("zoom", -1.0)]);
+    let (start, end, by_itself) = body("hikvision_camera", &[("pan", 0.001), ("zoom", -1.0)]);
+    // Called otherwise, nobody would hurry to send it the end.
+    assert!(!by_itself);
     assert_eq!(
         start,
         "<PTZData><pan>1</pan><tilt>0</tilt><zoom>-100</zoom></PTZData>"
