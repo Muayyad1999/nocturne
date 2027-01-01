@@ -846,6 +846,24 @@ async fn a_path_follows_the_real_devices_when_a_lab_has_the_same_addresses() {
 }
 
 #[tokio::test]
+async fn a_lab_that_had_no_reply_from_an_address_does_not_have_it_too() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, REAL);
+    let twin = small_campus(&app, TWIN);
+    let question = json!({"from": "SW1", "to": SERVER_IP});
+    let campus = json!([{"lab_id": "campus", "name": "Campus"}]);
+    let path = call(&app, "topology.path", question.clone()).await;
+    assert_eq!(path["also_in"], campus);
+
+    let unanswered = arp_entry(SERVER_IP, "Incomplete", "Gi0/1");
+    store(&app, &twin.r1, vec![(Kind::Arp, vec![unanswered])]);
+    let path = call(&app, "topology.path", question).await;
+    assert!(path["network"].is_null());
+    assert_eq!(path["complete"], true);
+    assert_eq!(path["also_in"], json!([]));
+}
+
+#[tokio::test]
 async fn a_path_stops_where_the_real_data_ends_and_does_not_go_on_in_the_lab() {
     let app = with_labs(CAMPUS).build();
     let real = small_campus(&app, REAL);
@@ -1360,6 +1378,54 @@ async fn a_lab_that_comes_and_goes_is_no_change_in_the_real_network() {
     assert_eq!(real["also_in"], json!([]));
 }
 
+#[tokio::test]
+async fn a_neighbour_is_known_by_the_name_of_its_node_before_its_lab_was_read_out() {
+    let app = with_labs(CAMPUS).build();
+    device(&app, "SW2", "10.0.0.2", "access", "HQ");
+    let one = lab_device(&app, "campus", "Campus", "SW1", "access");
+    let other = lab_device(&app, "campus", "Campus", "SW2", "access");
+    // No `facts` yet, so no device has said what it calls itself.
+    let row = neighbor("Gi1/0/1", "SW2", "Gi1/0/2", "lldp");
+    store(&app, &one, vec![(Kind::Neighbors, vec![row])]);
+
+    let graph = call(&app, "topology.get", json!({})).await;
+    let links = rows(&graph, "links");
+    assert_eq!(links.len(), 1, "{links:#?}");
+    let ends =
+        BTreeSet::from([&links[0]["a"]["node"], &links[0]["b"]["node"]].map(Value::to_string));
+    assert_eq!(
+        ends,
+        BTreeSet::from([json!(one), json!(other)].map(|id| id.to_string()))
+    );
+    assert_eq!(graph["stats"]["unmanaged"], 0, "nobody is drawn twice");
+}
+
+#[tokio::test(start_paused = true)]
+async fn that_every_real_device_was_taken_out_is_said_of_the_real_network_and_not_by_a_lab() {
+    let app = with_labs(CAMPUS).build();
+    let real = small_campus(&app, REAL);
+    small_campus(&app, TWIN);
+    history::record(&app).await.unwrap();
+    let since = json!({"since": history::snapshots(&app).unwrap()[0].at});
+    app.rpc("devices.delete", json!({"ids": real.ids()}))
+        .await
+        .expect("the devices are deleted");
+    history::record(&app).await.unwrap();
+
+    let changes = call(&app, "topology.changes", since).await;
+    assert!(changes["network"].is_null(), "{changes:#}");
+    let removed: BTreeSet<&str> = rows(&changes, "nodes_removed")
+        .iter()
+        .filter_map(|node| node["device_id"].as_str())
+        .collect();
+    assert_eq!(removed, real.ids());
+
+    // Once that is long ago, the lab is all there is to ask about.
+    let now = json!({"since": now_ms() + 1_000});
+    let changes = call(&app, "topology.changes", now).await;
+    assert_eq!(changes["network"]["lab_id"], "campus");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_busy_lab_does_not_push_the_past_of_the_real_network_out() {
     let app = with_labs(CAMPUS).build();
@@ -1427,11 +1493,18 @@ async fn a_snapshot_from_before_the_networks_were_apart_is_taken_apart() {
                     node(&twin.sw1, "Campus/SW1"),
                     {"id": "u:ap-lobby", "name": "ap-lobby", "kind": "unknown", "unmanaged": true},
                     node("long-gone", "SW0"),
+                    node("old-lab-1", "Old/SW1"),
+                    node("old-lab-2", "Old/SW2"),
+                    {"id": "u:old-phone", "name": "old-phone", "kind": "unknown", "unmanaged": true},
                 ],
                 "links": [
                     link("cdp", &real.sw1, "GigabitEthernet1/0/20", "u:ap-lobby", "GigabitEthernet0"),
                     link("cdp", &twin.sw1, "GigabitEthernet1/0/20", "u:ap-lobby", "GigabitEthernet0"),
                     link("lldp", &real.sw1, "GigabitEthernet1/0/9", &twin.sw1, "GigabitEthernet1/0/9"),
+                    // Of a lab that was deleted since: its devices are not in
+                    // the inventory, but a wire of a lab is between them.
+                    link("lab", "old-lab-1", "GigabitEthernet0/1", "old-lab-2", "GigabitEthernet0/1"),
+                    link("cdp", "old-lab-1", "GigabitEthernet0/2", "u:old-phone", "Port 1"),
                 ],
             }),
         )

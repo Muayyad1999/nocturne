@@ -73,6 +73,14 @@ export function HostPanel({
       ? { network: located.network, alsoIn: located.also_in }
       : null;
 
+  const byName = classify(query).kind === 'name';
+  // A MAC address needs no table to be one, so one that this network has never
+  // seen is answered too: without an address and without a port.
+  const found =
+    located !== undefined &&
+    !error &&
+    (byName || located.ip !== undefined || located.locations.length > 0);
+
   return (
     <section className={styles.panel} aria-label="Find a host">
       {pending && (
@@ -94,8 +102,8 @@ export function HostPanel({
       {/* Before the answer: whose port it is comes before which port it is. */}
       <Elsewhere
         answer={pending ? null : answer}
-        what={classify(query).kind === 'name' ? 'a device of this name' : 'this address'}
-        found={!error}
+        what={byName ? 'a device of this name' : 'this address'}
+        found={found}
         nodes={nodes}
         onLook={onLook}
       />

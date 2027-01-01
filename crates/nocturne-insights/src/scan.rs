@@ -32,6 +32,13 @@ use crate::world::{self, AppliedChange, LoadRequest, World};
 /// is what the check said when it ran, which this is not.
 const COULD_NOT_RUN: &str = "it could not run, because a setting it reads cannot be used";
 
+/// How many changes are asked for at a time, which is the most `changes.list`
+/// gives: it cuts a larger number down, and the page would look like the last.
+const CHANGES_PAGE: usize = 500;
+/// More pages than anybody has changes for. What is still full after them does
+/// not page at all.
+const CHANGES_PAGES: usize = 200;
+
 /// Scans in progress, and devices waiting for the next automatic one.
 #[derive(Default)]
 pub struct ScanState {
@@ -332,37 +339,9 @@ async fn ask_other_features(app: &App) -> FromOtherFeatures {
         None
     };
     let applied_changes = if methods.contains(&"changes.list") {
-        match app
-            .rpc("changes.list", json!({"state": "applied", "limit": 200}))
-            .await
-        {
-            Ok(changes) => {
-                let mut per_device: HashMap<String, Vec<AppliedChange>> = HashMap::new();
-                for change in changes.as_array().map(Vec::as_slice).unwrap_or_default() {
-                    let applied = AppliedChange {
-                        id: change["id"].as_str().unwrap_or_default().to_string(),
-                        title: change["title"].as_str().unwrap_or_default().to_string(),
-                        at: change["updated_at"].as_i64().unwrap_or_default(),
-                    };
-                    for device in change["devices"]
-                        .as_array()
-                        .map(Vec::as_slice)
-                        .unwrap_or_default()
-                    {
-                        if let Some(device_id) = device["device_id"].as_str() {
-                            per_device
-                                .entry(device_id.to_string())
-                                .or_default()
-                                .push(applied.clone());
-                        }
-                    }
-                }
-                Some(per_device)
-            }
-            // The feature is there but could not answer: treat its data as
-            // absent rather than as "no change was applied".
-            Err(_) => None,
-        }
+        // The feature is there but could not answer: treat its data as absent
+        // rather than as "no change was applied".
+        applied_changes(app).await.ok()
     } else {
         None
     };
@@ -370,6 +349,44 @@ async fn ask_other_features(app: &App) -> FromOtherFeatures {
         topology,
         applied_changes,
     }
+}
+
+/// The changes that were applied, by device.
+///
+/// Read to the end: a change that is missing here is a change somebody made
+/// "outside Nocturne". With the newest page alone, a lab somebody practises in
+/// pushed out what had been applied to a real switch that morning.
+async fn applied_changes(app: &App) -> AppResult<HashMap<String, Vec<AppliedChange>>> {
+    let mut per_device: HashMap<String, Vec<AppliedChange>> = HashMap::new();
+    let mut cursor = Value::Null;
+    for _ in 0..CHANGES_PAGES {
+        let params = json!({"state": "applied", "limit": CHANGES_PAGE, "cursor": cursor});
+        let answer = app.rpc("changes.list", params).await?;
+        let page = answer.as_array().map(Vec::as_slice).unwrap_or_default();
+        for change in page {
+            let applied = AppliedChange {
+                id: change["id"].as_str().unwrap_or_default().to_string(),
+                title: change["title"].as_str().unwrap_or_default().to_string(),
+                at: change["updated_at"].as_i64().unwrap_or_default(),
+            };
+            let devices = change["devices"].as_array().map(Vec::as_slice);
+            for device in devices.unwrap_or_default() {
+                if let Some(device_id) = device["device_id"].as_str() {
+                    per_device
+                        .entry(device_id.to_string())
+                        .or_default()
+                        .push(applied.clone());
+                }
+            }
+        }
+        match page.last() {
+            Some(last) if page.len() >= CHANGES_PAGE => cursor = last["id"].clone(),
+            _ => return Ok(per_device),
+        }
+    }
+    Err(AppError::internal(
+        "`changes.list` kept answering with full pages, so it was not read to the end",
+    ))
 }
 
 /// Run a scan. `device_ids` empty = every device; `checks` empty = every

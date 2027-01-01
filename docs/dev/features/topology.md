@@ -54,7 +54,9 @@ the real network — and what is built beside a lab changes nothing in the lab.
   Campus has this address too. [Look there]" — "too" only where the network
   that was asked has it. A network has an address when a device of it does, or
   when an ARP table of it names the MAC address that answers there; an entry
-  nobody answered is not knowing it. `lab_id` asks in that lab and is
+  nobody answered is not knowing it. For `locate.host` only the tables count (ARP,
+  and for a MAC address the MAC tables too): a network is not offered that could
+  only answer "not found". `lab_id` asks in that lab and is
   followed. Without it a device decides, given by id or by a name: only a
   network that has every device named can be meant. Among those the real
   network answers, and also when it does not know an address only a lab has:
@@ -67,9 +69,13 @@ the real network — and what is built beside a lab changes nothing in the lab.
   reason and has no hops.
 * **`topology.changes`** keeps the snapshots of each network by itself
   (`max_snapshots` of each), answers for the real one or for `lab_id`, and
-  names in `also_in` the other networks in which something changed since. A
-  deleted lab's snapshots go with it. Snapshots stored before this have every
-  network in one drawing; they are taken apart when they are first read.
+  names in `also_in` the other networks in which something changed since. With
+  nothing real left in the inventory a lab answers, unless it is the going of
+  the real devices that changed. A deleted lab's snapshots go with it. Snapshots
+  stored before this have every network in one drawing; they are taken apart
+  when they are first read. A device in them that is in the inventory no more
+  was a lab's if it is on a wire of one, and is left out; any other stays in
+  the past of the real network.
 * **Alerts, utilisation and `topology.rates`** go by device id, which no two
   networks share.
 

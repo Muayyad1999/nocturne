@@ -106,15 +106,14 @@ fn is_address(query: &str) -> bool {
 }
 
 /// Whether a network has seen an address: in an ARP table, or for a MAC
-/// address in a MAC table. An ARP entry nobody has answered yet has no MAC
-/// address in it, and leads nowhere.
+/// address in a MAC table. That a device has it is not enough: those tables
+/// are all there is to find a port with, and a network is not to be offered
+/// that would answer "not found".
 fn has_seen(collected: &Collected, address: &str) -> bool {
-    let mut arp = collected.arp.values().flat_map(|aged| &aged.rows);
     if address.parse::<IpAddr>().is_ok() {
-        return arp.any(|entry| {
-            entry.ip.trim().eq_ignore_ascii_case(address) && bare_mac(&entry.mac).is_some()
-        });
+        return collected.has_arp_for(address);
     }
+    let mut arp = collected.arp.values().flat_map(|aged| &aged.rows);
     let wanted = bare_mac(address);
     let mut learnt = collected.mac_table.values().flat_map(|aged| &aged.rows);
     wanted.is_some()

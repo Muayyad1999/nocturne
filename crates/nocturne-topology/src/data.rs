@@ -350,6 +350,15 @@ impl Collected {
         Owner::of(claim.map(Claim::ids).unwrap_or_default())
     }
 
+    /// Whether an ARP table of this network names the MAC address that answers
+    /// at an IP address. An entry nobody has answered yet has none, and is not
+    /// knowing the host.
+    pub fn has_arp_for(&self, address: &str) -> bool {
+        self.arp.values().flat_map(|aged| &aged.rows).any(|entry| {
+            entry.ip.trim().eq_ignore_ascii_case(address) && bare_mac(&entry.mac).is_some()
+        })
+    }
+
     /// Every address of a device, longest prefix first, for display.
     pub fn addresses_of(&self, device_id: &str) -> Vec<String> {
         let mut addresses: Vec<String> = Vec::new();
@@ -445,6 +454,10 @@ impl Index {
         for row in devices {
             let device = &row.device;
             index.name(&device.name, &device.id);
+            // `Campus/SW1` announces itself to the rest of its lab as `SW1`.
+            if let Some(lab) = &device.lab {
+                index.name(&lab.node, &device.id);
+            }
             if !device.address.is_empty() {
                 index
                     .by_address

@@ -14,9 +14,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::data;
 use crate::graph::{self, Options};
-use crate::model::{Graph, Layer, Network, Node, SETTINGS_SECTION, Settings, signature_of};
+use crate::model::{
+    Graph, Layer, LinkKind, Network, Node, SETTINGS_SECTION, Settings, signature_of,
+};
 
 const COLLECTION: &str = "topology.snapshots";
+
+/// Stands for every lab that was deleted before the networks were kept apart.
+/// No lab has an empty id, and nothing is stored under this one.
+const A_DELETED_LAB: &str = "";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -151,25 +157,36 @@ pub fn snapshots(app: &App) -> AppResult<Vec<Snapshot>> {
 /// say that every device of a lab had been taken out of it. The ids are made
 /// from the old one, so doing this twice stores the same thing twice.
 fn take_apart(app: &App, stored: Vec<Snapshot>) -> AppResult<Vec<Snapshot>> {
-    let networks: BTreeMap<String, Option<String>> =
+    let mut networks: BTreeMap<String, Option<String>> =
         inventory::list(app, &inventory::DeviceFilter::default())?
             .into_iter()
             .map(|row| (row.device.id.clone(), row.device.network()))
             .collect();
+    // A device that is gone from the inventory cannot be asked where it was.
+    // One that any snapshot has on a wire of a lab was in a lab, and its going
+    // is no change in the real network; any other stays in the real past.
+    for link in stored.iter().flat_map(|snapshot| &snapshot.links) {
+        if link.kind == LinkKind::Lab.as_str() {
+            for device_id in [&link.a_node, &link.b_node] {
+                networks
+                    .entry(device_id.clone())
+                    .or_insert_with(|| Some(A_DELETED_LAB.to_string()));
+            }
+        }
+    }
     let mut apart = Vec::new();
     for snapshot in stored {
         if snapshot.apart {
             apart.push(snapshot);
             continue;
         }
-        // A device that is gone from the inventory cannot be asked where it
-        // was, and is left in the real network's past.
         let mut present: BTreeSet<Option<String>> = BTreeSet::from([None]);
         present.extend(
             snapshot
                 .nodes
                 .iter()
-                .filter_map(|node| networks.get(node.device_id.as_ref()?).cloned()),
+                .filter_map(|node| networks.get(node.device_id.as_ref()?).cloned())
+                .filter(|network| network.as_deref() != Some(A_DELETED_LAB)),
         );
         for lab_id in present {
             let part = part_of(&snapshot, lab_id, &networks);
@@ -355,6 +372,14 @@ pub async fn changes(app: &App, params: &Params) -> AppResult<Changes> {
         .into_iter()
         .map(|network| compare(&stored, network, params.since))
         .collect();
+    if answers.first().is_none_or(|first| first.network.is_some()) {
+        // Nothing real is left in the inventory. That all of it was taken out
+        // since is what changed in the real network, and no lab says so.
+        let real = compare(&stored, None, params.since);
+        if real.anything() {
+            answers.insert(0, real);
+        }
+    }
     let lab_id = params.lab_id.as_deref().map(str::trim);
     let asked = match lab_id.filter(|lab_id| !lab_id.is_empty()) {
         Some(lab_id) => Some(

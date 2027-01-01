@@ -116,12 +116,7 @@ fn resolve<'a>(collected: &'a Collected, text: &str) -> Option<Endpoint<'a>> {
 
 /// Whether a network knows an address: a device has it, or an ARP table does.
 fn knows_address(collected: &Collected, address: &str) -> bool {
-    collected.device_with_address(address) != Owner::Nobody
-        || collected
-            .arp
-            .values()
-            .flat_map(|aged| &aged.rows)
-            .any(|entry| entry.ip.trim().eq_ignore_ascii_case(address))
+    collected.device_with_address(address) != Owner::Nobody || collected.has_arp_for(address)
 }
 
 /// The address of a device a route would be matched against: its management

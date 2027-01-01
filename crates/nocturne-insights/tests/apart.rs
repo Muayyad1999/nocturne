@@ -9,10 +9,12 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::{Recorder, With, builder, collected, config, scan};
-use nocturne_app::App;
+use nocturne_app::error::AppResult;
 use nocturne_app::inventory::{self, DeviceInput};
 use nocturne_app::model::{LabRef, Transport};
+use nocturne_app::{App, util};
 use nocturne_drivers::model::Kind;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 /// Where a network stands.
@@ -285,6 +287,77 @@ async fn the_links_of_the_whole_map_are_asked_for_and_not_those_of_a_view() {
     scan(&app, json!({})).await;
     let asked = app.state::<Recorder>().topology.lock().clone();
     assert_eq!(asked, [json!({"layer": "physical", "filter": {}})]);
+}
+
+/// The changes there are, as the change engine lists them: newest first, at
+/// most five hundred at a time, on from the change `cursor` names.
+#[derive(Default)]
+struct Changes(Mutex<Vec<Value>>);
+
+async fn list_changes(app: App, params: Value) -> AppResult<Value> {
+    let changes = app.state::<Changes>();
+    let changes = changes.0.lock();
+    let from = match params["cursor"].as_str() {
+        None => 0,
+        Some(cursor) => {
+            let at = changes.iter().position(|change| change["id"] == cursor);
+            at.expect("the cursor names a change") + 1
+        }
+    };
+    let limit = params["limit"].as_u64().unwrap_or(50).clamp(1, 500) as usize;
+    Ok(changes.iter().skip(from).take(limit).cloned().collect())
+}
+
+#[tokio::test]
+async fn a_busy_lab_makes_no_change_of_a_real_device_one_from_outside() {
+    let mut builder = builder(With::default());
+    builder.state(Changes::default());
+    builder.router.add("changes.list", list_changes);
+    let app = builder.build();
+    let real = campus(&app, REAL);
+    let twin = campus(&app, TWIN);
+    for id in [&real["SW1"], &real["SW2"]] {
+        let text = configuration("SW", "vlan 77\n");
+        config(app.store(), id, "running", &text);
+    }
+    let change = |id: String, device: &str| {
+        let at = util::now_ms();
+        json!({
+            "id": id, "title": "a VLAN", "state": "applied", "updated_at": at,
+            "devices": [{"device_id": device}],
+        })
+    };
+    let only_real = vec![change("of-a-switch".to_string(), &real["SW1"])];
+    let outside = || common::open_subjects(&app, "config_changed_outside_nocturne");
+
+    *app.state::<Changes>().0.lock() = only_real.clone();
+    scan(&app, json!({})).await;
+    let before = outside().await;
+    assert_eq!(before.len(), 1, "nobody changed SW2 from here: {before:?}");
+    assert!(before[0].starts_with("SW2:"), "{before:?}");
+
+    // Somebody practises in the twin for an afternoon.
+    let mut all: Vec<Value> = (0..1_100)
+        .map(|number| change(format!("practice-{number}"), &twin["SW1"]))
+        .collect();
+    all.extend(only_real);
+    *app.state::<Changes>().0.lock() = all;
+    scan(&app, json!({})).await;
+    assert_eq!(outside().await, before);
+}
+
+#[tokio::test]
+async fn no_device_is_not_the_first_simulated_one() {
+    let app = builder(With::default()).build();
+    campus(&app, TWIN);
+    for (method, params) in [
+        ("insights.list", json!({"device_id": " "})),
+        ("insights.scan", json!({"device_ids": [""]})),
+        ("insights.scan", json!({"id": ""})),
+    ] {
+        let refused = app.rpc(method, params).await.expect_err(method);
+        assert_eq!(refused.code, "invalid", "{method}: {refused}");
+    }
 }
 
 // ------------------------------------------------ any network, any others
