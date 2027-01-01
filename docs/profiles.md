@@ -1379,7 +1379,9 @@ holds: many cameras send `200 OK` with the error inside. `absent` says how a
 camera tells that it does not have something: only then is the next way tried,
 and never after a refusal or silence. And `login.refused` is the status after
 which Nocturne stops asking: three wrong passwords in a row lock a camera for
-everybody.
+everybody. A login that was refused once is not offered again in the same visit.
+Without any `done` the status alone decides whether an order was carried out, so
+leave it out only where you know that this maker never hides an error.
 
 ### Step 3 — settings, and what it can do
 
@@ -1907,7 +1909,8 @@ place in the file. All of a file's mistakes are told together.
 1. A key that is not in this chapter, or one that YAML readers turn into yes or
    no (`on`, `off`, `y`).
 2. A request that is named and not written, or written and named nowhere; one of
-   the wrong class for its place.
+   the wrong class for its place; a `done` with nothing in it, which would take
+   every answer for success.
 3. A `read` or `use` that the policy does not know as one, and a `change` that
    it would let through.
 4. A placeholder without a pattern or without a source; an example that does not
@@ -1915,21 +1918,29 @@ place in the file. All of a file's mistakes are told together.
 5. A setting that cannot be read back; an operation that does not say its way
    back.
 6. A table that cannot be read backwards.
-7. A setting on a document known by name only.
+7. A setting on a document known by name only, also where a request that changes
+   something names it in its line or its body.
 8. A secret that is not on the `hide` list of its request; answers that may hold
    secrets, in a file without patterns that take them out; a login in an
-   address.
+   address; a `page` that is not on the device itself.
 9. The standard's calls for accounts without `when: {onvif_accounts: same}` or
    `own`: with two lists of accounts they change the wrong password and report
    success.
 10. `limits` that nothing reads; a maker or finder nobody knows.
 11. `proven` without the recording.
 12. A pattern that does not hold the whole text; a `read` that is called, or
-    does, something like `set`, `reboot`, `delete` or `modify`; the question
-    that makes a recorder answer the password of each of its cameras.
+    does, something like `set`, `reboot`, `delete` or `modify`, whether the word
+    stands in the path, behind `action`, `method`, `cmd`, `command`, `op`,
+    `operation` or `function`, or in the body; the question that makes a
+    recorder answer the password of each of its cameras, in any class; a line
+    with a blank, a control sign, `@`, `#` or a backslash in it, and `;` among
+    the signs left `plain`.
 
 The third and the last are there because two makes write with `GET`: the verb
-proves nothing.
+proves nothing. The last is looked at again when a request is about to go out,
+with everything filled in: a value cannot turn a question into an order, add a
+second argument, or lead to another path with `..`. A text somebody typed goes
+out as it was typed, blanks included, or it does not go out.
 
 ### One file over another
 
