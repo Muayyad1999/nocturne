@@ -337,8 +337,8 @@ function Terms({
                 inDoubt
                   ? ' The computer’s date is in doubt (see the top of the page), so type the day.'
                   : calendar === null
-                  ? ' The business’s calendar is not known here: leave it empty for today.'
-                  : ` A day of the business’s calendar (${offsetName(calendar)}); today is ${today}.`
+                    ? ' The business’s calendar is not known here: leave it empty for today.'
+                    : ` A day of the business’s calendar (${offsetName(calendar)}); today is ${today}.`
               }`}
             </Dated>
           }

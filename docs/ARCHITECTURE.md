@@ -213,6 +213,78 @@ decides its change from what is stored does so under that lock
 (`settings::update`, used by `detections.set_enabled`), so two writes at
 once cannot both start from the same value.
 
+## What time it is
+
+The clock of the computer is wrong more often than one thinks: an empty
+battery starts it in 2015, a slip of the hand makes it 2036. Whatever follows
+it then deletes by age what is not old, moves schedules years away, and numbers
+an invoice in a year that is not. So one place asks the computer,
+`nocturne_app::clock`, and `util::now_ms()` is what it says
+(`tests/one_clock.rs` holds the list of who else may ask, and why). Nocturne
+counts the time itself: the last time it believed, and what has gone by since
+on the clock that only measures how long something takes. Two numbers, written
+down once a minute:
+
+* **The time Nocturne goes by.** The computer's clock, as long as it can be
+  believed; Nocturne's own count otherwise.
+* **The time that has certainly come.** Everything that is deleted for its age
+  (samples and roll-ups, log lines, traps, the audit trail, alerts that are
+  over, results of checks, addresses seen long ago) is measured from this one,
+  less three days (`clock::for_deleting`). It grows by what really went by, by
+  at most one day for any step of the computer's clock, and then by two more
+  days for each day Nocturne runs with a clock it believes, until it has
+  caught up.
+
+**The computer's clock is not believed** when it says a day before this version
+was written; when it is more than three days behind the time that has certainly
+come; when it is more than three days ahead of Nocturne's count while it runs;
+and when it is more than sixty days ahead at a start. Then a band on every
+screen asks, once, whether that date is right; confirming it asks a second time
+with the day in the question, because what is too old by it is deleted from then
+on. A clock that is put right is believed by itself, and nothing has to be
+pressed. Both are in the audit trail (`clock.changed`, `clock.confirm`).
+
+| | |
+|---|---|
+| `clock.status {}` | → `{doubt: "ahead"\|"behind"\|null, computer, counted\|null, kept_longer_ms, can_confirm}`. `counted` is the time Nocturne goes by, `null` on a new installation whose computer's date cannot be right. `kept_longer_ms` is how much longer than set old records are kept at present, beyond the three days. `can_confirm` is false for a date that cannot be right |
+| `clock.confirm {computer}` | → the same, after. `computer` is what `clock.status` said the computer's clock says; `conflict` if that is an hour off by now, or cannot be right |
+| event `clock.changed` | the same payload, when a doubt begins or ends (looked at every five seconds) |
+
+What this does and what it costs:
+
+* One wrong stretch of up to a day, however wrong, ends with nothing deleted
+  that was not old. The one day at once and the two a day are what makes three:
+  neither can be made larger without the three days in `for_deleting`
+  (`no_wrong_stretch_of_up_to_a_day_moves_deleting_past_what_has_really_gone_by`
+  plays it through with random lives). A clock that is wrong by less than
+  three days, or wrong after a pause of weeks, and stays so for longer than
+  a day, cannot be told from a right one and is followed.
+* Everything is therefore kept three days longer than set, and after a pause
+  longer still, by the length of the pause less a day: a month of holiday is
+  made up for after about two weeks of running. Who must have old records gone
+  in time presses "The date is right" in Settings, General, which is offered
+  while it is more than a week.
+* A computer that was closed for more than sixty days is asked about. If nobody
+  looks at it, its clock is believed again after it has run evenly for three
+  days with Nocturne running beside it, and nothing is deleted for that. This
+  is so for a clock that is ahead after a pause only: one that jumped ahead
+  while Nocturne ran, or that is behind, waits for a person.
+* Lists that keep their newest by number (jobs, runs of automation, scans, runs
+  of the toolbox) neither count nor delete what is dated on a day that has not
+  come (`clock::surplus`), and configurations are in the order they were stored
+  in, whatever their dates.
+* While in doubt, a paper that keeps its date for good is not given one: an
+  invoice, a credit note, a payment, and the first or last day of a plan want
+  it typed, and are refused otherwise (`conflict`, with `details.clock`).
+  The certificate a server made for itself is judged by Nocturne's time.
+* The first start of a version that counts goes on from the newest log entry or
+  sample that is not later than the computer's clock.
+* While in doubt the interface asks by the engine's time (`appNow()`), or a
+  chart of the last hour would be empty.
+* Not helped: other machines and servers that judge by the computer's clock
+  itself (certificates of web sites, for one), and a browser on another
+  computer whose clock is wrong.
+
 ## Process model
 
 Async Rust on tokio. The core owns the event bus and a cancellation token

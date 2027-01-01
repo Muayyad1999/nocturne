@@ -784,6 +784,35 @@ mod tests {
         assert!(peak.load(std::sync::atomic::Ordering::SeqCst) <= 3);
     }
 
+    #[test]
+    fn a_job_dated_in_a_year_that_has_not_come_pushes_no_job_out() {
+        let app = crate::testing::builder().build();
+        let job = |id: String, at: i64| Job {
+            id,
+            state: JobState::Succeeded,
+            started_at: at,
+            finished_at: Some(at),
+            ..Job::default()
+        };
+        let now = now_ms();
+        for index in 0..HISTORY as i64 {
+            persist(
+                &app,
+                &job(format!("future{index}"), now + 9 * 365 * 86_400_000),
+            );
+            persist(&app, &job(format!("job{index}"), now - index));
+        }
+        persist(&app, &job("last".into(), now));
+        prune(&app);
+        assert!(get(&app, "last").is_ok());
+        assert!(get(&app, "job0").is_ok());
+        assert!(
+            get(&app, &format!("job{}", HISTORY - 1)).is_err(),
+            "the oldest of those that can have happened"
+        );
+        assert!(get(&app, "future0").is_ok());
+    }
+
     #[tokio::test]
     async fn interrupted_jobs_are_marked_failed_on_restart_and_history_is_cleared() {
         let dir = tempfile::tempdir().unwrap();

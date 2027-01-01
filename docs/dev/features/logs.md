@@ -162,7 +162,9 @@ Receivers restart when their settings change.
   may hold (`max_queued_bytes`). The byte limit is applied to a running
   syslog or trap receiver; the flow collector, like `queue_limit`, reads it
   when it starts. The tests measure it in the process's memory (below).
-* Retention task: age and row cap, in small batches. The age limit
+* Retention task: age and row cap, in small batches. Age is measured from the
+  time that has certainly come (`docs/ARCHITECTURE.md`, "What time it is"), so
+  a line is kept at least `retention_days`, and three days longer as a rule. The age limit
   (`retention_days`, 0 = keep) applies to the `syslog` and `trap` streams
   and to the `audit` trail — which nothing else may delete, see
   `logs.clear` — and the row cap to what devices sent, `syslog` and `trap`

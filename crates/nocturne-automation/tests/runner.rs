@@ -987,3 +987,48 @@ async fn a_finished_run_still_names_the_job_that_carried_it_out() {
         "the stored run should still point at its job after it has finished"
     );
 }
+
+#[tokio::test]
+async fn a_run_dated_in_a_year_that_has_not_come_pushes_no_run_out_of_the_history() {
+    use nocturne_automation::{Run, RunKind, db};
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "automation", "value": {"keep_runs": 2}}),
+        )
+        .await
+        .expect("retention is set");
+    // What an earlier version left behind when the computer's clock was wrong.
+    let now = nocturne_app::util::now_ms();
+    for index in 0..3 {
+        let id = format!("future-{index}");
+        let run: Run = serde_json::from_value(json!({
+            "id": id, "kind": RunKind::Commands, "name": id, "task_id": null,
+            "origin": "user", "job_id": "", "commands": [], "playbook_id": null,
+            "started_at": now + 9 * 365 * 86_400_000_i64 + index, "finished_at": null,
+            "devices": 0, "ok": 0, "failed": 0, "unreached": 0, "skipped": 0,
+            "cancelled": false, "dry_run": false, "change_ids": [], "caveat": null,
+        }))
+        .expect("a run");
+        db::save_run(&lab.app, &run).expect("saved");
+    }
+    let mut ids = Vec::new();
+    for index in 0..3 {
+        let started = lab
+            .app
+            .rpc(
+                "runner.run",
+                json!({"filter": {}, "commands": ["show version"], "name": format!("run {index}")}),
+            )
+            .await
+            .expect("the run starts");
+        ids.push(started["run_id"].as_str().expect("run id").to_string());
+        common::finished(&lab.app, &started).await;
+    }
+    assert!(db::get_run(&lab.app, &ids[0]).is_err(), "the oldest went");
+    for id in &ids[1..] {
+        db::get_run(&lab.app, id).expect("the newest two that ran are there");
+    }
+    db::get_run(&lab.app, "future-0").expect("nor does one go for its date");
+}

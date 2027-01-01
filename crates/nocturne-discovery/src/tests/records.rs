@@ -527,3 +527,41 @@ async fn scans_that_end_do_not_push_out_one_that_is_still_running() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_scan_dated_in_a_year_that_has_not_come_pushes_no_scan_out() {
+    let (lab, probes) = support::lab(&[]).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"keep_scans": 1}}),
+        )
+        .await
+        .unwrap();
+    probes.host("10.0.0.1", FakeHost::alive());
+    let future = nocturne_app::util::now_ms() + 9 * 365 * 86_400_000;
+    let scan = crate::model::Scan {
+        id: "future".into(),
+        kind: "sweep".into(),
+        started_at: future,
+        finished_at: Some(future),
+        state: "finished".into(),
+        ..Default::default()
+    };
+    crate::db::put_scan(&lab.app, &scan).unwrap();
+
+    let mut last = String::new();
+    for _ in 0..2 {
+        (last, _) = support::scan(&lab.app, json!({"targets": "10.0.0.1", "ports": ""}))
+            .await
+            .unwrap();
+    }
+    let listed = lab.app.rpc("discovery.scans", json!({})).await.unwrap();
+    let kept: std::collections::BTreeSet<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|scan| scan["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(kept, ["future", &last].into(), "{listed:#}");
+}

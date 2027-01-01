@@ -1039,3 +1039,35 @@ async fn the_maintenance_pass_rolls_samples_up_and_forgets_old_alerts() {
     assert!(harness.all_alerts().is_empty());
     assert!(harness.samples(&id, "icmp.rtt_ms", "").is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_pass_while_the_clock_is_not_believed_deletes_only_what_the_count_made_old() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    harness.poll(&id).await;
+    let alert = harness
+        .rpc(
+            "alerts.raise",
+            json!({"severity": "low", "title": "old", "device_id": id, "dedup_key": "k"}),
+        )
+        .await;
+    harness
+        .rpc("alerts.resolve", json!({"id": alert["id"]}))
+        .await;
+    let now = harness.now();
+    let nine_years = now + 9 * 365 * 86_400_000;
+    let samples = harness.samples(&id, "icmp.rtt_ms", "").len();
+    assert!(samples > 0);
+
+    // The computer says nine years later; the count says a minute.
+    let sure = now + 60_000 - nocturne_app::clock::SLACK_MS;
+    crate::scheduler::run_maintenance(&harness.app, nine_years, Some(sure)).unwrap();
+    assert_eq!(harness.all_alerts().len(), 1);
+    assert_eq!(harness.samples(&id, "icmp.rtt_ms", "").len(), samples);
+
+    // Nobody knows anything: nothing is known to be old.
+    crate::scheduler::run_maintenance(&harness.app, nine_years, None).unwrap();
+    assert_eq!(harness.all_alerts().len(), 1);
+    assert_eq!(harness.samples(&id, "icmp.rtt_ms", "").len(), samples);
+}

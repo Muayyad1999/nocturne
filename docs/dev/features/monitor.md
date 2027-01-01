@@ -187,6 +187,12 @@ announced at all (see Notifications). `qos_interval_s` (30 s to a day) and
 `qos_max_series` (0 to 10,000; 0 is a table and no series) are the QoS
 read's cadence and its series cap (see QoS).
 
+**Nothing is old because a clock says so.** Everything here that is deleted for
+its age (samples, roll-ups, alerts that are over, results of checks) is measured
+from the time that has certainly come (`docs/ARCHITECTURE.md`, "What time it
+is"): it is kept at least as long as set, three days longer as a rule, and
+longer for a while after a long pause. Roll-ups are made up to now.
+
 **A stored hour is the whole hour.** `samples_maintain` folds raw samples into
 5-minute values and those into hourly ones. Every pass starts at the beginning
 of a bucket and where the last pass ended (`kv`, `samples.rolled_to`), however

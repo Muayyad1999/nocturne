@@ -71,7 +71,8 @@ refused before the database is opened.
   creates (and reuses) a self-signed certificate + key in the data directory
   (`server-cert.pem`, `server-key.pem`, key mode `0600`) valid for the bind
   address, `localhost` and the machine hostname, and prints its SHA-256
-  fingerprint at start. rustls with the **ring** provider only — no
+  fingerprint at start. Whether it has run out is judged by the application's
+  time, not by a computer's clock that is in doubt. rustls with the **ring** provider only — no
   `aws-lc-rs`, no OpenSSL, nothing that needs a C toolchain beyond what ring
   needs (check feature flags of whatever you add; `cargo tree -p
   nocturne-server -i aws-lc-rs` must find nothing).

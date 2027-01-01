@@ -870,3 +870,52 @@ async fn a_backup_is_told_to_widen_the_read_only_list_only_where_that_helps() {
     let seen = lab.fake("AP1").seen();
     assert!(!seen.contains(&"reload".to_string()), "{seen:?}");
 }
+
+#[tokio::test]
+async fn a_version_dated_in_the_future_is_not_the_latest_once_a_newer_one_is_stored() {
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "config", "value": {"backup_startup": false}}),
+        )
+        .await
+        .expect("the setting is accepted");
+    backup_device(&lab, "SW1").await;
+    // The computer's clock was wrong when that one was taken.
+    let future = nocturne_app::util::now_ms() + 9 * 365 * 86_400_000;
+    lab.app
+        .store()
+        .with(|conn| conn.execute("UPDATE configs SET taken_at = ?1", [future]))
+        .unwrap();
+
+    support::configure(&lab, "SW1", &["ntp server 192.0.2.9"], false).await;
+    backup_device(&lab, "SW1").await;
+    let versions = async || {
+        lab.app
+            .rpc("config.versions", json!({"device_id": lab.id("SW1")}))
+            .await
+            .expect("versions")
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let listed = versions().await;
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed[0]["first_seen"].as_i64().unwrap() < future,
+        "the one that was stored last is listed first"
+    );
+    let latest = lab
+        .app
+        .store()
+        .config_latest(&lab.id("SW1"), "running")
+        .unwrap()
+        .expect("a version");
+    assert_eq!(json!(latest.id), listed[0]["id"]);
+
+    // Compared with the last one that was stored, not with the one from a
+    // year that has not come, the same text is no new version.
+    backup_device(&lab, "SW1").await;
+    assert_eq!(versions().await.len(), 2);
+}

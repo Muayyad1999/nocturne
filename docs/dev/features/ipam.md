@@ -54,7 +54,9 @@ struct Vlan { id /* doc id */, vid: u16, name, site?, description, prefix_ids: [
 * ARP entries create/refresh `source: arp` addresses with MAC + vendor and
   `last_seen`; they never override an `interface` or `manual` record's
   identity, only its `mac`/`last_seen`. ARP-only addresses not seen for 30
-  days (setting) become `free` again.
+  days (setting) become `free` again. What was seen is forgotten a little later
+  than that, and never because of a computer's clock that is in doubt
+  (`docs/ARCHITECTURE.md`, "What time it is").
 * The same IP on two devices' interfaces, or one IP with two different MACs
   seen within an hour, is a `conflict` (unless a VRRP/HSRP virtual address:
   the well-known virtual MAC ranges are recognised).

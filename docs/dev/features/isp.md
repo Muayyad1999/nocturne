@@ -277,7 +277,13 @@ test reads the schema back to keep it that way. TypeScript:
    in the future. An ISP migrating a year of paper invoices into Nocturne
    would otherwise have to enter them as if they were new, which is a worse
    lie than a backdated record. `due_at` may not fall on a day before the
-   day of issue (decision 15).
+   day of issue (decision 15). While the computer's clock is in doubt
+   (`docs/ARCHITECTURE.md`, "What time it is") nothing is dated "today" by
+   itself: an invoice, a payment, a credit note, the first day of a plan or of
+   new terms, and its last day, also by cancelling the account, have to be given
+   their date, or the call is a `conflict` with `details.clock`; no number is
+   used up by it. So is a date that has not come by Nocturne's count, since it
+   may be that count that is behind. The dialogs fill in no day then.
 3. **A plan is counted in whole days of the business's calendar.** A day
    belongs to one agreement: the first day of a plan counts whole whatever
    the hour it was sold at, its last day counts whole, and on the day of an

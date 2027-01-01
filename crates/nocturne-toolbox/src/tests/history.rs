@@ -222,3 +222,48 @@ async fn a_run_interrupted_by_the_process_ending_says_so_instead_of_running_for_
         run["error"]
     );
 }
+
+#[tokio::test]
+async fn a_run_dated_in_a_year_that_has_not_come_pushes_nothing_out() {
+    let lab = support::lab(&[]).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "toolbox", "value": {"keep_runs": 2}}),
+        )
+        .await
+        .unwrap();
+    let now = nocturne_app::util::now_ms();
+    for index in 0..3 {
+        let at = now + 9 * 365 * 86_400_000 + index;
+        record(&lab.app, "dns", &format!("future{index}"), true, at);
+    }
+    record(&lab.app, "dns", "yesterday", true, now - 86_400_000);
+    let port = support::dns_responder([10, 0, 0, 9]).await;
+    lab.app
+        .rpc(
+            "probe.dns",
+            json!({"name": "host9.lab.example", "server": format!("127.0.0.1:{port}")}),
+        )
+        .await
+        .unwrap();
+
+    let kept = lab.app.rpc("probe.history", Value::Null).await.unwrap();
+    let targets: std::collections::BTreeSet<&str> = kept["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "future0",
+            "future1",
+            "future2",
+            "host9.lab.example",
+            "yesterday"
+        ]
+        .into()
+    );
+}
