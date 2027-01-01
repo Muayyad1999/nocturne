@@ -134,6 +134,10 @@ pub trait Call: Send + Sync {
     /// Whoever writes this makes the bytes with [`Request::bytes`], fetching
     /// the secrets it names at that moment, and signs where
     /// [`Request::sign`] says [`Sign::Http`](crate::Sign::Http).
+    ///
+    /// A signed one goes on to its end also when nobody waits for it any
+    /// longer. A refusal that arrives where nobody listens is a wrong try that
+    /// this crate never hears of, and the device counts it.
     async fn call(&self, to: &Address, ask: &Request) -> Result<Reply, NoAnswer>;
 
     /// One use of the login at the time `created` of the camera's clock, made

@@ -185,7 +185,9 @@ impl Device {
         state.clock_read = None;
     }
 
-    /// Asks one question and gives the answer as the device wrote it.
+    /// Asks one question and gives the answer as the device wrote it: a device
+    /// that repeats what went out to it may have a password of ours in it.
+    /// What is to be shown or kept comes from [`Device::value`].
     pub async fn ask(&self, op: Op, args: Args, purpose: Purpose) -> Result<Element, Failure> {
         let answer = self.answer(op, args, purpose).await?;
         Ok((*answer).clone())

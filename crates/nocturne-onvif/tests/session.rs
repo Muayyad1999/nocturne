@@ -242,6 +242,28 @@ async fn a_clock_that_never_stands_excuses_one_refusal_and_no_more() {
     assert_eq!(signed, 2);
 }
 
+/// How many questions went out with a login.
+fn signed(camera: &Camera) -> usize {
+    let asked = camera.asked();
+    asked.iter().filter(|a| !a.signed.is_empty()).count()
+}
+
+/// Asks, and leaves when the refusal is there and is about to be looked into.
+async fn walks_away(camera: &Camera, device: &Device, op: Op) {
+    let before = signed(camera);
+    let mut asking = Box::pin(read(device, op));
+    for _ in 0..40 {
+        if signed(camera) > before {
+            break;
+        }
+        let once =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(asking.as_mut().poll(cx).is_ready()));
+        if once.await {
+            break;
+        }
+    }
+}
+
 /// A screen that is closed while the refusal is looked into, and opened again,
 /// and again: the tries are counted although nobody waited for the answer.
 #[tokio::test]
@@ -249,28 +271,50 @@ async fn a_refusal_nobody_waits_for_is_counted_all_the_same() {
     let camera = Camera::new(Login::Token);
     let device = Device::meet(camera.clone()).await;
     camera.with(|state| state.password = "another".to_owned());
-    let signed = || {
-        let asked = camera.asked();
-        asked.iter().filter(|a| !a.signed.is_empty()).count()
-    };
     for _ in 0..4 {
-        let before = signed();
-        let mut asking = Box::pin(read(&device, Op::GetUsers));
-        // Until the refusal is there and the clock is about to be looked at.
-        for _ in 0..40 {
-            if signed() > before {
-                break;
-            }
-            let once = std::future::poll_fn(|cx| {
-                std::task::Poll::Ready(asking.as_mut().poll(cx).is_ready())
-            });
-            if once.await {
-                break;
-            }
-        }
+        walks_away(&camera, &device, Op::GetUsers).await;
     }
-    assert_eq!(signed(), 2);
+    assert_eq!(signed(&camera), 2);
     assert!(device.stopped().is_some());
+}
+
+/// Somebody left before it was known why he was refused. Until that is known
+/// three more questions are one try, although this login was good once.
+#[tokio::test]
+async fn while_a_login_is_in_doubt_only_one_question_tries_it() {
+    let camera = Camera::new(Login::Digest);
+    camera.says(Op::GetNTP, recorded("ntp"));
+    let device = Device::meet(camera.clone()).await;
+    read(&device, Op::GetNTP).await.unwrap();
+    camera.with(|state| state.password = "another".to_owned());
+    camera.forget();
+    walks_away(&camera, &device, Op::GetUsers).await;
+    assert_eq!(signed(&camera), 1);
+    let (a, b, c) = tokio::join!(
+        read(&device, Op::GetDNS),
+        read(&device, Op::GetNetworkInterfaces),
+        read(&device, Op::GetNetworkProtocols),
+    );
+    assert!([a, b, c].iter().all(Result::is_err));
+    assert_eq!(signed(&camera), 2, "{:?}", camera.ops());
+}
+
+/// The login was good after that, so the refusal somebody left behind was none
+/// of the password. Another one next week is the first again.
+#[tokio::test]
+async fn a_login_that_works_wipes_out_a_refusal_left_behind() {
+    let camera = Camera::new(Login::Digest);
+    camera.says(Op::GetNTP, recorded("ntp"));
+    for op in [Op::GetUsers, Op::GetDNS] {
+        camera.says(op, fault("NotAuthorized", "not for an operator"));
+    }
+    let device = Device::meet(camera.clone()).await;
+    for op in [Op::GetUsers, Op::GetDNS] {
+        read(&device, Op::GetNTP).await.unwrap();
+        walks_away(&camera, &device, op).await;
+        assert_eq!(device.stopped(), None, "{op:?}");
+    }
+    read(&device, Op::GetNTP).await.unwrap();
 }
 
 /// It tells its time only after it has refused: the login it refused was made
@@ -439,6 +483,10 @@ async fn an_account_that_may_not_do_one_thing_keeps_the_rest() {
     read(&device, Op::GetUsers).await.unwrap_err();
     assert_eq!(camera.ops(), []);
     read(&device, Op::GetNTP).await.unwrap();
+    // Until somebody says that the account was given more.
+    device.try_again();
+    camera.says(Op::GetUsers, users());
+    read(&device, Op::GetUsers).await.unwrap();
 
     // The password was changed meanwhile: then everything is refused, and
     // after one look at that nothing more is signed.
