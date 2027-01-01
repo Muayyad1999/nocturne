@@ -109,7 +109,7 @@ Baseline: 61 unit tests green, clippy clean, fmt clean (before any change).
 - `cli.unsolicited` patterns (new, optional): log lines a console prints by itself.
 - Neighbor.remote_interface is NOT canonicalised (another device's port; compare with ifname::same).
 - IOS speed_bps only from the negotiated speed (never the BW figure); `reload cancel` is a change.
-- RouterOS: no `guard` (Safe Mode is interactive only), `newline: "\r"`, pager key `d` (dump),
+- RouterOS: no `guard` (Safe Mode is interactive only), `newline: "\r"`, pager key space (`d`, "dump", writes a file on the router),
   username suffix `+ct511w4098h` is put on by `connect::cli` for SSH (app layer), not by `open`.
 - Probing an unidentified device uses `generic`, whose Enter is a line feed; when the SSH
   identification string or the login screen names a platform, that platform's `newline` is used.

@@ -730,7 +730,7 @@ async fn a_real_router_is_read_whole_over_ssh() {
             "[admin@Kuliyya-\\D9\\83\\D9\\84\\D9\\8A\\D8\\A9] > ",
             14,
             // The address of an interface whose name cannot be read back.
-            Some("the first `v,lan=5, 10.50.0.1/24`"),
+            Some("address=10.50.0.1/24 network=10.50.0.0 interface=v,lan=5 x"),
         ),
         (
             "chr-6.49.17",
