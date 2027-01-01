@@ -1,0 +1,58 @@
+[
+ {
+  "name": "names: the blank a switch prints is lost",
+  "file": "crates/nocturne-drivers/src/ifname.rs",
+  "old": "        second.end\n    } else {\n        first.end\n    };",
+  "new": "        first.end\n    } else {\n        first.end\n    };",
+  "test": "cargo test -p nocturne-changes --test names -- a_switch_that_prints_a_blank"
+ },
+ {
+  "name": "session: a commit in the middle is a line like another",
+  "file": "crates/nocturne-changes/src/meant.rs",
+  "old": "        if config.commit.iter().any(|commit| is(commit, false)) {",
+  "new": "        if false && config.commit.iter().any(|commit| is(commit, false)) {",
+  "test": "cargo test -p nocturne-changes --test names -- a_commit_in_the_middle"
+ },
+ {
+  "name": "session: what throws the candidate away is sent",
+  "file": "crates/nocturne-changes/src/meant.rs",
+  "old": "            .any(|abort| !is_leave(abort) && is(abort, false))",
+  "new": "            .any(|abort| is_leave(abort) && is(abort, false) && false)",
+  "test": "cargo test -p nocturne-changes --lib -- what_a_session_does"
+ },
+ {
+  "name": "way back: one line that cannot be typed stops all of it",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "let (commands, cannot) = typed::way_back(way.commands, &cli.platform, &run.hide);",
+  "new": "let (commands, cannot) = (way.commands, Vec::<String>::new());",
+  "test": "cargo test -p nocturne-changes --test names -- a_line_that_cannot_be_typed"
+ },
+ {
+  "name": "way back: a line left out is not named",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "                if let Some(said) = typed::lost_warning(&cannot, &device) {",
+  "new": "                if let Some(said) = typed::lost_warning(&cannot, &device).filter(|_| false) {",
+  "test": "cargo test -p nocturne-changes --test names -- a_line_that_cannot_be_typed"
+ },
+ {
+  "name": "words: proxy is proxy-arp cut short",
+  "file": "crates/nocturne-changes/src/phrases.rs",
+  "old": "nat|poll|proxy|queue",
+  "new": "nat|poll|queue",
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "words: up is uplinkfast cut short",
+  "file": "crates/nocturne-changes/src/abbrev.rs",
+  "old": "    \"up\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "sections: numbering an access list opens one",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "(?:log-update|logging|resequence) |",
+  "new": "(?:log-update|logging) |",
+  "test": "cargo test -p nocturne-drivers --lib -- sections_and_global_commands"
+ }
+]
