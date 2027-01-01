@@ -1,7 +1,7 @@
 //! Things: made, changed, put somewhere, taken out of service, removed.
 
 use nocturne_app::util::new_id;
-use nocturne_cabling::ident::{Names, Ref, Sockets, same_name};
+use nocturne_cabling::ident::{self, Names, Ref, Sockets, same_name};
 use nocturne_cabling::model::{At, Body, End, Gear, GearState, MAX_UNITS, PlaceKind};
 use nocturne_cabling::op::{Cables, GearOp, Op, PutGear, RemoveGear, RetireGear, SaveGear};
 use nocturne_cabling::rules::{Code, Problem};

@@ -4,7 +4,7 @@
 //! into the audit trail too, which nobody can rewrite. For the same reason it
 //! never has the name of a person to call.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use nocturne_cabling::ident::{Names, Ref, RefKind};
 use nocturne_cabling::model::{Body, Row};
@@ -348,10 +348,11 @@ impl Says<'_> {
     /// Which fields, where that can still be read.
     fn fields(&self, all: &[&Ref]) -> String {
         let mut fields: BTreeSet<String> = BTreeSet::new();
+        let all: HashSet<&Ref> = all.iter().copied().collect();
         for change in self
             .changes
             .iter()
-            .filter(|change| all.contains(&&change.of))
+            .filter(|change| all.contains(&change.of))
         {
             fields.extend(fields_that_differ(
                 change.before.as_ref().map(|row| &row.body),

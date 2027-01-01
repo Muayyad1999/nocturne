@@ -202,7 +202,7 @@ mod tests {
         assert_eq!(lists.of(&None), [1, 3]);
         lists.take(&None, &1);
         lists.take(&None, &3);
-        assert!(lists.0.is_empty());
+        assert_eq!(lists.0.len(), 0);
         assert_eq!(lists.of(&Some("nothing".into())), [0_u32; 0]);
     }
 }

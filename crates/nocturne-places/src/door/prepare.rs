@@ -7,18 +7,18 @@ use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Names, Ref, RefKind};
 use nocturne_cabling::model::{How, Who};
-use nocturne_cabling::op::{MAX_OPS, Op, PlaceOp};
+use nocturne_cabling::op::{GearOp, MAX_OPS, Op, PlaceOp};
 use nocturne_cabling::rules::{Code, Level, clean_name, clean_note};
 use serde_json::{Map, Value, json};
 
 use super::forget::Forgetting;
-use super::sites::{self, Sites};
+use super::sites::{self, Fill, Sites};
 use super::step::{self, Sent, Why};
 use super::types::{Applied, AppliedOp, Request, Status, day};
 use super::{Make, hash, too_many};
 use crate::ops::{self, Moment, Outcome, Ran, SecretMove};
 use crate::out::Caller;
-use crate::picture::{Change, Draft, Picture};
+use crate::picture::{Change, Draft, Picture, View};
 use crate::secret::Text;
 use crate::settings::{self, PlacesSettings};
 
@@ -204,8 +204,11 @@ pub(super) async fn list(
         app,
         &base,
         &mut draft,
-        request.fill_site,
-        settings.fill_site,
+        Fill {
+            asked: request.fill_site,
+            ticked: settings.fill_site,
+            named: &put_somewhere(request, &outcomes),
+        },
     )
     .await?;
     let mut prepared = Prepared::of(base, draft, caller.who.clone(), moment.at);
@@ -219,6 +222,13 @@ pub(super) async fn list(
             prepared.draft.view(),
         ),
     };
+    if prepared.title.is_empty() && !sites.writes.is_empty() {
+        prepared.title = format!(
+            "Filled the Site of {}",
+            ops::counted(sites.writes.len(), "device")
+        );
+    }
+    only_filled(&sites, prepared.draft.view(), &mut outcomes);
     prepared.how = request.how;
     prepared.sent = request.at.map(|at| Sent {
         at,
@@ -263,6 +273,47 @@ pub(super) async fn list(
     prepared.sites = sites;
     prepared.answer = answer;
     Ok(prepared)
+}
+
+/// The devices that were put where they are now, whether or not they were
+/// there before: whoever ticks *fill the Site* afterwards means those, too.
+fn put_somewhere(request: &Request, outcomes: &[Outcome]) -> Vec<Ref> {
+    request
+        .items
+        .iter()
+        .zip(outcomes)
+        .filter(|(item, outcome)| {
+            outcome.status != Status::Stopped
+                && match &item.op {
+                    Op::Gear(GearOp::Put(_)) => true,
+                    Op::Gear(GearOp::Save(op)) => op.set.get("place").is_some(),
+                    _ => false,
+                }
+        })
+        .flat_map(|(_, outcome)| outcome.of.iter().cloned())
+        .collect()
+}
+
+/// Nothing that is written here is different, and the inventory is: that is
+/// not *the same*, unless another operation of the list did it already.
+fn only_filled(sites: &Sites, view: View<'_>, outcomes: &mut [Outcome]) {
+    let mut filled: HashSet<Ref> = sites
+        .writes
+        .iter()
+        .map(|write| view.thing_of(&write.device_id))
+        .collect();
+    for outcome in outcomes.iter() {
+        if outcome.status != Status::Same {
+            for of in &outcome.of {
+                filled.remove(of);
+            }
+        }
+    }
+    for outcome in outcomes {
+        if outcome.status == Status::Same && outcome.of.iter().any(|of| filled.remove(of)) {
+            outcome.status = Status::Changed;
+        }
+    }
 }
 
 fn whys(given: &BTreeMap<usize, String>, outcomes: &[Outcome]) -> Vec<Why> {
