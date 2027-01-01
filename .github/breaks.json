@@ -1,0 +1,44 @@
+[
+ {
+  "name": "one switch that stayed down speaks for all that went down with it",
+  "file": "crates/nocturne-ops/src/sheet.rs",
+  "old": ".filter(|part| part.to == Some(work.until))",
+  "new": ".filter(|part| part.to.is_some())",
+  "test": "cargo test -p nocturne-ops --lib -- an_outage_that_reaches_out_of_its_window_is_told_once"
+ },
+ {
+  "name": "only an outage that reaches out at both ends is cut",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "if !early && !late {",
+  "new": "if !early || !late {",
+  "test": "cargo test -p nocturne-ops --lib -- an_outage_partly_outside_its_window_is_cut_where_the_window_begins_and_ends"
+ },
+ {
+  "name": "hours outside a window are planned work",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "if !early && !late {",
+  "new": "if true {",
+  "test": "cargo test -p nocturne-ops --test handover -- an_outage_partly_outside_its_window_is_told_once"
+ },
+ {
+  "name": "a login four minutes later is another cut",
+  "file": "crates/nocturne-ops/src/handover.rs",
+  "old": "slowest = slowest.max(analysis.asked_every_ms);",
+  "new": "slowest = slowest.max(0);",
+  "test": "cargo test -p nocturne-ops --test handover -- a_device_that_is_only_logged_in_to_is_told_by_its_logins"
+ },
+ {
+  "name": "an outage of a device seen by its logins begins where the look back does",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "let slot = series.bucket_ms.max(analysis.asked_every_ms);",
+  "new": "let slot = series.bucket_ms;",
+  "test": "cargo test -p nocturne-ops --test handover -- a_device_that_is_only_logged_in_to_is_told_by_its_logins"
+ },
+ {
+  "name": "polls asked for by hand make an outage longer than the time that passed",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": "if outage.down_ms > passed + series.bucket_ms {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-ops --lib -- a_poll_asked_for_by_hand_adds_no_time_to_an_outage"
+ }
+]
