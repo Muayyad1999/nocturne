@@ -29,6 +29,7 @@ pub mod collected;
 pub mod conflicts;
 pub mod db;
 pub mod model;
+pub mod names;
 pub mod net;
 pub mod portability;
 pub mod prefixes;
@@ -38,4 +39,5 @@ pub mod vlans;
 /// Register this feature's settings, tables, RPC methods and watcher.
 pub fn init(builder: &mut nocturne_app::AppBuilder) {
     api::init(builder);
+    names::init(builder);
 }
