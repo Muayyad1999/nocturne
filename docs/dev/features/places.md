@@ -200,6 +200,10 @@ what is registered with what is marked), and what is about people (contacts, who
 sits where, own fields of kind *person*) is taken out of an answer in one place,
 which says so (`left_out`).
 
+The assistant reaches none of them: all fifteen are on the never-reachable list
+(`nocturne-assistant/src/tools/boundary.rs`). Those that only read move to the
+allowed list together with the tool that looks places up.
+
 ## Settings
 
 Section `places`, checked when it is written, unknown keys refused; the whole

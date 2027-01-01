@@ -60,6 +60,8 @@ pub struct ThingRow {
     pub belongs: OtherOwner,
     #[serde(skip_serializing_if = "is_in_place")]
     pub standing: GearState,
+    /// Somebody wrote "do not touch" on it. Why stands on its own page.
+    pub keep_off: bool,
     pub basis: Basis,
 }
 
@@ -87,6 +89,7 @@ impl ThingRow {
             state: view.state(of, now),
             belongs: gear.map(|gear| gear.belongs).unwrap_or_default(),
             standing: gear.map(|gear| gear.state).unwrap_or_default(),
+            keep_off: gear.is_some_and(|gear| gear.rec.keep_off.is_some()),
             basis: basis_of(view, of),
         }
     }
