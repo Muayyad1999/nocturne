@@ -1,0 +1,86 @@
+[
+ {
+  "name": "WinBox is nobody",
+  "file": "crates/nocturne-logs/src/rules/builtin.rs",
+  "old": "(?:(?:[^\\s:@()]*\\()?(?P<via>[a-z][\\w-]*)\\)?:)?",
+  "new": "(?:(?P<via>[a-z][\\w-]*):)?",
+  "test": "cargo test -p nocturne-logs --test routeros -- a_change_names a_comment_does"
+ },
+ {
+  "name": "a comment that quotes hides the change",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "command.is_none_or(|command| said.start() < command)",
+  "new": "(command.is_none() || said.start() > 0)",
+  "test": "cargo test -p nocturne-logs --test routeros -- a_comment_does"
+ },
+ {
+  "name": "a caller's name is the router's word",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "said(\"client\") || said(\"caller\")",
+  "new": "said(\"client\")",
+  "test": "cargo test -p nocturne-logs --test routeros -- what_a_stranger"
+ },
+ {
+  "name": "a line break ends the quotation",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "r\"(?s)^(?:.*? )??(?:(?P<login>",
+  "new": "r\"^(?:.*? )??(?:(?P<login>",
+  "test": "cargo test -p nocturne-logs --test routeros -- what_a_stranger"
+ },
+ {
+  "name": "the next page begins after the moment, not after the line",
+  "file": "crates/nocturne-logs/src/db.rs",
+  "old": "AND (l.ts, l.id) > (?3, ?4)",
+  "new": "AND l.ts > ?3 AND ?4 = ?4",
+  "test": "cargo test -p nocturne-logs --lib -- db::"
+ },
+ {
+  "name": "two pulls at once do not wait for each other",
+  "file": "crates/nocturne-logs/src/pull.rs",
+  "old": "state.pulling.lock();",
+  "new": "();",
+  "test": "cargo test -p nocturne-logs --test routeros -- two_people"
+ },
+ {
+  "name": "a linkUp that says down clears",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": "(!kept_open).then_some(Hit::Opposite(groups))",
+  "new": "(!kept_open || true).then_some(Hit::Opposite(groups))",
+  "test": "cargo test -p nocturne-logs --test routeros -- a_port_switched_on"
+ },
+ {
+  "name": "of two names that would be written alike the first is taken",
+  "file": "crates/nocturne-logs/src/attribute.rs",
+  "old": "fits.next().is_none().then(|| only.clone())",
+  "new": "Some(only.clone())",
+  "test": "cargo test -p nocturne-logs --test routeros --lib"
+ },
+ {
+  "name": "version 1: the two interfaces change places",
+  "file": "crates/nocturne-netprobe/src/flow/decode.rs",
+  "old": "                input_if: u32::from(be16(&record[12..14])),\n                output_if: u32::from(be16(&record[14..16])),\n                src_as: 0,",
+  "new": "                input_if: u32::from(be16(&record[14..16])),\n                output_if: u32::from(be16(&record[12..14])),\n                src_as: 0,",
+  "test": "cargo test -p nocturne-netprobe --lib -- flow::"
+ },
+ {
+  "name": "a time of day just after midnight is today's",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "(since_midnight.num_seconds() < JUST_AFTER_MIDNIGHT).then(|| wall - Duration::days(1))",
+  "new": "(since_midnight.num_seconds() < JUST_AFTER_MIDNIGHT).then_some(wall)",
+  "test": "cargo test -p nocturne-logs --lib -- routeros::"
+ },
+ {
+  "name": "the scheduler is nobody",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": "[\"script\", \"scheduler\"].into_iter()",
+  "new": "[\"script\"].into_iter()",
+  "test": "cargo test -p nocturne-logs --test routeros -- a_change_names"
+ },
+ {
+  "name": "a cut line is no change",
+  "file": "crates/nocturne-logs/src/rules/builtin.rs",
+  "old": " \\((?:[/*)].*)?)$\"",
+  "new": " \\((?:[/*)].*)?\\))$\"",
+  "test": "cargo test -p nocturne-logs --test routeros -- a_change_names"
+ }
+]
