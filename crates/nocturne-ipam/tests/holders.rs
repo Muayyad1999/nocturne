@@ -1016,6 +1016,20 @@ async fn nobody_hears_of_a_conflict_twice_when_insights_has_said_it() {
         vec![finding("10.10.10.1", "open"), finding(ADDRESS, "resolved")];
     network.ok("ipam.sync", json!({})).await;
     assert_eq!(noted(&neighbours.raised).len(), 1);
+
+    // Nor one about an address that begins like it.
+    *noted(&neighbours.findings) = vec![finding(ADDRESS, "open")];
+    let shorter = "10.10.10.10";
+    for (at, mac) in [(120, LAPTOP), (115, READER), (110, LAPTOP), (105, READER)] {
+        network
+            .arp("DS1", minutes_ago(at), &[(shorter, mac, "0")])
+            .await;
+    }
+    let raised = noted(&neighbours.raised).clone();
+    assert_eq!(
+        raised.last().expect("one more")["dedup_key"],
+        format!("ipam:duplicate_ip:{shorter}")
+    );
 }
 
 #[tokio::test]
