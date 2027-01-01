@@ -350,3 +350,47 @@ async fn a_hostile_name_is_plain_text_everywhere() {
         4
     );
 }
+
+/// A row that a newer version wrote is no row here, and still has its name
+/// and its socket: in the tables nobody else gets them.
+#[tokio::test]
+async fn what_an_unreadable_row_has_is_taken_and_said_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "gear.save", "name": "SW-1", "kind": "switch", "ports": "8p", "place": "Closet 2A"},
+            {"op": "gear.save", "name": "SW-2", "kind": "switch", "ports": "8p", "place": "Closet 2A"},
+            {"op": "cable.connect", "a": "SW-1 1", "b": "SW-2 1"},
+        ]))
+        .await;
+    world
+        .app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE places_record SET body = '{\"kind\": 7}'
+                 WHERE kind = 'cable' OR slot LIKE 'name:%closet%'",
+                [],
+            )
+        })
+        .unwrap();
+    let world = world.restarted(dir.path()).await;
+    let list = world.ask("places.list", json!({})).await;
+    assert_eq!(list["unreadable"].as_array().unwrap().len(), 2, "{list}");
+
+    for op in [
+        json!({"op": "place.save", "name": "Closet 2A", "kind": "closet", "parent": "Building B"}),
+        json!({"op": "cable.connect", "a": "SW-1 1", "b": "SW-2 2"}),
+    ] {
+        let err = world.refused("places.apply", json!({"ops": [op]})).await;
+        assert_eq!(err.code, "conflict", "{err}");
+        assert!(err.message.contains("cannot read"), "{err}");
+    }
+    // What is in the place that cannot be read can still be written about.
+    world
+        .write(json!([{"op": "gear.save", "ref": "SW-1", "notes": "the left one"}]))
+        .await;
+    world.app.shutdown();
+}

@@ -478,3 +478,97 @@ async fn an_undo_says_that_it_cannot_bring_a_text_back() {
         .await;
     assert_eq!(listed["total"], 0, "{listed}");
 }
+
+async fn set(world: &World, of: &str, name: &str, text: &str) {
+    world
+        .ask(
+            "places.secret.set",
+            json!({"ref": of, "name": name, "text": text}),
+        )
+        .await;
+}
+
+/// Three records of one building, made one in a single list: the code goes
+/// all the way, and is at none of the two that are gone.
+#[tokio::test]
+async fn a_code_goes_all_the_way_through_two_merges_of_one_list() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "place.save", "name": "B-Block", "kind": "building"},
+            {"op": "place.save", "name": "Block B", "kind": "building"},
+        ]))
+        .await;
+    set(&world, "B-Block", "Door code", "FARTEXT-1").await;
+    world
+        .write(json!([
+            {"op": "place.merge", "keep": "Block B", "drop": "B-Block"},
+            {"op": "place.merge", "keep": "Building B", "drop": "Block B"},
+        ]))
+        .await;
+    let shown = world
+        .ask("places.secret.show", json!({"ref": "Building B"}))
+        .await;
+    assert_eq!(shown["text"], "FARTEXT-1");
+    let left = kept_texts(&world);
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+#[tokio::test]
+async fn a_code_goes_with_the_place_it_was_merged_into_in_the_same_list() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .one(json!({"op": "place.save", "name": "B-Block", "kind": "building"}))
+        .await;
+    set(&world, "B-Block", "Door code", "FARTEXT-1").await;
+    world
+        .write(json!([
+            {"op": "place.merge", "keep": "Building C", "drop": "B-Block"},
+            {"op": "place.remove", "ref": "Building C"},
+        ]))
+        .await;
+    let left = kept_texts(&world);
+    assert!(
+        left.is_empty(),
+        "no record names it, and nobody would ever find it: {left:?}"
+    );
+}
+
+/// A refusal is shown, and written into the log. Whoever sends a code as a
+/// number must not find it there.
+#[tokio::test]
+async fn a_code_sent_as_a_number_is_not_in_the_refusal() {
+    let world = World::new();
+    world.campus().await;
+    for sent in [json!(471_147), json!([471_147]), json!({"code": "471147"})] {
+        let err = world
+            .refused(
+                "places.secret.set",
+                json!({"ref": "Building B", "text": sent}),
+            )
+            .await;
+        assert_eq!(err.code, "invalid");
+        assert!(!err.to_string().contains("471147"), "{err}");
+        assert!(err.message.contains("as text"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn taking_back_a_new_code_says_first_that_its_text_is_gone_then() {
+    let world = World::new();
+    world.campus().await;
+    world.device("PRN-1").await;
+    for of in ["Building C", "PRN-1"] {
+        set(&world, of, "PIN", "1111").await;
+        let step = world.history(json!({"limit": 1})).await[0]["step"].clone();
+        let shown = world
+            .ask("places.undo", json!({"step": step, "dry_run": true}))
+            .await;
+        assert_eq!(shown["for_good"], json!([format!("“PIN” of {of}")]));
+        assert_eq!(kept_texts(&world).len(), 1, "a preview takes nothing away");
+        world.ask("places.undo", json!({"step": step})).await;
+        assert!(kept_texts(&world).is_empty());
+    }
+}
