@@ -363,9 +363,11 @@ function OpenDrawer({
 
   /**
    * Closes the form. A login that was made in it and that no device uses in
-   * the end would stay in the vault, where nobody knows what it is for.
+   * the end would stay in the vault, where nobody knows what it is for. While
+   * the device is being saved nobody can say yet whether it will use one.
    */
   const leave = async (now = stored) => {
+    if (saving) return onClose();
     const used = new Set(
       [now, ...devices].flatMap((each) =>
         each ? [each.credential_id, each.monitor.snmp_credential_id] : [],
@@ -753,7 +755,11 @@ function OpenDrawer({
                 Ping it
               </Button>
             )}
-            <p className={styles.testHint}>{nobody ? 'It has no address, so there is nobody to ask.' : checkHint(check, unsaved, editing, canPing)}</p>
+            <p className={styles.testHint}>
+              {nobody
+                ? 'It has no address, so there is nobody to ask.'
+                : checkHint(check, unsaved, editing, canPing)}
+            </p>
           </div>
           <div ref={answerRef} className={styles.answer}>
             {testing && <TestResultPending />}
@@ -869,8 +875,8 @@ function NoAddress() {
         <p>
           What it is doing is seen on the map: “Links drawn by hand” on{' '}
           <Link to={destination('topology').path}>{destination('topology').label}</Link> draws it on
-          the port of the managed switch it hangs on. That port is what
-          can be watched: whether the link is up, its traffic and its errors.
+          the port of the managed switch it hangs on. That port is what can be watched: whether the
+          link is up, its traffic and its errors.
         </p>
         <p>
           How to tell: a socket marked CONSOLE, or a light marked SYS that is on or blinks, means

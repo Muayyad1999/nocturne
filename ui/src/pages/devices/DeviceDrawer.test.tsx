@@ -473,6 +473,20 @@ describe('an open form', () => {
     expect(document.body.textContent).not.toContain('Keep the login');
   });
 
+  it('asks nothing about a login while the device that will use it is being saved', async () => {
+    answers['devices.create'] = () => new Promise(() => {});
+    await show();
+    await type('Address', '10.0.4.2');
+    await type('Connection', 'none');
+    await flip(SNMP);
+    await type('Community', 'campusread');
+    await press('Save this login');
+    await press('Add device');
+    await key('Escape');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain('Keep the login');
+  });
+
   it('asks nothing about a login that another device took meanwhile', async () => {
     await show();
     await type('Address', '10.0.4.2');
