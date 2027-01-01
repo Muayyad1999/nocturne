@@ -255,6 +255,30 @@ describe('the strip', () => {
     expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it('an acknowledgement that fails after its dialog was closed is not lost without a word', async () => {
+    await startScreen();
+    const refusal = async (error: RpcError) => {
+      let refuse = () => {};
+      engine.answers['alerts.ack'] = new Promise((_, reject) => (refuse = () => reject(error)));
+      await announce(firing({ title: 'Core switch is not answering' }), 1_000);
+      act(() => button('Acknowledge…', strip()!).click());
+      act(() => button('Acknowledge', dialog()!).click());
+      act(() => button('Cancel', dialog()!).click());
+      await act(async () => {
+        refuse();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      return useToasts.getState().toasts.map(({ tone, title, description }) => [tone, title, description]);
+    };
+    // Somebody else was first, or it is over: nobody has to do anything, and the strip lets go of it.
+    expect(await refusal(new RpcError('conflict', 'that alert has already resolved', undefined))).toEqual([]);
+    expect(strip()).toBeNull();
+    expect(await refusal(new RpcError('unavailable', 'Nocturne cannot be reached', undefined))).toEqual([
+      ['error', 'Not acknowledged: Core switch is not answering', 'Nocturne cannot be reached'],
+    ]);
+    expect(strip()).not.toBeNull();
+  });
+
   it('a press in the half second after the line changed does nothing', async () => {
     const started = await startScreen();
     const first = firing({ severity: 'high', title: 'Uplink errors' });
@@ -297,6 +321,8 @@ describe('the strip', () => {
     expect(strip()?.textContent).not.toContain('made no sound');
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(strip()?.textContent).toContain('1 alert made no sound: too many at once');
+    // Where the window is narrow the alert's name needs the room of the reason, which is the tooltip then.
+    expect(strip()?.querySelector('[title="1 alert made no sound: too many at once"] > span')?.textContent).toBe(': too many at once');
     act(() => button('Dismiss here', strip()!).click());
     expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced' });
     await act(() => vi.advanceTimersByTimeAsync(600));
