@@ -1,0 +1,51 @@
+[
+ {
+  "name": "a skip goes past the secret that stands there",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": ".filter(|far| self.spelled[*far].said.len() > alike)",
+  "new": ".filter(|far| self.spelled[*far].said.len() > 0)",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "the walk stops at the first secret though it leaves its key",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if one.stays == 0 {",
+  "new": "if one.stays < usize::MAX {",
+  "test": "cargo test -p nocturne-drivers --lib -- collect::tests"
+ },
+ {
+  "name": "the menu's word must have the same case",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "let (text, word) = (text.to_ascii_lowercase(), word.to_ascii_lowercase());",
+  "new": "let (text, word) = (text.to_string(), word.to_string());",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a condition on a step that is no radio's passes",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "(\"for\", step.only_for.is_some()),",
+  "new": "(\"for\", false),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "absent on a step that is no radio's passes",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "(\"absent\", !step.absent.is_empty()),",
+  "new": "(\"absent\", false),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a field that could not be worked out is called a silent radio as well",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "&& mapped.field_errors == 0",
+  "new": "&& mapped.field_errors < usize::MAX",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a listing's second answer is read only to its first line",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": ".find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))",
+  "new": ".take(1).find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ }
+]
