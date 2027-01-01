@@ -198,6 +198,61 @@ fn nothing_is_shown_before_the_first_whole_picture() {
     assert_eq!(reader.unpacker.dropped(), 25);
 }
 
+/// The promise that nothing comes out of order is ours, where the stream says
+/// nothing of it. One picture that breaks it, and it is taken back.
+#[test]
+fn a_picture_shown_before_its_predecessor_takes_the_promise_back() {
+    use camera::h264::{Says, Writer};
+    let mut writer = Writer::new(small(), 25).reordered().says(Says::Nothing);
+    let sent = [
+        (writer.key(&moment(0)), 0),
+        (writer.next(&moment(2)), 2),
+        (writer.between(&moment(1)), 1),
+        (writer.key(&moment(3)), 3),
+        (writer.next(&moment(4)), 4),
+    ];
+    let mut packer = Packer::new(96, 7, 1);
+    let mut reader = Reader::new(H264);
+    for (units, number) in sent {
+        reader.take(&packer.h264(&units, number * 3600));
+    }
+    assert_eq!(reader.frames.len(), 5);
+    let described = |at: usize| reader.frames[at].description.as_ref();
+    let before = described(0).unwrap();
+    assert!(!before.reordered && before.record != before.own_record);
+    assert!((1..3).all(|at| described(at).is_none()));
+    // A decoder can only be told with a picture it can begin with.
+    let after = described(3).unwrap();
+    assert!(after.reordered && after.record == after.own_record);
+    assert_eq!(after.own_record, before.own_record);
+    assert!(described(4).is_none());
+}
+
+#[test]
+fn a_set_that_changes_between_whole_pictures_goes_along_with_its_picture() {
+    let mut film = film_h264();
+    let mut packer = Packer::new(96, 7, 1);
+    let mut reader = Reader::new(H264);
+    // A picture set with the number 5.
+    let new = Bytes::from_static(&[0x68, 0x36, 0x80]);
+    for number in 0..30 {
+        let mut sent = film(number);
+        if number == 3 {
+            sent.insert(0, new.clone());
+        }
+        reader.take(&packer.h264(&sent, number * 3600));
+        let frame = reader.frames.pop().unwrap();
+        let has_it = units(&frame.body).contains(&new.to_vec());
+        assert_eq!(has_it, number == 3, "picture {number}");
+        // What begins with the next whole picture knows it from the start.
+        assert_eq!(frame.description.is_some(), number == 0 || number == 25);
+        if let Some(description) = frame.description {
+            let knows = description.own_record.windows(3).any(|set| set == new);
+            assert_eq!(knows, number == 25);
+        }
+    }
+}
+
 /// Faults seen in recordings of cameras, each made here out of our own film.
 #[test]
 fn what_cameras_make_of_the_standard_is_read_all_the_same() {

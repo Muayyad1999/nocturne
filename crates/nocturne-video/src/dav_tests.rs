@@ -280,6 +280,9 @@ fn a_count_that_runs_over_places_pictures_inside_their_second() {
         // By the second picture the moment is known to half a second.
         assert!((line.moment() - ms).abs() <= if number == 0 { 1000 } else { 700 });
     }
+    // Sound that lies a little before the picture written ahead of it.
+    line.step(119, (119_140_u32 as u16).wrapping_add(65_000));
+    assert_eq!(line.place, 79 * 1500 - 60);
     // A count of something else: then the dates alone count.
     let mut line = Line::default();
     for number in 0..10_i64 {

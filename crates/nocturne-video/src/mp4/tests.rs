@@ -389,6 +389,64 @@ fn a_hole_shows_the_last_picture_and_a_long_one_begins_another_film() {
 }
 
 #[test]
+fn a_piece_that_claims_more_than_it_holds_is_no_piece() {
+    let units = units(H264, false, 110);
+    let (mut file, ends) = in_pieces(&units);
+    let &[.., (end, pictures), _] = &ends[..] else {
+        panic!("{ends:?}");
+    };
+    // The size of its first picture, behind the name, the flags, the count,
+    // the offset and the length of time.
+    let run = file[end..].windows(4).position(|name| name == b"trun");
+    let size = end + run.unwrap() + 4 + 4 + 4 + 4 + 4;
+    file[size..size + 4].copy_from_slice(&5_000_000_u32.to_be_bytes());
+    let made = finish(&mut Cursor::new(file.clone())).unwrap();
+    assert_eq!(made.pictures, pictures);
+    assert_eq!(made.lost, (file.len() - end) as u64);
+}
+
+#[test]
+fn sound_stands_where_it_was_heard_before_and_behind_a_hole() {
+    // Plain sound that begins later than the pictures.
+    let all = units(H264, true, 75);
+    let late = |unit: &&Unit| unit.kind != Kind::Sound || unit.stream_us > 700_000;
+    let places = |units: &[Unit]| -> Vec<i64> {
+        let sound = units.iter().filter(|unit| unit.kind == Kind::Sound);
+        sound.map(|unit| unit.stream_us).collect()
+    };
+    let heard: Vec<Unit> = all.iter().filter(late).cloned().collect();
+    let mut clip = begun(&all);
+    assert!(heard.iter().all(|unit| clip.push(unit).unwrap()));
+    let read_back = places(&read(clip.finish().unwrap().0.into_inner()));
+    let (first, expected) = (read_back[0], places(&heard)[0]);
+    assert!((first - expected).abs() < 1000, "{first} {expected}");
+
+    // AAC, 64 ms a unit, with more than a second missing in the middle.
+    let aac = crate::sound::aac(&[0x14, 0x08]).unwrap();
+    let sound = (0..10).chain(30..40).map(|number: i64| Unit {
+        kind: Kind::Sound,
+        stream_us: number * 64_000,
+        description: None,
+        body: vec![number as u8; 20].into(),
+        ..all[0].clone()
+    });
+    let mut mixed: Vec<Unit> = pictures(&all).into_iter().cloned().collect();
+    mixed.extend(sound);
+    mixed.sort_by_key(|unit| unit.stream_us);
+    let setup = description(&all, Kind::Key).unwrap();
+    let start = Start::new(noon());
+    let mut clip = Clip::begin(Memory::default(), start, &setup, Some(&aac)).unwrap();
+    assert!(mixed.iter().all(|unit| clip.push(unit).unwrap()));
+    let read_back = read(clip.finish().unwrap().0.into_inner());
+    assert_eq!(places(&read_back), places(&mixed));
+    let bodies = |units: &[Unit]| -> Vec<u8> {
+        let sound = units.iter().filter(|unit| unit.kind == Kind::Sound);
+        sound.map(|unit| unit.body[0]).collect()
+    };
+    assert_eq!(bodies(&read_back), bodies(&mixed));
+}
+
+#[test]
 fn another_size_begins_another_film_and_documents_are_left_out() {
     let units = units(H264, false, 30);
     let mut clip = begun(&units);

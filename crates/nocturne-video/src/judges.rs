@@ -160,6 +160,8 @@ fn run(program: &str, arguments: &[&str]) -> Option<Vec<u8>> {
     let said: Vec<&str> = said
         .lines()
         .filter(|line| !line.contains("deprecated pixel format used"))
+        // One channel has no other layout than mono.
+        .filter(|line| !line.contains("Guessed Channel Layout: mono"))
         // While it finds out what is in a file it steps over the data of a
         // JPEG by its length without the bytes that were put in, and passes
         // the end where only one was. Decoding, it finds it.
