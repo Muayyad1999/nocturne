@@ -1,0 +1,490 @@
+//! Where the secrets of a text stand.
+//!
+//! Every rule reads the text as it came and says which part of it is a
+//! secret; the parts are then made one list, in order, without overlaps.
+//! Nothing is replaced here.
+
+use std::ops::Range;
+
+use regex::Regex;
+
+use super::TOKEN;
+use super::rules::{BUILTIN, Sure, WORTH_A_LOOK, is_one};
+
+/// The secrets in `text`: ranges in order that do not touch each other.
+pub(super) fn find(text: &str, extra: &[Regex]) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for rule in extra {
+        by_rule(rule, Sure::Word, text, &mut |span| found.push(span));
+    }
+    let candidates = Candidates::of(text);
+    if !candidates.text.is_empty() {
+        for rule in BUILTIN.iter() {
+            by_rule(&rule.regex, rule.sure, &candidates.text, &mut |span| {
+                found.push(candidates.original(span));
+            });
+        }
+    }
+    blocks::find(text, &mut found);
+    settle(text, found)
+}
+
+pub(super) fn is_worth_a_look(text: &str) -> bool {
+    WORTH_A_LOOK.is_match(text) || blocks::may_be_in(text)
+}
+
+/// One list out of everything that was found: in order, what overlaps made
+/// one, and nothing that touches a placeholder which is there already.
+fn settle(text: &str, mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    if found.is_empty() {
+        return found;
+    }
+    if text.contains("<secret:") {
+        let tokens: Vec<Range<usize>> = TOKEN.find_iter(text).map(|token| token.range()).collect();
+        found.retain(|span| {
+            let next = tokens.partition_point(|token| token.end <= span.start);
+            tokens.get(next).is_none_or(|token| token.start >= span.end)
+        });
+    }
+    found.sort_by_key(|span| (span.start, span.end));
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(found.len());
+    for span in found {
+        match out.last_mut() {
+            Some(last) if span.start < last.end => last.end = last.end.max(span.end),
+            _ => out.push(span),
+        }
+    }
+    out
+}
+
+/// What `rule` finds in `text`, line by line.
+fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usize>)) {
+    let secret = rule
+        .capture_names()
+        .position(|name| name == Some("secret"))
+        .unwrap_or(0);
+    let mut slots = rule.capture_locations();
+    let mut at = 0;
+    while at <= text.len() {
+        let Some(whole) = rule.captures_read_at(&mut slots, text, at) else {
+            return;
+        };
+        let (start, end) = slots.get(secret).unwrap_or((whole.start(), whole.end()));
+        // `\s*$` reads on over the empty lines behind a value, so the search
+        // goes on behind the value and not behind the match.
+        let next = if end > at { end } else { whole.end().max(at) };
+        at = if next > at {
+            next
+        } else {
+            next_char(text, next)
+        };
+
+        // A rule is written for a line. One that ran over its end
+        // (`password\s+(\S+)`, and `password` the last word of a line) took
+        // the first word of the next line for a value.
+        if let Some(broken) = text[whole.start()..start].rfind('\n') {
+            let broken = whole.start() + broken;
+            if !text[whole.start()..broken].trim().is_empty() {
+                at = broken + 1;
+                continue;
+            }
+        }
+        if text[start..end].contains('\n') {
+            at = next_line(text, start);
+            continue;
+        }
+        let (span, quoted) = inside_quotes(text, start..end);
+        if span.is_empty() {
+            continue;
+        }
+        let value = &text[span.clone()];
+        if already_masked(value) {
+            continue;
+        }
+        let line = text[..span.start].rfind('\n').map_or(0, |found| found + 1);
+        let after = &text[end..];
+        let after = &after[..after.find('\n').unwrap_or(after.len())];
+        if is_one(sure, &text[line..span.start], value, quoted, after) {
+            found(span);
+        }
+    }
+}
+
+fn next_char(text: &str, at: usize) -> usize {
+    text[at..]
+        .chars()
+        .next()
+        .map_or(text.len() + 1, |ch| at + ch.len_utf8())
+}
+
+fn next_line(text: &str, at: usize) -> usize {
+    text[at..]
+        .find('\n')
+        .map_or(text.len() + 1, |found| at + found + 1)
+}
+
+/// The value without the quotes round it, and without what closes the text
+/// it is quoted in.
+fn inside_quotes(text: &str, span: Range<usize>) -> (Range<usize>, bool) {
+    let Range { mut start, mut end } = span;
+    for quote in ["\\\"", "\"", "'"] {
+        let Some(rest) = text[start..end].strip_prefix(quote) else {
+            continue;
+        };
+        start += quote.len();
+        // Up to the quote that closes it; to the end where a window cut it.
+        end = start + closing(rest, quote).unwrap_or(rest.len());
+        return (start..end, true);
+    }
+    // `logged command:enable secret 5 $1$…"`, `secret $9$…;`: the last
+    // characters belong to what is round the value, unless the value has the
+    // same one in its middle.
+    loop {
+        let value = &text[start..end];
+        let shorter = value
+            .strip_suffix("\\\"")
+            .or_else(|| value.strip_suffix(['"', '\'', ';', ',', '`']))
+            .or_else(|| {
+                value
+                    .strip_suffix([')', ']', '}', '.'])
+                    .filter(|inner| inner.ends_with(['"', '\'', ')', ']', '}', '`']))
+                    .filter(|inner| {
+                        inner
+                            .trim_end_matches([')', ']', '}'])
+                            .ends_with(['"', '\'', '`'])
+                    })
+            });
+        match shorter {
+            Some(shorter) if !shorter.is_empty() => end = start + shorter.len(),
+            _ => return (start..end, false),
+        }
+    }
+}
+
+fn closing(rest: &str, quote: &str) -> Option<usize> {
+    if quote == "'" {
+        return rest.find('\'');
+    }
+    let bytes = rest.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' if quote == "\\\"" && bytes.get(at + 1) == Some(&b'"') => return Some(at),
+            b'\\' => at += 2,
+            b'"' if quote == "\"" => return Some(at),
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// Values the device, or an earlier pass, has hidden already.
+fn already_masked(value: &str) -> bool {
+    value.contains("<secret:")
+        || value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
+        || matches!(value, "<removed>" | "<hidden>" | "<redacted>")
+}
+
+/// The lines of a text a rule can find anything in, and where they stood.
+///
+/// A line that ends in `\` goes on with the next, and RouterOS breaks a long
+/// one wherever its width ran out, between `password=` and the password as
+/// gladly as anywhere. So such lines are looked at twice: each as it stands,
+/// and all of them joined.
+struct Candidates {
+    text: String,
+    /// `(where a piece begins in here, where it began in the text)`.
+    pieces: Vec<(usize, usize)>,
+}
+
+impl Candidates {
+    fn of(text: &str) -> Candidates {
+        let mut out = Candidates {
+            text: String::new(),
+            pieces: Vec::new(),
+        };
+        let bytes = text.as_bytes();
+        let mut at = 0;
+        while let Some(word) = WORTH_A_LOOK.find_at(text, at) {
+            let mut start = line_start(text, word.start());
+            let mut end = line_end(text, word.start());
+            let first = start;
+            while start > at && goes_on(text, start - 1) {
+                start = line_start(text, start - 1);
+            }
+            let broken = start < first || (end < text.len() && goes_on(text, end));
+            if !broken {
+                out.push(text, start..end);
+                out.text.push('\n');
+            } else {
+                while end < text.len() && goes_on(text, end) {
+                    end = line_end(text, end + 1);
+                }
+                out.push_broken(text, start..end);
+            }
+            at = end;
+            if at >= bytes.len() {
+                break;
+            }
+        }
+        out
+    }
+
+    fn push(&mut self, text: &str, piece: Range<usize>) {
+        self.pieces.push((self.text.len(), piece.start));
+        self.text.push_str(&text[piece]);
+    }
+
+    fn push_broken(&mut self, text: &str, lines: Range<usize>) {
+        let mut at = lines.start;
+        let mut joined = Vec::new();
+        while at < lines.end {
+            let end = line_end(text, at).min(lines.end);
+            self.push(text, at..end);
+            self.text.push('\n');
+            // For the whole: without the `\` and without the indentation.
+            let line = &text[at..end];
+            let from = if at == lines.start {
+                0
+            } else {
+                line.len() - line.trim_start_matches([' ', '\t']).len()
+            };
+            let to = if end < lines.end {
+                line.trim_end_matches('\r').len().saturating_sub(1)
+            } else {
+                line.len()
+            };
+            joined.push(at + from..at + to.max(from));
+            at = end + 1;
+        }
+        for piece in joined {
+            self.push(text, piece);
+        }
+        self.text.push('\n');
+    }
+
+    /// Where a span of these lines stands in the text they are from.
+    fn original(&self, span: Range<usize>) -> Range<usize> {
+        let place = |at: usize| {
+            let piece = self.pieces.partition_point(|(here, _)| *here <= at) - 1;
+            let (here, there) = self.pieces[piece];
+            there + (at - here)
+        };
+        place(span.start)..place(span.end - 1) + 1
+    }
+}
+
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |found| found + 1)
+}
+
+fn line_end(text: &str, at: usize) -> usize {
+    text[at..].find('\n').map_or(text.len(), |found| at + found)
+}
+
+/// Does the line that ends at `end` go on with the next?
+fn goes_on(text: &str, end: usize) -> bool {
+    let line = text[..end].strip_suffix('\r').unwrap_or(&text[..end]);
+    let slashes = line.len() - line.trim_end_matches('\\').len();
+    slashes % 2 == 1
+}
+
+/// Secrets only the lines round them tell for what they are.
+mod blocks {
+    use std::ops::Range;
+    use std::sync::LazyLock;
+
+    use regex::Regex;
+
+    fn regex(pattern: &str) -> Regex {
+        Regex::new(pattern).expect("a built-in rule compiles")
+    }
+
+    /// A private key from its first line to its last. Where the end is
+    /// missing (the text is a window of a longer one) the key goes on for as
+    /// long as its lines do.
+    static KEY_BEGINS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"-----BEGIN (?:[A-Za-z0-9 ]*PRIVATE KEY(?: BLOCK)?|OpenVPN (?:tls-crypt-v2 [a-z]+ key|Static key V1))-----",
+        )
+    });
+    static KEY_ENDS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"-----END (?:[A-Za-z0-9 ]*PRIVATE KEY(?: BLOCK)?|OpenVPN (?:tls-crypt-v2 [a-z]+ key|Static key V1))-----",
+        )
+    });
+    static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"^[ \t]*(?:[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/]+={1,2}|[A-Za-z0-9-]+: .*)?[ \t\r]*$")
+    });
+
+    /// PuTTY's key file: so many lines, then the code that seals them.
+    static PUTTY: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?m)^[ \t]*Private-Lines: (\d+)[ \t]*\r?\n"));
+    static PUTTY_SEAL: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"(?m)^[ \t]*Private-(?:MAC|Hash): (?P<secret>\S+)"));
+
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r#"(?i)(?:^[ \t]*set[ \t]+name[ \t]+|[ \t]name=)(?P<secret>"(?:[^"\\\r\n]|\\.)*"?|[^\s"]\S*)"#,
+        )
+    });
+    static PEER: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r#"^[ \t]*(?:"[^"\r\n]*"|[^\s#"]\S*)[ \t]+(?:"[^"\r\n]*"|\S+)[ \t]+(?P<secret>"[^"\r\n]*"|\S+)(?:[ \t]+[\d.:*/,\t -]+)?[ \t\r\n]*$"#,
+        )
+    });
+
+    pub(super) fn may_be_in(text: &str) -> bool {
+        text.contains("-----BEGIN ") || text.contains("Private-")
+    }
+
+    pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
+        if text.contains("-----") {
+            keys(text, found);
+        }
+        if text.contains("Private-") {
+            for caps in PUTTY.captures_iter(text) {
+                let lines: usize = caps[1].parse().unwrap_or(0);
+                let start = caps.get(0).map_or(0, |whole| whole.end());
+                let length: usize = text[start..]
+                    .split_inclusive('\n')
+                    .take(lines)
+                    .map(str::len)
+                    .sum();
+                push(text, start..start + length, found);
+            }
+            for caps in PUTTY_SEAL.captures_iter(text) {
+                if let Some(seal) = caps.name("secret") {
+                    push(text, seal.range(), found);
+                }
+            }
+        }
+        let lower_snmp = ["snmp community", "snmp/community"]
+            .iter()
+            .any(|words| text.contains(words));
+        if lower_snmp {
+            communities(text, found);
+        }
+        if text.contains("client") && text.contains("secret") {
+            peers(text, found);
+        }
+    }
+
+    fn keys(text: &str, found: &mut Vec<Range<usize>>) {
+        let mut at = 0;
+        // The window may have begun inside a key: then its end comes first.
+        if let Some(end) = KEY_ENDS.find(text)
+            && KEY_BEGINS
+                .find(text)
+                .is_none_or(|begin| begin.start() > end.start())
+        {
+            let mut start = end.start();
+            while start > 0 {
+                let line = text[..start - 1].rfind('\n').map_or(0, |found| found + 1);
+                let content = &text[line..start - 1];
+                if content.trim().is_empty() || !KEY_LINE.is_match(content) {
+                    break;
+                }
+                start = line;
+            }
+            push(text, start..end.start(), found);
+            at = end.end();
+        }
+        while let Some(begin) = KEY_BEGINS.find_at(text, at) {
+            let end = match KEY_ENDS.find_at(text, begin.end()) {
+                Some(end) => end.end(),
+                None => {
+                    // The rest of the line it begins on, then every line that
+                    // can be one of a key's.
+                    let mut end = super::line_end(text, begin.end());
+                    while end < text.len() {
+                        let next = super::line_end(text, end + 1);
+                        if !KEY_LINE.is_match(&text[end + 1..next]) {
+                            break;
+                        }
+                        end = next;
+                    }
+                    end
+                }
+            };
+            push(text, begin.start()..end, found);
+            at = end;
+        }
+    }
+
+    /// Names of communities in the sections that are made of them: FortiOS
+    /// writes `set name "…"` under `config system snmp community`, RouterOS
+    /// `add name=…` under `/snmp community`.
+    fn communities(text: &str, found: &mut Vec<Range<usize>>) {
+        let mut depth = 0usize;
+        let mut routeros = false;
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            let start = at;
+            at += line.len();
+            let words = line.trim();
+            let bare = words.rsplit(['#', '>', ']']).next().unwrap_or(words).trim();
+            if bare.ends_with("config system snmp community") {
+                depth = 1;
+                continue;
+            }
+            if bare == "/snmp community" || bare == "/snmp/community" {
+                routeros = true;
+                continue;
+            }
+            if depth > 0 {
+                if words.starts_with("config ") {
+                    depth += 1;
+                } else if words == "end" {
+                    depth -= 1;
+                }
+            }
+            if words.starts_with('/') {
+                routeros = false;
+            }
+            if depth != 1 && !routeros {
+                continue;
+            }
+            if let Some(name) = NAME.captures(line).and_then(|caps| caps.name("secret")) {
+                let span = start + name.start()..start + name.end();
+                push(text, super::inside_quotes(text, span).0, found);
+            }
+        }
+    }
+
+    /// The tables of pppd, `client server secret addresses`, under the line
+    /// that names their columns.
+    fn peers(text: &str, found: &mut Vec<Range<usize>>) {
+        let mut table = false;
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            let start = at;
+            at += line.len();
+            let words = line.trim();
+            if let Some(title) = words.strip_prefix('#') {
+                let title: Vec<&str> = title.split_whitespace().take(3).collect();
+                table = table || title == ["client", "server", "secret"];
+                continue;
+            }
+            if !table || words.is_empty() {
+                continue;
+            }
+            match PEER.captures(line).and_then(|caps| caps.name("secret")) {
+                Some(secret) => {
+                    let span = start + secret.start()..start + secret.end();
+                    push(text, super::inside_quotes(text, span).0, found);
+                }
+                // Another file begins.
+                None => table = false,
+            }
+        }
+    }
+
+    fn push(text: &str, span: Range<usize>, found: &mut Vec<Range<usize>>) {
+        let value = &text[span.clone()];
+        let end = span.start + value.trim_end().len();
+        if end > span.start && !super::already_masked(&text[span.start..end]) {
+            found.push(span.start..end);
+        }
+    }
+}

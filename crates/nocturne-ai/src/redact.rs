@@ -18,6 +18,9 @@ use std::sync::{LazyLock, Mutex};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
+mod rules;
+mod spans;
+
 /// Values so well known that telling the model "this is a default" leaks
 /// nothing and lets it flag the weakness.
 const NOTORIOUS: &[&str] = &[
@@ -49,84 +52,6 @@ const NOTORIOUS: &[&str] = &[
     "router",
     "switch",
 ];
-
-/// Built-in patterns. Each captures the secret itself in a group named
-/// `secret`; everything else on the line stays visible.
-const BUILTIN_RULES: &[&str] = &[
-    // --- generic, multi-line -------------------------------------------------
-    r"(?P<secret>-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----)",
-    // --- IOS / IOS-XE / NX-OS / EOS style -------------------------------------
-    // These are not anchored to the start of a line on purpose: a device
-    // quotes a configuration command in the middle of a log entry
-    // (`%PARSER-5-CFGLOG_LOGGEDCMD: … logged command:enable secret 5 …`,
-    // or a FortiGate `msg="… set psksecret ENC …"`), and an anchored rule
-    // walks straight past the secret. The keywords are distinctive enough
-    // to be safe anywhere; the ones that are only a word and a value stay
-    // anchored below, because those would fire on prose.
-    r"(?im)\benable (?:secret|password)(?: level \d+)?(?: (?:\d|sha512|sha256|md5))? (?P<secret>\S+)",
-    r"(?im)\busername \S+ .*?(?:secret|password)(?: (?:\d|sha512|sha256|md5))? (?P<secret>\S+)",
-    r"(?im)\b(?:password|secret) (?:[0-9]|sha512|sha256|md5|encrypted) (?P<secret>\S+)",
-    r#"(?im)^\s*(?:password|secret) (?P<secret>[^\s";]+)\s*$"#,
-    r#"(?im)\bsnmp-server community (?P<secret>"[^"]+"|\S+)"#,
-    r"(?im)\bsnmp-server host \S+(?: vrf \S+)?(?: (?:traps|informs))?(?: version (?:1|2c|3 (?:auth|noauth|priv)))? (?P<secret>\S+)",
-    r"(?im)\bauth (?:md5|sha\S*) (?P<secret>\S+)",
-    r"(?im)\bpriv (?:(?:des|3des|aes)(?:[ -]?\d+)? )?(?P<secret>\S+)",
-    r"(?im)\b(?:tacacs|radius)(?:-server| server)\b.*?\bkey(?: \d)? (?P<secret>\S+)",
-    r"(?im)^\s*key (?:\d )?(?P<secret>\S{4,})\s*$",
-    r"(?im)\bkey-string(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bpre-shared-key(?: (?:local|remote))?(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bcrypto isakmp key(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bneighbor \S+ password(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bmessage-digest-key \d+ md5(?: \d)? (?P<secret>\S+)",
-    // The algorithm may stand between the key id and the key itself
-    // (`ntp authentication-key 1 md5 <key> 7`). Without it in the pattern the
-    // algorithm is masked and the key is left in the clear.
-    r"(?im)\bauthentication-key(?: \d+)?(?: (?:md5|sha1?|sha256|sha512|hmac-sha1|hmac-sha256|aes|cmac))? (?P<secret>\S+)",
-    r"(?im)\b(?:standby|vrrp|glbp) \d+ authentication(?: text| md5 key-string)?(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bppp (?:chap|pap) (?:password|sent-username \S+ password)(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bwpa-psk (?:ascii|hex)(?: \d)? (?P<secret>\S+)",
-    // `set-key ascii0 <key>` (Aruba, HPE); the generic password rule misses
-    // it because there is no encoding digit after a keyword it knows.
-    r"(?im)\bset-key (?:ascii|hex)\d*(?: \d)? (?P<secret>\S+)",
-    // `ip ftp password <password>` (Cisco) — likewise no encoding digit.
-    r"(?im)\bip (?:ftp|scp|tftp) password(?: \d)? (?P<secret>\S+)",
-    r"(?im)\bcommunity(?: name| string)?\s*[:=]\s*(?P<secret>\S+)",
-    // --- Junos -----------------------------------------------------------------
-    r#"(?im)\b(?:encrypted-password|secret|authentication-key|simple-password|md5-key|key|passphrase)\s+"(?P<secret>[^"]+)""#,
-    r#"(?im)\bpre-shared-key (?:ascii-text|hexadecimal) "(?P<secret>[^"]+)""#,
-    // The access level may stand between the keyword and the community
-    // (`set snmp community read-only Secret`, CatOS). Without it in the
-    // pattern, `read-only` is masked and the community is left in the clear.
-    r"(?im)\bsnmp community (?:(?:read-only|read-write|ro|rw) )?(?P<secret>\S+)",
-    r"(?im)^\s*community (?P<secret>[^\s{;]+)\s*\{",
-    // --- RouterOS, and key=value styles in general -----------------------------
-    r#"(?im)\b(?:password|secret|passphrase|pre-shared-key|preshared-key|psk|private-key|wpa2?-pre-shared-key|authentication-password|encryption-password|auth-key|api-key|token)=(?P<secret>"[^"]*"|[^\s"]+)"#,
-    r#"(?im)/snmp community\b.*?\bname=(?P<secret>"[^"]*"|\S+)"#,
-    r#"(?im)\b(?:add|set)\b[^\n]*?\bcommunity=(?P<secret>"[^"]*"|\S+)"#,
-    // --- FortiOS ---------------------------------------------------------------
-    r"(?im)\bset (?:password|passwd|psksecret|secret|key|passphrase|auth-pwd|priv-pwd|ppk-secret|group-password|keystring) (?:ENC )?(?P<secret>\S+)",
-    // --- Huawei VRP / H3C Comware ----------------------------------------------
-    r"(?im)\b(?:password|key|authentication-mode \S+) (?:cipher|simple|irreversible-cipher|hash) (?P<secret>\S+)",
-    r"(?im)\bsnmp-agent community (?:read|write) (?:cipher |simple )?(?P<secret>\S+)",
-    r"(?P<secret>%\^%#.+?%\^%#)",
-    r"(?P<secret>%@%@.+?%@%@)",
-    r"(?P<secret>\$c\$\d\$\S+)",
-    // --- PAN-OS and other XML ----------------------------------------------------
-    r"(?i)<(?:phash|password|key|private-key|secret|auth-password|priv-password|bind-password|psk)>(?P<secret>[^<]+)</",
-    // --- hashes, tokens and cloud keys wherever they appear -----------------------
-    r#"(?P<secret>\$(?:1|5|6|8|9|y|2[aby])\$[^\s";<]{8,})"#,
-    r"\b(?P<secret>AKIA[0-9A-Z]{16})\b",
-    r"\b(?P<secret>eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})",
-    r"(?im)\bauthorization:\s*(?:bearer|basic)\s+(?P<secret>\S+)",
-    r#"(?im)\bx?-?api[_-]?key["']?\s*[:=]\s*["']?(?P<secret>[^\s"',]+)"#,
-];
-
-static BUILTIN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    BUILTIN_RULES
-        .iter()
-        .map(|pattern| Regex::new(pattern).expect("built-in redaction rule must compile"))
-        .collect()
-});
 
 static TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<secret:(\d+)(?::weak)?>").expect("token pattern must compile"));
@@ -206,15 +131,33 @@ impl Redactor {
     }
 
     /// Replace every secret in `text` with its placeholder.
+    ///
+    /// The rules all read the text as it came, and what they found is
+    /// replaced once, in the order it stands. No rule ever meets the
+    /// placeholder another one made, and how the rules are ordered changes
+    /// nothing: where two find different parts of one value, all of it goes.
     pub fn redact(&self, text: &str) -> String {
-        let mut table = self.lock();
-        let mut current = text.to_string();
-        for rule in self.extra.iter().chain(BUILTIN.iter()) {
-            if rule.is_match(&current) {
-                current = apply(rule, &current, &mut table);
-            }
+        let found = spans::find(text, &self.extra);
+        if found.is_empty() {
+            return text.to_string();
         }
-        current
+        let mut table = self.lock();
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for span in found {
+            out.push_str(&text[last..span.start]);
+            out.push_str(&table.token_for(&text[span.clone()]));
+            last = span.end;
+        }
+        out.push_str(&text[last..]);
+        out
+    }
+
+    /// Can there be anything to hide in `text` at all? A quick no: most lines
+    /// of a log and of a configuration hold none of the words a secret stands
+    /// beside. Device types' own rules are not asked.
+    pub fn is_worth_a_look(text: &str) -> bool {
+        spans::is_worth_a_look(text)
     }
 
     /// Hide one known value (a vault credential, an API key) wherever it appears.
@@ -292,73 +235,6 @@ fn per_line(pattern: &str) -> Result<Regex, regex::Error> {
         .multi_line(true)
         .crlf(true)
         .build()
-}
-
-fn apply(rule: &Regex, text: &str, table: &mut Table) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for caps in rule.captures_iter(text) {
-        let Some(found) = caps.name("secret").or_else(|| caps.get(0)) else {
-            continue;
-        };
-        if found.start() < last {
-            continue;
-        }
-        let raw = found.as_str();
-        let (value, quoted) = match raw
-            .strip_prefix('"')
-            .and_then(|rest| rest.strip_suffix('"'))
-        {
-            Some(inner) if raw.len() >= 2 => (inner, true),
-            _ => (raw, false),
-        };
-        if value.is_empty() || already_masked(value) || is_a_marker(value) {
-            continue;
-        }
-        out.push_str(&text[last..found.start()]);
-        let token = table.token_for(value);
-        if quoted {
-            out.push('"');
-            out.push_str(&token);
-            out.push('"');
-        } else {
-            out.push_str(&token);
-        }
-        last = found.end();
-    }
-    out.push_str(&text[last..]);
-    out
-}
-
-/// Values the device (or an earlier pass) has already hidden.
-/// A format or key number that a pattern caught by mistake, not a secret.
-///
-/// Rules come from every installed device type at once, because one chat can
-/// touch several platforms and a secret only has to look like a secret once.
-/// The cost is that a careless pattern in *any* profile acts on *every*
-/// vendor's configuration — and one did. Junos's `authentication-key (\S+)`
-/// matched the IOS line `ntp authentication-key 1 md5 N0cturneNtpKey` and
-/// captured the key *number*, `1`.
-///
-/// That is not a harmless extra entry. The table is numbered in the order
-/// entries are made, so a spurious one shifts every placeholder after it —
-/// and `<secret:1>` in a line the model wrote then restores a different
-/// secret from the one it meant. In the test that found this, that put a real
-/// NTP key into an interface description, where no pattern matches it on the
-/// way back, and the model read it.
-///
-/// So a short run of digits is never taken for a secret. Nothing is lost:
-/// a number of five digits or fewer carries almost nothing, and these markers
-/// (`secret 5`, `password 7`, `authentication-key 1`) are exactly what such a
-/// capture is in practice.
-fn is_a_marker(value: &str) -> bool {
-    value.len() < 6 && value.chars().all(|c| c.is_ascii_digit())
-}
-
-fn already_masked(value: &str) -> bool {
-    value.contains("<secret:")
-        || value.chars().all(|c| c == '*' || c == 'x' || c == 'X')
-        || matches!(value, "<removed>" | "<hidden>" | "<redacted>" | "********")
 }
 
 #[cfg(test)]
