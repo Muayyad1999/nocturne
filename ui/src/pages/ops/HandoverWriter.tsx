@@ -235,7 +235,13 @@ export function HandoverWriter() {
         </div>
 
         <div className={styles.main}>
-          {handover.isError ? (
+          {handover.isError && handover.data && (
+            <p className={styles.forgotten} role="status" data-testid="handover-stale">
+              What happened could not be read again: {handover.error.message} This is how it stood{' '}
+              {dayAndClock(handover.data.generated_at)}.
+            </p>
+          )}
+          {handover.isError && !handover.data ? (
             <ErrorState
               title="What happened could not be read"
               error={handover.error}

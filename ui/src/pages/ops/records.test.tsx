@@ -16,6 +16,8 @@ import { createQueryClient } from '@/api/queryClient';
 import type { Handover, HandoverSaveParams, Note, SavedHandover } from '@/api/types/ops';
 import { useRendered } from './data';
 import { HandoverChange } from './HandoverChange';
+import { HandoverReader } from './HandoverReader';
+import { HandoverWriter } from './HandoverWriter';
 import { NotesTab } from './Notes';
 
 const backend = vi.hoisted(() => ({
@@ -58,9 +60,25 @@ const HASANS: SavedHandover = {
   updated_at: 1_798_170_000_000,
 };
 
+/** A shift that goes on, with one line on its sheet. */
+const NIGHT = {
+  generated_at: 1_798_170_000_000,
+  sheet: {
+    sections: [
+      {
+        id: 'happened',
+        heading: 'What happened',
+        lines: [{ parts: [{ text: 'SW1 was down for 5 min' }], tone: 'plain' }],
+      },
+    ],
+  },
+} as unknown as Handover;
+
 /** The note as the engine has it now; `null` once it is deleted. */
 let stored: Note | null;
 let handover: SavedHandover;
+/** What the engine answers about handovers instead of one. */
+let refusal: RpcError | null;
 let queryClient: QueryClient;
 const looks = new Set<() => void>();
 
@@ -120,11 +138,16 @@ beforeEach(() => {
   localStorage.clear();
   stored = KEY;
   handover = HASANS;
+  refusal = null;
   line = 'The pump is loud.';
   said = [];
   backend.subscriptions.clear();
   backend.rpc.mockReset().mockImplementation(async (method) => {
     if (method === 'app.methods') return [];
+    if (refusal !== null && ['handover.get', 'handover.generate'].includes(method)) throw refusal;
+    if (method === 'handover.generate') return NIGHT;
+    if (method === 'handover.list') return { handovers: [], next_cursor: null };
+    if (method === 'ops.log.list') return { lines: [], next_cursor: null };
     if (method === 'handover.export') return { content: line };
     if (method === 'handover.get' || method === 'handover.save') return handover;
     if (method === 'notes.list') return { notes: [], next_cursor: null };
@@ -195,6 +218,57 @@ describe('a handover that somebody else has as well', () => {
       seen_at: HASANS.updated_at + 1_000,
       notes: 'Quiet, but for the pump. It stopped.',
     });
+  });
+
+  it('keeps the hours a colleague gave it while my words waited in this browser', async () => {
+    localStorage.setItem('nocturne.ops.author', JSON.stringify('Omar'));
+    const change = <HandoverChange id="h1" onDone={() => undefined} />;
+    const first = await look(change);
+    type(body(first.page), 'Quiet. The key is with me.');
+    first.leave();
+    // Hasan finds out that his shift began an hour earlier.
+    const period = { ...HASANS.period, since: HASANS.period.since - 3_600_000 };
+    handover = { ...HASANS, period, updated_at: HASANS.updated_at + 1_000 };
+
+    const { page } = await look(change);
+    expect(body(page)?.value).toBe('Quiet. The key is with me.');
+    const save = [...page.querySelectorAll('button')].find((button) => button.textContent === 'Save the change');
+    act(() => save?.click());
+    await settle();
+    const sent = backend.rpc.mock.calls.find(([method]) => method === 'handover.save')?.[1];
+    // What was seen last is still the old state, so the engine asks. Hours
+    // that nobody here moved are not in it, or they would go over his.
+    expect(sent).toMatchObject({ seen_at: HASANS.updated_at, notes: 'Quiet. The key is with me.' });
+    expect(sent).not.toHaveProperty('since');
+    expect(sent).not.toHaveProperty('until');
+  });
+
+  it('stays on the page while the engine is away, and goes when it is deleted', async () => {
+    const { page } = await look(<HandoverReader id="h1" onChange={() => undefined} />);
+    expect(page.textContent).toContain('Handover from Hasan');
+    const heard = async () => {
+      for (const { topic, handler } of [...backend.subscriptions]) {
+        if (topicMatches(topic, 'handover.changed')) handler({ topic: 'handover.changed', payload: null, at: 1 });
+      }
+      await settle(120);
+    };
+    refusal = new RpcError('unavailable', 'the engine is not reachable');
+    await heard();
+    expect(page.textContent).toContain('Quiet.');
+
+    refusal = new RpcError('not_found', 'handover `h1` was not found');
+    await heard();
+    expect(page.textContent).toContain('That handover is not here any more');
+  });
+
+  it('leaves the sheet on the page it is written on, and says of when it is', async () => {
+    const { page } = await look(<HandoverWriter />);
+    expect(page.textContent).toContain('SW1 was down for 5 min');
+    refusal = new RpcError('unavailable', 'the engine is not reachable');
+    await act(() => queryClient.refetchQueries());
+    await settle();
+    expect(page.textContent).toContain('SW1 was down for 5 min');
+    expect(page.textContent).toContain('What happened could not be read again');
   });
 });
 

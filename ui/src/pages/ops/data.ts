@@ -210,6 +210,8 @@ const SHEET_TOPICS = [
   'evidence.changed',
   'jobs.changed',
   'handover.changed',
+  // A maintenance window was made, moved or deleted.
+  'monitor.status_changed',
 ];
 
 /** Forty switches that come back are one read of the shift, not forty. */

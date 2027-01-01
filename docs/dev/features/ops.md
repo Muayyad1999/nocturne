@@ -113,7 +113,8 @@ there until that person has said *I have taken over*.
 come is cut to now: one that was saved at a quarter to eight "until eight"
 would tell nothing of that quarter, and neither would the next, which begins
 where it ends. A period is half-open, so two in a row neither overlap nor
-leave a minute out.
+leave a minute out. One that begins before 1970 is `invalid`, as such an `at`
+of a line of the shift log is.
 
 ```rust
 // `?` after a part of it: `null` when it could not be read, and `unavailable` says why.
@@ -128,7 +129,8 @@ struct Handover {
   config_changes: [ {device, lab?, device_id, version_id, previous_version_id?, at, lines_added?, lines_removed?, lines,
                      source, note, first, made_by?: {id, title, undone?}, unplanned, checked, why?, who?} ]?,
   config_changes_cut?,                                     // there were more versions than one read holds
-  devices: { added, removed, went_down: [..], unreachable_now, without_reachability_samples, not_measured }?,
+  devices: { added, removed, went_down: [..], unreachable_now, measured?,   // observed at all in the period; then those of which it is not known whether they went down:
+             without_reachability_samples, not_recorded, not_measured }?,   // never watched; watched, and no sample in the period; past `availability_max_devices`
   happened: [Event]?,                                      // `went_down`, one entry for one event
   planned: [PlannedWork]?,                                 // maintenance windows
   log: [LogLine]?,                                         // the shift log, oldest first
@@ -192,14 +194,18 @@ machine or a dispute.
   not among the events. An outage that took more devices along than the
   window covers stays an event, and the work says how many of its own were
   down while it ran (`also_down`), never that none was. How many of its
-  devices nobody watches is said.
+  devices nobody watches is said. A window that was deleted since, in the
+  shift or the morning after, is told with the times it had, unless it was
+  called off before it began.
   Windows of the next shift are not on the sheet.
 * **Alerts**: those nobody has, one line per kind; those somebody took, one
-  line per note, with the note; those that are quiet until a time in the next
-  shift, with that time.
+  line per note, with the note; those that are quiet beyond the end of the
+  shift, with the time they come back, one line for those of one kind that
+  were made quiet until the same minute with the same words.
 * **What the last handover already told**, unchanged since, is folded into
   one line that names it and leads to it. An open incident, an outage that
-  goes on and a change that waits for approval are always told in full. When
+  goes on, a change that waits for approval and an alert whose quiet ends
+  within a day are always told in full. When
   the last handover is deleted, nothing is folded: the line would lead
   nowhere. What it told is recognised by its content, give or take a minute
   for the moments of an outage, never by when it was saved.
@@ -212,7 +218,10 @@ machine or a dispute.
   later than `after` was made by that change, and `made_by` names it. When
   the change was undone since, `made_by.undone` says so. A version no change
   wrote is `unplanned`: it was changed by hand after the capture before it.
-  "By hand" and not "outside Nocturne": the terminal in here is a hand too. A
+  "By hand" and not "outside Nocturne": the terminal in here is a hand too.
+  Every page of `changes.list` is read, up to 5,000 changes: one applied last
+  night may have been drafted long ago, and the list is by when they were
+  made. Past that the sheet says that there are more. A
   change that did not write down what it left, or a list of changes that
   could not be read or was cut, leaves it open: `checked: false`, with `why`.
   Time decides nothing.
@@ -229,7 +238,9 @@ machine or a dispute.
 * **Empty is a fact, missing is another.** What was looked at and empty is
   one closing line ("Also looked at, and nothing there: …"); what could not
   be read has its section, with the reason. "Nothing went down" is only said
-  by somebody who has looked.
+  by somebody who has looked: not when no device was observed in the period,
+  because nobody watches any or because the application was closed. How many
+  were not observed stands under the devices.
 
 **Two hands.** Saving without `id` always makes a new record: two people who
 hand over the same night write two. With `id`, `seen_at` is the `updated_at`

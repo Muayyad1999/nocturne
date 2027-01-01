@@ -665,6 +665,10 @@ export interface HandoverDevices {
   without_reachability_samples: number;
   /** Devices past the measurement limit, which were not looked at. */
   not_measured: number;
+  /** Watched, but without a sample in the period. Absent in an older one. */
+  not_recorded?: number;
+  /** How many were observed at all: only of these is "did not go down" known. */
+  measured?: number;
 }
 
 /**

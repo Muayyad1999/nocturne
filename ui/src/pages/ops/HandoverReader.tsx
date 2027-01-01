@@ -59,7 +59,9 @@ export function HandoverReader({ id, onChange }: { id: string; onChange: () => v
     if (stillHere()) void navigate('/ops/handover');
   });
 
-  if (saved.isError) {
+  // Once it was read it stays on the page: an engine that is away for a moment
+  // takes nothing from whoever is reading. Only one that is gone goes.
+  if (saved.isError && (!saved.data || saved.error.code === 'not_found')) {
     return (
       <div className={styles.desk} data-reading>
         <div className={styles.main}>

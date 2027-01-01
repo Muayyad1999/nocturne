@@ -58,8 +58,13 @@ export function HandoverChange({ id, onDone }: { id: string; onDone: () => void 
 interface Changing {
   notes: string;
   seen_at: number;
-  since: number;
-  until: number;
+  /**
+   * The hours, only where this person moved them. The ones it was opened with
+   * are not kept: a colleague may have moved them since, and hours nobody
+   * here has touched must not go over theirs.
+   */
+  since: number | null;
+  until: number | null;
 }
 
 function isChanging(value: unknown): value is Changing {
@@ -67,7 +72,8 @@ function isChanging(value: unknown): value is Changing {
   const change = value as Record<string, unknown>;
   return (
     typeof change.notes === 'string' &&
-    ['seen_at', 'since', 'until'].every((name) => Number.isFinite(change[name]))
+    Number.isFinite(change.seen_at) &&
+    ['since', 'until'].every((name) => change[name] === null || Number.isFinite(change[name]))
   );
 }
 
@@ -75,8 +81,8 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
   const kept = useKept<Changing>(`ops.handover.change.${opened.id}`, isChanging, () => ({
     notes: opened.notes,
     seen_at: opened.updated_at,
-    since: opened.period.since,
-    until: opened.period.until,
+    since: null,
+    until: null,
   }));
   const navigate = useNavigate();
   const [author, setAuthor] = useAuthor();
@@ -88,8 +94,10 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
   const theirs = handoverInConflict(save.error);
 
   const change = kept.value;
-  const moved = change.since !== opened.period.since || change.until !== opened.period.until;
-  const backwards = change.until <= change.since;
+  const since = change.since ?? opened.period.since;
+  const until = change.until ?? opened.period.until;
+  const moved = since !== opened.period.since || until !== opened.period.until;
+  const backwards = until <= since;
   const somebodyElse =
     opened.author !== '' && author.trim() !== '' && author.trim() !== opened.author;
 
@@ -106,7 +114,7 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
         seen_at: change.seen_at,
         notes: change.notes,
         author: author.trim(),
-        ...(moved ? { since: change.since, until: change.until } : {}),
+        ...(moved ? { since, until } : {}),
       },
       {
         onSuccess: () => {
@@ -183,7 +191,8 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
             Nothing of yours is saved yet. This is how it reads now:
           </p>
           <p className={styles.words}>{theirs.notes === '' ? '(no notes)' : theirs.notes}</p>
-          {(theirs.period.since !== opened.period.since ||
+          {(moved ||
+            theirs.period.since !== opened.period.since ||
             theirs.period.until !== opened.period.until) && (
             <p className={styles.quiet}>
               Its hours are {span(theirs.period.since, theirs.period.until)} now
@@ -237,7 +246,7 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
             authorHint="Stored with the handover when it is not its writer."
             authorMissing={unsigned && author.trim() === ''}
             authorRef={name}
-            period={{ since: change.since, until: change.until }}
+            period={{ since, until }}
             sending={save.isPending}
           >
             {kept.refused ? (
@@ -248,19 +257,19 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
           </NotesBox>
           <Panel title="Its hours">
             <div className={styles.notes}>
-              <p className={styles.quiet}>{span(change.since, change.until)}</p>
+              <p className={styles.quiet}>{span(since, until)}</p>
               {hours || moved ? (
                 <>
                   <div className={opsStyles.wrapRow}>
                     <Hour
                       label="Shift start"
-                      value={change.since}
-                      onChange={(since) => kept.keep((now) => ({ ...now, since }))}
+                      value={since}
+                      onChange={(at) => kept.keep((now) => ({ ...now, since: at }))}
                     />
                     <Hour
                       label="Shift end"
-                      value={change.until}
-                      onChange={(until) => kept.keep((now) => ({ ...now, until }))}
+                      value={until}
+                      onChange={(at) => kept.keep((now) => ({ ...now, until: at }))}
                     />
                   </div>
                   <p className={backwards ? styles.failed : styles.quiet}>

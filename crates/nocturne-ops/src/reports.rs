@@ -484,8 +484,8 @@ fn availability(app: &App, devices: &Devices, period: Period, zone: &Zone) -> Ap
 
 async fn changes(app: &App, devices: &Devices, period: Period, zone: &Zone) -> Document {
     let mut document = Document::new("Changes");
-    let changes = match sources::changes(app, json!({"limit": 1000})).await {
-        Ok(changes) => changes,
+    let (changes, cut) = match sources::all_changes(app).await {
+        Ok(read) => read,
         Err(gap) => {
             document.section(Section::missing("Changes", gap.for_section("changes")));
             return document;
@@ -562,10 +562,13 @@ async fn changes(app: &App, devices: &Devices, period: Period, zone: &Zone) -> D
     document.section(Section::table("Changes", table).with_note(format!(
         "{} change(s) ended in the period{}.",
         inside.len(),
-        if changes.len() >= 1000 {
-            "; only the newest 1000 changes were read, so older ones are not counted"
+        if cut {
+            format!(
+                "; only the newest {} changes were read, so older ones are not counted",
+                changes.len()
+            )
         } else {
-            ""
+            String::new()
         }
     )));
     document

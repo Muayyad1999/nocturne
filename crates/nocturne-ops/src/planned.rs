@@ -60,8 +60,8 @@ pub struct PlannedWork {
     pub deleted_at: Option<i64>,
     /// How many devices of the inventory it covers.
     pub devices: usize,
-    /// How many of those nobody has ever watched, so that whether they went
-    /// down is not known.
+    /// How many of those nobody watched in the period, so that whether they
+    /// went down is not known.
     #[serde(skip_serializing_if = "is_zero")]
     pub unwatched: usize,
     /// How many of them are past what one handover measures.
@@ -87,7 +87,7 @@ fn is_zero(count: &usize) -> bool {
 /// The devices of which nobody can say whether they went down.
 #[derive(Debug, Default)]
 pub struct Unseen {
-    /// Nobody has ever watched them.
+    /// Nobody watched them, ever or in this period.
     pub unwatched: HashSet<String>,
     /// There are more devices than one handover measures, and these are the
     /// ones past that.
@@ -340,7 +340,13 @@ fn removed(
     period: Period,
 ) -> AppResult<Vec<PlannedWork>> {
     let mut work = Vec::new();
-    for entry in trail::entries(store, "maintenance.delete", Some(period))? {
+    // A handover of last night is also made this morning, and the window may
+    // have been tidied away since: the work was done all the same.
+    let since_then = Period {
+        since: period.since,
+        until: i64::MAX,
+    };
+    for entry in trail::entries(store, "maintenance.delete", Some(since_then))? {
         let Some(id) = window_id(&entry) else {
             continue;
         };

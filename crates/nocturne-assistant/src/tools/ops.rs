@@ -671,7 +671,8 @@ async fn handover_summary(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         let unmeasured = devices["without_reachability_samples"]
             .as_u64()
             .unwrap_or(0)
-            + devices["not_measured"].as_u64().unwrap_or(0);
+            + devices["not_measured"].as_u64().unwrap_or(0)
+            + devices["not_recorded"].as_u64().unwrap_or(0);
         format!(
             "{}{}",
             [
