@@ -19,12 +19,11 @@ pub fn one_line(text: &str) -> Option<String> {
         _ if ch.is_control() => Some(' '),
         _ => Some(ch),
     };
-    let plain = text.trim().chars().filter_map(plain);
-    let mut line: String = plain.take(LONGEST + 1).collect();
-    if line.chars().count() > LONGEST {
-        line = line.chars().take(LONGEST - 1).chain(['…']).collect();
-    }
+    let line: String = text.chars().filter_map(plain).collect();
     let line = line.trim();
+    if line.chars().count() > LONGEST {
+        return Some(line.chars().take(LONGEST - 1).chain(['…']).collect());
+    }
     (!line.is_empty()).then(|| line.to_string())
 }
 
@@ -63,6 +62,11 @@ mod tests {
         }
         let fits = "é".repeat(LONGEST);
         assert_eq!(one_line(&fits).as_deref(), Some(fits.as_str()));
+        // What pads a field is no part of the name in it.
+        let padding = "\u{0}".repeat(LONGEST);
+        let padded = format!("{padding}House 7{padding}");
+        assert_eq!(one_line(&padded).as_deref(), Some("House 7"));
+        assert_eq!(one_line(&padding.repeat(2)), None);
         let long = one_line(&"é".repeat(100_000)).expect("a name");
         assert_eq!(long.chars().count(), LONGEST);
         assert!(long.ends_with("é…"), "and it says that there was more");

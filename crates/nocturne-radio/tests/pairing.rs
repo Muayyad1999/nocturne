@@ -1201,6 +1201,38 @@ async fn a_station_that_went_to_another_master_holds_the_old_link() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_tower_that_had_the_station_before_does_not_hold_the_link_of_the_one_that_has_it() {
+    let net = Net::start().await;
+    let before = net.device("TOWER-B").await;
+    let on_it = [peer("wlan1", B, "house")];
+    net.read(&before, &[master("wlan1", C)], &on_it).await;
+    // Who is registered on this one was read before its radios ever were,
+    // so no read has been counted in which it had that station.
+    let tower = net.device("TOWER-A").await;
+    net.read_peers(&tower, &on_it).await;
+    net.read_radios(&tower, &[master("wlan1", A)]).await;
+    let ends = json!([
+        {"device_id": tower, "interface": "wlan1"},
+        {"mac": B, "seen_as": "house"},
+    ]);
+    let link = net.call("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(
+        (&link["state"], &link["held_by"]),
+        (&json!("observing"), &json!([])),
+        "{link:#}"
+    );
+    // Seen on the other one again after that, it has gone back.
+    net.read_peers(&before, &on_it).await;
+    assert_eq!(
+        sentences(&net.link().await["held_by"]),
+        [
+            "house (4c:5e:0c:00:00:0b) is registered on TOWER-B wlan1 as well, and a station has \
+             one master at a time"
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_radio_is_not_taken_from_the_link_that_has_it() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;

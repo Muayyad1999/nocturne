@@ -12,7 +12,7 @@ use nocturne_app::connect::{ConnectState, SimConnector};
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_app::model::LabRef;
 use nocturne_app::testing::{self, FakeSim, Lab};
-use nocturne_app::{App, AppResult, collect, profiles};
+use nocturne_app::{App, AppError, AppResult, collect, profiles};
 use nocturne_drivers::model::Kind;
 use nocturne_transport::Connection;
 use pretty_assertions::assert_eq;
@@ -187,6 +187,66 @@ async fn a_read_that_failed_is_kept_as_one_until_a_read_answers_it() {
     refresh(&lab.app, json!({"device_ids": [lab.id("HOUSE")]})).await;
     let page = list(&lab.app).await;
     assert_eq!(page["rows"][0]["problems"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_type_that_reads_the_radios_alone_has_answered_once_they_are_read() {
+    let mut builder = testing::builder();
+    let both = radio_type();
+    let (radios_alone, _) = both.split_once("  radio_peers:").expect("it reads both");
+    profiles::register(&mut builder, radios_alone);
+    nocturne_radio::init(&mut builder);
+    let lab = testing::lab(builder, &["TOWER"]).await;
+    let update = json!({"id": lab.id("TOWER"), "profile": "test_radio"});
+    call(&lab.app, "devices.update", update).await;
+    let covered = async || {
+        let job = refresh(&lab.app, json!({})).await;
+        let failed = job.result.expect("a result")["failed"].clone();
+        let page = list(&lab.app).await;
+        let state = page["coverage"]["devices"][0]["state"].clone();
+        (failed.as_array().map(Vec::len), state)
+    };
+    // It does not know the command yet, and has no other for its stations.
+    assert_eq!(covered().await, (Some(1), json!("failed")));
+    answers(&lab, "TOWER", &[master("wlan1", A)], &[]);
+    assert_eq!(covered().await, (Some(0), json!("ok")));
+}
+
+/// A door that stays shut, and somebody else who had what is behind it read
+/// in the meantime.
+struct ReadMeanwhile(String);
+
+#[async_trait]
+impl SimConnector for ReadMeanwhile {
+    async fn open(&self, app: &App, _: &LabRef, _: u16, _: u16) -> AppResult<Connection> {
+        // Apart by the machine's own clock, which is what a read is dated by.
+        let a_moment = || std::thread::sleep(std::time::Duration::from_millis(5));
+        a_moment();
+        let radios = vec![master("wlan1", A)];
+        collect::store_many(app, &self.0, vec![(Kind::Radio, radios)], "test")?;
+        collect::store_many(app, &self.0, vec![(Kind::RadioPeers, vec![])], "test")?;
+        a_moment();
+        Err(AppError::unavailable("nobody answers the door"))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_worked_while_another_was_failing_is_the_later_word() {
+    let lab = network().await;
+    let tower = lab.id("TOWER");
+    let connect = lab.app.state::<ConnectState>();
+    connect.set_sim_connector(Arc::new(ReadMeanwhile(tower.clone())));
+    let job = refresh(&lab.app, json!({"device_ids": [tower]})).await;
+    let failed = &job.result.expect("a result")["failed"];
+    assert_eq!(failed[0]["error"], "nobody answers the door", "{failed:#}");
+    let page = list(&lab.app).await;
+    let covered = page["coverage"]["devices"].as_array().expect("devices");
+    let entry = covered.iter().find(|entry| entry["device_id"] == tower);
+    let entry = entry.expect("it is covered");
+    assert_eq!(
+        (&entry["state"], &entry["error"]),
+        (&json!("ok"), &Value::Null)
+    );
 }
 
 #[tokio::test(start_paused = true)]
