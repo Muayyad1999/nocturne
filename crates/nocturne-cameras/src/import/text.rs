@@ -13,6 +13,10 @@ const MOST_LINES: usize = 20_000;
 pub struct Table {
     pub lines: Vec<(usize, Vec<String>)>,
     pub width: usize,
+    /// The column of the words that stand behind an address in a line without
+    /// separators: what the camera looks at, or a login. Nobody can tell, so
+    /// they are shown to nobody before a person says what they are.
+    pub held: Option<usize>,
 }
 
 /// The text of a file. A letter that cannot be read is never guessed: a name
@@ -64,7 +68,7 @@ pub fn table(text: &str) -> AppResult<Table> {
         Some(sign) => (sign.bytes().next(), 1),
         None => (None, 0),
     };
-    let between = told.or_else(|| separator(text));
+    let between = told.or_else(|| separator(text).filter(|_| !words_only(text)));
     let mut table = Table::default();
     match between {
         Some(between) => {
@@ -107,6 +111,7 @@ pub fn table(text: &str) -> AppResult<Table> {
             for (at, line) in text.lines().enumerate() {
                 push(&mut table, at + 1, loose(line))?;
             }
+            table.held = (table.width > BEHIND).then_some(BEHIND);
         }
     }
     if table.lines.is_empty() {
@@ -164,24 +169,53 @@ fn separator(text: &str) -> Option<u8> {
     best.map(|(_, sign)| sign)
 }
 
-/// A line without separators: `Gate 3  192.0.2.14`, `192.0.2.14`, `Gate 3`.
-/// What looks like an address is one; the rest is the name.
-fn loose(line: &str) -> Vec<String> {
-    let (mut name, mut address, mut mac) = (Vec::new(), String::new(), String::new());
-    for word in line.split_whitespace() {
-        let is_address = word.contains("://") || word.parse::<std::net::IpAddr>().is_ok() || {
-            // `192.0.2.14:8000`
-            word.parse::<std::net::SocketAddr>().is_ok()
-        };
-        if is_address && address.is_empty() {
-            address = word.to_string();
-        } else if mac.is_empty() && crate::model::mac(word).is_some() {
-            mac = word.to_string();
-        } else {
-            name.push(word);
-        }
+/// Whether most lines are a camera with blanks between its words, `Gate 3
+/// 192.0.2.14 admin se;cret`. What looks like a separator there is a sign of a
+/// password, and cutting at it would make a name of the half before it.
+fn words_only(text: &str) -> bool {
+    let (mut all, mut of_words) = (0, 0);
+    for line in text.lines().filter(|line| !line.trim().is_empty()).take(50) {
+        all += 1;
+        let words = !line.contains('\t')
+            && line.split([';', ',', '|']).any(|cell| {
+                let mut words = cell.split_whitespace();
+                words.clone().count() > 2 && words.any(is_address)
+            });
+        of_words += usize::from(words);
     }
-    vec![name.join(" "), address, mac]
+    of_words * 2 > all
+}
+
+fn is_address(word: &str) -> bool {
+    word.contains("://")
+        || word.parse::<std::net::IpAddr>().is_ok()
+        // `192.0.2.14:8000`
+        || word.parse::<std::net::SocketAddr>().is_ok()
+}
+
+/// Where [`loose`] puts what stands behind the address.
+const BEHIND: usize = 3;
+
+/// A line without separators: `Gate 3  192.0.2.14`, `192.0.2.14`, `Gate 3`.
+/// What stands before the address is the name. What stands behind it never is:
+/// people write the login there.
+fn loose(line: &str) -> Vec<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let is_mac = |word: &&str| crate::model::mac(word).is_some();
+    let address = words.iter().position(|word| is_address(word));
+    let mac = words.iter().position(is_mac);
+    let split = address.or(mac).unwrap_or(words.len());
+    let but = |from: usize, to: usize| -> String {
+        let rest = (from..to).filter(|at| Some(*at) != address && Some(*at) != mac);
+        rest.map(|at| words[at]).collect::<Vec<_>>().join(" ")
+    };
+    let word = |at: Option<usize>| at.map_or_else(String::new, |at| words[at].to_string());
+    let mut cells = vec![but(0, split), word(address), word(mac)];
+    let behind = but(split, words.len());
+    if !behind.is_empty() {
+        cells.push(behind);
+    }
+    cells
 }
 
 #[cfg(test)]
@@ -219,6 +253,14 @@ mod tests {
                 ["Yard", "", "3c:ef:8c:00:4f:21"]
             ]
         );
+    }
+
+    /// A word about an address in the title of a table does not make a table
+    /// of it that is not taken apart.
+    #[test]
+    fn a_table_with_an_address_in_its_title_is_still_a_table() {
+        let text = "Cameras of 192.0.2.0 and the yard\nName;IP\nGate;192.0.2.14\n";
+        assert_eq!(cells(text)[2], ["Gate", "192.0.2.14"]);
     }
 
     #[test]

@@ -620,3 +620,89 @@ async fn a_list_that_disagrees_about_a_camera_that_is_here_is_heard() {
     assert_eq!(outcome["remarks"][0]["field"], "hangs_on", "{outcome:#}");
     assert_eq!(net.row(&gate).await["where"]["switch"]["port"], "7");
 }
+
+/// A note out of somebody's head: blanks between the words, no headings, and
+/// the login behind the address.
+#[tokio::test]
+async fn what_stands_behind_an_address_is_no_name_and_is_shown_to_nobody() {
+    let logged = logged();
+    let folder = tempfile::tempdir().unwrap();
+    let net = net_in(AppConfig::at(folder.path()));
+    let mut events = net.app.subscribe();
+    for (line, secrets) in [
+        ("Gate 3 192.0.2.14 admin geheim", vec!["admin", "geheim"]),
+        ("Gate 3 192.0.2.14 admin ge;heim", vec!["admin", "heim"]),
+        ("Gate 3 192.0.2.14 geheim,x|y", vec!["geheim", "x|y"]),
+        (
+            "Gate 3 3c:ef:8c:00:01:0e 192.0.2.14 admin geheim",
+            vec!["admin", "geheim"],
+        ),
+    ] {
+        let read = net.rpc("cameras.import.read", json!({"text": line})).await;
+        let mut answers = read.to_string();
+        assert_eq!(read["rows"][0]["name"], "Gate 3", "{line}: {read:#}");
+        assert_eq!(read["rows"][0]["address"], "192.0.2.14", "{line}");
+        assert_eq!(read["held"], json!([1]), "{line}");
+        let why = read["problems"][0]["why"].as_str().unwrap();
+        assert!(why.contains("may be a login"), "{why}");
+        let params = json!({"rows": read["rows"], "how": "import"});
+        let outcome = net.add(params).await;
+        let id = outcome["added"][0]["device_id"].clone();
+        answers += &outcome.to_string();
+        for (method, params) in [
+            ("cameras.get", json!({"device_id": id})),
+            ("audit.list", json!({})),
+            ("jobs.list", json!({})),
+            ("credentials.list", json!({})),
+        ] {
+            answers += &net.rpc(method, params).await.to_string();
+        }
+        while let Ok(event) = events.try_recv() {
+            answers += &serde_json::to_string(&event).unwrap();
+        }
+        for secret in secrets {
+            assert!(!answers.contains(secret), "{line}: `{secret}` in {answers}");
+        }
+        net.rpc("cameras.undo", json!({"step": outcome["step"]}))
+            .await;
+    }
+    // `admin` stands in the files for another reason: this is the word nobody
+    // else writes.
+    assert!(!logged.text().contains("geheim"));
+    for (path, bytes) in files(folder.path()) {
+        let there = bytes.windows(6).any(|part| part == b"geheim");
+        assert!(!there, "{} holds it", path.display());
+    }
+}
+
+#[tokio::test]
+async fn words_behind_an_address_become_a_note_for_the_line_somebody_says_it_of() {
+    let net = net();
+    let text = "Gate 3 192.0.2.14 north door\n192.0.2.15 admin geheim\nYard 192.0.2.16";
+    let read = net
+        .rpc("cameras.import.read", json!({"text": text, "take": [1]}))
+        .await;
+    assert_eq!(read["rows"][0]["name"], "Gate 3");
+    assert_eq!(read["rows"][0]["notes"], "north door");
+    assert_eq!(read["held"], json!([2]), "{read:#}");
+    assert_eq!(read["rows"][1]["name"], "", "{read:#}");
+    assert!(!read.to_string().contains("geheim"), "{read:#}");
+
+    // Or he calls them what they are, and ticks the box for the vault.
+    let text = "Gate 3 192.0.2.14 admin geheim\nYard 192.0.2.16 one two three";
+    let columns = json!(["name", "address", "mac", "password"]);
+    let read = net
+        .rpc(
+            "cameras.import.read",
+            json!({"text": text, "columns": columns}),
+        )
+        .await;
+    assert_eq!(read["passwords"], 1, "{read:#}");
+    assert!(!read.to_string().contains("geheim") && !read.to_string().contains("three"));
+    let outcome = net
+        .add(json!({"rows": read["rows"], "how": "import", "logins": read["logins"]}))
+        .await;
+    assert_eq!(outcome["logins"], 1);
+    let vault = net.rpc("credentials.list", json!({})).await;
+    assert_eq!(vault[0]["username"], "admin", "{vault:#}");
+}

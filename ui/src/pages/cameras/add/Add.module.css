@@ -23,6 +23,22 @@
   color: var(--crit);
 }
 
+.notes {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.notes button {
+  flex: none;
+}
+
+.note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .drop {
   position: relative;
   display: flex;

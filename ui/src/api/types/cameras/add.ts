@@ -30,6 +30,8 @@ export interface ImportColumn {
   field?: ImportField;
   /** False where it was told from what stands in it and not from its heading. */
   sure: boolean;
+  /** The words behind the address in a line with blanks between its words. */
+  held?: boolean;
 }
 
 /** One camera to add, as a row of a list. */
@@ -68,12 +70,16 @@ export interface ImportReadParams {
   text?: string;
   piece?: ImportPiece;
   columns?: (ImportField | null)[];
+  /** Lines whose held words are no login: they become a note. */
+  take?: number[];
 }
 
 export interface ImportRead {
   columns: ImportColumn[];
   rows: NewCamera[];
   problems: { row: number; field?: ImportField; why: string }[];
+  /** Lines with words behind the address that may be a login; the words are not in the answer. */
+  held?: number[];
   /** How many passwords stood in it. They are not in the answer. */
   passwords: number;
   /** What `cameras.add` takes as `logins` to put them into the vault. */

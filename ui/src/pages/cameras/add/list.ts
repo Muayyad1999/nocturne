@@ -33,8 +33,15 @@ function base64(bytes: Uint8Array): string {
  * Reads the list. A file goes over in pieces and as bytes, because what
  * letters they are is for the engine to tell; nothing keeps it.
  */
-export async function readList(source: Source, columns: Columns | null): Promise<ImportRead> {
-  const wanted = columns ? { columns: [...columns] } : {};
+export async function readList(
+  source: Source,
+  columns: Columns | null,
+  take: readonly number[] = [],
+): Promise<ImportRead> {
+  const wanted = {
+    ...(columns ? { columns: [...columns] } : {}),
+    ...(take.length > 0 ? { take: [...take] } : {}),
+  };
   if (source.kind === 'text') {
     const params: ImportReadParams = { text: source.text, ...wanted };
     return rpc<ImportRead>('cameras.import.read', params);

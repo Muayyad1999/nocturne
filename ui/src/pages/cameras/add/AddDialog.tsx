@@ -53,6 +53,8 @@ interface PreviewRow {
   camera: NewCamera;
   what: What;
   notes: string[];
+  /** Words of this line are held back, and a person may take them. */
+  held: boolean;
 }
 
 /** One line a row: what it is, and what would become of it. */
@@ -60,6 +62,7 @@ function previewOf(rows: readonly NewCamera[], dry: CameraAdded | null, read: Im
   if (!dry) return [];
   const joined = new Map(dry.joined.map((one) => [one.row, one]));
   const refused = new Map(dry.refused.map((one) => [one.row, one]));
+  const held = new Set(read?.held);
   const names = new Map(dry.added.map((one) => [one.row, one.name]));
   return rows.map((camera, index) => {
     const here = joined.get(camera.row);
@@ -70,6 +73,7 @@ function previewOf(rows: readonly NewCamera[], dry: CameraAdded | null, read: Im
       ...(here?.differs ?? []).map((one) => differs(one.field, one.here, one.list)),
       ...dry.remarks.filter((one) => one.row === camera.row).map((one) => one.why),
       ...(read?.problems ?? []).filter((one) => one.row === camera.row).map((one) => one.why),
+      ...(read && camera.notes ? [ADD.note(camera.notes)] : []),
     ];
     return {
       key: `${camera.row} ${index}`,
@@ -78,11 +82,12 @@ function previewOf(rows: readonly NewCamera[], dry: CameraAdded | null, read: Im
       camera: { ...camera, name: names.get(camera.row) ?? camera.name },
       what: wrong ? 'wrong' : here ? 'here' : 'new',
       notes,
+      held: held.has(camera.row),
     };
   });
 }
 
-const PREVIEW: TableColumn<PreviewRow>[] = [
+const previewColumns = (onTake: (row: number) => void): TableColumn<PreviewRow>[] => [
   {
     id: 'what',
     header: ADD.becomes,
@@ -106,8 +111,19 @@ const PREVIEW: TableColumn<PreviewRow>[] = [
   {
     id: 'notes',
     header: ADD.remarks,
-    width: 210,
-    cell: (row) => <span title={row.notes.join('\n')}>{row.notes.join(' · ')}</span>,
+    width: 250,
+    cell: (row) => (
+      <span className={styles.notes}>
+        {row.held && (
+          <Button size="sm" onClick={() => onTake(row.row)}>
+            {ADD.takeNote}
+          </Button>
+        )}
+        <span className={styles.note} title={row.notes.join('\n')}>
+          {row.notes.join(' · ')}
+        </span>
+      </span>
+    ),
   },
 ];
 
@@ -133,6 +149,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
   const [mode, setMode] = useState<'paste' | 'type'>('paste');
   const [source, setSource] = useState<Source>({ kind: 'text', text: '' });
   const [columns, setColumns] = useState<Columns | null>(null);
+  const [take, setTake] = useState<readonly number[]>([]);
   const [again, setAgain] = useState(0);
   const [read, setRead] = useState<ImportRead | null>(null);
   const [readError, setReadError] = useState<RpcError | null>(null);
@@ -169,7 +186,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
     let current = true;
     setReading(true);
     const timer = setTimeout(() => {
-      readList(source, columns)
+      readList(source, columns, take)
         .then((answer) => {
           if (!current) return;
           setRead(answer);
@@ -188,7 +205,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
       current = false;
       clearTimeout(timer);
     };
-  }, [mode, source, columns, filled, again]);
+  }, [mode, source, columns, take, filled, again]);
 
   // What would happen, asked of the engine and not guessed here.
   useEffect(() => {
@@ -218,6 +235,10 @@ export function AddDialog({ onClose }: AddDialogProps) {
     };
   }, [rows, how, mode]);
 
+  const previewed = useMemo(
+    () => previewColumns((row) => setTake((now) => [...now, row])),
+    [],
+  );
   const unknown = dry?.boxes.filter((box) => !box.known) ?? [];
   const draftOf = (name: string, building: string | undefined): BoxDraft =>
     boxes[name] ?? { take: true, building: building ?? '', hangs_on: '' };
@@ -334,6 +355,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
                 source={source}
                 onSource={(next) => {
                   setColumns(null);
+                  setTake([]);
                   setSource(next);
                 }}
               />
@@ -346,13 +368,13 @@ export function AddDialog({ onClose }: AddDialogProps) {
                   <div className={styles.columnList}>
                     {read.columns.map((column, index) => (
                       <label key={`${index} ${column.heading}`} className={styles.column}>
-                        <span className={styles.columnName} title={column.heading}>
-                          {ADD.column(index, column.heading)}
+                        <span className={styles.columnName} title={column.held ? ADD.behind : column.heading}>
+                          {column.held ? ADD.behind : ADD.column(index, column.heading)}
                         </span>
                         <Select
                           size="sm"
                           // The label would read out every choice as well.
-                          aria-label={ADD.column(index, column.heading)}
+                          aria-label={column.held ? ADD.behind : ADD.column(index, column.heading)}
                           value={column.field ?? ''}
                           onChange={(event) => {
                             const field = (event.target.value || null) as ImportField | null;
@@ -371,6 +393,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
                             </option>
                           ))}
                         </Select>
+                        {column.held && !column.field && <span className={styles.quiet}>{ADD.behindHelp}</span>}
                         {column.field && !column.sure && <span className={styles.quiet}>{ADD.unsure}</span>}
                       </label>
                     ))}
@@ -459,7 +482,7 @@ export function AddDialog({ onClose }: AddDialogProps) {
         {preview.length > 0 && (
           <Table
             aria-label={ADD.preview}
-            columns={PREVIEW}
+            columns={previewed}
             rows={preview}
             rowKey={(row) => row.key}
             maxHeight={280}

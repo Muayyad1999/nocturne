@@ -41,6 +41,9 @@ pub struct Column {
     pub field: Option<Field>,
     /// False where it was guessed from what stands in the column.
     pub sure: bool,
+    /// The words behind the address, in lines without separators.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 /// Headings as lists have them, in small letters and without signs. Common
@@ -278,6 +281,7 @@ pub fn recognise(table: &Table, world: &World) -> Recognised {
             heading: title.trim().to_string(),
             field: named(title),
             sure: named(title).is_some(),
+            held: false,
         })
         .collect();
     // Each field once: a second column of the same name is left to a person.
@@ -307,6 +311,15 @@ pub fn recognise(table: &Table, world: &World) -> Recognised {
     };
 
     for at in 0..columns.len() {
+        if table.held == Some(at) {
+            columns[at] = Column {
+                heading: String::new(),
+                field: None,
+                sure: false,
+                held: true,
+            };
+            continue;
+        }
         if columns[at].field.is_some() {
             continue;
         }

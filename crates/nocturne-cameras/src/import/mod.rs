@@ -57,6 +57,9 @@ pub struct Params {
     /// What each column is, where a person corrected it; `null` leaves one
     /// out.
     pub columns: Option<Vec<Option<Field>>>,
+    /// Lines of which a person says that the words behind the address are no
+    /// login: they become a note.
+    pub take: Vec<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +76,10 @@ pub struct Read {
     pub columns: Vec<Column>,
     pub rows: Vec<NewRow>,
     pub problems: Vec<Problem>,
+    /// Lines with words behind the address that may be a login. The words are
+    /// not in here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<usize>,
     /// Rows with a password. None of them is in here.
     pub passwords: usize,
     /// What to hand to `cameras.add` for the passwords to go into the vault.
@@ -223,7 +230,7 @@ fn read(app: &App, params: Params) -> AppResult<Value> {
     };
     let world = World::load(app)?;
     let table = text::table(&text)?;
-    let (rows, mut read, logins) = rows(&table, params.columns, &world)?;
+    let (rows, mut read, logins) = rows(&table, params.columns, &params.take, &world)?;
     read.rows = rows;
     read.notice = notice;
     if !logins.is_empty() {
@@ -247,6 +254,7 @@ fn read(app: &App, params: Params) -> AppResult<Value> {
 fn rows(
     table: &text::Table,
     wanted: Option<Vec<Option<Field>>>,
+    take: &[usize],
     world: &World,
 ) -> AppResult<(Vec<NewRow>, Read, Vec<Login>)> {
     let recognised = columns::recognise(table, world);
@@ -268,6 +276,7 @@ fn rows(
         columns,
         rows: Vec::new(),
         problems: Vec::new(),
+        held: Vec::new(),
         passwords: 0,
         logins: None,
         notice: None,
@@ -283,6 +292,52 @@ fn rows(
         let problems = &mut read.problems;
         for (column, cell) in read.columns.iter().zip(cells) {
             let cell = cell.trim();
+            if column.held && !cell.is_empty() {
+                let words = cell.split_whitespace().count();
+                let words = match words {
+                    1 => "a word stands".to_string(),
+                    words => format!("{words} words stand"),
+                };
+                match column.field {
+                    None if take.contains(line) => {
+                        row.notes = Some(cell.to_string());
+                        continue;
+                    }
+                    None => {
+                        read.held.push(*line);
+                        problems.push(Problem {
+                            row: *line,
+                            field: None,
+                            why: format!(
+                                "{words} behind the address: held back and not shown, because it \
+                                 may be a login"
+                            ),
+                        });
+                        continue;
+                    }
+                    // `admin secret`: the user and the password.
+                    Some(Field::Password) => {
+                        let mut parts = cell.split_whitespace();
+                        match (parts.next(), parts.next(), parts.next()) {
+                            (Some(name), Some(word), None) => {
+                                user = Some(name.to_string());
+                                password = Some(word.to_string());
+                            }
+                            (Some(word), None, _) => password = Some(word.to_string()),
+                            _ => problems.push(Problem {
+                                row: *line,
+                                field: Some(Field::Password),
+                                why: format!(
+                                    "{words} behind the address, which is no user and password: \
+                                     left out"
+                                ),
+                            }),
+                        }
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+            }
             let Some(field) = column.field else {
                 continue;
             };
