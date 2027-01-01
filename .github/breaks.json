@@ -1,0 +1,44 @@
+[
+ {
+  "name": "the lab stands in the tray of the campus",
+  "file": "crates/nocturne-places/src/tree/contents.rs",
+  "old": "view.counts(of) && view.inside(of).is_none() && view.lab(of).is_none()",
+  "new": "view.counts(of) && view.inside(of).is_none()",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "what was read is kept for ever",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "Some(kept) if kept.until > now_ms() => Ok(kept.sheet.clone()),",
+  "new": "Some(kept) => Ok(kept.sheet.clone()),",
+  "test": "cargo test -p nocturne-places"
+ },
+ {
+  "name": "who put it there is who made the place",
+  "file": "crates/nocturne-places/src/tree/of.rs",
+  "old": "basis: basis_of(view, &said_by),",
+  "new": "basis: basis_of(view, view.inside(&said_by).as_ref().unwrap_or(&said_by)),",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "not now lasts for ever",
+  "file": "crates/nocturne-places/src/ops/settle.rs",
+  "old": "(Decide::Ignore, None) => {",
+  "new": "(Decide::Keep, None) if false => {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "an error tells what the answer would not",
+  "file": "crates/nocturne-places/src/out/mod.rs",
+  "old": "err.details = build(app, caller, details).ok();",
+  "new": "err.details = Some(details);\n        let _ = (app, caller);",
+  "test": "cargo test -p nocturne-places"
+ },
+ {
+  "name": "the rows of a merged place keep the forgotten name",
+  "file": "crates/nocturne-places/src/door/forget.rs",
+  "old": "*of == self.of || self.stood.with.contains(of)",
+  "new": "*of == self.of",
+  "test": "cargo test -p nocturne-places --test places forget"
+ }
+]
