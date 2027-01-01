@@ -512,6 +512,109 @@ async fn nobody_is_named_for_a_move_that_only_the_slave_has_shown() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_master_that_is_not_read_any_more_does_not_hide_where_its_slave_follows_it() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.tuned(&pair, 5180, "5180").await;
+    let house_read = async |mhz: u32, master: &str| {
+        let on = with(slave("wlan1", B, master), json!({"frequency_mhz": mhz}));
+        net.read_radios(&pair.slave, &[on]).await;
+        net.links().await[0]["frequency_mhz"].clone()
+    };
+    // While it has lost its master it walks over other people's channels,
+    // however often it is read there.
+    for mhz in [5300, 5320, 5300, 5320] {
+        assert_eq!(house_read(mhz, "00:00:00:00:00:00").await, 5180);
+    }
+    // A slave that is connected is read up to twice before its master is,
+    // and that one can tell who moved it.
+    for _ in 0..2 {
+        assert_eq!(house_read(5745, A).await, 5180);
+    }
+    assert_eq!(net.latest().await["to_mhz"], 5180);
+    // Three times, and the master is the one that does not say any more.
+    assert_eq!(house_read(5745, A).await, 5745);
+    let moved = net.latest().await;
+    assert_eq!(
+        (
+            &moved["from_mhz"],
+            &moved["to_mhz"],
+            &moved["by"],
+            &moved["note"]
+        ),
+        (
+            &json!(5180),
+            &json!(5745),
+            &json!("unknown"),
+            &json!("seen from the slave, which only follows its master")
+        )
+    );
+
+    // It is read again, and was there all the while: that is no other move,
+    // and the next one is its own again.
+    net.tuned(&pair, 5745, "5180").await;
+    let link = net.link().await;
+    assert_eq!(net.history(&link).await.len(), 2);
+    net.tuned(&pair, 5500, "5180").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["to_mhz"], &moved["by"]),
+        (&json!(5500), &json!("device"))
+    );
+    // What the slave said before that does not count for the next time.
+    assert_eq!(house_read(5745, A).await, 5500);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_of_nocturnes_explains_a_move_that_only_the_slave_has_shown() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.tuned(&pair, 5180, "5180").await;
+    let ran = (now_ms(), now_ms());
+    net.others.change(retune("c1", "applied", &pair, 5745, ran));
+    // Its master was not read since.
+    for _ in 0..3 {
+        let on = with(slave("wlan1", B, A), json!({"frequency_mhz": 5745}));
+        net.read_radios(&pair.slave, &[on]).await;
+    }
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["to_mhz"], &moved["by"], &moved["change_id"]),
+        (&json!(5745), &json!("person"), &json!("c1"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_slave_is_set_to_says_nothing_about_who_moved_its_master() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    let pair = Pair {
+        master: tower.clone(),
+        slave: house.clone(),
+    };
+    // The link is seen from its slave first. That one was set to something
+    // else once, and follows its master all the same.
+    let ends = json!([
+        {"device_id": tower, "interface": "wlan1", "mac": A},
+        {"device_id": house, "interface": "wlan1"},
+    ]);
+    net.call("radio.link.save", json!({"ends": ends})).await;
+    let set = json!({"configured_frequency": "5660", "configured_width": "20/40mhz-Ce"});
+    net.read_radios(&house, &[with(slave("wlan1", B, A), set)])
+        .await;
+    assert_eq!(net.links().await[0]["frequency_mhz"], 5180);
+    net.tuned(&pair, 5180, "5180").await;
+    // The master dodges a radar.
+    net.tuned(&pair, 5500, "5180").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["from_mhz"], &moved["to_mhz"], &moved["by"]),
+        (&json!(5180), &json!(5500), &json!("device"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_master_that_is_off_or_is_none_any_more_is_on_no_channel() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;

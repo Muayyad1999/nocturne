@@ -256,13 +256,22 @@ pub fn with(mut row: Value, changes: Value) -> Value {
     row
 }
 
-/// A master on 5180 MHz, 20 MHz wide, as a read of the older stack has it.
+/// A master on 5180 MHz, 20 MHz wide, as a read of the older stack has it,
+/// in the mode that takes one station only.
 pub fn master(interface: &str, mac: &str) -> Value {
     json!({
         "interface": interface, "stack": "wireless", "role": "master", "mode": "bridge",
-        "enabled": true, "mac": mac, "frequency_mhz": 5180, "width_mhz": 20, "offset_mhz": 0,
-        "configured_frequency": "5180", "configured_width": "20mhz", "managed_by": "none",
+        "single_peer": true, "enabled": true, "mac": mac, "frequency_mhz": 5180, "width_mhz": 20,
+        "offset_mhz": 0, "configured_frequency": "5180", "configured_width": "20mhz",
+        "managed_by": "none",
     })
+}
+
+/// The same as an ordinary access point, of which nobody can tell how many
+/// it serves.
+pub fn access_point(interface: &str, mac: &str) -> Value {
+    let ordinary = json!({"mode": "ap-bridge", "single_peer": null});
+    with(master(interface, mac), ordinary)
 }
 
 /// A slave that says whom it is connected to. It has no width of its own.

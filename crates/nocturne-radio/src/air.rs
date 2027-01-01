@@ -182,8 +182,8 @@ pub fn physical(radio: &Radio) -> &str {
 /// physical radio: a channel change moves them all.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stations<'a> {
-    /// How many there are, by the rows or by the radio's own count.
-    /// `None`: not known.
+    /// How many there are, by the rows or by the radio's own count; at least
+    /// so many where somebody was not understood. `None`: not known.
     pub count: Option<u32>,
     /// When they were counted, which is not when the rows were read where
     /// the radio's own count is the later one.
@@ -209,7 +209,8 @@ impl<'a> Stations<'a> {
 pub enum Says {
     /// Its radio has not been read.
     Unread,
-    /// It was read, and the read has nothing on the matter.
+    /// It was read, and the read has nothing on the matter, or nothing that
+    /// was understood.
     Nothing,
     /// It is connected to nobody.
     Nobody { at: i64 },
@@ -266,6 +267,12 @@ pub struct Master<'a> {
     pub stations: Stations<'a>,
 }
 
+/// What is left of a count that somebody may be missing from. Several are
+/// several all the same; one may be one of two, and nobody may be somebody.
+fn several(count: Option<u32>) -> Option<u32> {
+    count.filter(|count| *count > 1)
+}
+
 /// A read of the peers as it stood: the radio rows that were the latest at
 /// that moment, and the peers.
 struct Moment<'a> {
@@ -285,12 +292,13 @@ impl<'a> Moment<'a> {
             match found.get_mut(physical(radio)) {
                 Some(master) => {
                     let stations = &mut master.stations;
-                    let both = stations.count.zip(here.count);
-                    stations.count = both.map(|(a, b)| a.saturating_add(b));
+                    stations.count = match (stations.count, here.count) {
+                        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                        (one, other) => several(one.or(other)),
+                    };
                     // Where two reads counted them, the sum is new with the
                     // later one.
-                    let both = stations.counted_at.zip(here.counted_at);
-                    stations.counted_at = both.map(|(a, b)| a.max(b));
+                    stations.counted_at = stations.counted_at.max(here.counted_at);
                     stations.rows.extend(here.rows);
                     master.interfaces.push(&radio.interface);
                     if physical(radio) == radio.interface {
@@ -307,7 +315,31 @@ impl<'a> Moment<'a> {
                 }
             }
         }
+        // Somebody more may be on any of them.
+        let uncertain =
+            self.peers.is_some_and(|peers| peers.unreadable > 0) || self.astray().is_some();
+        for master in found.values_mut() {
+            let stations = &mut master.stations;
+            if uncertain {
+                stations.count = several(stations.count);
+            }
+            stations.counted_at = stations.counted_at.filter(|_| stations.count.is_some());
+        }
         found
+    }
+
+    /// An interface that somebody is registered on and that is not among the
+    /// radios: its own row was left out for want of something, or it was not
+    /// there yet when the radios were read. It can be an access point on top
+    /// of any of them, which then share its stations.
+    fn astray(&self) -> Option<&'a str> {
+        let radios = self.radios.rows.iter().map(|radio| &radio.interface);
+        let radios: BTreeSet<&String> = radios.collect();
+        let peers = self.peers.iter().flat_map(|peers| &peers.rows);
+        peers
+            .map(|peer| &peer.interface)
+            .find(|interface| !radios.contains(interface))
+            .map(String::as_str)
     }
 
     /// What is registered on one interface.
@@ -325,8 +357,6 @@ impl<'a> Moment<'a> {
         let by_rows = self.peers.map(|peers| (rows.len() as u32, peers.at));
         let by_radio = radio.peers.map(|figure| (figure, self.radios.at));
         let counted = match (by_rows, by_radio) {
-            // One that was not understood may be registered here as well.
-            _ if self.peers.is_some_and(|peers| peers.unreadable > 0) => None,
             (Some((rows, at)), Some((figure, then))) => Some(match at.cmp(&then) {
                 Ordering::Equal => (figure.max(rows), at),
                 Ordering::Greater => (rows, at),
@@ -364,6 +394,12 @@ impl Reads {
         self.now().map(|now| now.masters()).unwrap_or_default()
     }
 
+    /// An interface with a station on it that is not among the radios, which
+    /// leaves open how many any of them has.
+    pub fn astray(&self) -> Option<&str> {
+        self.now()?.astray()
+    }
+
     /// The peers' own rows on one interface.
     pub fn peers_on(&self, interface: &str) -> impl Iterator<Item = &RadioPeer> {
         self.peers
@@ -381,31 +417,36 @@ impl Reads {
         let Some((table, radio)) = self.radios.as_ref().zip(self.radio(interface)) else {
             return Says::Unread;
         };
-        let mut heard: Vec<(i64, Vec<Mac>)> = Vec::new();
+        // Whom a text means: nobody is left out, and `None` is somebody whose
+        // address was not understood.
+        let meant = |text: &str| (!Mac::is_nobody(text)).then(|| Mac::parse(text));
+        let mut heard: Vec<(i64, Vec<Option<Mac>>)> = Vec::new();
         if let Some(bssid) = radio.bssid.as_deref() {
-            // All zeros is what a radio prints when it is connected to nobody.
-            heard.push((table.at, Mac::parse(bssid).into_iter().collect()));
+            heard.push((table.at, meant(bssid).into_iter().collect()));
         }
         if let Some(peers) = &self.peers
             && peers.unreadable == 0
         {
             let named = self.peers_on(interface);
-            let named = named.filter_map(|peer| Mac::parse(&peer.peer_mac));
+            let named = named.filter_map(|peer| meant(&peer.peer_mac));
             heard.push((peers.at, named.collect()));
         }
         let Some(at) = heard.iter().map(|(at, _)| *at).max() else {
             return Says::Nothing;
         };
+        let latest = heard.into_iter().filter(|(heard_at, _)| *heard_at == at);
+        let named: Vec<Option<Mac>> = latest.flat_map(|(_, named)| named).collect();
+        if named.is_empty() {
+            return Says::Nobody { at };
+        }
         let mut masters: Vec<Mac> = Vec::new();
-        for (_, named) in heard.into_iter().filter(|(heard_at, _)| *heard_at == at) {
-            for master in named {
-                if !masters.contains(&master) {
-                    masters.push(master);
-                }
+        for master in named.into_iter().flatten() {
+            if !masters.contains(&master) {
+                masters.push(master);
             }
         }
         if masters.is_empty() {
-            Says::Nobody { at }
+            Says::Nothing
         } else {
             Says::To { masters, at }
         }
@@ -1040,6 +1081,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_slave_whose_masters_address_cannot_be_read_is_not_said_to_be_alone() {
+        const NOBODY: &str = "00:00:00:00:00:00";
+        const UNREAD: &str = "0:c:42:aa:0:1";
+        let says = |bssid: Option<&str>, peers: Option<(i64, &[&str])>| {
+            let mut slave = radio("wlan1", "slave", B);
+            slave["bssid"] = json!(bssid);
+            let rows = |macs: &[&str]| macs.iter().map(|mac| peer("wlan1", mac)).collect();
+            let reads = Reads {
+                radios: Some(table(5, vec![slave])),
+                peers: peers.map(|(at, macs)| table(at, rows(macs))),
+                ..Reads::default()
+            };
+            reads.says("wlan1")
+        };
+        let to_a = |at| Says::To {
+            masters: vec![mac(A)],
+            at,
+        };
+        assert_eq!(says(Some(UNREAD), None), Says::Nothing);
+        assert_eq!(says(None, Some((5, &[UNREAD]))), Says::Nothing);
+        // That no peer is listed does not make the somebody it named nobody.
+        assert_eq!(says(Some(UNREAD), Some((5, &[]))), Says::Nothing);
+        assert_eq!(says(Some(NOBODY), Some((5, &[UNREAD]))), Says::Nothing);
+        // One of the two can be read, and that one counts.
+        assert_eq!(says(Some(UNREAD), Some((5, &[A]))), to_a(5));
+        assert_eq!(says(Some(A), Some((5, &[UNREAD]))), to_a(5));
+        // What it said before is not what it says now.
+        assert_eq!(says(Some(A), Some((9, &[UNREAD]))), Says::Nothing);
+        for nobody in [&[][..], &[NOBODY]] {
+            let at = 9;
+            assert_eq!(says(Some(A), Some((at, nobody))), Says::Nobody { at });
+        }
+        assert_eq!(says(Some(NOBODY), None), Says::Nobody { at: 5 });
+        assert_eq!(says(None, None), Says::Nothing);
+    }
+
+    #[test]
     fn a_read_of_the_peers_is_counted_by_the_roles_of_its_own_moment() {
         // The radio became a master after its peers were read: they were
         // those of a slave, and nothing was registered on it.
@@ -1122,6 +1200,68 @@ pub(crate) mod tests {
             2,
             "two radios of one device"
         );
+    }
+
+    #[test]
+    fn somebody_who_was_not_understood_leaves_one_and_nobody_open_and_several_several() {
+        // `stations` on the radio, and one row that is not understood or is
+        // of an interface that is no radio here.
+        let counted = |stations: &[&str], astray: bool, figure: Option<u32>| {
+            let mut master = radio("wlan1", "master", A);
+            master["peers"] = json!(figure);
+            let mut peers: Vec<Value> = stations.iter().map(|mac| peer("wlan1", mac)).collect();
+            if astray {
+                peers.push(peer("guests", "4c:5e:0c:00:00:0d"));
+            }
+            let reads = Reads {
+                radios: Some(table(5, vec![master])),
+                peers: Some(Table {
+                    unreadable: usize::from(!astray),
+                    ..table(5, peers)
+                }),
+                ..Reads::default()
+            };
+            assert_eq!(reads.astray(), astray.then_some("guests"));
+            let masters = reads.masters();
+            let stations = &masters["wlan1"].stations;
+            (
+                stations.count,
+                stations.counted_at,
+                stations.sole().is_some(),
+            )
+        };
+        for astray in [true, false] {
+            assert_eq!(counted(&[], astray, None), (None, None, false));
+            assert_eq!(counted(&[B], astray, None), (None, None, false));
+            assert_eq!(counted(&[B], astray, Some(1)), (None, None, false));
+            assert_eq!(counted(&[B, C], astray, None), (Some(2), Some(5), false));
+            assert_eq!(counted(&[B], astray, Some(3)), (Some(3), Some(5), false));
+        }
+    }
+
+    #[test]
+    fn several_on_one_interface_of_a_radio_are_several_whoever_is_on_the_others() {
+        // The peers were never read; each interface has its own figure, or
+        // none.
+        let counted = |below: Option<u32>, on_top: Option<u32>| {
+            let [mut wlan1, mut guests] =
+                [("wlan1", A), ("guests", B)].map(|(name, mac)| radio(name, "master", mac));
+            guests["virtual_of"] = json!("wlan1");
+            wlan1["peers"] = json!(below);
+            guests["peers"] = json!(on_top);
+            let reads = Reads {
+                radios: Some(table(5, vec![wlan1, guests])),
+                ..Reads::default()
+            };
+            let masters = reads.masters();
+            let stations = &masters["wlan1"].stations;
+            (stations.count, stations.counted_at)
+        };
+        assert_eq!(counted(Some(2), None), (Some(2), Some(5)));
+        assert_eq!(counted(None, Some(2)), (Some(2), Some(5)));
+        assert_eq!(counted(Some(1), None), (None, None), "one, or more");
+        assert_eq!(counted(None, Some(0)), (None, None));
+        assert_eq!(counted(Some(1), Some(0)), (Some(1), Some(5)));
     }
 
     #[test]

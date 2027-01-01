@@ -44,8 +44,8 @@ pub struct Sighting {
     /// not read.
     #[serde(default)]
     pub channel: Option<Channel>,
-    /// The frequency and the width it was configured for when it came to
-    /// this channel, `None` where not read.
+    /// The frequency and the width its master was configured for when it
+    /// came to this channel, `None` where not read.
     #[serde(default)]
     pub configured_frequency: Option<String>,
     #[serde(default)]
@@ -74,22 +74,31 @@ pub fn channel(radio: &Radio) -> Option<Channel> {
 }
 
 fn sighting(radio: &Radio, at: i64, from_master: bool) -> Option<Sighting> {
+    // What a slave is configured for moves nothing.
+    let configured = |text: &Option<String>| text.clone().filter(|_| from_master);
     Some(Sighting {
         since: at,
         last: at,
         frequency_mhz: radio.frequency_mhz?,
         channel: channel(radio),
-        configured_frequency: radio.configured_frequency.clone(),
-        configured_width: radio.configured_width.clone(),
+        configured_frequency: configured(&radio.configured_frequency),
+        configured_width: configured(&radio.configured_width),
         from_master,
     })
 }
+
+/// Between two reads of its master a slave is read twice at most, where one
+/// round takes it last and the next one first. A third read says that the
+/// master was left out.
+const LEFT_OUT: usize = 3;
 
 /// Where the link is now, by the latest read of the end that knows.
 ///
 /// The master owns the channel, whoever is registered on it. A slave has
 /// none of its own, and while it looks for its master it walks through
-/// other people's, so it is only believed while it is connected.
+/// other people's, so it is only believed while it is connected. And it is
+/// heard after its master for as long as that is read: a move that was seen
+/// from the slave first could not be put down to anybody.
 pub fn seen(air: &Air, link: &LinkRecord, slave_connected: bool) -> Option<Sighting> {
     let read = |end: usize, role: RadioRole| {
         let record = &link.ends[end];
@@ -108,13 +117,41 @@ pub fn seen(air: &Air, link: &LinkRecord, slave_connected: bool) -> Option<Sight
         let working = radio.role == role && radio.enabled != Some(false) && same;
         Some((working, radio, at))
     };
-    if let Some((working, radio, at)) = read(MASTER, RadioRole::Master) {
-        return working.then(|| sighting(radio, at, true)).flatten();
+    let from_slave = || {
+        let (working, radio, at) = read(SLAVE, RadioRole::Slave)?;
+        (working && slave_connected)
+            .then(|| sighting(radio, at, false))
+            .flatten()
+    };
+    let Some((working, radio, at)) = read(MASTER, RadioRole::Master) else {
+        return from_slave();
+    };
+    let own = working.then(|| sighting(radio, at, true)).flatten();
+    let there = own.as_ref().map(|own| own.frequency_mhz);
+    match from_slave() {
+        Some(elsewhere)
+            if there != Some(elsewhere.frequency_mhz)
+                && elsewhere.last > at
+                && left_out(air, link, at) =>
+        {
+            Some(elsewhere)
+        }
+        _ => own,
     }
-    let (working, radio, at) = read(SLAVE, RadioRole::Slave)?;
-    (working && slave_connected)
-        .then(|| sighting(radio, at, false))
-        .flatten()
+}
+
+/// Whether the slave has gone on being read, and naming its master, since
+/// that was read for the last time.
+fn left_out(air: &Air, link: &LinkRecord, last: i64) -> bool {
+    let named = || {
+        let (master, slave) = (link.ends[MASTER].mac?, link.ends[SLAVE].spot()?);
+        Some(
+            air.reads(&slave.device_id)?
+                .naming(&slave.interface, master),
+        )
+    };
+    let since = named().unwrap_or_default().iter().filter(|at| **at > last);
+    since.count() >= LEFT_OUT
 }
 
 /// Whether a sighting is on another channel than the one before it.
@@ -202,13 +239,10 @@ pub async fn explain(
     to: &Sighting,
     silent: &mut Option<Gap>,
 ) -> Reason {
+    const FROM_THE_SLAVE: &str = "seen from the slave, which only follows its master";
     let master = &link.ends[MASTER];
-    let (Some(device_id), Some(interface), true) = (
-        &master.device_id,
-        &master.interface,
-        from.from_master && to.from_master,
-    ) else {
-        return Reason::unknown("seen from the slave, which only follows its master");
+    let (Some(device_id), Some(interface)) = (&master.device_id, &master.interface) else {
+        return Reason::unknown(FROM_THE_SLAVE);
     };
     let reconfigured = reconfigured(from, to);
     if reconfigured == Some(false) {
@@ -251,6 +285,7 @@ pub async fn explain(
             change_id: None,
             note: Some("its configuration changed, and not through Nocturne".to_string()),
         },
+        None if !to.from_master => Reason::unknown(FROM_THE_SLAVE),
         None => Reason::unknown("its configured channel was not read before and after"),
     }
 }

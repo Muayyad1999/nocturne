@@ -4,6 +4,7 @@ mod common;
 
 use common::{A, B, C, D, Net, change, crash_copy, master, peer, slave, with};
 use nocturne_app::AppError;
+use nocturne_app::util::now_ms;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -853,6 +854,31 @@ async fn links_what_was_set_and_what_was_taken_apart_outlive_the_process() {
     }
     again.reads_of(&pair, 1, 5180).await;
     assert_eq!(again.link().await["name"], "north");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_a_person_accepts_is_accepted_by_a_clock_that_was_put_back_as_well() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    let id = link["id"].as_str().expect("an id");
+    // Its master was seen with several stations while the clock was an hour
+    // ahead of the right time, which it shows again.
+    let store = net.app.store();
+    let kept: Value = store.require("radio.links", id, "the link").expect("it");
+    let ahead = json!({"seen_many_at": now_ms() + 3_600_000});
+    store
+        .put("radio.links", id, &with(kept, ahead))
+        .expect("stored");
+    let left = crash_copy(dir.path());
+    let again = Net::on(left.path()).await;
+    assert_eq!(again.link().await["state"], "held");
+    let saved = again.call("radio.link.save", json!({"id": id})).await;
+    assert_eq!(
+        (&saved["state"], &saved["held_by"]),
+        (&json!("observing"), &json!([]))
+    );
 }
 
 #[tokio::test]

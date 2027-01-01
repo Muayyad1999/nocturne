@@ -12,11 +12,12 @@
 
 use std::collections::HashMap;
 
-use nocturne_drivers::model::{Radio, RadioRole};
+use nocturne_drivers::model::{Radio, RadioPeer, RadioRole};
 
 use crate::air::{Air, Found, Index, Master, Reads, Says, Spot, World, physical};
 use crate::links::{EndRecord, LinkRecord, MASTER, Removed, SLAVE};
 use crate::mac::Mac;
+use crate::text::one_line;
 
 /// What the slave at an end last said of its master.
 fn says(air: &Air, slave: &EndRecord) -> Says {
@@ -35,8 +36,14 @@ fn borne_out_since(reads: &Reads, radio: &str, station: Mac, enough: u32) -> Opt
     running.get(first).copied()
 }
 
-/// How a sentence names whoever has this address.
-fn who(air: &Air, index: &Index, world: &World, mac: Mac, reported: Option<&str>) -> String {
+/// What the radio that printed this row calls the one it is about.
+fn called(peer: &RadioPeer) -> Option<String> {
+    one_line(peer.peer_name.as_deref()?)
+}
+
+/// How a sentence names whoever has this address, `seen_as` being what the
+/// radio it was read from calls them.
+fn who(air: &Air, index: &Index, world: &World, mac: Mac, seen_as: Option<String>) -> String {
     match index.find(world, mac) {
         Found::At {
             device_id,
@@ -50,7 +57,7 @@ fn who(air: &Air, index: &Index, world: &World, mac: Mac, reported: Option<&str>
         .title(air),
         _ => EndRecord {
             mac: Some(mac),
-            seen_as: reported.map(str::to_string),
+            seen_as,
             ..EndRecord::default()
         }
         .title(air),
@@ -65,6 +72,14 @@ fn device_name(air: &Air, id: &str) -> String {
 fn names(air: &Air, ids: &[String]) -> String {
     let names: Vec<String> = ids.iter().map(|id| device_name(air, id)).collect();
     names.join(" and ")
+}
+
+/// Whether the radio itself says that it takes one station and no more, by
+/// its mode or by a limit that is set on it. Where that cannot be told it is
+/// taken to serve many.
+fn serves_one(air: &Air, master: &Spot) -> bool {
+    air.radio(master)
+        .is_some_and(|radio| radio.single_peer == Some(true))
 }
 
 /// Why a device's radios have nothing to say on the matter.
@@ -87,7 +102,7 @@ fn unread(air: &Air, device_id: &str) -> &'static str {
 }
 
 fn in_mode(radio: &Radio) -> String {
-    match (radio.role, radio.mode.as_deref()) {
+    match (radio.role, radio.mode.as_deref().and_then(one_line)) {
         (RadioRole::Other, Some(mode)) => {
             format!("is in a mode ({mode}) that is neither a master's nor a slave's")
         }
@@ -254,20 +269,26 @@ impl<'a> Judge<'a> {
         let Some(spot) = record.spot() else {
             return;
         };
-        let Some(table) = air
+        let Some((reads, table)) = air
             .reads(&spot.device_id)
-            .and_then(|reads| reads.radios.as_ref())
+            .and_then(|reads| Some((reads, reads.radios.as_ref()?)))
         else {
             return;
         };
         let Some(radio) = air.radio(&spot) else {
-            // A row that does not fit the model may be the very one.
-            if table.unreadable == 0 {
-                self.out.against.push(format!(
-                    "{} is not among the radios {} reports",
-                    spot.interface,
-                    record.place(air)
-                ));
+            let missing = format!(
+                "{} is not among the radios {} reports",
+                spot.interface,
+                record.place(air)
+            );
+            let peers = reads.peers.as_ref().filter(|peers| peers.at >= table.at);
+            if peers.is_some() && reads.peers_on(&spot.interface).next().is_some() {
+                // So it is there, and its own row was left out of the read.
+                let problem = format!("{missing}, and somebody is registered on it");
+                self.out.problems.push(problem);
+            } else if table.unreadable == 0 {
+                // A row that does not fit the model may be the very one.
+                self.out.against.push(missing);
             }
             return;
         };
@@ -319,8 +340,7 @@ impl<'a> Judge<'a> {
                         running: reads.serving(physical(on.radio), mac),
                     });
                 }
-                let reported = peer.peer_name.as_deref();
-                let other = who(air, self.index, &self.world, mac, reported);
+                let other = who(air, self.index, &self.world, mac, called(peer));
                 Some(Word {
                     at,
                     says: Verdict::No(format!(
@@ -406,9 +426,17 @@ impl<'a> Judge<'a> {
     /// matter.
     fn words_for(&mut self, [registered, named]: [bool; 2], spoke: [bool; 2]) {
         let (master, slave) = (self.title(MASTER), self.title(SLAVE));
+        let [master_end, slave_end] = &self.link.ends;
+        let alone = master_end
+            .spot()
+            .is_some_and(|on| serves_one(self.air, &on));
         let evidence = &mut self.out.evidence;
         if registered {
             evidence.push(format!("{slave} is the one station registered on {master}"));
+            // What makes a link with somebody nobody knows.
+            if slave_end.device_id.is_none() && alone {
+                evidence.push(format!("{master} takes one station only"));
+            }
         }
         if named {
             evidence.push(format!("{slave} says it is connected to {master}"));
@@ -541,7 +569,7 @@ pub fn reported(air: &Air, link: &LinkRecord, end: usize) -> Option<String> {
     air.reads(&at.device_id)?
         .peers_on(&at.interface)
         .find(|peer| Mac::parse(&peer.peer_mac) == Some(mac))
-        .and_then(|peer| peer.peer_name.clone())
+        .and_then(called)
 }
 
 /// Two radios that belong together and are no link yet.
@@ -732,19 +760,10 @@ impl Seeking<'_> {
             .sole()
             .ok_or("one station is registered on it, and which one was not read")?;
         let spot = Spot::new(self.device_id, &peer.interface);
-        let station = who(
-            self.air,
-            self.index,
-            self.world,
-            mac,
-            peer.peer_name.as_deref(),
-        );
-        if self
-            .rules
-            .removed
-            .iter()
-            .any(|removed| removed.is(&spot, mac))
-        {
+        let station = who(self.air, self.index, self.world, mac, called(peer));
+        let address = self.air.mac_of(&spot);
+        let mut removed = self.rules.removed.iter();
+        if removed.any(|removed| removed.is(&spot, address, mac)) {
             return Err(format!(
                 "a person removed its link with {station}: save it by hand to have it back"
             ));
@@ -756,7 +775,7 @@ impl Seeking<'_> {
         let slave = self.other_end(mac, &station)?;
         let slave = EndRecord {
             mac: Some(mac),
-            seen_as: peer.peer_name.clone(),
+            seen_as: called(peer),
             ..slave
         };
         let reads = self.air.reads(self.device_id);
@@ -774,8 +793,16 @@ impl Seeking<'_> {
                 other.interface
             ));
         }
-        let address = self.air.mac_of(&spot);
         self.agreed(&slave, address, since, &station)?;
+        // One station at night is a link, or a phone on an access point that
+        // everybody else has left. It is a link when its other end is a
+        // radio Nocturne knows, or when the master takes no second one.
+        if slave.device_id.is_none() && !serves_one(self.air, &spot) {
+            return Err(format!(
+                "one station, and nothing says that this access point serves only one: save the \
+                 link by hand if {station} is its other end"
+            ));
+        }
         let reads = reads.map_or(0, |reads| reads.serving(physical, mac).len() as u32);
         if reads < self.rules.reads {
             return Err(format!(
@@ -800,11 +827,14 @@ impl Seeking<'_> {
     }
 
     fn not_counted(&self) -> String {
-        let peers = self
-            .air
-            .reads(self.device_id)
-            .and_then(|reads| reads.peers.as_ref());
-        match peers {
+        let reads = self.air.reads(self.device_id);
+        if let Some(interface) = reads.and_then(Reads::astray) {
+            return format!(
+                "a station is registered on {interface}, which is not among the radios that were \
+                 read and may share this one"
+            );
+        }
+        match reads.and_then(|reads| reads.peers.as_ref()) {
             Some(_) => "what is registered on it could not be read whole".to_string(),
             None => "what is registered on it has not been read".to_string(),
         }
@@ -879,7 +909,7 @@ impl Seeking<'_> {
         reads
             .peers_on(slave.interface.as_deref()?)
             .find(|peer| Mac::parse(&peer.peer_mac) == Some(master))
-            .and_then(|peer| peer.peer_name.clone())
+            .and_then(called)
     }
 }
 

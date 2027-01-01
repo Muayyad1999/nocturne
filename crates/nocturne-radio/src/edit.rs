@@ -21,6 +21,7 @@ use crate::mac::Mac;
 use crate::model::{LinkPolicy, RadioLink, Source};
 use crate::pairing;
 use crate::state::{Hub, RadioState};
+use crate::text::LONGEST;
 
 /// Tells a key that is `null` (take it away) from one that is not there
 /// (leave it as it is).
@@ -78,8 +79,6 @@ struct PolicyInput {
     evaluate: Option<bool>,
 }
 
-/// Longer than any name a person gives, and short enough for a list.
-const LONGEST: usize = 120;
 /// More excluded ranges than any band plan has gaps.
 const MOST_RANGES: usize = 64;
 
@@ -178,8 +177,8 @@ pub async fn save(app: &App, params: SaveParams) -> AppResult<RadioLink> {
         policy.over(&mut link.policy)?;
     }
     // Whoever saves a link has looked at it: what was seen of its master
-    // until now has been answered.
-    link.accepted_at = now;
+    // until now has been answered, also by a clock that was put back since.
+    link.accepted_at = link.seen_many_at.unwrap_or(now).max(now);
     let id = link.id.clone();
     let saved = hub.save(app, link)?;
     let record = hub.link(&id)?.0;

@@ -35,6 +35,7 @@ mod reach;
 mod refresh;
 mod settings;
 mod state;
+mod text;
 
 use nocturne_app::AppBuilder;
 

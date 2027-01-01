@@ -161,12 +161,25 @@ fn every_way_to_write_a_forbidden_reach_is_found() {
         "use nocturne_app::collect;",
         "fn f() { nocturne_app::settings::set_value(app, \"monitor\", v); }",
         "use nocturne_app::{App, profiles};\nfn f() { profiles::save(app, text); }",
+        "use nocturne_app::profiles::*;",
+        "use nocturne_app::profiles as p;\nfn f() { p::save(app, text); }",
+        "use nocturne_app::{App, jobs as j};\nfn f() { j::list(app); }",
+        "use nocturne_app::jobs::{self as j, Job};\nfn f() { j::list(app); }",
+        "use nocturne_app::profiles;\nuse profiles::{save};",
+        "use nocturne_app::profiles;\nuse self::profiles::save;",
+        "fn f(app: &App) { crate::profiles::save(app, text); }",
         "use nocturne_app::inventory;",
         "use nocturne_app::credentials;",
         "fn f(app: &App) { app.vault(); }",
+        "fn f(app: &App) { App::vault(app); }",
+        "fn f(app: &App) { App::store(app).put(\"changes\", id, &approved); }",
+        "fn f(app: &App) { let all = App :: store; }",
         "fn f(app: &App) { app.store().put(\"changes\", id, &approved); }",
         "fn f(app: &App) { app\n        .store ()\n        .with(|db| db.execute(sql, [])); }",
         "use nocturne_transport::Connection;",
+        // A way to a device that the core does not know of.
+        "async fn f() { tokio::net::TcpStream::connect(address).await; }",
+        "use std::process::Command;",
         // Another way to call a method.
         "async fn f(app: &App) { App::rpc(app, name, params).await; }",
         "async fn f(app: &App) { app . rpc (name, params).await; }",
@@ -199,6 +212,9 @@ fn what_only_mentions_a_forbidden_word_is_let_through() {
         "use nocturne_app::{App, AppError, AppResult, Event};",
         "use nocturne_app::collect::{Stored, supported_kinds};",
         "use nocturne_app::jobs::{self, Job, JobCtx, JobSpec, JobState};",
+        "use nocturne_app::{App, jobs::{self, Job}, profiles::registry};",
+        "use nocturne_app::collect::Stored as Read;",
+        "fn f(role: Role) -> usize { let store = role as usize; store }",
         "fn f(app: &App) { nocturne_app::settings::get_value(app, \"radio\").ok(); }",
         "use nocturne_app::profiles;\nfn f(app: &App) { profiles::registry(app); }",
         "fn f<'a>(cli: &'a str) -> &'a str { cli }",
@@ -276,24 +292,31 @@ fn offences(file: &str, text: &str) -> Vec<String> {
     let tokens = tokens(text);
     let mut found = Vec::new();
     let mut refuse = |what: String| found.push(format!("{file}: {what}"));
+    // Where the last path or group that began with the core's name ends.
+    let mut core_ends = 0;
     for (at, token) in tokens.iter().enumerate() {
         let before = at.checked_sub(1).map(|at| tokens[at].as_str());
         let after = tokens.get(at + 1).map(String::as_str);
+        // `app.store()` and `App::store(app)` are one call.
+        let of_something = matches!(before, Some("." | "::"));
         match token.as_str() {
             "rpc" if file != "calls.rs" => refuse("calls a method itself".to_string()),
             "connect" | "Cli" | "CliOptions" | "ssh_session" | "nocturne_transport" => {
                 refuse(format!("names `{token}`"))
             }
+            "TcpStream" | "UdpSocket" | "Command" => refuse(format!("names `{token}`")),
             "session" if before == Some(".") => refuse("asks for a session".to_string()),
-            "vault" if before == Some(".") => refuse("opens the vault".to_string()),
-            "store" if before == Some(".") && file != "documents.rs" => {
+            "vault" if of_something => refuse("opens the vault".to_string()),
+            "store" if of_something && file != "documents.rs" => {
                 refuse("touches the store itself".to_string());
             }
             "nocturne_app" => {
                 if after != Some("::") {
                     refuse("gives the core another name".to_string());
                 }
-                for path in paths(&tokens[at + 1..]) {
+                let (paths, length) = paths(&tokens[at + 1..]);
+                core_ends = at + 1 + length;
+                for path in paths {
                     let allowed = OF_THE_CORE.iter().any(|it| match it.strip_suffix("::") {
                         Some(module) => path.starts_with(&format!("{module}::")),
                         None => path == *it,
@@ -303,7 +326,7 @@ fn offences(file: &str, text: &str) -> Vec<String> {
                     }
                 }
             }
-            module if after == Some("::") && before != Some("::") => {
+            module if after == Some("::") && at >= core_ends => {
                 let of_it = OF_A_MODULE.iter().find(|(name, _)| *name == module);
                 let function = tokens.get(at + 2).map(String::as_str).unwrap_or_default();
                 if of_it.is_some_and(|(_, allowed)| !allowed.contains(&function)) {
@@ -316,9 +339,11 @@ fn offences(file: &str, text: &str) -> Vec<String> {
     found
 }
 
-/// The paths that follow a crate's name: one after a plain path, as many as
-/// there are after a group. `self` is the module itself.
-fn paths(tokens: &[String]) -> Vec<String> {
+/// The paths that follow a crate's name, one after a plain path and as many
+/// as there are after a group, and how many tokens they take up. `self` is
+/// the module itself. A module under another name is told as that
+/// (`jobs as`): what it is used for could not be followed any more.
+fn paths(tokens: &[String]) -> (Vec<String>, usize) {
     fn walk(tokens: &[String], mut at: usize, prefix: &str, found: &mut Vec<String>) -> usize {
         let mut path = prefix.to_string();
         while tokens.get(at).is_some_and(|token| token == "::") {
@@ -335,7 +360,6 @@ fn paths(tokens: &[String]) -> Vec<String> {
                         let mut branch = vec!["::".to_string()];
                         branch.extend_from_slice(&tokens[at..]);
                         at += walk(&branch, 0, &path, found) - 1;
-                        // `as another_name` says nothing about the reach.
                         while tokens.get(at).is_some_and(|it| it != "," && it != "}") {
                             at += 1;
                         }
@@ -353,12 +377,16 @@ fn paths(tokens: &[String]) -> Vec<String> {
                 None => break,
             }
         }
+        let renamed = tokens.get(at).is_some_and(|token| token == "as");
+        if renamed && OF_A_MODULE.iter().any(|(module, _)| *module == path) {
+            path.push_str(" as");
+        }
         found.push(path);
         at
     }
     let mut found = Vec::new();
-    walk(tokens, 0, "", &mut found);
-    found
+    let length = walk(tokens, 0, "", &mut found);
+    (found, length)
 }
 
 /// A source without its comments and with nothing in its strings, cut into
