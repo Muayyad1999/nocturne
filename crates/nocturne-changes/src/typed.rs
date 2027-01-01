@@ -16,6 +16,8 @@
 //! * what the device **may not take** as it stands is sent as it is, and the
 //!   plan says so, is never called low risk and arms the dead-man switch.
 
+use std::collections::HashSet;
+
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_drivers::hier::{self, ConfigTree, Node, Place, Syntax};
 use nocturne_drivers::ifname;
@@ -69,6 +71,8 @@ const SUB_COMMANDS: &[&str] = &[
 pub(crate) struct Device<'a> {
     names: Names<'a>,
     sections: Sections,
+    /// Every line it has, as it writes it.
+    own: HashSet<&'a str>,
     syntax: Option<Syntax>,
 }
 
@@ -150,8 +154,17 @@ struct Reader<'r, 'a> {
 
 impl<'a> Device<'a> {
     pub(crate) fn of(running: &'a ConfigTree, platform: &Platform, name: &str) -> Device<'a> {
+        fn walk<'a>(nodes: &'a [Node], own: &mut HashSet<&'a str>) {
+            for node in nodes {
+                own.insert(&node.text);
+                walk(&node.children, own);
+            }
+        }
         let syntax = platform.profile.config.syntax;
+        let mut own = HashSet::new();
+        walk(&running.roots, &mut own);
         Device {
+            own,
             names: Names::of(running, platform, name),
             sections: Sections::of(running, syntax, name),
             syntax: Some(syntax),
@@ -616,7 +629,7 @@ impl Reader<'_, '_> {
         if let Some(number) = target.strip_prefix("access-list ")
             && let Some(own) = sections.list(number)
         {
-            let own = own.clone();
+            let own = own.to_string();
             sections.gone(&own);
             return Ok(Some(own));
         }
@@ -635,10 +648,6 @@ impl Reader<'_, '_> {
             return Ok(None);
         }
         let own = sections.removed(target)?;
-        let own = sections
-            .entry_of_that_number(&own)
-            .cloned()
-            .unwrap_or(own);
         sections.gone(&own);
         Ok(Some(own))
     }
@@ -713,7 +722,11 @@ fn refusal(refused: Vec<Refused>, hide: &Hider) -> AppError {
     };
     let message = match refused.as_slice() {
         [one] if one.only_short => {
-            let words = if one.words.len() > 1 { "keywords" } else { "keyword" };
+            let words = if one.words.len() > 1 {
+                "keywords"
+            } else {
+                "keyword"
+            };
             format!("{}; write the {words} out in full. {WHY}", one.why)
         }
         [one] => format!("{}.", one.why),
@@ -759,19 +772,27 @@ fn refusal(refused: Vec<Refused>, hide: &Hider) -> AppError {
 pub(crate) struct Configured {
     pub(crate) text: String,
     pub(crate) written: Vec<Written>,
+    pub(crate) doubts: Vec<Doubt>,
+}
+
+/// Of what is written otherwise in a configuration, what these commands send.
+pub(crate) fn sent_for(written: Vec<Written>, commands: &[String]) -> Vec<Written> {
+    let sent: HashSet<&str> = commands.iter().map(|line| line.trim()).collect();
+    written
+        .into_iter()
+        .filter(|entry| entry.sent.iter().any(|line| sent.contains(line.as_str())))
+        .collect()
 }
 
 /// Write a configuration the way the device would, so that the difference
 /// between the two is what they differ in. `exact`: it is the whole of one,
-/// as an undo and a restore give it. An error is why it cannot be read.
-pub(crate) fn config(
-    text: &str,
-    exact: bool,
-    device: &mut Device,
-) -> Result<Configured, String> {
+/// as an undo and a restore give it: most of it is the device's own words, and
+/// none of them is changed for how it looks. An error is why it cannot be read.
+pub(crate) fn config(text: &str, exact: bool, device: &mut Device) -> Result<Configured, String> {
     let mut out = Configured {
         text: text.to_string(),
         written: Vec::new(),
+        doubts: Vec::new(),
     };
     if !device.is_read() {
         return Ok(out);
@@ -784,7 +805,7 @@ pub(crate) fn config(
             return Err(why);
         }
         let Node { text, children } = node;
-        let headers = headers(&text, &[], device, &mut out.written)?;
+        let headers = headers(&text, &[], exact, device, &mut out.written)?;
         // A list the device prints as lines has no section to compare with.
         if let Some(number) = device.sections.printed_as_lines(&headers[0]) {
             for entry in &children {
@@ -803,7 +824,7 @@ pub(crate) fn config(
             }
             continue;
         }
-        let children = inside(children, &headers[..1], device, &mut out.written)?;
+        let children = inside(children, &headers[..1], exact, device, &mut out.written)?;
         for header in headers {
             // One section under two spellings is one, as it is on the device
             // they are typed into.
@@ -814,6 +835,9 @@ pub(crate) fn config(
             {
                 Some(open) => open.children.extend(children.iter().cloned()),
                 None => {
+                    if is_section && !exact {
+                        out.doubts.extend(device.nearly(&[], &header));
+                    }
                     device.sections.made(&[], &header);
                     roots.push(Node {
                         text: header,
@@ -835,9 +859,13 @@ pub(crate) fn config(
 fn headers(
     line: &str,
     path: &[String],
+    exact: bool,
     device: &Device,
     written: &mut Vec<Written>,
 ) -> Result<Vec<String>, String> {
+    if device.own.contains(line) {
+        return Ok(vec![line.to_string()]);
+    }
     let tidy = ifname::tidy(line);
     let sent = if let Some((verb, headers)) = device.ports_of(line)? {
         headers
@@ -847,21 +875,28 @@ fn headers(
     } else if let Some(own) = device.names.header(line)? {
         vec![own]
     } else if device.syntax() == Syntax::Ios && hier::opens_section(line, Syntax::Ios) {
-        device.sections.header(path, &tidy)?
+        match device.sections.header(path, &tidy) {
+            Ok(own) => own,
+            // What a device had once is no slip, and it is put back even
+            // where it has become something else since.
+            Err(_) if exact => vec![tidy.clone()],
+            Err(why) => return Err(why),
+        }
     } else {
         if device.syntax() == Syntax::Ios && path.is_empty() {
             device.sections.line(&tidy)?;
         }
         vec![device.names.line(line)?]
     };
-    if sent != [tidy] {
-        let entry = Written {
-            given: line.to_string(),
-            sent: sent.clone(),
-        };
-        if !written.contains(&entry) {
-            written.push(entry);
-        }
+    if sent == [tidy] {
+        return Ok(if exact { vec![line.to_string()] } else { sent });
+    }
+    let entry = Written {
+        given: line.to_string(),
+        sent: sent.clone(),
+    };
+    if !written.contains(&entry) {
+        written.push(entry);
     }
     Ok(sent)
 }
@@ -869,15 +904,16 @@ fn headers(
 fn inside(
     nodes: Vec<Node>,
     path: &[String],
+    exact: bool,
     device: &Device,
     written: &mut Vec<Written>,
 ) -> Result<Vec<Node>, String> {
     let mut out = Vec::with_capacity(nodes.len());
     for Node { text, children } in nodes {
-        for text in headers(&text, path, device, written)? {
+        for text in headers(&text, path, exact, device, written)? {
             let path = [path, &[text.clone()]].concat();
             out.push(Node {
-                children: inside(children.clone(), &path, device, written)?,
+                children: inside(children.clone(), &path, exact, device, written)?,
                 text,
             });
         }
@@ -942,4 +978,158 @@ pub(crate) fn short_lines(commands: &[String], syntax: Syntax, hide: &Hider) -> 
         place.follow(line, syntax);
     }
     doubts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(|line| line.to_string()).collect()
+    }
+
+    /// The checks of a hand-written list, with the engine's own rules for
+    /// what is a secret.
+    fn validate_lines(lines: &[String], syntax: Syntax) -> AppResult<(Vec<String>, Vec<String>)> {
+        let hide = Hider::for_patterns(&[]);
+        let mut device = Device {
+            syntax: Some(syntax),
+            ..Device::default()
+        };
+        super::lines(lines, &mut device, &hide).map(|typed| (typed.commands, typed.unknown))
+    }
+
+    #[test]
+    fn hand_written_lines_keep_their_order_and_drop_blanks() {
+        let (commands, unknown) = validate_lines(
+            &lines(&[
+                "interface GigabitEthernet0/2",
+                "",
+                "! a comment",
+                " description desk 14 ",
+                "exit",
+                "ntp server 192.0.2.1",
+            ]),
+            Syntax::Ios,
+        )
+        .unwrap();
+        assert_eq!(
+            commands,
+            vec![
+                "interface GigabitEthernet0/2",
+                "description desk 14",
+                "exit",
+                "ntp server 192.0.2.1"
+            ]
+        );
+        assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn a_sub_command_without_its_section_is_refused() {
+        let err = validate_lines(&lines(&["switchport access vlan 10"]), Syntax::Ios).unwrap_err();
+        assert_eq!(err.code, "invalid");
+        assert!(err.message.contains("sub-command"), "{}", err.message);
+
+        // …and a top-level command inside an open section is refused too.
+        let err = validate_lines(
+            &lines(&["interface Gi0/1", "description x", "hostname OTHER"]),
+            Syntax::Ios,
+        )
+        .unwrap_err();
+        assert!(err.message.contains("exit"), "{}", err.message);
+
+        // With the `exit` it is fine.
+        assert!(
+            validate_lines(
+                &lines(&["interface Gi0/1", "description x", "exit", "hostname OTHER"]),
+                Syntax::Ios
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn unknown_words_are_reported_but_the_line_is_kept() {
+        let (commands, unknown) =
+            validate_lines(&lines(&["frobnicate the-widget"]), Syntax::Ios).unwrap();
+        assert_eq!(commands, vec!["frobnicate the-widget"]);
+        assert_eq!(unknown, vec!["frobnicate"]);
+    }
+
+    #[test]
+    fn a_secret_is_a_value_not_a_keyword_and_a_refusal_does_not_quote_it() {
+        // A secret made of lower-case letters used to be taken for a keyword
+        // Nocturne does not know (and named in the reasons for the risk), or
+        // for an abbreviation of one it does (and the line refused).
+        let (commands, unknown) = validate_lines(
+            &lines(&[
+                "enable secret lowercaseenablepw",
+                "line vty 0 4",
+                "password pass",
+                "exit",
+            ]),
+            Syntax::Ios,
+        )
+        .unwrap();
+        assert_eq!(
+            commands,
+            vec![
+                "enable secret lowercaseenablepw",
+                "line vty 0 4",
+                "password pass",
+                "exit"
+            ],
+            "what will be sent is what was written"
+        );
+        assert!(unknown.is_empty(), "{unknown:?}");
+
+        // A refusal quotes the line with the value hidden…
+        let err = validate_lines(
+            &lines(&["neighbor 192.0.2.1 password lowercasebgppw"]),
+            Syntax::Ios,
+        )
+        .unwrap_err();
+        assert!(
+            err.message
+                .contains("`neighbor 192.0.2.1 password <hidden>` is a sub-command"),
+            "{}",
+            err.message
+        );
+        let details = err.details.clone().unwrap();
+        assert_eq!(details["index"], 0);
+        assert_eq!(details["line"], "neighbor 192.0.2.1 password <hidden>");
+        assert!(
+            !serde_json::to_string(&err)
+                .unwrap()
+                .contains("lowercasebgppw")
+        );
+
+        // …and where the keywords themselves were not understood, which is
+        // what a secret is known by, it points at the line and quotes nothing.
+        let err = validate_lines(
+            &lines(&["hostname SW1", "en sec lowercaseenablepw"]),
+            Syntax::Ios,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("`en` is an abbreviation"),
+            "{}",
+            err.message
+        );
+        assert_eq!(
+            err.details.clone().unwrap(),
+            serde_json::json!({
+                "index": 1,
+                "line": "en …",
+                "section": null,
+                "lines": [{"index": 1, "given": "en …", "full": null, "why": "x", "words": []}],
+            })
+        );
+        assert!(
+            !serde_json::to_string(&err)
+                .unwrap()
+                .contains("lowercaseenablepw")
+        );
+    }
 }

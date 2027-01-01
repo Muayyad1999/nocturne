@@ -31,6 +31,9 @@ pub struct Inputs<'a> {
     pub has_guard: bool,
     /// Words in the commands that Nocturne does not recognise.
     pub unknown_keywords: &'a [String],
+    /// What may turn out otherwise than the commands say, each a clause: a
+    /// port the device does not seem to have.
+    pub doubts: &'a [String],
     /// The result of the commands could be predicted (and so can be verified).
     pub prediction_supported: bool,
 }
@@ -121,9 +124,7 @@ pub fn assess(inputs: &Inputs<'_>) -> Risk {
         })
         .count();
 
-    let all_low = inputs.commands.iter().all(|line| is_low_risk_line(line))
-        && negations == 0
-        && inputs.unknown_keywords.is_empty();
+    let all_low = inputs.commands.iter().all(|line| is_low_risk_line(line)) && negations == 0;
     let mut level = if all_low {
         RiskLevel::Low
     } else {
@@ -192,6 +193,10 @@ pub fn assess(inputs: &Inputs<'_>) -> Risk {
                 .join(", ")
         ));
     }
+    if !inputs.doubts.is_empty() {
+        level = level.max(RiskLevel::Medium);
+        reasons.extend(inputs.doubts.iter().cloned());
+    }
     if !inputs.prediction_supported {
         level = level.max(RiskLevel::Medium);
         reasons.push(
@@ -248,6 +253,7 @@ mod tests {
             maturity: Maturity::Verified,
             has_guard: true,
             unknown_keywords: &[],
+            doubts: &[],
             prediction_supported: true,
         }
     }

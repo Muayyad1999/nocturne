@@ -25,7 +25,7 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::jobs::JobCtx;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, inventory};
-use nocturne_drivers::hier::{self, Syntax};
+use nocturne_drivers::hier::{self, ConfigTree, Syntax};
 use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::DriverError;
 use regex::Regex;
@@ -38,6 +38,8 @@ use crate::db;
 use crate::model::{
     Change, ChangeState, Check, GuardPlan, Options, Plan, Step, TargetResult, TargetState,
 };
+use crate::names;
+use crate::plan::predict;
 use crate::redact::Hider;
 use crate::settings::Settings;
 use crate::verify;
@@ -1282,16 +1284,20 @@ enum Unfinished {
 
 /// Undo the change and check that the device really is back where it was.
 ///
-/// The plan's own rollback goes first where the change may be whole on the
-/// device (`from_the_plan`). It is not sent again to a device it was sent to
-/// already: what is left there is worked out from what the device holds, as
-/// it is after the plan's rollback when that was not enough.
+/// The plan's own way back is for the device the plan predicted. So the device
+/// is read first, and where it holds something else (it refused a line, it
+/// wrote one in other words, the session died half way) what to send is worked
+/// out from what it holds. That is how it goes on, too, where one pass was not
+/// enough. `from_the_plan` is false where the plan's own was sent already or
+/// is known not to fit.
 async fn roll_back(
     run: &mut Run<'_>,
     cli: &mut Cli,
     undo: &Undo<'_>,
     from_the_plan: bool,
 ) -> Result<(), Unfinished> {
+    /// What goes wrong the same way twice goes wrong a third time.
+    const PASSES: usize = 2;
     let Undo {
         app,
         plan,
@@ -1310,21 +1316,95 @@ async fn roll_back(
             ))
         }
     };
-    if !from_the_plan {
-        run.step(
-            "rollback",
-            true,
-            "working out what is left to undo from what the device holds now",
-        );
-    } else if plan.rollback.is_empty() {
-        // Nothing was derived at planning time; derive it from where we are now.
-        run.step(
-            "rollback",
-            false,
-            "the plan carries no rollback commands; working out what to undo from the device",
-        );
-    } else {
-        match cli.session().configure(&plan.rollback).await {
+    let mut from_the_plan = from_the_plan && !plan.rollback.is_empty();
+    let mut sent: Vec<String> = Vec::new();
+    for pass in 0..=PASSES {
+        let now = match apart::read(app, cli, about_apart).await {
+            Ok(running) => Some(running.whole()),
+            Err(err) => {
+                run.step(
+                    "rollback",
+                    false,
+                    format!("the configuration could not be read back: {err}"),
+                );
+                if session_lost(&err) || !from_the_plan {
+                    return Err(failed(err, "its configuration could not be read back"));
+                }
+                // There is nothing better to go by.
+                None
+            }
+        };
+        let remaining = now.as_deref().map(|now| {
+            run.hide.learn(now);
+            compare::differences_of(before, now, syntax)
+        });
+        if remaining
+            .as_ref()
+            .is_some_and(compare::Differences::is_empty)
+        {
+            run.step(
+                "rollback",
+                true,
+                "the running configuration is back to what it was before the change",
+            );
+            return Ok(());
+        }
+        let remaining = remaining
+            .map(|differences| differences.describe(8, &run.hide))
+            .unwrap_or_default();
+        if pass == PASSES {
+            run.step(
+                "rollback",
+                false,
+                format!("the device is still not what it was before the change — {remaining}"),
+            );
+            return Err(Unfinished::Left(format!(
+                "`{device}` is still not what it was before the change — {remaining}"
+            )));
+        }
+        let fits = from_the_plan
+            && now
+                .as_deref()
+                .is_none_or(|now| holds_what_was_predicted(plan, before, now, syntax));
+        from_the_plan = false;
+        let commands = match now.as_deref() {
+            Some(now) if !fits => {
+                let to = names::with_the_ports_of(&ConfigTree::parse(now, syntax), before);
+                let way = hier::remediate(now, &to, syntax);
+                // The same lines again would do the same again.
+                if !way.supported || way.commands.is_empty() || way.commands == sent {
+                    run.step(
+                        "rollback",
+                        false,
+                        format!(
+                            "the device is not what it was before the change and no further commands could be derived — {remaining}"
+                        ),
+                    );
+                    return Err(Unfinished::Left(format!(
+                        "`{device}` is not what it was before the change and no command could be worked out to put it back — {remaining}"
+                    )));
+                }
+                run.hide.learn_lines(&way.commands);
+                run.step(
+                    "rollback",
+                    true,
+                    if pass == 0 {
+                        format!(
+                            "{} commands worked out from what the device holds now, which is not what the change was to make of it",
+                            way.commands.len()
+                        )
+                    } else {
+                        format!(
+                            "{} more commands derived from the device to finish undoing the change",
+                            way.commands.len()
+                        )
+                    },
+                );
+                way.commands
+            }
+            _ => plan.rollback.clone(),
+        };
+        match cli.session().configure(&commands).await {
             Ok(result) => {
                 run.sent(&result.lines);
                 if let Some(at) = result.failed_at {
@@ -1333,7 +1413,7 @@ async fn roll_back(
                         false,
                         format!(
                             "the device rejected `{}` while undoing the change",
-                            plan.rollback.get(at).map(String::as_str).unwrap_or("?")
+                            commands.get(at).map(String::as_str).unwrap_or("?")
                         ),
                     );
                 }
@@ -1346,80 +1426,21 @@ async fn roll_back(
                 ));
             }
         }
-    }
-
-    // Did it actually come back?
-    for attempt in 0..2 {
-        let now = match apart::read(app, cli, about_apart).await {
-            Ok(running) => running.whole(),
-            Err(err) => {
-                run.step(
-                    "rollback",
-                    false,
-                    format!("the configuration could not be read back: {err}"),
-                );
-                return Err(failed(err, "its configuration could not be read back"));
-            }
-        };
-        run.hide.learn(&now);
-        let differences = compare::differences_of(before, &now, syntax);
-        if differences.is_empty() {
-            run.step(
-                "rollback",
-                true,
-                "the running configuration is back to what it was before the change",
-            );
-            return Ok(());
-        }
-        if attempt == 1 {
-            let remaining = differences.describe(8, &run.hide);
-            run.step(
-                "rollback",
-                false,
-                format!("the device is still not what it was before the change — {remaining}"),
-            );
-            return Err(Unfinished::Left(format!(
-                "`{device}` is still not what it was before the change — {remaining}"
-            )));
-        }
-        // Second try: ask the engine for the difference from here.
-        let second = hier::remediate(&now, before, syntax);
-        if !second.supported || second.commands.is_empty() {
-            let remaining = differences.describe(8, &run.hide);
-            run.step(
-                "rollback",
-                false,
-                format!(
-                    "the device is not what it was before the change and no further commands could be derived — {remaining}"
-                ),
-            );
-            return Err(Unfinished::Left(format!(
-                "`{device}` is not what it was before the change and no command could be worked out to put it back — {remaining}"
-            )));
-        }
-        run.hide.learn_lines(&second.commands);
-        run.step(
-            "rollback",
-            true,
-            format!(
-                "{} more commands derived from the device to finish undoing the change",
-                second.commands.len()
-            ),
-        );
-        match cli.session().configure(&second.commands).await {
-            Ok(result) => run.sent(&result.lines),
-            Err(err) => {
-                run.step("rollback", false, err.to_string());
-                return Err(failed(
-                    err,
-                    "the session failed while it was being put back",
-                ));
-            }
-        }
+        sent = commands;
     }
     Err(Unfinished::Left(format!(
         "`{device}` is still not what it was before the change"
     )))
+}
+
+/// Whether the device holds what the plan said it would after the change,
+/// which is what the plan's own way back starts from.
+fn holds_what_was_predicted(plan: &Plan, before: &str, now: &str, syntax: Syntax) -> bool {
+    if plan.predicted_sha256.is_empty() {
+        return true;
+    }
+    let (predicted, _) = predict(before, &plan.commands, syntax);
+    compare::differences(&predicted, &ConfigTree::parse(now, syntax)).is_empty()
 }
 
 /// A session that died before the change was over.

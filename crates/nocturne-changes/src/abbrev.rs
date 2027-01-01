@@ -135,7 +135,8 @@ fn short_words(readings: &[Reading], words: &[&str], first: usize) -> Vec<Short>
 /// The leading keywords against the list. The first `known` words are known to
 /// be right.
 fn leading_keywords(words: &[&str], known: usize) -> Look {
-    let short = |at: usize, stands_for: Vec<&'static str>| Look::Short(vec![Short { at, stands_for }]);
+    let short =
+        |at: usize, stands_for: Vec<&'static str>| Look::Short(vec![Short { at, stands_for }]);
     let mut skip_next = false;
     // Keywords that may stand between a `NAMED` keyword and the name.
     let mut qualifiers: &[&'static str] = &[];
@@ -672,7 +673,10 @@ mod tests {
             [(1, vec!["address"])]
         );
         assert_eq!(
-            look("switchport trunk allowed vlan add 10", Some(Mode::Interface)),
+            look(
+                "switchport trunk allowed vlan add 10",
+                Some(Mode::Interface)
+            ),
             Look::Full
         );
         // Behind a value as well.

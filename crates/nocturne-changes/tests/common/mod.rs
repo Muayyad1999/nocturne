@@ -290,10 +290,19 @@ pub fn steps(change: &Value) -> Vec<String> {
 /// tests can compare two devices (or two moments) without caring about where
 /// the device chose to print a line.
 pub fn canonical(text: &str) -> Vec<String> {
-    use nocturne_drivers::hier::{ConfigTree, Syntax};
-    nocturne_changes::compare::lines_of(&ConfigTree::parse(text, Syntax::Ios))
-        .into_iter()
-        .collect()
+    use nocturne_drivers::hier::{ConfigTree, Node, Syntax};
+    fn walk(nodes: &[Node], above: &str, out: &mut Vec<String>) {
+        for node in nodes {
+            let path = format!("{above}{}", node.text.trim());
+            walk(&node.children, &format!("{path} / "), out);
+            out.push(path);
+        }
+    }
+    let mut lines = Vec::new();
+    walk(&ConfigTree::parse(text, Syntax::Ios).roots, "", &mut lines);
+    lines.sort();
+    lines.dedup();
+    lines
 }
 
 /// Serve one of the fake switches over a real SSH socket on localhost and

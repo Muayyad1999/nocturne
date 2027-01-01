@@ -22,180 +22,24 @@ use nocturne_drivers::session::DriverError;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::abbrev::{self, Verdict};
 use crate::apart::{self, Running};
 use crate::apply;
 use crate::compare;
 use crate::db;
 use crate::model::{GuardPlan, Intent, Options, Plan, RiskLevel};
-use crate::names::Names;
+use crate::names;
 use crate::protect;
 use crate::redact::{self, Hider};
 use crate::risk;
 use crate::rollback::named;
 use crate::settings::Settings;
-
-/// Sub-commands that only mean something inside a section. Typing one at the
-/// top level is a mistake, not a command to guess at.
-const SUB_COMMANDS: &[&str] = &[
-    "switchport",
-    "shutdown",
-    "description ",
-    "ip address ",
-    "ip ospf ",
-    "ip access-group ",
-    "ip helper-address ",
-    "speed ",
-    "duplex ",
-    "channel-group ",
-    "spanning-tree portfast",
-    "spanning-tree bpduguard",
-    "spanning-tree cost",
-    "spanning-tree port-priority",
-    "exec-timeout ",
-    "transport input",
-    "transport output",
-    "access-class ",
-    "network ",
-    "neighbor ",
-    "redistribute ",
-    "passive-interface ",
-    "standby ",
-    "encapsulation ",
-    "vrf forwarding ",
-    "permit ",
-    "deny ",
-    "remark ",
-    "name ",
-];
+use crate::typed::{self, Configured, Doubt, Typed};
 
 /// Apply `commands` to `running` and give back the predicted configuration.
 pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTree, ApplyReport) {
     let mut tree = ConfigTree::parse(running, syntax);
     let report = tree.apply(commands, syntax);
     (tree, report)
-}
-
-/// Check a hand-written list of configuration lines.
-///
-/// Returns the lines as they will be sent — an interface the device has goes
-/// by the name the device writes — plus the words in them Nocturne does not
-/// recognise (which stop the change from being called low risk).
-///
-/// A refusal names the line it is about, and a refusal is an error message:
-/// it goes to the caller, into a job's record and its log. So the line is
-/// named with its secret value hidden (`hide`), like everything else that is
-/// said about a change.
-fn validate_lines(
-    lines: &[String],
-    syntax: Syntax,
-    names: &Names,
-    hide: &Hider,
-) -> AppResult<(Vec<String>, Vec<String>)> {
-    let mut commands: Vec<String> = Vec::new();
-    let mut unknown: Vec<String> = Vec::new();
-    let mut section: Option<String> = None;
-    for (index, raw) in lines.iter().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('!') || line.starts_with('#') {
-            continue;
-        }
-        // The line as it may be quoted.
-        let shown = hide.text(line);
-        let shown = shown.as_str();
-        let refuse = |message: String| {
-            Err(AppError::invalid(message).with_details(json!({
-                "index": index,
-                "line": shown,
-                "section": section.as_deref().map(|open| hide.line(open)),
-            })))
-        };
-        if line.contains(['\n', '\r']) {
-            return refuse(format!(
-                "`{shown}` contains a line break; give one command per line"
-            ));
-        }
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("interface range ") {
-            return refuse(format!(
-                "`{shown}` configures several ports at once, and Nocturne cannot predict (or verify, or roll back) what it does to each of them. Write one `interface …` section per port."
-            ));
-        }
-        if syntax == Syntax::Ios {
-            // Examined with its value hidden: a community or a password made
-            // of lower-case letters is a value, not a keyword somebody
-            // abbreviated or one Nocturne does not know — and the word that
-            // is reported ends up in an error or in the reasons for the risk.
-            match abbrev::inspect(shown) {
-                Verdict::Full => {}
-                Verdict::Refuse(message) => {
-                    // The rules know a secret by the keywords in front of it,
-                    // and these are the keywords that were not understood:
-                    // the line is pointed at, not quoted.
-                    return Err(AppError::invalid(message).with_details(json!({"index": index})));
-                }
-                Verdict::Unknown(word) => {
-                    if !unknown.contains(&word) {
-                        unknown.push(word);
-                    }
-                }
-            }
-            // A marking the prediction cannot spell the way the device will
-            // print it back would be sent, and the change rolled back by its
-            // own verification.
-            if let Some(problem) = hier::marking_problem(line) {
-                return refuse(hide.text(&format!(
-                    "`{shown}` cannot be checked after it is sent: {problem}"
-                )));
-            }
-        }
-        let spelled = match names.header(line) {
-            Ok(spelled) => spelled,
-            Err(why) => return refuse(hide.text(&why)),
-        };
-        let line = spelled.as_deref().unwrap_or(line);
-        let opens = hier::opens_section(line, syntax);
-        if lower == "exit" || lower == "quit" || lower == "end" {
-            section = None;
-            commands.push(line.to_string());
-            continue;
-        }
-        if opens {
-            section = Some(line.to_string());
-            commands.push(line.to_string());
-            continue;
-        }
-        match &section {
-            None => {
-                if let Some(sub) = SUB_COMMANDS.iter().find(|sub| {
-                    lower.starts_with(**sub)
-                        || lower
-                            .strip_prefix("no ")
-                            .is_some_and(|rest| rest.starts_with(**sub))
-                }) {
-                    return refuse(format!(
-                        "`{shown}` is a sub-command (`{}` belongs inside a section): put the `interface …`, `line …`, `router …` or `vlan …` line it belongs to in front of it.",
-                        sub.trim()
-                    ));
-                }
-            }
-            Some(open) => {
-                if hier::is_global(line, syntax) {
-                    let open = hide.line(open);
-                    return refuse(format!(
-                        "`{shown}` is a top-level command but `{open}` is still open. Put an `exit` in front of it: Nocturne will not guess whether you meant it to apply to `{open}`."
-                    ));
-                }
-            }
-        }
-        commands.push(line.to_string());
-    }
-    if commands.is_empty() {
-        return Err(AppError::invalid(
-            "there are no configuration lines to send",
-        ));
-    }
-    Ok((commands, unknown))
 }
 
 /// Drop the commands that remove configuration, keeping the sections that
@@ -314,18 +158,24 @@ pub async fn plan_on(
             what = spec.what
         ));
     }
-    let names = Names::of(&ConfigTree::parse(&running, syntax));
-    let (mut commands, unknown) = match intent {
-        Intent::Lines { lines } => validate_lines(lines, syntax, &names, &hide)?,
+    // What was asked for, in the words this device writes it in: everything
+    // below goes by what a line says.
+    let tree = ConfigTree::parse(&running, syntax);
+    let mut names = typed::Device::of(&tree, &platform, &device.name);
+    let asked = match intent {
+        Intent::Lines { lines } => typed::lines(lines, &mut names, &hide)?,
         Intent::Intended {
             config,
             exact,
             apart,
         } => {
-            let config = names
-                .config(&apart::whole(config, apart.as_deref()), syntax)
+            let Configured {
+                text,
+                written,
+                mut doubts,
+            } = typed::config(&apart::whole(config, apart.as_deref()), *exact, &mut names)
                 .map_err(|why| AppError::invalid(hide.text(&why)))?;
-            let remediation = hier::remediate(&running, &config, syntax);
+            let remediation = hier::remediate(&running, &text, syntax);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
                     "Nocturne cannot work out the difference between two configurations on `{}` ({}). {} Give the exact commands to send instead.",
@@ -340,9 +190,33 @@ pub async fn plan_on(
             } else {
                 strip_removals(&remediation.commands, syntax)
             };
-            (commands, Vec::new())
+            // An exact configuration is a device's own far more often than
+            // somebody's: what is unusual in it was there before.
+            if !exact {
+                doubts.extend(typed::short_lines(&commands, syntax, &hide));
+            }
+            // Of a whole configuration only what the change is about.
+            let written = typed::sent_for(written, &commands);
+            Typed {
+                commands,
+                written,
+                doubts,
+                unknown: Vec::new(),
+            }
         }
     };
+    let Typed {
+        mut commands,
+        written,
+        unknown,
+        mut doubts,
+    } = asked;
+    doubts.extend(names.doubts(&commands));
+    let (said, doubts): (Vec<String>, Vec<String>) = doubts
+        .into_iter()
+        .map(|Doubt { warning, reason }| (warning, reason))
+        .unzip();
+    warnings.extend(said);
 
     // The pipeline configures; it does not operate the device.
     if let Some((command, verdict)) = commands
@@ -473,7 +347,10 @@ pub async fn plan_on(
     let mut rollback = Vec::new();
     let mut rollback_ok = commands.is_empty();
     if prediction_supported && !commands.is_empty() {
-        let back = hier::remediate(&predicted, &base_render, syntax);
+        // (A port that only the prediction says something about is emptied line
+        // by line.)
+        let to = names::with_the_ports_of(&predicted_tree, &base_render);
+        let back = hier::remediate(&predicted, &to, syntax);
         rollback = back.commands;
         if !back.supported {
             warnings.push(
@@ -550,6 +427,7 @@ pub async fn plan_on(
         maturity: platform.profile.maturity,
         has_guard: guard_spec.is_some(),
         unknown_keywords: &unknown,
+        doubts: &doubts,
         prediction_supported,
     });
 
@@ -568,7 +446,10 @@ pub async fn plan_on(
             ),
         );
     }
-    let mut wanted = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
+    // What may turn out otherwise than the lines say, the device undoes by
+    // itself if it has to.
+    let wants_one = left.is_some() || !doubts.is_empty();
+    let mut wanted = guard_plan(&guard_spec, options, &settings, risk.level, wants_one);
     // What a device keeps apart from its configuration it keeps over a reload
     // too: "every change that was not saved" is not all of this one.
     if let (Some(guard), Some(spec)) = (&mut wanted, kept_apart) {
@@ -675,6 +556,7 @@ pub async fn plan_on(
             options,
         ),
         commands,
+        written,
         rollback,
         diff,
         risk,
@@ -795,27 +677,28 @@ fn comes_back_with(
     ))
 }
 
-/// The dead-man switch that will be armed for this plan, if any. Where an
-/// earlier change left one running (`left_armed`) the plan has one whatever
-/// its risk, unless it was asked not to: armed again it takes the place of the
-/// one that is running, and is cancelled with it once this change is good. One
-/// that is not cancelled first, because the device would be without any if it
-/// then refused to arm the other.
+/// The dead-man switch that will be armed for this plan, if any. Some plans
+/// have one whatever their risk (`wanted`), unless it was asked not to: one
+/// whose lines may turn out to say something else on the device, and one where
+/// an earlier change left a switch running. Armed again it takes the place of
+/// the one that is running, and is cancelled with it once this change is good.
+/// One that is not cancelled first, because the device would be without any if
+/// it then refused to arm the other.
 fn guard_plan(
     spec: &Option<nocturne_drivers::profile::Guard>,
     options: &Options,
     settings: &Settings,
     level: RiskLevel,
-    left_armed: bool,
+    wanted: bool,
 ) -> Option<GuardPlan> {
     let spec = spec.as_ref()?;
-    let wanted = match options.guard_minutes {
+    let minutes = match options.guard_minutes {
         Some(0) => return None,
         Some(minutes) => minutes,
-        None if level >= RiskLevel::High || left_armed => settings.guard_minutes,
+        None if level >= RiskLevel::High || wanted => settings.guard_minutes,
         None => return None,
     };
-    let minutes = wanted.clamp(1, 240);
+    let minutes = minutes.clamp(1, 240);
     let substitute = |commands: &[String]| -> Vec<String> {
         commands
             .iter()
@@ -881,79 +764,6 @@ mod tests {
         lines.iter().map(|line| line.to_string()).collect()
     }
 
-    /// The checks of a hand-written list, with the engine's own rules for
-    /// what is a secret.
-    fn validate_lines(lines: &[String], syntax: Syntax) -> AppResult<(Vec<String>, Vec<String>)> {
-        super::validate_lines(lines, syntax, &Names::default(), &Hider::for_patterns(&[]))
-    }
-
-    #[test]
-    fn hand_written_lines_keep_their_order_and_drop_blanks() {
-        let (commands, unknown) = validate_lines(
-            &lines(&[
-                "interface GigabitEthernet0/2",
-                "",
-                "! a comment",
-                " description desk 14 ",
-                "exit",
-                "ntp server 192.0.2.1",
-            ]),
-            Syntax::Ios,
-        )
-        .unwrap();
-        assert_eq!(
-            commands,
-            vec![
-                "interface GigabitEthernet0/2",
-                "description desk 14",
-                "exit",
-                "ntp server 192.0.2.1"
-            ]
-        );
-        assert!(unknown.is_empty());
-    }
-
-    #[test]
-    fn a_sub_command_without_its_section_is_refused() {
-        let err = validate_lines(&lines(&["switchport access vlan 10"]), Syntax::Ios).unwrap_err();
-        assert_eq!(err.code, "invalid");
-        assert!(err.message.contains("sub-command"), "{}", err.message);
-
-        // …and a top-level command inside an open section is refused too.
-        let err = validate_lines(
-            &lines(&["interface Gi0/1", "description x", "hostname OTHER"]),
-            Syntax::Ios,
-        )
-        .unwrap_err();
-        assert!(err.message.contains("exit"), "{}", err.message);
-
-        // With the `exit` it is fine.
-        assert!(
-            validate_lines(
-                &lines(&["interface Gi0/1", "description x", "exit", "hostname OTHER"]),
-                Syntax::Ios
-            )
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn interface_range_and_abbreviations_are_refused() {
-        let err = validate_lines(&lines(&["interface range Gi0/1 - 4"]), Syntax::Ios).unwrap_err();
-        assert!(err.message.contains("several ports"), "{}", err.message);
-
-        let err = validate_lines(&lines(&["int gi0/1"]), Syntax::Ios).unwrap_err();
-        assert!(err.message.contains("`interface`"), "{}", err.message);
-    }
-
-    #[test]
-    fn unknown_words_are_reported_but_the_line_is_kept() {
-        let (commands, unknown) =
-            validate_lines(&lines(&["frobnicate the-widget"]), Syntax::Ios).unwrap();
-        assert_eq!(commands, vec!["frobnicate the-widget"]);
-        assert_eq!(unknown, vec!["frobnicate"]);
-    }
-
     #[test]
     fn a_plan_is_hashed_as_it_was_before_its_values_were_hidden() {
         // Approvals already given name hashes made this way, and the stored
@@ -995,77 +805,6 @@ mod tests {
                 &["snmp-server community N0ctComm-R0 RO"],
                 &["no snmp-server community N0ctComm-R0 RO"]
             )
-        );
-    }
-
-    #[test]
-    fn a_secret_is_a_value_not_a_keyword_and_a_refusal_does_not_quote_it() {
-        // A secret made of lower-case letters used to be taken for a keyword
-        // Nocturne does not know (and named in the reasons for the risk), or
-        // for an abbreviation of one it does (and the line refused).
-        let (commands, unknown) = validate_lines(
-            &lines(&[
-                "enable secret lowercaseenablepw",
-                "line vty 0 4",
-                "password pass",
-                "exit",
-            ]),
-            Syntax::Ios,
-        )
-        .unwrap();
-        assert_eq!(
-            commands,
-            vec![
-                "enable secret lowercaseenablepw",
-                "line vty 0 4",
-                "password pass",
-                "exit"
-            ],
-            "what will be sent is what was written"
-        );
-        assert!(unknown.is_empty(), "{unknown:?}");
-
-        // A refusal quotes the line with the value hidden…
-        let err = validate_lines(
-            &lines(&["neighbor 192.0.2.1 password lowercasebgppw"]),
-            Syntax::Ios,
-        )
-        .unwrap_err();
-        assert!(
-            err.message
-                .contains("`neighbor 192.0.2.1 password <hidden>` is a sub-command"),
-            "{}",
-            err.message
-        );
-        let details = err.details.clone().unwrap();
-        assert_eq!(details["index"], 0);
-        assert_eq!(details["line"], "neighbor 192.0.2.1 password <hidden>");
-        assert!(
-            !serde_json::to_string(&err)
-                .unwrap()
-                .contains("lowercasebgppw")
-        );
-
-        // …and where the keywords themselves were not understood, which is
-        // what a secret is known by, it points at the line and quotes nothing.
-        let err = validate_lines(
-            &lines(&["hostname SW1", "en sec lowercaseenablepw"]),
-            Syntax::Ios,
-        )
-        .unwrap_err();
-        assert!(
-            err.message.contains("`en` is an abbreviation"),
-            "{}",
-            err.message
-        );
-        assert_eq!(
-            err.details.clone().unwrap(),
-            serde_json::json!({"index": 1})
-        );
-        assert!(
-            !serde_json::to_string(&err)
-                .unwrap()
-                .contains("lowercaseenablepw")
         );
     }
 

@@ -65,7 +65,10 @@ fn first_of(names: &[String]) -> String {
     const SHOWN: usize = 6;
     match names.len().checked_sub(SHOWN) {
         Some(more) if more > 1 => {
-            let shown: Vec<String> = names[..SHOWN].iter().map(|name| format!("`{name}`")).collect();
+            let shown: Vec<String> = names[..SHOWN]
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect();
             format!("{} and {more} more", shown.join(", "))
         }
         _ => quoted(names, "and"),
@@ -129,7 +132,10 @@ impl<'a> Names<'a> {
             [one] => Ok(Some(one)),
             several => Err(self.in_doubt(
                 name,
-                several.iter().map(|interface| interface.name.clone()).collect(),
+                several
+                    .iter()
+                    .map(|interface| interface.name.clone())
+                    .collect(),
             )),
         }
     }
@@ -166,7 +172,12 @@ impl<'a> Names<'a> {
             return Ok(format!("{own}{number}"));
         }
         let begins = |known: &&str| known.to_ascii_lowercase().starts_with(&start);
-        let own: BTreeSet<&str> = self.kinds.iter().map(String::as_str).filter(begins).collect();
+        let own: BTreeSet<&str> = self
+            .kinds
+            .iter()
+            .map(String::as_str)
+            .filter(begins)
+            .collect();
         match own.into_iter().collect::<Vec<_>>().as_slice() {
             [] => {}
             [one] => return Ok(format!("{one}{number}")),
@@ -178,7 +189,11 @@ impl<'a> Names<'a> {
         if ifname::kinds().any(|known| known == long) {
             return Ok(format!("{long}{number}"));
         }
-        match ifname::kinds().filter(begins).collect::<Vec<_>>().as_slice() {
+        match ifname::kinds()
+            .filter(begins)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
             [] => Ok(format!("{kind}{number}")),
             [one] => Ok(format!("{one}{number}")),
             more => several(more.to_vec()),
@@ -512,7 +527,12 @@ end
                 "interface vlan 0100",
                 "interface Vlan100",
             ),
-            ("cisco_ios", RUNNING, "interface po2", "interface Port-channel2"),
+            (
+                "cisco_ios",
+                RUNNING,
+                "interface po2",
+                "interface Port-channel2",
+            ),
             (
                 "cisco_ios",
                 RUNNING,
@@ -527,12 +547,7 @@ end
             ),
             // The long form where it has none.
             ("cisco_ios", RUNNING, "interface lo5", "interface Loopback5"),
-            (
-                "cisco_ios",
-                RUNNING,
-                "interface tun 5",
-                "interface Tunnel5",
-            ),
+            ("cisco_ios", RUNNING, "interface tun 5", "interface Tunnel5"),
             // What the maker prints, by the device type.
             (
                 "cisco_nxos",
@@ -617,7 +632,10 @@ end
                 "passive-interface gi0/1",
                 "passive-interface GigabitEthernet0/1",
             ),
-            ("no passive-interface vlan 99", "no passive-interface Vlan99"),
+            (
+                "no passive-interface vlan 99",
+                "no passive-interface Vlan99",
+            ),
             (
                 "ip route 0.0.0.0 0.0.0.0 gi0/1  10.0.0.1 name to gi0/1",
                 "ip route 0.0.0.0 0.0.0.0 GigabitEthernet0/1 10.0.0.1 name to gi0/1",

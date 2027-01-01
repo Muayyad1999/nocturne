@@ -679,12 +679,7 @@ pub(crate) fn readings(words: &[&str], mode: Mode) -> Vec<Reading> {
     found
 }
 
-fn follow(
-    step: &Step,
-    words: &[&str],
-    read: Vec<Option<&'static str>>,
-    found: &mut Vec<Reading>,
-) {
+fn follow(step: &Step, words: &[&str], read: Vec<Option<&'static str>>, found: &mut Vec<Reading>) {
     let with = |word: Option<&'static str>| {
         let mut read = read.clone();
         read.push(word);
@@ -756,9 +751,17 @@ mod tests {
             (Mode::Global, "int fa0/3", "interface fa0/3"),
             (Mode::Global, "en sec 5 x", "enable secret 5 x"),
             (Mode::Global, "ip rou 0.0.0.0 0.0.0.0 10.0.0.1", ""),
-            (Mode::Global, "ip dom name x.example", "ip domain name x.example"),
+            (
+                Mode::Global,
+                "ip dom name x.example",
+                "ip domain name x.example",
+            ),
             (Mode::Global, "line c 0", "line console 0"),
-            (Mode::Global, "ip acc ext WEB", "ip access-list extended WEB"),
+            (
+                Mode::Global,
+                "ip acc ext WEB",
+                "ip access-list extended WEB",
+            ),
             (Mode::Interface, "desc Staff PC1", "description Staff PC1"),
             (Mode::Interface, "sw acc vl 10", "switchport access vlan 10"),
             (Mode::Interface, "sw mo acc", "switchport mode access"),
@@ -782,8 +785,16 @@ mod tests {
             (Mode::Interface, "SW mode ACCESS", "switchport mode access"),
             (Mode::Line, "trans in ssh", "transport input ssh"),
             (Mode::Line, "logg syn", "logging synchronous"),
-            (Mode::Router, "netw 10.0.0.0 0.0.0.255 ar 0", "network 10.0.0.0 0.0.0.255 area 0"),
-            (Mode::Router, "nei 10.0.0.2 remote 65001", "neighbor 10.0.0.2 remote-as 65001"),
+            (
+                Mode::Router,
+                "netw 10.0.0.0 0.0.0.255 ar 0",
+                "network 10.0.0.0 0.0.0.255 area 0",
+            ),
+            (
+                Mode::Router,
+                "nei 10.0.0.2 remote 65001",
+                "neighbor 10.0.0.2 remote-as 65001",
+            ),
             (Mode::Vlan, "na Staff", "name Staff"),
         ] {
             let found = read(typed, mode);

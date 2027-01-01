@@ -161,22 +161,22 @@ fn said(header: &str) -> Said {
     }
 }
 
-/// `address-family ipv4 unicast` and `address-family ipv4` are one section,
-/// and which of the two a device prints is its own business.
-pub(crate) fn same_family(one: &str, other: &str) -> bool {
-    let family = |header: &str| {
-        header
-            .starts_with("address-family ")
-            .then(|| said(header).what)
-    };
-    family(one).is_some_and(|one| family(other) == Some(one))
+/// Which address family a header opens: `address-family ipv4 unicast` and
+/// `address-family ipv4` are one section, and which of the two a device prints
+/// is its own business.
+pub(crate) fn family(header: &str) -> Option<String> {
+    header
+        .starts_with("address-family ")
+        .then(|| said(header).what)
 }
 
 /// `line vty 5 15` → 5 and 15.
 fn vty(header: &str) -> Option<(u32, u32)> {
     let mut numbers = header.strip_prefix("line vty ")?.split_whitespace();
     let first = numbers.next()?.parse().ok()?;
-    let last = numbers.next().map_or(Some(first), |last| last.parse().ok())?;
+    let last = numbers
+        .next()
+        .map_or(Some(first), |last| last.parse().ok())?;
     (numbers.next().is_none() && first <= last).then_some((first, last))
 }
 
@@ -333,7 +333,9 @@ impl Sections {
                 )),
             };
         }
-        let Said { header, what, more, .. } = said(header);
+        let Said {
+            header, what, more, ..
+        } = said(header);
         if let ["route-map", name, ..] = header.split(' ').collect::<Vec<_>>().as_slice() {
             // Without a number it is the whole map; with one, that entry,
             // whatever it does.
@@ -485,16 +487,12 @@ impl Sections {
             .filter_map(|own| Some((own.header.rsplit(' ').next()?.parse().ok()?, own)))
             .collect();
         entries.sort_by_key(|(number, _)| *number);
-        let written =
-            |action: &str, number: u32| Ok(format!("route-map {name} {action} {number}"));
+        let written = |action: &str, number: u32| Ok(format!("route-map {name} {action} {number}"));
         match entries.as_slice() {
             [] => written(action.unwrap_or("permit"), 10),
             [(number, own)] => written(action.unwrap_or(&own.more), *number),
             several => {
-                let there: Vec<&str> = several
-                    .iter()
-                    .map(|(_, own)| own.header.as_str())
-                    .collect();
+                let there: Vec<&str> = several.iter().map(|(_, own)| own.header.as_str()).collect();
                 Err(format!(
                     "`{header}` does not say which entry: `{}` has {}",
                     self.device,
@@ -573,10 +571,7 @@ impl Sections {
 pub(crate) fn numbered_line(line: &str) -> Option<(String, String)> {
     let mut words = line.strip_prefix("access-list ")?.split_whitespace();
     let number = words.next().filter(|word| is_number(word))?;
-    Some((
-        plain_numbers(number),
-        words.collect::<Vec<_>>().join(" "),
-    ))
+    Some((plain_numbers(number), words.collect::<Vec<_>>().join(" ")))
 }
 
 #[cfg(test)]
@@ -627,11 +622,7 @@ line vty 5 15
 ";
 
     fn sections() -> Sections {
-        Sections::of(
-            &ConfigTree::parse(RUNNING, Syntax::Ios),
-            Syntax::Ios,
-            "R1",
-        )
+        Sections::of(&ConfigTree::parse(RUNNING, Syntax::Ios), Syntax::Ios, "R1")
     }
 
     #[test]
@@ -647,7 +638,10 @@ line vty 5 15
             ("line vty 5 15", "line vty 5 15"),
             ("line vty 00 04", "line vty 0 4"),
             ("ip access-list WEB", "ip access-list extended WEB"),
-            ("ip access-list extended 0101", "ip access-list extended 101"),
+            (
+                "ip access-list extended 0101",
+                "ip access-list extended 101",
+            ),
             ("ip access-list 101", "ip access-list extended 101"),
             ("ip access-list 10", "ip access-list standard 10"),
             ("ip access-list 120", "ip access-list extended 120"),
@@ -826,19 +820,22 @@ line vty 5 15
 
     #[test]
     fn an_address_family_is_the_same_with_and_without_unicast() {
-        assert!(same_family(
-            "address-family ipv4 unicast",
-            "address-family ipv4"
-        ));
-        assert!(same_family(
-            "address-family ipv4 unicast vrf RED",
-            "address-family ipv4 vrf RED"
-        ));
-        assert!(!same_family("address-family ipv4", "address-family ipv6"));
-        assert!(!same_family(
-            "address-family ipv4 multicast",
-            "address-family ipv4"
-        ));
-        assert!(!same_family("neighbor 10.0.0.1", "neighbor 10.0.0.1"));
+        for (one, other, same) in [
+            ("address-family ipv4 unicast", "address-family ipv4", true),
+            (
+                "address-family ipv4 unicast vrf RED",
+                "address-family ipv4 vrf RED",
+                true,
+            ),
+            ("address-family ipv4", "address-family ipv6", false),
+            (
+                "address-family ipv4 multicast",
+                "address-family ipv4",
+                false,
+            ),
+        ] {
+            assert_eq!(family(one) == family(other), same, "{one}, {other}");
+        }
+        assert_eq!(family("neighbor 10.0.0.1"), None);
     }
 }

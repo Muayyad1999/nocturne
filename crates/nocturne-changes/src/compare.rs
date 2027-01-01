@@ -4,30 +4,67 @@
 //! among the other VLANs while the prediction appends it at the end, and
 //! nobody would call that a difference. What matters is the set of lines and
 //! the section each one is in, so that is what is compared — and what is
-//! reported when they differ.
+//! reported when they differ. A line that names a port is the same line
+//! however the port is spelled: a switch keeps `interface fa0/1` in one place
+//! as `FastEthernet0/1` and in another as `Fa0/1`.
 
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use nocturne_drivers::hier::{ConfigTree, Node, Syntax};
+use nocturne_drivers::ifname;
 
 use crate::redact::Hider;
+use crate::sections;
+
+/// A line of a configuration, by what every way to write it has in common.
+struct Line {
+    /// As it is written, with the sections it sits in.
+    path: String,
+    /// The header of a port, with nothing under it. That is no configuration:
+    /// one device prints every port it has, another only those with a setting.
+    empty_port: bool,
+}
+
+/// What every spelling of a line has in common.
+fn key(text: &str) -> Cow<'_, str> {
+    match ifname::line_key(text).or_else(|| sections::family(text)) {
+        Some(key) => Cow::Owned(key),
+        None => Cow::Borrowed(text),
+    }
+}
 
 /// Every line of a configuration, each with the section it sits in.
-pub fn lines_of(tree: &ConfigTree) -> BTreeSet<String> {
-    fn walk(nodes: &[Node], prefix: &str, out: &mut BTreeSet<String>) {
+fn lines_of(tree: &ConfigTree) -> BTreeMap<String, Line> {
+    fn walk(nodes: &[Node], (path, known): (&str, &str), out: &mut BTreeMap<String, Line>) {
         for node in nodes {
-            let path = if prefix.is_empty() {
-                node.text.trim().to_string()
+            let text = node.text.trim();
+            let (path, known) = if path.is_empty() {
+                (text.to_string(), key(text).into_owned())
             } else {
-                format!("{prefix} / {}", node.text.trim())
+                (
+                    format!("{path} / {text}"),
+                    format!("{known} / {}", key(text)),
+                )
             };
-            out.insert(path.clone());
-            walk(&node.children, &path, out);
+            walk(&node.children, (&path, &known), out);
+            let empty_port = node.children.is_empty()
+                && ifname::header(text)
+                    .is_some_and(|header| header.verb.is_empty() && !ifname::is_made(&header.name));
+            out.entry(known).or_insert(Line { path, empty_port });
         }
     }
-    let mut lines = BTreeSet::new();
-    walk(&tree.roots, "", &mut lines);
+    let mut lines = BTreeMap::new();
+    walk(&tree.roots, ("", ""), &mut lines);
     lines
+}
+
+/// The lines of `one` that `other` has not.
+fn only_in(one: &BTreeMap<String, Line>, other: &BTreeMap<String, Line>) -> Vec<String> {
+    one.iter()
+        .filter(|(key, line)| !line.empty_port && !other.contains_key(*key))
+        .map(|(_, line)| line.path.clone())
+        .collect()
 }
 
 /// What is in `expected` but not on the device, and what is on the device but
@@ -87,8 +124,8 @@ impl Differences {
 pub fn differences(expected: &ConfigTree, actual: &ConfigTree) -> Differences {
     let (wanted, found) = (lines_of(expected), lines_of(actual));
     let mut differences = Differences {
-        missing: wanted.difference(&found).cloned().collect(),
-        unexpected: found.difference(&wanted).cloned().collect(),
+        missing: only_in(&wanted, &found),
+        unexpected: only_in(&found, &wanted),
     };
     // The lines are compared as a set, because a device prints most things in
     // an order of its own (a class map typed again is printed after the
@@ -185,6 +222,55 @@ mod tests {
             differences.describe(2, &hide)
         );
         assert!(differences.describe(2, &hide).contains("and 1 more"));
+    }
+
+    #[test]
+    fn a_line_is_the_same_however_the_port_in_it_is_spelled() {
+        let typed = "interface fa0/1\n description to gi0/1\nmonitor session 1 source interface FastEthernet0/2\nrouter ospf 1\n passive-interface vlan 10\nrouter bgp 65001\n address-family ipv4 unicast\n  neighbor 10.0.0.2 activate\n";
+        let printed = "interface FastEthernet0/1\n description to gi0/1\nrouter bgp 65001\n address-family ipv4\n  neighbor 10.0.0.2 activate\n exit-address-family\nrouter ospf 1\n passive-interface Vlan10\nmonitor session 1 source interface Fa0/2\n";
+        assert_eq!(
+            differences_of(typed, printed, Syntax::Ios),
+            Differences::default()
+        );
+        // Another port is another line, and what somebody wrote about one is
+        // text.
+        let other = printed
+            .replace("Vlan10", "Vlan11")
+            .replace("to gi0/1", "to Gi0/1");
+        let differences = differences_of(typed, &other, Syntax::Ios);
+        assert_eq!(
+            differences.missing,
+            [
+                "interface fa0/1 / description to gi0/1",
+                "router ospf 1 / passive-interface vlan 10"
+            ]
+        );
+        assert_eq!(
+            differences.unexpected,
+            [
+                "interface FastEthernet0/1 / description to Gi0/1",
+                "router ospf 1 / passive-interface Vlan11"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_port_with_nothing_on_it_is_no_difference_and_an_empty_section_that_was_made_is() {
+        let all = "hostname SW1\ninterface GigabitEthernet0/1\ninterface GigabitEthernet0/2\n shutdown\ninterface Vlan30\nvlan 30\n";
+        let differences = differences_of(all, "hostname SW1\n", Syntax::Ios);
+        assert_eq!(
+            differences.missing,
+            [
+                "interface GigabitEthernet0/2",
+                "interface GigabitEthernet0/2 / shutdown",
+                "interface Vlan30",
+                "vlan 30"
+            ]
+        );
+        assert!(
+            differences_of("interface Gi0/1\n", "", Syntax::Ios).is_empty()
+                && differences_of("", "interface Gi0/1\n", Syntax::Ios).is_empty()
+        );
     }
 
     #[test]
