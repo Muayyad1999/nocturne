@@ -437,7 +437,7 @@ cli:
   pager: {pattern: '--More--', key: " "}
   timeout_s: 2
 policy:
-  read_only: ['^show\b', '^uname\b', '^/\w']
+  read_only: ['^show\b', '^uname\b']
 detect:
   priority: -100
 "#;

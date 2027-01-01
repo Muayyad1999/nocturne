@@ -1411,6 +1411,106 @@ mod tests {
         );
     }
 
+    /// Every way in the same words: who the device was, what stands there now,
+    /// and that nothing of the old type is typed into the new one.
+    #[tokio::test]
+    async fn a_machine_that_greets_otherwise_is_asked_again_before_anything_is_sent() {
+        let lab = lab(builder(), &["R1"]).await;
+        let app = &lab.app;
+        let id = mystery_device(&lab).await;
+        cli(app, &id, CliOptions::default())
+            .await
+            .unwrap()
+            .close()
+            .await;
+
+        // The same address, and another machine: it says so in its prompt.
+        lab.fake("R1").with(|device| {
+            device.hostname = "FW9".into();
+            device
+                .outputs
+                .insert("show version".into(), "Frobnicator 9000".into());
+            device.seen.clear();
+        });
+        let mut session = cli(app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.platform.id(), GENERIC_PROFILE);
+        let typed = lab.fake("R1").seen();
+        assert!(
+            !typed.iter().any(|line| line.starts_with("terminal")),
+            "the preparation of the old type was typed into another machine: {typed:?}"
+        );
+        assert!(session.read("show clock").await.is_ok());
+        session.close().await;
+        let device = app.rpc("devices.get", json!({"id": id})).await.unwrap();
+        assert_eq!(device["state"]["detected_profile"], Value::Null);
+        assert_eq!(device["state"]["detected_from"], Value::Null);
+    }
+
+    /// The prompt can be the same. The version is not.
+    #[tokio::test]
+    async fn an_answer_that_only_another_type_gives_ends_the_session() {
+        let lab = lab(builder(), &["R1"]).await;
+        let app = &lab.app;
+        let id = mystery_device(&lab).await;
+        cli(app, &id, CliOptions::default())
+            .await
+            .unwrap()
+            .close()
+            .await;
+        lab.fake("R1").with(|device| {
+            device.outputs.insert(
+                "show version".into(),
+                "Cisco Nexus Operating System (NX-OS) Software".into(),
+            );
+        });
+
+        let mut session = cli(app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.platform.id(), "cisco_ios", "nothing differs so far");
+        let refused = session.read("show version").await.unwrap_err();
+        assert!(
+            refused.message.contains("taken for `cisco_ios`")
+                && refused.message.contains("`cisco_nxos`"),
+            "{refused:?}"
+        );
+        lab.fake("R1").clear_seen();
+        assert!(session.read("show clock").await.is_err());
+        assert_eq!(lab.fake("R1").seen(), Vec::<String>::new());
+        session.close().await;
+
+        let session = cli(app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.platform.id(), "cisco_nxos");
+        session.close().await;
+    }
+
+    /// A banner is a text that somebody typed.
+    #[tokio::test]
+    async fn a_type_that_only_the_login_screen_speaks_for_is_not_kept() {
+        let lab = lab(builder(), &["R1"]).await;
+        let app = &lab.app;
+        crate::profiles::save(
+            app,
+            &crate::testing::LAB_IOS
+                .replace("id: test_ios", "id: greeted")
+                .replace(
+                    "policy:",
+                    "detect:\n  banner: ['Property of ACME']\n  priority: 10\npolicy:",
+                ),
+        )
+        .unwrap();
+        lab.fake("R1").with(|device| {
+            device.greeting = Some("Property of ACME".into());
+            device
+                .outputs
+                .insert("show version".into(), "Frobnicator 9000".into());
+        });
+        let id = mystery_device(&lab).await;
+        let session = cli(app, &id, CliOptions::default()).await.unwrap();
+        assert_eq!(session.platform.id(), "greeted");
+        session.close().await;
+        let device = app.rpc("devices.get", json!({"id": id})).await.unwrap();
+        assert_eq!(device["state"]["detected_profile"], Value::Null);
+    }
+
     #[tokio::test]
     async fn a_device_nothing_recognises_still_gets_a_usable_session() {
         let lab = lab(builder(), &["R1"]).await;

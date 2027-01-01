@@ -198,9 +198,9 @@ policy:
       says: 'writes what it prints to a file'
     - match: '[\s(!)"\]]do\s*='
       says: 'runs the script after `do=`'
-    - match: '^/\S* pr\w*\s(?:.*\s)?(?:fo\w*|in\w*(?:\s*=\S*|\s+\d\S*))(?:\s|$)'
-      # `where dst-address in 10.0.0.0/8` asks for a network.
-      unless: '\swhere\s(?:[^"]*\s)?[\w.\-]+\s+in\s+\d+\.\S+$'
+    # An interval is a number with at most one `.`: in `where dst-address in
+    # 10.0.0.0/8` the same word asks for a network.
+    - match: '^/\S* pr\w*\s(?:.*\s)?(?:fo\w*|in\w*(?:\s*=\S*|\s+(?:\d+(?:\.\d+)?(?:[a-z]\w*)?|[\d:.]*:[\d:.]*)))(?:\s|$)'
       says: 'goes on until somebody stops it; without `follow` or `interval=` it is a read'
     - match: '^/\S+ monitor(?:-traffic)?(?:\s|$)'
       unless: '\s(?:once|duration=(?:0*[1-9]\d?s?|00?:00?:0*[1-9]\d?))(?:\s|$)'

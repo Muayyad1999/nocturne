@@ -801,12 +801,13 @@ fn the_reads_of_a_linux_administrator_are_reads_in_their_plain_forms() {
 /// A refusal that does not say what to do instead costs somebody an evening.
 #[test]
 fn a_refusal_names_what_is_in_the_way() {
-    for id in ["arista_eos", "cisco_nxos", "cisco_xr", "juniper_junos"] {
-        says(
-            id,
-            "show run | include vlan|interface",
-            &["quotation marks", "\"a|b\""],
-        );
+    for (id, line) in [
+        ("arista_eos", "show run | include vlan|interface"),
+        ("cisco_nxos", "show run | include vlan|interface"),
+        ("cisco_xr", "show run | include vlan|interface"),
+        ("juniper_junos", "show configuration | match vlan|interface"),
+    ] {
+        says(id, line, &["quotation marks", "`\"…|…\"`"]);
     }
     says("mikrotik_routeros", "/ping 10.0.0.1", &["count="]);
     says("linux", "ping 10.0.0.1", &["-c"]);

@@ -93,6 +93,8 @@ pub struct FakeState {
     pub enable_secret: Option<String>,
     running: Vec<Entry>,
     startup: Vec<Entry>,
+    /// Shown before the first prompt of a session.
+    pub greeting: Option<String>,
     /// Exact exec command → what it prints.
     pub outputs: HashMap<String, String>,
     /// A configuration line containing any of these is rejected.
@@ -634,6 +636,9 @@ impl FakeDevice {
                 }
             };
 
+        if let Some(text) = self.with(|state| state.greeting.clone()) {
+            send(format!("\n{text}\n")).await;
+        }
         send(format!("\n{}", prompt(&self, privileged, config, section))).await;
         while let Some(input) = backend.input.recv().await {
             let bytes = match input {

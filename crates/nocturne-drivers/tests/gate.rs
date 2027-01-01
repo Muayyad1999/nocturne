@@ -315,7 +315,7 @@ fn routeros_lines_that_do_more_than_read() {
                     "/log print where topics~\"a\" follow",
                     "/ip address print interval=1",
                     "/ip address print where address=$x",
-                    "/ip address print where (address=[/system reboot])",
+                    "/ip address print where (address=[/system identity set name=x])",
                     "/ip address print where comment=\"$x\"",
                     "/ip address print where comment=\"a",
                     "/ip address print where comment=\"a\\\"",
@@ -1142,7 +1142,7 @@ fn a_reason_says_what_the_line_does_and_what_would_be_a_read() {
         (
             "cisco_nxos",
             "show run | include vlan|interface",
-            "to search for either of two texts, put the pattern between quotation marks: `\"vlan|interface\"`",
+            "to search for either of two texts, put the pattern between quotation marks: `\"…|…\"`",
         ),
         (
             "cisco_nxos",
