@@ -17,7 +17,6 @@ use nocturne_app::model::{Device, Transport};
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, Event, Router, profiles};
 use nocturne_drivers::hier;
-use nocturne_drivers::policy::CommandClass;
 use nocturne_drivers::profile::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -162,36 +161,9 @@ fn unreadable(platform: &Platform, kinds: &[Kind]) -> Option<String> {
         })
 }
 
-async fn fetch(cli: &mut Cli, kind: Kind, command: &str) -> AppResult<String> {
-    // The command comes from a profile, which is data someone wrote: hold it
-    // to the same standard as any other command sent outside a change.
-    let verdict = cli.classify(command);
-    // These two lists are tested before the read-only one, so adding the
-    // command there would let neither kind through: do not suggest it.
-    let list = match verdict.class {
-        CommandClass::Disruptive => Some("disruptive"),
-        CommandClass::Dangerous => Some("dangerous"),
-        CommandClass::ReadOnly | CommandClass::Change => None,
-    };
-    if let Some(list) = list {
-        return Err(AppError::forbidden(format!(
-            "the `{}` device type reads the {} with a command on its own `policy.{list}` list: {}. \
-             It was not sent; `config.{}` needs another command.",
-            cli.platform.profile.name,
-            kind.label(),
-            verdict.reason,
-            kind.as_str(),
-        )));
-    }
-    if verdict.class != CommandClass::ReadOnly {
-        return Err(AppError::forbidden(format!(
-            "the `{}` device type reads the {} with `{command}`, which its own command policy does not class as read-only ({}). \
-             Add the command to `policy.read_only` in the device type.",
-            cli.platform.profile.name,
-            kind.label(),
-            verdict.reason
-        )));
-    }
+/// The command is the device type's own. The loader takes no type whose command
+/// is not a read, and the session judges it again before it is sent.
+async fn fetch(cli: &mut Cli, kind: Kind) -> AppResult<String> {
     let text = cli
         .session()
         .fetch_config(kind == Kind::Startup)
@@ -288,7 +260,7 @@ async fn read_and_store(
             ));
             continue;
         }
-        let Some(command) = command_for(&platform, kind) else {
+        if command_for(&platform, kind).is_none() {
             *note = Some(format!(
                 "the `{}` device type defines no command to read the {}",
                 platform.profile.name,
@@ -296,7 +268,7 @@ async fn read_and_store(
             ));
             continue;
         };
-        let text = match fetch(cli, kind, &command).await {
+        let text = match fetch(cli, kind).await {
             Ok(text) => text,
             // What was read so far is a good backup; say what is missing instead of failing it.
             Err(err) if stored_any => {

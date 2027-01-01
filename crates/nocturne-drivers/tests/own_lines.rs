@@ -125,9 +125,43 @@ fn a_remark_on_what_stands_behind_a_pipe_is_for_shells() {
     );
 }
 
-/// A backup sends these at every run.
+/// A backup sends these at every run. That a pattern in `read_only` would help
+/// is said only where it would: the other lists are tried first.
 #[test]
 fn the_commands_that_read_the_configuration_have_to_be_reads() {
+    refused(
+        "running: 'show running-config'",
+        "running: 'export compact'",
+        &[
+            "config.running",
+            "`policy.read_only` pattern",
+            "another command",
+        ],
+    );
+    for place in ["running", "startup"] {
+        for (command, why) in [
+            ("reload", "can take the device"),
+            ("radio scan wlan1", "takes the radio off the air"),
+        ] {
+            let problem = load(
+                &TYPE
+                    .replacen(
+                        &format!("{place}: 'show {place}"),
+                        &format!("{place}: '{command}' #"),
+                        1,
+                    )
+                    .replacen("policy:", "policy:\n  disruptive: ['^radio scan\\b']", 1),
+            )
+            .unwrap_err();
+            assert!(
+                problem.contains(&format!("config.{place}"))
+                    && problem.contains(why)
+                    && problem.contains("use another command")
+                    && !problem.contains("read_only"),
+                "{problem}"
+            );
+        }
+    }
     refused(
         "running: 'show running-config'",
         "running: 'show running-config ; erase startup-config'",

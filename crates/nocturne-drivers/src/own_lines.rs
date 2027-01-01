@@ -131,8 +131,17 @@ pub(crate) fn check(profile: &Profile, policy: &Policy, problems: &mut Vec<Strin
         };
         let verdict = policy.classify(command.trim());
         if verdict.class != CommandClass::ReadOnly {
+            // The other two lists are tried before the read-only one, so a
+            // pattern there would not help.
+            let advice = match verdict.class {
+                CommandClass::Change => {
+                    "add a `policy.read_only` pattern that covers it, if it only displays \
+                     something, or use another command"
+                }
+                _ => "use another command",
+            };
             problems.push(format!(
-                "{place}: every backup sends this, so it has to be a read, and {}",
+                "{place}: every backup sends this, so it has to be a read, and {}; {advice}",
                 verdict.reason
             ));
         }

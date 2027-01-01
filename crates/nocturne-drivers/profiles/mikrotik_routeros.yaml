@@ -235,6 +235,9 @@ policy:
     quotes: {'"': '$'}
     escape: '\'
     path: '/'
+    # What the scheduler, the netwatch, a lease, a PPP profile and the scripts
+    # themselves run later.
+    scripts: ['(?:^|\s)(?:on-[a-z]+|so(?:u(?:r(?:c(?:e)?)?)?)?|(?:[a-z]+-)*scr(?:i(?:p(?:t)?)?)?)\s*=\s*']
     # The menus of RouterOS 7.16.2 and 6.49.17, as the routers themselves list
     # them (`/console inspect request=child`), and those that need hardware,
     # from the manual. A `*` stands after the letters that no other menu or
@@ -511,7 +514,9 @@ policy:
     # Everything that takes the device, its configuration or its software away.
     - '^/?system\s+(?:reset-c\w*|reb\w*|sh\w*)\b'
     - '^/?system\s+(?:package|routerboard)\s+(?:downgrade|upgrade|uninstall|reinstall)\b'
+    - '^/?system\s+package\s+update\s+ins\w*'
     - '^/?system\s+backup\s+load\b'
+    - '^/?disk\s+format\S*'
     - '^/?system\s+script\s+run\b'
     - '^/?system\s+(?:disk|store)\s+(?:format-drive|destroy)\b'
     - '^/?file\s+remove\b'
