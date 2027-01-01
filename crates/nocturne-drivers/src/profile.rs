@@ -17,6 +17,7 @@
 //! runs is read-only under the profile's own policy. All problems are
 //! reported together, each with the place in the file it came from.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -315,8 +316,16 @@ pub struct Apart {
     /// Patterns for other lines that decide whether the running configuration
     /// has it.
     pub moved_by: Vec<String>,
+    /// Patterns for the first line of the sections every such device has and
+    /// none of its configurations speaks of: what a change does to one could
+    /// be neither checked nor undone.
+    pub fixed: Vec<String>,
     /// The collector that reads it.
     pub collect: Option<Kind>,
+    /// What the collector's rows always have: expressions, each of which is
+    /// true for one row at least. An answer without that (nothing at all, a
+    /// table that broke off) is no answer, and never "the device has none".
+    pub always: Vec<String>,
     /// Which of the collector's rows a configuration would speak of: an
     /// expression over a row, as in a collector.
     pub when: Option<String>,
@@ -1052,6 +1061,7 @@ pub struct Platform {
     pub(crate) no_startup: Vec<Regex>,
     pub(crate) apart_lines: Vec<Regex>,
     pub(crate) apart_moved_by: Vec<Regex>,
+    pub(crate) apart_fixed: Vec<Regex>,
     pub(crate) apart_shows: Vec<Regex>,
     pub(crate) unsolicited: Vec<Regex>,
     pub(crate) banner: Vec<Regex>,
@@ -1151,10 +1161,29 @@ impl Platform {
     /// Whether a top-level configuration line, typed or taken back, is about
     /// what the device keeps apart.
     pub fn is_apart(&self, line: &str) -> bool {
-        let line = positive(line);
+        let line = single_spaced(line);
+        let line = positive(&line);
         self.apart_lines
             .iter()
             .chain(&self.apart_moved_by)
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// Whether a top-level line of a configuration is one that decides whether
+    /// the configuration has what the device otherwise keeps apart.
+    pub fn moves_apart(&self, line: &str) -> bool {
+        self.apart_moved_by
+            .iter()
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// Whether a top-level line, typed or taken back, is about something every
+    /// such device has and none of its configurations speaks of.
+    pub fn is_fixed(&self, line: &str) -> bool {
+        let line = single_spaced(line);
+        let line = positive(&line);
+        self.apart_fixed
+            .iter()
             .any(|pattern| pattern.is_match(line))
     }
 
@@ -1178,6 +1207,17 @@ impl Platform {
         let Some(apart) = &self.profile.config.apart else {
             return Ok(out);
         };
+        for condition in &apart.always {
+            let mut found = false;
+            for row in rows {
+                found = found || expressions.truthy(condition, row)?;
+            }
+            if !found {
+                return Err(format!(
+                    "the answer is not the whole list: a row that every such device has is not in it (`{condition}`)"
+                ));
+            }
+        }
         for row in rows {
             if let Some(condition) = &apart.when
                 && !expressions.truthy(condition, row)?
@@ -1264,6 +1304,7 @@ impl Platform {
         let apart = profile.config.apart.clone().unwrap_or_default();
         let apart_lines = compile_list(&mut problems, "config.apart.lines", &apart.lines);
         let apart_moved_by = compile_list(&mut problems, "config.apart.moved_by", &apart.moved_by);
+        let apart_fixed = compile_list(&mut problems, "config.apart.fixed", &apart.fixed);
         let apart_shows = compile_list(&mut problems, "config.apart.shows", &apart.shows);
         let unsolicited = compile_list(&mut problems, "cli.unsolicited", &cli.unsolicited);
         let banner = compile_list(&mut problems, "detect.banner", &profile.detect.banner);
@@ -1408,6 +1449,7 @@ impl Platform {
             no_startup,
             apart_lines,
             apart_moved_by,
+            apart_fixed,
             apart_shows,
             unsolicited,
             banner,
@@ -1420,11 +1462,23 @@ impl Platform {
     }
 }
 
-/// A configuration line without the word that takes it back.
+/// A configuration line without the word that takes it back, or back to what
+/// it was when the device was new.
 fn positive(line: &str) -> &str {
     line.strip_prefix("no ")
         .or_else(|| line.strip_prefix("undo "))
+        .or_else(|| line.strip_prefix("default "))
         .unwrap_or(line)
+}
+
+/// A top-level line as a device reads it: to a device `no vlan  30` is
+/// `no vlan 30`. One that is indented stays so, and is none.
+fn single_spaced(line: &str) -> Cow<'_, str> {
+    if !line.starts_with(char::is_whitespace) && (line.contains("  ") || line.contains('\t')) {
+        Cow::Owned(line.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        Cow::Borrowed(line)
+    }
 }
 
 /// What can be wrong with `config.apart` without a device to try it on. That
@@ -1446,6 +1500,11 @@ fn check_apart(problems: &mut Vec<String>, apart: &Apart, expressions: &Expressi
     for (index, line) in apart.write.iter().enumerate() {
         if let Err(err) = expressions.check(line) {
             problems.push(format!("{at}.write[{index}]: {err}"));
+        }
+    }
+    for (index, condition) in apart.always.iter().enumerate() {
+        if let Err(err) = expressions.check(condition) {
+            problems.push(format!("{at}.always[{index}]: {err}"));
         }
     }
     if let Some(condition) = &apart.when

@@ -199,6 +199,9 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
         .filter(|line| {
             let lower = line.trim().to_ascii_lowercase();
             !(lower.starts_with("no ")
+                // How a suspended VLAN is no longer one: nobody asked for that
+                // by not saying that it is suspended (`asked_anyway`).
+                || lower == "state active"
                 || lower.starts_with("undo ")
                 || lower.starts_with("default interface ")
                 || lower.starts_with("delete ")
@@ -242,6 +245,36 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
     out
 }
 
+/// What an additive configuration asks for that remediation leaves out, because
+/// a device that has it prints nothing: `state active` in a VLAN is the same
+/// as no such line, and still makes a suspended one active again. Asked for
+/// and not so yet, it is sent as it was written.
+fn asked_anyway(running: &str, config: &str, commands: &[String], syntax: Syntax) -> Vec<String> {
+    let (mut tree, _) = predict(running, commands, syntax);
+    let mut section: Option<&str> = None;
+    let mut out = Vec::new();
+    for raw in config.lines() {
+        let line = raw.trim();
+        if !raw.starts_with(char::is_whitespace) {
+            section = hier::opens_section(line, syntax).then_some(line);
+        }
+        let within = section.filter(|open| *open != line);
+        if !hier::is_said_anyway(within, line) {
+            continue;
+        }
+        let sent: Vec<String> = match within {
+            Some(open) => vec![open.to_string(), line.to_string(), "exit".to_string()],
+            None => vec![line.to_string()],
+        };
+        let before = tree.render();
+        tree.apply(&sent, syntax);
+        if tree.render() != before {
+            out.extend(sent);
+        }
+    }
+    out
+}
+
 /// The first `limit` of a list of lines, each quoted, and how many more
 /// there are.
 fn first_few(lines: &[String], limit: usize) -> String {
@@ -278,6 +311,7 @@ pub async fn plan_on(
     // What the change is about, which the device may not print all of.
     let running = read.whole();
     let Running { printed, apart } = read;
+    let keeps_apart = platform.profile.config.apart.as_ref();
     hide.learn(&running);
     match intent {
         Intent::Lines { lines } => hide.learn_lines(lines),
@@ -293,12 +327,7 @@ pub async fn plan_on(
 
     let mut warnings: Vec<String> = Vec::new();
     // Named only where it is needed below: what this device does not print.
-    let kept_apart = platform
-        .profile
-        .config
-        .apart
-        .as_ref()
-        .filter(|_| apart.is_some());
+    let kept_apart = keeps_apart.filter(|_| apart.is_some());
     if let Some(spec) = kept_apart {
         warnings.push(format!(
             "`{}` shows no {what} in its running configuration, so Nocturne reads them on their own, before the change and after it. Only what that shows of them is checked, and can be put back.",
@@ -307,13 +336,26 @@ pub async fn plan_on(
         ));
     }
     let (mut commands, unknown) = match intent {
-        Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
+        Intent::Lines { lines } => {
+            validate_lines(&apart::as_read(&platform, lines.clone()), syntax, &hide)?
+        }
         Intent::Intended {
             config,
             exact,
             apart,
         } => {
-            let config = apart::whole(config, apart.as_deref());
+            let config = apart::config_as_read(&platform, config);
+            let untold = exact
+                .then(|| apart::with_untold(&platform, &config, apart.as_deref(), &running))
+                .flatten();
+            if let (Some(_), Some(spec)) = (&untold, keeps_apart) {
+                warnings.push(format!(
+                    "`{}` shows its {what} in its running configuration now, and the configuration this goes back to was written without them: which there were is not known. They stay as they are.",
+                    device.name,
+                    what = spec.what
+                ));
+            }
+            let config = untold.unwrap_or_else(|| apart::whole(&config, apart.as_deref()));
             let remediation = hier::remediate(&running, &config, syntax);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
@@ -327,7 +369,14 @@ pub async fn plan_on(
             let commands = if *exact {
                 remediation.commands
             } else {
-                strip_removals(&remediation.commands, syntax)
+                let mut commands = strip_removals(&remediation.commands, syntax);
+                let asked = asked_anyway(&running, &config, &commands, syntax);
+                // A section left open would take the next line for its own.
+                if !asked.is_empty() && commands.last().is_some_and(|last| last != "exit") {
+                    commands.push("exit".into());
+                }
+                commands.extend(asked);
+                commands
             };
             (commands, Vec::new())
         }
@@ -362,13 +411,26 @@ pub async fn plan_on(
         )));
     }
 
+    // It is there whatever the change does, and seen in no configuration: made,
+    // it would be missing afterwards, and given another name, nobody would see
+    // that it kept it when the change was undone.
+    if let Some(spec) = keeps_apart
+        && let Some(line) = apart::fixed(&platform, &commands)
+    {
+        return Err(AppError::invalid(format!(
+            "`{}` is about one of the {} that every device of this type has and that no configuration of it shows, so what this change did to it could be neither checked nor undone. Leave it out of this change.",
+            hide.line(&line),
+            spec.what
+        )));
+    }
+
     // Sent, the line would be missing after the change whatever the device made
     // of it; and undoing it would take it away where it had been there before.
     if let Some(spec) = kept_apart
         && let Some((line, section)) = apart::unseen(&platform, &commands)
     {
         return Err(AppError::invalid(format!(
-            "`{}` in `{section}` could be neither checked nor undone on `{}`: its running configuration shows no {}, and what is read of them on its own says nothing about such a line. Leave it out of this change, and configure it by hand.",
+            "`{}` in `{section}` could be neither checked nor undone on `{}`: its running configuration shows no {}, and what is read of them on its own says nothing about such a line. Leave it out of this change, and configure it by hand. If it is not meant for `{section}`, put an `exit` in front of it.",
             hide.line(line),
             device.name,
             spec.what

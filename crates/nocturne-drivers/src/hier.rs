@@ -1227,9 +1227,15 @@ impl ConfigTree {
         } else {
             line.to_string()
         };
+        if syntax == Syntax::Ios && line == VTP_SERVER {
+            path.clear();
+            self.roots.retain(|node| !node.text.starts_with(VTP_MODE));
+            return;
+        }
         let nodes = children_at(&mut self.roots, path);
         if path.first().is_some_and(|open| every_vlan_is(open, &line)) {
-            nodes.retain(|node| node.text != "state suspend");
+            let setting = first_word(&line);
+            nodes.retain(|node| first_word(&node.text) != setting);
             return;
         }
         if !set_line(nodes, &line, grammar) {
@@ -1322,19 +1328,43 @@ fn several_vlans(line: &str) -> Option<BTreeSet<u16>> {
 }
 
 /// Whether this line of the section `header` says what a VLAN is anyway, so
-/// that no device prints it.
+/// that no device prints it: that it is active, or `name VLAN0040` in VLAN 40,
+/// which is what one without a name is called.
 fn every_vlan_is(header: &str, line: &str) -> bool {
+    let Some(list) = header
+        .strip_prefix("vlan ")
+        .filter(|list| list.starts_with(|first: char| first.is_ascii_digit()))
+    else {
+        return false;
+    };
     line == "state active"
-        && header
-            .strip_prefix("vlan ")
-            .is_some_and(|list| list.starts_with(|first: char| first.is_ascii_digit()))
+        || line.strip_prefix("name ").is_some_and(|name| {
+            list.parse::<u16>()
+                .is_ok_and(|vlan| name == format!("VLAN{vlan:04}"))
+        })
 }
+
+/// Whether a configuration that has `line` (in `section`, or at the top level)
+/// says no more than one without it, which is why none that a device prints
+/// has it. Asked for, it still takes away what the device has in its place.
+pub fn is_said_anyway(section: Option<&str>, line: &str) -> bool {
+    match section {
+        Some(section) => every_vlan_is(section, line),
+        None => line == VTP_SERVER,
+    }
+}
+
+/// How a switch shares its VLANs with others (VTP), and what it is when nobody
+/// has said: then it prints no such line.
+const VTP_MODE: &str = "vtp mode ";
+const VTP_SERVER: &str = "vtp mode server";
 
 /// A section for each VLAN of a line that is for several. Devices print those
 /// that have nothing of their own like that (NX-OS and EOS all of them, and
 /// the ones with a name again by themselves). As one line, a VLAN more made it
 /// another line: the way from one to the other removed them all.
 fn canonical_vlans(roots: &mut Vec<Node>) {
+    roots.retain(|node| node.text != VTP_SERVER);
     for node in roots.iter_mut() {
         let Node { text, children } = node;
         children.retain(|line| !every_vlan_is(text, &line.text));
@@ -1373,7 +1403,7 @@ fn canonical_vlans(roots: &mut Vec<Node>) {
 
 /// Typed lines with those for several VLANs at once written out for each: what
 /// they leave behind is a section per VLAN, some of which may have been there.
-fn one_vlan_at_a_time(commands: &[String]) -> Vec<String> {
+pub fn one_vlan_at_a_time(commands: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(commands.len());
     let mut at = 0;
     while at < commands.len() {
@@ -3616,6 +3646,44 @@ end
             ["vlan 20", "name Voice", "state active", "exit"]
         );
         assert!(remediate(active, "vlan 20\n name Voice\n state active\n", Syntax::Ios).is_empty());
+    }
+
+    /// `name VLAN0020` typed in VLAN 20 takes the name away, and is printed by
+    /// no switch. `VLAN20` is a name like any other.
+    #[test]
+    fn the_name_a_vlan_has_anyway_is_no_name() {
+        let (named, bare) = ("vlan 20\n name Voice\n", "vlan 20\n");
+        assert_eq!(apply_to(named, &["vlan 20", "name VLAN0020"]), bare);
+        assert_eq!(apply_to("", &["vlan 2001", "name VLAN2001"]), "vlan 2001\n");
+        assert!(remediate(bare, "vlan 20\n name VLAN0020\n", Syntax::Ios).is_empty());
+        for name in ["VLAN20", "VLAN0021", "VLan0020"] {
+            let own = format!("vlan 20\n name {name}\n");
+            assert_eq!(apply_to(named, &["vlan 20", &format!("name {name}")]), own);
+            assert_eq!(
+                remediate(bare, &own, Syntax::Ios).commands,
+                ["vlan 20", &format!("name {name}"), "exit"]
+            );
+        }
+    }
+
+    /// A switch nobody has set is a VTP server, and prints no mode: `vtp mode
+    /// server` was a line that it did not have afterwards.
+    #[test]
+    fn a_switch_made_a_vtp_server_again_prints_no_mode() {
+        let (transparent, server) = ("vtp mode transparent\nhostname A\n", "hostname A\n");
+        assert_eq!(apply_to(transparent, &["vtp mode server"]), server);
+        assert_eq!(
+            apply_to(
+                transparent,
+                &["vlan 20", "vtp mode server", "ntp server 10.0.0.9"]
+            ),
+            "hostname A\nvlan 20\nntp server 10.0.0.9\n"
+        );
+        assert!(remediate(server, "vtp mode server\nhostname A\n", Syntax::Ios).is_empty());
+        assert_eq!(
+            remediate(server, transparent, Syntax::Ios).commands,
+            ["vtp mode transparent"]
+        );
     }
 
     #[test]
