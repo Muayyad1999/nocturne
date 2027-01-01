@@ -842,11 +842,10 @@ either). The simulator refuses the same lines. The refusal names the line
 (`details: {index, line}`) and what gets past it (`take it off there first
 (`no service-policy output SHAPE`)`).
 
-Most of those refusals are not worded so that the driver's error patterns see
-them (on Cisco's community forum an IOS 12.4 is reported to say `Sum total of
-class bandwidths exceeds 99 percent`, without the `%` a refusal is known by),
-so sent, such a change would be half taken and caught only by its
-verification; one that is seen still leaves the lines before it on the
+Not all of those refusals are worded so that the driver's error patterns see
+them (they have no `%`, which a refusal is known by; the one for more than 99
+percent is known only from Cisco's community forum), so sent, such a change
+could be half taken and caught only by its verification; one that is seen still leaves the lines before it on the
 device, for the rollback to take away. A plan's own `rollback` is held to the
 same refusals (Planning, step 4). None of this applies to a device type whose
 lines are only a candidate until a `commit` takes them together: nothing on
@@ -894,7 +893,9 @@ change is undone. So the plan *says* it: where the rates the configuration
 gives (a port's `bandwidth` or `speed`, a shaper) have no room for a share, a
 warning names the share, what it needs, what is left and of what — unless the
 running configuration does not fit by those figures either, which means that
-the device goes by others.
+the device goes by others. A share that fits at the end but not on the way,
+where no order was found that avoids it (a class given one twice, up and then
+down), is a warning too, with the line.
 
 **Order.** IOS refuses to remove a class map or policy map in use, to name
 one it has not seen yet, and to attach a second policy in one direction, so

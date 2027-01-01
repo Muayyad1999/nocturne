@@ -45,9 +45,9 @@ cli:
   # Added to `_cli_ios_like`'s error patterns, which know a refusal by its
   # leading `%`. These refusals of IOS's QoS commands have none, so a line
   # that met one on a device was taken as applied and only the change's
-  # verification noticed. Only wording Cisco's documentation quotes is here,
-  # each with the page it is quoted from (read 2026-11-23). Wording that is
-  # remembered but not documented — a class map or policy map "is being
+  # verification noticed. Wording Cisco's documentation quotes is here,
+  # each with the page it is quoted from (read 2026-11-23), and one from a
+  # forum, which says so. Wording that is remembered but seen nowhere — a class map or policy map "is being
   # used", a policy map "is already attached" — is not: the change planner
   # refuses those situations before anything is sent
   # (`nocturne_drivers::hier::qos_refusal`).
@@ -79,6 +79,13 @@ cli:
     # (https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos_mqc/configuration/xe-16/qos-mqc-xe-16-book/qos-apply.html):
     # "CBWFQ: Not supported on ATM interfaces with UBR configuration."
     - '^CBWFQ: Not supported\b'
+    # The classes of a policy given more than they may have together. The one
+    # pattern here that no documentation quotes: it was seen only on Cisco's
+    # community forum, from an IOS 12.4(24)T2 ("Sum total of class bandwidths
+    # exceeds 99 percent"). It is here all the same, because a refusal nobody
+    # notices is worse than a pattern too many, and because the planner does
+    # not foresee every one: a device may allow less than 99 percent.
+    - '^Sum total of class bandwidths exceeds\b'
 
 config:
   # The dead-man switch of IOS: a scheduled reload that is cancelled once the
