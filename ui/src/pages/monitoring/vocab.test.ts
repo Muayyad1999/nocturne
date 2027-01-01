@@ -107,9 +107,16 @@ describe('severity and scope', () => {
     expect(worstSeverity([])).toBeNull();
   });
 
-  test('an empty scope is every device, and the lab is called out', () => {
-    expect(scopeText(scope)).toBe('Every device');
+  test('a rule that leaves labs out says so', () => {
+    expect(scopeText(scope)).toBe('Every device but those in labs');
     expect(scopeText({ ...scope, include_lab: true })).toBe('Every device, lab included');
-    expect(scopeText({ ...scope, sites: ['HQ'], roles: ['core'] })).toBe('Sites HQ, roles core');
+    const core = { ...scope, sites: ['HQ'], roles: ['core'] };
+    expect(scopeText(core)).toBe('Sites HQ, roles core, but none in a lab');
+    expect(scopeText({ ...core, include_lab: true })).toBe('Sites HQ, roles core, lab included');
+  });
+
+  test('a maintenance window covers labs, whatever its scope says', () => {
+    expect(scopeText(scope, 'always')).toBe('Every device');
+    expect(scopeText({ ...scope, include_lab: true }, 'always')).toBe('Every device');
   });
 });

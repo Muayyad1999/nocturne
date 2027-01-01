@@ -175,6 +175,9 @@ export function RuleDrawer({ rule, onClose }: RuleDrawerProps) {
     updated_at: rule?.updated_at ?? 0,
   };
 
+  // Of the rule that was tested, not of the form as it stands now.
+  const labsLeftOut = test.variables?.rule?.scope?.include_lab === false ? ', devices in labs left out' : '';
+
   const needsMetric = form.kind === 'threshold' || form.kind === 'no_data';
 
   return (
@@ -439,8 +442,8 @@ export function RuleDrawer({ rule, onClose }: RuleDrawerProps) {
           <div className={styles.testResult} role="status">
             <strong>
               {result.matches.length === 0
-                ? `Nothing would fire right now across ${formatCount(result.devices_in_scope)} ${result.devices_in_scope === 1 ? 'device' : 'devices'} in scope.`
-                : `Would fire on ${formatCount(result.matches.length)} of ${formatCount(result.devices_in_scope)} ${result.devices_in_scope === 1 ? 'device' : 'devices'} in scope.`}
+                ? `Nothing would fire right now across ${formatCount(result.devices_in_scope)} ${result.devices_in_scope === 1 ? 'device' : 'devices'} in scope${labsLeftOut}.`
+                : `Would fire on ${formatCount(result.matches.length)} of ${formatCount(result.devices_in_scope)} ${result.devices_in_scope === 1 ? 'device' : 'devices'} in scope${labsLeftOut}.`}
             </strong>
             {result.note && <span className={styles.hint}>{result.note}</span>}
             {result.matches.length > 0 && (
