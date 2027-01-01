@@ -32,5 +32,6 @@ pub mod parse;
 pub mod policy;
 pub mod profile;
 pub mod radio;
+pub mod routeros;
 pub mod session;
 pub mod term;

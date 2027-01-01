@@ -1,0 +1,1547 @@
+# What RouterOS keeps in its menus: what makes an item itself, whether the order
+# of the items counts, which values are secrets, and what a property is when the
+# configuration does not say.
+#
+# This is data, not code: a menu that is missing here is not guessed at. Its
+# items are compared by all they hold and in order, and a change says that it
+# does not know the menu.
+#
+# Where it comes from: real routers, RouterOS 7.16.2 and 6.49.17 (x86 images in a
+# virtual machine, 1 January 2027), each with one item or more in every menu that
+# can be filled without a radio:
+# * `defaults` and `fixed`: what `export verbose` prints and `export terse
+#   show-sensitive` leaves out. `differs` is where the two versions disagree: the
+#   configuration does not say which version it is from, so such a property is
+#   never put back to "the default".
+# * `ordered`: the menus whose `move` the router takes.
+# * `unique`: the refusals of the router ("already have such vlan", "already have
+#   static lease for this client", ...), one menu at a time.
+# * `unfindable` and `lists`: what `find where` does not match although the item
+#   has exactly that value; each property of each menu was looked for.
+# * `seen_on`: a menu only one of the two versions has.
+# The menus stand in the order `export` prints them in, which is the order in
+# which each finds what it names.
+#
+# Fields of a menu:
+#   only        one set of properties, no items
+#   key         the properties that make an item itself; without one, all it
+#               holds does, and an item that is changed is found by what is left
+#   within      for such items: what two of them must share to be one and the
+#               same rule in two versions
+#   ordered     the router goes by the first that matches
+#   clears      a property the item does not have to have: `!property` takes it off
+#   unique      no two items may share all of these
+#   filled      what the router fills in by itself when nobody says it
+#   secrets     values RouterOS 7 leaves out of an export, and when an item is no
+#               good without them: always, generated (the router makes one) or a
+#               condition
+#   sets        lists whose order means nothing
+#   find_as     how a value has to be written to be found
+#   fixed       items the router always has, and what they are when untouched
+
+# Properties whose order of values means nothing, in every menu.
+sets: [allow, authentication, authentication-types, auth-algorithms, enc-algorithm, enc-algorithms,
+  dh-group, login-by, dhcp-options, service, tagged, untagged, slaves, output.redistribute, interfaces]
+# A list `find` knows only as an array: ("one","two").
+lists: [allow, authentication, dh-group, dhcp-options, enc-algorithm, enc-algorithms, login-by, policy,
+  topics, ranges, packet-marks, target, addresses, allowed-address, ntp-server, dns-server, service,
+  networks, output.redistribute]
+# Lists `find` knows as they are printed.
+printed_lists: [dst-port, src-port, tcp-flags, connection-state, limit, time, dst-limit, connection-limit,
+  vlan-ids, icmp-options, nth, psd, ipsec-policy, tagged, untagged, address-lists, slaves, interfaces]
+# Names of other things, and what kind of thing each is the name of.
+refs:
+  interface: [interface, in-interface, out-interface, in-bridge-port, out-bridge-port, bridge, slaves, tagged,
+    untagged, interfaces, primary, parent, gateway, discovery-interfaces, 6to4-interface, allowed-interface]
+  interface-list: [in-interface-list, out-interface-list, list, interface-list, include, exclude,
+    discover-interface-list, allowed-interface-list, in-bridge-port-list, out-bridge-port-list, interface]
+  pool: [address-pool, next-pool, remote-address, from-pool, pool-name]
+  dhcp-server: [server]
+  dhcp-option: [dhcp-option, options]
+  ppp-profile: [profile, default-profile]
+  hotspot-profile: [profile]
+  hotspot-user-profile: [profile]
+  hotspot: [server]
+  queue-type: [queue, queue-type]
+  queue: [parent, parent-queue, simple-queue]
+  layer7: [layer7-protocol]
+  routing-table: [routing-table, routing-mark, new-routing-mark, table, lookup]
+  vrf: [vrf, routing-table]
+  ipsec-profile: [profile]
+  ipsec-peer: [peer]
+  ipsec-proposal: [proposal]
+  ipsec-group: [group, policy-template-group]
+  ipsec-mode: [mode-config]
+  log-action: [action]
+  user-group: [group]
+  script: [on-event, on-up, on-down]
+  bgp-template: [templates]
+  bgp-instance: [instance]
+  ospf-instance: [instance]
+  ospf-area: [area]
+  rip-instance: [instance]
+  security: [security, security-profile]
+  channel: [channel]
+  datapath: [datapath]
+  wifi-configuration: [configuration, master-configuration, slave-configurations]
+  routing-id: [router-id]
+# Values that are a time, however they are written (`300s`, `5m`, `00:05:00`).
+times: [ageing-time, arp-interval, bsd-time, burst-time, connection-idle-timeout, dead-interval, down-delay,
+  dpd-interval, forward-delay, generic-timeout, group-key-update, hello-interval, hold-time,
+  http-cookie-lifetime, icmp-timeout, idle-timeout, interim-update, interval, keepalive-time,
+  lease-time, lifetime, login-timeout, loop-protect-disable-time, loop-protect-send-interval,
+  mac-cookie-timeout, max-message-age, mii-interval, pcq-burst-time, persistent-keepalive,
+  poll-interval, query-server-timeout, query-total-timeout, ra-delay, reneg-sec, retransmit-interval,
+  session-timeout, sip-timeout, timeout, transmit-delay, ttl, udp-stream-timeout, udp-timeout,
+  up-delay, v9-template-timeout, address-list-timeout, cache-max-ttl, doh-timeout,
+  tcp-close-timeout, tcp-close-wait-timeout, tcp-established-timeout, tcp-fin-wait-timeout,
+  tcp-last-ack-timeout, tcp-max-retrans-timeout, tcp-syn-received-timeout, tcp-syn-sent-timeout,
+  tcp-time-wait-timeout, tcp-unacked-timeout, preferred-lifetime, valid-lifetime, keepalive-timeout]
+# Rates, which are printed with the largest unit that fits (`10000000` is `10M`).
+rates: [max-limit, limit-at, burst-limit, burst-threshold, rate-limit, pcq-rate, pcq-burst-rate]
+# Networks: what is written behind the prefix is thrown away.
+networks: [src-address, dst-address, allowed-address, network]
+# Words of a person. Nothing in them is another way of writing something.
+free: [comment, name, content, source, on-event, on-up, on-down, up-script, down-script, test-script,
+  lease-script, regexp, password, secret, passphrase, log-prefix, prefix, contact, location, note,
+  ssid, rule, url, on-backup, on-fail, on-master, community, domain, user, service-name]
+
+menus:
+- menu: /interface bridge
+  kind: interface
+  key: [name]
+  unfindable: [mtu]
+  defaults: {ageing-time: 5m, arp: enabled, arp-timeout: auto, auto-mac: 'yes', dhcp-snooping: 'no',
+    disabled: 'no', fast-forward: 'yes', forward-delay: 15s, igmp-snooping: 'no', max-learned-entries: auto,
+    max-message-age: 20s, mtu: auto, mvrp: 'no', port-cost-mode: long, priority: '0x8000',
+    protocol-mode: rstp, transmit-hold-count: '6', vlan-filtering: 'no', ether-type: '0x8100',
+    frame-types: admit-all, pvid: '1'}
+  differs:
+    ingress-filtering: {'7': 'yes', '6': 'no'}
+- menu: /interface ethernet
+  kind: interface
+  key: [default-name]
+  filled: [mac-address, orig-mac-address]
+  defaults: {arp: enabled, arp-timeout: auto, auto-negotiation: 'yes', cable-settings: default,
+    disable-running-check: 'yes', disabled: 'no', loop-protect: default, loop-protect-disable-time: 5m,
+    loop-protect-send-interval: 5s, mtu: '1500', rx-flow-control: 'off', tx-flow-control: 'off'}
+- menu: /interface wifi
+  kind: interface
+  key: [default-name, name]
+  filled: [mac-address]
+- menu: /interface wireless
+  kind: interface
+  key: [default-name, name]
+  filled: [mac-address]
+- menu: /interface lte
+  kind: interface
+  key: [default-name]
+- menu: /interface macvlan
+  kind: interface
+  key: [name]
+  filled: [mac-address]
+- menu: /interface ipipv6
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+- menu: /interface gre6
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+- menu: /interface eoipv6
+  kind: interface
+  key: [name]
+  filled: [mac-address]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+- menu: /interface gre
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  defaults: {allow-fast-path: 'yes', clamp-tcp-mss: 'yes', disabled: 'no', dont-fragment: 'no',
+    dscp: inherit, keepalive: '10s,10', local-address: '0.0.0.0', mtu: auto, ipsec-secret: ~}
+- menu: /interface ipip
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  defaults: {allow-fast-path: 'yes', clamp-tcp-mss: 'yes', disabled: 'no', dont-fragment: 'no',
+    dscp: inherit, keepalive: '10s,10', local-address: '0.0.0.0', mtu: auto, ipsec-secret: ~}
+- menu: /interface 6to4
+  kind: interface
+  seen_on: '7'
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  defaults: {clamp-tcp-mss: 'yes', disabled: 'no', dont-fragment: 'no', dscp: inherit,
+    local-address: '0.0.0.0', mtu: auto}
+- menu: /queue interface
+  key: [interface]
+- menu: /caps-man security
+  kind: security
+  seen_on: '6'
+  key: [name]
+  secrets:
+    passphrase: when authentication-types has psk
+- menu: /interface eoip
+  kind: interface
+  key: [name]
+  filled: [mac-address]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  defaults: {allow-fast-path: 'yes', arp: enabled, arp-timeout: auto, clamp-tcp-mss: 'yes', disabled: 'no',
+    dont-fragment: 'no', dscp: inherit, keepalive: '10s,10', local-address: '0.0.0.0',
+    loop-protect: default, loop-protect-disable-time: 5m, loop-protect-send-interval: 5s, mtu: auto,
+    ipsec-secret: ~}
+- menu: /interface veth
+  kind: interface
+  seen_on: '7'
+  key: [name]
+  defaults: {disabled: 'no'}
+- menu: /interface wireguard
+  kind: interface
+  seen_on: '7'
+  key: [name]
+  filled: [mtu]
+  secrets:
+    private-key: generated
+  defaults: {disabled: 'no'}
+- menu: /interface vrrp
+  kind: interface
+  key: [name]
+  unique: [[interface, vrid, v3-protocol]]
+  secrets:
+    password: optional
+  defaults: {arp: enabled, arp-timeout: auto, authentication: none, disabled: 'no', group-authority: '',
+    interval: 1s, mtu: '1500', on-backup: '', on-fail: '', on-master: '', preemption-mode: 'yes',
+    priority: '100', sync-connection-tracking: 'no', v3-protocol: ipv4, version: '3'}
+- menu: /interface vlan
+  kind: interface
+  key: [name]
+  unique: [[interface, vlan-id]]
+  defaults: {arp: enabled, arp-timeout: auto, disabled: 'no', loop-protect: default,
+    loop-protect-disable-time: 5m, loop-protect-send-interval: 5s, mtu: '1500', mvrp: 'no',
+    use-service-tag: 'no'}
+- menu: /interface bonding
+  kind: interface
+  key: [name]
+  defaults: {arp: enabled, arp-interval: 100ms, arp-ip-targets: '', arp-timeout: auto, disabled: 'no',
+    down-delay: 0ms, forced-mac-address: ~, lacp-rate: 30secs, link-monitoring: mii, mii-interval: 100ms,
+    min-links: '0', mode: balance-rr, mtu: '1500', primary: none, transmit-hash-policy: layer-2,
+    up-delay: 0ms}
+- menu: /caps-man datapath
+  kind: datapath
+  seen_on: '6'
+  key: [name]
+- menu: /interface list
+  kind: interface-list
+  key: [name]
+  sets: [include, exclude]
+  defaults: {exclude: '', include: ''}
+  fixed:
+    - item: '[ find name=all ]'
+      is: {comment: 'contains all interfaces', name: all}
+    - item: '[ find name=none ]'
+      is: {comment: 'contains no interfaces', name: none}
+    - item: '[ find name=dynamic ]'
+      is: {comment: 'contains dynamic interfaces', name: dynamic}
+    - item: '[ find name=static ]'
+      is: {comment: 'contains static interfaces', name: static}
+- menu: /interface lte apn
+  key: [name]
+  defaults: {add-default-route: 'yes', authentication: none, default-route-distance: '2', ip-type: auto,
+    use-network-apn: 'no', use-peer-dns: 'yes'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {apn: internet, name: default, use-network-apn: 'yes'}
+- menu: /interface wireless security-profiles
+  kind: security
+  seen_on: '6'
+  key: [name]
+  secrets:
+    wpa-pre-shared-key: when authentication-types has wpa-psk
+    wpa2-pre-shared-key: when authentication-types has wpa2-psk
+  defaults: {disable-pmkid: 'no', eap-methods: passthrough, group-ciphers: aes-ccm, group-key-update: 5m,
+    interim-update: 0s, management-protection: disabled, management-protection-key: '',
+    mschapv2-password: '', mschapv2-username: '', radius-called-format: 'mac:ssid',
+    radius-eap-accounting: 'no', radius-mac-accounting: 'no', radius-mac-authentication: 'no',
+    radius-mac-caching: disabled, radius-mac-format: 'XX:XX:XX:XX:XX:XX', radius-mac-mode: as-username,
+    static-algo-0: none, static-algo-1: none, static-algo-2: none, static-algo-3: none, static-key-0: '',
+    static-key-1: '', static-key-2: '', static-key-3: '', static-sta-private-algo: none,
+    static-sta-private-key: '', static-transmit-key: key-0, tls-certificate: none,
+    tls-mode: no-certificates, unicast-ciphers: aes-ccm}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {authentication-types: '', mode: none, name: default}
+- menu: /interface macsec profile
+  seen_on: '7'
+  key: [name]
+  fixed:
+    - item: '[ find default-name=default ]'
+      is: {name: default, server-priority: '10'}
+- menu: /interface wifi channel
+  kind: channel
+  seen_on: '7'
+  key: [name]
+- menu: /interface wifi configuration
+  kind: wifi-configuration
+  seen_on: '7'
+  key: [name]
+- menu: /interface wifi datapath
+  kind: datapath
+  seen_on: '7'
+  key: [name]
+- menu: /interface wifi security
+  kind: security
+  seen_on: '7'
+  key: [name]
+  secrets:
+    passphrase: when authentication-types has psk
+- menu: /ip dhcp-client option
+  kind: dhcp-option
+  key: [name]
+  fixed:
+    - item: clientid_duid
+      is: {code: '61', name: clientid_duid, value: 0xff$(CLIENT_DUID)}
+    - item: clientid
+      is: {code: '61', name: clientid, value: 0x01$(CLIENT_MAC)}
+    - item: hostname
+      is: {code: '12', name: hostname, value: $(HOSTNAME)}
+- menu: /ip dhcp-server option
+  kind: dhcp-option
+  key: [name]
+- menu: /ip dhcp-server option sets
+  kind: dhcp-option
+  key: [name]
+- menu: /ip firewall layer7-protocol
+  kind: layer7
+  key: [name]
+- menu: /ip hotspot profile
+  kind: hotspot-profile
+  key: [name]
+  defaults: {dns-name: '', hotspot-address: '0.0.0.0', html-directory: hotspot, html-directory-override: '',
+    http-cookie-lifetime: 3d, http-proxy: '0.0.0.0:0', install-hotspot-queue: 'no',
+    login-by: 'cookie,http-chap', smtp-server: '0.0.0.0', split-user-domain: 'no', use-radius: 'no',
+    rate-limit: ''}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: default}
+- menu: /ip hotspot
+  kind: hotspot
+  key: [name]
+  unique: [[interface]]
+  defaults: {addresses-per-mac: '2', disabled: 'yes', idle-timeout: 5m, keepalive-timeout: none,
+    login-timeout: none}
+- menu: /ip hotspot user profile
+  kind: hotspot-user-profile
+  key: [name]
+  defaults: {add-mac-cookie: 'yes', address-list: '', idle-timeout: none, insert-queue-before: ~,
+    keepalive-timeout: 2m, mac-cookie-timeout: 3d, parent-queue: ~, queue-type: ~, shared-users: '1',
+    status-autorefresh: 1m, transparent-proxy: 'no'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: default}
+- menu: /ip ipsec mode-config
+  kind: ipsec-mode
+  key: [name]
+  defaults: {split-dns: '', system-dns: 'yes'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: request-only, responder: 'no', use-responder-dns: exclusively}
+- menu: /ip ipsec policy group
+  kind: ipsec-group
+  key: [name]
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: default}
+- menu: /ip ipsec profile
+  kind: ipsec-profile
+  key: [name]
+  defaults: {dh-group: 'modp2048,modp1024', enc-algorithm: 'aes-128,3des', hash-algorithm: sha1,
+    lifetime: 1d, nat-traversal: 'yes', proposal-check: obey}
+  differs:
+    dpd-interval: {'7': 8s, '6': 2m}
+    dpd-maximum-failures: {'7': '4', '6': '5'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: default}
+      differs:
+        dpd-interval: {'7': 8s, '6': 2m}
+        dpd-maximum-failures: {'7': '4', '6': '5'}
+- menu: /ip ipsec peer
+  kind: ipsec-peer
+  key: [name]
+  defaults: {disabled: 'no', exchange-mode: main, profile: default, send-initial-contact: 'yes'}
+- menu: /ip ipsec proposal
+  kind: ipsec-proposal
+  key: [name]
+  defaults: {auth-algorithms: sha1, disabled: 'no', enc-algorithms: 'aes-256-cbc,aes-192-cbc,aes-128-cbc',
+    lifetime: 30m, pfs-group: modp1024}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: default}
+- menu: /ip kid-control
+  key: [name]
+  defaults: {disabled: 'no', fri: 7h-22h, mon: 7h-21h, rate-limit: '', sat: 6h-22h, sun: 6h-21h,
+    thu: 7h-21h, tue: 7h-21h, tur-fri: '', tur-mon: '', tur-sat: '', tur-sun: '', tur-thu: '', tur-tue: '',
+    tur-wed: '', wed: 7h-21h}
+- menu: /ip pool
+  kind: pool
+  key: [name]
+- menu: /ip dhcp-server
+  kind: dhcp-server
+  key: [name]
+  unique: [[interface]]
+  defaults: {lease-script: '', use-radius: 'no', authoritative: 'yes'}
+  differs:
+    disabled: {'7': 'no', '6': 'yes'}
+    lease-time: {'7': 30m, '6': 10m}
+- menu: /ip smb users
+  key: [name]
+  secrets:
+    password: always
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {disabled: 'no', name: guest, read-only: 'yes'}
+- menu: /ip vrf
+  kind: vrf
+  seen_on: '7'
+  key: [name]
+  defaults: {disabled: 'no'}
+- menu: /interface vxlan
+  kind: interface
+  seen_on: '7'
+  key: [name]
+  filled: [mac-address]
+  defaults: {allow-fast-path: 'yes', arp: enabled, arp-timeout: auto, disabled: 'no',
+    dont-fragment: disabled, loop-protect: default, loop-protect-disable-time: 5m,
+    loop-protect-send-interval: 5s, max-fdb-size: '4096', mtu: '1500'}
+- menu: /ipv6 dhcp-server
+  kind: dhcp-server
+  seen_on: '7'
+  key: [name]
+  defaults: {dhcp-option: '', disabled: 'no', lease-time: 3d, preference: '255', rapid-commit: 'yes',
+    route-distance: '1', use-radius: 'no'}
+- menu: /ipv6 pool
+  kind: pool
+  seen_on: '7'
+  key: [name]
+- menu: /port
+  key: [name]
+  fixed:
+    - item: '0'
+      is: {baud-rate: '9600', data-bits: '8', flow-control: none, parity: none, stop-bits: '1',
+        name: serial0}
+- menu: /ppp profile
+  kind: ppp-profile
+  key: [name]
+  defaults: {address-list: '', bridge: ~, bridge-horizon: ~, bridge-learning: default, bridge-path-cost: ~,
+    bridge-port-priority: ~, change-tcp-mss: default, dns-server: ~, idle-timeout: ~, incoming-filter: ~,
+    insert-queue-before: ~, interface-list: ~, local-address: ~, on-down: '', on-up: '', only-one: default,
+    outgoing-filter: ~, parent-queue: ~, queue-type: ~, rate-limit: ~, remote-address: ~,
+    session-timeout: ~, use-compression: default, use-encryption: default, use-ipv6: 'yes',
+    use-mpls: default, use-upnp: default, wins-server: ~}
+  fixed:
+    - item: '*0'
+      is: {change-tcp-mss: 'yes', name: default}
+    - item: '*FFFFFFFE'
+      is: {change-tcp-mss: 'yes', name: default-encryption, use-encryption: 'yes'}
+- menu: /interface pptp-client
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  secrets:
+    password: always
+  defaults: {add-default-route: 'no', allow: 'pap,chap,mschap1,mschap2', dial-on-demand: 'no',
+    disabled: 'yes', keepalive-timeout: '60', max-mru: '1450', max-mtu: '1450', mrru: disabled,
+    profile: default-encryption, use-peer-dns: 'no'}
+- menu: /interface ovpn-client
+  kind: interface
+  key: [name]
+  filled: [mac-address]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  secrets:
+    password: always
+  defaults: {add-default-route: 'no', auth: sha1, certificate: none, cipher: blowfish128, disabled: 'no',
+    max-mtu: '1500', mode: ip, port: '1194', profile: default, protocol: tcp, route-nopull: 'no',
+    tls-version: any, use-peer-dns: 'yes', verify-server-certificate: 'no'}
+- menu: /interface l2tp-client
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  secrets:
+    password: always
+    ipsec-secret: when use-ipsec is yes
+  defaults: {add-default-route: 'no', allow: 'pap,chap,mschap1,mschap2', allow-fast-path: 'no',
+    dial-on-demand: 'no', disabled: 'yes', keepalive-timeout: '60', l2tp-proto-version: l2tpv2,
+    l2tpv3-digest-hash: md5, max-mru: '1450', max-mtu: '1450', mrru: disabled, profile: default-encryption,
+    use-ipsec: 'no', use-peer-dns: 'no'}
+- menu: /interface sstp-client
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  secrets:
+    password: always
+  defaults: {add-default-route: 'no', add-sni: 'no', authentication: 'pap,chap,mschap1,mschap2',
+    certificate: none, ciphers: aes256-sha, dial-on-demand: 'no', disabled: 'yes', keepalive-timeout: '60',
+    max-mru: '1500', max-mtu: '1500', mrru: disabled, pfs: 'no', port: '443', profile: default,
+    proxy-port: '443', tls-version: any, verify-server-address-from-certificate: 'yes',
+    verify-server-certificate: 'no'}
+  differs:
+    http-proxy: {'7': '::', '6': '0.0.0.0:443'}
+- menu: /interface pppoe-client
+  kind: interface
+  key: [name]
+  unfindable: [mtu, dscp, mrru, max-mtu, max-mru]
+  secrets:
+    password: always
+  defaults: {ac-name: '', add-default-route: 'no', allow: 'pap,chap,mschap1,mschap2', dial-on-demand: 'no',
+    disabled: 'yes', keepalive-timeout: '10', max-mru: auto, max-mtu: auto, mrru: disabled,
+    profile: default, service-name: '', use-peer-dns: 'no'}
+- menu: /queue type
+  kind: queue-type
+  key: [name]
+  unfindable: [pcq-limit, pcq-total-limit]
+  defaults: {pcq-burst-rate: '0', pcq-burst-threshold: '0', pcq-burst-time: 10s, pcq-classifier: '',
+    pcq-dst-address-mask: '32', pcq-dst-address6-mask: '128', pcq-limit: 50KiB, pcq-rate: '0',
+    pcq-src-address-mask: '32', pcq-src-address6-mask: '128', pcq-total-limit: 2000KiB}
+  fixed:
+    - item: '0'
+      is: {kind: pfifo, name: default, pfifo-limit: '50'}
+    - item: '1'
+      is: {kind: pfifo, name: ethernet-default, pfifo-limit: '50'}
+    - item: '2'
+      is: {kind: sfq, name: wireless-default, sfq-allot: '1514', sfq-perturb: '5'}
+    - item: '3'
+      is: {kind: red, name: synchronous-default, red-avg-packet: '1000', red-burst: '20', red-limit: '60',
+        red-max-threshold: '50', red-min-threshold: '10'}
+    - item: '4'
+      is: {kind: sfq, name: hotspot-default, sfq-allot: '1514', sfq-perturb: '5'}
+    - item: '6'
+      is: {kind: pcq, name: pcq-upload-default, pcq-classifier: src-address}
+    - item: '7'
+      is: {kind: pcq, name: pcq-download-default, pcq-classifier: dst-address}
+    - item: '8'
+      is: {kind: none, name: only-hardware-queue}
+    - item: '9'
+      is: {kind: mq-pfifo, mq-pfifo-limit: '50', name: multi-queue-ethernet-default}
+    - item: '10'
+      is: {kind: pfifo, name: default-small, pfifo-limit: '10'}
+- menu: /queue simple
+  kind: queue
+  key: [name]
+  ordered: true
+  defaults: {bucket-size: 0.1/0.1, burst-limit: 0/0, burst-threshold: 0/0, burst-time: 0s/0s,
+    disabled: 'no', limit-at: 0/0, max-limit: 0/0, packet-marks: '', parent: none, priority: 8/8,
+    queue: default-small/default-small, time: ~}
+- menu: /queue tree
+  kind: queue
+  key: [name]
+  unfindable: [bucket-size, max-limit, limit-at, burst-limit, burst-threshold]
+  defaults: {bucket-size: '0.1', burst-limit: '0', burst-threshold: '0', burst-time: 0s, disabled: 'no',
+    limit-at: '0', max-limit: '0', priority: '8', queue: default-small}
+- menu: /routing bgp instance
+  kind: bgp-instance
+  seen_on: '6'
+  key: [name]
+  fixed:
+    - item: default
+      is: {as: '65530', client-to-client-reflection: 'yes', cluster-id: ~, confederation: ~, disabled: 'no',
+        ignore-as-path-len: 'no', name: default, out-filter: '', redistribute-connected: 'no',
+        redistribute-ospf: 'no', redistribute-other-bgp: 'no', redistribute-rip: 'no',
+        redistribute-static: 'no', router-id: '0.0.0.0', routing-table: ''}
+- menu: /routing bgp template
+  kind: bgp-template
+  seen_on: '7'
+  key: [name]
+  clears: true
+  fixed:
+    - item: default
+      is: {as: '65530', name: default}
+- menu: /routing id
+  kind: routing-id
+  seen_on: '7'
+  key: [name]
+- menu: /routing ospf instance
+  kind: ospf-instance
+  key: [name]
+  defaults: {version: '2', vrf: main, disabled: 'no', distribute-default: never, domain-id: ~,
+    domain-tag: ~, in-filter: ospf-in, metric-bgp: auto, metric-connected: '20', metric-default: '1',
+    metric-other-ospf: auto, metric-rip: '20', metric-static: '20', mpls-te-area: ~, mpls-te-router-id: ~,
+    out-filter: ospf-out, redistribute-bgp: 'no', redistribute-connected: 'no',
+    redistribute-other-ospf: 'no', redistribute-rip: 'no', redistribute-static: 'no', routing-table: ~,
+    use-dn: ~}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: default, router-id: '0.0.0.0'}
+- menu: /routing ospf area
+  kind: ospf-area
+  key: [name]
+  defaults: {area-id: '0.0.0.0', type: default, disabled: 'no', instance: default}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {name: backbone}
+- menu: /routing pimsm instance
+  seen_on: '7'
+  key: [name]
+- menu: /routing rip instance
+  kind: rip-instance
+  seen_on: '7'
+  key: [name]
+- menu: /routing table
+  kind: routing-table
+  seen_on: '7'
+  key: [name]
+- menu: /snmp community
+  key: [name]
+  secrets:
+    authentication-password: when security is authorized
+    encryption-password: when security is private
+  defaults: {authentication-protocol: MD5, disabled: 'no', encryption-protocol: DES, read-access: 'yes',
+    security: none, write-access: 'no'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {addresses: '::/0', name: public}
+- menu: /system logging action
+  kind: log-action
+  key: [name]
+  defaults: {bsd-syslog: 'no', remote-port: '514', src-address: '0.0.0.0', syslog-facility: daemon,
+    syslog-severity: auto, syslog-time-format: bsd-syslog}
+  fixed:
+    - item: '0'
+      is: {memory-lines: '1000', memory-stop-on-full: 'no', name: memory, target: memory}
+    - item: '1'
+      is: {disk-file-count: '2', disk-file-name: log, disk-lines-per-file: '1000', disk-stop-on-full: 'no',
+        name: disk, target: disk}
+    - item: '2'
+      is: {name: echo, remember: 'yes', target: echo}
+    - item: '3'
+      is: {name: remote, remote: '0.0.0.0', target: remote}
+- menu: /user group
+  kind: user-group
+  key: [name]
+  sets: [policy]
+  defaults: {skin: default}
+  fixed:
+    - item: read
+      is: {name: read}
+      differs:
+        policy: {'7': 'local,telnet,ssh,reboot,read,test,winbox,password,web,sniff,sensitive,api,romon,rest-api,!ftp,!write,!policy', '6': 'local,telnet,ssh,reboot,read,test,winbox,password,web,sniff,sensitive,api,romon,tikapp,!ftp,!write,!policy,!dude'}
+    - item: write
+      is: {name: write}
+      differs:
+        policy: {'7': 'local,telnet,ssh,reboot,read,write,test,winbox,password,web,sniff,sensitive,api,romon,rest-api,!ftp,!policy', '6': 'local,telnet,ssh,reboot,read,write,test,winbox,password,web,sniff,sensitive,api,romon,tikapp,!ftp,!policy,!dude'}
+    - item: full
+      is: {name: full}
+      differs:
+        policy: {'7': 'local,telnet,ssh,ftp,reboot,read,write,policy,test,winbox,password,web,sniff,sensitive,api,romon,rest-api', '6': 'local,telnet,ssh,ftp,reboot,read,write,policy,test,winbox,password,web,sniff,sensitive,api,romon,tikapp,!dude'}
+- menu: /caps-man aaa
+  seen_on: '6'
+  only: true
+  defaults: {called-format: 'mac:ssid', interim-update: disabled, mac-caching: disabled,
+    mac-format: 'XX:XX:XX:XX:XX:XX', mac-mode: as-username}
+- menu: /caps-man access-list
+  seen_on: '6'
+  within: [action]
+  ordered: true
+- menu: /caps-man manager
+  seen_on: '6'
+  only: true
+  defaults: {ca-certificate: none, certificate: none, enabled: 'no', package-path: '',
+    require-peer-certificate: 'no', upgrade-policy: none}
+- menu: /caps-man manager interface
+  seen_on: '6'
+  key: [interface]
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {disabled: 'no', forbid: 'no', interface: all}
+- menu: /caps-man provisioning
+  seen_on: '6'
+  within: [action]
+  ordered: true
+  defaults: {common-name-regexp: '', disabled: 'no', hw-supported-modes: '', identity-regexp: '',
+    ip-address-ranges: '', name-format: cap, name-prefix: '', radio-mac: '00:00:00:00:00:00',
+    slave-configurations: ''}
+- menu: /certificate settings
+  only: true
+  defaults: {crl-download: 'no', crl-store: ram, crl-use: 'no'}
+- menu: /dude
+  seen_on: '6'
+  only: true
+  defaults: {data-directory: dude, enabled: 'no'}
+- menu: /console settings
+  seen_on: '7'
+  only: true
+  defaults: {sanitize-names: 'no'}
+- menu: /disk settings
+  seen_on: '7'
+  only: true
+  defaults: {auto-media-interface: none, auto-media-sharing: 'no', auto-smb-sharing: 'no',
+    auto-smb-user: guest}
+- menu: /ip smb
+  only: true
+  defaults: {comment: MikrotikSMB, domain: MSHOME, interfaces: all, allow-guests: 'yes'}
+  differs:
+    enabled: {'7': auto, '6': 'no'}
+- menu: /interface bridge filter
+  within: [chain]
+  ordered: true
+  clears: true
+- menu: /interface bridge msti
+  key: [bridge, identifier]
+  defaults: {disabled: 'no', priority: '0x8000'}
+- menu: /interface bridge nat
+  within: [chain]
+  ordered: true
+  clears: true
+- menu: /interface bridge port
+  key: [interface]
+  unfindable: [horizon]
+  defaults: {auto-isolate: 'no', bpdu-guard: 'no', broadcast-flood: 'yes', disabled: 'no', edge: auto,
+    fast-leave: 'no', frame-types: admit-all, horizon: none, learn: auto, multicast-router: temporary-query,
+    mvrp-applicant-state: normal-participant, mvrp-registrar-state: normal, point-to-point: auto,
+    priority: '0x80', pvid: '1', restricted-role: 'no', restricted-tcn: 'no', tag-stacking: 'no',
+    trusted: 'no', unknown-multicast-flood: 'yes', unknown-unicast-flood: 'yes'}
+  differs:
+    ingress-filtering: {'7': 'yes', '6': 'no'}
+    internal-path-cost: {'7': ~, '6': '10'}
+    path-cost: {'7': ~, '6': '10'}
+- menu: /interface bridge port-controller
+  only: true
+  defaults: {bridge: none, cascade-ports: '', switch: none}
+- menu: /interface bridge port-extender
+  only: true
+  defaults: {control-ports: '', excluded-ports: '', switch: none}
+- menu: /interface bridge settings
+  only: true
+  defaults: {allow-fast-path: 'yes', use-ip-firewall: 'no', use-ip-firewall-for-pppoe: 'no',
+    use-ip-firewall-for-vlan: 'no'}
+- menu: /ip firewall connection tracking
+  only: true
+  defaults: {enabled: auto, generic-timeout: 10m, icmp-timeout: 10s, loose-tcp-tracking: 'yes',
+    tcp-close-timeout: 10s, tcp-close-wait-timeout: 10s, tcp-established-timeout: 1d,
+    tcp-fin-wait-timeout: 10s, tcp-last-ack-timeout: 10s, tcp-max-retrans-timeout: 5m,
+    tcp-syn-received-timeout: 5s, tcp-syn-sent-timeout: 5s, tcp-time-wait-timeout: 10s,
+    tcp-unacked-timeout: 5m, udp-stream-timeout: 3m}
+  differs:
+    udp-timeout: {'7': 30s, '6': 10s}
+- menu: /ip neighbor discovery-settings
+  only: true
+  defaults: {discover-interface-list: static, discover-interval: 30s, lldp-mac-phy-config: 'no',
+    lldp-max-frame-size: 'no', lldp-med-net-policy-vlan: disabled, lldp-vlan-info: 'no', mode: tx-and-rx,
+    protocol: 'cdp,lldp,mndp'}
+- menu: /ip settings
+  only: true
+  defaults: {accept-redirects: 'no', accept-source-route: 'no', allow-fast-path: 'yes', arp-timeout: 30s,
+    icmp-rate-limit: '10', icmp-rate-mask: '0x1818', ip-forward: 'yes', ipv4-multipath-hash-policy: l3,
+    max-neighbor-entries: '8192', rp-filter: 'no', secure-redirects: 'yes', send-redirects: 'yes',
+    tcp-syncookies: 'no', route-cache: 'yes'}
+- menu: /ipv6 settings
+  seen_on: '7'
+  only: true
+  defaults: {accept-redirects: yes-if-forwarding-disabled,
+    accept-router-advertisements: yes-if-forwarding-disabled, disable-ipv6: 'no', forward: 'yes',
+    max-neighbor-entries: '4096', multipath-hash-policy: l3}
+- menu: /interface bridge vlan
+  key: [bridge, vlan-ids]
+  defaults: {disabled: 'no', mvrp-forbidden: '', untagged: ''}
+- menu: /interface detect-internet
+  only: true
+  defaults: {detect-interface-list: none, internet-interface-list: none, lan-interface-list: none,
+    wan-interface-list: none}
+- menu: /interface l2tp-server server
+  only: true
+  secrets:
+    ipsec-secret: when use-ipsec is yes
+  defaults: {accept-proto-version: all, accept-pseudowire-type: all, allow-fast-path: 'no',
+    authentication: 'pap,chap,mschap1,mschap2', caller-id-type: ip-address,
+    default-profile: default-encryption, enabled: 'no', keepalive-timeout: '30', l2tpv3-circuit-id: '',
+    l2tpv3-cookie-length: '0', l2tpv3-digest-hash: md5, l2tpv3-ether-interface-list: ~, max-mru: '1450',
+    max-mtu: '1450', max-sessions: unlimited, mrru: disabled, one-session-per-host: 'no', use-ipsec: 'no'}
+- menu: /interface list member
+  key: [list, interface]
+  defaults: {disabled: 'no'}
+- menu: /interface lte settings
+  seen_on: '7'
+  only: true
+  defaults: {firmware-path: firmware, mode: auto}
+- menu: /interface ovpn-server server
+  only: true
+  filled: [mac-address]
+  defaults: {certificate: '*0', default-profile: default, enable-tun-ipv6: 'no', enabled: 'no',
+    ipv6-prefix-len: '64', keepalive-timeout: '60', max-mtu: '1500', mode: ip, netmask: '24', port: '1194',
+    protocol: tcp, push-routes: '', redirect-gateway: disabled, reneg-sec: '3600',
+    require-client-certificate: 'no', tls-version: any, tun-server-ipv6: '::'}
+  differs:
+    auth: {'7': 'sha1,md5,sha256,sha512', '6': 'sha1,md5'}
+    cipher: {'7': 'blowfish128,aes128-cbc', '6': 'blowfish128,aes128'}
+- menu: /interface pppoe-server server
+  key: [interface, service-name]
+  unfindable: [max-mtu, max-mru, mrru, max-sessions]
+  defaults: {authentication: 'pap,chap,mschap1,mschap2', default-profile: default, disabled: 'yes',
+    keepalive-timeout: '10', max-mru: auto, max-mtu: auto, max-sessions: unlimited, mrru: disabled,
+    one-session-per-host: 'no', pado-delay: '0'}
+- menu: /interface pptp-server server
+  only: true
+  defaults: {authentication: 'mschap1,mschap2', default-profile: default-encryption, enabled: 'no',
+    keepalive-timeout: '30', max-mru: '1450', max-mtu: '1450', mrru: disabled}
+- menu: /interface sstp-server server
+  only: true
+  defaults: {authentication: 'pap,chap,mschap1,mschap2', certificate: none,
+    ciphers: 'aes256-sha,aes256-gcm-sha384', default-profile: default, enabled: 'no',
+    keepalive-timeout: '60', max-mru: '1500', max-mtu: '1500', mrru: disabled, pfs: 'no', port: '443',
+    tls-version: any, verify-client-certificate: 'no', force-aes: 'no'}
+- menu: /interface wireless access-list
+  seen_on: '6'
+  within: [interface, mac-address]
+  ordered: true
+  defaults: {allow-signal-out-of-range: 10s, ap-tx-limit: '0', authentication: 'yes', client-tx-limit: '0',
+    disabled: 'no', forwarding: 'yes', interface: any, management-protection-key: '', private-algo: none,
+    private-pre-shared-key: '', signal-range: '-120..120', time: ~, vlan-id: '1', vlan-mode: default}
+- menu: /interface wireless align
+  seen_on: '6'
+  only: true
+  defaults: {active-mode: 'yes', audio-max: '-20', audio-min: '-100', audio-monitor: '00:00:00:00:00:00',
+    filter-mac: '00:00:00:00:00:00', frame-size: '300', frames-per-second: '25', receive-all: 'no',
+    ssid-all: 'no'}
+- menu: /interface wireless cap
+  seen_on: '6'
+  only: true
+  defaults: {bridge: none, caps-man-addresses: '', caps-man-certificate-common-names: '',
+    caps-man-names: '', certificate: none, discovery-interfaces: '', enabled: 'no', interfaces: '',
+    lock-to-caps-man: 'no', static-virtual: 'no'}
+- menu: /interface wireless sniffer
+  seen_on: '6'
+  only: true
+  defaults: {channel-time: 200ms, file-limit: '10', file-name: '', memory-limit: '10',
+    multiple-channels: 'no', only-headers: 'no', receive-errors: 'no', streaming-enabled: 'no',
+    streaming-max-rate: '0', streaming-server: '0.0.0.0'}
+- menu: /interface wireless snooper
+  seen_on: '6'
+  only: true
+  defaults: {channel-time: 200ms, multiple-channels: 'yes', receive-errors: 'no'}
+- menu: /ip accounting
+  seen_on: '6'
+  only: true
+  defaults: {account-local-traffic: 'no', enabled: 'no', threshold: '256'}
+- menu: /ip accounting web-access
+  seen_on: '6'
+  only: true
+  defaults: {accessible-via-web: 'no', address: 0.0.0.0/0}
+- menu: /interface vxlan vteps
+  seen_on: '7'
+  key: [interface, remote-ip]
+  defaults: {port: '8472'}
+- menu: /interface wifi access-list
+  seen_on: '7'
+  within: [action]
+  ordered: true
+- menu: /interface wifi cap
+  seen_on: '7'
+  only: true
+  defaults: {enabled: 'no'}
+- menu: /interface wifi capsman
+  seen_on: '7'
+  only: true
+  defaults: {enabled: 'no'}
+- menu: /interface wifi provisioning
+  seen_on: '7'
+  within: [action]
+  ordered: true
+- menu: /interface wireguard peers
+  seen_on: '7'
+  key: [interface, public-key]
+  filled: [name]
+  secrets:
+    private-key: optional
+    preshared-key: optional
+  defaults: {client-endpoint: '', disabled: 'no', endpoint-address: '', endpoint-port: '0'}
+- menu: /ip address
+  key: [address, interface]
+  filled: [network]
+  find_as: {address: prefix}
+  defaults: {disabled: 'no'}
+- menu: /ip arp
+  key: [address, interface]
+  defaults: {disabled: 'no', published: 'no'}
+- menu: /ip cloud
+  only: true
+  defaults: {ddns-enabled: 'no', ddns-update-interval: none, update-time: 'no'}
+- menu: /ip cloud advanced
+  only: true
+  defaults: {use-local-address: 'no'}
+- menu: /ip dhcp-client
+  key: [interface]
+  defaults: {add-default-route: 'yes', default-route-distance: '1', dhcp-options: 'hostname,clientid',
+    use-peer-dns: 'yes', use-peer-ntp: 'yes'}
+  differs:
+    disabled: {'7': 'no', '6': 'yes'}
+- menu: /ip dhcp-relay
+  key: [name]
+  defaults: {add-relay-info: 'no', delay-threshold: none, dhcp-server-vrf: main, disabled: 'yes',
+    local-address: '0.0.0.0', relay-info-remote-id: ~}
+- menu: /ip dhcp-server config
+  only: true
+  defaults: {accounting: 'yes', interim-update: 0s, radius-password: empty, store-leases-disk: 5m}
+- menu: /ip dhcp-server lease
+  key: [address]
+  unique: [[address], [mac-address, server]]
+  unfindable: [block-access]
+  defaults: {address-lists: '', allow-dual-stack-queue: ~, dhcp-option: '', disabled: 'no',
+    insert-queue-before: ~, parent-queue: ~, queue-type: ~}
+- menu: /ip dhcp-server network
+  key: [address]
+  unfindable: [dns-server]
+  defaults: {caps-manager: '', dhcp-option: '', dns-server: '', next-server: ~, ntp-server: '',
+    wins-server: ''}
+- menu: /ip dns
+  only: true
+  defaults: {address-list-extra-time: 0s, allow-remote-requests: 'no', cache-max-ttl: 1w,
+    cache-size: 2048KiB, doh-max-concurrent-queries: '50', doh-max-server-connections: '5', doh-timeout: 5s,
+    max-concurrent-queries: '100', max-concurrent-tcp-sessions: '20', max-udp-packet-size: '4096',
+    mdns-repeat-ifaces: '', query-server-timeout: 2s, query-total-timeout: 10s, servers: '',
+    use-doh-server: '', verify-doh-cert: 'no', vrf: main}
+- menu: /ip dns adlist
+  seen_on: '7'
+  key: [url]
+  defaults: {disabled: 'no'}
+- menu: /ip dns static
+  within: [name, regexp, type]
+  ordered: true
+  unique: [[name, type, address]]
+  defaults: {disabled: 'no', ttl: 1d, type: A}
+- menu: /ip firewall address-list
+  key: [list, address]
+  defaults: {disabled: 'no', dynamic: 'no'}
+- menu: /ip firewall filter
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {connection-state: ~, src-address: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ip firewall mangle
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ip firewall nat
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {to-addresses: ~, to-ports: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ip firewall raw
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ip firewall service-port
+  key: [name]
+  fixed:
+    - item: ftp
+      is: {disabled: 'no', ports: '21'}
+    - item: tftp
+      is: {disabled: 'no', ports: '69'}
+    - item: irc
+      is: {ports: '6667'}
+      differs:
+        disabled: {'7': 'yes', '6': 'no'}
+    - item: h323
+      is: {disabled: 'no'}
+    - item: sip
+      is: {disabled: 'no', ports: '5060,5061', sip-direct-media: 'yes', sip-timeout: 1h}
+    - item: pptp
+      is: {disabled: 'no'}
+    - item: rtsp
+      is: {disabled: 'yes', ports: '554'}
+    - item: udplite
+      is: {disabled: 'no'}
+    - item: dccp
+      is: {disabled: 'no'}
+    - item: sctp
+      is: {disabled: 'no'}
+- menu: /ip hotspot ip-binding
+  within: [address, mac-address]
+  ordered: true
+  defaults: {disabled: 'no'}
+- menu: /ip hotspot service-port
+  key: [name]
+  fixed:
+    - item: ftp
+      is: {disabled: 'no', ports: '21'}
+- menu: /ip hotspot user
+  key: [name]
+  secrets:
+    password: optional
+  defaults: {disabled: 'no', profile: default}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {comment: 'counters and limits for trial users', name: default-trial}
+- menu: /ip hotspot walled-garden
+  within: [action]
+  ordered: true
+  defaults: {action: allow, disabled: 'no', dst-port: ~, method: ~, path: ~, server: ~, src-address: ~}
+- menu: /ip hotspot walled-garden ip
+  within: [action]
+  ordered: true
+  defaults: {server: ~}
+- menu: /ip ipsec identity
+  within: [peer]
+  secrets:
+    secret: when auth-method is pre-shared-key
+  defaults: {auth-method: pre-shared-key, disabled: 'no', generate-policy: 'no'}
+- menu: /ip ipsec policy
+  within: [peer, dst-address]
+  ordered: true
+  filled: [sa-src-address, sa-dst-address]
+  unfindable: [src-port, dst-port]
+  defaults: {action: encrypt, disabled: 'no', dst-port: any, ipsec-protocols: esp, level: require,
+    proposal: default, protocol: all, src-port: any}
+  fixed:
+    - item: '0'
+      is: {dst-address: '::/0', group: default, src-address: '::/0', template: 'yes'}
+- menu: /ip ipsec settings
+  only: true
+  defaults: {accounting: 'yes', interim-update: 0s, xauth-use-radius: 'no'}
+- menu: /ip media settings
+  seen_on: '7'
+  only: true
+  defaults: {thumbnails: ''}
+- menu: /ip nat-pmp
+  seen_on: '7'
+  only: true
+  defaults: {enabled: 'no'}
+- menu: /ip proxy
+  only: true
+  defaults: {always-from-cache: 'no', anonymous: 'no', cache-administrator: webmaster, cache-hit-dscp: '4',
+    cache-on-disk: 'no', cache-path: web-proxy, enabled: 'no', max-cache-object-size: 2048KiB,
+    max-cache-size: unlimited, max-client-connections: '600', max-fresh-time: 3d,
+    max-server-connections: '600', parent-proxy: '::', parent-proxy-port: '0', port: '8080',
+    serialize-connections: 'no', src-address: '::'}
+- menu: /ip proxy access
+  within: [action]
+  ordered: true
+  defaults: {disabled: 'no', dst-address: ~, dst-port: ~, local-port: ~, method: ~, path: ~, src-address: ~,
+    redirect-to: ~}
+- menu: /ip route
+  key: [dst-address, gateway, routing-table, routing-mark]
+  clears: true
+  defaults: {bgp-as-path: ~, bgp-atomic-aggregate: ~, bgp-communities: ~, bgp-local-pref: ~, bgp-med: ~,
+    bgp-origin: ~, bgp-prepend: ~, check-gateway: ~, disabled: 'no', route-tag: ~, routing-mark: ~,
+    scope: '30', target-scope: '10', dst-address: 0.0.0.0/0, distance: '1'}
+- menu: /ip route rule
+  seen_on: '6'
+  within: [action]
+  ordered: true
+  clears: true
+  defaults: {action: lookup, disabled: 'no', interface: ~, routing-mark: ~, src-address: ~}
+- menu: /ip route vrf
+  seen_on: '6'
+  key: [routing-mark]
+  defaults: {bgp-nexthop: ~, disabled: 'no', export-route-targets: ~, import-route-targets: ~}
+- menu: /ipv6 route
+  seen_on: '7'
+  key: [dst-address, gateway, routing-table]
+  clears: true
+  defaults: {dst-address: '::/0'}
+- menu: /ip service
+  key: [name]
+  fixed:
+    - item: telnet
+      is: {address: '', disabled: 'no', max-sessions: '20', port: '23', vrf: main}
+    - item: ftp
+      is: {address: '', disabled: 'no', max-sessions: '20', port: '21'}
+    - item: www
+      is: {address: '', disabled: 'no', max-sessions: '20', port: '80', vrf: main}
+    - item: ssh
+      is: {address: '', disabled: 'no', max-sessions: '20', port: '22', vrf: main}
+    - item: www-ssl
+      is: {address: '', certificate: none, disabled: 'yes', max-sessions: '20', port: '443',
+        tls-version: any, vrf: main}
+    - item: api
+      is: {address: '', disabled: 'no', max-sessions: '20', port: '8728', vrf: main}
+    - item: winbox
+      is: {address: '', disabled: 'no', max-sessions: '20', port: '8291', vrf: main}
+    - item: api-ssl
+      is: {address: '', certificate: none, disabled: 'no', max-sessions: '20', port: '8729',
+        tls-version: any, vrf: main}
+- menu: /ip smb shares
+  key: [name]
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {invalid-users: '', name: pub, read-only: 'no', require-encryption: 'no', valid-users: '',
+        comment: 'default share', max-sessions: '10'}
+      differs:
+        directory: {'7': pub, '6': /pub}
+        disabled: {'7': 'yes', '6': 'no'}
+- menu: /ip socks
+  only: true
+  defaults: {auth-method: none, connection-idle-timeout: 2m, enabled: 'no', max-connections: '200',
+    port: '1080', version: '4', vrf: main}
+- menu: /ip socks access
+  within: [action]
+  ordered: true
+  defaults: {action: allow, disabled: 'no', dst-address: ~, dst-port: ~, src-port: ~}
+- menu: /ip ssh
+  only: true
+  defaults: {allow-none-crypto: 'no', always-allow-password-login: 'no', forwarding-enabled: 'no',
+    host-key-size: '2048', host-key-type: rsa, strong-crypto: 'no'}
+- menu: /ip tftp
+  within: []
+  ordered: true
+  defaults: {allow: 'yes', allow-overwrite: 'no', allow-rollover: 'no', disabled: 'no', read-only: 'yes',
+    reading-window-size: none}
+- menu: /ip tftp settings
+  only: true
+  defaults: {max-block-size: '4096'}
+- menu: /ip traffic-flow
+  only: true
+  defaults: {active-flow-timeout: 30m, enabled: 'no', inactive-flow-timeout: 15s, interfaces: all,
+    packet-sampling: 'no', sampling-interval: '0', sampling-space: '0'}
+  differs:
+    cache-entries: {'7': 64k, '6': 32k}
+- menu: /ip traffic-flow ipfix
+  only: true
+  defaults: {bytes: 'yes', dst-address: 'yes', dst-address-mask: 'yes', dst-mac-address: 'yes',
+    dst-port: 'yes', first-forwarded: 'yes', gateway: 'yes', icmp-code: 'yes', icmp-type: 'yes',
+    igmp-type: 'yes', in-interface: 'yes', ip-header-length: 'yes', ip-total-length: 'yes',
+    ipv6-flow-label: 'yes', is-multicast: 'yes', last-forwarded: 'yes', nat-dst-address: 'yes',
+    nat-dst-port: 'yes', nat-events: 'no', nat-src-address: 'yes', nat-src-port: 'yes',
+    out-interface: 'yes', packets: 'yes', protocol: 'yes', src-address: 'yes', src-address-mask: 'yes',
+    src-mac-address: 'yes', src-port: 'yes', sys-init-time: 'yes', tcp-ack-num: 'yes', tcp-flags: 'yes',
+    tcp-seq-num: 'yes', tcp-window-size: 'yes', tos: 'yes', ttl: 'yes', udp-length: 'yes'}
+- menu: /ip traffic-flow target
+  key: [dst-address, port]
+  defaults: {disabled: 'no', port: '2055', src-address: '0.0.0.0', v9-template-refresh: '20',
+    v9-template-timeout: 30m, version: '9'}
+- menu: /ip upnp
+  only: true
+  defaults: {allow-disable-external-interface: 'no', enabled: 'no', show-dummy-rule: 'yes'}
+- menu: /ip upnp interfaces
+  key: [interface, type]
+  defaults: {disabled: 'no', forced-ip: ~}
+- menu: /mpls
+  seen_on: '6'
+  only: true
+  defaults: {allow-fast-path: 'yes', dynamic-label-range: '16-1048575', propagate-ttl: 'yes'}
+- menu: /mpls interface
+  seen_on: '6'
+  key: [interface]
+  defaults: {disabled: 'no', mpls-mtu: '1508'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {interface: all}
+- menu: /mpls ldp
+  seen_on: '6'
+  only: true
+  defaults: {distribute-for-default-route: 'no', enabled: 'no', hop-limit: '255', loop-detect: 'no',
+    lsr-id: '0.0.0.0', path-vector-limit: '255', transport-address: '0.0.0.0', use-explicit-null: 'no'}
+- menu: /mpls ldp interface
+  seen_on: '6'
+  key: [interface]
+  defaults: {accept-dynamic-neighbors: 'yes', disabled: 'no', hello-interval: 5s, hold-time: 15s,
+    transport-address: '0.0.0.0'}
+- menu: /port firmware
+  seen_on: '6'
+  only: true
+  defaults: {directory: firmware, ignore-directip-modem: 'no'}
+- menu: /ipv6 address
+  seen_on: '7'
+  key: [address, interface]
+  find_as: {address: prefix}
+  defaults: {disabled: 'no', eui-64: 'no', from-pool: '', no-dad: 'no'}
+- menu: /ipv6 dhcp-client
+  seen_on: '7'
+  key: [interface]
+  defaults: {add-default-route: 'no', dhcp-options: '', disabled: 'no', pool-prefix-length: '64',
+    prefix-hint: '::/0', use-peer-dns: 'yes'}
+- menu: /ipv6 firewall address-list
+  seen_on: '7'
+  key: [list, address]
+  defaults: {disabled: 'no', dynamic: 'no'}
+- menu: /ipv6 firewall filter
+  seen_on: '7'
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ipv6 firewall mangle
+  seen_on: '7'
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ipv6 firewall nat
+  seen_on: '7'
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {to-address: ~, to-ports: ~, disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ipv6 firewall raw
+  seen_on: '7'
+  within: [chain]
+  ordered: true
+  clears: true
+  sets: [connection-state, connection-nat-state, tcp-flags, dst-address-type, src-address-type]
+  defaults: {disabled: 'no', log: 'no', log-prefix: '', action: accept}
+- menu: /ipv6 nd
+  seen_on: '7'
+  key: [interface]
+  defaults: {advertise-dns: 'yes', advertise-mac-address: 'yes', disabled: 'no', hop-limit: unspecified,
+    managed-address-configuration: 'no', mtu: unspecified, other-configuration: 'no', ra-delay: 3s,
+    ra-interval: 3m20s-10m, ra-lifetime: 30m, ra-preference: medium, reachable-time: unspecified,
+    retransmit-interval: unspecified}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {interface: all}
+- menu: /ipv6 nd prefix
+  seen_on: '7'
+  key: [interface, prefix]
+  defaults: {6to4-interface: none, autonomous: 'yes', disabled: 'no', on-link: 'yes',
+    preferred-lifetime: 1w, valid-lifetime: 4w2d}
+- menu: /ipv6 nd prefix default
+  seen_on: '7'
+  only: true
+  defaults: {autonomous: 'yes', preferred-lifetime: 1w, valid-lifetime: 4w2d}
+- menu: /mpls settings
+  seen_on: '7'
+  only: true
+  defaults: {allow-fast-path: 'yes', dynamic-label-range: '16-1048575', propagate-ttl: 'yes'}
+- menu: /ppp aaa
+  only: true
+  defaults: {accounting: 'yes', enable-ipv6-accounting: 'no', interim-update: 0s,
+    use-circuit-id-in-nas-port-id: 'no', use-radius: 'no'}
+- menu: /ppp secret
+  key: [name]
+  secrets:
+    password: always
+  defaults: {caller-id: '', disabled: 'no', ipv6-routes: '', limit-bytes-in: '0', limit-bytes-out: '0',
+    local-address: ~, profile: default, remote-address: ~, remote-ipv6-prefix: ~, routes: '', service: any}
+- menu: /radius
+  within: [address, service]
+  ordered: true
+  secrets:
+    secret: always
+  defaults: {accounting-backup: 'no', accounting-port: '1813', authentication-port: '1812', called-id: '',
+    certificate: none, disabled: 'no', domain: '', protocol: udp, realm: '',
+    require-message-auth: yes-for-request-resp, timeout: 300ms}
+- menu: /radius incoming
+  only: true
+  defaults: {accept: 'no', port: '3799', vrf: main}
+- menu: /routing bfd interface
+  seen_on: '6'
+  key: [interface]
+  defaults: {disabled: 'no', interval: 0.2s, min-rx: 0.2s, multiplier: '5'}
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {interface: all}
+- menu: /routing bgp aggregate
+  seen_on: '6'
+  key: [prefix, instance]
+  defaults: {advertise-filter: '', attribute-filter: '', disabled: 'no', include-igp: 'no',
+    inherit-attributes: 'yes', summary-only: 'yes', suppress-filter: ''}
+- menu: /routing bgp network
+  seen_on: '6'
+  key: [network]
+  defaults: {disabled: 'no', synchronize: 'yes'}
+- menu: /routing bgp peer
+  seen_on: '6'
+  key: [name]
+  defaults: {address-families: ip, allow-as-in: ~, as-override: 'no', default-originate: never,
+    disabled: 'no', hold-time: 3m, in-filter: '', instance: default, keepalive-time: ~, max-prefix-limit: ~,
+    max-prefix-restart-time: ~, multihop: 'no', nexthop-choice: default, out-filter: '', passive: 'no',
+    remove-private-as: 'no', route-reflect: 'no', tcp-md5-key: '', ttl: '255', use-bfd: 'no'}
+- menu: /routing filter
+  seen_on: '6'
+  within: [chain]
+  ordered: true
+  defaults: {address-family: ~, append-bgp-communities: ~, append-route-targets: ~, bgp-as-path: ~,
+    bgp-as-path-length: ~, bgp-atomic-aggregate: ~, bgp-communities: ~, bgp-local-pref: ~, bgp-med: ~,
+    bgp-origin: ~, bgp-weight: ~, disabled: 'no', distance: ~, invert-match: 'no',
+    locally-originated-bgp: ~, match-chain: ~, ospf-type: ~, pref-src: ~, prefix: ~, prefix-length: ~,
+    protocol: ~, route-comment: ~, route-tag: ~, route-targets: ~, routing-mark: ~, scope: ~,
+    set-bgp-communities: ~, set-bgp-local-pref: ~, set-bgp-med: ~, set-bgp-prepend: ~,
+    set-bgp-prepend-path: '', set-bgp-weight: ~, set-check-gateway: ~, set-disabled: ~, set-distance: ~,
+    set-in-nexthop: ~, set-in-nexthop-direct: ~, set-in-nexthop-ipv6: ~, set-in-nexthop-linklocal: ~,
+    set-out-nexthop: ~, set-out-nexthop-ipv6: ~, set-out-nexthop-linklocal: ~, set-pref-src: ~,
+    set-route-comment: ~, set-route-tag: ~, set-route-targets: ~, set-routing-mark: ~, set-scope: ~,
+    set-site-of-origin: ~, set-target-scope: ~, set-type: ~, set-use-te-nexthop: ~, site-of-origin: ~,
+    target-scope: ~}
+- menu: /routing mme
+  seen_on: '6'
+  only: true
+  defaults: {bidirectional-timeout: '2', gateway-class: none, gateway-keepalive: 1m,
+    gateway-selection: no-gateway, origination-interval: 5s, preferred-gateway: '0.0.0.0', timeout: 1m,
+    ttl: '50'}
+- menu: /routing ospf interface
+  seen_on: '6'
+  key: [interface]
+  defaults: {authentication: none, authentication-key: '', authentication-key-id: '1', cost: '10',
+    dead-interval: 40s, disabled: 'no', hello-interval: 10s, instance-id: '0', network-type: default,
+    passive: 'no', priority: '1', retransmit-interval: 5s, transmit-delay: 1s, use-bfd: 'no'}
+- menu: /routing ospf nbma-neighbor
+  seen_on: '6'
+  key: [address]
+  defaults: {disabled: 'no', instance: default, poll-interval: 2m, priority: '0'}
+- menu: /routing ospf network
+  seen_on: '6'
+  key: [network, area]
+  defaults: {disabled: 'no'}
+- menu: /routing prefix-lists
+  seen_on: '6'
+  within: [chain]
+  ordered: true
+  defaults: {action: accept, disabled: 'no', invert-match: 'no', prefix-length: '0-32', set-metric: ~}
+- menu: /routing rip
+  seen_on: '6'
+  only: true
+  defaults: {distribute-default: never, garbage-timer: 2m, metric-bgp: '1', metric-connected: '1',
+    metric-default: '1', metric-ospf: '1', metric-static: '1', redistribute-bgp: 'no',
+    redistribute-connected: 'no', redistribute-ospf: 'no', redistribute-static: 'no', routing-table: main,
+    timeout-timer: 3m, update-timer: 30s}
+- menu: /routing rip interface
+  seen_on: '6'
+  key: [interface]
+  defaults: {authentication: none, authentication-key: '', disabled: 'no', in-prefix-list: '',
+    key-chain: '', out-prefix-list: '', passive: 'no', receive: v1-2, send: v2}
+- menu: /routing rip network
+  seen_on: '6'
+  key: [network]
+  defaults: {disabled: 'no'}
+- menu: /routing bfd configuration
+  seen_on: '7'
+  within: [interfaces]
+  ordered: true
+- menu: /routing bgp connection
+  seen_on: '7'
+  key: [name]
+  clears: true
+- menu: /routing filter community-list
+  seen_on: '7'
+  within: [list]
+  ordered: true
+- menu: /routing filter num-list
+  seen_on: '7'
+  within: [list]
+  ordered: true
+- menu: /routing filter rule
+  seen_on: '7'
+  within: [chain]
+  ordered: true
+- menu: /routing igmp-proxy
+  seen_on: '7'
+  only: true
+  defaults: {query-interval: 2m5s, query-response-interval: 10s, quick-leave: 'no'}
+- menu: /routing igmp-proxy interface
+  seen_on: '7'
+  key: [interface]
+  defaults: {alternative-subnets: '', disabled: 'no', threshold: '1', upstream: 'no'}
+- menu: /routing ospf interface-template
+  seen_on: '7'
+  within: [area]
+  ordered: true
+  clears: true
+  defaults: {cost: '1', dead-interval: 40s, hello-interval: 10s, instance-id: '0', priority: '128',
+    retransmit-interval: 5s, transmit-delay: 1s, type: broadcast}
+- menu: /routing ospf static-neighbor
+  seen_on: '7'
+  key: [address, area]
+  defaults: {instance-id: '0', poll-interval: 2m}
+- menu: /routing rip interface-template
+  seen_on: '7'
+  key: [instance, interfaces]
+- menu: /routing rule
+  seen_on: '7'
+  within: [action]
+  ordered: true
+  clears: true
+- menu: /routing settings
+  seen_on: '7'
+  only: true
+  defaults: {single-process: 'no'}
+- menu: /snmp
+  only: true
+  defaults: {contact: '', location: '', src-address: '::', trap-community: public,
+    trap-generators: temp-exception, trap-target: '', trap-version: '1', vrf: main, engine-id: ''}
+- menu: /system clock
+  only: true
+  defaults: {time-zone-autodetect: 'yes', time-zone-name: manual}
+- menu: /system clock manual
+  only: true
+  defaults: {dst-delta: '+00:00', time-zone: '+00:00'}
+  differs:
+    dst-end: {'7': '1970-01-01 00:00:00', '6': 'jan/01/1970 00:00:00'}
+    dst-start: {'7': '1970-01-01 00:00:00', '6': 'jan/01/1970 00:00:00'}
+- menu: /system console
+  key: [port, vcno]
+  fixed:
+    - item: '[ find port=serial0 ]'
+      is: {channel: '0', disabled: 'no', port: serial0, term: vt102}
+    - item: '[ find vcno=1 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=2 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=3 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=4 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=5 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=6 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=7 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+    - item: '[ find vcno=8 ]'
+      is: {channel: '0', disabled: 'no', term: linux}
+- menu: /system console screen
+  only: true
+  defaults: {blank-interval: 10min, line-count: '25'}
+- menu: /system hardware
+  only: true
+  defaults: {multi-cpu: 'yes'}
+- menu: /system health
+  only: true
+  defaults: {state-after-reboot: enabled}
+- menu: /system identity
+  only: true
+  defaults: {name: MikroTik}
+- menu: /system leds settings
+  only: true
+  defaults: {all-leds-off: never}
+- menu: /system logging
+  within: [topics]
+  sets: [topics]
+  defaults: {action: memory, disabled: 'no', prefix: ''}
+  fixed:
+    - item: '0'
+      is: {topics: info}
+    - item: '1'
+      is: {topics: error}
+    - item: '2'
+      is: {topics: warning}
+    - item: '3'
+      is: {action: echo, topics: critical}
+- menu: /system note
+  only: true
+  defaults: {note: '', show-at-cli-login: 'no', show-at-login: 'yes'}
+- menu: /system ntp client
+  only: true
+  defaults: {enabled: 'no', mode: unicast, servers: '192.0.2.123', vrf: main, primary-ntp: '0.0.0.0',
+    secondary-ntp: '0.0.0.0', server-dns-names: ''}
+- menu: /system ntp server
+  seen_on: '7'
+  only: true
+  defaults: {auth-key: none, broadcast: 'no', broadcast-addresses: '', enabled: 'no',
+    local-clock-stratum: '5', manycast: 'no', multicast: 'no', use-local-clock: 'no', vrf: main}
+- menu: /system ntp client servers
+  seen_on: '7'
+  key: [address]
+  defaults: {auth-key: none, disabled: 'no', iburst: 'yes', max-poll: '10', min-poll: '6'}
+- menu: /system resource irq
+  key: [irq]
+- menu: /system resource usb settings
+  seen_on: '7'
+  only: true
+  defaults: {authorization: 'no'}
+- menu: /system scheduler
+  key: [name]
+  filled: [start-date, start-time, policy, owner]
+  sets: [policy]
+  defaults: {disabled: 'no'}
+- menu: /system script
+  kind: script
+  key: [name]
+  filled: [owner, policy, dont-require-permissions]
+  sets: [policy]
+- menu: /system upgrade mirror
+  only: true
+  defaults: {check-interval: 1d, enabled: 'no', primary-server: '0.0.0.0', secondary-server: '0.0.0.0',
+    user: ''}
+- menu: /system watchdog
+  only: true
+  defaults: {auto-send-supout: 'no', automatic-supout: 'yes', ping-start-after-boot: 5m, ping-timeout: 1m,
+    watch-address: none, watchdog-timer: 'yes'}
+- menu: /tool bandwidth-server
+  only: true
+  defaults: {allocate-udp-ports-from: '2000', authenticate: 'yes', enabled: 'yes', max-sessions: '100'}
+- menu: /tool e-mail
+  only: true
+  secrets:
+    password: optional
+  defaults: {from: '<>', port: '25', server: '0.0.0.0', tls: 'no', user: '', vrf: main, address: '0.0.0.0',
+    start-tls: 'no'}
+- menu: /tool graphing
+  only: true
+  defaults: {page-refresh: '300', store-every: 5min}
+- menu: /tool graphing interface
+  key: [interface]
+  defaults: {allow-address: 0.0.0.0/0, disabled: 'no', store-on-disk: 'yes'}
+- menu: /tool graphing queue
+  key: [simple-queue]
+  defaults: {allow-address: 0.0.0.0/0, allow-target: 'yes', disabled: 'no', store-on-disk: 'yes'}
+- menu: /tool graphing resource
+  key: [allow-address]
+  defaults: {allow-address: 0.0.0.0/0, disabled: 'no', store-on-disk: 'yes'}
+- menu: /tool mac-server
+  only: true
+  defaults: {allowed-interface-list: all}
+- menu: /tool mac-server mac-winbox
+  only: true
+  defaults: {allowed-interface-list: all}
+- menu: /tool mac-server ping
+  only: true
+  defaults: {enabled: 'yes'}
+- menu: /tool netwatch
+  key: [host, type]
+  filled: [name]
+  defaults: {disabled: 'no', down-script: '', interval: 1m, timeout: 1s, up-script: '', type: simple}
+- menu: /tool romon
+  only: true
+  defaults: {enabled: 'no', secrets: ''}
+- menu: /tool romon port
+  key: [interface]
+  fixed:
+    - item: '[ find default=yes ]'
+      is: {cost: '100', disabled: 'no', forbid: 'no', interface: all, secrets: ''}
+- menu: /tool sms
+  only: true
+  defaults: {allowed-number: '', channel: '0', polling: 'no', port: none, receive-enabled: 'no',
+    sms-storage: sim, auto-erase: 'no', secret: '', sim-pin: ''}
+- menu: /tool sniffer
+  only: true
+  defaults: {file-limit: 1000KiB, file-name: '', filter-cpu: '', filter-direction: any,
+    filter-dst-ip-address: '', filter-dst-ipv6-address: '', filter-dst-mac-address: '', filter-dst-port: '',
+    filter-interface: '', filter-ip-address: '', filter-ip-protocol: '', filter-ipv6-address: '',
+    filter-mac-address: '', filter-mac-protocol: '', filter-operator-between-entries: or, filter-port: '',
+    filter-size: '', filter-src-ip-address: '', filter-src-ipv6-address: '', filter-src-mac-address: '',
+    filter-src-port: '', filter-stream: 'no', filter-vlan: '', memory-limit: 100KiB, memory-scroll: 'yes',
+    only-headers: 'no', quick-rows: '20', quick-show-frame: 'no', streaming-enabled: 'no',
+    streaming-server: '0.0.0.0:37008'}
+- menu: /tool traffic-generator
+  only: true
+  defaults: {latency-distribution-max: 100us, measure-out-of-order: 'yes', stats-samples-to-keep: '100',
+    test-id: '0'}
+- menu: /tool traffic-monitor
+  key: [name]
+  defaults: {disabled: 'no', threshold: '1000000', traffic: transmitted, trigger: above}
+- menu: /user
+  key: [name]
+  secrets:
+    password: always
+- menu: /user aaa
+  only: true
+  defaults: {accounting: 'yes', default-group: read, exclude-groups: '', interim-update: 0s,
+    use-radius: 'no'}
+- menu: /user settings
+  seen_on: '7'
+  only: true
+  defaults: {minimum-categories: '0', minimum-password-length: '0'}
+- menu: /caps-man channel
+  kind: channel
+  seen_on: '6'
+  key: [name]
+- menu: /caps-man configuration
+  kind: wifi-configuration
+  seen_on: '6'
+  key: [name]
