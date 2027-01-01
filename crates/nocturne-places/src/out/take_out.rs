@@ -78,6 +78,12 @@ pub fn take_out(answer: &mut Value, people: &People) {
     }
 }
 
+/// Whether an answer as a whole is about a person to call: then nothing is
+/// left of it.
+pub fn is_a_person(answer: &Value) -> bool {
+    answer.is_object() && is_contact(answer)
+}
+
 /// `contact:<id>`, or a row or a mention of one.
 fn is_contact(value: &Value) -> bool {
     match value {

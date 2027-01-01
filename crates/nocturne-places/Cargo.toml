@@ -24,6 +24,8 @@ flate2.workspace = true
 sha2.workspace = true
 hex.workspace = true
 chrono.workspace = true
+# Door codes and passwords on their way between a caller and the vault.
+zeroize.workspace = true
 
 [dev-dependencies]
 nocturne-app = { workspace = true, features = ["testing"] }

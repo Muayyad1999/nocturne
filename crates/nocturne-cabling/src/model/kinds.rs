@@ -102,6 +102,7 @@ pub struct Does {
     pub passes: Passes,
     /// The network ends here.
     pub end: bool,
+    /// Something else is fed from it.
     pub carries_power: bool,
     /// It fills units without using them up.
     pub fills_units: bool,
@@ -229,7 +230,7 @@ gear_kinds! {
     Panel "panel" "patch panel" PASSIVE;
     JackPlate "jack_plate" "wall plate" PASSIVE;
     Closure "closure" "splice closure" PASSIVE;
-    Injector "injector" "power injector" PASSIVE;
+    Injector "injector" "power injector" Does { carries_power: true, ..PASSIVE };
     Arrestor "arrestor" "surge arrestor" PASSIVE;
     Splitter "splitter" "splitter" Does { passes: Passes::ToMany, ..NOTHING };
     // --- ours: power without electronics

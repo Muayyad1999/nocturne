@@ -29,6 +29,24 @@ pub enum By {
     Old,
 }
 
+impl By {
+    /// In a sentence: "the old name of SW-B2".
+    pub const fn word(self) -> &'static str {
+        match self {
+            By::Name => "name",
+            By::Alias => "another name",
+            By::Short => "short name",
+            By::Number => "number",
+            By::Code => "code",
+            By::Address => "address",
+            By::Mac => "MAC address",
+            By::Serial => "serial number",
+            By::Asset => "asset number",
+            By::Old => "old name",
+        }
+    }
+}
+
 /// Something a text could mean.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Known {

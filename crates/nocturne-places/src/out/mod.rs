@@ -146,6 +146,11 @@ where
 /// An answer as this caller may have it.
 pub fn build(app: &App, caller: &Caller, mut answer: Value) -> AppResult<Value> {
     if !caller.sees_people {
+        if take_out::is_a_person(&answer) {
+            return Err(AppError::forbidden(
+                "Who is called and who has a key is seen with the right `field`",
+            ));
+        }
         let settings = crate::settings::get(app)?;
         take_out(&mut answer, &People::of(&settings));
     }

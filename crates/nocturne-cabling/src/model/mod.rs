@@ -20,7 +20,7 @@ mod place;
 mod port;
 mod rec;
 
-pub use basis::{Basis, Tone};
+pub use basis::{Basis, LookedAt, Tone};
 pub use body::{Body, Row};
 pub use cable::{
     Cable, CableKind, CableTest, End, LengthFrom, Line, LineState, Look, Sticker, Strands,
@@ -34,7 +34,7 @@ pub use gear::{
 pub use kinds::{Does, GearKind, Passes, PlaceKind};
 pub use note::{Decide, Decision, Remark};
 pub use place::{
-    Accepted, Access, CordDefaults, Duct, FireSeal, Frame, FrameForm, Geo, Holes, Notice, Place,
+    Accepted, Access, CordDefaults, CountedFrom, Duct, FireSeal, Frame, FrameForm, Geo, Holes, Notice, Place,
 };
 pub use port::{Port, PortMark};
 pub use rec::{Alias, Checked, Fields, How, KeepOff, Rec, Secret, Src, Who, WhoKind};

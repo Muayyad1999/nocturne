@@ -224,3 +224,12 @@ pub struct MovedRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<i64>,
 }
+
+/// A day in a sentence of ours: "3 Mar 2026".
+pub fn day(at: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_millis_opt(at).single().map_or_else(
+        || "some day".into(),
+        |at| at.format("%-d %b %Y").to_string(),
+    )
+}

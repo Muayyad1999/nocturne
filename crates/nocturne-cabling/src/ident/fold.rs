@@ -4,6 +4,8 @@
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use icu_normalizer::properties::CanonicalCombiningClassMapBorrowed;
 
+use super::mac;
+
 /// A name as it is looked up.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Folded {
@@ -28,8 +30,15 @@ impl Folded {
 /// Fold a name for looking it up.
 ///
 /// A separator **between two digits** is kept, as one dash: *Room 1-2* is not
-/// *Room 12*, however one types it.
+/// *Room 12*, however one types it. The address of a network card is its
+/// twelve digits, whatever stands between them.
 pub fn fold(text: &str) -> Folded {
+    if let Some(mac) = mac(text) {
+        return Folded {
+            key: mac.replace(':', ""),
+            spelled: None,
+        };
+    }
     let key = folded(text, false);
     let spelled = text
         .chars()
@@ -180,6 +189,43 @@ fn two_letters(ch: char) -> Option<[char; 2]> {
     })
 }
 
+/// The same text in the letters every device and every old program has: `ä`
+/// is `ae`, an accent goes, and what has no such letter is left out.
+pub(crate) fn in_ascii(text: &str) -> String {
+    let normal = DecomposingNormalizerBorrowed::new_nfkd();
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut before = false;
+    while let Some(ch) = chars.next() {
+        let loud = ch.is_uppercase();
+        let after = chars.peek().is_some_and(|next| next.is_uppercase());
+        let letters = if ch.is_ascii() {
+            ch.to_string()
+        } else if let Some(two) = two_letters(ch) {
+            String::from_iter(two)
+        } else {
+            normal
+                .normalize(&ch.to_lowercase().collect::<String>())
+                .chars()
+                .map(|part| match in_letters(part) {
+                    Some(letters) => letters.to_owned(),
+                    None => plain_digit(part).to_string(),
+                })
+                .collect::<String>()
+        };
+        for (n, letter) in letters.chars().filter(char::is_ascii).enumerate() {
+            // `GEBÄUDE` is `GEBAEUDE`, and `Ämter` is `Aemter`.
+            out.push(if loud && (n == 0 || before || after) {
+                letter.to_ascii_uppercase()
+            } else {
+                letter
+            });
+        }
+        before = loud;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +259,9 @@ mod tests {
             ("غرفة 3", "غرفة ٣"),
             ("μονάδα", "ΜΟΝΆΔΑ"),
             ("building b", "Building\u{200B} B\u{202E}"),
+            ("001a.2b3c.4d5e", "00:1a:2b:3c:4d:5e"),
+            ("00-1A-2B-3C-4D-5E", "00:1a:2b:3c:4d:5e"),
+            ("001A2B3C4D5E", "00:1a:2b:3c:4d:5e"),
         ] {
             assert!(
                 found(typed, name),
@@ -231,6 +280,7 @@ mod tests {
             ("1/0/5", "10/5"),
             ("Floor 1.2", "Floor 12"),
             ("SW-1", "SW-11"),
+            ("192.168.100.200", "192168100200"),
             ("が", "か"),
         ] {
             assert!(!found(one, other), "{one} is not {other}");

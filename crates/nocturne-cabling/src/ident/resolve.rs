@@ -344,7 +344,7 @@ fn by_ref(names: &dyn Names, text: &str, kinds: &[RefKind]) -> Option<Result<Fou
             Err(Miss::Not(format!(
                 "{} is a {}, and that is not meant here",
                 names.name(&of),
-                of.kind().word()
+                of.kind().spoken()
             )))
         });
     }
