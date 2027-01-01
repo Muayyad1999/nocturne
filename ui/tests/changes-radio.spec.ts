@@ -360,6 +360,11 @@ test.describe('the plan of a radio change', () => {
     await expect(page.getByTestId('guard-proof')).toContainText('it ran 61 s after it was armed');
     await expect(page.getByTestId('guard-proof')).not.toContainText('no longer counts');
 
+    // A test made while the link was down cannot tell, and an unknown is not a "no".
+    await open(page, { changes: [radio.retune()], proofs: [radio.guardProof({ measured: { fired_after_s: 61 } })] });
+    await expect(page.getByTestId('guard-proof')).toContainText('restarts it is not known');
+    await expect(page.getByTestId('guard-proof')).not.toContainText('did not restart it');
+
     await open(page, { changes: [radio.retune()], proofs: [] });
     await expect(page.getByTestId('guard-proof')).toHaveText('No test of the dead-man on this radio is on record.');
   });

@@ -519,13 +519,12 @@ export function radioStepper(
   if (failed && !back) return rows;
 
   const plan = back ? wayBack(facts) : expected(facts);
-  const from = back ? Math.max(names.lastIndexOf('set') + 1, 0) : 0;
   let reached = -1;
   // A name can come twice (a test arms two reverts), so each reported step is
   // looked for after the last one found, and one out of its order moves nothing.
   // What comes after the decision ends both ways, so a failure there (the far
   // end's uptime, the last backup) announces no way back.
-  for (const name of names.slice(from)) {
+  for (const name of names) {
     const at = plan.indexOf(name, reached + 1);
     if (at >= 0) reached = at;
   }
