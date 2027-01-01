@@ -119,7 +119,7 @@ export function usePlaceActions(): PlaceActions {
       remove: (places) =>
         door.apply(
           { ops: places.map((placed): Op => ({ op: 'place.remove', ref: placed.row.ref })) },
-          { title: `Remove ${namesOf(places)}`, forGood: true },
+          { title: `Remove ${namesOf(places)}` },
         ),
       copy: async (places) => {
         const text = places.map(wayTo).join('\n');

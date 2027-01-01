@@ -4,12 +4,15 @@
  * way. All of it is saved as one step, so one Undo takes all of it back.
  */
 
-import type { Applied, GearKind, Op, Problem, Ref } from '@/api/types/places/door';
+import type { Applied, Candidate, GearKind, Op, Problem, Ref } from '@/api/types/places/door';
 import { formatCount } from '@/lib/format';
+import { meantIn, wayFor } from '../door/answers';
 import { type Choice, NewPlaces, sameChoice } from '../pick/choice';
 import { certain, choiceOf, pickLines } from '../pick/match';
 import { cleanName, doorName } from '../shared/fold';
 import type { Places } from '../shared/places';
+import { apart } from '../shared/text';
+import { holderIn, portsText } from './hangsOn';
 
 /** A row: a thing that is there. */
 export interface Thing {
@@ -21,6 +24,8 @@ export interface Thing {
   hint: string;
   /** The Site of the inventory; empty where it has none. */
   site: string;
+  /** `8p+2c`, where somebody counted them. */
+  ports?: string;
   /** Where somebody wrote it is. */
   was: Choice | null;
   /** Somebody wrote "do not touch" on it. */
@@ -136,9 +141,35 @@ export function afterSaving(now: Sheet, saved: Sheet, written: ReadonlySet<strin
   return without(now, new Set(same));
 }
 
-/** `8 ports` is said as well as `8`. */
-export function portsText(typed: string): string {
-  return typed.trim().replace(/\s*ports?$/i, '');
+/** What a box of the sheet is called in its operations. */
+const tmpOf = (key: string) => `tmp:${key.replace(':', '')}`;
+
+/**
+ * One of the names offered was meant; the port that was typed behind it stays.
+ * `isThere`: it is written down. Another box of this sheet is not yet, and the
+ * reference the door gave it while it looked is good for nothing afterwards:
+ * its name is all there is of it.
+ */
+export function meanBox(sheet: Sheet, key: string, said: string, { ref, name }: Candidate, isThere: boolean): Sheet {
+  const box = sheet.boxes.find((one) => one.key === key);
+  const onRef = box && meantIn(box.onRef ?? box.on, said, ref);
+  if (!box || onRef == null) return sheet;
+  const on = ref.startsWith('port:')
+    ? `${box.on.trim().slice(0, -said.length)}${name}`
+    : `${name}${box.on.trim().slice(said.length)}`;
+  const { onRef: _, ...rest } = box;
+  return {
+    ...sheet,
+    boxes: sheet.boxes.map((one) => (one.key === key ? { ...rest, on, ...(isThere ? { onRef } : {}) } : one)),
+  };
+}
+
+/** A way out for the cable of a box, which goes in front of it. */
+export function wayOutOfBox(sheet: Sheet, key: string, way: Op): Sheet {
+  const box = sheet.boxes.find((one) => one.key === key);
+  if (!box) return sheet;
+  const op = wayFor({ op: 'cable.connect', a: box.onRef ?? box.on, b: tmpOf(key) }, way);
+  return changeBox(sheet, key, { first: [...(box.first ?? []), op] });
 }
 
 export interface SheetOps {
@@ -152,6 +183,8 @@ export function opsOf(sheet: Sheet, leave: ReadonlySet<string> = new Set()): She
   const made = new NewPlaces();
   const users = new Map<string, string[]>();
   const ops: { op: Op; key: string }[] = [];
+  // After all of the boxes: one may hang on another that stands below it.
+  const cables: { op: Op; key: string }[] = [];
 
   /** `place` or `nowhere`, and who uses the places made for it. */
   const where = (key: string, choice: Choice) => {
@@ -196,10 +229,11 @@ export function opsOf(sheet: Sheet, leave: ReadonlySet<string> = new Set()): She
     });
     const on = box.onRef ?? box.on.trim();
     if (on) {
-      ops.push(...(box.first ?? []).map((op) => ({ key: box.key, op })));
-      ops.push({ key: box.key, op: { op: 'cable.connect', a: on, b: `tmp:${tmp}` } });
+      cables.push(...(box.first ?? []).map((op) => ({ key: box.key, op })));
+      cables.push({ key: box.key, op: { op: 'cable.connect', a: on, b: tmpOf(box.key) } });
     }
   }
+  ops.push(...cables);
   const placed = made.ops;
   return {
     ops: [...placed, ...ops.map((one) => one.op)],
@@ -208,6 +242,39 @@ export function opsOf(sheet: Sheet, leave: ReadonlySet<string> = new Set()): She
       ...ops.map((one) => [one.key]),
     ],
   };
+}
+
+/**
+ * What stands beside the rows. A box that hangs on another one of the sheet
+ * which cannot be saved waits with it: written alone it would lose its cable.
+ */
+export function rowProblems(applied: Applied, of: SheetOps, sheet: Sheet): Map<string, Problem[]> {
+  const found = problemsOf(applied, of);
+  for (const [key, all] of found) {
+    const own = doorName(sheet.boxes.find((box) => box.key === key)?.name ?? '');
+    // Nothing hangs on itself, however alike the names are.
+    const others = (names: Candidate[] | undefined) => names?.filter((one) => own === '' || doorName(one.name) !== own);
+    found.set(
+      key,
+      all.map((problem) => ({
+        ...problem,
+        ...(problem.near ? { near: others(problem.near) } : {}),
+        ...(problem.candidates ? { candidates: others(problem.candidates) } : {}),
+      })),
+    );
+  }
+  for (let isMore = true; isMore; ) {
+    isMore = false;
+    const stopped = stoppedRows(found);
+    const stuck = sheet.boxes.filter((box) => stopped.has(box.key)).map((box) => ({ name: box.name, hint: '', key: box.key }));
+    for (const box of sheet.boxes) {
+      const on = stopped.has(box.key) ? null : holderIn(box.on, stuck)?.holder;
+      if (!on || box.onRef !== undefined) continue;
+      found.set(box.key, [{ level: 'stop', code: 'not_found', text: `It waits for ${apart(on.name)}, which it hangs on.` }]);
+      isMore = true;
+    }
+  }
+  return found;
 }
 
 /** The problems of an answer beside the rows they are for. */

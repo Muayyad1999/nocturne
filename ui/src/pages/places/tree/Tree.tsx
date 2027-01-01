@@ -146,10 +146,20 @@ export function Tree({
 
   // What is opened elsewhere (a link, another tab's address) is the current
   // row here too; so is the first one, for whoever comes with the Tab key.
+  // It can be in the list later than it is opened, after what it is in was
+  // unfolded.
   const openedRef = opened?.row.ref;
+  const openedAt = opened ? lines.findIndex((one) => one.key === opened.row.ref) : -1;
+  const isOpenedThere = openedAt >= 0;
+  const arrivedAt = useRef<Ref | undefined>(undefined);
   useEffect(() => {
-    if (openedRef !== undefined) setCurrent(openedRef);
-  }, [openedRef]);
+    if (openedRef === undefined) arrivedAt.current = undefined;
+    // Once for each: folded away and back, the cursor stays where it is.
+    else if (isOpenedThere && arrivedAt.current !== openedRef) {
+      arrivedAt.current = openedRef;
+      setCurrent(openedRef);
+    }
+  }, [openedRef, isOpenedThere]);
   useEffect(() => {
     if (awaited === null) return;
     if (!isAwaited) {
@@ -190,12 +200,11 @@ export function Tree({
     },
     [isVirtual, virtualizer],
   );
-  const openedAt = opened ? lines.findIndex((one) => one.key === opened.row.ref) : -1;
   useEffect(() => {
     show(openedAt);
     // Only when another place is opened: scrolling by hand is not undone.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openedRef, openedAt >= 0]);
+  }, [openedRef, isOpenedThere]);
 
   const goTo = (index: number, extend = false) => {
     const next = lines[Math.max(0, Math.min(lines.length - 1, index))];

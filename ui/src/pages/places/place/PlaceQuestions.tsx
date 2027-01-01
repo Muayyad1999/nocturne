@@ -88,8 +88,8 @@ function MoveDialog({ places: moved }: { places: readonly Placed[] }) {
           places={places}
           value={to}
           onChange={setTo}
-          onEnter={() => {
-            if (to) void move(to);
+          onEnter={(took) => {
+            if (to && !took) void move(to);
           }}
           nowhere={false}
           recent={mine?.recent}
@@ -143,7 +143,6 @@ function MergeDialog({ placed }: { placed: Placed }) {
         title: `Make ${apart(drop.row.name)} the same as ${apart(keep.row.name)}`,
         done: `${apart(drop.row.name)} is ${apart(keep.row.name)} now`,
         more: () => 'What was in both is in one, and both names find it.',
-        forGood: both.length > 0,
         late: late(),
       },
     );

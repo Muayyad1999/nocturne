@@ -45,27 +45,28 @@ import { useSteady } from '../shared/useSteady';
 import { Name } from '../shared/Way';
 import { type BoxDraft, BoxLine, type BoxLineHandle, NO_BOX } from './BoxLine';
 import { takeOffDraft } from './draft';
-import type { Holder } from './hangsOn';
+import { holdersOf } from './hangsOn';
 import { SaveBar } from './SaveBar';
 import {
   addBox,
   afterSaving,
   choose,
-  changeBox,
   countOf,
   dropBox,
   EMPTY_SHEET,
   fromSites,
   isBoxKey,
+  meanBox,
   opsOf,
   placeOf,
-  problemsOf,
+  rowProblems,
   savedWords,
   type RowKey,
   type Sheet,
   sitesToUse,
   stoppedRows,
   type Thing,
+  wayOutOfBox,
   without,
   writtenRows,
 } from './sheet';
@@ -129,8 +130,10 @@ export function SetBuildings() {
   const listed = useMemo(() => {
     const words = q.split(/\s+/).map((word) => fold(word).key).filter((word) => word !== '');
     return things.filter((thing) => {
-      if (!isAll && !isNetwork(thing)) return false;
-      if (isOnlyFree && thing.was !== null && !sheet.chosen.has(thing.ref)) return false;
+      // What waits to be saved is seen, whichever things are asked for.
+      const isWaiting = sheet.chosen.has(thing.ref);
+      if (!isAll && !isNetwork(thing) && !isWaiting) return false;
+      if (isOnlyFree && thing.was !== null && !isWaiting) return false;
       const choice = placeOf(sheet, { key: thing.ref, was: thing.was });
       return matches(thing, choice ? choiceText(choice, places) : '', words);
     });
@@ -232,13 +235,7 @@ export function SetBuildings() {
   // -------------------------------------------------------- the line below
 
   const [box, setBox] = useState<BoxDraft>(NO_BOX);
-  const holders = useMemo<Holder[]>(
-    () =>
-      things
-        .filter(isNetwork)
-        .map(({ name, hint, deviceId }) => ({ name, hint, ...(deviceId === undefined ? {} : { deviceId }) })),
-    [things],
-  );
+  const holders = useMemo(() => holdersOf(things, sheet.boxes), [things, sheet.boxes]);
 
   // ---------------------------------------------------- checking and saving
 
@@ -246,8 +243,8 @@ export function SetBuildings() {
   const made = useMemo(() => opsOf(sheet), [sheet]);
   const { preview, error: previewError, check } = usePreview(made, fillSite, written);
   const problems = useMemo(
-    () => (preview && preview.of.ops.length > 0 ? problemsOf(preview.applied, preview.of) : new Map<string, never[]>()),
-    [preview],
+    () => (preview && preview.of.ops.length > 0 ? rowProblems(preview.applied, preview.of, sheet) : new Map<string, never[]>()),
+    [preview, sheet],
   );
   const stopped = useMemo(() => stoppedRows(problems), [problems]);
   const count = countOf(sheet);
@@ -312,7 +309,7 @@ export function SetBuildings() {
     // A row that was corrected a moment ago is not to stay behind because of
     // what was wrong with it before, nor one just typed to be written in part.
     const known = await check();
-    const leave = known ? stoppedRows(problemsOf(known.applied, known.of)) : stopped;
+    const leave = known ? stoppedRows(rowProblems(known.applied, known.of, sheet)) : stopped;
     const going = without(sheet, leave);
     const n = countOf(going);
     if (n === 0) {
@@ -340,21 +337,34 @@ export function SetBuildings() {
   // Saving from a row takes along what was typed in it, which is on the sheet
   // only after the next render.
   const [wantsSave, setWantsSave] = useState(0);
+  /** Saving was asked for in the line below: what is typed there is meant too. */
+  const isFromLine = useRef(false);
   useEffect(() => {
-    if (wantsSave > 0) void save();
+    if (wantsSave === 0) return;
+    if (isFromLine.current) {
+      isFromLine.current = false;
+      // It is on the sheet only after the next render, as above.
+      if (boxRef.current?.add() === true) setWantsSave((times) => times + 1);
+      return;
+    }
+    void save();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsSave]);
 
   const discard = async () => {
     // Thrown away, it is gone: this one thing cannot be taken back by Undo.
-    const yes =
-      count < 5 ||
-      (await confirm({
-        title: `Throw away ${plural(count, 'change')}?`,
-        description: 'What was chosen on this page and not saved will be gone. Nothing that is saved changes.',
-        confirmLabel: 'Throw away',
-        tone: 'danger',
-      }));
+    if (count < 5) {
+      // Too few to ask: the keys bring them back.
+      change((now) => ({ ...EMPTY_SHEET, last: now.last, counted: now.counted }));
+      setSaid('Thrown away. Ctrl+Z brings it back.');
+      return;
+    }
+    const yes = await confirm({
+      title: `Throw away ${plural(count, 'change')}?`,
+      description: 'What was chosen on this page and not saved will be gone. Nothing that is saved changes.',
+      confirmLabel: 'Throw away',
+      tone: 'danger',
+    });
     if (yes) reset((now) => ({ ...EMPTY_SHEET, last: now.last }));
   };
 
@@ -398,10 +408,12 @@ export function SetBuildings() {
       change((now) => dropBox(now, key));
       boxRef.current?.focus();
     },
-    meant: (key: string, _said: string, candidate: Candidate) =>
-      change((now) => changeBox(now, key, { on: candidate.name, onRef: candidate.ref })),
-    wayOut: (key: string, op: Op) =>
-      change((now) => changeBox(now, key, { first: [...(boxes.get(key)?.first ?? []), op] })),
+    meant: (key: string, said: string, candidate: Candidate) => {
+      // `port:<id>|f|5` is there where `gear:<id>` is.
+      const isThere = byRef.has(candidate.ref.replace(/^port:([^|]*).*$/, 'gear:$1'));
+      change((now) => meanBox(now, key, said, candidate, isThere));
+    },
+    wayOut: (key: string, op: Op) => change((now) => wayOutOfBox(now, key, op)),
     left: (_key: string, text: string) => setSaid(`Nothing is called ${apart(text)}. The place was not changed.`),
   });
 
@@ -468,7 +480,9 @@ export function SetBuildings() {
     if (event.defaultPrevented) return;
     if (matchesShortcut(event, 'mod+enter')) {
       event.preventDefault();
-      if (!event.repeat) setWantsSave((times) => times + 1);
+      if (event.repeat) return;
+      isFromLine.current = box.name.trim() !== '' && event.target instanceof Element && event.target.closest('form') !== null;
+      setWantsSave((times) => times + 1);
     } else if (matchesShortcut(event, 'mod+z') && canUndo && isOwnField(event.target)) {
       event.preventDefault();
       undo();
@@ -569,7 +583,9 @@ export function SetBuildings() {
             : inScope.length === 0
               ? ''
               : free === 0
-              ? `All ${formatCount(inScope.length)} have a place`
+              ? inScope.length === 1
+                ? 'It has a place'
+                : `All ${formatCount(inScope.length)} have a place`
               : `${formatCount(free)} of ${formatCount(inScope.length)} have no place yet`}
         </span>
       </Toolbar>

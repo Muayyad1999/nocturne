@@ -41,7 +41,7 @@ function keyOf(question: Question): number {
 
 function Asked({ question, busy }: { question: Question; busy: boolean }) {
   const [why, setWhy] = useState('');
-  const { title, ops, applied, moved, forGood } = question;
+  const { title, ops, applied, moved, goes } = question;
   const no = () => answer(null);
 
   if (moved) {
@@ -84,13 +84,13 @@ function Asked({ question, busy }: { question: Question; busy: boolean }) {
     );
   }
 
-  if (forGood || !applied) {
+  if (goes || !applied) {
     return (
       <Dialog
         open
         onClose={no}
         title={title}
-        description="Undo brings back the rest, but not this."
+        description={goes?.forGood.length ? 'Undo brings back everything but the codes and passwords.' : 'Undo brings it back.'}
         footer={
           <>
             <Button onClick={no}>Cancel</Button>
@@ -100,7 +100,7 @@ function Asked({ question, busy }: { question: Question; busy: boolean }) {
           </>
         }
       >
-        <ul className={styles.rows}>{forGood?.map((text) => <li key={text}>{text}</li>)}</ul>
+        <ul className={styles.rows}>{[...(goes?.forGood ?? []), ...(goes?.also ?? [])].map((text) => <li key={text}>{text}</li>)}</ul>
       </Dialog>
     );
   }
@@ -110,8 +110,16 @@ function Asked({ question, busy }: { question: Question; busy: boolean }) {
   const others = ops.length - applied.ops.filter((op) => op.status === 'stopped').length;
   const sameForAll = sameProblems(stopped.map((op) => op.problems ?? []));
 
-  const meant = (said: string, candidate: Candidate) => answer({ ops: meaning(ops, said, candidate.ref) });
-  const wayOut = (i: number) => (op: Op) => answer({ ops: withWayOut(ops, i, op) });
+  const meant = (said: string, candidate: Candidate, problem: Problem) => {
+    // Those that were asked the very same: the port 5 of another switch was not.
+    const at = stopped.filter((op) => op.problems?.some((other) => other.text === problem.text)).map((op) => op.i);
+    answer({ ops: meaning(ops, said, candidate.ref, at) });
+  };
+  const wayOut = (i: number) => (way: Op, label: string) => {
+    // Taken out of service is not removed, and merged is not renamed.
+    const isOther = way.op !== ops[i]?.op && (way.op === 'gear.retire' || way.op === 'place.merge');
+    answer({ ops: withWayOut(ops, i, way), ...(isOther ? { instead: label } : {}) });
+  };
 
   return (
     <Dialog

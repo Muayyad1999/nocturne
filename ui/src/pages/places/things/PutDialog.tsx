@@ -59,7 +59,9 @@ export function PutDialog({ things, places, onClose, onDone, to: first, lab }: P
           places={places}
           value={to}
           onChange={setTo}
-          onEnter={() => void put()}
+          onEnter={(took) => {
+            if (!took) void put();
+          }}
           recent={mine?.recent}
           favourites={mine?.favourites}
           lab={lab}

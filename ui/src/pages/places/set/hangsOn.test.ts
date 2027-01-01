@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Interface } from '@/api/types/core';
-import { countPorts, type Holder, holderIn, suggestHolders, suggestPorts } from './hangsOn';
+import { countPorts, type Holder, holderIn, holdersOf, suggestHolders, suggestPorts } from './hangsOn';
 
 const holders: Holder[] = [
   { name: 'SW-CORE', hint: 'C9300', deviceId: '1' },
@@ -34,6 +34,19 @@ describe('Hangs on', () => {
     expect(suggestPorts('attic', holders[0] as Holder, ports)).toEqual([
       { text: 'SW-CORE Gi1/0/2', hint: 'to attic · up' },
     ]);
+  });
+
+  it('knows the ports of a box that is written down, also of one that is not saved yet', () => {
+    const attic = { ref: 'gear:1', name: 'ATTIC-A', kind: 'unmanaged_switch' as const, hint: '', site: '', was: null, ports: '4p+1' };
+    const camera = { ...attic, name: 'CAM-1', kind: 'camera' as const };
+    const all = holdersOf([attic, camera], [{ key: 'box:1', name: 'ATTIC-B', ports: '3 ports', on: '' }]);
+    const last = (typed: string) => {
+      const named = holderIn(typed, all);
+      return named && suggestPorts(named.rest, named.holder, undefined).at(-1)?.text;
+    };
+    expect(last('attic-a ')).toBe('ATTIC-A 5');
+    expect(last('attic-b ')).toBe('ATTIC-B 3');
+    expect(holderIn('CAM-1 ', all)).toBeNull();
   });
 
   it('counts the ports of a box, and suggests nothing where nobody counted them', () => {

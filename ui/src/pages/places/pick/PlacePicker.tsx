@@ -48,8 +48,13 @@ export interface PlacePickerProps {
   value: Choice | null;
   /** A line was taken, or the field was emptied (`null`). */
   onChange: (choice: Choice | null) => void;
-  /** After Enter took what there was to take: a sheet goes to the next row. */
-  onEnter?: () => void;
+  /**
+   * After Enter took what there was to take: a sheet goes to the next row.
+   * `took`: a choice was handed on just now, or a line was pressed. Whoever
+   * writes on Enter waits for the next one then: what this press chose has not
+   * been seen in the field yet, and `value` is still the one before.
+   */
+  onEnter?: (took: boolean) => void;
   /** An arrow while the list is closed: a sheet goes to another row; with Shift it selects. */
   onMove?: (delta: 1 | -1, extend: boolean) => void;
   /** The field was left with a text that names no place without a doubt. */
@@ -165,9 +170,12 @@ export function PlacePicker({
     },
   }));
 
-  const take = (choice: Choice | null) => {
-    if (forSeveral || !sameChoice(choice, value)) onChange(choice);
+  /** Whether the choice was handed on: one that stands there already is not. */
+  const take = (choice: Choice | null): boolean => {
+    const isNew = forSeveral || !sameChoice(choice, value);
+    if (isNew) onChange(choice);
     close();
+    return isNew;
   };
 
   /** Leaving with a text in the field: taken where it is certain, else handed on. */
@@ -235,17 +243,18 @@ export function PlacePicker({
         event.preventDefault();
         return;
       }
-      if (open && current) take(choiceOf(current));
-      else if (text !== null && text.trim() === '') take(null);
+      let took = false;
+      if (open && current) took = take(choiceOf(current));
+      else if (text !== null && text.trim() === '') took = take(null);
       else if (text !== null) {
         // Nothing fits: it stays, and the list says why.
         event.preventDefault();
         return;
       } else if (open) close();
-      else if (value === null && offer) take(offer);
+      else if (value === null && offer) took = take(offer);
       // Nothing to take: it is not our key, a form may want it.
       else if (!onEnter) return;
-      onEnter?.();
+      onEnter?.(took);
     } else return;
     event.preventDefault();
   };
@@ -342,7 +351,7 @@ export function PlacePicker({
                   }}
                   onTake={() => {
                     take(choiceOf(line));
-                    onEnter?.();
+                    onEnter?.(true);
                   }}
                   onKind={(level, kind) => {
                     if (line.line !== 'make') return;

@@ -114,7 +114,7 @@ test.describe('the first evening', () => {
       return route.abort();
     });
     await page.getByRole('button', { name: 'Save 1' }).click();
-    await expect(toast(page, /^Not saved/)).toBeVisible();
+    await expect(toast(page, /^No answer/)).toBeVisible();
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(toast(page, 'ATTIC-B is written down')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
@@ -177,6 +177,37 @@ test.describe('the first evening', () => {
       { step: (await steps(rpc))[0]?.step },
     );
     expect((cables.changes ?? []).some((change) => change.ref.startsWith('cable:'))).toBe(true);
+    expect(console.messages).toEqual([]);
+  });
+
+  test('a switch nobody can read hangs on another one of the same page, and takes the cable of an old one', async ({ page }) => {
+    await openApp(page, '/places/set', { backend });
+    const line = page.getByRole('form', { name: 'A switch nobody can read' });
+    const write = async (name: string, ports: string, on: string) => {
+      await line.getByPlaceholder('Name, as on its label').fill(name);
+      await line.getByPlaceholder('Ports').fill(ports);
+      await line.getByPlaceholder(/^Hangs on/).fill(on);
+    };
+    await write('ATTIC-A', '8', 'SW-01 Gi1/0/5');
+    await page.keyboard.press('Enter');
+    // What is on the page is suggested with its ports, and Ctrl+Enter takes the line along.
+    await write('ATTIC-B', '5', 'attic-a 8');
+    await expect(page.getByRole('option', { name: 'ATTIC-A 8' })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(toast(page, /2 things/)).toBeVisible();
+    expect((await contents(rpc)).filter((row) => row.name.startsWith('ATTIC')).map((row) => row.name)).toEqual(['ATTIC-A', 'ATTIC-B']);
+
+    // Another one stands there now, and hangs on the cable that is there.
+    await write('ATTIC-C', '8', 'SW-01 Gi1/0/5');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'It is that cable: its other end was plugged in here' }).click();
+    await expect(page.getByText(/has a cable/)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Save 1' }).click();
+    await expect(toast(page, /ATTIC-C/)).toBeVisible();
+    const [last] = await steps(rpc);
+    const { changes } = await rpc<{ changes?: { ref: string; before?: object; after?: object }[] }>('places.history', { step: last?.step });
+    // The old cable was moved: no second one was made.
+    expect((changes ?? []).filter((change) => change.ref.startsWith('cable:')).map((change) => change.before !== undefined)).toEqual([true]);
     expect(console.messages).toEqual([]);
   });
 });
@@ -343,6 +374,24 @@ test.describe('a campus', () => {
     await page.keyboard.press('Shift+F10');
     await page.getByRole('menuitem', { name: /^Remove/ }).click();
     await expect(tree.getByRole('treeitem', { name: /Basement/ })).toHaveCount(0);
+    expect(console.messages).toEqual([]);
+  });
+
+  test('a place with things and a code is removed in two answers, and the code goes only when that was said', async ({ page }) => {
+    await openApp(page, pageOf('b2a'), { backend });
+    await page.getByRole('tree').focus();
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: /^Remove/ }).click();
+    await dialog(page).getByRole('button', { name: /^Remove it; the things go to/ }).click();
+    await expect(dialog(page)).toContainText('“Door code” of Closet 2A');
+    expect((await contents(rpc)).find((row) => row.name === 'SW-01')?.place?.name).toBe('Closet 2A');
+    await dialog(page).getByRole('button', { name: 'Do it' }).click();
+    await expect(toast(page, 'Remove Closet 2A')).toBeVisible();
+    await expect(dialog(page)).toHaveCount(0);
+    expect((await contents(rpc)).find((row) => row.name === 'SW-01')?.place).toBeUndefined();
+    await page.getByRole('button', { name: 'Undo' }).first().click();
+    await expect(toast(page, 'Taken back')).toBeVisible();
+    expect((await contents(rpc)).find((row) => row.name === 'SW-01')?.place?.name).toBe('Closet 2A');
     expect(console.messages).toEqual([]);
   });
 

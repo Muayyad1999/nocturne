@@ -31,6 +31,8 @@ export function personText(contact: ContactRow, contacts: readonly ContactRow[])
   return isOne || !contact.phone ? contact.name : `${contact.name} (${contact.phone})`;
 }
 
+const digitsOf = (phone: string | undefined) => phone?.replace(/\D/g, '') ?? '';
+
 /** The people a form names, and the operations that make the new ones. */
 export class NewPeople {
   readonly #made = new Map<string, string>();
@@ -48,19 +50,24 @@ export class NewPeople {
       (contact) => doorName(personText(contact, this.#contacts)) === doorName(text),
     );
     if (known) return known.ref;
+    // "Sara, 0151 2345" is how one writes it on a door.
+    const parts = /^(.*?)[,;]?\s+\(?(\+?\d[\d\s()/-]{4,}?)\)?$/.exec(text);
+    const name = parts?.[1]?.trim() || text;
+    const phone = parts?.[2]?.trim();
+    const namesakes = this.#contacts.filter((contact) => doorName(contact.name) === doorName(name));
+    if (phone === undefined) {
+      // Which of them is meant is asked when it is saved: a third one is not.
+      if (namesakes.length > 1) return text;
+    } else {
+      const same = namesakes.find((contact) => digitsOf(contact.phone) === digitsOf(phone));
+      if (same) return same.ref;
+    }
     const key = doorName(text);
     let tmp = this.#made.get(key);
     if (!tmp) {
       tmp = `person${this.#made.size + 1}`;
       this.#made.set(key, tmp);
-      // "Sara, 0151 2345" is how one writes it on a door.
-      const number = /^(.*?)[,;]?\s+(\+?[\d][\d\s()/-]{4,})$/.exec(text);
-      this.ops.push({
-        op: 'contact.save',
-        tmp,
-        name: number?.[1]?.trim() || text,
-        ...(number?.[2] ? { phone: number[2].trim() } : {}),
-      });
+      this.ops.push({ op: 'contact.save', tmp, name, ...(phone === undefined ? {} : { phone }) });
     }
     return `tmp:${tmp}`;
   }

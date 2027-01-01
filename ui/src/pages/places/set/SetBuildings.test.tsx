@@ -376,6 +376,29 @@ describe('a switch nobody can read', () => {
     expect(document.activeElement).toBe(name);
   });
 
+  it('is saved by Ctrl+Enter from its line with what is typed there', async () => {
+    await open();
+    const [name, , , on] = [...box().querySelectorAll('input')] as HTMLInputElement[];
+    type(name as HTMLInputElement, 'ATTIC-B');
+    type(on as HTMLInputElement, 'SW-CORE 5');
+    press(on as HTMLInputElement, 'Enter', { ctrlKey: true });
+    await settle();
+    await settle();
+    expect(saves()[0]?.ops?.map((op) => op.op)).toEqual(['gear.save', 'cable.connect']);
+    // With nothing typed there it means what is on the sheet: nothing.
+    press(name as HTMLInputElement, 'Enter', { ctrlKey: true });
+    await settle();
+    expect(saves()).toHaveLength(1);
+  });
+
+  it('can hang on the one written down a line before', async () => {
+    await open();
+    fill('ATTIC-A', '8', 'SW-01 5');
+    const on = [...box().querySelectorAll('input')][3] as HTMLInputElement;
+    type(on, 'attic-a 8');
+    expect([...document.querySelectorAll('[role="option"]')].map((one) => one.textContent)).toEqual(['ATTIC-A 8']);
+  });
+
   it('needs a name, and says so where it is missing', async () => {
     await open();
     click(byName('button', 'Add', box()));
@@ -551,6 +574,28 @@ describe('what was chosen and not saved', () => {
     expect(button(/^Save/).textContent).toBe('Save 2');
     nextDoor(before, null);
     expect(button(/^Save/).textContent).toBe('Save 2');
+  });
+
+  it('is thrown away at once where it is little, and Ctrl+Z brings it back', async () => {
+    await open();
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    click(button('Throw away'));
+    await settle();
+    expect(button(/^Save/).textContent).toBe('Save');
+    press(document.body, 'z', { ctrlKey: true });
+    expect(placeText('SW-01')).toBe('HQ / Building B');
+  });
+
+  it('is seen, whichever things are asked for: nothing is saved that stands in no row', async () => {
+    await open('/places/set?show=all');
+    expect(field().getAttribute('aria-label')).toBe('Place of CAM-1');
+    type(field(), 'building b');
+    press(field(), 'Enter');
+    click(button('Switches'));
+    await settle();
+    expect(button(/^Save/).textContent).toBe('Save 1');
+    expect(placeText('CAM-1')).toBe('HQ / Building B');
   });
 
   it('is there again when the page is opened again, and says so', async () => {

@@ -12,9 +12,9 @@ const ICONS = { stop: CircleAlert, reason: CircleHelp, look: Info } as const sat
 export interface ProblemListProps {
   problems: readonly Problem[];
   /** One of the names offered was meant. */
-  onMeant?: (said: string, candidate: Candidate) => void;
-  /** A way out was chosen: its operation goes in front. */
-  onWayOut?: (op: Op) => void;
+  onMeant?: (said: string, candidate: Candidate, problem: Problem) => void;
+  /** A way out was chosen. */
+  onWayOut?: (op: Op, label: string) => void;
   disabled?: boolean;
 }
 
@@ -39,7 +39,7 @@ export function ProblemList({ problems, onMeant, onWayOut, disabled }: ProblemLi
                         size="sm"
                         disabled={disabled}
                         title={candidate.line}
-                        onClick={() => onMeant(said, candidate)}
+                        onClick={() => onMeant(said, candidate, problem)}
                       >
                         <span>
                           <Name>{candidate.name}</Name>
@@ -49,7 +49,7 @@ export function ProblemList({ problems, onMeant, onWayOut, disabled }: ProblemLi
                     ))}
                   {onWayOut &&
                     problem.offers?.map((offer) => (
-                      <Button key={offer.label} size="sm" disabled={disabled} onClick={() => onWayOut(offer.op)}>
+                      <Button key={offer.label} size="sm" disabled={disabled} onClick={() => onWayOut(offer.op, offer.label)}>
                         {offer.label}
                       </Button>
                     ))}

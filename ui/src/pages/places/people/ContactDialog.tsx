@@ -80,7 +80,7 @@ function ContactForm({ page, contact, onClose }: { page: PlacePage; contact: Con
   const remove = async () => {
     const outcome = await door.apply(
       { ops: [{ op: 'contact.remove', ref: contact.ref, rev: contact.rev }] },
-      { title: `Remove ${apart(contact.name)}`, forGood: true, late: late() },
+      { title: `Remove ${apart(contact.name)}`, late: late() },
     );
     if (outcome.is === 'done') onClose();
   };

@@ -11,14 +11,17 @@ import {
   dropBox,
   EMPTY_SHEET,
   fromSites,
+  meanBox,
   opsOf,
   placeOf,
   problemsOf,
+  rowProblems,
   savedWords,
   sitesToUse,
   stoppedRows,
   type Sheet,
   type Thing,
+  wayOutOfBox,
   without,
   writtenRows,
 } from './sheet';
@@ -150,6 +153,55 @@ describe('the sheet of Set buildings', () => {
     const way = { op: 'cable.remove' as const, ref: 'cable:9' };
     const sheet = addBox(EMPTY_SHEET, { name: 'ATTIC-B', ports: '', on: 'CORE 5', onRef: 'port:x', first: [way] }, null);
     expect(opsOf(sheet).ops.slice(1)).toEqual([way, { op: 'cable.connect', a: 'port:x', b: 'tmp:box1' }]);
+  });
+
+  const box = (name: string, on: string) => ({ name, ports: '', on });
+
+  it('connects boxes after all of them are made: one can hang on another that stands below it', () => {
+    const sheet = addBox(addBox(EMPTY_SHEET, box('ATTIC-B', 'ATTIC-A 8'), null), box('ATTIC-A', ''), null);
+    const made = opsOf(sheet);
+    expect(made.ops.map((op) => op.op)).toEqual(['gear.save', 'gear.save', 'cable.connect']);
+    expect(made.rows).toEqual([['box:1'], ['box:2'], ['box:1']]);
+  });
+
+  it('keeps the port behind a name that was not understood, and calls one of this sheet by its name', () => {
+    const sheet = addBox(addBox(EMPTY_SHEET, box('ATTIC-A', ''), null), box('ATTIC-B', 'ATIC 8'), null);
+    const core = meanBox(sheet, 'box:2', 'ATIC', { ref: 'gear:core', name: 'SW-CORE' }, true);
+    expect(core.boxes[1]).toMatchObject({ on: 'SW-CORE 8', onRef: 'gear:core 8' });
+    // The door made ATTIC-A for a moment only to look: that reference is gone.
+    const again = meanBox(sheet, 'box:2', 'ATIC', { ref: 'gear:for-a-moment', name: 'ATTIC-A' }, false);
+    expect(opsOf(again).ops.at(-1)).toEqual({ op: 'cable.connect', a: 'ATTIC-A 8', b: 'tmp:box2' });
+  });
+
+  it('sends a way out that moves the old cable here with the box it is moved to', () => {
+    const sheet = wayOutOfBox(addBox(EMPTY_SHEET, box('ATTIC-B', 'SW-CORE 5'), null), 'box:1', {
+      op: 'cable.move_end',
+      ref: 'cable:old',
+      end: 'b',
+      to: 'gear:for-a-moment',
+    });
+    expect(opsOf(sheet).ops[1]).toEqual({ op: 'cable.move_end', ref: 'cable:old', end: 'b', to: 'tmp:box1' });
+  });
+
+  it('lets a box wait for the one it hangs on, and never offers it to hang on itself', () => {
+    let sheet = addBox(EMPTY_SHEET, box('ATTIC-A', 'NOWHERE 1'), null);
+    sheet = addBox(sheet, box('ATTIC-B', 'ATTIC-A 8'), null);
+    sheet = addBox(sheet, box('ATTIC-C', 'attic b 2'), null);
+    sheet = addBox(sheet, box('ATTIC-D', 'SW-CORE 7'), null);
+    const made = opsOf(sheet);
+    const near = [
+      { ref: 'gear:1', name: 'ATTIC-A' },
+      { ref: 'gear:2', name: 'NOWHERE-2' },
+    ];
+    const answer: Applied = {
+      hash: 'h',
+      counts: { new: 0, changed: 0, same: 0, stopped: 1 },
+      ops: [{ i: 4, status: 'stopped', problems: [{ level: 'stop', code: 'not_found', text: 'No.', said: 'NOWHERE', near }] }],
+    };
+    const problems = rowProblems(answer, made, sheet);
+    expect(problems.get('box:1')?.[0]?.near?.map((one) => one.name)).toEqual(['NOWHERE-2']);
+    expect([...stoppedRows(problems)]).toEqual(['box:1', 'box:2', 'box:3']);
+    expect(problems.get('box:3')?.[0]?.text).toMatch(/ATTIC-B/);
   });
 });
 

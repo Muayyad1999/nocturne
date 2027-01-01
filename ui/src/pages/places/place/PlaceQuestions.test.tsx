@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
@@ -9,6 +9,7 @@ import { Questions } from '../door/Questions';
 import { placesOf } from '../shared/places';
 import { campus } from '../shared/testing';
 import { byName, click, mount, press, settle, type, unmount } from '../shared/testingDom';
+import { PutDialog } from '../things/PutDialog';
 import { PlaceQuestions } from './PlaceQuestions';
 import { askPlace } from './usePlaceActions';
 
@@ -42,6 +43,56 @@ const merges = () =>
   backend.rpc.mock.calls
     .filter(([method, params]) => method === 'places.apply' && !(params as ApplyParams).dry_run)
     .map(([, params]) => (params as ApplyParams).ops?.[0]);
+
+describe('the field that Enter also submits', () => {
+  const enter = async (text: string) => {
+    const field = document.querySelector<HTMLInputElement>('[role="dialog"] [role="combobox"]');
+    if (!field) throw new Error('no field');
+    if (text !== '') type(field, text);
+    press(field, 'Enter');
+    await settle();
+  };
+  const written = () =>
+    backend.rpc.mock.calls
+      .filter(([method]) => method === 'places.apply' || method === 'places.set')
+      .map(([, params]) => params);
+  const show = async (node: ReactNode) => {
+    mount(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>{node}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await settle();
+    await settle();
+  };
+
+  it('moves a place to what was chosen last, never to what stood there before', async () => {
+    await show(<PlaceQuestions />);
+    const place = placesOf({ places: campus() }).byRef.get('place:c1a');
+    if (!place) throw new Error('no closet 1');
+    act(() => askPlace({ ask: 'move', places: [place] }));
+    await settle();
+    await settle();
+    await enter('Building B');
+    await enter('Hill mast');
+    expect(written()).toEqual([]);
+    await enter('');
+    expect(written()).toMatchObject([{ ops: [{ op: 'place.move', ref: 'place:c1a', to: 'place:m' }] }]);
+  });
+
+  it('puts a thing where it was chosen last, by keyboard and with the mouse', async () => {
+    const places = placesOf({ places: campus() });
+    await show(<PutDialog things={[{ ref: 'gear:a', name: 'SW-A' }]} places={places} onClose={() => undefined} onDone={() => undefined} />);
+    await enter('Building B');
+    type(document.querySelector<HTMLInputElement>('[role="dialog"] [role="combobox"]') as HTMLInputElement, 'Hill');
+    click(byName('[role="option"]', /^Hill mast/));
+    await settle();
+    expect(written()).toEqual([]);
+    click(byName('button', 'Place'));
+    await settle();
+    expect(written()).toMatchObject([{ things: ['gear:a'], to: 'place:m' }]);
+  });
+});
 
 describe('two places that are one', () => {
   async function open() {

@@ -8,6 +8,8 @@ import type { Interface } from '@/api/types/core';
 import { compareNatural } from '@/lib/net';
 import { fold } from '../shared/fold';
 import type { Suggestion } from '../shared/Suggest';
+import type { Box, Thing } from './sheet';
+import { isNetwork } from './useThings';
 
 /** Something with ports, as far as it is known here. */
 export interface Holder {
@@ -16,6 +18,24 @@ export interface Holder {
   deviceId?: string;
   /** `8p+2c`, where somebody wrote it. */
   ports?: string;
+}
+
+/** `8 ports` is said as well as `8`. */
+export function portsText(typed: string): string {
+  return typed.trim().replace(/\s*ports?$/i, '');
+}
+
+/** What something can hang on: whatever hands on, with what is known of its ports. */
+export function holdersOf(things: readonly Thing[], boxes: readonly Box[] = []): Holder[] {
+  return [
+    ...boxes.map(({ name, ports }) => ({ name, hint: 'on this page, not saved yet', ports: portsText(ports) })),
+    ...things.filter(isNetwork).map(({ name, hint, deviceId, ports }) => ({
+      name,
+      hint,
+      ...(deviceId === undefined ? {} : { deviceId }),
+      ...(ports === undefined ? {} : { ports }),
+    })),
+  ];
 }
 
 const SHOWN = 12;

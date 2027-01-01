@@ -29,6 +29,8 @@ export const NO_BOX: BoxDraft = { name: '', ports: '', on: '', place: null };
 
 export interface BoxLineHandle {
   focus: () => void;
+  /** Puts what is typed on the sheet; false where its name will not do, which is said. */
+  add: () => boolean;
 }
 
 export interface BoxLineProps {
@@ -46,7 +48,6 @@ export function BoxLine({ draft, onDraft, onAdd, holders, picker, ref }: BoxLine
   const nameRef = useRef<HTMLInputElement>(null);
   const placeRef = useRef<PlacePickerHandle>(null);
   const onRef = useRef<SuggestHandle>(null);
-  useImperativeHandle(ref, () => ({ focus: () => nameRef.current?.focus() }));
 
   const { name, ports, on, place } = draft;
   const named = useMemo(() => holderIn(on, holders), [on, holders]);
@@ -63,21 +64,26 @@ export function BoxLine({ draft, onDraft, onAdd, holders, picker, ref }: BoxLine
     [named, interfaces.data, on, holders],
   );
 
-  const add = (event?: FormEvent) => {
-    event?.preventDefault();
+  const add = (): boolean => {
     const wrong = nameProblem(name);
     setProblem(wrong);
     if (wrong) {
       nameRef.current?.focus();
-      return;
+      return false;
     }
     onAdd({ name, ports, on }, place);
     onDraft(NO_BOX);
     nameRef.current?.focus();
+    return true;
   };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    add();
+  };
+  useImperativeHandle(ref, () => ({ focus: () => nameRef.current?.focus(), add }));
 
   return (
-    <form className={styles.box} aria-label="A switch nobody can read" onSubmit={add}>
+    <form className={styles.box} aria-label="A switch nobody can read" onSubmit={submit}>
       <span className={styles.boxTitle}>A switch nobody can read</span>
       <Input
         ref={nameRef}
@@ -119,7 +125,7 @@ export function BoxLine({ draft, onDraft, onAdd, holders, picker, ref }: BoxLine
         value={on}
         suggestions={suggestions}
         onChange={(text) => onDraft({ ...draft, on: text })}
-        onEnter={() => add()}
+        onEnter={() => void add()}
       />
       <Button type="submit" icon={Plus}>
         Add

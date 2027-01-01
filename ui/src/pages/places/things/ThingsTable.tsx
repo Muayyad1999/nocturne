@@ -163,7 +163,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
   const remove = (many: readonly ThingRow[]) =>
     void door.apply(
       { ops: many.map((row): Op => ({ op: 'gear.remove', ref: row.ref })) },
-      { title: `Remove ${namesOf(many)}`, forGood: true },
+      { title: `Remove ${namesOf(many)}` },
     );
 
   const heads = ['Name', 'State', 'Kind', 'Model', 'Ports', 'Place', 'Where', 'Known', 'Do not touch'];

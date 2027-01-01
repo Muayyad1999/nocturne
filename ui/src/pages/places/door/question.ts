@@ -15,12 +15,17 @@ export interface Question {
   applied?: Applied;
   /** … or who was faster. */
   moved?: readonly MovedRow[];
-  /** Nothing stops it, but this cannot be taken back. */
-  forGood?: readonly string[];
+  /** Nothing stops it, but this goes with it: for good, or until Undo. */
+  goes?: { forGood: readonly string[]; also: readonly string[] };
 }
 
 /** The operations to send instead, with reasons by their number; null: leave it. */
-export type Answer = { ops: Op[]; whys?: Record<number, string> } | null;
+export type Answer = {
+  ops: Op[];
+  whys?: Record<number, string>;
+  /** Something else is done than was asked for, in the words of its button. */
+  instead?: string;
+} | null;
 
 interface Asking {
   question: Question | null;

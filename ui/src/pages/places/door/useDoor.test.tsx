@@ -87,7 +87,8 @@ describe('a step', () => {
     answers(new RpcError('unavailable', 'Nocturne does not answer'), applied(7));
     const outcome = await door.apply({ ops: [move] }, words);
     expect(outcome.is).toBe('failed');
-    expect(lastToast()).toMatchObject({ tone: 'error', action: { label: 'Try again' } });
+    // It can be written for all that is known here.
+    expect(lastToast()).toMatchObject({ tone: 'error', title: `No answer: ${words.title}`, action: { label: 'Try again' } });
     lastToast()?.action?.onSelect();
     await settle();
     const [first, second] = sent();
@@ -199,21 +200,32 @@ describe('a step that is stopped', () => {
 });
 
 describe('what cannot be taken back', () => {
+  const remove = { op: 'place.remove' as const, ref: 'place:b' };
+  const look = (code: 'for_good' | 'also_goes', text: string) =>
+    applied(undefined, { ops: [{ i: 0, status: 'changed', problems: [{ level: 'look', code, text }] }] });
+
   it('does not happen when it could not be found out whether something goes for good', async () => {
-    answers(new RpcError('unavailable', 'Nocturne does not answer'), applied(7));
-    const outcome = await door.apply({ ops: [move] }, { ...words, forGood: true });
+    answers(new RpcError('unavailable', 'Nocturne does not answer'), look('for_good', 'The door code goes.'), applied(7));
+    const late = vi.fn();
+    const outcome = await door.apply({ ops: [remove] }, { ...words, late });
     expect(outcome.is).toBe('failed');
     expect(sent()).toHaveLength(1);
     expect(sent()[0]?.[1]).toMatchObject({ dry_run: true });
     expect(lastToast()).toMatchObject({ tone: 'error', action: { label: 'Try again' } });
+    // Trying again begins with looking again.
+    lastToast()?.action?.onSelect();
+    await settle();
+    expect(dialog()?.textContent).toMatch(/The door code goes/);
+    click(byName('[role="dialog"] button', 'Do it'));
+    await settle();
+    await settle();
+    expect(sent().map(([, params]) => params.dry_run === true)).toEqual([true, true, false]);
+    expect(late).toHaveBeenCalledTimes(1);
   });
 
   it('is said before it is done', async () => {
-    const look = applied(undefined, {
-      ops: [{ i: 0, status: 'changed', problems: [{ level: 'look', code: 'for_good', text: 'The door code goes.' }] }],
-    });
-    answers(look, applied(7));
-    const outcome = door.apply({ ops: [move] }, { ...words, forGood: true });
+    answers(look('for_good', 'The door code goes.'), applied(7));
+    const outcome = door.apply({ ops: [remove] }, words);
     await settle();
     expect(sent()).toHaveLength(1);
     expect(sent()[0]?.[1].dry_run).toBe(true);
@@ -221,6 +233,44 @@ describe('what cannot be taken back', () => {
     click(byName('[role="dialog"] button', 'Do it'));
     expect((await outcome).is).toBe('done');
     expect(sent()[1]?.[1].dry_run).toBeUndefined();
+  });
+
+  it('is said too when it goes only because of a way out, which stands instead of what was stopped', async () => {
+    const lift = { ...remove, contents: 'lift' as const };
+    const full: Problem = { level: 'stop', code: 'has_contents', text: 'It has 2 things in it.', offers: [{ label: 'Remove it all the same', op: lift }] };
+    answers(applied(undefined, { ops: [{ i: 0, status: 'stopped', problems: [full] }] }), look('for_good', 'The door code goes.'), applied(7));
+    const outcome = door.apply({ ops: [remove] }, words);
+    await settle();
+    click(byName('[role="dialog"] button', 'Remove it all the same'));
+    await settle();
+    expect(sent().every(([, params]) => params.dry_run)).toBe(true);
+    expect(dialog()?.textContent).toMatch(/The door code goes/);
+    click(byName('[role="dialog"] button', 'Do it'));
+    expect((await outcome).is).toBe('done');
+    expect(sent()[2]?.[1].ops).toEqual([lift]);
+  });
+
+  it('is called what it is when something else was chosen instead: out of service is not removed', async () => {
+    const retire = { op: 'gear.retire' as const, ref: 'gear:a', cables: 'take_out' as const };
+    const hangs: Problem = { level: 'stop', code: 'hangs_on_it', text: '2 cables hang on it.', offers: [{ label: 'Take it out of service', op: retire }] };
+    answers(applied(undefined, { ops: [{ i: 0, status: 'stopped', problems: [hangs] }] }), applied(7));
+    const outcome = door.apply({ ops: [{ op: 'gear.remove', ref: 'gear:a' }] }, { title: 'Remove SW-A', done: 'SW-A is removed' });
+    await settle();
+    click(byName('[role="dialog"] button', 'Take it out of service'));
+    expect((await outcome).is).toBe('done');
+    expect(sent().at(-1)?.[1].ops).toEqual([retire]);
+    expect(lastToast()).toMatchObject({ title: 'Take it out of service', description: 'Instead of: Remove SW-A.' });
+  });
+
+  it('is not claimed of what Undo does bring back', async () => {
+    answers(look('also_goes', 'With it Floor 1 is removed.'));
+    const outcome = door.apply({ ops: [remove] }, words);
+    await settle();
+    expect(dialog()?.textContent).toMatch(/With it Floor 1 is removed/);
+    expect(dialog()?.textContent).toMatch(/Undo brings it back/);
+    click(byName('[role="dialog"] button', 'Cancel'));
+    expect((await outcome).is).toBe('left');
+    expect(sent()).toHaveLength(1);
   });
 });
 
@@ -257,6 +307,15 @@ describe('taking back', () => {
     await door.undoLast();
     expect(sent()).toEqual([]);
     expect(lastToast()?.title).toBe('Nothing to take back');
+  });
+
+  it('whose answer got lost is asked for again as the very same', async () => {
+    answers(new RpcError('unavailable', 'Nocturne does not answer'), undone(9));
+    expect(await door.undo(7, 'x')).toBe(false);
+    lastToast()?.action?.onSelect();
+    await settle();
+    expect(sent()[1]).toEqual(sent()[0]);
+    expect(lastToast()?.title).toBe('Taken back');
   });
 
   it('says what cannot be put back, and offers the rest', async () => {

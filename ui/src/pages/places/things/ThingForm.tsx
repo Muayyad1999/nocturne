@@ -12,9 +12,8 @@ import { Select } from '@/design/Select';
 import { Textarea } from '@/design/Textarea';
 import { useDoor } from '../door/useDoor';
 import { useLate } from '../door/useLate';
-import { type Holder, holderIn, suggestHolders, suggestPorts } from '../set/hangsOn';
-import { portsText } from '../set/sheet';
-import { isNetwork, useThings } from '../set/useThings';
+import { holderIn, holdersOf, portsText, suggestHolders, suggestPorts } from '../set/hangsOn';
+import { useThings } from '../set/useThings';
 import { changed, linesOf, sameList } from '../shared/changes';
 import { nameProblem } from '../shared/fold';
 import { GEAR_LABELS } from '../shared/kinds';
@@ -232,13 +231,7 @@ export function ThingForm({ into, thing: given, places, onClose }: ThingFormProp
 /** What it is plugged into, as somebody reads it off the wall: `SW-CORE Gi1/0/5`. */
 function HangsOn({ places, value, onChange }: { places: Places; value: string; onChange: (text: string) => void }) {
   const { things } = useThings(places);
-  const holders = useMemo<Holder[]>(
-    () =>
-      things
-        .filter(isNetwork)
-        .map(({ name, hint, deviceId }) => ({ name, hint, ...(deviceId === undefined ? {} : { deviceId }) })),
-    [things],
-  );
+  const holders = useMemo(() => holdersOf(things), [things]);
   const named = useMemo(() => holderIn(value, holders), [value, holders]);
   const interfaces = useRpc<Stored<'interfaces'> | null>(
     'collect.get',
