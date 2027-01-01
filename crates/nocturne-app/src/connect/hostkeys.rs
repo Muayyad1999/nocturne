@@ -142,33 +142,58 @@ pub(super) struct Refusals(Mutex<Book>);
 struct Book {
     /// What waits for a decision, by [`known_host_id`].
     waiting: HashMap<String, Refusal>,
-    /// When each key was first and last refused, by [`known_host_id`] and
-    /// fingerprint, for as long as [`REMEMBERED_FOR`].
-    met: HashMap<(String, String), (i64, i64)>,
+    /// When each key was first and last refused, for as long as
+    /// [`REMEMBERED_FOR`].
+    met: HashMap<Met, (i64, i64)>,
+}
+
+/// A key that was refused, and what it was compared with. Both, because a
+/// key nobody had confirmed (strict) that turns up again where another is
+/// known by then is no longer a new device but a changed key.
+#[derive(PartialEq, Eq, Hash)]
+struct Met {
+    id: String,
+    known: Option<String>,
+    presented: String,
+}
+
+impl Met {
+    fn of(id: &str, mismatch: &Mismatch) -> Met {
+        Met {
+            id: id.to_string(),
+            known: mismatch.known.as_ref().map(|key| key.fingerprint.clone()),
+            presented: mismatch.presented.fingerprint.clone(),
+        }
+    }
 }
 
 impl Refusals {
-    /// Remember a refusal. `true` when this key was not refused here before.
+    /// Remember a refusal. `true` when this key was not refused here before,
+    /// in comparison with the same one.
     fn note(&self, id: &str, mismatch: Mismatch, now: i64) -> bool {
         let mut book = self.0.lock();
         book.met.retain(|_, (_, last)| now - *last < REMEMBERED_FOR);
-        let key = (id.to_string(), mismatch.presented.fingerprint.clone());
-        let since = book
-            .waiting
-            .get(id)
-            .filter(|before| before.mismatch.presented == mismatch.presented)
-            .map(|before| before.since)
-            .or_else(|| book.met.get(&key).map(|(first, _)| *first));
-        book.met.insert(key, (since.unwrap_or(now), now));
+        let met = Met::of(id, &mismatch);
+        let earlier = book.met.get(&met).map(|(first, _)| *first);
+        let waiting = book.waiting.get(id);
+        let new = earlier.is_none()
+            && waiting.is_none_or(|waiting| Met::of(id, &waiting.mismatch) != met);
+        // The hour it first turned up stays, whatever it is compared with now.
+        let since = waiting
+            .filter(|waiting| waiting.mismatch.presented == mismatch.presented)
+            .map(|waiting| waiting.since)
+            .or(earlier)
+            .unwrap_or(now);
+        book.met.insert(met, (since, now));
         book.waiting.insert(
             id.to_string(),
             Refusal {
                 mismatch,
-                since: since.unwrap_or(now),
+                since,
                 at: now,
             },
         );
-        since.is_none()
+        new
     }
 
     /// Drop a refusal that `over` says is settled. `true` when there was one.
@@ -184,7 +209,7 @@ impl Refusals {
     /// Somebody has decided about this host: a key that is refused here
     /// afterwards is news, also one that was refused before.
     fn decided(&self, id: &str) {
-        self.0.lock().met.retain(|(host, _), _| host != id);
+        self.0.lock().met.retain(|met, _| met.id != id);
     }
 
     fn list(&self) -> Vec<Refusal> {
@@ -851,6 +876,29 @@ mod tests {
         shows(app, HOST, &key("other")).await.unwrap_err();
         assert!(refused(app).await[0]["since"].as_i64().unwrap() > since[0]);
         assert_eq!(audited(app, "connect.host_key_changed").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_key_nobody_confirmed_is_a_changed_key_once_another_is_known() {
+        let (lab, _) = with_device().await;
+        let app = &lab.app;
+        policy(app, "strict").await;
+        shows(app, HOST, &key("stranger")).await.unwrap_err();
+        assert!(audited(app, "connect.host_key_changed").await.is_empty());
+        // The device itself is met for the first time under another policy.
+        policy(app, "tofu").await;
+        shows(app, HOST, &key("right")).await.unwrap();
+        shows(app, HOST, &key("stranger")).await.unwrap_err();
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 1);
+
+        // And by hand, while the stranger is still to be judged.
+        trust(app, HOST, &key("made again")).await;
+        shows(app, HOST, &key("stranger")).await.unwrap_err();
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 2);
+        assert_eq!(
+            refused(app).await[0]["known"]["fingerprint"],
+            "SHA256:made again"
+        );
     }
 
     #[test]

@@ -271,7 +271,8 @@ Refused {
 * `since` and the audit entry survive the right key being shown in between: two
   devices that were given one address answer in turns, and somebody who steps in now
   and then does too. A key that has not turned up for a day is a new finding, and so
-  is one that comes back after somebody has decided about it.
+  is one that comes back after somebody has decided about the host, or that differs
+  from another key than before.
 * Audited: `connect.host_key_changed` once for each key, not for each poll that meets
   it; `hostkeys.trust {host, port, algorithm, fingerprint, replaced}`, filed under the
   device when it can only be the one; `hostkeys.forget`.
