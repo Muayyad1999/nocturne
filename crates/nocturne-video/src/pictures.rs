@@ -283,8 +283,7 @@ impl Pictures {
         if self.open.slices == 0 {
             // Sets and messages alone belong to the picture that comes.
             if std::mem::take(&mut self.open.broken) {
-                self.dropped += 1;
-                self.waiting = true;
+                self.spoilt();
             }
             return Ok(None);
         }
@@ -292,9 +291,11 @@ impl Pictures {
         let key = open.key || open.entry && !open.leaning;
         let leans_on_nothing = !key && (self.waiting || open.leading && self.fresh);
         if open.broken || leans_on_nothing {
-            self.dropped += 1;
-            // Whatever leans on a broken picture is broken too.
-            self.waiting |= open.broken;
+            if open.broken {
+                self.spoilt();
+            } else {
+                self.dropped += 1;
+            }
             return Ok(None);
         }
         let mut description = None;
@@ -302,8 +303,7 @@ impl Pictures {
         if key {
             let Some(new) = open.set.and_then(|set| self.describe(set)) else {
                 // Without its sets nobody can show it.
-                self.dropped += 1;
-                self.waiting = true;
+                self.spoilt();
                 return Ok(None);
             };
             if new.too_large() {
@@ -342,6 +342,18 @@ impl Pictures {
             description,
             body: body.freeze(),
         }))
+    }
+
+    /// A picture is left out although it was wanted. Whatever leans on it goes
+    /// with it, and the next one that comes says that something is missing,
+    /// also where no packet was lost: a picture above the limit, or one whose
+    /// sets never came.
+    fn spoilt(&mut self) {
+        self.dropped += 1;
+        self.waiting = true;
+        if self.description.is_some() {
+            self.missing.get_or_insert(0);
+        }
     }
 
     /// The description of pictures that name the picture set `set`.
@@ -403,3 +415,7 @@ impl Pictures {
         Some(description)
     }
 }
+
+#[cfg(test)]
+#[path = "pictures_tests.rs"]
+mod tests;

@@ -124,6 +124,12 @@ impl Announcement {
         for section in &mut all.sections {
             section.formats.retain(|format| !format.name.is_empty());
         }
+        // Nobody sends pictures to a camera: one that writes so at its pictures
+        // means itself, and then the word says nothing of its sound either.
+        let sends = |section: &Section| section.media == Media::Video && section.talk;
+        if all.sections.iter().any(sends) {
+            all.sections.iter_mut().for_each(|one| one.talk = false);
+        }
         (!all.sections.is_empty()).then_some(all)
     }
 }
@@ -255,7 +261,7 @@ mod tests {
         // Parameters before their coding is named, letters of any size, two
         // sections of sound with one number, an empty list of parameters.
         let console = Announcement::read(
-            b"v=0\r\no=- 221 0 IN IP4 192.168.0.1\r\ns=68D79AE46148_0\r\nt=0 0\r\n\
+            b"v=0\r\no=- 221 0 IN IP4 192.168.0.1\r\ns=020000000001_0\r\nt=0 0\r\n\
               a=recvonly\r\na=control:*\r\na=range:npt=now-\r\n\
               m=audio 0 RTP/AVP 96\r\na=recvonly\r\na=rtpmap:96 mpeg4-generic/48000/1\r\n\
               a=control:trackID=0\r\na=fmtp:96 streamtype=5; profile-level-id=15; \
@@ -268,7 +274,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(console.control.as_deref(), Some("*"));
-        assert_eq!(console.name, "68D79AE46148_0");
+        assert_eq!(console.name, "020000000001_0");
         let [aac, opus, video] = &console.sections[..] else {
             panic!("{console:?}")
         };
@@ -305,6 +311,15 @@ mod tests {
         .unwrap();
         assert_eq!(rate.sections[0].fps, Some(25.0));
         assert_eq!(names(&rate.sections[0]), [(96, "H264", 90_000, 1)]);
+    }
+
+    #[test]
+    fn a_camera_that_says_of_itself_that_it_only_sends_is_still_watched() {
+        let own = Announcement::read(
+            b"m=video 0 RTP/AVP 26\na=sendonly\nm=audio 0 RTP/AVP 8\na=sendonly\n",
+        )
+        .unwrap();
+        assert!(own.sections.iter().all(|section| !section.talk), "{own:?}");
     }
 
     #[test]

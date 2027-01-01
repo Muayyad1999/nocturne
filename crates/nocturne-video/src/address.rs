@@ -6,7 +6,7 @@
 //! and is left out of everything that is shown.
 
 use std::fmt;
-use std::net::Ipv6Addr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::ops::Range;
 use std::str::FromStr;
 
@@ -282,6 +282,12 @@ fn login_beside(text: &str) -> (Option<&str>, &str) {
     if let Some(at) = text[..end].rfind('@') {
         return (Some(&text[..at]), &text[at + 1..]);
     }
+    // No name of a login is the address of a device: behind one of those the
+    // sign belongs to the path (`192.0.2.14/talk?to=desk@192.0.2.20`).
+    let numbers = |host: String| host.parse::<IpAddr>().is_ok();
+    if host_and_port(&text[..end]).is_some_and(|(host, _)| numbers(host)) {
+        return (None, text);
+    }
     // `name:pa/ss@192.0.2.14/live`: what stands before the slash looks like a
     // name and a port at most, and a device follows the sign.
     if text[..end].contains(':') || end < text.len() {
@@ -519,6 +525,15 @@ mod tests {
             assert_eq!(login.unwrap().name(), "guard");
         }
         // A sign that belongs to the path stays there.
+        for whole in [
+            "rtsp://192.0.2.14/talk?to=desk@192.0.2.20",
+            "rtsp://192.0.2.14:554/talk/desk@192.0.2.20:5060/a",
+            "rtsp://[2001:db8::14]/desk@192.0.2.20",
+        ] {
+            let (address, login) = Address::take_apart(whole).unwrap();
+            assert!(login.is_none(), "{whole}");
+            assert_eq!(address.sent(), whole);
+        }
         let (address, login) = Address::take_apart("rtsp://192.0.2.14/live/yard@night").unwrap();
         assert_eq!(address.sent(), "rtsp://192.0.2.14/live/yard@night");
         assert!(login.is_none());

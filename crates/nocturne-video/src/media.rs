@@ -12,6 +12,11 @@ use chrono::{DateTime, Utc};
 /// announces more is a mistake or an attack on whatever decodes it.
 pub const MAX_POINTS: u64 = 64_000_000;
 
+/// The longest side of a picture: where the largest level of both standards
+/// (6.2) ends. A file has sixteen bits for it, and a strip of sixty million by
+/// one is no picture.
+const MAX_SIDE: u32 = 16_888;
+
 /// The largest single unit. A 4K picture of raw samples, which nothing sends,
 /// is 12 MB; a whole picture of a real 4K camera is about one.
 pub const MAX_UNIT: usize = 8 * 1024 * 1024;
@@ -123,6 +128,7 @@ impl Description {
     /// Whether the picture is larger than anything here hands on.
     pub(crate) fn too_large(&self) -> bool {
         u64::from(self.width) * u64::from(self.height) > MAX_POINTS
+            || self.width.max(self.height) > MAX_SIDE
     }
 }
 

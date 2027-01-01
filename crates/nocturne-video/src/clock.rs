@@ -151,9 +151,9 @@ impl Filmed {
 /// How far the arrival has fallen behind the stream since it began.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Lag {
-    /// The earliest any unit ever came, against its own time.
-    least: Option<i64>,
-    at_us: i64,
+    /// The earliest any unit ever came, against its own time, and when that
+    /// was.
+    least: Option<(i64, i64)>,
     /// The same of the last unit.
     last: i64,
 }
@@ -170,17 +170,17 @@ impl Lag {
 
     pub(crate) fn behind(&mut self, arrived_us: i64, place: i64) -> Duration {
         let ahead = arrived_us - place;
-        let least = match self.least {
-            Some(least) => {
-                let drifted = (arrived_us - self.at_us).max(0) * DRIFT / 1_000_000;
-                ahead.min(least + drifted)
-            }
-            None => ahead,
-        };
-        self.least = Some(least);
-        self.at_us = arrived_us;
         self.last = ahead;
-        Duration::from_micros((ahead - least).unsigned_abs())
+        if let Some((least, since)) = self.least {
+            // From then until now, not from one unit to the next: they can come
+            // so fast that a share of each step is less than a microsecond.
+            let drifted = (arrived_us - since).max(0) * DRIFT / 1_000_000;
+            if ahead > least + drifted {
+                return Duration::from_micros((ahead - least - drifted).unsigned_abs());
+            }
+        }
+        self.least = Some((ahead, arrived_us));
+        Duration::ZERO
     }
 }
 
@@ -286,6 +286,12 @@ mod tests {
         for second in 0..86_400 {
             let arrived = second * S + second * 100;
             assert!(lag.behind(arrived, second * S).as_millis() < 1);
+        }
+        // The same with pictures and sound two milliseconds apart.
+        let mut lag = Lag::default();
+        for unit in 0..3600 * 500 {
+            let place = unit * 2000;
+            assert!(lag.behind(place + place / 10_000, place).as_millis() < 1);
         }
     }
 }

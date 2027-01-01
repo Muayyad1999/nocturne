@@ -113,8 +113,9 @@ impl Talk {
         Some(self.next.unwrap_or_else(Instant::now))
     }
 
-    /// Writes the packet that is due.
-    pub(super) fn send(&mut self, now: Instant, out: &mut BytesMut) {
+    /// Writes the packet that is due. Without `room` it is left out, and its
+    /// number with it: a voice that comes a minute late is no use to anybody.
+    pub(super) fn send(&mut self, now: Instant, out: &mut BytesMut, room: bool) {
         let Some(sound) = self.waiting.pop_front() else {
             return;
         };
@@ -127,6 +128,12 @@ impl Talk {
         };
         let since = (due - begun).as_millis() as u64 * u64::from(RATE) / 1000;
         let ticks = self.ticks.wrapping_add(since as u32);
+        self.next = Some(due + STEP);
+        let number = self.number;
+        self.number = number.wrapping_add(1);
+        if !room {
+            return;
+        }
         out.put_slice(&[b'$', self.channel]);
         out.put_u16((rtp::HEAD + sound.len()) as u16);
         let mut head = Vec::with_capacity(rtp::HEAD);
@@ -134,13 +141,11 @@ impl Talk {
             &mut head,
             begins,
             self.kind,
-            self.number,
+            number,
             ticks,
             self.source,
         );
         out.put_slice(&head);
         out.put_slice(&sound);
-        self.number = self.number.wrapping_add(1);
-        self.next = Some(due + STEP);
     }
 }

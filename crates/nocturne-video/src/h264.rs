@@ -5,7 +5,7 @@
 //! code; a *set* is a parameter set, `SPS` for the sequence and `PPS` for the
 //! picture.
 
-use crate::bits::{BitReader, BitWriter, with_emulation, without_emulation};
+use crate::bits::{BitReader, BitWriter, with_emulation, without_edges, without_emulation};
 use crate::pictures::Look;
 
 /// The unit types that matter here (table 7-1).
@@ -18,10 +18,6 @@ pub(crate) mod kind {
     pub(crate) const DELIMITER: u8 = 9;
     pub(crate) const FILLER: u8 = 12;
 }
-
-/// Pictures wider or higher than this are a misread set, not a camera: the
-/// standard's largest level (6.2) ends at 16,888.
-const MAX_SIDE: u32 = 16_888;
 
 /// Profiles whose set carries the colour format and the scaling lists
 /// (7.3.2.1.1).
@@ -125,15 +121,14 @@ impl Sps {
             r.skip(1)?;
         }
         r.skip(1)?;
-        let rows = down.checked_mul(if whole { 16 } else { 32 })?;
-        let columns = across.checked_mul(16)?;
-        if rows > MAX_SIDE + 16 || columns > MAX_SIDE + 16 {
-            return None;
-        }
+        // Whatever is claimed is read: that it is too large has to be said, not
+        // passed over as if no set had come.
+        let rows = down.saturating_mul(if whole { 16 } else { 32 });
+        let columns = across.saturating_mul(16);
         let mut cut = [0; 4];
         if r.flag()? {
             for side in &mut cut {
-                *side = r.ue().filter(|&side| side <= MAX_SIDE)?;
+                *side = r.ue()?;
             }
         }
         let (step_x, step_y) = match chroma {
@@ -142,11 +137,9 @@ impl Sps {
             _ if separate => (1, 1),
             _ => (1, 1),
         };
-        let width = columns.checked_sub((cut[0] + cut[1]) * step_x)?;
-        let height = rows.checked_sub((cut[2] + cut[3]) * step_y * if whole { 1 } else { 2 })?;
-        if width == 0 || height == 0 {
-            return None;
-        }
+        let width = without_edges(columns, [cut[0], cut[1]], step_x)?;
+        let step_y = step_y * if whole { 1 } else { 2 };
+        let height = without_edges(rows, [cut[2], cut[3]], step_y)?;
         let mut sps = Self {
             id,
             profile,

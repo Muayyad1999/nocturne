@@ -23,7 +23,7 @@ use super::reader::{Line, Reader, WHOLE, is_picture};
 use super::talk::{self, Talk};
 use super::wire::Piece;
 use crate::address::{Address, Joined};
-use crate::error::Error;
+use crate::error::{Error, said};
 use crate::media::{Description, Unit};
 use crate::rtp::{self, Packet, Said};
 use crate::sdp::{self, Announcement, Section};
@@ -803,6 +803,7 @@ impl Session {
     ) -> Result<Box<Message>, Error> {
         let uri = at.sent();
         let begun = Instant::now();
+        let mut anew = false;
         let long = match self.state {
             State::Playing => ANSWER_BEHIND_FILM,
             _ => ANSWER,
@@ -841,11 +842,19 @@ impl Session {
                         self.state = State::Over;
                         self.refusal(&why)
                     })?;
+                    anew = true;
                 }
                 code => {
                     // OPTIONS is answered to everybody: that says nothing
-                    // about the login.
-                    if verb != Verb::Options && code.is_some_and(|code| code < 300) {
+                    // about the login, unless it was asked for it. And who was
+                    // asked, and then hears that there is no such stream, was
+                    // let in.
+                    let let_in = match code {
+                        Some(200..=299) => anew || verb != Verb::Options,
+                        Some(404 | 453 | 461 | 551) => anew,
+                        _ => false,
+                    };
+                    if let_in {
                         self.door.accepted();
                     }
                     return Ok(answer);
@@ -856,7 +865,13 @@ impl Session {
 
     fn refusal(&self, why: &Refusal) -> Error {
         // A camera chooses its realm, and could choose what it was asked by.
-        let own = |realm: &String| (!self.asked.repeated_in(realm)).then(|| realm.clone());
+        let own = |realm: &String| {
+            // Before and after it is cleaned: signs nobody sees can stand
+            // between the letters of a password.
+            let clean = said(realm.as_bytes());
+            let repeats = self.asked.repeated_in(realm) || self.asked.repeated_in(&clean);
+            (!repeats).then_some(clean)
+        };
         match why {
             Refusal::NoLogin { realm } | Refusal::Refused { realm } => {
                 Error::Refused { realm: own(realm) }
@@ -980,7 +995,7 @@ impl Session {
         if let Some(talk) = &mut self.talk
             && talk.due().is_some_and(|due| due <= now)
         {
-            talk.send(now, &mut self.link.out);
+            talk.send(now, &mut self.link.out, room);
         }
         if self.alive.reports <= now {
             self.alive.reports = now + REPORTS;

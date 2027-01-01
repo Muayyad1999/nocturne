@@ -4,7 +4,7 @@
 //! An H.265 set always states how many pictures may have to wait for a later
 //! one, so nothing is missing in it and nothing is added.
 
-use crate::bits::{BitReader, without_emulation};
+use crate::bits::{BitReader, without_edges, without_emulation};
 use crate::pictures::Look;
 
 /// The unit types that matter here (table 7-1).
@@ -20,9 +20,6 @@ pub(crate) mod kind {
     pub(crate) const DELIMITER: u8 = 35;
     pub(crate) const FILLER: u8 = 38;
 }
-
-/// As for H.264: the standard's largest level (6.2) ends at 16,888.
-const MAX_SIDE: u32 = 16_888;
 
 /// The type of a unit, from the first of its two header bytes.
 pub(crate) fn kind_of(unit: &[u8]) -> Option<u8> {
@@ -75,12 +72,13 @@ impl Sps {
         if chroma == 3 {
             r.skip(1)?;
         }
-        let columns = r.ue().filter(|side| (1..=MAX_SIDE + 64).contains(side))?;
-        let rows = r.ue().filter(|side| (1..=MAX_SIDE + 64).contains(side))?;
+        // However large, as for H.264: whoever asks for the description
+        // refuses it with a word.
+        let (columns, rows) = (r.ue()?, r.ue()?);
         let mut cut = [0; 4];
         if r.flag()? {
             for side in &mut cut {
-                *side = r.ue().filter(|&side| side <= MAX_SIDE)?;
+                *side = r.ue()?;
             }
         }
         let (step_x, step_y) = match chroma {
@@ -88,11 +86,8 @@ impl Sps {
             2 => (2, 1),
             _ => (1, 1),
         };
-        let width = columns.checked_sub((cut[0] + cut[1]) * step_x)?;
-        let height = rows.checked_sub((cut[2] + cut[3]) * step_y)?;
-        if width == 0 || height == 0 {
-            return None;
-        }
+        let width = without_edges(columns, [cut[0], cut[1]], step_x)?;
+        let height = without_edges(rows, [cut[2], cut[3]], step_y)?;
         let bits = |more: u32| (more <= 8).then_some(8 + more as u8);
         let depth = (bits(r.ue()?)?, bits(r.ue()?)?);
         r.ue()?; // log2_max_pic_order_cnt_lsb_minus4

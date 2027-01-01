@@ -144,6 +144,14 @@ impl BitWriter {
     }
 }
 
+/// What is left of a side of a picture when the two edges nobody is to see are
+/// cut off, each counted in steps. `None` when nothing is left.
+pub(crate) fn without_edges(whole: u32, cut: [u32; 2], step: u32) -> Option<u32> {
+    let cut = (u64::from(cut[0]) + u64::from(cut[1])) * u64::from(step);
+    let left = u64::from(whole).checked_sub(cut)?;
+    u32::try_from(left).ok().filter(|&left| left > 0)
+}
+
 /// Takes out the 3 of every `00 00 03`.
 pub(crate) fn without_emulation(unit: &[u8]) -> Vec<u8> {
     let mut plain = Vec::with_capacity(unit.len());

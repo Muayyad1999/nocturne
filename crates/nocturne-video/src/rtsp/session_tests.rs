@@ -243,6 +243,143 @@ async fn a_challenge_that_is_used_up_costs_a_second_question_and_no_login() {
     assert_eq!(camera.viewers(), 0);
 }
 
+/// A camera of a few lines: every nonce is good for one request, also for the
+/// first question, nobody is told that it is the nonce, and the track is found
+/// at the second address only.
+async fn stingy(mut io: DuplexStream, realm: &'static str) -> Vec<String> {
+    let (mut heard, mut nonces, mut used) = (Vec::new(), 0, true);
+    let mut text = String::new();
+    loop {
+        let Some((request, rest)) = text.split_once("\r\n\r\n") else {
+            let mut some = [0; 4096];
+            match io.read(&mut some).await {
+                Ok(length) if length > 0 => {
+                    text.push_str(std::str::from_utf8(&some[..length]).unwrap());
+                }
+                _ => return heard,
+            }
+            continue;
+        };
+        let number = request.split("CSeq: ").nth(1).unwrap().lines().next();
+        let number = number.unwrap().to_owned();
+        let first = request.lines().next().unwrap().to_owned();
+        let signed = request.contains(&format!("nonce=\"n{nonces}\""));
+        text = rest.to_owned();
+        let (code, lines) = if !signed || used {
+            (nonces, used) = (nonces + 1, false);
+            let line = format!("WWW-Authenticate: Digest realm=\"{realm}\", nonce=\"n{nonces}\"");
+            ("401 Unauthorized", format!("{line}\r\n\r\n"))
+        } else {
+            used = true;
+            let description = "m=video 0 RTP/AVP 26\r\na=control:track1\r\n";
+            if first.starts_with("DESCRIBE") {
+                let length = description.len();
+                let lines = format!("Content-Length: {length}\r\n\r\n{description}");
+                ("200 OK", lines)
+            } else if first.contains("/live/1/track1") {
+                ("404 Not Found", "\r\n".to_owned())
+            } else {
+                let lines = "Transport: RTP/AVP/TCP;interleaved=0-1\r\nSession: 7\r\n\r\n";
+                ("200 OK", lines.to_owned())
+            }
+        };
+        heard.push(format!("{} {}", &code[..3], first.split(' ').next().unwrap()));
+        let answer = format!("RTSP/1.0 {code}\r\nCSeq: {number}\r\n{lines}");
+        if io.write_all(answer.as_bytes()).await.is_err() {
+            return heard;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn who_was_let_in_and_found_nothing_there_was_let_in() {
+    let (near, far) = duplex(64 * 1024);
+    let camera = tokio::spawn(stingy(far, "Yard"));
+    let (url, _) = Address::take_apart("rtsp://192.0.2.64/live/1").unwrap();
+    let ask = Ask {
+        url,
+        ..with("operator", "Winter 26")
+    };
+    let session = open(near, ask).await.unwrap();
+    drop(session);
+    let heard = camera.await.unwrap();
+    let expected = ["OPTIONS", "DESCRIBE", "SETUP", "SETUP"];
+    let expected: Vec<String> = expected
+        .iter()
+        .zip(["200", "200", "404", "200"])
+        .flat_map(|(verb, code)| [format!("401 {verb}"), format!("{code} {verb}")])
+        .collect();
+    assert_eq!(heard[..8], expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_camera_calls_itself_is_shown_clean_and_without_our_login() {
+    let (url, _) = Address::take_apart("rtsp://192.0.2.64/user=operator_password=Winter26_x=1").unwrap();
+    for (realm, shown) in [
+        ("Yard\u{202e}etag\t 4", Some("Yardetag 4")),
+        ("no Winter26", None),
+        ("no Win\u{200b}ter26", None),
+    ] {
+        let (near, far) = duplex(64 * 1024);
+        tokio::spawn(stingy(far, realm));
+        let ask = Ask {
+            url: url.clone(),
+            ..ask()
+        };
+        let realm = shown.map(str::to_owned);
+        let error = open(near, ask).await.err();
+        assert_eq!(error, Some(Error::Refused { realm }));
+    }
+}
+
+/// By hand, for ours reads whatever it is told.
+#[tokio::test(start_paused = true)]
+async fn what_is_said_to_a_camera_that_takes_nothing_is_not_kept() {
+    let camera = Camera::new(Setup::new(
+        Stream {
+            talk: true,
+            ..stream(Coding::Jpeg)
+        },
+        noon(),
+    ));
+    let closed = Arc::new(Mutex::new(false));
+    let (mut inner, outer) = duplex(512);
+    let mut wire = connect(&camera);
+    let shut = closed.clone();
+    tokio::spawn(async move {
+        let (mut down, mut up) = (vec![0; 512], vec![0; 512]);
+        loop {
+            let open = !*shut.lock().unwrap();
+            tokio::select! {
+                got = wire.read(&mut down) => match got {
+                    Ok(length) if length > 0 => inner.write_all(&down[..length]).await.unwrap(),
+                    _ => return,
+                },
+                got = inner.read(&mut up), if open => match got {
+                    Ok(length) if length > 0 => wire.write_all(&up[..length]).await.unwrap(),
+                    _ => return,
+                },
+            }
+        }
+    });
+    let speaking = Ask {
+        talk: true,
+        ..ask()
+    };
+    let mut session = open(outer, speaking).await.unwrap();
+    session.play(Play::default()).await.unwrap();
+    *closed.lock().unwrap() = true;
+    for _ in 0..25 * 25 {
+        session.say(&[1000; 320]).unwrap();
+        picture(&mut session).await;
+    }
+    let waiting = session.link.out.len();
+    assert!(
+        (MAX_OUT..MAX_OUT + 1024).contains(&waiting),
+        "{waiting} bytes wait"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_second_answer_is_not_taken_for_the_first() {
     let camera = guarded(Guard::default());

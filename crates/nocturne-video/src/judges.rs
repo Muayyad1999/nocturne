@@ -324,10 +324,15 @@ fn ffmpeg_watches_our_camera() {
         let input = ["-rtsp_transport", "tcp", "-i", &url, "-frames:v", "40"];
         let pictures = decoded(&input, (320, 192)).unwrap();
         assert_eq!(pictures.len(), 40, "{coding:?}");
-        let first = shown(&pictures[0], &small()).number;
-        for (picture, number) in pictures.iter().zip(first..) {
-            assert_eq!(shown(picture, &small()).number, number, "{coding:?}");
-        }
+        // By a real clock: on a computer that is busy the camera leaves a moment
+        // out and films the present, so each is later than the one before, and
+        // not always the very next.
+        let numbers = pictures.iter().map(|one| shown(one, &small()).number);
+        let numbers: Vec<u32> = numbers.collect();
+        assert!(
+            numbers.windows(2).all(|two| two[0] < two[1]),
+            "{coding:?} {numbers:?}"
+        );
         assert_eq!(camera.wrong_tries("operator"), 0);
         server.abort();
     }
