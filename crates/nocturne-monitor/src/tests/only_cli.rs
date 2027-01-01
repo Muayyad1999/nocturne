@@ -71,8 +71,14 @@ async fn serve(switch: FakeDevice, socket: TcpStream) {
     let typed = async {
         let mut buffer = [0; 512];
         while let Ok(read @ 1..) = from.read(&mut buffer).await {
-            // Telnet sends a carriage return with a NUL behind it.
-            let bytes: Vec<u8> = buffer[..read].iter().copied().filter(|b| *b != 0).collect();
+            // Over Telnet a line ends with CR LF or CR NUL. The carriage return
+            // is the Enter; what follows it taken for a second one would
+            // answer the question for the password with nothing.
+            let bytes: Vec<u8> = buffer[..read]
+                .iter()
+                .copied()
+                .filter(|byte| !matches!(byte, 0 | b'\n'))
+                .collect();
             if writer.send(bytes).await.is_err() {
                 break;
             }
