@@ -2,6 +2,7 @@
 
 mod bench;
 mod files;
+mod refused;
 
 use std::sync::Arc;
 

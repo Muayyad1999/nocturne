@@ -1204,7 +1204,9 @@ pub(super) fn args_of(
 /// What the caller of a use tells.
 pub(super) fn args_of_use(word: &str) -> &'static [&'static str] {
     match word {
-        "move" | "stop" => &["pan", "tilt", "zoom", "seconds"],
+        // A stop goes out when a button is let go, and nobody is asked how
+        // fast: what else it needs the file itself must say.
+        "move" => &["pan", "tilt", "zoom", "seconds"],
         "goto" => &["preset"],
         "centre" => &["x1", "y1", "x2", "y2"],
         "focus" => &["focus", "zoom"],
