@@ -237,7 +237,7 @@ export interface InsightsFixResult {
 /** `insights.coverage` `{}` → {@link Coverage} or `null` before the first scan */
 /** `insights.dismiss` {@link InsightsDismissParams} → {@link Insight} */
 /** `insights.reopen` {@link InsightsIdParams} → {@link Insight} */
-/** `insights.fix` {@link InsightsIdParams} → {@link InsightsFixResult} — `changes.create` with the suggestion's lines; `invalid` when the insight has no configuration fix, `unavailable` without the change pipeline */
+/** `insights.fix` {@link InsightsIdParams} → {@link InsightsFixResult} — `changes.create` with the suggestion's lines; `invalid` when the insight has no configuration fix, `unsupported` for a device type that takes no computed lines, `unavailable` without the change pipeline */
 
 // -------------------------------------------------------------------- events
 
