@@ -13,6 +13,9 @@
 //!   one did, and `inferred` when it was derived from addresses or MAC tables.
 //! * A neighbour that is not in the inventory becomes an `unmanaged` node
 //!   rather than being dropped or invented into a device.
+//! * A lab is another world: what a device reports is only ever matched with
+//!   devices of its own network, the real one or its own lab, whatever names
+//!   and addresses they share ([`data::Networks`]).
 //! * Data older than the staleness setting is drawn, counted and named in
 //!   `warnings`; it is never silently hidden.
 //! * `topology.path` stops and says which device it stopped at and what is
@@ -21,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 mod api;
+mod ask;
 mod data;
 mod endpoints;
 mod export;
@@ -38,12 +42,13 @@ mod rates;
 #[cfg(test)]
 mod scenarios;
 mod views;
+mod warning;
 
 pub use export::Format;
 pub use graph::Options;
 pub use model::{
-    Algorithm, Confidence, DataAge, End, Filter, Graph, Group, GroupKind, Layer, Link, LinkKind,
-    Node, NodeKind, Position, Settings, Stats, Status, View,
+    Algorithm, Confidence, DataAge, End, Filter, Graph, Group, GroupKind, Lab, Layer, Link,
+    LinkKind, Network, Node, NodeKind, Position, Settings, Stats, Status, View,
 };
 
 /// Register this feature's settings, state, RPC methods and background tasks.
