@@ -587,7 +587,13 @@ Evaluation: after each poll for the polled device, and after each service
 check for that device's check rules. An alert is keyed by (rule, device,
 instance): it fires once, counts repeats, resolves itself when the condition
 clears (with `clear_value` hysteresis), and re-fires as a new alert after a
-resolve. When a device is down, its interface/threshold alerts are not raised
+resolve. A metric may be a pattern (`if.*_err_ps`), and then several series
+belong to one instance, errors in and errors out of one port. They are judged
+together before anything fires or clears: the condition holds while it holds
+for one of them, and the alert names the one furthest over; it is over when
+every one is clear; one without a reading decides nothing, so it neither
+raises the alert nor ends it. When the instance itself is gone (a port that
+is no longer reported), its alert and its wait end. When a device is down, its interface/threshold alerts are not raised
 (one cause, one alert). Lab devices alert only when a rule opts in — and
 whoever raises it, an alert about a lab device is announced only when
 `notify_for_lab` says so (see Notifications).
