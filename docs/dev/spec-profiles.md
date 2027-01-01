@@ -332,6 +332,39 @@ it for the person who writes one, `spec-radio.md` for what is built on it.
 `radio.simulated` is accepted from a built-in profile only and, like
 `maturity`, is never inherited.
 
+Who asks a radio something, or changes it, writes no line and reads no answer of
+his own:
+
+* `radio::render(platform, stack, operation, values)` gives the lines of an
+  operation in order. A value goes in when the whole of it matches its pattern; a
+  line comes out when it is of the class its use needs, matches nothing of the
+  stack's `never` and is taken by the console as it stands (`Typing`).
+  `radio::values(radio)` are the values of a radio, without its scan list: what
+  a radio is set to is for the change to say.
+* `radio::read_operation(platform, stack, operation, role, texts)` takes the
+  answers to those lines in the same order and gives rows, and whether the
+  operation has been checked on that role. An answer with a line in it that went
+  into no row is an error.
+* `radio::refused(profile, stack, radio)` is every reason nothing is planned for
+  a radio: what the stack requires and was not read, then each `refuse` rule
+  that holds.
+* `RadioStack::line_of(default_name)` finds the radio's line of a configuration,
+  and `RadioStack::properties(line)` takes it apart.
+
+**The revert a device runs by itself** is `src/guard.rs`, which knows nothing of
+radios: `Guard::of(platform)` is the profile's `radio.guard`, and any change that
+may cut a device off uses it. `Guard::arm` adds the entry and reads back that it
+is armed, `disarm` takes it away and reads that it is gone, `leftovers` lists
+those of `guard::PREFIX` that are there, each once; each works over a `Console`,
+the two things the change engine's session does (read, send). Where the device
+counts from its start, `guard::interval` chooses the delay after an empty entry
+has shown when the count began. What fails on the way ends with the entry taken
+away, or with `NotArmed::left`. `src/instant.rs` is the one reader of a device's
+dates.
+
+What a profile may say and is likely wrong is in `Platform::warnings`, and in
+`ProfileSummary::warnings` of the list: it loads all the same.
+
 Every non-abstract profile fills, as far as the platform allows:
 
 * `detect`: SSH banner patterns, `sysDescr` patterns, `sysObjectID` prefixes

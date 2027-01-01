@@ -3049,9 +3049,12 @@ Why this form:
   reference page has it, one interval after it was added: with the wanted
   delay `D` as the interval it would run at any moment from now to `D`. So the
   engine chooses, among the intervals from `D` to `4D`, the one whose next
-  multiple after now and the time it takes to send the line is the least that
-  is `D` ahead or more. That is nobody's rule but arithmetic, and a device that
-  counts from the arming (`counts_from: arming`, the lab's) needs none of it.
+  multiple **after now** is the nearest that leaves the time the line takes (10
+  s, and on the second try twice what the first took) and `D` after it. Counted
+  from when the line should have arrived it would not do: with a multiple in
+  between, a line that is quicker than that is run at once. None of this is a
+  maker's rule but arithmetic, and a device that counts from the arming
+  (`counts_from: arming`, the lab's) needs none of it.
 * **Where the grid begins is asked of the scheduler.** It begins to count 20
   to 42 s after the uptime does, by another span at every start, so the uptime
   is of no use. The probe is the same entry with nothing in it and an interval

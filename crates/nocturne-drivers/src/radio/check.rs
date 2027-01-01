@@ -463,6 +463,18 @@ impl Stack<'_> {
                 self.problem(&when, err);
                 continue;
             }
+            // What a device prints for nothing is handed to the rule as
+            // nothing, so a rule that looks for the word is never right.
+            let lower = rule.when.to_ascii_lowercase();
+            if ["'none'", "\"none\""]
+                .iter()
+                .any(|word| lower.contains(word))
+            {
+                self.problem(
+                    &when,
+                    "a device's `none` is read as a \"no\" already: write `managed_by` for a radio that is managed, and `not managed_by` for one that is not",
+                );
+            }
             let tested = self.expressions.names(&rule.when);
             if tested.is_empty() {
                 self.problem(

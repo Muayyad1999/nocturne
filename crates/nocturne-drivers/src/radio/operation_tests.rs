@@ -480,6 +480,29 @@ fn a_stacks_refuse_rules_are_one_evaluation_over_a_row() {
 }
 
 #[test]
+fn a_rule_that_looks_for_the_word_none_is_told_that_it_need_not() {
+    for when in ["managed_by != 'none'", r#"managed_by | lower == \"None\""#] {
+        let problems = Registry::empty()
+            .add(
+                &with(
+                    ROUTER,
+                    "{when: managed_by,",
+                    &format!("{{when: \"{when}\","),
+                ),
+                Origin::Builtin,
+            )
+            .expect_err(when)
+            .problems;
+        assert!(
+            problems.len() == 1
+                && problems[0].starts_with("radio.stacks.wireless.refuse[0].when: ")
+                && problems[0].contains("write `managed_by`"),
+            "{problems:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_profile_that_is_likely_wrong_loads_and_says_so() {
     let warnings = |yaml: &str| load(yaml).warnings.clone();
     assert_eq!(warnings(ROUTER), Vec::<String>::new());

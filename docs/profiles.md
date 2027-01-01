@@ -901,7 +901,7 @@ radio:
         control_mhz: '[0-9]{4,5}'
         scan_list: '[a-z0-9,]{1,200}'
       refuse:
-        - {when: "managed_by != 'none'", why: "{managed_by} owns this radio's settings"}
+        - {when: managed_by, why: "{managed_by} owns this radio's settings"}
         - {when: auto_channel, why: this radio is choosing its own channel}
       requires: [mode, country, regulatory_mode, configured_frequency, configured_width,
                  managed_by, auto_channel, virtual_of, default_name]
@@ -935,6 +935,7 @@ radio:
     escape: [['\', '\\'], ['"', '\"']]
     arm: ['schedule add {name} every {delay} run "{body}"']
     delay: '{seconds}s'
+    counts_from: arming                    # the first run comes one delay after the entry was added
     clock:
       command: show clock
       fields: {now: '^(\S+ \S+)'}
@@ -955,15 +956,26 @@ radio:
 |---|---|
 | `menu`, `line`, `line_parser` | The stack's lines in the configuration, the one of a radio (`{default_name}` is put in as a literal), and a `regex` that takes that line apart: each match is one property, its groups are `key` and `value`. A match with an empty `key` is passed over. |
 | `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"` or a `$` serves nowhere. Keep `,` out of a radio's name: `a,b` is two radios. Whatever the pattern, a value with a letter beyond ASCII is not put into a command: RouterOS 7 drops such letters as they are typed, and what is left can be another radio's name. |
-| `allowed`, `effective_scan_list` | Reads: the channels the device says it may use (`control_mhz`, `widths`, `radar`, `max_power_dbm`, `restrictions`), and the list a slave will walk (`control_mhz`). `steps` have a `command`, a `parser`, a `map` and, from the second on, `merge_on`. Map `radar` to nothing when the device prints no mark: that is not "no radar". `allowed.indoor_only` lists the restriction words that mean "not outdoors". |
+| `allowed`, `effective_scan_list` | Reads: the channels the device says it may use (`control_mhz`, `widths`, `radar`, `max_power_dbm`, `restrictions`), and the list a slave will walk (`control_mhz`). `steps` have a `command`, a `parser`, a `map` and, from the second on, `merge_on`. Map `radar` to nothing when the device prints no mark: that is not "no radar". The answer is read whole or not at all (below). `allowed.indoor_only` lists the restriction words that mean "not outdoors". |
 | `survey` | Measurements that take the radio off the air: `link_effect` is `down`, `none` or `unknown` (the default, treated as `down`), `measures` is `networks`, `max_s` the longest it may take. Rows: `address`, `ssid`, `name`, `control_mhz`, `width_mhz`, `offset_mhz`, `signal_dbm`, `noise_floor_dbm`. |
 | `change` | The two things that are ever changed: `set_channel` on a master and `set_scan` on a slave. `keys` are the properties of the radio's line the change may alter, and no other. |
 | `never` | What no line sent to a radio may match, in any case. Put every regulatory setting here: most are ordinary writable properties, and "the device accepted it" protects nothing. |
-| `refuse`, `requires` | Radios nothing is planned for, each with a sentence in which `{field}` is the row's value; and the fields without which nothing is planned. |
+| `refuse`, `requires` | Radios nothing is planned for, each with a sentence in which `{field}` is the row's value; and the fields without which nothing is planned. `requires` is asked first: a rule over a field that was not read is not asked. A device that prints `none` for a field says "no" by it, so `when: managed_by` is enough, and a rule that looks for the word `none` does not load. |
 | `config_fields` | The fields of the row that are configuration, not live figures. |
 | `unbounded_power` | Regulatory modes in which the device does not lower its power by itself. |
 | `timing` | How long a slave takes to follow and the device to answer again, and whether that was `measured`. |
 | `unverified` | What has not met a real device (below). |
+
+**A list is read whole or not at all.** A list of channels in which one line was
+not understood looks exactly like a list without that channel. So every line of
+an operation's answer must go into a row, or the list "could not be read"; and
+so it is when a number is no number, when a channel is listed twice and not
+alike, and when there is no row at all (a survey alone may hear nobody). Log
+lines echoed into the answer do not count. To pass over a heading with `regex`,
+give the pattern an alternative without a group for it:
+`(?m)^MHz .*$|^(?P<mhz>\d{4}) …`. The parsers are `regex`, `kv`, `colon`,
+`json` and a `textfsm` template with an `-> Error` rule: the others cannot say
+that they did not know a line.
 
 `radio.guard` is the revert the *device* runs when nobody confirms in time. It
 differs from `config.guard` in that it carries the lines that undo the change:
@@ -979,6 +991,18 @@ entry is removed by it. A date
 format is written with `%Y %m %d %e %b %a %H %M %S` and literal text, and
 gives a whole date and time; one of `armed.formats` may leave out the year or
 the whole date, and then means the next such moment from the device's clock on.
+A next run that is further ahead than the entry's own delay is one that is
+overdue: such an entry goes on printing the time it should have run at.
+
+`counts_from` says when the delay begins. `arming` (the default) is the moment the
+entry is added. With `device_start` the entry runs at whole multiples of its
+delay after the device started, whenever it was added, and Nocturne chooses the
+delay so that the next of them comes soon and not too soon. To do that it has to
+know when the count began, and asks: it adds the same entry with nothing in it
+and a delay of `probe_s`, which must be longer than any device has been up (five
+years are 157680000 seconds), reads its next run, and removes it. Whatever it
+counts from, the guard is armed only once the device has shown the entry, that
+it has not run and when it will.
 
 Two things to try on a real device before anything else, because what looks
 right is not on RouterOS:
@@ -991,10 +1015,11 @@ right is not on RouterOS:
   for it) it was due days later. An entry with
   `start-time=startup` goes by the time since the router started, and neither
   moves it. But it runs at whole numbers of its interval after that start, so
-  the first run can come a second after it was armed: the interval has to be
-  chosen so that it does not. That count begins when the scheduler comes up, 20
-  to 40 seconds after the router's `uptime` does on the routers tried, and not
-  the same at every start: read it off an entry's `next-run`, not off `uptime`.
+  the first run can come a second after it was armed: say
+  `counts_from: device_start`, and Nocturne chooses the interval so that it does
+  not. That count begins when the scheduler comes up, 20 to 40 seconds after the
+  router's `uptime` does on the routers tried, and not the same at every start,
+  which is why it is read off an entry and not off `uptime`.
 * **Whether the mark is there before the revert ran.** RouterOS 7 logs a new
   scheduler entry with its whole script, so a body with
   `:log info "{name} ran"` in it leaves its mark by being armed. Write the mark
@@ -1010,6 +1035,8 @@ The loader refuses, among other things:
   the device runs it with nobody watching;
 * a `{name}` with no pattern under `values`, and a command that does not name
   its radio;
+* a command the console `cli.typing` describes would not take as it is written;
+* `counts_from: device_start` without a `probe_s` of a year or more;
 * a pattern under `values` that lets more than the value into a command, the
   command of a `per: row` step among them;
 * a `layout` whose centre no 20 MHz piece of the channel can have (80 MHz wide
@@ -1025,6 +1052,17 @@ The loader refuses, among other things:
   does not require `mode`, `country`, `regulatory_mode`, `configured_frequency`,
   `configured_width`, `managed_by`, `auto_channel`, `virtual_of` and
   `default_name`.
+
+And it loads, with a warning, a profile that is likely wrong:
+
+* a pattern under `values` that admits none of the values commands are tried with
+  when a profile is loaded: a command with that value in it is then judged only
+  when it is sent;
+* one that reads radios and has no `policy.disruptive`;
+* one that reads radios and whose `policy.read_only` covers a word of commands
+  that take a radio off the air or its link down: `scan`, `snooper`, `sniffer`,
+  `spectral`, `freq-usage`, `frequency-monitor`, `align`, `bandwidth-test`,
+  `flood-ping`.
 
 **Labels are by stack and by role.** A recording of a master says nothing about
 a slave, nor one of `wireless` about `wifi`. So neither `radio` nor
