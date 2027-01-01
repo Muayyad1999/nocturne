@@ -985,8 +985,11 @@ calls `rpc(`, or if any file reaches the core's `connect` module in any form:
 or `Cli`, `ssh_session` or `.session(` anywhere in the crate. The core's
 `cli`, `open`, `exec` and `ssh_session` are public, `Cli::session()` hands out
 a session that nothing policy-checks, and a grouped import followed by
-`connect::cli(…)` never has to name `Cli`, whose type is inferred. The list is
-exactly this:
+`connect::cli(…)` never has to name `Cli`, whose type is inferred. What it
+stores is a closed list too, held by the same kind of test: one file
+(`documents.rs`) reaches the store, and it knows the feature's own collections
+and no other (`radio.links`, `radio.links.removed`, `radio.moves.<link id>`; I2a
+and I2b add theirs by name). The list of methods is exactly this:
 
 | Method | Why |
 |---|---|
@@ -1020,11 +1023,14 @@ struct RadioLink {
 }
 struct LinkEnd {
     role: RadioRole,                    // master | slave
-    device_id: Option<String>,          // None: this end is not in the inventory
+    device_id: Option<String>,          // None: no device is known to have this radio
     interface: Option<String>,
     mac: Option<String>,
     seen_as: Option<String>,            // the name the other end reports for it
-    manageable: Manageable,             // yes | read_only | unreachable | not_in_inventory
+    manageable: Manageable,             // yes | read_only | unreachable | not_in_inventory. read_only: in the inventory,
+                                        // and Nocturne has no way to its radio (no command line; a type that reads no
+                                        // radios, or is not known yet, or whose stack has no `change`; a device that
+                                        // was asked and has no radio)
     site: Option<String>,               // the device's `site`; None when it is empty
     stack: Option<String>,
     software: Option<String>,           // from `facts`
@@ -1035,12 +1041,16 @@ struct Pairing { source: auto | manual, confidence: confirmed | one_sided | manu
 
 Reach is not in the link: it belongs to the change engine (below) and the
 feature asks for it. Links, evaluations and surveys are documents; there is
-no new table.
+no new table. A link nobody named goes by the present names of its two ends.
+Names that came over the air (`seen_as`) are somebody else's choice: they are
+kept as one plain line of at most 120 characters.
 
 ### Pairing
 
+Built (I1); `features/radio.md` says exactly what the crate does.
+
 *Automatically*, from the two collected kinds, after every `collect.updated`
-that carries them:
+that carries them and after every change of the inventory:
 
 * **confirmed**: device A has a peer row whose `peer_mac` is the `mac` of a
   radio on device B (compared as "The reads" compares a MAC), and B says the
@@ -1048,7 +1058,8 @@ that carries them:
   say so.
 * **one-sided**: A names B's radio, and B's rows are missing (B unreachable,
   B's read failed, B's device type has no radio read).
-* **far end not in the inventory**: A's peer matches no radio Nocturne knows.
+* **far end not in the inventory**: no device is known to have the address of
+  A's peer.
   The link has one end with a `device_id` and one with a MAC and the name A
   reports for it. This is the "one of them" case, and it is made by itself
   only when A's own radio says that it serves one peer (`single_peer` is
@@ -1061,36 +1072,69 @@ that carries them:
   told, or the profile lists it unverified, a far end that is not in the
   inventory is therefore always a person's word.
 
+*Which device has an address* is asked of the radios first and then of the
+devices' other interfaces (`collect.get` of `interfaces`, and only when a
+radio prints no address or names one that is no radio's). A device found by an
+address of an interface that is no radio is named, and none of its radios is:
+where its type reads no radios the link's far end is that device, `read_only`.
+A device that was asked for its radios and has none is not a radio Nocturne
+knows, so an ordinary access point with such a station stays unpaired, with
+that reason; where the master's `single_peer` is `true` it is a link whose far
+end is `read_only`.
+
 In each of the three a link is made only from a master that has had
-**exactly one** registered peer on three reads running, with roles master and
-slave. A peer that could not be read whole, or that is registered on an
-interface which is not among the radios that were read, leaves open whether
-it is one: nothing is made from such a read. A master with several
-peers is a sector, which this feature does not manage; it is listed under
-"not point-to-point" with the count, so nothing is silently missing. A link
-whose master is later seen with more than one peer records when
-(`seen_many_at`) and is held. Three reads are fifteen minutes, and at night a
-small sector with one client online looks exactly like a link, so pairing is
-not what decides whether a master may be moved: the planner is (the protected
-hit `radio_master_serves_many`, below).
+**exactly one** registered station, the same one, on `pair_after_reads` reads
+running (a setting, 3), with roles master and slave. Stations are counted by
+the physical radio, those of every virtual interface on it included. Of two
+figures for how many there are the later read is believed, and of two that
+were read together the larger; what a device prints twice counts once; and
+after a gap or a restart of Nocturne the count begins again, so a pair is made
+later and never sooner. A peer that could not be read whole, or that is
+registered on an interface which is not among the radios that were read,
+leaves open whether it is one: nothing is made from such a read. A master with
+several peers is a sector, which this feature does not manage; it is listed
+under "not point-to-point" with the count, so nothing is silently missing.
+Three reads are fifteen minutes, and at night a small sector with one client
+online looks exactly like a link, so pairing is not what decides whether a
+master may be moved: the planner is (the protected hit
+`radio_master_serves_many`, below).
+
+*Nothing is made* of a slave that is registered on two masters, or on two
+radios of one device, and a link that is there already is held. Nor of a
+master whose own address is an end of another link. Nor of a pair a person
+deleted: the same two radios in the same roles are remembered, also when the
+master's interface is renamed, until somebody names the pair again or its
+master leaves the inventory. Every radio that is no end of a link is listed
+as unpaired with its reason.
 
 *By hand*: `radio.link.save` names the two ends, each as an inventory device
 and interface or as a bare MAC and name. A manual link is checked against the
-reads whenever they exist and says when they disagree; it is never silently
-rewritten.
+reads whenever they exist and says when they disagree. It is completed from
+them (an address or an interface that was not known when it was named), and
+never silently rewritten; a link that was made by itself follows its radios by
+their addresses through a rename or a device that was deleted and added again.
 
 *One world.* Both ends of a link are in the same world: two lab devices of
 the same lab, or two real devices. Automatic pairing only ever compares the
 radios of one world, `radio.link.save` refuses two ends of different worlds
 with the reason, and a lab link is one whose two ends are lab devices of one
-lab. A link with one end that is only a MAC is in the world of its other
-end. The planner refuses a radio plan whose witness is in another world than
+lab. A simulated device that belongs to no lab is a world of its own and pairs
+with nobody. A link with one end that is only a MAC is in the world of its
+other end. A lab's link goes when the last device of the lab does. The planner refuses a radio plan whose witness is in another world than
 the written device.
 
 A pairing that stops being true (a different MAC registers, a role flips, a
 device leaves the inventory) does not vanish: the link is `held` with the
-reason. The engine checks the same facts by itself when it plans (below);
-neither relies on the other.
+reason. The hold ends when the end that said so says otherwise, or when the
+other end has borne the link out on `pair_after_reads` reads since; two ends
+that go on contradicting each other are not believed in turn. A master later
+seen with more than one station holds its link (`seen_many_at`) until a person
+saves it. That a link is **down** (nobody registered, a slave connected to
+nobody) is a problem of the link and holds nothing. A master that is not read
+any more does not hide where the link is: its slave is believed about the
+channel once it has been read three times with the master left out. An address
+that could not be read is never taken for "nobody". The engine checks the same
+facts by itself when it plans (below); neither relies on the other.
 
 ### Which end is reached through the link (`nocturne-changes`)
 
@@ -1384,9 +1428,8 @@ are one clock and the series is not written.
 
 It lives in the monitor because threshold rules judge the poller's own
 measures: a series written by another feature would be charted and never
-alerted on. `spec-qos.md` specifies the same shape for QoS, which is being
-added to the monitor as this is written (`monitor.qos`); this piece starts
-when that is on main, and follows it.
+alerted on. `monitor.qos` has the same shape for QoS (`spec-qos.md`), and this
+piece follows it.
 
 | Series | Instance | Meaning |
 |---|---|---|
