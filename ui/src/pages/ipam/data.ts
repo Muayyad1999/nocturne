@@ -74,6 +74,7 @@ import type {
   StartedProbe,
 } from '@/api/types/toolbox';
 import { answerOfDevice, answerOfRun, HERE, PINGS, type PingAnswer } from './ping';
+import { outcomeOf } from './reread';
 import { labNamesOf, type LabNames } from './tree';
 
 /** The one topic. Every list on the screen is read again when it fires. */
@@ -289,9 +290,11 @@ export function useReread(): Rereading {
   const job = jobId === null ? undefined : followed.data;
   const over = job !== undefined && job.state !== 'running';
 
+  const outcome = outcomeOf(job);
+
   const failure = begin.error
     ? { message: begin.error.message, details: begin.error.details }
-    : job?.state === 'failed'
+    : job?.state === 'failed' && outcome === null
       ? { message: job.error ?? 'It ended without saying why.' }
       : followed.error
         ? { message: followed.error.message }
@@ -300,7 +303,7 @@ export function useReread(): Rereading {
   return {
     job,
     running: begin.isPending || (jobId !== null && !over && failure === null),
-    outcome: job?.state === 'succeeded' ? ((job.result ?? null) as Reread | null) : null,
+    outcome,
     failure,
     stopped: job?.state === 'cancelled',
     start: (deviceIds = []) => {

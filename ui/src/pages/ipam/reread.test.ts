@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Reread, RereadOutcome } from '@/api/types/ipam';
-import { changedText, groupByReason, rereadWords, tablesText } from './reread';
+import { changedText, groupByReason, outcomeOf, rereadWords, tablesText } from './reread';
 
 const outcome = (device: string, reason: string): RereadOutcome => ({
   device_id: `id-${device}`,
@@ -28,6 +28,16 @@ function result(over: Partial<Reread> = {}): Reread {
 }
 
 describe('who answered', () => {
+  it('names the silent ones also when the job counts as failed', () => {
+    const silent = result({ answered: 0, not_answered: [outcome('DS1', 'timed out')] });
+    expect(outcomeOf({ state: 'failed', result: silent })).toBe(silent);
+    expect(outcomeOf({ state: 'succeeded', result: silent })).toBe(silent);
+    expect(outcomeOf({ state: 'failed', result: null })).toBeNull();
+    expect(outcomeOf({ state: 'cancelled', result: silent })).toBeNull();
+    expect(outcomeOf({ state: 'running', result: null })).toBeNull();
+    expect(outcomeOf(undefined)).toBeNull();
+  });
+
   it('says how many, and turns from green when one is missing', () => {
     expect(rereadWords(result())).toMatchObject({ title: 'All 3 devices answered', tone: 'ok' });
     expect(rereadWords(result({ answered: 2 }))).toMatchObject({

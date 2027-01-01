@@ -10,9 +10,20 @@
  */
 
 import type { Reread, RereadOutcome } from '@/api/types/ipam';
+import type { Job } from '@/api/types/core';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { formatRelative } from '@/lib/time';
+
+/**
+ * What the devices said, once the job is over. A job that no device answered
+ * may count as failed: which ones were silent, and why, is in its result all
+ * the same.
+ */
+export function outcomeOf(job: Pick<Job, 'state' | 'result'> | undefined): Reread | null {
+  if (job === undefined || job.state === 'running' || job.state === 'cancelled') return null;
+  return (job.result ?? null) as Reread | null;
+}
 
 /** One device and why it is on a list. */
 type Reasoned = Pick<RereadOutcome, 'device_id' | 'device' | 'reason'>;
