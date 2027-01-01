@@ -9,6 +9,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use super::Error;
 use super::boxes::{Put, boxed, full};
 use super::entry::{self, Sound};
+use super::index::MAX_SAMPLES;
 use crate::media::{Codec, Description, Kind, MAX_UNIT, Unit};
 use crate::sound::{from_alaw, from_ulaw};
 
@@ -27,6 +28,13 @@ const MAX_PICTURES: usize = 2000;
 /// Sound that is off by less stays where it is: the clock of a camera's sound
 /// and that of its pictures never agree to the millisecond.
 const OFF_MS: i64 = 100;
+/// A film with more pictures and units of sound ends at the next whole picture,
+/// well before the most that an index is read with: what is beyond that would be
+/// lost when the film is finished.
+const MAX_TAKEN: usize = MAX_SAMPLES / 10 * 9;
+/// The same of plain samples, which a file counts in 32 bits: a day at 48 kHz,
+/// six at 8.
+const MAX_PLAIN: i64 = 4_200_000_000;
 /// So long the last picture stands where the stream has no other to tell.
 const USUAL: i64 = PIECE / 25;
 
@@ -84,6 +92,8 @@ struct Track {
     how: Sound,
     description: Description,
     runs: Vec<Run>,
+    /// Bytes in them.
+    held: usize,
     /// Where the next piece of sound belongs.
     end: Option<i64>,
 }
@@ -97,10 +107,15 @@ pub struct Pieces {
     begins_us: Option<i64>,
     waiting: Vec<Picture>,
     held: usize,
-    /// The time of the picture that came last, and the longest step so far
-    /// that was no gap.
+    /// Pictures, units of sound and pieces of plain samples in the whole film,
+    /// each of which the index has a line for.
+    taken: usize,
+    /// The time of the picture that came last, and how long it stands if none
+    /// follows: as long as the one before it did, or the one before that, for
+    /// one of them can have stood through a gap.
     last: i64,
     step: i64,
+    before: i64,
     /// When the last picture was filmed, and its place in the stream.
     filmed: Option<(DateTime<Utc>, i64)>,
     /// Up to where pictures were written, in the order of decoding.
@@ -134,6 +149,7 @@ impl Pieces {
                 how,
                 description: description.clone(),
                 runs: Vec::new(),
+                held: 0,
                 end: None,
             })
         });
@@ -144,8 +160,10 @@ impl Pieces {
             begins_us: None,
             waiting: Vec::new(),
             held: 0,
+            taken: 0,
             last: 0,
             step: USUAL,
+            before: i64::MAX,
             filmed: None,
             written: 0,
             number: 0,
@@ -220,9 +238,17 @@ impl Pieces {
         };
         match unit.kind {
             Kind::Key | Kind::Picture => {
-                if another(&self.description) {
+                let full = self.taken >= MAX_TAKEN
+                    || self.sound.as_ref().is_some_and(|sound| {
+                        sound.how == Sound::Plain && sound.end.unwrap_or(0) >= MAX_PLAIN
+                    });
+                if another(&self.description) || full && unit.kind == Kind::Key {
                     return Pushed::Another;
                 }
+                // The same sets, and by now it is known that its pictures come
+                // in another order than they are shown.
+                self.description.reordered |=
+                    unit.description.as_ref().is_some_and(|new| new.reordered);
                 self.picture(unit)
             }
             Kind::Sound => {
@@ -232,7 +258,16 @@ impl Pieces {
                 if another(&track.description) {
                     return Pushed::Another;
                 }
-                track.take(unit.stream_us - begins, &unit.body)
+                // While no picture comes nothing is written, and sound alone
+                // must not fill the memory: a film of it is none.
+                let at = unit.stream_us - begins;
+                let alone = ticks(at, CLOCK) - self.last > longest(&self.start);
+                if alone || track.held >= MAX_HELD {
+                    return Pushed::LeftOut;
+                }
+                let pushed = track.take(at, &unit.body);
+                self.taken += usize::from(pushed != Pushed::LeftOut && track.how == Sound::Aac);
+                pushed
             }
             Kind::Metadata => Pushed::LeftOut,
         }
@@ -246,7 +281,6 @@ impl Pieces {
             None => return Pushed::LeftOut,
         };
         let mut at = ticks(unit.stream_us - begins, CLOCK);
-        let longest = ticks(self.start.longest_gap.as_micros() as i64, CLOCK);
         // A recorder leaves the holes of its film out, and only the moments of
         // filming say that one was there. Of what is seen now they say
         // nothing: a camera's clock can be set at any time.
@@ -261,7 +295,7 @@ impl Pieces {
             .abs()
             .to_std()
             .is_ok_and(|hole| hole > self.start.longest_gap);
-        if at - self.last > longest || too_long {
+        if at - self.last > longest(&self.start) || too_long {
             return Pushed::Another;
         }
         if let Some(filmed) = unit.filmed {
@@ -271,7 +305,9 @@ impl Pieces {
         let ordered = !self.description.reordered;
         if ordered && self.number + self.waiting.len() as u32 > 0 {
             at = at.max(self.last + 1);
-            self.step = at - self.last;
+            let step = at - self.last;
+            self.step = step.min(self.before);
+            self.before = step;
         }
         let mut piece = Vec::new();
         if let Some(first) = self.waiting.first() {
@@ -283,6 +319,7 @@ impl Pieces {
         }
         self.last = self.last.max(at);
         self.held += unit.body.len();
+        self.taken += 1;
         self.waiting.push(Picture {
             at,
             key,
@@ -324,10 +361,11 @@ impl Pieces {
         let shifted = pictures.iter().zip(&decoded).any(|(p, &at)| p.at != at);
         self.written = if pictures.is_empty() { begins } else { end };
 
-        let runs = self
-            .sound
-            .as_mut()
-            .map_or_else(Vec::new, |s| std::mem::take(&mut s.runs));
+        let runs = self.sound.as_mut().map_or_else(Vec::new, |s| {
+            s.held = 0;
+            std::mem::take(&mut s.runs)
+        });
+        self.taken += runs.len();
         self.number += 1;
         let mut out = Vec::new();
         // Where the offsets stand that are known only when the head is
@@ -439,6 +477,7 @@ impl Track {
         if let Some(run) = self.runs.last_mut() {
             run.length += length;
             run.data.extend_from_slice(data);
+            self.held += data.len();
             if self.how == Sound::Aac {
                 run.units.push((length as u32, data.len() as u32));
             }
@@ -446,6 +485,13 @@ impl Track {
         self.end = Some(begins + length);
         Pushed::Taken(Vec::new())
     }
+}
+
+/// The longest stretch without a picture that one film holds: a sample says how
+/// long it stands in 32 bits.
+fn longest(start: &Start) -> i64 {
+    let micros = i64::try_from(start.longest_gap.as_micros()).unwrap_or(i64::MAX);
+    ticks(micros, CLOCK).min(u32::MAX.into())
 }
 
 fn plain(samples: impl Iterator<Item = i16>) -> Vec<u8> {

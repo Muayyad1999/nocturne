@@ -422,7 +422,7 @@ mod tests {
     use crate::testkit::hex;
 
     /// From a real camera's light stream: the answer recorded in the tests of
-    /// the retina project (MIT or Apache-2.0).
+    /// the retina project (MIT, `tests/LICENSE-retina.txt`).
     const RECORDED: &str = "Z2QAHqwsaoLA9puCgIKgAAADACAAAAMD0IAA";
 
     #[test]

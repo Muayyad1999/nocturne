@@ -269,6 +269,23 @@ fn a_frame_with_no_room_for_anything_is_passed_over() {
     assert!(Film::open(Cursor::new(&spoilt), ZONE).is_ok());
 }
 
+/// The smallest frame that calls itself a whole picture has 28 bytes, and a
+/// file may hold three hundred million of them.
+#[test]
+fn a_file_of_nothing_but_whole_pictures_fills_no_memory() {
+    let mut frame = file(Coding::Jpeg)[..20].to_vec();
+    frame[12..16].copy_from_slice(&(SHORTEST as u32).to_le_bytes());
+    frame.extend_from_slice(TAIL);
+    frame.extend_from_slice(&(SHORTEST as u32).to_le_bytes());
+    // What stands behind the head belongs to the tail of so short a frame.
+    let many = frame.repeat(MAX_KEYS + MAX_KEYS / 5);
+    let film = Film::open(Cursor::new(&many), ZONE).unwrap();
+    assert!((MAX_KEYS / 2..MAX_KEYS).contains(&film.keys.len()));
+    assert_eq!(film.keys[0].0, 0, "it still begins at its beginning");
+    let apart = film.keys[1].0 - film.keys[0].0;
+    assert!(film.keys.windows(2).all(|two| two[1].0 - two[0].0 <= apart));
+}
+
 #[test]
 fn a_file_of_false_beginnings_is_given_up() {
     let mut film = file(Coding::Jpeg);
@@ -290,6 +307,7 @@ fn an_encrypted_film_is_said_to_be_one() {
         file[content].iter_mut().for_each(|byte| *byte ^= 0x5a);
     }
     let error = unpack(&file, 4096).err().unwrap();
+    assert!(error.to_string().contains("most likely"), "{error}");
     assert!(error.to_string().contains("encrypted"), "{error}");
     let other = Film::open(Cursor::new(vec![b'D'; 3_000_000]), ZONE)
         .err()

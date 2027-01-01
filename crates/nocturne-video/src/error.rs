@@ -97,7 +97,7 @@ pub(crate) fn said(text: &[u8]) -> String {
 /// Characters that turn the direction of a line or cannot be seen: with them
 /// a device could make its words read as somebody else's.
 fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 #[cfg(test)]
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn what_a_device_says_is_one_short_printable_line() {
         assert_eq!(said(b"Login to  4F\r\n\x1b[31mX "), "Login to 4F [31mX");
-        assert_eq!(said("a\u{202e}b\u{feff}c".as_bytes()), "abc");
+        assert_eq!(said("a\u{202e}b\u{feff}c\u{61c}d".as_bytes()), "abcd");
         assert_eq!(said(b"\xff\xfe"), "\u{fffd}\u{fffd}");
         let long = said("ü".repeat(500).as_bytes());
         assert!(long.len() <= MAX_SAID + '…'.len_utf8());

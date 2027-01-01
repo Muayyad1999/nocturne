@@ -304,14 +304,14 @@ pub async fn first_contact(call: &dyn Call) -> Contact;
 pub struct Contact { clock_off_ms: Option<i64>, services: Vec<(Namespace, Version, Address)>, open: Vec<Op> /* answered without a login */, wants: Option<digest|token> }
 // nocturne-video
 pub async fn open<S: AsyncRead + AsyncWrite>(io: S, ask: Ask) -> Result<Session, Error>;
-pub struct Ask { url: Address /* cannot hold a login */, login: Option<Login>, tracks: Tracks, talk: bool, manners: Manners }
-pub struct Tracks { video: bool, sound: bool }                                  // what is not asked for is not set up, so nothing behind it can hold it
+pub struct Ask { url: Address /* cannot hold a login */, login: Option<Login>, basic: Basic /* a person's yes for this device */, tracks: Tracks, talk: bool, manners: Manners }
+pub struct Tracks { video: bool, sound: bool, metadata: bool }                  // what is not asked for is not set up, so nothing behind it can hold it
 pub struct Play { from: Now|Npt(f64)|Clock{start, end}, scale: Option<f32>, rate_control: Option<bool>, frames: All|Whole|WholeEvery(ms), at_once: bool }
 pub struct Manners { agent: String, keep_alive: GetParameter|Options, every_s: u16, onvif_replay: bool }        // what a make needs, from its file
-impl Session { tracks(); play(Play); pause(); next() -> Option<Result<Unit, Error>>; say(&[i16]); close() }
+impl Session { tracks(); counts(); play(Play); pause(); next() -> Option<Result<Unit, Error>> /* None: the film is over, and another play can follow */; say(&[i16]); close() }
 pub struct Unit { track: u8, kind: Key|Picture|Sound|Metadata, stream_us: i64, filmed: Option<Utc>, gap_before: Option<u32>,
     behind: Option<Duration> /* how far arriving has fallen behind the stream's own clock */, description: Option<Arc<Description>>, body: Bytes }
-pub enum Error { Refused { realm }, OnlyBasic { realm }, Full, NotFound, NotOffered(String), Elsewhere { ours, named }, TooLarge { width, height }, Silent, Closed, Garbled { lost: usize } }
+pub enum Error { Refused { realm }, OnlyBasic { realm }, NotAllowed /* 403: locked, or not this account; no password was refused */, Full, NotFound, NotOffered(String), Elsewhere { ours, named }, TooLarge { width, height }, Silent, Closed, Garbled { lost: usize } }
 // core
 connect::stream(app, &device, port, tls, Lane::{Question, Stream, Events, Now}) -> ByteStream   // direct, through a jump host, or into the lab
 connect::api(app, &device, Purpose::{Read, Use, Change(&ChangeKey)}) -> Api
@@ -2636,7 +2636,7 @@ rhythm and a switch.
   | a stream's description · its tracks | 64 KiB · 16 |
   | one part of a many-part answer (events) | 1 MiB, and a beat every 20 s |
   | one picture as it travels | 8 MiB; no viewer is sent a larger record |
-  | one picture as it is decoded | 64 megapixels, read from the stream's own parameter sets or the JPEG's head before anything opens it; more is refused on that tile alone |
+  | one picture as it is decoded | 64 megapixels and 16,888 points a side, read from the stream's own parameter sets or the JPEG's head before anything opens it; more is refused on that tile alone |
   | bytes that are not the protocol | 1 MB, then the connection is closed |
   | a fetched stretch of film · a film file from elsewhere | what its list says and a tenth more · 8 GB |
 
@@ -4917,7 +4917,8 @@ copied bit for bit, then `bitstream_restriction_flag` 1,
 `max_num_reorder_frames` 0, `max_dec_frame_buffering` = max(1,
 `max_num_ref_frames`). Without a VUI: VUI flag 1, eight zero bits, then the
 same. Stop bit, zero bits, emulation bytes. The new set goes into the
-description, into recordings, and in place of the set inside the stream. If a B
+description and in place of the set inside the stream; a recording keeps the
+camera's own set, so that the film in it is untouched. If a B
 slice appears later, the stream's own set is sent again with a new description
 and the stream is marked *reordered*. **H.265 is left as it is**: it always says
 how much it reorders. Test vectors (the first is what a real camera's light
@@ -4978,7 +4979,8 @@ mdat  the pictures, then the sound
   0xFFFF, then `avcC` or `hvcC`. Sound: AAC goes in as it comes; G.711, G.726
   and L16 become 16-bit samples with the entry `sowt`: 6 zero bytes, 1, 8 zero
   bytes, channels, 16, 0, 0, rate << 16. It plays everywhere we tried; `ipcm`
-  was silent in one engine without an error.
+  was silent in one engine without an error. A JPEG stream is `mp4v` with an
+  `esds` of object type 0x6C. Opus has no place in it: the clip is made without.
 * **Finishing**: write a second `moov` at the end, without `mvex`, with
   durations and full tables (`stts`, `stss` for key pictures, `stsc`, `stsz`,
   `co64`: one chunk for each piece and track); sync. Then overwrite `free` with
@@ -4988,7 +4990,9 @@ mdat  the pictures, then the sound
   that is not whole, build the tables, finish.
 * **Time** comes from the stream's own clock, `created` from ours. In a lost
   stretch the last picture stands until the next; over 30 s, or when the
-  parameter set changes, a new part begins. Never an invented picture.
+  parameter set changes, a new part begins. Never an invented picture. For film
+  of a recorder the moments of filming count too: a recorder leaves its holes
+  out. A clip that never had a picture is *Empty* and its file goes.
 
 ### `.dav` (S4 reads it; *project*, *measured* with files of our own)
 
@@ -5015,7 +5019,24 @@ height/8); 0x83 (4: channels, codec, index of the rate; 0x0E A-law, 0x0A and
 0x96, 0xA0, 0xB2, 0xB4 are 4; anything else: skip the rest. Rates by index:
 8000, 4000, 8000, 11025, 16000, 20000, 22050, 32000, 44100, 48000, 96000,
 192000,
-64000. Encrypted recordings exist: then say so.
+64000. The file does not say in which zone its time is: whoever opens it does. A
+hole over 10 s is not waited through; the picture behind it says so. Encrypted
+recordings exist: 26 pictures in a row that are none are said to be unreadable
+and *most likely* encrypted. AAC is taken out of heads of its own (ADTS);
+assumed, for no such file was seen.
+
+### What cameras do with RTSP (S4; *std*, *project*)
+
+* An address a device names (`Content-Base`, `a=control`) gives its path and
+  query only, for the connection that stands. A redirect to the same place is
+  followed once; one to another host is *Elsewhere*, and the login stays here.
+* A used-up challenge often comes without `stale`. So a second 401 is a refusal
+  only if the login was not taken before; "no such stream" behind a signed
+  question means that it was.
+* A picture of I slices alone behind a recovery point of 0 counts as whole in
+  H.264: some cameras send no other.
+* A camera that writes `a=sendonly` at its *pictures* means itself; then the
+  word says nothing of its sound either.
 
 ### Film from a recorder that follows the standard (S4, S17; *std*)
 

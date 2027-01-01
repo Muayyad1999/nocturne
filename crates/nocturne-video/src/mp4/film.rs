@@ -107,7 +107,7 @@ impl<F: Read + Seek> Film<F> {
                 unit.track = number as u8;
                 unit.filmed = self
                     .created
-                    .map(|created| created + TimeDelta::microseconds(unit.stream_us));
+                    .and_then(|at| at.checked_add_signed(TimeDelta::microseconds(unit.stream_us)));
                 return Ok(Some(unit));
             }
         }

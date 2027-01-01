@@ -254,8 +254,8 @@ mod tests {
     }
 
     /// Descriptions recorded from cameras of several makers, in the tests of
-    /// the retina project (MIT or Apache-2.0); only the addresses in them were
-    /// changed there.
+    /// the retina project (MIT, `tests/LICENSE-retina.txt`). The addresses in
+    /// them were changed there, and the serial number of one here.
     #[test]
     fn descriptions_recorded_from_cameras_are_read_as_they_are() {
         // Parameters before their coding is named, letters of any size, two

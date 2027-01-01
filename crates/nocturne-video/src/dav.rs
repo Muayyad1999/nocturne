@@ -4,8 +4,8 @@
 //! projects found (`docs/dev/features/video.md`, "`.dav`").
 //!
 //! [`Unpacker`] takes a file as it comes off the network; [`Film`] is a file on
-//! a disk, in which one can go back and forth. What is encrypted is said to be,
-//! and not guessed at.
+//! a disk, in which one can go back and forth. Pictures that are none for many
+//! frames on end are said to be unreadable, and what the reason mostly is.
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -46,6 +46,9 @@ const MAX_UNREADABLE: u32 = 25;
 /// costs a walk to where its tail should be, and a file made of nothing else
 /// would keep the disk busy for days.
 const MAX_FALSE: u32 = 10_000;
+/// Whole pictures whose place is remembered: a film of a day has some 90,000.
+/// Of more, every second one is forgotten, and again when that is not enough.
+const MAX_KEYS: usize = 1_000_000;
 
 /// The head of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,7 +484,8 @@ impl Unpacker {
             return Ok(());
         }
         Err(Error::NotRead(
-            "the pictures in this film cannot be read: the recorder has encrypted them".to_owned(),
+            "the pictures in this film cannot be read; most likely the recorder has encrypted them"
+                .to_owned(),
         ))
     }
 
@@ -599,7 +603,7 @@ impl<F: Read + Seek> Film<F> {
     fn look_through(&mut self, length: u64) -> Result<(), Error> {
         let mut at = 0;
         let mut begun = false;
-        let mut none = 0;
+        let (mut none, mut keys, mut every) = (0, 0_u64, 1);
         // Time is counted by the same hand that counts it while playing.
         let counter = &mut self.unpacker;
         while let Some(found) = find(&mut self.file, at, length)? {
@@ -638,7 +642,18 @@ impl<F: Read + Seek> Film<F> {
             let before = counter.line;
             counter.line.step(head.second, head.millis);
             if head.kind == KEY {
-                self.keys.push((found, before, counter.line.place));
+                if keys.is_multiple_of(every) {
+                    self.keys.push((found, before, counter.line.place));
+                }
+                keys += 1;
+                if self.keys.len() >= MAX_KEYS {
+                    let mut number = 0;
+                    self.keys.retain(|_| {
+                        number += 1;
+                        number % 2 == 1
+                    });
+                    every *= 2;
+                }
             }
             self.first = self.first.or(counter.filmed());
             self.last = counter.filmed().or(self.last);

@@ -18,6 +18,11 @@ use crate::unpack::{Frame, Unpacker};
 /// it is taken for what was meant: the description names a wrong number.
 const MISNAMED: u32 = 50;
 
+/// So long film of the place before a jump can still be under way. What carries
+/// the old number after that comes from a recorder that does not count on, and
+/// is the film that was asked for.
+pub(super) const UNDER_WAY: Duration = Duration::from_secs(30);
+
 /// How far sound may lie beside the picture before it is moved, and up to
 /// where the two clocks are believed. Less than the first nobody sees; more
 /// than the second is no delay but a wrong clock.
@@ -116,9 +121,9 @@ pub(super) struct Reader {
     beside: bool,
     /// When the units under way were filmed, by their timestamps (film).
     moments: VecDeque<(u32, DateTime<Utc>)>,
-    /// The number of the request before the present one: packets that it asked
-    /// for are thrown away.
-    over: Option<u8>,
+    /// The number of the request before the present one, and when it was over:
+    /// packets that it asked for are thrown away.
+    over: Option<(u8, Instant)>,
     /// The timestamp of the last unit there is, and whether it was given out.
     last: Option<u32>,
     pub(super) finished: bool,
@@ -183,7 +188,7 @@ impl Reader {
     /// request that asked for what still comes.
     pub(super) fn jump(&mut self, over: u8) {
         self.unpacker.anew();
-        self.over = Some(over);
+        self.over = Some((over, Instant::now()));
         self.finished = false;
         self.last = None;
         self.moments.clear();
@@ -207,7 +212,10 @@ impl Reader {
         }
         self.odd.1 = 0;
         if let Some(replay) = packet.replay() {
-            if self.over == Some(replay.asked_by) {
+            if self
+                .over
+                .is_some_and(|(over, since)| over == replay.asked_by && arrived < since + UNDER_WAY)
+            {
                 return Ok(());
             }
             self.over = None;

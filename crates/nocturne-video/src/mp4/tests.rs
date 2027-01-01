@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 
-use super::boxes::Found;
+use super::boxes::{Found, Put, boxed, full};
 use super::*;
 use crate::camera::{Coding, Stream, h264};
 use crate::testkit::{Eye, small, watched};
@@ -386,6 +386,147 @@ fn a_hole_shows_the_last_picture_and_a_long_one_begins_another_film() {
     }
     let (_, made) = clip.finish().unwrap();
     assert_eq!((made.pictures, made.length.as_secs()), (5, 300));
+}
+
+#[test]
+fn a_last_picture_behind_a_hole_does_not_stand_as_long_as_the_hole() {
+    let units = units(H264, false, 51);
+    let mut clip = begun(&units);
+    for unit in &units[..50] {
+        assert!(clip.push(unit).unwrap());
+    }
+    assert!(clip.push(&later(&units[50], 20_000)).unwrap());
+    let (_, made) = clip.finish().unwrap();
+    // 51 pictures of 40 ms and the twenty seconds.
+    assert_eq!(made.length.as_millis() / 10, 2204);
+}
+
+#[test]
+fn sound_without_pictures_does_not_fill_the_memory() {
+    let units = units(H264, true, 30);
+    let sound = units.iter().rfind(|unit| unit.kind == Kind::Sound).unwrap();
+    let setup = description(&units, Kind::Key).unwrap();
+    let begin = |longest_gap| {
+        let start = Start {
+            longest_gap,
+            ..Start::new(noon())
+        };
+        let heard = description(&units, Kind::Sound);
+        let mut pieces = Pieces::new(start, &setup, heard.as_ref()).unwrap();
+        for unit in &units {
+            pieces.push(unit);
+        }
+        pieces
+    };
+    // Ten minutes of sound and not one picture: thirty seconds are kept.
+    let mut pieces = begin(Duration::from_secs(30));
+    for step in 1..15_000 {
+        pieces.push(&later(sound, step * 40));
+    }
+    let held = pieces.rest().len();
+    // A few pictures are among it.
+    assert!((16_000 * 30..16_000 * 40).contains(&held), "{held}");
+    // Where a day without a picture is no gap, the memory is the limit.
+    let mut pieces = begin(Duration::from_secs(86_400));
+    for step in 1..40_000 {
+        pieces.push(&Unit {
+            body: vec![0xd5; 320 * 8].into(),
+            ..later(sound, step * 320)
+        });
+    }
+    let held = pieces.rest().len();
+    assert!((16 << 20..17 << 20).contains(&held), "{held}");
+}
+
+#[test]
+fn a_stream_that_turns_out_to_be_reordered_keeps_its_times_from_there_on() {
+    let units = units(H264, false, 75);
+    let setup = |reordered| {
+        let said = description(&units, Kind::Key).unwrap();
+        Some(std::sync::Arc::new(Description { reordered, ..said }))
+    };
+    let mut clip = begun(&units);
+    let mut expected = Vec::new();
+    for (number, unit) in units.iter().enumerate() {
+        let mut unit = unit.clone();
+        // From the second whole picture on it is known: of each three behind
+        // it the first is shown last.
+        if number == 25 {
+            unit.description = setup(true);
+        }
+        if number >= 25 && number % 25 > 0 {
+            unit.stream_us += [2, -1, -1][(number % 25 - 1) % 3] * 40_000;
+        }
+        expected.push((unit.stream_us - units[0].stream_us + 500) / 1000);
+        assert!(clip.push(&unit).unwrap(), "the same film");
+    }
+    let read = read(clip.finish().unwrap().0.into_inner());
+    let places = read.iter().map(|unit| (unit.stream_us + 500) / 1000);
+    assert!(expected.windows(2).any(|two| two[0] > two[1]));
+    for (place, expected) in places.zip(expected) {
+        assert!((place - expected).abs() <= 1, "{place} {expected}");
+    }
+}
+
+/// Every film of these is opened and read to its end, by a build in which a
+/// number that is too large ends the program.
+#[test]
+fn numbers_without_measure_in_an_index_end_no_program() {
+    let units = units(H264, true, 60);
+    let (pieces, ends) = in_pieces(&units);
+    let all = read(pieces.clone()).len();
+    let mut finished = Cursor::new(pieces.clone());
+    finish(&mut finished).unwrap();
+    let finished = finished.into_inner();
+    let patched = |file: &[u8], name: &[u8; 4], places: &[(usize, u32)]| {
+        let mut file = file.to_vec();
+        let at = file.windows(4).rposition(|four| four == name).unwrap() + 4;
+        for &(place, value) in places {
+            file[at + place..][..4].copy_from_slice(&value.to_be_bytes());
+        }
+        file
+    };
+    // A piece in the year 292,000,000.
+    let late = patched(&pieces, b"tfdt", &[(4, 0x7fff_ffff), (8, 0xffff_0000)]);
+    assert!(read(late.clone()).iter().any(|unit| unit.filmed.is_none()));
+    finish(&mut Cursor::new(late)).unwrap();
+    // Four billion samples, each four billion ticks long, in one chunk. The
+    // sound is the last track.
+    let most = u32::MAX;
+    let long = patched(&finished, b"stts", &[(8, most), (12, most)]);
+    let long = patched(&long, b"stsz", &[(8, most)]);
+    let long = patched(&long, b"stsc", &[(4, 1), (12, most)]);
+    let mut film = Film::open(Cursor::new(long)).unwrap();
+    film.go_to(i64::MAX);
+    film.go_to(3_000_000);
+    while let Ok(Some(_)) = film.next_unit() {}
+
+    // Samples that were counted together, and then a piece that tells them
+    // apart: nothing of that piece can be believed.
+    let (good, _) = ends[ends.len() - 1];
+    for flags in [0x201, 0x101, 0x001] {
+        let mut mixed = pieces[..good].to_vec();
+        boxed(&mut mixed, *b"moof", |out| {
+            full(out, *b"mfhd", 0, 0, |out| out.u32(99));
+            boxed(out, *b"traf", |out| {
+                // And with no field at all, other values for all of them.
+                full(out, *b"tfhd", 0, 0x02_0018, |out| {
+                    [2, 1, 4].into_iter().for_each(|value| out.u32(value));
+                });
+                full(out, *b"trun", 0, flags, |out| {
+                    out.u32(1);
+                    out.u32(0);
+                    if flags != 1 {
+                        out.u32(4);
+                    }
+                });
+            });
+        });
+        boxed(&mut mixed, *b"mdat", |out| out.zeros(8));
+        assert_eq!(read(mixed.clone()).len(), all, "{flags:x}");
+        let made = finish(&mut Cursor::new(mixed)).unwrap();
+        assert_eq!(made.pictures, 60);
+    }
 }
 
 #[test]

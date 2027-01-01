@@ -292,7 +292,7 @@ mod tests {
     }
 
     /// Answers recorded from cameras of several makers, in the tests of the
-    /// client `retina` (MIT or Apache-2.0); shortened.
+    /// client `retina` (MIT, `tests/LICENSE-retina.txt`); shortened.
     #[test]
     fn answers_are_read_as_cameras_write_them() {
         let setup = read(

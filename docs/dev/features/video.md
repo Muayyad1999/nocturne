@@ -23,8 +23,8 @@ uses as well.
 **What it was tried with.** ffmpeg 6.1.1 in both directions, and its own test
 camera. **No real camera, recorder or file of one has been seen by this crate.**
 The only words of real ones in its tests are a few answers, descriptions and one
-parameter set that the open project `retina` (MIT or Apache-2.0) recorded; each
-stands there with that source. Where a rule below comes from what devices are
+parameter set that the open project `retina` recorded; each stands there with
+that source, and the licence in `tests/LICENSE-retina.txt`. Where a rule below comes from what devices are
 reported to do, it is a report.
 
 ## Contract
@@ -78,12 +78,16 @@ of those a stream can break.
 | an address | 2 KiB | the stream is not offered, and the sentence says so |
 | a description (SDP) · tracks · formats of a track | 64 KiB · 16 · 16 | the first ends it; the others are left out |
 | a unit | 8 MiB | the picture is dropped, and the next whole one awaited |
-| a picture | 64,000,000 points | *TooLarge*, before any byte of it is handed on |
+| a picture | 64,000,000 points, 16,888 on a side | *TooLarge*, before any byte of it is handed on |
 | bytes that are no RTSP, in a row | 1,000,000 | *Garbled*; the connection ends |
 | a parameter set · picture sets | 4 KiB · 64 | passed over |
 | a document of metadata | 1 MiB | passed over |
-| waiting for whoever reads | 16 MiB | the camera is not read until there is room |
+| units that come while an answer is awaited | 16 MiB | the rest is left out and counts as missing |
+| what waits to be written to a camera that takes nothing | 64 KiB | what is said into it, reports and signs of life are left out |
+| what a clip holds before it is written: pictures · sound while no picture comes | 16 MiB · 16 MiB and the longest gap | a piece is written · the sound is left out |
+| pictures and units of sound in a clip of ours | 9,000,000 | the next whole picture begins another |
 | beginnings of `.dav` frames that are none | 10,000 | the file is *too badly damaged* |
+| whole pictures of a `.dav` file whose place is remembered | 1,000,000 | every second one is forgotten, and a jump lands a little earlier |
 | a film file · its index · pictures and units in it | 8 GB · 256 MiB · 10,000,000 | said, and nothing of it is read |
 
 | Waits | For |
@@ -264,7 +268,8 @@ height/8); 0x83 (4: channels, codec, index of the rate; 0x0E A-law, 0x0A and
   `gap_before` and its own moment. So a file with a hole becomes two clips.
 * AAC lies in frames with their own heads (ADTS). *assumed*: no file was seen.
 * **Encrypted recordings exist.** When 26 pictures in a row hold nothing that
-  can be one, the film is said to be encrypted. Nothing is tried on it.
+  can be one, the film is said to be unreadable and most likely encrypted: a
+  guess, and worded as one. Nothing is tried on it.
 
 ## Film from a recorder that follows the standard
 
@@ -277,7 +282,9 @@ forwards. `Frames: intra` or `intra/4000`. `Immediate: yes`: jump and drop what
 is under way. The first packet of a picture carries the extension **0xABAC**,
 length 3: 64 bits NTP time, then the bits C (key), E (end of a stretch), D (a
 gap lies before), T (nothing more), then the low byte of the `PLAY`'s `CSeq`, by
-which pictures of an older question are told from those of the new one. Answers
+which pictures of an older question are told from those of the new one (for 30 s
+after a jump; a recorder that writes the old number longer does not count on).
+Answers
 can wait behind film nobody read: while waiting for one, what comes is kept, up
 to 16 MiB.
 
@@ -289,7 +296,8 @@ what comes is a stream like any other.
 *std* (ONVIF Streaming Specification, "Back channel"). `Require:
 www.onvif.org/ver20/backchannel` in `DESCRIBE`, `SETUP`, `PLAY`, `TEARDOWN`;
 `551` is *not offered*. The answer holds one more sound section with
-`a=sendonly`, written from our side. One of its formats is taken (G.711
+`a=sendonly`, written from our side. (A camera that writes the word at its
+pictures means itself, and then it says nothing of its sound either.) One of its formats is taken (G.711
 or L16, 8 kHz, one channel), and nothing is sent before the 200 to `PLAY`. Packets of 20 ms,
 160 bytes, marker on the first after a pause, our own source number, real pace;
 silence is not sent. `say` takes samples of 16 bits at 8 kHz and holds at most a
@@ -313,7 +321,9 @@ it is, so a test can tell a live picture from an old one.
 writes H.264 and H.265 that are legal and were not encoded: a whole picture of
 raw blocks, then pictures of *nothing changed* blocks and raw ones where
 something did change. No crate that ships may switch this on, until the owner
-has decided what sending them takes in patent licences.
+has decided what sending them takes in patent licences: a build for release with
+this feature does not compile, and a test reads every manifest of the workspace
+(`no_manifest_of_the_product_switches_the_other_writers_on`).
 
 * **H.264** (fields in order; ue, se are Exp-Golomb). SPS: `66, 0xE0, level,
   ue0, ue0, ue2 (order type 2), ue1 (one reference), 0, ue(w−1), ue(h−1), 1, 1,

@@ -12,7 +12,7 @@ use super::pieces::{FILM_CLOCK, Head, Tables, film_head};
 /// Pictures and units of sound in all tracks together: a day and a night at 50
 /// pictures and 50 units of sound a second. Plain samples are not counted one
 /// by one.
-const MAX_SAMPLES: usize = 10_000_000;
+pub(super) const MAX_SAMPLES: usize = 10_000_000;
 /// The index of such a film, and the head of one piece.
 const MAX_INDEX: u64 = 256 * 1024 * 1024;
 const MAX_PIECE_HEAD: u64 = 16 * 1024 * 1024;
@@ -155,7 +155,8 @@ impl Index {
             let values = (usual.u32()?, usual.u32()?, usual.u32()?);
             if let Some(track) = self.tracks.iter_mut().find(|track| track.number == number) {
                 track.usual = values;
-                if !track.pictures && values.0 > 0 && values.1 > 0 && track.samples.is_empty() {
+                let plain = !track.pictures && values.0 > 0 && values.1 > 0;
+                if plain && track.samples.is_empty() && track.chunks.is_empty() {
                     track.alike = Some((values.0, values.1));
                 }
             }
@@ -440,7 +441,7 @@ impl Track {
     /// How long so many samples last.
     fn length(&self, first: usize, count: u32) -> i64 {
         match self.alike {
-            Some((length, _)) => i64::from(length) * i64::from(count),
+            Some((length, _)) => i64::from(length).saturating_mul(count.into()),
             None => self.samples[first..][..count as usize]
                 .iter()
                 .map(|sample| i64::from(sample.length))
@@ -472,9 +473,16 @@ impl Track {
         let first_flags = (flags & 4 != 0).then(|| run.u32());
         let each = flags & 0xf00;
         let first = self.samples.len();
-        let size = if let (Some((_, size)), 0) = (self.alike, each) {
-            u64::from(size) * u64::from(count)
+        let alike = self.alike == Some((usual.0, usual.1)) && each == 0;
+        let size = if alike {
+            u64::from(usual.1) * u64::from(count)
         } else {
+            // Samples that were counted together cannot be told apart
+            // afterwards. No program begins with one way and goes on with the
+            // other.
+            if self.alike.is_some() && !self.chunks.is_empty() {
+                return None;
+            }
             self.alike = None;
             let fields = (each.count_ones() * 4) as usize;
             if count as usize > room || run.0.len() < count as usize * fields {
@@ -539,7 +547,9 @@ impl Track {
         for (number, chunk) in self.chunks.iter().enumerate() {
             let next = self.chunks.get(number + 1).map(|next| next.at);
             let hole = next.map_or(0, |next| {
-                (next - chunk.at - self.length(chunk.first, chunk.count)).max(0) as u32
+                let length = self.length(chunk.first, chunk.count);
+                let hole = (next - chunk.at).saturating_sub(length).max(0);
+                u32::try_from(hole).unwrap_or(u32::MAX)
             });
             match self.alike {
                 Some((length, _)) => {
@@ -597,7 +607,8 @@ impl Track {
         full(out, *b"stsz", 0, 0, |out| match self.alike {
             Some((_, size)) => {
                 out.u32(size);
-                out.u32(self.chunks.iter().map(|chunk| chunk.count).sum());
+                let counts = self.chunks.iter().map(|chunk| chunk.count);
+                out.u32(counts.fold(0, u32::saturating_add));
             }
             None => {
                 out.u32(0);
@@ -626,7 +637,9 @@ impl Runs {
     fn add(&mut self, count: u32, value: u32) {
         match self.0.last_mut() {
             _ if count == 0 => {}
-            Some(last) if last.1 == value => last.0 += count,
+            Some(last) if last.1 == value && last.0.checked_add(count).is_some() => {
+                last.0 += count;
+            }
             _ => self.0.push((count, value)),
         }
     }

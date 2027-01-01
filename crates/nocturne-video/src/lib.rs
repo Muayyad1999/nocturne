@@ -2,6 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+// Nothing that goes out of the house sends H.264 or H.265 until the owner has
+// decided what that takes in patent licences. What goes out is built for
+// release, so such a build with the writers in it does not come to be, whoever
+// switched the feature on.
+#[cfg(all(feature = "testing", not(any(test, debug_assertions))))]
+compile_error!("the feature `testing` of nocturne-video is for tests and never for a release");
+
 mod address;
 mod bits;
 mod clock;

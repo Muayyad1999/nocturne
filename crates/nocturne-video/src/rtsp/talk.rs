@@ -137,14 +137,7 @@ impl Talk {
         out.put_slice(&[b'$', self.channel]);
         out.put_u16((rtp::HEAD + sound.len()) as u16);
         let mut head = Vec::with_capacity(rtp::HEAD);
-        rtp::write(
-            &mut head,
-            begins,
-            self.kind,
-            number,
-            ticks,
-            self.source,
-        );
+        rtp::write(&mut head, begins, self.kind, number, ticks, self.source);
         out.put_slice(&head);
         out.put_slice(&sound);
     }

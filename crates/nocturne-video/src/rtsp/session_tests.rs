@@ -12,6 +12,7 @@ use nocturne_transport::digest::Algorithm;
 use super::*;
 use crate::Kind;
 use crate::camera::{Camera, Coding, Fault, Guard, Large, Lock, Setup, Stream, h264};
+use crate::rtsp::reader::UNDER_WAY;
 use crate::testkit::{Eye, small};
 
 const H264: Coding = Coding::H264(h264::Says::InOrder);
@@ -283,7 +284,11 @@ async fn stingy(mut io: DuplexStream, realm: &'static str) -> Vec<String> {
                 ("200 OK", lines.to_owned())
             }
         };
-        heard.push(format!("{} {}", &code[..3], first.split(' ').next().unwrap()));
+        heard.push(format!(
+            "{} {}",
+            &code[..3],
+            first.split(' ').next().unwrap()
+        ));
         let answer = format!("RTSP/1.0 {code}\r\nCSeq: {number}\r\n{lines}");
         if io.write_all(answer.as_bytes()).await.is_err() {
             return heard;
@@ -314,7 +319,8 @@ async fn who_was_let_in_and_found_nothing_there_was_let_in() {
 
 #[tokio::test(start_paused = true)]
 async fn what_a_camera_calls_itself_is_shown_clean_and_without_our_login() {
-    let (url, _) = Address::take_apart("rtsp://192.0.2.64/user=operator_password=Winter26_x=1").unwrap();
+    let (url, _) =
+        Address::take_apart("rtsp://192.0.2.64/user=operator_password=Winter26_x=1").unwrap();
     for (realm, shown) in [
         ("Yard\u{202e}etag\t 4", Some("Yardetag 4")),
         ("no Winter26", None),
@@ -870,6 +876,12 @@ async fn what_was_asked_for_before_the_jump_is_known_by_its_number() {
     assert_eq!(packet(&mut reader, 9, 5), [9]);
     // From there on the number may be anything.
     assert_eq!(packet(&mut reader, 10, 4), [10]);
+    // A recorder that writes the same number for ever is believed after a
+    // while: nothing would be seen of it otherwise, and nobody told why.
+    reader.jump(4);
+    assert_eq!(packet(&mut reader, 11, 4), []);
+    tokio::time::advance(UNDER_WAY).await;
+    assert_eq!(packet(&mut reader, 12, 4), [12]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1043,8 +1055,62 @@ async fn the_camera_that_ships_sends_jpeg_and_nothing_else() {
             assert_eq!(description.codec, crate::Codec::Jpeg);
         }
     }
-    // The other writers are behind a feature that no manifest of the product
-    // switches on.
+}
+
+/// Where a manifest switches the writers of H.264 and H.265 on for more than
+/// its tests: the numbers of the lines. A dependency can stand in one line, in
+/// several, or as a section of its own, and a feature can name another crate's.
+fn switches(manifest: &str) -> Vec<usize> {
+    let (mut tests, mut ours, mut found) = (false, false, Vec::new());
+    for (line, number) in manifest.lines().zip(1..) {
+        let line = line.split('#').next().unwrap_or_default();
+        if line.starts_with('[') {
+            tests = line.contains("dev-dependencies");
+            ours = line.contains("nocturne-video");
+        } else if let Some((name, _)) = line.split_once('=') {
+            // In a section of ours every line is of it.
+            ours = line.contains("nocturne-video") || ours && !name.contains("nocturne-");
+        }
+        let all = line.contains("nocturne-video/") || line.contains("nocturne-video?/");
+        if !tests && ours && line.contains("testing\"") || !tests && all && line.contains("testing")
+        {
+            found.push(number);
+        }
+    }
+    found
+}
+
+#[test]
+fn no_manifest_of_the_product_switches_the_other_writers_on() {
+    for (manifest, lines) in [
+        (
+            "[dependencies]\nnocturne-video = { workspace = true, features = [\"camera\"] }",
+            0,
+        ),
+        (
+            "[dependencies]\nnocturne-video = { path = \"x\", features = [\"camera\", \"testing\"] }",
+            1,
+        ),
+        (
+            "[dependencies.nocturne-video]\nworkspace = true\nfeatures = [\"testing\"]",
+            1,
+        ),
+        (
+            "[dependencies]\nnocturne-video = { features = [\n  \"testing\",\n] }",
+            1,
+        ),
+        ("[features]\nlab = [\"nocturne-video/testing\"]", 1),
+        (
+            "[dev-dependencies]\nnocturne-video = { workspace = true, features = [\"testing\"] }",
+            0,
+        ),
+        (
+            "[dependencies]\nnocturne-video = \"1\"\nnocturne-app = { features = [\"testing\"] }",
+            0,
+        ),
+    ] {
+        assert_eq!(switches(manifest).len(), lines, "{manifest}");
+    }
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut manifests: Vec<_> = std::fs::read_dir(&crates)
         .unwrap()
@@ -1058,15 +1124,7 @@ async fn the_camera_that_ships_sends_jpeg_and_nothing_else() {
             continue;
         };
         read += 1;
-        // Tests may have it: they are not shipped.
-        let mut tests = false;
-        for line in text.lines() {
-            if line.starts_with('[') {
-                tests = line.contains("dev-dependencies");
-            }
-            let switches = line.contains("nocturne-video") && line.contains("\"testing\"");
-            assert!(tests || !switches, "{}: {line}", manifest.display());
-        }
+        assert_eq!(switches(&text), [0; 0], "{}", manifest.display());
     }
     assert!(read > 20, "{read} manifests");
 }
