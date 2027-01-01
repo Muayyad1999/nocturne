@@ -1,0 +1,58 @@
+[
+ {
+  "name": "a root's frame shares the fate of its first station's",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": ".and_then(|run| run.peers.iter().find(|peer| peer.link == link))",
+  "new": ".and_then(|run| run.peers.first().filter(|_| link > 0))",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan shows a root at the power it is set to and not at what its country allows",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "signal_cdb: settings.power_cdb(channel) - loss_cdb(loss),",
+  "new": "signal_cdb: i64::from(settings.tx_power) * 100 - loss_cdb(loss),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a lost copy kills the whole probe",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "                Why::CopyLost\n",
+  "new": "                Why::Fatal\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a probe does not try again after a lost copy",
+  "file": "crates/nocturne-netsim/src/sim/probe.rs",
+  "old": "Some((Why::ArpPending | Why::CopyLost, ..))",
+  "new": "Some((Why::ArpPending, ..))",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a probe forgets that it saw a copy get lost",
+  "file": "crates/nocturne-netsim/src/sim/probe.rs",
+  "old": "if !(copy_lost && waits) {",
+  "new": "if !(copy_lost && waits && false) {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a lost frame names the radio that sent it",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "self.nodes.get(&peer).map_or(\"\"",
+  "new": "self.nodes.get(&node_id).map_or(\"\"",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the air does not stop a frame",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "!self.lossless && link.is_radio() && !self.air_carries((node_id, port), link_id)",
+  "new": "false && link.is_radio() && !self.air_carries((node_id, port), link_id)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root is not told apart in the changes of its air",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": ".extend(self.air.heard.keys().chain(heard.keys()).copied());",
+  "new": ".extend(heard.keys().copied());",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
