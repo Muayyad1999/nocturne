@@ -60,7 +60,10 @@ loses the button or the panel and says so; it is never asked for what
   a radio, no device, credential or reading would help, so that is what the
   empty list says, and it offers no reading. Nor is one offered where a type
   can and no device is known to be of it: the engine would refuse it
-  (`anyToAsk` in `coverage.ts`).
+  (`anyToAsk` in `coverage.ts`). Once two radios were paired by hand the list
+  is not empty, and the same sentence stands above it and on the page of the
+  link. A link of which neither radio was read is said to be that, and not
+  "read and recorded" nor seen from one end.
 * **A disabled button has its reason beside it, in sight.** It takes no focus,
   so a tooltip would never reach the keyboard. Neighbours one thing stops
   share the sentence.
@@ -102,7 +105,9 @@ loses the button or the panel and says so; it is never asked for what
 * **A reading is followed to its end.** It is a job, it can take minutes, a
   read that failed is announced by no event, and nothing else on screen tells
   of a job: its button is busy until then, says how far it is, says how it
-  ended, and the page is read again.
+  ended, and the page is read again. One that worked for no device is a job
+  that failed and has its result all the same: the reason is taken from there,
+  since the job says only how many failed.
 * **An hour nobody read is not a quiet hour.** The strip has five kinds and
   never merges two of them (`week.ts`). An hour in which the link moved is an
   average of two channels and counts as neither.
