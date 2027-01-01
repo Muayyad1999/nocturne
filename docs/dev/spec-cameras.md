@@ -186,7 +186,7 @@ refused, needs_login, closed, timeout, not_asked, broken, not_supported`).
 document, whose list stays closed: `collect::note(app, device_id, topic, word,
 why?, value)` and `collect::noted(app, device_id?, topic)`, a table
 `readings {device_id, topic, at, word, why?, value, before}`, announced by the
-`collect.updated` that exists, with the topic in it. A failed reading keeps the
+`collect.updated` that exists, as `{device_id, kinds: [], topic, at, source}`. A failed reading keeps the
 last value and says since when it is the last. Discovery takes `cam.facts` and
 `cam.channels` from there, through the core and not from this feature. What
 `cam.facts` says is written as `Kind::Facts` as well, so that the device's page,
@@ -1105,8 +1105,8 @@ recorder sends a moving grey picture for a camera that is gone, so through a
 recorder the word is never plain *Live*: it is "Live from NVR-1, asked 12 s
 ago", the age of what it last said about this channel. That is what it pushes
 by itself where its make does so (`no_signal` with the number of the channel),
-else a question every 30 s,
-and one at once when size or rate of the pictures jumps.
+else a question every 30 s, and one at once when size or rate of the pictures
+jumps.
 
 ### The media channel (contract)
 
