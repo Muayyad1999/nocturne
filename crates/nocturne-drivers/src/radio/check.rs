@@ -275,24 +275,34 @@ impl Stack<'_> {
                     );
                 }
             }
-            if let Some(cap) = &rule.cap
-                && crate::parse::field_name(&cap.property).is_empty()
-            {
-                self.problem(
-                    "single_peer.cap.property",
-                    "name the property the listing prints",
-                );
+            if let Some(cap) = &rule.cap {
+                if crate::parse::field_name(&cap.property).is_empty() {
+                    self.problem(
+                        "single_peer.cap.property",
+                        "name the property the listing prints",
+                    );
+                }
+                if cap.equals == 0 {
+                    self.problem(
+                        "single_peer.cap.equals",
+                        "a cap of 0 is no limit or no station at all; give what the device prints when it takes one station",
+                    );
+                }
             }
         }
         for (written, layout) in &stack.layout {
-            // The control channel is one of the 20 MHz pieces of the whole.
+            // The control channel is one of the 20 MHz pieces of the whole, so
+            // the offset goes in steps of 20 from one end to the other; or the
+            // platform configures the centre itself, and there is none.
             let most = layout.width.saturating_sub(20) / 2;
+            let offset = layout.offset.unsigned_abs();
+            let a_piece = offset == 0 || (offset <= most && (most - offset) % 20 == 0);
             if written.trim().is_empty() {
                 self.problem(
                     "layout",
                     "a width as the configuration writes it is not empty",
                 );
-            } else if layout.width == 0 || layout.offset.unsigned_abs() > most {
+            } else if layout.width == 0 || !a_piece {
                 self.problem(
                     &format!("layout.{written}"),
                     format!(
@@ -605,6 +615,14 @@ impl Stack<'_> {
                 .match_indices(&place)
                 .all(|(at, _)| inside_quotes(&command[..at]));
             let active = if in_quotes { IN_QUOTES } else { BARE };
+            // A comma is what a list is made of. In a radio's name it makes two
+            // of one, and the line would be about both, quoted or not.
+            if matches!(name, INTERFACE | "default_name") && admits_char(&value, name, ',') {
+                let text = format!(
+                    "`{place}` may hold ',' by its pattern `{pattern}`, and `a,b` names two radios; keep it out of the pattern"
+                );
+                self.problem(key, text);
+            }
             if let Some(found) = active.chars().find(|ch| admits_char(&value, name, *ch)) {
                 let advice = if in_quotes {
                     "which means something between double quotes"
@@ -789,23 +807,14 @@ impl Stack<'_> {
         self.roles("unverified.reads", &stack.unverified.reads);
         for (operation, roles) in &stack.unverified.operations {
             let key = format!("unverified.operations.{operation}");
-            let has = match operation.as_str() {
-                "allowed" => stack.allowed.is_some(),
-                "effective_scan_list" => stack.effective_scan_list.is_some(),
-                "set_channel" => changes(stack).is_some_and(|change| change.set_channel.is_some()),
-                "set_scan" => changes(stack).is_some_and(|change| change.set_scan.is_some()),
-                "config_check" => stack.line.is_some() && stack.line_parser.is_some(),
-                "single_peer" => stack.single_peer.is_some(),
-                "guard" => {
-                    self.problem(
-                        &key,
-                        "the guard is no stack's: say it in `radio.guard.unverified`",
-                    );
-                    continue;
-                }
-                survey => stack.survey.iter().any(|given| given.id == survey),
-            };
-            if !has {
+            if operation == "guard" {
+                self.problem(
+                    &key,
+                    "the guard is no stack's: say it in `radio.guard.unverified`",
+                );
+                continue;
+            }
+            if !stack.has_operation(operation) {
                 self.problem(&key, "this stack has no such operation to check");
             }
             if roles.is_empty() {
@@ -833,10 +842,6 @@ impl Stack<'_> {
             }
         }
     }
-}
-
-fn changes(stack: &RadioStack) -> Option<&Changes> {
-    stack.change.as_ref()
 }
 
 /// The `radio.guard` block being checked.
@@ -950,6 +955,13 @@ impl Guard<'_> {
                     )
                 };
                 self.problem(&key, text);
+            }
+            // The device runs it with nobody watching, and the line that arms
+            // it holds it between quotes, where the policy may not look.
+            if let Some(verdict) = self.judge(line)
+                && verdict.class > CommandClass::Change
+            {
+                self.problem(&key, format!("no revert may hold it: {}", verdict.reason));
             }
         }
         let undone: Vec<usize> = (0..body.len())

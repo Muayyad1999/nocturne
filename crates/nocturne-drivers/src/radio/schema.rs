@@ -146,11 +146,15 @@ pub struct SinglePeer {
     pub cap: Option<StationCap>,
 }
 
+/// Both are required: a cap that was left out would read as 0, which many
+/// devices print for "no limit", and a master of many would pass for one of
+/// one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct StationCap {
     /// The property as the device prints it in the step that lists the stack.
     pub property: String,
+    /// What it prints when one station is all the master takes.
     pub equals: u32,
 }
 
@@ -229,7 +233,16 @@ pub struct ScanList {
 
 impl ScanListSpec {
     pub fn read(&self, list: &str) -> ScanList {
-        let number = whole(&self.number).ok();
+        self.read_with(self.number_pattern().as_ref(), list)
+    }
+
+    /// What an entry that is a plain frequency matches, to be compiled once for
+    /// all the radios of a listing.
+    pub(super) fn number_pattern(&self) -> Option<Regex> {
+        whole(&self.number).ok()
+    }
+
+    pub(super) fn read_with(&self, number: Option<&Regex>, list: &str) -> ScanList {
         let mut read = ScanList::default();
         let entries = match self.split.as_str() {
             "" => vec![list],
@@ -237,7 +250,6 @@ impl ScanListSpec {
         };
         for entry in entries.into_iter().map(str::trim) {
             let plain = number
-                .as_ref()
                 .filter(|number| number.is_match(entry))
                 .and_then(|_| entry.parse().ok());
             match plain {
@@ -466,14 +478,31 @@ pub struct Leftover {
 }
 
 impl RadioStack {
-    /// Whether an operation has not been checked on radios of this role. The
-    /// operations are `allowed`, `effective_scan_list`, each survey by its id,
-    /// `set_channel`, `set_scan`, `config_check` and `single_peer`; the guard
-    /// belongs to no stack ([`Profile::radio_guard_unverified`]).
+    /// Whether the stack has what an operation is made of. The operations are
+    /// `allowed`, `effective_scan_list`, each survey by its id, `set_channel`,
+    /// `set_scan`, `config_check` and `single_peer`; the guard belongs to no
+    /// stack ([`Profile::radio_guard_unverified`]).
+    pub fn has_operation(&self, operation: &str) -> bool {
+        let change = self.change.as_ref();
+        match operation {
+            "allowed" => self.allowed.is_some(),
+            "effective_scan_list" => self.effective_scan_list.is_some(),
+            "set_channel" => change.is_some_and(|change| change.set_channel.is_some()),
+            "set_scan" => change.is_some_and(|change| change.set_scan.is_some()),
+            "config_check" => self.line.is_some() && self.line_parser.is_some(),
+            "single_peer" => self.single_peer.is_some(),
+            survey => self.survey.iter().any(|given| given.id == survey),
+        }
+    }
+
+    /// Whether an operation has not been checked on radios of this role.
     ///
-    /// Nobody checked an operation on a radio that is neither end.
+    /// Nobody checked an operation on a radio that is neither end, and nothing
+    /// vouches for one that the stack does not have: an answer of "checked"
+    /// comes only from a stack that says how the thing is done.
     pub fn operation_unverified(&self, operation: &str, role: RadioRole) -> bool {
         role == RadioRole::Other
+            || !self.has_operation(operation)
             || self
                 .unverified
                 .operations

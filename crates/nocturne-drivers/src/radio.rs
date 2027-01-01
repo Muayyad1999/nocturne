@@ -45,7 +45,7 @@ use crate::profile::{CollectStep, Per, Platform, Profile, field_list, first_line
 
 pub(crate) use check::check_section;
 pub use operation::{AllowedRow, DeviceInstant, GuardEntry, Heard, ScanEntry};
-pub(crate) use rows::{capped, complete, listed};
+pub(crate) use rows::{capped, complete, listed, strip};
 pub use schema::*;
 
 /// The one value a `per: row` command takes, written `{interface}` in it.

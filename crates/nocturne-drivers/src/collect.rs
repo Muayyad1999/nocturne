@@ -807,6 +807,9 @@ impl Collector {
                 Ok(mut mapped) => {
                     for (row, capped) in mapped.rows.iter_mut().zip(&mapped.capped) {
                         names.canonicalise(row);
+                        if kind == Kind::Radio {
+                            radio::strip(platform, step, row);
+                        }
                         if let Some(stack) = step.lists_stack() {
                             row.insert("stack".into(), stack.into());
                             if kind == Kind::Radio {

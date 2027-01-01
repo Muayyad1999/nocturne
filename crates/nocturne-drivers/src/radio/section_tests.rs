@@ -594,6 +594,47 @@ async fn whether_a_master_serves_one_station_cannot_be_told_while_the_rule_is_un
     assert_eq!(only(&snapshot).single_peer, Some(false));
 }
 
+#[test]
+fn a_cap_on_the_stations_that_does_not_say_one_station_is_refused() {
+    let problems = refused(&with(
+        ROUTER,
+        "{property: max-station-count, equals: 1}",
+        "{property: max-station-count}",
+    ));
+    assert!(
+        problems[0].contains("missing field `equals`"),
+        "{problems:#?}"
+    );
+    one_problem(
+        "equals: 1",
+        "equals: 0",
+        "radio.stacks.wireless.single_peer.cap.equals",
+        "a cap of 0 is no limit",
+    );
+}
+
+#[tokio::test]
+async fn what_a_device_prints_under_a_name_of_the_model_does_not_pass_the_tables() {
+    // Without a `map` a step passes on all that was parsed.
+    let (before, after) = ROUTER.split_once("collect:\n").unwrap();
+    let (_, peers) = after.split_once("  radio_peers:\n").unwrap();
+    let all = format!(
+        "{before}collect:\n  radio:\n    - command: /interface wireless print detail\n      stack: wireless\n      parser: kv\n    - command: /interface wireless monitor {{interface}} once\n      stack: wireless\n      per: row\n      merge_on: interface\n      parser: colon\n  radio_peers:\n{peers}"
+    );
+    let listing = "0 interface=wlan1 mode=ap-bridge role=slave single-peer=yes";
+    let monitor = "state: running-ap\nsingle_peer: yes\nradar_wait: yes\nscan_numbers: 5180\n";
+    let snapshot = read(&all, listing, monitor).await;
+    let radio = only(&snapshot);
+    assert_eq!(radio.state.as_deref(), Some("running-ap"));
+    assert_eq!(radio.role, crate::model::RadioRole::Master);
+    assert_eq!(radio.radar_wait, Some(false));
+    // Its cap was not printed, and there is no scan list to take apart.
+    assert_eq!((radio.single_peer, &radio.scan_numbers), (None, &None));
+
+    let snapshot = read(&all, "0 interface=wlan1 role=slave", monitor).await;
+    assert_eq!(snapshot.radio, None, "a mode nobody read gives no role");
+}
+
 #[tokio::test]
 async fn a_field_a_refusal_tests_that_was_not_read_refuses() {
     // The rule about `managed_by` holds for a radio something manages, and says
@@ -868,6 +909,36 @@ fn no_value_can_bring_more_than_itself_into_a_command() {
 }
 
 #[test]
+fn a_radios_name_cannot_be_the_names_of_two() {
+    for (value, old, new, line) in [
+        (
+            "interface",
+            "interface: '^\\d*[A-Za-z_][A-Za-z0-9_.-]{0,31}$'",
+            "interface: '^\\d*[A-Za-z_][A-Za-z0-9_.,-]{0,31}$'",
+            "set {interface} frequency=",
+        ),
+        // Between quotes it is a list all the same.
+        (
+            "default_name",
+            "default_name: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$'",
+            "default_name: '^[A-Za-z0-9][A-Za-z0-9_.,-]{0,31}$'",
+            "set \\\"{default_name}\\\" frequency=",
+        ),
+    ] {
+        let named = with(ROUTER, "set {interface} frequency=", line);
+        load(&named);
+        let problems = refused(&with(&named, old, new));
+        let wanted = format!(
+            "radio.stacks.wireless.change.set_channel.lines[0]: `{{{value}}}` may hold ',' by its pattern"
+        );
+        assert!(
+            problems.iter().any(|problem| problem.starts_with(&wanted)),
+            "{problems:#?}"
+        );
+    }
+}
+
+#[test]
 fn an_operation_read_that_maps_a_field_its_row_lacks_is_refused_at_load() {
     for (old, new, at) in [
         (
@@ -1081,6 +1152,21 @@ fn a_label_is_one_stacks_and_one_roles() {
             "{operation}"
         );
     }
+    // Nor for a thing the stack does not say how to do.
+    let w60g = &profile.radio.stacks["w60g"];
+    for operation in [
+        "allowed",
+        "effective_scan_list",
+        "scan",
+        "set_channel",
+        "set_scan",
+        "config_check",
+        "single_peer",
+        "align",
+    ] {
+        assert!(w60g.operation_unverified(operation, Master), "{operation}");
+    }
+    assert!(wireless.operation_unverified("set-channel", Slave));
     assert!(profile.radio_guard_unverified(Master));
     assert!(!load(BRIDGE).profile.radio_guard_unverified(Master));
 }
@@ -1222,6 +1308,12 @@ fn a_table_that_contradicts_itself_or_says_nothing_is_refused() {
             "no channel 40 MHz wide",
         ),
         (
+            "width: 80, offset: 30}",
+            "width: 80, offset: 20}",
+            "stacks.wireless.layout.20/40/80mhz-Ceee",
+            "no channel 80 MHz wide has its centre 20 MHz",
+        ),
+        (
             "number: '^[0-9]{4,5}$'",
             "number: '\\S+'",
             "stacks.wireless.scan_list.number",
@@ -1274,6 +1366,21 @@ fn a_revert_that_could_run_twice_or_leave_no_mark_is_refused() {
         "radio.guard.body[1]",
         "is an entry by itself",
     );
+    // The line that arms it holds it between quotes, out of the policy's sight.
+    for (line, says) in [
+        ("/system reboot", "can take the device"),
+        (
+            "/interface wireless scan wlan1",
+            "takes the radio off the air",
+        ),
+    ] {
+        one_problem(
+            removes,
+            &format!("{removes}      - '{line}'\n"),
+            "radio.guard.body[1]",
+            says,
+        );
+    }
 }
 
 #[test]
