@@ -1,0 +1,128 @@
+[
+ {
+  "name": "two sockets: one of them is taken as the place",
+  "file": "crates/nocturne-cameras/src/place/near.rs",
+  "old": "            return Nearest::Two(first.clone(), (*second).clone());\n",
+  "new": "            return Nearest::On(first.clone());\n",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "somebody else's MAC address is the camera's",
+  "file": "crates/nocturne-cameras/src/place/near.rs",
+  "old": "            Some(owner) => return Nearest::Answered(owner.id.clone()),\n",
+  "new": "            Some(_) => Vec::new(),\n",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "a lab is asked as the real network",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "                params[\"lab_id\"] = json!(lab);\n",
+  "new": "                let _ = lab;\n",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "glass is copper",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "            if fibre(&interface.kind) {\n",
+  "new": "            if fibre(\"\") {\n",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "the last place of a crowd keeps its building",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "                others: u32::try_from(seen.others).unwrap_or(u32::MAX),\n",
+  "new": "                others: 0,\n",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "a step refused half way leaves what was written",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "        put_devices_back(app, &touched);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --test undo"
+ },
+ {
+  "name": "undo deletes what others hang on",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "[row.device.jump_device_id.as_deref(), box_of, recorder].contains(&Some(device_id))",
+  "new": "{\n                    let _ = (box_of, recorder);\n                    false\n                }",
+  "test": "cargo test -p nocturne-cameras --test undo"
+ },
+ {
+  "name": "monitoring switched off by an empty address is not written down",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "                Some(true) if device.monitor.enabled => Some(false),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --test undo"
+ },
+ {
+  "name": "every port read makes every page ask again",
+  "file": "crates/nocturne-cameras/src/changed.rs",
+  "old": "                ports_were_read(app);\n",
+  "new": "                tell(app, &[], What::Where);\n",
+  "test": "cargo test -p nocturne-cameras --test list"
+ },
+ {
+  "name": "a row that is refused still puts its password into the vault",
+  "file": "crates/nocturne-cameras/src/add/mod.rs",
+  "old": "    for at in drafts.iter().filter_map(|draft| draft.login) {\n",
+  "new": "    for at in 0..logins.len() {\n",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "SW-HQ-2 is a port of SW-HQ",
+  "file": "crates/nocturne-cameras/src/add/mod.rs",
+  "old": "        .is_none_or(|c| c.is_whitespace() || \"/:,(#;\".contains(c))\n",
+  "new": "        .is_none_or(|c| !c.is_alphanumeric())\n",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "what may be a login is shown",
+  "file": "crates/nocturne-cameras/src/import/mod.rs",
+  "old": "    (!text.contains([':', '%', '@']) || address::typed(&text).is_ok()).then_some(text)\n",
+  "new": "    Some(text)\n",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "N/A is a serial number",
+  "file": "crates/nocturne-cameras/src/import/mod.rs",
+  "old": "            .any(|word| cell.eq_ignore_ascii_case(word))\n",
+  "new": "            .any(|word| cell == word && word.is_empty())\n",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "a line of a million cells is laid out",
+  "file": "crates/nocturne-cameras/src/import/text.rs",
+  "old": "                if record.len() > MOST_COLUMNS {\n",
+  "new": "                if record.len() > usize::MAX - 1 {\n",
+  "test": "cargo test -p nocturne-cameras --lib import::text"
+ },
+ {
+  "name": "a count and its filter disagree",
+  "file": "crates/nocturne-cameras/src/list/mod.rs",
+  "old": "    a == b || a.to_lowercase() == b.to_lowercase()\n",
+  "new": "    a.eq_ignore_ascii_case(b)\n",
+  "test": "cargo test -p nocturne-cameras --test list"
+ },
+ {
+  "name": "locate.hosts forgets in which lab it was asked",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "search.locate(&query, params.lab_id.as_deref())",
+  "new": "search.locate(&query, None)",
+  "test": "cargo test -p nocturne-topology --lib many_hosts"
+ },
+ {
+  "name": "an address no switch lists by its MAC is never asked by its IP",
+  "file": "crates/nocturne-cameras/src/place/ask.rs",
+  "old": "        ip_of(device).filter(|_| !seen).into_iter().collect()\n",
+  "new": "        ip_of(device).filter(|_| !seen && false).into_iter().collect()\n",
+  "test": "cargo test -p nocturne-cameras --test place"
+ },
+ {
+  "name": "the short way of reading a MAC address forgets a sign",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "            if *byte != sign {\n",
+  "new": "            if *byte != sign && false {\n",
+  "test": "cargo test -p nocturne-topology --lib"
+ }
+]
