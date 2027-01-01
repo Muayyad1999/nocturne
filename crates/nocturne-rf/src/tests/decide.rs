@@ -3,7 +3,8 @@
 
 use super::fixtures::{
     AT, DAY, HOUR, achieving, candidates, ch, clean_now, facts, figure, fresh, link, list,
-    master_only, mbps, network, radio, scan, scored, share, slave_only, usage,
+    master_only, mbps, needing, needing_it_all, network, radio, scan, scored, share, slave_only,
+    usage,
 };
 use crate::{
     Candidate, Channel, Class, Coupling, Decision, End, EndInput, EngineInput, EvidenceSurvey,
@@ -996,6 +997,7 @@ fn harm_held_against_what_was_only_assumed_of_a_neighbour_says_so() {
     )
     .link;
     l2.id = "link-2".to_string();
+    l2.need = needing_it_all();
     l2.master.surveys = vec![scanned(stranger())];
     input.others = vec![OtherLink {
         link: l2,
@@ -1036,9 +1038,11 @@ fn harm_held_against_what_was_only_assumed_of_a_neighbour_says_so() {
         coupled_dbm: None,
         synchronised: false,
     }];
-    let need = &mut input.others[0].link.need;
-    need.committed_down_bps = Some(10e6);
-    need.committed_up_bps = Some(10e6);
+    input.others[0].link.need = NeedInput {
+        committed_down_bps: Some(10e6),
+        committed_up_bps: Some(10e6),
+        ..NeedInput::default()
+    };
     assumed(
         &input,
         &[
@@ -1057,6 +1061,81 @@ fn harm_held_against_what_was_only_assumed_of_a_neighbour_says_so() {
     l2.master.own.clear();
     l2.master.surveys = vec![fresh(usage("l2-m", End::Master, &[]))];
     assert_eq!(assumed(&input, &[]), 0.0);
+}
+
+#[test]
+fn harm_to_a_neighbour_whose_need_is_not_known_says_so() {
+    // T8 (b), whose proposal nothing holds, and edge to edge with 5795/40 a
+    // weak link of the operator's that nobody knows the need of: measured at
+    // both ends, its uplink runs at 39 Mbit/s. Beside this link it carries
+    // nothing. Held against the top rate of its table that is under a quarter
+    // of its need, and the move is proposed; held against the 30 Mbit/s its
+    // traffic would have shown, it is all of it, and there is no move.
+    let three_days = |end: End| {
+        vec![
+            t1_survey(end, 49, false, qualified(ch(5795, 40))),
+            t1_survey(end, 25, false, qualified(ch(5795, 40))),
+            t1_survey(end, 1, true, None),
+        ]
+    };
+    let mut input = t1();
+    input.achieved = achieving(0.58, 360e6);
+    input.link.master.surveys = three_days(End::Master);
+    input.link.slave.surveys = three_days(End::Slave);
+    let mut l2 = link(
+        ch(5825, 20),
+        vec![usage("l2-m", End::Master, &[])],
+        vec![usage("l2-s", End::Slave, &[])],
+    )
+    .link;
+    l2.id = "link-2".to_string();
+    l2.master.signal_dbm = Some(-85.0);
+    input.others = vec![OtherLink {
+        link: l2,
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    // Whether what each direction needs is known.
+    let with = |down: bool, up: bool| {
+        let mut input = input.clone();
+        let known = needing(30e6, 30e6);
+        input.others[0].link.need = NeedInput {
+            committed_down_bps: known.committed_down_bps.filter(|_| down),
+            committed_up_bps: known.committed_up_bps.filter(|_| up),
+            ..known
+        };
+        evaluate(&input)
+    };
+    for (down, up, named) in [
+        (false, false, "its need is not known"),
+        (true, false, "what its uplink needs is not known"),
+    ] {
+        let outcome = with(down, up);
+        let harm = scored(&outcome, ch(5795, 40)).harm;
+        assert!((harm - 0.225).abs() < 1e-9, "{harm}");
+        assert_eq!(outcome.decision, Decision::Proposal);
+        assert!(outcome.held_by.is_empty(), "{:?}", outcome.held_by);
+        assert_eq!(
+            outcome.assumed,
+            vec![format!("the harm to link link-2: {named}")]
+        );
+        assert!(outcome.trial);
+    }
+    let downlink = with(false, true);
+    assert_eq!(
+        scored(&downlink, ch(5795, 40)).assumed,
+        vec!["the harm to link link-2: what its downlink needs is not known".to_string()]
+    );
+
+    let known = with(true, true);
+    assert_eq!(scored(&known, ch(5795, 40)).harm, 1.0);
+    assert!(scored(&known, ch(5795, 40)).assumed.is_empty());
+    assert_eq!(known.decision, Decision::Stay);
 }
 
 #[test]

@@ -272,6 +272,23 @@ pub(super) fn link(current: Channel, master: Vec<Survey>, slave: Vec<Survey>) ->
     }
 }
 
+/// A need known in both directions, as a modulation rate, with the device's
+/// own split of the airtime: nothing in it is an assumption.
+pub(super) fn needing(down_bps: f64, up_bps: f64) -> NeedInput {
+    NeedInput {
+        committed_down_bps: Some(down_bps * 0.5 * 0.7),
+        committed_up_bps: Some(up_bps * 0.5 * 0.7),
+        downlink_share: Some(0.5),
+        ..NeedInput::default()
+    }
+}
+
+/// A need of the top rate of the specification's table at 20 MHz with two
+/// streams, which is also what stands in for one that is not known.
+pub(super) fn needing_it_all() -> NeedInput {
+    needing(520e6 / 3.0, 520e6 / 3.0)
+}
+
 /// What Nocturne read of an end's radio, to change.
 pub(super) fn facts(end: &mut EndInput) -> &mut RadioFacts {
     end.radio.as_mut().expect("a radio that can be asked")

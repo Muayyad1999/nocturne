@@ -4,8 +4,8 @@
 //! are in `candidates.rs` and `decide.rs`; these are the rest.
 
 use super::fixtures::{
-    MASTER_MAC, achieving, candidates, ch, figure, fresh, link, mbps, network, scan, scored, share,
-    usage,
+    MASTER_MAC, achieving, candidates, ch, figure, fresh, link, mbps, needing_it_all, network,
+    scan, scored, share, usage,
 };
 use crate::{
     Class, Coupling, Decision, End, EngineInput, LinkInput, OtherLink, OwnRadio, evaluate,
@@ -176,6 +176,7 @@ fn beside(id: &str, coupled_dbm: Option<f64>) -> OtherLink {
     OtherLink {
         link: LinkInput {
             id: id.to_string(),
+            need: needing_it_all(),
             ..link(
                 ch(5785, 20),
                 vec![usage(&format!("{id}-m"), End::Master, &[])],

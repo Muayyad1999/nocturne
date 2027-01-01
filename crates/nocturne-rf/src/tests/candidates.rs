@@ -3,7 +3,7 @@
 
 use super::fixtures::{
     MASTER_MAC, achieving, candidates, ch, clean_now, facts, figure, fresh, link, list,
-    master_only, mbps, network, rows, scan, scored, share, slave_only, usage,
+    master_only, mbps, needing_it_all, network, rows, scan, scored, share, slave_only, usage,
 };
 use crate::{
     Candidate, Channel, Class, Coupling, Decision, End, EngineInput, FindingKind, NeedInput,
@@ -2102,7 +2102,7 @@ fn a_neighbour_nobody_surveyed_is_harmed_all_the_same() {
     );
     input.candidates = candidates(&[ch(5765, 20), ch(5825, 20), ch(5725, 20)]);
     input.others = vec![OtherLink {
-        link: l2(NeedInput::default()),
+        link: l2(needing_it_all()),
         couplings: vec![Coupling {
             end: End::Master,
             name: "MAST/L1".to_string(),
@@ -2145,10 +2145,10 @@ fn a_neighbour_nobody_surveyed_is_harmed_all_the_same() {
     assert!(!names_l2(&unknown, ch(5725, 20)));
 
     // Nor can those of one that has no rate anywhere, for reasons of its own.
-    input.others[0].link = l2(NeedInput::default());
+    input.others[0].link = l2(needing_it_all());
     input.others[0].link.nss = 0;
     let no_stream = evaluate(&input);
-    input.others[0].link = l2(NeedInput::default());
+    input.others[0].link = l2(needing_it_all());
     input.others[0].link.rates.bits.pop();
     let no_table = evaluate(&input);
     for (outcome, why) in [
@@ -2349,6 +2349,7 @@ fn harm_is_said_to_rest_on_no_survey_only_of_the_end_that_has_none() {
             )
             .link;
             l2.id = "link-2".to_string();
+            l2.need = needing_it_all();
             let unseen = match surveyed {
                 End::Master => &mut l2.slave,
                 End::Slave => &mut l2.master,

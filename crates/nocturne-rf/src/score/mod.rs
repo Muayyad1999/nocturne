@@ -325,8 +325,8 @@ struct Other<'a> {
     from: &'a Channel,
     arith: Arith<'a>,
     need: Result<(f64, f64), String>,
-    /// An even split of the airtime stood in for a measured one in that need.
-    split_assumed: bool,
+    /// What stood in for a measurement in that need.
+    need_assumed: Vec<&'static str>,
     master: EndEvidence<'a>,
     slave: EndEvidence<'a>,
     /// This link's radios at that link's ends, on the channel this link is on
@@ -361,7 +361,7 @@ impl<'a> Other<'a> {
             policy.mac_efficiency,
             link.rates.top_bps(link.current.width_mhz, link.nss),
         );
-        let split_assumed = need.as_ref().is_ok_and(Need::split_assumed);
+        let need_assumed = need.as_ref().map_or_else(|_| Vec::new(), assumed_in_need);
         let need = need.and_then(|need| {
             need.used().ok_or_else(|| {
                 "its need is not known and its table has no rate at its width".into()
@@ -417,7 +417,7 @@ impl<'a> Other<'a> {
             from: &input.link.current,
             arith: arith(link, policy),
             need,
-            split_assumed,
+            need_assumed,
             master,
             slave,
             couplings,
@@ -456,7 +456,9 @@ impl<'a> Other<'a> {
     /// What that link's own figures rest on that nobody measured. Each of
     /// them can hide what this link would take from it: a stranger its scan
     /// decoded, counted as always sending, leaves it nothing to lose, and a
-    /// channel beside it reads as one that harms nobody.
+    /// channel beside it reads as one that harms nobody. The top rate that
+    /// stands in for a need nobody knows is far more than most links need, and
+    /// a loss that is all a slow link carries reads as a small share of it.
     ///
     /// Of an end with a survey only: one without has its present figures, and
     /// they were read on the channel they are used for.
@@ -475,9 +477,7 @@ impl<'a> Other<'a> {
             .filter_map(|evidence| evidence.figures(&case, &self.arith).ok())
             .flat_map(|figured| figured.assumed)
             .collect();
-        if self.split_assumed {
-            assumed.push("the airtime split".to_string());
-        }
+        assumed.extend(self.need_assumed.iter().map(|what| (*what).to_string()));
         assumed
     }
 
@@ -550,6 +550,21 @@ impl<'a> Other<'a> {
         let down_bps = rate(&self.slave)?;
         Ok(share(down_bps, up_bps, need))
     }
+}
+
+/// What stood in for a measurement in a neighbour's need: an even split of
+/// the airtime, and the top rate for a need that is not known. Of the link
+/// being evaluated a proposal says the second in its own sentence
+/// ([`Need::unknown_words`]); of a neighbour nothing else would.
+fn assumed_in_need(need: &Need) -> Vec<&'static str> {
+    let not_known = match (need.down_bps, need.up_bps) {
+        (Some(_), Some(_)) => None,
+        (None, None) => Some("its need is not known"),
+        (None, Some(_)) => Some("what its downlink needs is not known"),
+        (Some(_), None) => Some("what its uplink needs is not known"),
+    };
+    let split = need.split_assumed().then_some("the airtime split");
+    split.into_iter().chain(not_known).collect()
 }
 
 fn arith<'a>(link: &'a LinkInput, policy: &'a Policy) -> Arith<'a> {
