@@ -1,0 +1,1 @@
+[{"name": "the beginning of a command that repeats itself counts as its end", "file": "crates/nocturne-drivers/src/session.rs", "old": "let cut = !wanted.starts_with(shown)\n            && (", "new": "let cut = !shown.is_empty()\n            && (", "test": "cargo test -p nocturne-drivers --lib"}]
