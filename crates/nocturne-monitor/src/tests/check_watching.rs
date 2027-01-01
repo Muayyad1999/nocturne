@@ -256,6 +256,102 @@ async fn a_rule_that_covers_less_closes_what_it_leaves_behind_and_keeps_the_rest
     harness.app.shutdown();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_looks_at_less_of_a_device_closes_the_rest_where_nothing_else_is_left_to_look_at()
+ {
+    // A core switch with ten-gigabit ports and one with both kinds. Nothing
+    // is measured on either, so no evaluation could tell a port the rule no
+    // longer looks at from one that was not read this time.
+    let harness = Harness::new().await;
+    harness.only_rule("none").await;
+    let on = |metric: &str, instance: Option<&str>| {
+        json!({"type": "threshold", "metric": metric, "instance": instance,
+               "op": "gt", "value": 1.0})
+    };
+    let rule = harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Errors", "condition": on("if.in_err_ps", None)}),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let raise = |device: &str, port: &str, key: String| {
+        crate::alerts::fire(
+            &harness.app,
+            &crate::alerts::AlertSpec {
+                dedup_key: key,
+                rule_id: Some(rule.clone()),
+                rule_name: "Errors".into(),
+                device_id: Some(device.into()),
+                instance: Some(port.into()),
+                title: port.into(),
+                ..Default::default()
+            },
+            harness.now(),
+        )
+        .unwrap();
+    };
+    let core = harness.device("CORE", "10.5.0.1", json!({})).await;
+    let edge = harness.device("EDGE", "10.5.0.2", json!({})).await;
+    for (device, port) in [(&core, "Te1/1"), (&edge, "Te1/2"), (&edge, "Gi0/1")] {
+        let key = crate::rules::dedup_key(&rule, device, Some(port));
+        raise(device, port, key);
+    }
+    // Nothing but hearing of the change can be what closes them.
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"enabled": false}}),
+        )
+        .await;
+    start(&harness).await;
+    let change = async |condition: serde_json::Value| {
+        harness
+            .rpc(
+                "alerts.rules.save",
+                json!({"id": rule, "condition": condition}),
+            )
+            .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut open: Vec<String> = harness
+            .open_alerts()
+            .into_iter()
+            .map(|alert| alert.title)
+            .collect();
+        open.sort();
+        open
+    };
+
+    assert_eq!(
+        change(on("if.in_err_ps", Some("*"))).await,
+        ["Gi0/1", "Te1/1", "Te1/2"]
+    );
+    assert_eq!(change(on("if.in_err_ps", Some("gi*"))).await, ["Gi0/1"]);
+
+    // Made into a rule about configuration changes, it never looks at a port
+    // again. What happened under it from then on stays until it is seen.
+    raise(&edge, "running", format!("rule:{rule}:{edge}:7"));
+    assert_eq!(change(json!({"type": "config_changed"})).await, ["running"]);
+
+    let mut ended: Vec<(String, String)> = harness
+        .all_alerts()
+        .into_iter()
+        .filter(|alert| !alert.state.is_open())
+        .map(|alert| (alert.title, alert.detail))
+        .collect();
+    ended.sort();
+    let less = "The alert rule no longer covers this, so it is no longer being watched.";
+    let other = "The alert rule now watches something else, so this is no longer being watched.";
+    assert_eq!(
+        ended,
+        [("Gi0/1", other), ("Te1/1", less), ("Te1/2", less)]
+            .map(|(title, detail)| (title.to_string(), detail.to_string()))
+    );
+    harness.app.shutdown();
+}
+
 #[tokio::test]
 async fn an_evaluation_closes_what_its_rules_no_longer_look_at_without_having_been_told() {
     // Nothing listens to the bus here, as if the change had been made while
