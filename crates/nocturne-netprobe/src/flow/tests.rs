@@ -550,7 +550,7 @@ fn a_version_1_record_as_long_as_cisco_wrote_it_is_read_too() {
         Bytes::default()
             .ip4([192, 0, 2, 1])
             .ip4([192, 0, 2, 2])
-            .ip4([0, 0, 0, 0])
+            .ip4([192, 0, 2, 3]) // next hop
             .u16(1)
             .u16(2)
             .u32(3) // packets
@@ -579,6 +579,15 @@ fn a_version_1_record_as_long_as_cisco_wrote_it_is_read_too() {
             .collect::<Vec<_>>(),
         [(100, 443, 0xb8, 0x1b), (200, 443, 0xb8, 0x1b)]
     );
+    let one = &records[0];
+    assert_eq!(
+        (one.src.as_str(), one.dst.as_str()),
+        ("192.0.2.1", "192.0.2.2")
+    );
+    assert_eq!(one.next_hop.as_deref(), Some("192.0.2.3"));
+    assert_eq!((one.input_if, one.output_if), (1, 2), "in first, then out");
+    assert_eq!((one.packets, one.src_port, one.protocol), (3, 5000, 6));
+    assert_eq!((one.start_ms, one.end_ms), (10, 20));
 }
 
 #[test]
