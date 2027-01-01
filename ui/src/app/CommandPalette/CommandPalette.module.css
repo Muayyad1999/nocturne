@@ -104,7 +104,12 @@
 }
 
 .optionGroup {
-  flex: none;
+  /* A group is a word; the place of a camera can be a whole line. */
+  max-width: 60%;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-3);
   font-size: var(--fs-12);
 }

@@ -29,6 +29,9 @@ pub fn init(builder: &mut AppBuilder) {
     // reached and who moved it, the other why it was not read lately. It asks
     // both by name and says what it does not know where one has no answer.
     nocturne_radio::init(builder);
+    // After the topology and monitoring, which it asks by name where a camera
+    // hangs and whether it answers.
+    nocturne_cameras::init(builder);
     // After the map and monitoring, which it asks by name what a device is
     // and what selects by a Site; before the features that ask it where
     // something is.
@@ -209,6 +212,15 @@ mod tests {
             "topology.export",
             "topology.rates",
             "locate.host",
+            "locate.hosts",
+            // cameras
+            "cameras.list",
+            "cameras.get",
+            "cameras.switches",
+            "cameras.save",
+            "cameras.undo",
+            "cameras.add",
+            "cameras.import.read",
             // places, things, ports and cables
             "places.apply",
             "places.undo",

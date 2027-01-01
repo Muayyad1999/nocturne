@@ -20,6 +20,7 @@ isp = ["dep:nocturne-isp"]
 nocturne-app.workspace = true
 nocturne-assistant.workspace = true
 nocturne-automation.workspace = true
+nocturne-cameras.workspace = true
 nocturne-changes.workspace = true
 nocturne-config.workspace = true
 nocturne-detect.workspace = true
