@@ -22,7 +22,9 @@ import { useThisScreen } from '@/app/LocalAlerts';
 import { screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { ChannelDrawer } from './ChannelDrawer';
 import { engine } from './engine.fixture';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { box, button, dialog, input, key, list, page, press, put, settle, words } from './pageKit.fixture';
+import { waitsForVault } from './vocab';
 
 vi.mock('@/api/client', async (original) => {
   const { engine } = await import('./engine.fixture');
@@ -64,6 +66,8 @@ function row(patch: Partial<ChannelRow> = {}): ChannelRow {
     builtin: false,
     screen: null,
     refused: null,
+    locked: false,
+    held: 0,
     ...patch,
   };
 }
@@ -449,5 +453,18 @@ describe('a screen channel', () => {
     await show(builtin());
     await key('Escape');
     expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it('says what waits when only the locked vault is in the way, and asks for the password from there', async () => {
+    useVaultGate.setState({ carriedOn: 1 });
+    await show(row({ locked: true, held: 2 }));
+    expect(statuses().some((text) => text.startsWith(waitsForVault({ held: 2 })))).toBe(true);
+    await press(button('Unlock the vault…'));
+    expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+  });
+
+  it('names what has to be changed, and not the vault, when unlocking would not help', async () => {
+    await show(row({ refused: URL_IN_CLEAR, locked: true }));
+    expect(statuses()).toEqual([`Nothing is sent to this channel as it is saved: ${URL_IN_CLEAR}.`]);
   });
 });
