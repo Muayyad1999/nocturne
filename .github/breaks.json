@@ -1,0 +1,37 @@
+[
+ {
+  "name": "any short end of the command counts as the command",
+  "file": "crates/nocturne-drivers/src/session.rs",
+  "old": "const ECHO_TAIL: usize = 16;",
+  "new": "const ECHO_TAIL: usize = 1;",
+  "test": "cargo test -p nocturne-drivers --lib -- session::"
+ },
+ {
+  "name": "a router with a long Arabic name has no prompt",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "(?P<host>(?:\\\\[0-9A-F]{2}|[^\\[\\]]){1,64})",
+  "new": "(?P<host>[^\\[\\]]{1,64})",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a prompt cut off by the terminal is none",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "{1,64}@|<)(?P<host>",
+  "new": "{1,64}@)(?P<host>",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "an unidentified router with a long Arabic name has no prompt",
+  "file": "crates/nocturne-drivers/profiles/generic.yaml",
+  "old": "(?:\\\\[0-9A-F]{2}|\\S){0,65}",
+  "new": "\\S{0,64}",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "an unidentified router's cut off prompt is none",
+  "file": "crates/nocturne-drivers/profiles/generic.yaml",
+  "old": "|^<\\S{1,128}\\]\\s>\\s?$'",
+  "new": "'",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ }
+]
