@@ -51,6 +51,13 @@ static SECRET_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the columns' pattern compiles")
 });
 
+/// A name the engine may know as that of a field with a secret. Which ones it
+/// does is its to say (`Redactor::redact_field`); this only saves asking it
+/// about every cell of every table.
+static MAY_NAME_A_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)pass|secret|psk|communi|key").expect("the names' pattern compiles")
+});
+
 /// A column that is an SNMP community's name or a BGP route's communities,
 /// which are numbers and a few fixed words.
 static COMMUNITY_COLUMN: LazyLock<Regex> =
@@ -332,6 +339,16 @@ impl Hidden {
         }
         if let Some(placeholder) = known.cells.get(text) {
             return Some(placeholder.clone());
+        }
+        // A `community` that got here is a route's, whatever it looks like.
+        if let Some(column) = column
+            && MAY_NAME_A_SECRET.is_match(column)
+            && !COMMUNITY_COLUMN.is_match(column)
+        {
+            let shown = self.redactor.redact_field(column, text);
+            if shown != text {
+                return Some(shown);
+            }
         }
         let mut told = text.to_string();
         // A column of a template may take a whole line of a configuration.
@@ -781,12 +798,11 @@ mod tests {
     #[test]
     fn what_a_device_of_any_maker_answered_is_shown_without_its_secrets_and_whole_otherwise() {
         let app = app();
-        let hidden = Hidden::everywhere(&app);
-        hold_together("an output", &corpus(), PLACES, |text| {
-            as_shown(&hidden, text)
-        });
-        leaves_ordinary_lines("an output", |text| as_shown(&hidden, text));
-        hides_what_routeros_prints("an output", |text| as_shown(&hidden, text));
+        // Each is an answer of its own, as it is when somebody asks.
+        let shown = |text: &str| as_shown(&Hidden::everywhere(&app), text);
+        hold_together("an output", &corpus(), PLACES, shown);
+        leaves_ordinary_lines("an output", shown);
+        hides_what_routeros_prints("an output", shown);
     }
 
     #[test]
@@ -885,6 +901,7 @@ mod tests {
         result.outputs[0].parsed = Some(vec![json!({
             "password": "a1", "KEY": "b2", "PRESHARED_KEY": "c3", "SECRET_KEY": "d4",
             "community": "walnut", "PRIV_KEY": "e5",
+            "COMMUNITY_STRING": "larch", "Authentication Key": "g7.Hollow",
             "PUBLIC_KEY": "f6", "LACP_KEY": "0x8", "POSTURE_TOKEN": "Healthy",
         })]);
         let routes = ["65000:120 no-export", "RT:65000:1", "1", "internet"];
@@ -904,6 +921,8 @@ mod tests {
             "SECRET_KEY",
             "community",
             "PRIV_KEY",
+            "COMMUNITY_STRING",
+            "Authentication Key",
         ] {
             let cell = row[column].as_str().expect("a cell");
             assert!(cell.starts_with('<'), "{column}: {cell}");
