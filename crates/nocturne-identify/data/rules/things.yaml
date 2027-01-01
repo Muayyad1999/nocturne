@@ -74,7 +74,7 @@ rules:
      reject: [Linux]}
 
   # ---- RouterOS: the same system in routers, switches, access points and radio links, so the board alone tells the kind
-  - {id: routeros_snmp, see: snmp.sys_descr, re: '^RouterOS (?P<model>[A-Za-wyz][^ ].*)$', gives: {brand: mikrotik, model: '${model}'},
+  - {id: routeros_snmp, see: snmp.sys_descr, re: '^RouterOS (?P<model>[A-Za-wyz][^ ].*)$', gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge], model: '${model}'},
      strength: B, from: chr, match: [{v: RouterOS CHR, model: CHR}, {v: RouterOS RB750Gr3, model: RB750Gr3}],
      reject: [RouterOS x86, RouterOS, 'Linux r1 5.6.3']}
   - {id: routeros_title, see: http.title, is: RouterOS,

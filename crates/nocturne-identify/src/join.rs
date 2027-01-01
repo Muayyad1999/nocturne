@@ -138,6 +138,8 @@ const COMMON_NAMES: &[&str] = &[
     "host",
     "device",
     "openwrt",
+    "ubnt",
+    "lwip",
     "ubuntu",
     "debian",
     "raspberrypi",
@@ -236,9 +238,12 @@ pub fn keys(packs: &Packs, sighting: &Sighting<'_>, identity: &Identity, now: i6
                 // that address inherits it.
                 let host = low.split('.').next().unwrap_or_default();
                 let is_address = host.bytes().all(|byte| byte.is_ascii_digit());
-                // A router nobody named calls itself as its maker is called,
-                // and so does the next one.
-                let is_everybodys = COMMON_NAMES.contains(&host) || packs.maker_of(host).is_some();
+                // A router nobody named calls itself as its maker is called, a
+                // radio as its model is, and so does the next one.
+                let is_model = |model: &String| letters(model) == letters(&low);
+                let is_everybodys = COMMON_NAMES.contains(&host)
+                    || packs.maker_of(host).is_some()
+                    || identity.model.values().iter().any(is_model);
                 if host.len() >= 3 && !is_address && !is_everybodys {
                     let text = format!("{}/{host}", sighting.network);
                     add(KeyKind::HostName, text, host);

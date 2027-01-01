@@ -75,7 +75,7 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   chassis · MAC address · SNMP engine number (`snmp.engine_id`) · SMB number ·
   SSH key · TLS key · host name. Never by address, name or model alone; the name
   the name server gives (`dns.reverse`) is one of the address and joins nothing.
-  Nor does what every new box of a make says: its maker's name as its own, or an
+  Nor does what every new box of a make says: its maker's or its model's name as its own, or an
   engine number with nothing, zeros or an IP address behind the maker. RouterOS
   7.16.2 and 6.49.17 both come as `MikroTik` and `80003a8c04`.
   * MAC addresses are compared first, although they are not the strongest: only

@@ -555,6 +555,9 @@ fn routeros_is_what_its_board_is() {
         assert!(identity.kind.against.is_empty(), "{:?}", identity.kind);
         assert_eq!(identity.model.value.as_deref(), Some(board));
     }
+    // A board nobody has written down yet still runs the same system.
+    let new = identify(&[seen("snmp.sys_descr", "RouterOS C53UiG+5HPaxD2HPaxD")]);
+    assert_eq!(new.kind.values(), any.kind.values());
 }
 
 /// The collection goes from the narrow to the wide: what it knows by its whole

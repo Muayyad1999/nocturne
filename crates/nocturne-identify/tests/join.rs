@@ -232,6 +232,19 @@ fn a_name_joins_within_its_network_unless_it_is_everybodys() {
         let joined = join(&[at(None, &any), at(None, &any)]);
         assert_eq!(groups(&joined), [vec![0], vec![1]], "{name}");
     }
+    // Radios call themselves as their model is called until somebody names
+    // them; two masts are two.
+    let radio = |name: &str| {
+        [
+            seen("snmp.sys_name", name),
+            seen("onvif.model", "NanoStation M5"),
+        ]
+    };
+    for (name, together) in [("NanoStation-M5", false), ("UBNT", false), ("mast-2", true)] {
+        let one = radio(name);
+        let joined = join(&[at(None, &one), at(None, &one)]);
+        assert_eq!(joined.things.len() == 1, together, "{name}");
+    }
 }
 
 /// The name server names an address and not a thing. A till that took over the
