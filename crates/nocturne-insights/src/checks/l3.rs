@@ -625,9 +625,10 @@ fn clash(
              entry you do not want, which changes nothing on the device; if several devices have \
              the address on purpose, dismiss this. Renumber nothing before you know."
         } else if unread.is_empty() && apart.is_some() {
-            "Find out whether any two of these interfaces are on one network; giving the devices \
-             their site tells Nocturne. If none are, dismiss this; if two are, decide which keeps the address and renumber the other, \
-             from a console or a path that does not cross the address being changed."
+            "Find out whether any two of these interfaces are on one network; giving the \
+             devices their site tells Nocturne. If none are, dismiss this; if two are, decide \
+             which keeps the address and renumber the other, from a console or a path that does \
+             not cross the address being changed."
         } else if unread.is_empty() {
             "Decide which device should keep the address and renumber the other. Do the \
              renumbering from a console or a path that does not cross the address being changed."
