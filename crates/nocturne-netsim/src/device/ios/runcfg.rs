@@ -278,6 +278,7 @@ pub(crate) fn render(node: &Node) -> String {
             VtpMode::Server => {}
             VtpMode::Client => line("vtp mode client"),
             VtpMode::Transparent => line("vtp mode transparent"),
+            VtpMode::Off => line("vtp mode off"),
         }
     }
     if cfg.lldp_run {
@@ -330,7 +331,7 @@ pub(crate) fn render(node: &Node) -> String {
             ));
         }
         line("!");
-        if cfg.vtp.mode == VtpMode::Transparent {
+        if cfg.vtp.mode.prints_vlans() {
             for (id, vlan) in cfg
                 .vlans
                 .iter()
@@ -382,7 +383,11 @@ pub(crate) fn render(node: &Node) -> String {
     for (port, settings) in &cfg.radios {
         line(&settings.export(*port));
     }
-    if !cfg.radios.is_empty() {
+    // And what it runs by the clock.
+    for (name, entry) in &cfg.schedules {
+        line(&entry.export(name));
+    }
+    if !cfg.radios.is_empty() || !cfg.schedules.is_empty() {
         line("!");
     }
     for (id, iface) in &cfg.interfaces {

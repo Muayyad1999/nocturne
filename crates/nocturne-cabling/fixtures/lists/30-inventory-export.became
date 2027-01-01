@@ -1,0 +1,26 @@
+about things | cells parted by comma | headings in row 1
+column "ID" is leave (It counts the rows.)
+column "Hostname" is name
+column "Management IP" is address (Devices of the inventory are found by it. It is written nowhere: for things that are not in the inventory, make it a field of your own.)
+column "Vendor" is maker
+column "Model" is model
+column "Serial No" is serial
+column "Site" is site
+column "Comments" is notes
+rows: 1 new, 1 changed, 1 same, 1 skipped
+makes 1 x access point
+
+1 skipped: The headings
+
+2 same: Nothing new
+    "SW-CORE" is gear:core
+    "HQ" is place:hq
+
+3 changed: Goes to HQ
+    "sw-b2.example.com" means "SW-B2", is gear:b2
+    "HQ" is place:hq
+  > gear.put place="place:hq" ref="gear:b2"
+
+4 new: New access point in HQ
+    "HQ" is place:hq
+  > gear.save place="place:hq" tmp="g1" name="AP-1" kind="access_point" model="Ubiquiti U6-Pro" notes="ceiling"

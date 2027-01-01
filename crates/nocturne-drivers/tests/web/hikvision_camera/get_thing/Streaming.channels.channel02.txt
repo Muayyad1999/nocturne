@@ -1,0 +1,35 @@
+source: Intelligent Security API (General Application), XML_StreamingChannel
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<StreamingChannel version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <id>102</id>
+ <channelName>Gate 3</channelName>
+ <enabled>true</enabled>
+ <Transport>
+  <maxPacketSize>1000</maxPacketSize>
+  <ControlProtocolList>
+   <ControlProtocol><streamingTransport>RTSP</streamingTransport></ControlProtocol>
+   <ControlProtocol><streamingTransport>HTTP</streamingTransport></ControlProtocol>
+  </ControlProtocolList>
+ </Transport>
+ <Video>
+  <enabled>true</enabled>
+  <videoInputChannelID>1</videoInputChannelID>
+  <videoCodecType>H.265</videoCodecType>
+  <videoResolutionWidth>640</videoResolutionWidth>
+  <videoResolutionHeight>360</videoResolutionHeight>
+  <videoQualityControlType>CBR</videoQualityControlType>
+  <vbrUpperCap>512</vbrUpperCap>
+  <constantBitRate>512</constantBitRate>
+  <maxFrameRate>2500</maxFrameRate>
+  <keyFrameInterval>2000</keyFrameInterval>
+  <GovLength>50</GovLength>
+ </Video>
+ <Audio>
+  <enabled>false</enabled>
+  <audioCompressionType>G.711ulaw</audioCompressionType>
+ </Audio>
+</StreamingChannel>

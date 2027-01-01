@@ -1,0 +1,20 @@
+source: the maker's document for door terminals, DeviceBasicInfo
+mark: seen
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/DeviceBasicInfo",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Manufacturer": "UNIVIEW",
+   "DeviceModel": "IPC3614SR3-DPF28M",
+   "MAC": "48ea63000042"
+  }
+ }
+}

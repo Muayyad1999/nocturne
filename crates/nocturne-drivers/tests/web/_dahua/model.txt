@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.6.8
+mark: doc
+status: 200
+type: text/plain
+
+type=DH-IPC-HDW2431T

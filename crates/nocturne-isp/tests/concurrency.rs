@@ -68,14 +68,17 @@ fn refusals(results: &[AppResult<Value>]) -> Vec<&str> {
 }
 
 /// A monthly window `back` months ago, so one fixture can be billed for
-/// several different periods.
+/// several different periods. It begins and ends at a midnight, because an
+/// invoice is for days: one asked for from the middle of an afternoon says
+/// that it begins with the day.
 ///
 /// The windows are a day apart rather than end to end. Each call reads the
-/// clock afresh, so windows laid end to end would overlap by however long
-/// the test had been running — and a period that overlaps one already
-/// billed is, rightly, refused.
+/// clock afresh, so windows laid end to end would overlap by a day if the
+/// test ran past midnight — and a period that overlaps one already billed
+/// is, rightly, refused.
 fn month(back: i64) -> (i64, i64) {
-    let end = nocturne_app::util::now_ms() - back * 32 * DAY_MS;
+    let today = nocturne_app::util::now_ms().div_euclid(DAY_MS);
+    let end = (today - back * 32) * DAY_MS;
     (end - 31 * DAY_MS, end)
 }
 
@@ -183,6 +186,54 @@ async fn a_billing_run_racing_itself_bills_each_customer_once() {
             .map(|run| list(&run["invoices"]).len())
             .sum();
         assert_eq!(written, customers.len(), "round {round}");
+    }
+}
+
+/// One person presses the run while another makes the bill of somebody who is
+/// standing at the counter. Whichever comes first, the other charges only the
+/// days that are left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_and_a_bill_for_part_of_its_month_at_once_charge_each_day_once() {
+    let isp = Isp::start(false, &[]).await;
+    let tariff = isp
+        .tariff("Plan", 10, "flat", 31_000, "IQD", "monthly")
+        .await;
+    for round in 0..ROUNDS {
+        let customer = isp
+            .customer(&format!("Counter {round}"), "IQD", json!({}))
+            .await;
+        isp.ok(
+            "isp.subscription.create",
+            json!({"customer_id": customer, "tariff_id": tariff, "first_day": "2025-12-01"}),
+        )
+        .await;
+        let results = at_once(
+            &isp,
+            vec![
+                (
+                    "isp.invoice.run",
+                    json!({"month": "2025-12", "dry_run": false, "customer_ids": [customer]}),
+                ),
+                (
+                    "isp.invoice.draft",
+                    json!({"customer_id": customer, "first_day": "2025-12-01",
+                           "last_day": "2025-12-10"}),
+                ),
+            ],
+        )
+        .await;
+        assert!(results[0].is_ok(), "round {round}: {results:#?}");
+        let charged: i64 = list(
+            &isp.ok("isp.invoices", json!({"customer_id": customer}))
+                .await,
+        )
+        .iter()
+        .map(|invoice| invoice["total"]["minor"].as_i64().expect("whole dinars"))
+        .sum();
+        assert_eq!(
+            charged, 31_000,
+            "round {round}: a thousand dinars a day, thirty-one days: {results:#?}"
+        );
     }
 }
 

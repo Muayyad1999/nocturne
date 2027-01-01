@@ -1,0 +1,187 @@
+{
+  "reads": {
+    "facts": [
+      {
+        "hostname": "Gate 3",
+        "model": "DS-2CD2143G0-I",
+        "serial": "DS-2CD2143G0-I20190501AAWRD00000042",
+        "mac": "c0:56:e3:00:00:42",
+        "os_version": "V5.5.80",
+        "built": "build 181211",
+        "hardware": "0x0"
+      }
+    ],
+    "clock": [
+      {
+        "now": "2026-12-25T09:05:07Z"
+      }
+    ],
+    "video_limits": [
+      {
+        "codecs": [
+          "h264",
+          "h265"
+        ],
+        "sizes": [
+          "2688x1520",
+          "1920x1080",
+          "1280x720"
+        ],
+        "fps_max": 25,
+        "stream": "main"
+      }
+    ],
+    "storage": [
+      {
+        "name": "hdda",
+        "state": "good",
+        "total_mb": 61035,
+        "free_mb": 30517
+      }
+    ],
+    "accounts": [
+      {
+        "name": "admin",
+        "group": "Administrator"
+      },
+      {
+        "name": "guard",
+        "group": "Operator"
+      }
+    ],
+    "sessions": [
+      {
+        "name": "admin",
+        "from": "192.0.2.7",
+        "since": "2026-12-25T08:51:03Z"
+      }
+    ]
+  },
+  "settings": {
+    "name.device": {
+      "text": "Gate 3"
+    },
+    "network.ipv4": {
+      "dhcp": false,
+      "address": "192.0.2.31",
+      "prefix": 24,
+      "gateway": "192.0.2.1",
+      "dns1": "192.0.2.53",
+      "dns2": "198.51.100.53"
+    },
+    "network.ports": {
+      "http": 80,
+      "https": 443,
+      "rtsp": 554
+    },
+    "login.lock": {
+      "enabled": true
+    },
+    "time.source": {
+      "server": "ntp.example.net",
+      "port": 123,
+      "every_min": 60,
+      "kind": "ntp"
+    },
+    "time.zone": {
+      "offset_min": 60
+    },
+    "time.now": {
+      "now": "2026-12-25T09:05:07Z"
+    },
+    "time.summer": {
+      "enabled": true,
+      "shift_min": 60,
+      "from_month": 3,
+      "from_week": "last",
+      "from_day": "sun",
+      "from_hour": 2,
+      "to_month": 10,
+      "to_week": "last",
+      "to_day": "sun",
+      "to_hour": 3
+    },
+    "video.main": {
+      "enabled": true,
+      "codec": "h265",
+      "width": 2688,
+      "height": 1520,
+      "fps": 25,
+      "rate": "vbr",
+      "kbps": 4096,
+      "key_every": 50
+    },
+    "video.light": {
+      "enabled": true,
+      "codec": "h265",
+      "width": 640,
+      "height": 360,
+      "fps": 25,
+      "rate": "cbr",
+      "kbps": 512,
+      "key_every": 50
+    },
+    "video.third": {
+      "enabled": false,
+      "codec": "h265",
+      "width": 1280,
+      "height": 720,
+      "fps": 25,
+      "rate": "cbr",
+      "kbps": 1024,
+      "key_every": 50
+    },
+    "picture.daynight": {
+      "mode": "auto"
+    },
+    "motion": {
+      "enabled": true,
+      "sensitivity": 60,
+      "area": [
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "1111111111000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000",
+        "0000000000000000000000"
+      ]
+    },
+    "covered": {
+      "enabled": true
+    }
+  },
+  "recordings": [
+    {
+      "from": "2026-12-25T08:00:00Z",
+      "to": "2026-12-25T09:00:00Z",
+      "path": "rtsp://192.0.2.31/Streaming/tracks/101/?starttime=20261225T080000Z&endtime=20261225T090000Z&name=ch01_08000000016000000&size=260358144"
+    },
+    {
+      "from": "2026-12-25T09:00:00Z",
+      "to": "2026-12-25T09:41:10Z",
+      "path": "rtsp://192.0.2.31/Streaming/tracks/101/?starttime=20261225T090000Z&endtime=20261225T094110Z&name=ch01_08000000016000000&size=260358144"
+    }
+  ],
+  "presets": [
+    {
+      "number": 1,
+      "name": "Gate"
+    },
+    {
+      "number": 4,
+      "name": "Parking"
+    }
+  ]
+}

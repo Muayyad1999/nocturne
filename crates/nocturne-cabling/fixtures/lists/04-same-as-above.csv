@@ -1,0 +1,6 @@
+Device,Location,Type
+Box 1,Building C,8 port PoE
+Box 2,same as above,8 port PoE
+Box 3,"  ditto ",16 port
+Box 4,"""",unmanaged switch
+Box 5,Library ,Switch

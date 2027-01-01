@@ -48,6 +48,21 @@ export const STATE_SENTENCE: Record<ChangeState, string> = {
   cancelled: 'Cancelled before it reached a device.',
 };
 
+/**
+ * The same for this change as it ended. The state alone does not say that a
+ * device may still hold a change that failed, or that one that was applied is
+ * not saved, and "nothing was left changed" over a device left to its dead-man
+ * switch sends nobody to look at it.
+ */
+export function stateSentence(change: Pick<Change, 'state' | 'targets'>): string {
+  const results = change.targets.map((target) => target.result);
+  if (change.state === 'failed' && results.some(mayHoldTheChange))
+    return 'It did not go through, and what was sent may still be on a device. Read each one.';
+  if (change.state === 'applied' && results.some((result) => result?.error))
+    return 'Applied and verified on every device, and something is left for you to do. Read each one.';
+  return STATE_SENTENCE[change.state];
+}
+
 export const TARGET_STATE_LABEL: Record<TargetState, string> = {
   pending: 'Waiting',
   applying: 'Applying',
@@ -196,9 +211,45 @@ export function canCancel(state: ChangeState): boolean {
 }
 
 /**
+ * The heading over the commands of a plan, and what is known of their way to
+ * the device. A result alone does not mean that they were sent: a device can
+ * fail at the drift check, and an apply that was cut off wrote down no answers.
+ */
+export function sendingWords(result: TargetResult | undefined): { title: string; caption: string } {
+  if (!result || result.state === 'pending' || result.state === 'applying')
+    return {
+      title: 'What will be sent',
+      caption:
+        'In configuration mode, in this order, one line at a time. A line the device rejects stops it there and the change is rolled back.',
+    };
+  if (result.sent.length > 0)
+    return {
+      title: 'What was sent',
+      caption:
+        'Sent in configuration mode, in this order, one line at a time, with what the device answered.',
+    };
+  return {
+    title: 'What was to be sent',
+    caption: result.steps.some((step) => step.name === 'apply')
+      ? 'No answer of the device was written down: how much of this it took is not known.'
+      : 'None of it was sent to the device.',
+  };
+}
+
+/** Whether a device that did not take the change as planned may hold some of it. */
+function mayHoldTheChange(result: TargetResult | undefined): boolean {
+  return (
+    result?.state === 'rollback_failed' ||
+    result?.state === 'guard_fired' ||
+    (result?.state === 'failed' && result.steps.some((step) => step.name === 'apply'))
+  );
+}
+
+/**
  * The devices an undo can be asked for: the ones the change left changed, or
- * may have (its own rollback failed, or a dead-man switch was left to fire),
- * with a backup of what they had before. None on an undo: the engine does not
+ * may have (its own rollback failed, a dead-man switch was left to fire, or it
+ * failed once sending had begun: the engine's step `apply` is there), with a
+ * backup of what they had before. None on an undo: the engine does not
  * undo an undo (to have the change back, it is planned again). The engine's
  * own rule (`rollback::undo_of`).
  */
@@ -208,9 +259,7 @@ export function rollbackCandidates(change: Change): string[] {
     .filter(
       (target) =>
         target.result?.before_version_id != null &&
-        (target.result.state === 'applied' ||
-          target.result.state === 'rollback_failed' ||
-          target.result.state === 'guard_fired'),
+        (target.result.state === 'applied' || mayHoldTheChange(target.result)),
     )
     .map((target) => target.device_id);
 }
@@ -411,7 +460,8 @@ export function stepper(result: TargetResult | undefined, options: { guard?: boo
   if (!running) return rows;
 
   const reported = new Set(steps.map((step) => step.name));
-  const failed = steps.some((step) => !step.ok);
+  // A snapshot that could not read everything only leaves a check out.
+  const failed = steps.some((step) => !step.ok && step.name !== 'snapshot');
   const upcoming = APPLY_STEPS.filter((name) => {
     if (reported.has(name)) return false;
     if (name === 'arm guard' || name === 'disarm guard') return options.guard === true;

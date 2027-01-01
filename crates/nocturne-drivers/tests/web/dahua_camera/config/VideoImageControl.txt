@@ -1,0 +1,8 @@
+source: HTTP API 3.35, 5.1.3
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoImageControl[0].Flip=true
+table.VideoImageControl[0].Mirror=true
+table.VideoImageControl[0].Rotate90=0

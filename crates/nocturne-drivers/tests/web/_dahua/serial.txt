@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.6.10
+mark: doc
+status: 200
+type: text/plain
+
+sn=7K0A12BPAG00042
