@@ -24,7 +24,7 @@ function quiet(over: Partial<Overview> = {}): Overview {
     devices: { total: 4, up: 4, down: 0, unknown: 0, lab: 0, by_site: [] },
     alerts: { open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, newest: [], truncated: false, from: 'alerts.summary' },
     changes: { awaiting_approval: 0, applying: 0, applied_24h: 0, failed_24h: 0, recent: [], truncated: false },
-    backups: { devices_with_backup: 4, devices_without: 0, changed_24h: 0, oldest_backup_at: 1_000, from: 'store.configs' },
+    backups: { devices_with_backup: 4, devices_without: 0, nothing_to_back_up: 0, changed_24h: 0, oldest_backup_at: 1_000, from: 'store.configs' },
     compliance: { score_pct: 100, failing_devices: 0, failing_findings: 0, run_at: 2_000, truncated: false },
     insights: { open: 0, top: [], truncated: false },
     jobs: { running: [], failed_24h: 0 },
@@ -510,20 +510,49 @@ describe('needsAttention', () => {
   it('leaves "never backed up" to the tile, which says it in the same words', () => {
     const rows = needsAttention({
       overview: quiet({
-        backups: { devices_with_backup: 1, devices_without: 3, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
+        backups: { devices_with_backup: 1, devices_without: 3, nothing_to_back_up: 0, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
       }),
       devices: [],
     });
     expect(rows).toEqual([]);
     const reading = tile(
       quiet({
-        backups: { devices_with_backup: 1, devices_without: 3, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
+        backups: { devices_with_backup: 1, devices_without: 3, nothing_to_back_up: 0, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
       }),
       'backups',
     ).reading;
     if (reading.kind !== 'value') throw new Error('expected a reading');
     expect(reading.value).toBe('25%');
     expect(reading.notes[0]).toEqual({ text: '3 devices never backed up', tone: 'warn' });
+  });
+
+  it('does not count a device that has no configuration as one that was forgotten', () => {
+    const backups = (without: number, withBackup = 4) =>
+      tile(
+        quiet({
+          backups: {
+            devices_with_backup: withBackup,
+            devices_without: without,
+            nothing_to_back_up: 2,
+            changed_24h: 0,
+            oldest_backup_at: withBackup ? 5 : null,
+            from: 'store.configs',
+          },
+        }),
+        'backups',
+      ).reading;
+    const all = backups(0);
+    if (all.kind !== 'value') throw new Error('expected a reading');
+    expect([all.value, all.unit]).toEqual(['100%', '4 of 4']);
+    expect(all.notes.slice(0, 2)).toEqual([
+      { text: 'Every device that has a configuration is backed up', tone: 'ok' },
+      { text: '2 devices with nothing to back up', tone: 'idle' },
+    ]);
+    // Only such devices: no percentage, and nobody is told that all is well.
+    const none = backups(0, 0);
+    if (none.kind !== 'value') throw new Error('expected a reading');
+    expect(none.unit).toBe('no devices to cover');
+    expect(none.notes.some((note) => note.tone === 'ok')).toBe(false);
   });
 
   it('says nothing about compliance or backups when those parts are absent', () => {

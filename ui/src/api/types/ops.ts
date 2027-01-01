@@ -213,6 +213,8 @@ export interface OverviewChanges {
 export interface OverviewBackups {
   devices_with_backup: number;
   devices_without: number;
+  /** In neither number above: nobody logs in to them, or their type prints no configuration. */
+  nothing_to_back_up: number;
   changed_24h: number;
   /** `null` when nothing has ever been backed up. */
   oldest_backup_at: number | null;

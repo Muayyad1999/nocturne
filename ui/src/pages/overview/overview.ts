@@ -332,18 +332,31 @@ function backupsTile(overview: Overview): TileView {
 
   const backups = part.value;
   const pct = coveragePct(backups.devices_with_backup, backups.devices_without);
-  const notes: TileNote[] = [
-    backups.devices_without > 0
-      ? { text: `${plural(backups.devices_without, 'device')} never backed up`, tone: 'warn' }
-      : { text: 'Every device has a backup', tone: 'ok' },
-  ];
+  const notes: TileNote[] = [];
+  if (backups.devices_without > 0) {
+    notes.push({ text: `${plural(backups.devices_without, 'device')} never backed up`, tone: 'warn' });
+  } else if (pct !== null) {
+    notes.push({
+      // "Every device" would be untrue beside one that has none to take.
+      text:
+        backups.nothing_to_back_up > 0
+          ? 'Every device that has a configuration is backed up'
+          : 'Every device has a backup',
+      tone: 'ok',
+    });
+  }
+  if (backups.nothing_to_back_up > 0) {
+    notes.push({
+      text: `${plural(backups.nothing_to_back_up, 'device')} with nothing to back up`,
+      tone: 'idle',
+    });
+  }
   if (backups.oldest_backup_at === null) {
     notes.push({ text: 'No configuration has ever been stored', tone: 'idle' });
   } else {
     notes.push({ text: 'Oldest backup', at: backups.oldest_backup_at });
   }
-  // Only when something moved: a zero here is not news, and the tile has
-  // three lines to spend.
+  // Only when something moved: a zero here is not news, and a tile is small.
   if (backups.changed_24h > 0) {
     notes.push({ text: `${plural(backups.changed_24h, 'device')} changed in 24 h`, tone: 'info' });
   }

@@ -25,7 +25,8 @@ independently `null` when its source is unavailable:
 { devices: { total, up, down, unknown, lab, by_site: [{site, total, down}] },
   alerts: { open, by_severity: {critical, high, medium, low, info}, newest: [..5] }?,       // alerts.list
   changes: { awaiting_approval, applying, applied_24h, failed_24h, recent: [..5] }?,        // changes.list
-  backups: { devices_with_backup, devices_without, changed_24h, oldest_backup_at }?,        // config.devices
+  backups: { devices_with_backup, devices_without, nothing_to_back_up,                       // the core's stored snapshots
+             changed_24h, oldest_backup_at }?,
   compliance: { score_pct, failing_devices, run_at }?,                                      // compliance.results
   jobs: { running: [..], failed_24h },
   activity: [ {ts, kind, text, device_id?, ref?} ..20 ],                                    // merged audit + alerts + changes, newest first; never the ISP ledger's audit entries (see Incidents)
@@ -40,6 +41,12 @@ one is saved. The interface puts it before everything else that wants a
 person ("Handover from Hasan, today 04:10: nobody has taken over yet"): it is
 one row, it says what the rest is about, and on the night on which it matters
 most the others would push it off the list.
+
+`backups.nothing_to_back_up` counts the devices nobody logs in to and those
+whose type names no command that prints a configuration (a simulated PC).
+They are in neither `devices_with_backup` nor `devices_without`: the same rule
+as the finding `no_recent_backup`, so that both say the same number. A device
+of an unknown type is not one of them.
 
 Cheap enough to call every 30 s; cache internally for 5 s.
 

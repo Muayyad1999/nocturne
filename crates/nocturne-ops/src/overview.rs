@@ -8,9 +8,11 @@
 //! whole point of the screen — *no open alerts* and *there is no alerting in
 //! this build* must not look the same.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nocturne_app::jobs::{self, JobFilter, JobState};
+use nocturne_app::model::{DeviceRow, Transport};
+use nocturne_app::profiles;
 use nocturne_app::store::LogQuery;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppBuilder, AppResult};
@@ -392,11 +394,19 @@ async fn alerts_part(app: &App) -> Result<AlertsPart, Gap> {
 /// asked of the configuration feature: every backup is stored there by
 /// whoever took it, so the count is as true in a build without that feature
 /// as in one with it.
+///
+/// A device that has no configuration to take is in neither number. Counted as
+/// "never backed up" it would be a fault that nobody can ever put right.
 fn backups_part(app: &App, devices: &Devices, now: i64) -> AppResult<Value> {
     let since = now - DAY_MS;
-    let (mut with, mut without, mut changed) = (0, 0, 0);
+    let (mut with, mut without, mut changed, mut nothing) = (0, 0, 0, 0);
     let mut oldest: Option<i64> = None;
+    let mut types: HashMap<String, bool> = HashMap::new();
     for row in devices.rows() {
+        if nothing_to_back_up(app, row, &mut types) {
+            nothing += 1;
+            continue;
+        }
         match configs::newest_backup(app.store(), &row.device.id)? {
             Some((at, _lines)) => {
                 with += 1;
@@ -424,10 +434,37 @@ fn backups_part(app: &App, devices: &Devices, now: i64) -> AppResult<Value> {
     Ok(json!({
         "devices_with_backup": with,
         "devices_without": without,
+        "nothing_to_back_up": nothing,
         "changed_24h": changed,
         "oldest_backup_at": oldest,
         "from": "store.configs",
     }))
+}
+
+/// Whether there is no configuration to take from a device: nobody logs in to
+/// it, or its type names no command that prints one (a simulated PC). The same
+/// rule as the finding "never been backed up" goes by, so that the two never
+/// disagree. Asked of the device type and not of the last backup, which knows
+/// it only once it has been tried. A device of an unknown type does count:
+/// nobody can say that it has nothing. `types` keeps the answer per type.
+fn nothing_to_back_up(app: &App, row: &DeviceRow, types: &mut HashMap<String, bool>) -> bool {
+    if row.device.transport == Transport::None {
+        return true;
+    }
+    let profile = match row.device.profile.as_str() {
+        "" => row.state.detected_profile.as_deref().unwrap_or_default(),
+        chosen => chosen,
+    };
+    if profile.is_empty() {
+        return false;
+    }
+    if let Some(known) = types.get(profile) {
+        return *known;
+    }
+    let nothing = profiles::platform(app, profile)
+        .is_ok_and(|platform| platform.profile.config.running.trim().is_empty());
+    types.insert(profile.to_string(), nothing);
+    nothing
 }
 
 // --------------------------------------------------------------------- jobs
