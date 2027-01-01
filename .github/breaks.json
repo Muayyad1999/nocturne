@@ -1,0 +1,93 @@
+[
+ {
+  "name": "a stopped planning is told by its missing plans",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "if (job.state === 'cancelled') {\n    return {\n      title: 'Planning was stopped'",
+  "new": "if (job.state === 'cancelled' && missing === 0) {\n    return {\n      title: 'Planning was stopped'",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "a stopped planning is told as a failure, on the real engine",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "if (job.state === 'cancelled') {\n    return {\n      title: 'Planning was stopped'",
+  "new": "if (job.state === 'cancelled' && missing === 0) {\n    return {\n      title: 'Planning was stopped'",
+  "test": "pnpm --dir ui exec playwright test tests/changes.spec.ts --project=e2e --trace off -g \"a planning that is stopped\""
+ },
+ {
+  "name": "a planning that failed over old plans is called planned",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "  if (job.state === 'failed') {\n    return {\n      title: 'The change could not be planned again'",
+  "new": "  if (job.state === 'interrupted') {\n    return {\n      title: 'The change could not be planned again'",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "a device that keeps what it took is not counted among the failures",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "const kept = count('left_as_is');",
+  "new": "const kept = 0;",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "a rollback is announced where nothing is worked out",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "    if (noWayBack) return rows;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "more steps are announced after the way back was given up",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "    names.includes('way back') ||\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "a check that was not made wears the word passed",
+  "file": "ui/src/pages/changes/ApplyStepper.tsx",
+  "old": "  if (check.not_run) return 'not run';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"with every check as it came out\""
+ },
+ {
+  "name": "a move home is confirmed with the sentence of any protected resource",
+  "file": "ui/src/pages/changes/ApproveBar.tsx",
+  "old": "{statement?.lead ?? confirmationReason(confirmations)}",
+  "new": "{confirmationReason(confirmations)}",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"names the armed revert it goes ahead of\""
+ },
+ {
+  "name": "a lab's time is given as the clock's on the wall",
+  "file": "ui/src/pages/changes/radio/ledger.ts",
+  "old": "  if (!lab) return formatDateTime(at);",
+  "new": "  return formatDateTime(at);",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "an undo of an undo is offered on a radio change",
+  "file": "ui/src/pages/changes/radio/words.ts",
+  "old": "    !change.undoes &&\n    !throughRadar(change)",
+  "new": "    !throughRadar(change)",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "stopping a radio change is described as for any other",
+  "file": "ui/src/pages/changes/ChangePage.tsx",
+  "old": "                  description: radio\n                    ? stopSentence(radio)\n                    : ",
+  "new": "                  description: ",
+  "test": "pnpm --dir ui exec playwright test tests/changes-radio.spec.ts --project=e2e --trace off -g \"stopping it says what Nocturne does\""
+ },
+ {
+  "name": "the signal is said to be checked where no reading can exist",
+  "file": "ui/src/pages/changes/radio/holds.ts",
+  "old": "plan?.home ? '; if",
+  "new": "false ? '; if",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "the networks a survey did not decode are not spoken of",
+  "file": "ui/src/pages/changes/radio/survey.ts",
+  "old": "  if (!covered.known) {",
+  "new": "  if (false) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ }
+]
