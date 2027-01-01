@@ -15,6 +15,7 @@ mod exec;
 mod help;
 mod radio;
 pub(crate) mod runcfg;
+mod schedule;
 pub(crate) mod show;
 
 use std::net::Ipv4Addr;
@@ -24,6 +25,7 @@ use crate::catalog::Role;
 use crate::device::cli::grammar::{Args, Cmd, Grammar, Parsed};
 use crate::device::cli::{LineId, Next, Reply, Tag};
 use crate::device::config::{DeviceConfig, LineConfig, LoginMode};
+use crate::device::schedule::split_outside_quotes;
 use crate::ifname::IfId;
 use crate::sim::fx::Fx;
 use crate::sim::node::Node;
@@ -217,6 +219,8 @@ pub(crate) struct IosShell {
     pub(crate) history: Vec<String>,
     /// Still at the login prompt.
     logging_in: bool,
+    /// Nobody types here: these are the lines of this entry of the schedule.
+    pub(crate) scheduled: Option<String>,
 }
 
 impl IosShell {
@@ -232,6 +236,7 @@ impl IosShell {
             banner: None,
             history: Vec::new(),
             logging_in: false,
+            scheduled: None,
         }
     }
 
@@ -749,12 +754,7 @@ impl IosShell {
     /// Start collecting a banner. `rest` is the text after the banner keyword:
     /// a delimiter character followed by text, possibly ending on the same line.
     pub(crate) fn begin_banner(&mut self, node: &mut Node, login: bool, rest: &str) -> Reply {
-        // A running configuration writes the delimiter as the two characters "^C".
-        let delimiter = if rest.starts_with("^C") {
-            "^C".to_string()
-        } else {
-            rest.chars().take(1).collect()
-        };
+        let delimiter = banner_delimiter(rest);
         let after = &rest[delimiter.len()..];
         let mut input = BannerInput {
             login,
@@ -923,6 +923,16 @@ pub(crate) fn run_acl_entry(cx: &mut Cx, extended: bool, name: &str, entry: &str
     cx.sh.mode = saved;
 }
 
+/// What ends a banner whose text begins with `rest`. A running configuration
+/// writes it as the two characters "^C".
+pub(crate) fn banner_delimiter(rest: &str) -> String {
+    if rest.starts_with("^C") {
+        "^C".to_string()
+    } else {
+        rest.chars().take(1).collect()
+    }
+}
+
 fn store_banner(node: &mut Node, input: &BannerInput) {
     let text = Some(input.text.clone());
     if input.login {
@@ -964,10 +974,10 @@ fn error_reply(parsed: Parsed<Handler>, line: &str, column: usize) -> Reply {
 
 /// Split `show ... | include x` into the command and the modifier text.
 fn split_modifier(line: &str) -> (&str, Option<&str>) {
-    match line.split_once('|') {
-        Some((command, modifier)) if !command.trim().is_empty() => {
-            (command.trim_end(), Some(modifier.trim()))
-        }
+    // A `|` between quotes belongs to the text there.
+    let command = split_outside_quotes(line, '|').next().unwrap_or(line);
+    match line.get(command.len() + 1..) {
+        Some(modifier) if !command.trim().is_empty() => (command.trim_end(), Some(modifier.trim())),
         _ => (line, None),
     }
 }

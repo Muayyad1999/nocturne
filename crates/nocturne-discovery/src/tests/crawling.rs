@@ -1197,6 +1197,97 @@ async fn a_crawl_probes_as_many_at_once_as_the_settings_allow_and_reports_them_i
     );
 }
 
+#[tokio::test]
+async fn a_crawl_from_a_machine_that_can_send_no_echo_says_so_once_and_claims_no_silence() {
+    for (ports, probed, field, evidence) in [
+        (
+            "22",
+            12,
+            "alive",
+            "neighbor: no echo request could be sent to it, and it ignored every other probe; `SW1` has it in its arp table",
+        ),
+        (
+            "",
+            0,
+            // No `alive` line: the screen shows it as not probed, not as silent.
+            "address",
+            "default: this machine can send no echo request, and this crawl was given no other way to ask, so nothing was sent to it",
+        ),
+    ] {
+        let (lab, probes) = support::lab(&[]).await;
+        let fake = FakeDevice::new("SW1");
+        arp_table(&fake, 12);
+        let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+        probes.without_echo("no way is left to send one");
+        lab.app
+            .rpc(
+                "settings.set",
+                json!({"section": "discovery", "value": {"ports": ports}}),
+            )
+            .await
+            .unwrap();
+
+        let (scan_id, job) = crawl(
+            &lab,
+            json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true, "add": true}),
+        )
+        .await;
+        assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+        let told = job
+            .log
+            .iter()
+            .filter(|line| line.message.contains("no way is left to send one"))
+            .count();
+        assert_eq!(told, 1, "{:?}", job.log);
+        // Why each was not added, and no answer is missed that nobody asked for.
+        let why = match ports {
+            "" => "nothing could be sent to `10.0.4.1`",
+            _ => "`10.0.4.1` did not answer",
+        };
+        let of_the_first: Vec<_> = job
+            .log
+            .iter()
+            .filter(|line| line.message.contains("`10.0.4.1`"))
+            .collect();
+        assert_eq!(of_the_first.len(), 1, "{:?}", job.log);
+        assert!(of_the_first[0].message.starts_with(why), "{of_the_first:?}");
+        let read = lab
+            .app
+            .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+            .await
+            .unwrap();
+        assert_eq!(read["scan"]["no_echo"], "no way is left to send one");
+        assert_eq!(read["scan"]["probed"], probed, "with ports `{ports}`");
+        assert_eq!(read["scan"]["probes_sent"], probed);
+        assert_eq!(read["scan"]["found"], 12);
+        assert_eq!(support::evidence_for(&read["hosts"][0], field), [evidence]);
+    }
+}
+
+#[tokio::test]
+async fn a_crawl_does_not_ask_a_resolver_for_hundreds_of_names_at_once() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 200);
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    probes.slow_resolver(std::time::Duration::from_millis(300));
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": 400, "rate": 20_000, "ports": ""}}),
+        )
+        .await
+        .unwrap();
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 200);
+    assert_eq!(probes.most_lookups_at_once(), 64);
+}
+
 // ------------------------------------------------------------------- labs
 
 /// The same chain inside a lab: SW1, SW2 and SW3 are lab devices, reached

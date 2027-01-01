@@ -1,0 +1,21 @@
+source: LAPI for cameras and recorders, TimeCfgInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Time",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "TimeZone": "GMT+01:00",
+   "DeviceTime": 1798185907,
+   "DateFormat": 0,
+   "HourFormat": 1
+  }
+ }
+}

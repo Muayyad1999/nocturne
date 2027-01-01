@@ -34,14 +34,9 @@ afterEach(() => {
   host.remove();
 });
 
-it('asks for the master password beside what the locked vault keeps from being read', () => {
-  useVaultGate.setState({ carriedOn: 1 });
-  const status = {
-    enabled: true,
-    polls_per_min: 0,
-    last_cycle_ms: 0,
-    problems: [{ kind: 'vault_locked', message: 'SNMP is not read: the vault is locked', count: 3 }],
-  } as unknown as MonitorStatus;
+/** The strip, over an engine that says this is in the way. */
+function show(problems: MonitorStatus['problems']): void {
+  const status = { enabled: true, polls_per_min: 0, last_cycle_ms: 0, problems } as unknown as MonitorStatus;
   act(() =>
     root.render(
       <MemoryRouter>
@@ -55,7 +50,28 @@ it('asks for the master password beside what the locked vault keeps from being r
       </MemoryRouter>,
     ),
   );
+}
+
+it('asks for the master password beside what the locked vault keeps from being read', () => {
+  useVaultGate.setState({ carriedOn: 1 });
+  show([{ kind: 'vault_locked', message: 'SNMP is not read: the vault is locked', count: 3 }]);
   expect(host.textContent).toContain('SNMP is not read: the vault is locked');
   act(() => host.querySelector('button')?.click());
   expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+});
+
+it('leads from a device that cannot be read to the form of that device, each to its own', () => {
+  show([
+    { kind: 'snmp_credential', message: '`SW-7` has no credential', device_id: 'sw7' },
+    { kind: 'snmp_credential', message: '`SW-9` has no credential', device_id: 'sw9' },
+    { kind: 'no_probe', message: '`CAM-1` has nothing to probe it with', device_id: 'cam1' },
+    { kind: 'maintenance', message: 'A window is open' },
+  ]);
+  const links = [...host.querySelectorAll('a')].filter((link) => /Edit the device|window/.test(link.textContent ?? ''));
+  expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['Edit the device', '/devices/sw7?edit=monitoring'],
+    ['Edit the device', '/devices/sw9?edit=monitoring'],
+    ['Edit the device', '/devices/cam1?edit=monitoring'],
+    ['Show the windows', '/monitoring/rules'],
+  ]);
 });

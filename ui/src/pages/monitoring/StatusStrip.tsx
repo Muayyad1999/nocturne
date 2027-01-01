@@ -31,15 +31,30 @@ export interface StatusStripProps {
   summary: UseQueryResult<AlertSummary, RpcError>;
 }
 
+interface ProblemLink {
+  to: string;
+  label: string;
+}
+
 /** Where an installation problem should send the reader, when there is one. */
-const PROBLEM_LINK: Record<string, { to: string; label: string }> = {
+const PROBLEM_LINK: Record<string, ProblemLink> = {
   unreachable: { to: '/monitoring/health', label: 'Show the devices' },
   interfaces: { to: '/monitoring/interfaces?problems=1', label: 'Show the interfaces' },
   maintenance: { to: '/monitoring/rules', label: 'Show the windows' },
   channel: { to: '/monitoring/rules', label: 'Show the channels' },
   snmp_credential: { to: '/settings/connections', label: 'Open settings' },
-  no_probe: { to: '/devices', label: 'Open the device' },
+  no_probe: { to: '/devices', label: 'Show the devices' },
 };
+
+/** What is wrong with how one device is watched, which its own form repairs. */
+const IN_THE_FORM = ['snmp_credential', 'no_probe'];
+
+function linkOf(problem: MonitorStatus['problems'][number]): ProblemLink | undefined {
+  if (problem.device_id && IN_THE_FORM.includes(problem.kind)) {
+    return { to: `/devices/${encodeURIComponent(problem.device_id)}?edit=monitoring`, label: 'Edit the device' };
+  }
+  return PROBLEM_LINK[problem.kind];
+}
 
 export function StatusStrip({ status, devices, summary }: StatusStripProps) {
   if (status.isError) {
@@ -154,7 +169,7 @@ export function StatusStrip({ status, devices, summary }: StatusStripProps) {
       {(status.data?.problems ?? [])
         .filter((problem) => problem.kind !== 'interfaces')
         .map((problem) => {
-          const link = PROBLEM_LINK[problem.kind];
+          const link = linkOf(problem);
           return (
             <Card key={`${problem.kind}:${problem.device_id ?? ''}`} className={styles.problem} padding="sm">
               <Icon icon={TriangleAlert} size={16} className={styles.problemIcon} />

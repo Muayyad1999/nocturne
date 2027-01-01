@@ -14,9 +14,12 @@
  */
 
 import type {
+  CurrencyCode,
+  CurrencyRow,
   CustomerState,
   Link,
   LinkInput,
+  Money,
   MoneyInput,
   Period,
   SubscriptionRow,
@@ -24,6 +27,7 @@ import type {
 } from '@/api/types/isp';
 import type { StatusTone } from '@/design/tone';
 import { formatCount } from '@/lib/format';
+import { formatMoney, plainAmount } from './money';
 
 export interface StateWords {
   label: string;
@@ -40,15 +44,15 @@ export const STATE_WORDS: Record<CustomerState, StateWords> = {
     tone: 'ok',
     meaning: 'Billed as normal. Their plans are counted as sold on the links they are behind.',
     consequence:
-      'The account is marked active and will be billed by a run again. Nothing is sent to a device.',
+      'The account is marked active, and a billing run bills it again. Nothing is sent to a device: if their port was shut on the router it is still shut, and opening it is a change somebody makes there.',
   },
   suspended: {
     label: 'Suspended',
     tone: 'warn',
     meaning:
-      'A decision about the account: it is left out of a billing run, and what it was sold is still counted against the link, apart.',
+      'A decision about the account: a billing run leaves it out by name until somebody ticks it, and what it was sold is still counted against the link, apart.',
     consequence:
-      'This records a decision about the account and nothing else: Nocturne does not configure anything, so the service keeps running until somebody changes the router.',
+      'This records a decision about the account and nothing else: Nocturne does not configure anything here, so the service keeps running until somebody changes the router. Their plans go on as well, until each is ended.',
   },
   cancelled: {
     label: 'Cancelled',
@@ -56,7 +60,7 @@ export const STATE_WORDS: Record<CustomerState, StateWords> = {
     meaning:
       'Closed. Their invoices and payments stay, because somebody will ask about them, and no new plan can be sold on the account.',
     consequence:
-      'The account is closed for new plans. Its invoices and payments are kept, and nothing is sent to a device.',
+      'The account is closed, and the plans still running on it end on the last day given here. Its invoices and payments are kept. Nothing is sent to a device: their port may still be open, and shutting it is a change somebody makes on the router.',
   },
 };
 
@@ -71,11 +75,17 @@ export const PERIOD_WORDS: Record<Period, string> = {
   yearly: 'a year',
 };
 
-/** How long one period of this kind must be, as the engine requires. */
-export const PERIOD_WINDOW: Record<Period, string> = {
-  monthly: 'a window of 28 to 31 days',
-  quarterly: 'a window of 89 to 92 days',
-  yearly: 'a window of 365 or 366 days',
+/** One period of each kind, for a sentence: "its next quarter". */
+export const PERIOD_NOUNS: Record<Period, string> = {
+  monthly: 'month',
+  quarterly: 'quarter',
+  yearly: 'year',
+};
+
+/** How the price is quoted, for the field it is typed in. */
+export const UNIT_PRICE_WORDS: Record<Unit, string> = {
+  per_mbit: 'Price per megabit',
+  flat: 'Price of the plan',
 };
 
 /**
@@ -87,6 +97,117 @@ export function termsText(row: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>
   return `${formatCount(row.mbit)} Mbit/s, ${UNIT_WORDS[row.unit]}, ${PERIOD_WORDS[row.period]}`;
 }
 
+/**
+ * Terms with their price, for the line that says what they were and what they
+ * become. The price is said the way it was quoted: a figure for each megabit
+ * is not multiplied out here, because what the whole plan comes to is the
+ * engine's to work out.
+ */
+export function agreedText(
+  terms: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>,
+  price: string,
+): string {
+  return `${formatCount(terms.mbit)} Mbit/s ${
+    terms.unit === 'flat' ? `for ${price}` : `at ${price} per megabit`
+  } ${PERIOD_WORDS[terms.period]}`;
+}
+
+/** So many minor units of a currency, written out: "250 IQD", "0.05 USD". */
+export function minorText(row: Pick<CurrencyRow, 'code' | 'digits'>, minor: number): string {
+  return formatMoney({
+    currency: row.code,
+    minor,
+    digits: row.digits,
+    text: plainAmount(minor, row.digits),
+  });
+}
+
+/**
+ * The notes of a currency that has no coins, the smallest first, in its minor
+ * units. Only where that is known: elsewhere there is small change, or nobody
+ * has said, and then nothing is claimed about what can be paid.
+ */
+const NOTES: Readonly<Record<string, readonly number[]>> = { IQD: [250, 500, 1000] };
+
+/**
+ * What a bill in a currency can be rounded to, in its minor units: what
+ * people have in their pockets. For the dinar that is its notes; elsewhere
+ * the small coins, and round sums above them. A step some script stored is in
+ * the list too, or it could not be shown.
+ */
+export function roundingChoices(
+  row: Pick<CurrencyRow, 'code' | 'digits'>,
+  stored = 0,
+): { value: number; label: string }[] {
+  const notes = NOTES[row.code];
+  const steps =
+    notes ??
+    (row.digits === 0
+      ? [10, 50, 100, 500, 1000]
+      : row.digits >= 3
+        ? [5, 10, 50, 100, 250, 500, 1000]
+        : [5, 10, 25, 50, 100]);
+  const all = stored > 0 && !steps.includes(stored) ? [...steps, stored] : [...steps];
+  return [
+    { value: 0, label: 'Off: the exact sum' },
+    ...all
+      .sort((one, other) => one - other)
+      .map((step) => ({
+        value: step,
+        label: `To the nearest ${minorText(row, step)}${
+          step === notes?.[0] ? ', the smallest note' : ''
+        }`,
+      })),
+  ];
+}
+
+/** Bills whose sums no notes add up to. */
+export interface NotPaidInNotes {
+  currency: CurrencyCode;
+  digits: number;
+  /** The smallest note there is, in minor units. */
+  note: number;
+  /** What the first of them comes to. */
+  total: Money;
+  /** How many of them there are, and among how many bills. */
+  bills: number;
+  among: number;
+}
+
+/**
+ * Which of these sums cannot be paid with the notes there are: 27 097 dinars,
+ * where the smallest is 250. `null` when they all can, and for a currency
+ * with small change.
+ */
+export function notPaidInNotes(totals: readonly Money[]): NotPaidInNotes | null {
+  const smallest = (total: Money) => NOTES[total.currency]?.[0];
+  const over = totals.filter((total) => {
+    const note = smallest(total);
+    return note !== undefined && total.minor > 0 && total.minor % note !== 0;
+  });
+  const [first] = over;
+  const note = first && smallest(first);
+  if (!first || note === undefined) return null;
+  return {
+    currency: first.currency,
+    digits: first.digits,
+    note,
+    total: first,
+    bills: over.filter((total) => total.currency === first.currency).length,
+    among: totals.length,
+  };
+}
+
+/** The same, said under the bill or above a run's. */
+export function notPaidText(bills: NotPaidInNotes): string {
+  const note = minorText({ code: bills.currency, digits: bills.digits }, bills.note);
+  const what =
+    bills.among === 1
+      ? formatMoney(bills.total)
+      : `${formatCount(bills.bills)} of these bills in ${bills.currency}`;
+  return `${what} cannot be paid in notes: the smallest is ${note}.`;
+}
+
 /** Why a subscription's figures do not move when the tariff does. */
 export const AGREED_NOTE =
   'A subscription keeps its own copy of the megabits and the price that were agreed. ' +
@@ -94,8 +215,9 @@ export const AGREED_NOTE =
 
 /** What amending does, which is not editing: the old terms end, the new ones start. */
 export const AMEND_NOTE =
-  'Amending ends these terms and starts new ones from the date you give. ' +
-  'Invoices already issued on the old terms are untouched and still say what they said.';
+  'Move them to another tariff, or change the megabits and the price they agreed to. The old ' +
+  'terms count up to the day before, and the new ones from their first day. Invoices already ' +
+  'issued on the old terms are untouched and still say what they said.';
 
 /** What the link dialog holds when it is saved. */
 export interface LinkForm {

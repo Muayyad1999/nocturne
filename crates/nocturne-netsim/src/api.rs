@@ -134,6 +134,32 @@ pub struct NodeOptions {
     /// the radio goes `down` instead of refusing it: the worst outcome the
     /// RouterOS manual describes for a disallowed frequency.
     pub accepts_disallowed: bool,
+    /// Setting the scan list of an associated non-root to another one ends the
+    /// association and starts its search again. Off, the association holds and
+    /// the new list is walked when it is lost.
+    pub list_change_restarts: bool,
+    /// Setting a property to the value it has starts the radio again. Off, it
+    /// changes nothing.
+    pub same_value_restarts: bool,
+    /// How long a root goes on serving on its old channel after it has
+    /// answered a `set channel`, in simulated milliseconds: a real radio is
+    /// remembered to return its prompt before it retunes.
+    pub retune_after_ms: u32,
+    /// The version the node reports in place of its model's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub software: Option<String>,
+    /// A control frequency the channel list prints without a mark and the
+    /// radio treats as a radar channel all the same: a root waits 60 s on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unmarked_radar: Option<u32>,
+    /// The mast the node stands on. The simulator only keeps it: whoever maps
+    /// the lab reads it, and takes a radio without one for a site of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    /// A root learns what is behind a station on a port of that station's own
+    /// (`Dot11Radio0.1`) and not on the radio. The port is named in the bridge
+    /// table and nowhere else.
+    pub station_ports: bool,
 }
 
 impl NodeOptions {
@@ -809,5 +835,56 @@ pub enum Fault {
     /// a source can be silenced as well as added.
     Interferer {
         source: RfSource,
+    },
+    /// Addition to the contract, as are all that follow; each acts on a lab
+    /// radio's node. An entry of the schedule runs for the first time the
+    /// moment it is added (or the node starts), and then at its interval.
+    GuardRunsAtOnce {
+        node: NodeId,
+    },
+    /// An entry prints its next run as it should be and runs `by_s` seconds
+    /// after it.
+    GuardRunsLate {
+        node: NodeId,
+        by_s: u32,
+    },
+    /// An entry prints its next run three quarters of its interval too early,
+    /// and runs when it should.
+    GuardDueEarly {
+        node: NodeId,
+    },
+    /// An entry prints no next run at all.
+    GuardNoNextRun {
+        node: NodeId,
+    },
+    /// An entry that removes itself is still there, and says nothing.
+    GuardKeepsEntry {
+        node: NodeId,
+    },
+    /// `schedule remove` typed at a prompt leaves the entry, and says nothing.
+    GuardRemoveKeepsEntry {
+        node: NodeId,
+    },
+    /// The lines of an entry after the one that removes it do not run.
+    GuardStopsAfterRemove {
+        node: NodeId,
+    },
+    /// A setting of this property is accepted and not stored: it keeps its old
+    /// value.
+    SettingNotTaken {
+        node: NodeId,
+        property: String,
+    },
+    /// Every setting of another property changes this one too, each time to
+    /// another value.
+    SetAlsoChanges {
+        node: NodeId,
+        property: String,
+    },
+    /// The node's clock is this far from where it was, as a time server would
+    /// move it; clearing the fault moves it back. Nothing else is timed by it.
+    ClockStep {
+        node: NodeId,
+        by_s: i64,
     },
 }

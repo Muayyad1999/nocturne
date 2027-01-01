@@ -3,7 +3,7 @@
 //! All protocol logic is written as functions of one node plus an [`Fx`] effect
 //! collector (see `sim::fx`); nothing in here reaches into another node.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::Ipv4Addr;
 
 use crate::api::{HostConfig, LinkId, NodeId, NodeKind, NodeOptions, SimTime};
@@ -13,6 +13,7 @@ use crate::device::radio::RadioRole;
 use crate::ifname::{IfId, IfKind};
 use crate::sim::arp::ArpCache;
 use crate::sim::dhcp::{DhcpClient, DhcpServer};
+use crate::sim::faults::NodeFaults;
 use crate::sim::hsrp::Hsrp;
 use crate::sim::nat::Nat;
 use crate::sim::neighbors::Neighbors;
@@ -21,6 +22,7 @@ use crate::sim::procs::Procs;
 use crate::sim::radio::{RadarBar, RadioRun};
 use crate::sim::rib::Rib;
 use crate::sim::rip::Rip;
+use crate::sim::schedule::ScheduleRuns;
 use crate::sim::stp::Stp;
 use crate::sim::switching::MacTable;
 use crate::sim::syslog::LogBuffer;
@@ -197,6 +199,15 @@ pub(crate) struct Node {
     pub(crate) radio_run: BTreeMap<IfId, RadioRun>,
     /// Spectrum its radios keep off because of radar; a restart keeps it.
     pub(crate) radar_bars: Vec<RadarBar>,
+    /// The lab radio's schedule: how each entry stands since the node started,
+    /// and the last token handed out. What the entries do is in `cfg`.
+    pub(crate) schedule_runs: ScheduleRuns,
+    pub(crate) schedule_tokens: u32,
+    /// What `log mark` put in the log: the clock then, in milliseconds, and the
+    /// text. In memory only, so a restart loses them.
+    pub(crate) marks: VecDeque<(i64, String)>,
+    /// What the faults that stand on it make of the node.
+    pub(crate) faulty: NodeFaults,
     /// How the simulated node behaves where the real platform is not known.
     pub(crate) options: NodeOptions,
     /// The startup configuration is being applied: what it sets is already stored.
@@ -259,6 +270,10 @@ impl Node {
             cpu_fault: 0,
             radio_run: BTreeMap::new(),
             radar_bars: Vec::new(),
+            schedule_runs: ScheduleRuns::new(),
+            schedule_tokens: 0,
+            marks: VecDeque::new(),
+            faulty: NodeFaults::default(),
             options: NodeOptions::default(),
             booting: false,
             reload_at: None,
@@ -475,6 +490,16 @@ impl Node {
                 + (now.saturating_sub(self.boot_time) / 1000) as i64
         };
         base.saturating_add(self.clock_offset_ms.unwrap_or(0))
+            .saturating_add(self.faulty.clock_ahead_s.saturating_mul(1000))
+    }
+
+    /// The version the device says it runs: what the lab says it is, for a
+    /// node that was given one.
+    pub(crate) fn software(&self) -> &str {
+        match &self.options.software {
+            Some(version) if self.role() == Role::Radio => version,
+            _ => self.model.version,
+        }
     }
 
     pub(crate) fn uptime(&self, now: SimTime) -> SimTime {

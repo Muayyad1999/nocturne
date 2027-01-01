@@ -1,0 +1,28 @@
+about things | cells parted by line | no headings
+column "-" is name
+takes [kind:ports] The new things with a number of ports: what are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [1, 2] taken: kind:unmanaged_switch
+rows: 3 new
+makes 2 x unmanaged switch
+makes 1 x camera
+makes 2 cables
+
+1 new: New unmanaged switch in Building C, SW-CORE Gi1/0/5 to ATTIC-B
+    "ATTIC-B, 8 ports, in Building C, hangs on SW-CORE Gi1/0/5" means "ATTIC-B"
+    - as ports, means "8"
+    - as place, means "Building C", is place:c
+    - as hangs_on, means "SW-CORE Gi1/0/5", is gear:core
+  > gear.save place="place:c" tmp="g1" name="ATTIC-B" kind="unmanaged_switch" ports="8"
+  > cable.connect b="tmp:g1" a="port:core|f|Gi1/0/5"
+
+2 new: New unmanaged switch in Library, SW-CORE Gi1/0/6 to ATTIC-C
+    "ATTIC-C 5 ports in Library hangs on SW-CORE Gi1/0/6" means "ATTIC-C"
+    - as ports, means "5"
+    - as place, means "Library", is place:lib
+    - as hangs_on, means "SW-CORE Gi1/0/6", is gear:core
+  > gear.save place="place:lib" tmp="g2" name="ATTIC-C" kind="unmanaged_switch" ports="5"
+  > cable.connect b="tmp:g2" a="port:core|f|Gi1/0/6"
+
+3 new: New camera in Building A
+    "CAM-77 in Building A" means "CAM-77"
+    - as place, means "Building A", is place:a
+  > gear.save place="place:a" tmp="g3" name="CAM-77" kind="camera"

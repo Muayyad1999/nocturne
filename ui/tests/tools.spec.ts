@@ -138,9 +138,15 @@ const SETTLED_MS = 700;
 
 /** The echo lines of a live ping, newest last. */
 async function echoLines(page: Page): Promise<string[]> {
-  const stream = panel(page).getByLabel('Echoes, newest last');
-  if ((await stream.count()) === 0) return [];
-  return stream.locator('> div').allInnerTexts();
+  // Found and read in one step: the report takes the place of this list, and
+  // the text of a line that has just left the page has no spaces between its
+  // columns.
+  return panel(page).evaluate((element) =>
+    Array.from(
+      element.querySelectorAll<HTMLElement>('[aria-label="Echoes, newest last"] > div'),
+      (line) => line.innerText,
+    ),
+  );
 }
 
 // ------------------------------------------------------------- the drawer

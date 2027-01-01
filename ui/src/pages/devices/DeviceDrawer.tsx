@@ -34,6 +34,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
+import { commandLineTypes } from '@/lib/deviceTypes';
 import { Quoted } from '@/pages/config/Quoted';
 import { defaultPort, TRANSPORT_LABEL, TRANSPORT_OPTIONS } from './device';
 import {
@@ -235,7 +236,7 @@ function OpenDrawer({
 
   const profileOptions: ComboboxOption[] = [
     { value: '', label: 'Detect automatically', description: 'On the first connection' },
-    ...(profiles.data?.profiles ?? []).map((profile) => ({
+    ...commandLineTypes(profiles.data?.profiles, device?.profile).map((profile) => ({
       value: profile.id,
       label: profile.name,
       description: profile.id,

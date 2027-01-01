@@ -120,7 +120,7 @@ pub struct LabRef {
 #[serde(default)]
 pub struct DeviceState {
     pub device_id: String,
-    /// `None` until the first check.
+    /// `None` until the first check, and while this machine cannot ask the device.
     pub reachable: Option<bool>,
     pub rtt_ms: Option<f64>,
     pub last_seen: Option<i64>,

@@ -10,6 +10,10 @@
   animation: fade var(--dur-fast) ease-out;
 }
 
+.scrim[data-front] {
+  z-index: var(--z-front);
+}
+
 .dialog {
   display: flex;
   flex-direction: column;

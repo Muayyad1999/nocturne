@@ -6,6 +6,10 @@
  * layers it falls outside of, top down, and stops at the first layer that
  * contains it or at a modal one. While a modal layer is open, everything below
  * it, including the app itself, is inert.
+ *
+ * The layer opened last is on top, except that a `front` one stays above all
+ * that are not: a form that an address opens must not bury the question for
+ * the master password, which was there first and is what the form waits for.
  */
 
 import { useEffectEvent, useLayoutEffect, type RefObject } from 'react';
@@ -13,6 +17,7 @@ import { useEffectEvent, useLayoutEffect, type RefObject } from 'react';
 interface Layer {
   element: HTMLElement;
   modal: boolean;
+  front: boolean;
   onEscape?: () => void;
   onPressOutside?: () => void;
   /** Elements outside `element` that still count as inside (the trigger). */
@@ -58,7 +63,8 @@ function push(layer: Layer): () => void {
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown, true);
   }
-  stack.push(layer);
+  const above = layer.front ? -1 : stack.findIndex((other) => other.front);
+  stack.splice(above < 0 ? stack.length : above, 0, layer);
   syncInert();
 
   return () => {
@@ -76,6 +82,11 @@ function push(layer: Layer): () => void {
 export interface LayerOptions {
   /** Blocks interaction with everything below while open. */
   modal?: boolean;
+  /**
+   * Stays above every layer that is not, also above one that opens later. Its
+   * scrim needs `z-index: var(--z-front)`, or it is only drawn underneath.
+   */
+  front?: boolean;
   onEscape?: () => void;
   onPressOutside?: () => void;
   /** An element outside the layer that counts as part of it, typically the trigger. */
@@ -86,7 +97,7 @@ export interface LayerOptions {
 export function useLayer(
   open: boolean,
   ref: RefObject<HTMLElement | null>,
-  { modal = false, onEscape, onPressOutside, trigger }: LayerOptions,
+  { modal = false, front = false, onEscape, onPressOutside, trigger }: LayerOptions,
 ): void {
   const escape = useEffectEvent(() => onEscape?.());
   const pressOutside = useEffectEvent(() => onPressOutside?.());
@@ -102,9 +113,10 @@ export function useLayer(
     return push({
       element,
       modal,
+      front,
       onEscape: escape,
       onPressOutside: pressOutside,
       contains: (target) => Boolean(trigger?.current?.contains(target)),
     });
-  }, [open, ref, modal, trigger]);
+  }, [open, ref, modal, front, trigger]);
 }

@@ -1,0 +1,19 @@
+source: HTTP API 3.35, 4.6.4
+mark: doc
+status: 200
+type: text/plain
+
+table.Locales.DSTEnable=true
+table.Locales.DSTEnd.Day=0
+table.Locales.DSTEnd.Hour=3
+table.Locales.DSTEnd.Minute=0
+table.Locales.DSTEnd.Month=10
+table.Locales.DSTEnd.Week=-1
+table.Locales.DSTEnd.Year=2026
+table.Locales.DSTStart.Day=0
+table.Locales.DSTStart.Hour=2
+table.Locales.DSTStart.Minute=0
+table.Locales.DSTStart.Month=3
+table.Locales.DSTStart.Week=-1
+table.Locales.DSTStart.Year=2026
+table.Locales.TimeFormat=yyyy-MM-dd HH:mm:ss

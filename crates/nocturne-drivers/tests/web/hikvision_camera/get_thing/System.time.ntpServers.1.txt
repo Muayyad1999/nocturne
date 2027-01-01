@@ -1,0 +1,13 @@
+source: Intelligent Security API (General Application), XML_NTPServer
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<NTPServer version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <id>1</id>
+ <addressingFormatType>hostname</addressingFormatType>
+ <hostName>ntp.example.net</hostName>
+ <portNo>123</portNo>
+ <synchronizeInterval>60</synchronizeInterval>
+</NTPServer>

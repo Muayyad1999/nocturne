@@ -114,6 +114,119 @@ const SCHEMA: &[&str] = &[
     -- adding a device quadratic in the number of devices already there.
     CREATE INDEX docs_name ON docs (collection, lower(json_extract(body, '$.name')));
     ",
+    // v3
+    "
+    -- Places (`nocturne-places`): buildings, racks, ports and cables. Tables
+    -- of their own, because what must not happen twice is an index here and
+    -- not a check in a program: one cable in a socket, one name under a
+    -- place, one thing for a device, one number for a cable.
+    CREATE TABLE places_record (
+        kind TEXT NOT NULL,
+        id   TEXT NOT NULL,
+        rev  INTEGER NOT NULL,  -- the step that wrote it last
+        slot TEXT UNIQUE,       -- what only one record may have, if anything
+        body TEXT NOT NULL,
+        PRIMARY KEY (kind, id)
+    ) WITHOUT ROWID;
+
+    CREATE TABLE places_end (
+        socket TEXT PRIMARY KEY,
+        cable  TEXT NOT NULL,
+        line   INTEGER NOT NULL,
+        side   TEXT NOT NULL    -- `a` or `b`
+    ) WITHOUT ROWID;
+    CREATE INDEX places_end_cable ON places_end (cable);
+
+    -- The history. A line stays for ever; what the rows said before and after
+    -- goes with the time, and then the step can no longer be taken back.
+    CREATE TABLE places_step (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        at        INTEGER NOT NULL,  -- of the work
+        stored_at INTEGER NOT NULL,
+        by_id     TEXT NOT NULL,
+        by        TEXT NOT NULL,
+        title     TEXT NOT NULL,
+        how       TEXT NOT NULL,
+        ticket    TEXT,
+        run       TEXT,
+        once      TEXT UNIQUE,
+        ops_hash  TEXT NOT NULL,
+        undoes    INTEGER,
+        undone_by INTEGER,
+        head      TEXT NOT NULL,     -- what it touched, by the names of then
+        body      BLOB               -- every row before and after, compressed
+    );
+    CREATE INDEX places_step_stored ON places_step (stored_at);
+
+    CREATE TABLE places_step_ref (
+        ref    TEXT NOT NULL,
+        step   INTEGER NOT NULL,
+        inside INTEGER NOT NULL,  -- 1: it happened in that place
+        PRIMARY KEY (ref, step)
+    ) WITHOUT ROWID;
+    CREATE INDEX places_step_ref_step ON places_step_ref (step);
+
+    -- Given once and never again: a line stays when the record goes.
+    CREATE TABLE places_code (
+        side  TEXT NOT NULL,      -- a lab, or empty for the real network
+        code  TEXT NOT NULL,
+        ref   TEXT NOT NULL,
+        until INTEGER,
+        PRIMARY KEY (side, code)
+    ) WITHOUT ROWID;
+    CREATE TABLE places_number (
+        side   TEXT NOT NULL,
+        number TEXT NOT NULL,
+        cable  TEXT NOT NULL,
+        until  INTEGER,
+        PRIMARY KEY (side, number)
+    ) WITHOUT ROWID;
+
+    -- Port tests, runs through a closet, and what each of them opened.
+    CREATE TABLE places_run (
+        id         TEXT PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        place      TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at   INTEGER,
+        body       TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    -- What devices said, as far as it must outlive the reading. Nothing in
+    -- these can become a record by itself.
+    CREATE TABLE places_seen_device (
+        device_id TEXT PRIMARY KEY,
+        name      TEXT NOT NULL,
+        model     TEXT,
+        serial    TEXT,
+        lab_id    TEXT,
+        at        INTEGER NOT NULL,
+        gone_at   INTEGER,
+        body      TEXT NOT NULL    -- earlier names
+    ) WITHOUT ROWID;
+    CREATE TABLE places_seen_port (
+        device_id TEXT NOT NULL,
+        port      TEXT NOT NULL,
+        body      TEXT NOT NULL,
+        days      BLOB,            -- the days it was watched, a bit each
+        PRIMARY KEY (device_id, port)
+    ) WITHOUT ROWID;
+    CREATE TABLE places_seen_story (
+        key      TEXT PRIMARY KEY,
+        first_at INTEGER NOT NULL,
+        last_at  INTEGER NOT NULL,
+        body     TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE places_seen_day (
+        place     TEXT NOT NULL,
+        day       INTEGER NOT NULL,
+        compared  INTEGER NOT NULL,
+        agreed    INTEGER NOT NULL,
+        different INTEGER NOT NULL,
+        unclear   INTEGER NOT NULL,
+        PRIMARY KEY (place, day)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 /// Raw samples older than this are served from 5-minute roll-ups…
@@ -283,6 +396,36 @@ impl Store {
         let value = work(&tx)?;
         tx.commit()?;
         Ok(value)
+    }
+
+    /// Like [`transaction`](Self::transaction), and what it replaces or
+    /// deletes is overwritten in the file and not only given up: for texts
+    /// that somebody may later ask to be gone. SQLite leaves them where they
+    /// were until the room is needed. Not for everything, because every page
+    /// that becomes free is written once more.
+    pub fn scrubbed<T>(
+        &self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> AppResult<T> {
+        let conn = self.conn.lock();
+        conn.query_row("PRAGMA secure_delete = ON", [], |_| Ok(()))?;
+        let mut conn = ScrubbedUntil(conn);
+        let tx = conn.0.transaction()?;
+        let value = work(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    /// Bring everything from the write-ahead log into the file and empty the
+    /// log, which has every page as it was at the last commits. `false` where
+    /// another program is reading: then it goes with a later checkpoint.
+    pub fn empty_log(&self) -> AppResult<bool> {
+        self.with(|conn| {
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+        })
+        .map(|busy| busy == 0)
     }
 
     // ------------------------------------------------------------ documents
@@ -1018,6 +1161,20 @@ impl Drop for SyncedAfter<'_> {
     }
 }
 
+/// The connection, set back to giving up what it deletes as it is.
+struct ScrubbedUntil<'a>(parking_lot::MutexGuard<'a, Connection>);
+
+impl Drop for ScrubbedUntil<'_> {
+    fn drop(&mut self) {
+        let off = self
+            .0
+            .query_row("PRAGMA secure_delete = OFF", [], |_| Ok(()));
+        if let Err(err) = off {
+            tracing::warn!(%err, "the database goes on overwriting what it deletes");
+        }
+    }
+}
+
 fn version_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConfigVersion> {
     Ok(ConfigVersion {
         id: row.get(0)?,
@@ -1230,8 +1387,8 @@ mod tests {
         let path = dir.path().join("nocturne.db");
         earlier_schema(&path);
         // What earlier upgrades left, each as large as the database was: a
-        // copy, and the start of one that was cut off. This build knows two
-        // schemas; the number stands for any earlier one.
+        // copy, and the start of one that was cut off. No build ever left a
+        // copy with this number; it stands for any earlier one.
         for name in ["nocturne.db.schema-0", "nocturne.db.schema-0.partial"] {
             std::fs::write(dir.path().join(name), b"an older copy").unwrap();
         }
@@ -1323,6 +1480,51 @@ mod tests {
             .unwrap();
         assert_eq!(journal, "wal");
         assert_eq!(synchronous, 2, "FULL: the log is synced at every commit");
+    }
+
+    #[test]
+    fn what_is_scrubbed_is_in_no_file_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nocturne.db");
+        let store = Store::open(&path).unwrap();
+        // In a page with others, and in pages of its own.
+        let (short, long) = ("WORDS-IN-A-ROW", "WORDS-OVER-PAGES ".repeat(2_000));
+        let write = |text: &str| {
+            store.scrubbed(|tx| {
+                tx.execute(
+                    "INSERT INTO kv (key, value) VALUES ('k', ?1)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![text],
+                )
+            })
+        };
+        let in_files = |text: &str| {
+            let log = dir.path().join("nocturne.db-wal");
+            [&path, &log].into_iter().any(|file| {
+                let bytes = std::fs::read(file).unwrap_or_default();
+                bytes
+                    .windows(text.len())
+                    .any(|part| part == text.as_bytes())
+            })
+        };
+        for text in [short, long.as_str(), "other"] {
+            write(text).unwrap();
+        }
+        assert!(in_files(short), "the log has every page as it was");
+        assert!(store.empty_log().unwrap());
+        assert!(!in_files(short) && !in_files("WORDS-OVER-PAGES"));
+        assert!(in_files("other"));
+
+        // And everybody else's work is as quick as before, however it ended.
+        let scrubs = || -> i64 {
+            store
+                .with(|conn| conn.query_row("PRAGMA secure_delete", [], |row| row.get(0)))
+                .unwrap()
+        };
+        assert_eq!(scrubs(), 0);
+        let refused = store.scrubbed(|tx| tx.execute("no SQL", []));
+        assert!(refused.is_err());
+        assert_eq!(scrubs(), 0);
     }
 
     #[test]

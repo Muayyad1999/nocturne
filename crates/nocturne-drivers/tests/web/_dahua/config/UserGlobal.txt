@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.8.14
+mark: doc
+status: 200
+type: text/plain
+
+table.UserGlobal.OnvifLoginCheck=true

@@ -39,6 +39,13 @@ vi.mock('@/api/client', () => ({
   },
 }));
 
+// The first test here loads the whole page, and so does every one after it.
+// Alone that is under a second; beside the other files on a busy machine it
+// went past the default five. What is left of a test that ran out of time
+// goes on into the next one's clock and its half-drawn page, and then every
+// test after it fails as well.
+vi.setConfig({ testTimeout: 60_000 });
+
 const METHODS = ['app.methods', 'notify.channels.list', 'alerts.list', 'alerts.ack'];
 
 let root: Root | null = null;
@@ -552,6 +559,15 @@ describe('local alerts in the shell', () => {
     expect(audio.frequencies().slice(0, 2)).toEqual([960, 770]);
     expect(document.title).toBe('Devices · Nocturne');
     expect(touched).not.toHaveBeenCalled();
+  });
+
+  it('the desktop where nothing can play says so of its window, and not of a browser', async () => {
+    vi.stubGlobal('AudioContext', undefined);
+    await openPage('tauri');
+    await announce(firing());
+    await pass(3_000);
+    expect(soundItem()?.textContent).toBe('No sound in this window');
+    expect(strip()?.textContent).toContain('No sound in this window');
   });
 
   it('the palette mutes, unmutes and asks before it acknowledges', async () => {

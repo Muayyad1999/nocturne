@@ -23,6 +23,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
+import { commandLineTypes } from '@/lib/deviceTypes';
 import { formatCount, plural } from '@/lib/format';
 import {
   consequences,
@@ -205,7 +206,7 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
             disabled={edits.profile === null}
             options={[
               { value: '', label: 'Detect automatically' },
-              ...(profiles.data?.profiles ?? []).map((profile) => ({
+              ...commandLineTypes(profiles.data?.profiles).map((profile) => ({
                 value: profile.id,
                 label: profile.name,
                 description: profile.id,

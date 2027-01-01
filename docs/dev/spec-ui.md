@@ -178,7 +178,9 @@ focus (`:focus-visible`).
   the user's next key or press. A screen that moves the focus on purpose, in
   the same commit, is left alone. A dialog that comes by itself, over whatever
   somebody was doing (the vault, a host key), does not close for a press beside
-  it (`closeOnPressOutside={false}`): that press was meant for the page.
+  it (`closeOnPressOutside={false}`): that press was meant for the page. Layers
+  lie in the order they open; only the question for the master password and the
+  command palette are `front` and stay above whatever opens after them.
 
 ## Component library (`src/design/`)
 

@@ -23,6 +23,13 @@ export function focusableWithin(container: HTMLElement): HTMLElement[] {
   );
 }
 
+/** Where the focus goes in a layer that opens. */
+function firstWithin(container: HTMLElement): HTMLElement {
+  return (
+    container.querySelector<HTMLElement>('[data-autofocus]') ?? focusableWithin(container)[0] ?? container
+  );
+}
+
 /** The element that has the focus, or null when only the page has it. */
 function focusedElement(): HTMLElement | null {
   const active = document.activeElement;
@@ -228,13 +235,27 @@ export function useFocusScope(
       origin.current = { element, path: element ? ancestorsOf(element) : [] };
     }
 
+    // It opened under a layer that stays in front. The focus belongs there:
+    // a field with `autoFocus` has taken it in this commit, and gives it back.
+    // This one gets it when it is uncovered, and has nobody to return it to.
+    if (container.closest('[inert]')) {
+      const taken = started?.moves.find((move) => move.to !== null && container.contains(move.to));
+      taken?.from?.focus({ preventScroll: true });
+      origin.current = { element: null, path: [] };
+      const observer = new MutationObserver(() => {
+        if (container.closest('[inert]')) return;
+        observer.disconnect();
+        if (!autoFocus || !focusDropped()) return;
+        const wanted = taken?.to?.isConnected ? taken.to : firstWithin(container);
+        wanted.focus({ preventScroll: true });
+      });
+      observer.observe(container, { attributes: true, attributeFilter: ['inert'] });
+      return () => observer.disconnect();
+    }
+
     if (autoFocus && !container.contains(document.activeElement)) {
       const back = resume.current;
-      const target =
-        (back?.isConnected && container.contains(back) ? back : null) ??
-        container.querySelector<HTMLElement>('[data-autofocus]') ??
-        focusableWithin(container)[0] ??
-        container;
+      const target = back?.isConnected && container.contains(back) ? back : firstWithin(container);
       target.focus({ preventScroll: true });
     }
     resume.current = null;

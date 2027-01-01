@@ -1,7 +1,7 @@
 .scrim {
   position: fixed;
   inset: 0;
-  z-index: var(--z-overlay);
+  z-index: var(--z-front);
   display: flex;
   align-items: flex-start;
   justify-content: center;
