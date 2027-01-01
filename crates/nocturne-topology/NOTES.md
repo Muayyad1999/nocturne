@@ -116,9 +116,13 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
   others, so the real drawing is the same to the pixel with and without labs.
   What a person placed is never moved for a lab. The one case in which a lab
   can move the real drawing: places are stored for things of a lab only, and
-  they lie where the unplaced real drawing would be (it takes a call of
-  `topology.layout.save` with only a lab's nodes in it; the screen always
-  saves every place). Then the real drawing goes beside.
+  they lie where the unplaced real drawing would be (the screen saves every
+  place it shows, and narrowed to a lab it shows only that lab). Then the
+  real drawing goes beside.
+* **A view narrowed to a lab** (`views::unseen`): the real network's places are
+  kept when the lab is arranged, and the lab is put clear of them. Before, all
+  places of the view were dropped, pinned ones too, and the lab was stored at
+  the origin, which is where the real network stands.
 * **Layout** is a pure function of the graph — ties break on the node *name*,
   never on the (random) id, so `ACC02` comes before `ACC10`. A rank too wide
   for a drawing is wrapped onto several lines, at site boundaries where it

@@ -1675,6 +1675,73 @@ async fn a_lab_built_after_the_map_was_arranged_is_drawn_as_a_whole_and_moves_no
     assert!(lab[&twin.core1].y < lab[&twin.sw1].y, "{lab:#?}");
 }
 
+/// Everything a view has a place for, as it is drawn without any filter.
+async fn whole_map(app: &App) -> (BTreeMap<String, Position>, BTreeMap<String, Position>) {
+    let graph = call(app, "topology.get", Value::Null).await;
+    (places(&graph, false), places(&graph, true))
+}
+
+#[tokio::test]
+async fn a_lab_arranged_in_a_view_of_it_alone_takes_no_place_from_the_real_network() {
+    for algorithm in ["layered", "force", "radial"] {
+        let app = with_labs(TWO_LABS).build();
+        let real = small_campus(&app, REAL);
+        call(&app, "topology.autolayout", json!({})).await;
+        let chosen = json!({"positions": {
+            real.core1.as_str(): {"x": 900.0, "y": 700.0, "pinned": true},
+            "u:ap-lobby": {"x": 1700.0, "y": 40.0},
+        }});
+        call(&app, "topology.layout.save", chosen).await;
+        small_campus(&app, TWIN);
+        let branch = small_campus(&app, BRANCH);
+        let (before, labs) = whole_map(&app).await;
+        let of_branch = |labs: &BTreeMap<String, Position>| labs[&branch.sw1];
+
+        // Somebody chose the lab in the list of sites and had it arranged.
+        let only_the_lab = json!({"filter": {"lab_id": "campus"}, "algorithm": algorithm});
+        call(&app, "topology.autolayout", only_the_lab).await;
+        let (after, arranged) = whole_map(&app).await;
+        assert_eq!(after, before, "{algorithm}");
+        assert!(
+            beside(extent(&after), extent(&arranged)),
+            "{algorithm}: {arranged:#?} is on {after:#?}"
+        );
+        assert_eq!(labs.len(), arranged.len());
+
+        // The same of a lab that stands there by now: it is not moved either.
+        let standing = of_branch(&arranged);
+        let places = json!({branch.sw1.as_str(): {"x": standing.x, "y": standing.y}});
+        call(&app, "topology.layout.save", json!({"positions": places})).await;
+        let only_the_lab = json!({"filter": {"lab_id": "campus"}, "algorithm": algorithm});
+        call(&app, "topology.autolayout", only_the_lab).await;
+        let (last, labs) = whole_map(&app).await;
+        assert_eq!(last, before, "{algorithm}");
+        assert_eq!(of_branch(&labs), standing, "{algorithm}");
+        let everything: BTreeMap<String, Position> = last.into_iter().chain(labs).collect();
+        assert_eq!(layout::overlapping(&everything), None, "{algorithm}");
+    }
+}
+
+#[tokio::test]
+async fn a_lab_moved_in_a_view_of_it_alone_does_not_end_on_the_real_network() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, REAL);
+    call(&app, "topology.autolayout", json!({})).await;
+    small_campus(&app, TWIN);
+    let (before, _) = whole_map(&app).await;
+    // The screen stores every place it shows with the one that was moved.
+    let filter = json!({"filter": {"site": "Lab: Campus"}});
+    let shown = places(&call(&app, "topology.get", filter).await, true);
+    assert!(!shown.is_empty());
+    call(&app, "topology.layout.save", json!({"positions": shown})).await;
+    let (after, lab) = whole_map(&app).await;
+    assert_eq!(after, before);
+    assert!(
+        beside(extent(&after), extent(&lab)),
+        "{lab:#?} is on {after:#?}"
+    );
+}
+
 #[tokio::test]
 async fn placing_something_in_a_lab_moves_nothing_in_the_real_network() {
     let app = with_labs(CAMPUS).build();

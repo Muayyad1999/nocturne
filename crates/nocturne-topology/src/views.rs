@@ -1,10 +1,10 @@
 //! Saved pictures and where the nodes sit in them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
+use nocturne_app::{App, inventory};
 
 use crate::layout;
 use crate::model::{DEFAULT_VIEW, Graph, Position, SETTINGS_SECTION, Settings, View};
@@ -79,10 +79,65 @@ pub fn save_positions(
     Ok(stored)
 }
 
-/// Forget the positions of one view.
-pub fn clear_positions(app: &App, view: &str) -> AppResult<()> {
-    app.store().delete(POSITIONS, view)?;
-    Ok(())
+/// What has a place in a view and is in a network the drawing has nothing of.
+///
+/// Somebody can narrow a view to one lab, where the real network is not seen.
+/// It still has its places, and comes back to them.
+#[derive(Default)]
+pub struct Unseen {
+    /// All of it.
+    pub places: BTreeMap<String, Position>,
+    /// What there is to keep clear of: not the places of devices and labs that
+    /// were deleted, which are kept until the whole view is arranged again.
+    pub standing: BTreeMap<String, Position>,
+}
+
+/// See [`Unseen`]. Only for a drawing of labs alone: whoever arranges the real
+/// network arranges the view, and the labs go beside it.
+pub fn unseen(app: &App, graph: &Graph, stored: &BTreeMap<String, Position>) -> AppResult<Unseen> {
+    let drawn: Option<BTreeSet<&str>> = graph
+        .nodes
+        .iter()
+        .map(|node| node.network.as_ref().map(|lab| lab.lab_id.as_str()))
+        .collect();
+    let mut unseen = Unseen::default();
+    let Some(drawn) = drawn.filter(|drawn| !drawn.is_empty() && !stored.is_empty()) else {
+        return Ok(unseen);
+    };
+    let networks: BTreeMap<String, Option<String>> =
+        inventory::list(app, &inventory::DeviceFilter::default())?
+            .into_iter()
+            .map(|row| (row.device.id.clone(), row.device.network()))
+            .collect();
+    let labs: BTreeSet<&str> = networks.values().flatten().map(String::as_str).collect();
+    for (id, at) in stored {
+        // What is no device has its lab in the id; see `Collected::own_id`.
+        let (lab, stands) = match networks.get(id) {
+            Some(network) => (network.as_deref(), true),
+            None => {
+                let lab = id.rsplit_once('@').map(|(_, lab)| lab);
+                let seen = ["u:", "h:", "m:"].iter().any(|kind| id.starts_with(kind));
+                (lab, seen && lab.is_none_or(|lab| labs.contains(lab)))
+            }
+        };
+        if lab.is_some_and(|lab| drawn.contains(lab)) {
+            continue;
+        }
+        unseen.places.insert(id.clone(), *at);
+        if stands {
+            unseen.standing.insert(id.clone(), *at);
+        }
+    }
+    Ok(unseen)
+}
+
+/// Store the places an arrangement gave, in place of all the view had.
+pub fn replace_positions(
+    app: &App,
+    view: &str,
+    positions: &BTreeMap<String, Position>,
+) -> AppResult<()> {
+    app.store().put(POSITIONS, view, positions)
 }
 
 /// Put every node somewhere sensible: stored positions where there are any,
@@ -92,7 +147,8 @@ pub fn apply_positions(app: &App, view: &str, graph: &mut Graph) -> AppResult<()
     let mut stored = positions(app, view)?;
     keep_former_places(graph, &mut stored);
     let config: Settings = nocturne_app::settings::get(app, SETTINGS_SECTION)?;
-    let placed = layout::complete(graph, &stored, config.default_algorithm);
+    let unseen = unseen(app, graph, &stored)?;
+    let placed = layout::complete(graph, &stored, &unseen.standing, config.default_algorithm);
     for node in &mut graph.nodes {
         if let Some(position) = placed.get(&node.id) {
             node.x = position.x;

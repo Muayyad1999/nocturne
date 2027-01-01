@@ -365,8 +365,10 @@ pub fn init(builder: &mut AppBuilder) {
             .options(&app)?;
             let graph = graph::build(&app, &options).await?;
             let algorithm = params.algorithm.unwrap_or(config.default_algorithm);
+            let stored = views::positions(&app, &view)?;
+            let unseen = views::unseen(&app, &graph, &stored)?;
             // Pinned nodes stay exactly where the person put them.
-            let pinned: BTreeMap<String, Position> = views::positions(&app, &view)?
+            let pinned: BTreeMap<String, Position> = stored
                 .into_iter()
                 .filter(|(_, position)| position.pinned)
                 .collect();
@@ -379,10 +381,14 @@ pub fn init(builder: &mut AppBuilder) {
                     })
                 })
                 .transpose()?;
-            let positions = layout::run(&graph, algorithm, &pinned, root.as_deref());
+            let mut positions = layout::run(&graph, algorithm, &pinned, root.as_deref());
+            if !positions.values().any(|position| position.pinned) {
+                positions = layout::beside(positions, &unseen.standing);
+            }
             if params.save.unwrap_or(true) {
-                views::clear_positions(&app, &view)?;
-                views::save_positions(&app, &view, positions.clone())?;
+                let mut places = unseen.places;
+                places.extend(positions.clone());
+                views::replace_positions(&app, &view, &places)?;
                 app.publish(
                     "topology.changed",
                     &json!({"reason": "layout", "view": view}),

@@ -79,16 +79,24 @@ pub fn run(
 /// yet, one that moves nothing else.
 ///
 /// New nodes go next to their neighbours. A network with no place at all yet
-/// (somebody built a lab) is laid out as a whole, beside the drawing.
-pub fn complete(graph: &Graph, stored: &Positions, algorithm: Algorithm) -> Positions {
+/// (somebody built a lab) is laid out as a whole, beside the drawing and clear
+/// of `others`: what has a place in this view and is not on the drawing.
+pub fn complete(
+    graph: &Graph,
+    stored: &Positions,
+    others: &Positions,
+    algorithm: Algorithm,
+) -> Positions {
     let mut placed: Positions = graph
         .nodes
         .iter()
         .filter_map(|node| Some((node.id.clone(), *stored.get(&node.id)?)))
         .collect();
     if placed.is_empty() {
-        return run(graph, algorithm, &Positions::new(), None);
+        let drawing = run(graph, algorithm, &Positions::new(), None);
+        return beside(drawing, others);
     }
+    placed.extend(others.iter().map(|(id, at)| (id.clone(), *at)));
     for (index, part) in networks_of(graph).iter().enumerate() {
         let missing: Vec<String> = part
             .nodes
@@ -165,8 +173,8 @@ fn arrange(
     positions
 }
 
-/// Move the block of one network clear of everything placed.
-fn beside(mut block: Positions, placed: &Positions) -> Positions {
+/// Move a drawing clear of everything placed; of nothing, it stays.
+pub fn beside(mut block: Positions, placed: &Positions) -> Positions {
     let (Some(drawing), Some(new)) = (Extent::of(placed), Extent::of(&block)) else {
         return block;
     };

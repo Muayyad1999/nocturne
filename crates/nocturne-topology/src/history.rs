@@ -188,7 +188,9 @@ fn take_apart(app: &App, stored: Vec<Snapshot>) -> AppResult<Vec<Snapshot>> {
                 .filter_map(|node| networks.get(node.device_id.as_ref()?).cloned())
                 .filter(|network| network.as_deref() != Some(A_DELETED_LAB)),
         );
-        for lab_id in present {
+        // The real part has the id of the whole and takes its place, so it is
+        // written last: whoever is cut off before that starts again from it.
+        for lab_id in present.into_iter().rev() {
             let part = part_of(&snapshot, lab_id, &networks);
             app.store().put(COLLECTION, &part.id, &part)?;
             apart.push(part);
