@@ -284,6 +284,9 @@ fn an_address_in_a_line_is_not_passed_over() {
     }
     // Four numbers with dots in front of every line are addresses; in a tree
     // they say how deep it is.
+    let all = read_list("10.0.2.2 Building A\n10.0.2.3 Building A\n", json!({}));
+    assert_eq!(row(&all, 1).say, "Goes to Building A");
+    assert_eq!(counts(&all), is(&[("changed", 1), ("stopped", 1)]));
     let tree = read_list(
         "1. Gym\n1.1 Floor 1\n1.1.1 Closet 1G\n1.1.1.1 Rack 7\n",
         json!({}),
