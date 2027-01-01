@@ -773,10 +773,10 @@ async fn cli_staged(
         .map_err(|_| connecting(AppError::internal("device gate closed")))?;
 
     let credential = resolved_credential(app, &device).map_err(connecting)?;
+    let logging_in = |err: AppError| ("login", err);
     // Before connecting, because the device type has a say in the name to sign
     // in with. A device nobody has identified yet gets the plain name, and the
     // session after the one that identifies it gets the options.
-    let logging_in = |err: AppError| ("login", err);
     let known = which_platform(app, &device).map_err(logging_in)?;
     let connection = open_as(app, &device, &OpenOptions::default(), known.as_deref())
         .await

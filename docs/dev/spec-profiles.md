@@ -235,10 +235,6 @@ Every non-abstract profile fills, as far as the platform allows:
   and jump hosts use the plain name, and so does a device whose type is not
   known yet. A refused SSH login is not tried again with the plain name (it
   could lock the account); its error says which name was sent and why.
-* The echo of a command is taken off its output however the device drew it:
-  on one line, broken over several rows, or cut off around the cursor behind a
-  redrawn prompt. A prompt that appears before the echo is complete ends the
-  command only when the device then stays quiet.
 * `config`: syntax, enter/exit, commit/abort where the platform has a
   candidate config, save, running/startup commands, `ignore` patterns so two
   fetches of an unchanged device compare equal (timestamps, "Last configuration
@@ -277,6 +273,11 @@ Every non-abstract profile fills, as far as the platform allows:
   no profile has to fill them. Prefer one robust command per kind; add
   optional steps for enrichment.
 * `snmp`: OIDs for CPU / memory / temperature of that vendor.
+
+The driver takes the echo of a command off its output however the device drew
+it: on one line, broken over several rows, or cut off around the cursor behind
+a redrawn prompt. A prompt that appears before the echo is complete ends the
+command only when the device then stays quiet.
 
 Sources to consult for facts (commands, prompts, behaviours — not code to
 copy): the vendor's command references as you know them; Netmiko's

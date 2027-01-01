@@ -12,7 +12,7 @@
 #     `bad command name adress (line 1 column 5)`.
 #
 # Paging and colour: RouterOS decides from the terminal it detects, and there
-# is no command to turn them off afterwards. They are options of the login,
+# is no command to turn them off afterwards. Both are options of the login,
 # written behind the user name: MikroTik's manual gives the login name as
 # `user_name [ '+' parameters ]`, over SSH as on the console
 # (https://manual.mikrotik.com/docs/management-tools/console/). Every session
