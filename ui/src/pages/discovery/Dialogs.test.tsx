@@ -11,7 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, unreachableError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
-import type { AddPreview } from '@/api/types/discovery';
+import type { AddParams, AddPreview } from '@/api/types/discovery';
 import { AddDialog } from './AddDialog';
 import { IgnoreDialog } from './IgnoreDialog';
 import { PREVIEW_ALL } from './recorded.fixture';
@@ -110,6 +110,26 @@ describe('the preview', () => {
   });
 });
 
+describe('what is typed for the devices', () => {
+  it('asks for one preview once it is typed, and adds nothing until that is there', async () => {
+    const dialog = await openAdd();
+    const label = [...dialog.querySelectorAll('label')].find((entry) => entry.textContent === 'Site');
+    const site = label && dialog.querySelector<HTMLInputElement>(`#${CSS.escape(label.htmlFor)}`);
+    if (!site) throw new Error('no field for the site');
+    for (const typed of ['N', 'No', 'Nor', 'North']) {
+      act(() => {
+        // As typing does it: React hears of a value it did not set itself.
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(site, typed);
+        site.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      // What is on screen was made for another site.
+      expect(button(ADD)).toBeUndefined();
+    }
+    await until(() => button(ADD) !== undefined);
+    expect(engine.previewed.map((asked) => (asked as AddParams).defaults)).toEqual([{}, { site: 'North' }]);
+  });
+});
+
 describe('the devices the preview lists', () => {
   it('can each be read whole, and say why they are called that', async () => {
     const [first, ...rest] = PREVIEW_ALL.rows;
@@ -146,6 +166,27 @@ describe('an add that failed', () => {
     await until(() => dialog.textContent.includes('Nocturne is not reachable'));
     expect(dialog.textContent).not.toContain('Nothing was added');
     expect(dialog.textContent).toContain('some of them may be in the inventory');
+  });
+});
+
+describe('the note kept with an ignored address', () => {
+  it('is not carried over to the next one', async () => {
+    // The page keeps the dialog and opens it when addresses are chosen.
+    const ask = (address: string) =>
+      open(
+        <IgnoreDialog open addresses={[address]} onClose={() => undefined} onIgnored={() => undefined} />,
+        /^Ignore 1 address$/,
+      );
+    const note = (dialog: HTMLElement) => dialog.querySelector('input');
+    const first = await ask('127.77.0.4');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(note(first), 'a printer');
+      note(first)?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(note(first)?.value).toBe('a printer');
+    const next = await ask('127.77.0.5');
+    expect(next.textContent).toContain('127.77.0.5');
+    expect(note(next)?.value).toBe('');
   });
 });
 

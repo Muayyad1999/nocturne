@@ -141,6 +141,17 @@ describe('the devices a crawl starts from', () => {
   });
 });
 
+describe('what a crawl does with what it finds', () => {
+  it('is said as it was chosen: it only proposes, or it adds', async () => {
+    const drawer = await open();
+    expect(drawer.textContent).toContain('nothing it finds joins the inventory until you add it');
+    const add = [...drawer.querySelectorAll('label')].find((label) => label.textContent.includes('Add what is identified'));
+    act(() => add?.click());
+    expect(drawer.textContent).toContain('What this crawl identifies joins the inventory as it goes');
+    expect(drawer.textContent).not.toContain('nothing it finds joins the inventory');
+  });
+});
+
 describe('how deep a crawl goes', () => {
   it('is no more than the settings allow, each time the drawer is opened', async () => {
     engine.settings = () => Promise.resolve({ ...SETTINGS, max_crawl_depth: 1 });

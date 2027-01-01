@@ -220,6 +220,16 @@ describe('a scan that is open while it runs', () => {
     expect(engine.reads).toBe(reads);
   });
 
+  it('does not list what another scan finds at the same time', async () => {
+    await open(RUNNING_SCAN);
+    act(() =>
+      publish('discovery.found', { scan_id: 'another', host: { ...SWEEP_NEW, address: '127.99.0.1' } }),
+    );
+    answers('127.77.1.2');
+    await pass(0);
+    expect(shown()).toEqual(['127.77.1.2']);
+  });
+
   it('lists what is new only as long as it is', async () => {
     await open(RUNNING_SCAN);
     await onlyNew();

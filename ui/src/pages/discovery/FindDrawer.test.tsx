@@ -94,6 +94,18 @@ describe('who told us about an address', () => {
   });
 });
 
+describe('a find that nothing was sent to', () => {
+  it('is not said to have left a question unanswered', () => {
+    open(CRAWL_MANAGED);
+    const said = document.body.textContent;
+    expect(said).toContain('Why it was not probed');
+    expect(said).toContain('Nothing was sent to it, so no port was tried.');
+    expect(said).toContain('so no SNMP agent was asked');
+    expect(said).not.toContain('How it answered');
+    expect(said).not.toContain('No SNMP agent answered');
+  });
+});
+
 describe('what can be done with a find', () => {
   const offered = (found: Found) => {
     open(found);
