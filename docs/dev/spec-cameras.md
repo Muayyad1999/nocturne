@@ -296,12 +296,20 @@ nocturne-cameras ── nocturne-onvif · nocturne-video · nocturne-drivers::we
 // nocturne-onvif
 pub enum Purpose { Read, Use, Change }                                           // a plain word of this crate; the core puts its own here, whose `Change` holds the key
 pub fn question(op: Op, args: &Args, purpose: Purpose, login: Option<&Token>) -> Result<Request, Unasked>;  // refuses an operation that is of another class than `purpose`
-pub fn answer(op: Op, body: &[u8]) -> Result<Value, Fault>;
+pub fn answer(op: Op, body: &[u8]) -> Result<Value, Fault>;                     // in our words; `tree` gives the same answer as the device wrote it
 impl Op { pub fn class(self) -> Class /* Read | Use | Change | Disruptive | Dangerous */; pub fn reads_back(self) -> Option<Op>; }
-pub struct Args(BTreeMap<String, Value>);                                       // the fields of the table in "Operations of the standard"; what no row names is refused
-#[async_trait] pub trait Call { async fn call(&self, to: &Address, ask: Request) -> Result<Reply, Error>; }   // the pipe, handed in by whoever has one
+pub struct Args(BTreeMap<String, Value>);                                       // the fields of the table in "Operations of the standard"; what no row names is refused. A secret goes in by the name it is kept under, never as text
+#[async_trait] pub trait Call {                                                 // the pipe, the clock and the login, handed in by whoever has them
+    fn reached(&self) -> Reached;                                               // host and port, other addresses known to be this device, and our own as it sees it: without that nobody can say whether a new address shuts us out
+    fn now(&self) -> Now /* {utc, steady} */;                                   // steady is a stopwatch: our own clock may be set while a login by token is counted in seconds
+    async fn call(&self, to: &Address, ask: &Request) -> Result<Reply, NoAnswer>;   // once; a 401 is an answer
+    async fn token(&self, created: Utc) -> Option<Token>;                       // one use of the login, at the camera's time
+}
 pub async fn first_contact(call: &dyn Call) -> Contact;
-pub struct Contact { clock_off_ms: Option<i64>, services: Vec<(Namespace, Version, Address)>, open: Vec<Op> /* answered without a login */, wants: Option<digest|token> }
+pub struct Contact { clock: Reading<Clock>, services: Reading<Vec<ServiceAt>>, door: Option<Door> /* where the device believes it was reached, behind a forwarded port */,
+    open: Vec<Op> /* answered without a login */, wants: Option<digest|token|basic>, endpoint: Reading<String>, hostname: Reading<String>, facts: Reading<Facts> }
+pub struct Reading<T> { word: Word, value: Option<T>, why: Option<String> }     // a silent camera and one without a clock are two things
+pub struct Device;                                                              // one login at one device: it signs, asks once, and after a refusal signs nothing until `try_again`. A new one knows nothing of that: the ledger does
 // nocturne-video
 pub async fn open<S: AsyncRead + AsyncWrite>(io: S, ask: Ask) -> Result<Session, Error>;
 pub struct Ask { url: Address /* cannot hold a login */, login: Option<Login>, tracks: Tracks, talk: bool, manners: Manners }
@@ -497,7 +505,7 @@ streams:    {main|light|third|still|together: [{rtsp: <path>} | {ask: <request>,
 use:        {<use>: [{request: <name> | onvif: <operation> | rtsp_back: true, code: value, codes: {<word>: value}, with: {…}, args: [<argument>|n], range: [n, n], grid: n,
              stops_itself: bool, always_send_both: true, start: {…}, stop: {…}, state: {request: <name>, at: <path>}, can: {request: <name>, at: <path>},
              ask_each_time: true, rows: <path>, map: {…}, codec: pcma|pcmu, rate: n, only: true, from: seen}]}
-events:     [{request: <name>, read: multipart_lines|multipart_xml, beat_s: n, beat: {<their kind>: <state>}, map: {what, state, channel, at}, names: {<theirs>: <ours>}} | {onvif: PullPoint}]
+events:     [{request: <name>, read: multipart_lines|multipart_xml, beat_s: n, beat: {<their kind>: <state>}, map: {what, state, channel, at}, names: {<theirs>: <ours>}} | {onvif: PullPoint, names: {<their topic>: <our word>}}]
 recordings: [{find: <request> | open, start, next, close: <request>, token: <path>, rows: <path>, map: {from, to, kinds, path, bytes}, clock: utc|device_local, sorted: bool,
              read_until: found_none|first_row_again|{at: <path>, not: value}, days: [{request: <name>, at: <path>, as: {none, event, some}}], fetch: <request>, fetch_span: <request>, container: dav|mp4} | {onvif: FindRecordings, clock: utc}
              | {search: [{by: words|plate|colour|text, request: <name>, with: {…}, rows: <path>, map: {channel, at, what}, clock: utc|device_local}]}]     # what was asked for is the argument named like `by`
@@ -691,7 +699,9 @@ all its cameras, asked without a channel (none of the files has one yet).
 **Events**: `motion, person, vehicle, line,
 zone, covered, turned, no_signal, input, sound, no_disk, disk_failed, disk_full,
 login_refused, link_lost, address_twice`; a maker's word that is on no list is
-kept and shown in quotes.
+kept and shown in quotes. A relay that switched has no word here: the engine
+tells it apart (`Event::relay`), because the standard has no other way to say how
+a relay stands.
 
 Properties known by name and without a way yet in any file: `network.https,
 .snmp, .telnet, .lldp` and, but for the standard, `picture.exposure`. They
@@ -714,10 +724,21 @@ These a file may name. **The engine asks a few more by itself**, and a file that
 names one does not load. To read: `GetCapabilities` (a device that has no
 `GetServices`), `GetServiceCapabilities`, `GetOptions` of the picture,
 `GetOSDOptions`, `GetMaskOptions`, `GetVideoSourceConfigurationOptions` (what
-this device allows), `GetNodes`, `GetStatus` (what the dome can, where it
-stands), `GetRelayOutputs` (the token that `SetRelayOutputState` wants). To
+this device allows), `GetNodes`, `GetConfigurationOptions` of the dome, `GetStatus` (what the dome
+can, where it stands), `GetMoveOptions` and `GetStatus` of the picture (the same
+of the focus), `GetRelayOutputs`, `GetDigitalInputs` (the tokens that
+`SetRelayOutputState` wants, and that events name), `GetEndpointReference`,
+`GetScopes` (which device this is, without a login), `GetEventProperties`,
+`GetRules`, `GetAnalyticsModules` (which events it can send), `GetRecordingSummary`,
+`FindEvents`, `GetEventSearchResults` (where a recording has gaps), and
+`GetServiceCapabilities` of the replay. The open search ends by `EndSearch`, and
+`SetSynchronizationPoint` at a pull point makes the device say once more how
+things stand. None of these changes a setting. To use: `AbsoluteMove` (a dome
+goes back to where it watched) and `Stop` of the focus, which the standard gives
+no end of its own, so that no *move* is handed out without its *stop*. To
 change, and of that class: `CreateOSD`, `DeleteOSD`, `CreateMask`, `DeleteMask`,
-because `enabled` of a text or a mask means here that the entry is there.
+because `enabled` of a text or a mask means here that the entry is there. So a
+plan may name four operations that no file names, and is approved with them.
 
 | Property | Written by · read by | Our field: theirs |
 |---|---|---|
@@ -725,14 +746,19 @@ because `enabled` of a text or a mask means here that the entry is there.
 | `name.channel`, `text.name`, `text.clock`, `text.own` | `SetOSD`, and `CreateOSD`, `DeleteOSD` for `enabled` · `GetOSDs` | `text`: `TextString.PlainText`; `enabled`: the entry is there; `left`, `top`: `Position.Pos` (x, y from −1 to 1, y upwards); the clock is the entry of type `DateAndTime` |
 | `network.ipv4` | `SetNetworkInterfaces`, `SetNetworkDefaultGateway`, `SetDNS` · `GetNetworkInterfaces`, `GetNetworkDefaultGateway`, `GetDNS` | `dhcp`: `IPv4.Config.DHCP`; `address`, `prefix`: `IPv4.Config.Manual[0].{Address, PrefixLength}`; `gateway`: `IPv4Address[0]`; `dns1`, `dns2`: `DNSManual[0..1].IPv4Address` |
 | `network.ports` | `SetNetworkProtocols` · `GetNetworkProtocols` | `http`, `https`, `rtsp`: `Port[0]` of the entry of that name |
-| `network.allow` | `SetIPAddressFilter` · `GetIPAddressFilter` | `kind`: `Type` (`Allow` only, `Deny` never); the list: `IPv4Address[]` |
+| `network.allow` | `SetIPAddressFilter` · `GetIPAddressFilter` | `kind`: `Type` (`Allow` only, `Deny` never); the list: `IPv4Address[]`; `enabled`: the list has entries. The standard has no switch: *off* is written as `Deny` with an empty list, which holds nobody back, while `Allow` with an empty one could hold back everybody |
 | `network.search` | `SetDiscoveryMode` · `GetDiscoveryMode` | `enabled`: `Discoverable` |
 | `time.source` | `SetNTP`, `SetSystemDateAndTime` · `GetNTP`, `GetSystemDateAndTime` | `server`: `NTPManual[0].{IPv4Address\|DNSname}`; `kind`: `DateTimeType` (`NTP`, `Manual`) |
-| `time.zone`, `time.summer`, `time.now` | `SetSystemDateAndTime` · `GetSystemDateAndTime` | `TimeZone.TZ` (POSIX text: `posix_zone`, `posix_summer`), `DaylightSavings`, `UTCDateTime` |
-| `video.main`, `video.light` | `SetVideoEncoderConfiguration` · `GetVideoEncoderConfigurations` | `codec`: `Encoding`; `width`, `height`: `Resolution`; `fps`: `RateControl.FrameRateLimit`; `kbps`: `RateControl.BitrateLimit`; `quality`: `Quality`; `key_every`: `GovLength` |
+| `time.zone`, `time.summer`, `time.now` | `SetSystemDateAndTime` · `GetSystemDateAndTime` | `TimeZone.TZ` (POSIX text: `posix_zone`, `posix_summer`), `DaylightSavings`, `UTCDateTime`. `time.now` takes the one word `now`, filled in when it is sent: a time typed into a plan is over when somebody approves it |
+| `video.main`, `video.light` | `SetVideoEncoderConfiguration` · `GetVideoEncoderConfigurations` | `codec`: `Encoding`; `width`, `height`: `Resolution`; `fps`: `RateControl.FrameRateLimit`; `kbps`: `RateControl.BitrateLimit`; `rate`: `RateControl.ConstantBitRate`, where it is told; `quality`: `Quality`; `key_every`: `GovLength`. With another codec, what is kept has to fit its limits too |
 | `picture.look`, `.sharp`, `.backlight`, `.exposure`, `.daynight` | `SetImagingSettings` · `GetImagingSettings` | `Brightness`, `Contrast`, `ColorSaturation`, `Sharpness`, `BacklightCompensation` and `WideDynamicRange`, `Exposure`, `IrCutFilter` (`AUTO` auto, `ON` colour, `OFF` bw), all laid upon the range of `GetOptions` |
-| `picture.turn` · `picture.masks` | `SetVideoSourceConfiguration` · `GetVideoSourceConfigurations`; `SetMask`, `CreateMask`, `DeleteMask` · `GetMasks` | `Extension.Rotate`; the corners of `Polygon`, a rectangle only |
+| `picture.turn` · `picture.masks` | `SetVideoSourceConfiguration` · `GetVideoSourceConfigurations`; `SetMask`, `CreateMask`, `DeleteMask` · `GetMasks` | `Extension.Rotate` (a picture that turns itself, `AUTO`, is told as a sentence and not changed: it could not be put back); the corners of `Polygon`, a rectangle only |
 | accounts · presets | `SetUser, CreateUsers, DeleteUsers` · `GetUsers`; `SetPreset, RemovePreset` · `GetPresets` | `Username`, `UserLevel`; `PresetToken`, `Name` |
+
+**Whole objects go back whole**, with every part of the maker's that we do not
+know. The one exception is `SetNetworkInterfaces`, where the standard says that a
+part left out stays as it is: only IPv4 is sent, so that an old value of IPv6 or
+of the port's speed is not set again.
 
 The test `the_standards_requests_are_one_list_in_both_engines` compares this
 table with the one in `nocturne-onvif` and the one the loader checks against.
@@ -743,7 +769,18 @@ both cases: name servers first; the gateway before the address when it lies in
 the old network too, and is then **read back before the address is sent**; else
 the gateway last, from the new address. Where neither can work from here (the
 new address and the gateway are both out of reach of this computer) the plan is
-refused: "only from a computer in that network".
+refused: "only from a computer in that network". A camera that leaves DHCP is
+sent its gateway although it is the same, because the one it names may have come
+from there. A gateway that carries our own questions is not taken away. And **a
+new port of HTTP or HTTPS never stands in one plan with a new address or
+gateway**: after either the device is somewhere else, and the next step would go
+to nobody. The list of who may talk to it goes out before a new port.
+
+**A refusal is no answer about the password alone.** A login that had worked and
+is refused for something new is asked once more for something it was let in for:
+only if that is refused too is it a refused login. Else this account may not do
+this one thing, for this one lens, and is not asked for it again. A device that refuses a login by token while its
+clock was unknown or moved is told apart as well.
 
 ### What the loader refuses
 
@@ -1389,7 +1426,10 @@ times; it never jumps by itself.
   loud and when. Nothing is told twice.
 * **Listening**: one subscription a device, only while a rule, an inbox or an
   open page needs it, by the maker's event stream or the standard's pull point.
-  Nothing listens on a port here. Each event keeps when it arrived and what the
+  Nothing listens on a port here. A pull point is kept in the store, without a
+  login, from the moment it was made until it was ended: a camera has room for
+  few, and one that was left behind by a crash is ended at the next start. Each
+  event keeps when it arrived and what the
   camera's clock said. A stream without its heartbeat for 20 s is opened anew,
   and the gap is stored: "no movement" and "nobody listened" differ on the
   line. A camera that sent 40 to 200 a day and none for 24 h is a finding, not
@@ -2630,7 +2670,7 @@ rhythm and a switch.
 
   | What | At most |
   |---|---|
-  | XML, no DTD, no entities | 4 MiB, 32 levels, 200,000 elements, 64 KiB a text |
+  | XML, no DTD, no entities | 4 MiB, 32 levels, 200,000 elements, 64 KiB a text, 512 attributes on one element; a search 20,000 results and two minutes |
   | JSON, `key=value` text | 4 MiB, 32 levels, 200,000 lines or fields |
   | the head of an answer | HTTP 64 KiB, RTSP 16 KiB and 100 lines; an address 2 KiB |
   | a stream's description · its tracks | 64 KiB · 16 |
