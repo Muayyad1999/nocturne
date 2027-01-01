@@ -1,0 +1,44 @@
+[
+ {
+  "name": "Windows gets only one tick more than the caller",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "Duration::from_millis(1100)",
+  "new": "Duration::from_millis(600)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a bare general failure is not known",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "if said == GENERAL_FAILURE {",
+  "new": "if said == \"general\" {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "too big for a network is blamed on this machine alone",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "match family == Family::V6 && icmp::could_be_too_big_v6(echo.payload) {",
+  "new": "match family == Family::V6 && !icmp::could_be_too_big_v6(echo.payload) && false {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a bare sentence without an address is not looked up",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": ".any(|(sentence, _)| *sentence == said)",
+  "new": ".any(|(sentence, _)| *sentence == said && said.starts_with(\"TTL\"))",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a program that did not wait is taken for silence",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "if windows && after < timeout {",
+  "new": "if windows && after > timeout {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the size of the reply is the size of the request",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "Some(ECHO_HEADER + data)",
+  "new": "Some(data).filter(|_| false)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ }
+]
