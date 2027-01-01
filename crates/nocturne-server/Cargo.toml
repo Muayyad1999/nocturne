@@ -14,6 +14,7 @@ publish.workspace = true
 isp = ["nocturne-suite/isp"]
 
 [dependencies]
+nocturne-app.workspace = true
 nocturne-suite.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

@@ -789,7 +789,7 @@ mod tests {
                 "title": "CORE-SW1 is not answering", "rule_name": "Device down",
                 "screens": screens,
             }}),
-            at: wall_clock_ms(),
+            at: nocturne_app::util::now_ms(),
         };
         let titled = words("Critical alert", "CORE-SW1 is not answering");
         let plain = words("Critical alert", "Device down");
@@ -1056,7 +1056,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_alert_in_the_summary_is_one_alert_however_often_it_is_heard_of() {
         let (mut notices, window, _events) = by_hand().await;
-        let at = wall_clock_ms();
+        let at = nocturne_app::util::now_ms();
         let firing = |id: &str, notification: Option<&str>, snoozed_until: Option<i64>| Event {
             topic: "alerts.changed".into(),
             payload: json!({"notification": notification, "alert": {
@@ -1355,16 +1355,9 @@ mod tests {
         said
     }
 
-    fn wall_clock_ms() -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("the clock is past 1970")
-            .as_millis() as i64
-    }
-
     /// A window that is open now and covers everything.
     async fn open_maintenance_window(app: &App) -> Value {
-        let now = wall_clock_ms();
+        let now = nocturne_app::util::now_ms();
         let window =
             json!({"name": "Planned work", "starts_at": now - 60_000, "ends_at": now + 3_600_000});
         rpc(app, "maintenance.save", window).await["id"].clone()
@@ -1427,7 +1420,7 @@ mod tests {
             .rpc("maintenance.delete", json!({"id": window}))
             .await;
         let alert = desktop.raise("critical", outage()).await;
-        assert!(alert["snoozed_until"].as_i64() > Some(wall_clock_ms()));
+        assert!(alert["snoozed_until"].as_i64() > Some(nocturne_app::util::now_ms()));
         assert_eq!(alert["muted_by_maintenance"], false);
         assert_eq!(desktop.shown(), [], "raised, snoozed, seen again");
 
@@ -1481,7 +1474,7 @@ mod tests {
             let event = Event {
                 topic: "alerts.changed".into(),
                 payload: payload.clone(),
-                at: wall_clock_ms(),
+                at: nocturne_app::util::now_ms(),
             };
             notices.hear(event).await;
             assert_eq!(window.shown(), [], "{payload}");

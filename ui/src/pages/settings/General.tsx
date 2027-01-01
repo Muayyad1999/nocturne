@@ -7,11 +7,14 @@
  */
 
 import type { GeneralSettings } from '@/api/types/core';
+import { longDay, useClock, useConfirmDate } from '@/app/ClockBand';
+import { Button } from '@/design/Button';
 import { ErrorState } from '@/design/ErrorState';
 import { RadioGroup } from '@/design/RadioGroup';
 import { Skeleton } from '@/design/Skeleton';
 import { Switch } from '@/design/Switch';
 import { useTheme } from '@/design/theme';
+import { appNow } from '@/lib/appTime';
 import { formatTimestamp } from '@/lib/time';
 import { Group, Setting, useSettingsSection } from './parts';
 import styles from './Settings.module.css';
@@ -34,6 +37,33 @@ function resolveTheme(choice: string): 'dark' | 'light' {
   return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 
+/** Less than this is a few evenings and a weekend, and gone by itself in days. */
+const WORTH_SAYING_MS = 7 * 86_400_000;
+
+/**
+ * After a long pause old records are kept longer than they are set to be,
+ * until Nocturne has run long enough to be sure of the date. Whoever has to
+ * have them gone in time learns it here, and need not wait.
+ */
+function KeptLonger() {
+  const status = useClock().data;
+  const { ask, dialog } = useConfirmDate();
+  // While the clock is in doubt the band at the top asks the same question.
+  if (!status || status.doubt || status.kept_longer_ms <= WORTH_SAYING_MS) return dialog;
+  const days = Math.floor(status.kept_longer_ms / 86_400_000);
+  return (
+    <>
+      <Setting
+        label="Old records"
+        help={`After a pause Nocturne keeps old records longer than set, at present by ${days} days. That goes down by two days for each day it runs. If the computer’s date is right, ${longDay(status.computer)}, it need not wait.`}
+      >
+        <Button onClick={() => ask(status)}>The date is right</Button>
+      </Setting>
+      {dialog}
+    </>
+  );
+}
+
 export function General() {
   const section = useSettingsSection<GeneralSettings>('general');
   const setTheme = useTheme((state) => state.setTheme);
@@ -50,7 +80,7 @@ export function General() {
   }
   if (!value) return <Skeleton height={220} shape="block" />;
 
-  const now = Date.now();
+  const now = appNow();
 
   return (
     <div className={styles.stack}>
@@ -105,6 +135,7 @@ export function General() {
             onChange={(time_format) => section.set({ time_format })}
           />
         </Setting>
+        <KeptLonger />
       </Group>
 
       <Group

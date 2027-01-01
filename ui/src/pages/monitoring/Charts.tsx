@@ -21,6 +21,7 @@ import { ErrorState } from '@/design/ErrorState';
 import { SearchInput } from '@/design/SearchInput';
 import { Skeleton } from '@/design/Skeleton';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { formatCount } from '@/lib/format';
 import { useDevices } from './data';
 import { MetricChart, type ChartLine } from './MetricChart';
@@ -55,7 +56,8 @@ export function ChartsTab() {
   );
 
   const span = range(rangeId);
-  const since = Math.floor(Date.now() / 30_000) * 30_000 - span.span;
+  useAppShift();
+  const since = Math.floor(appNow() / 30_000) * 30_000 - span.span;
 
   const needle = filter.trim().toLowerCase();
   const available = (series.data ?? []).filter(

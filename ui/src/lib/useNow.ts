@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { appNow, onAppShift } from './appTime';
 
 interface Ticker {
   listeners: Set<() => void>;
@@ -34,13 +35,20 @@ function subscribe(interval: number, listener: () => void): () => void {
 }
 
 /**
- * The current time, re-rendering the component every `interval` milliseconds.
+ * The current time by the clock Nocturne goes by, re-rendering the component every `interval` milliseconds.
  * The value is rounded down to the interval, so it is stable between ticks.
  * A table of five hundred relative times costs one timer, not five hundred.
  */
 export function useNow(interval: number): number {
   return useSyncExternalStore(
-    (listener) => subscribe(interval, listener),
-    () => Math.floor(Date.now() / interval) * interval,
+    (listener) => {
+      const stopTicks = subscribe(interval, listener);
+      const stopShifts = onAppShift(listener);
+      return () => {
+        stopTicks();
+        stopShifts();
+      };
+    },
+    () => Math.floor(appNow() / interval) * interval,
   );
 }

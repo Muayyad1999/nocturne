@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -199,6 +199,11 @@ impl AppBuilder {
             Some(dir) => Store::open(&dir.join("nocturne.db"))?,
             None => Store::in_memory()?,
         });
+        // Before anything is stamped: what is on record here says what time
+        // it is as much as the computer does.
+        if config.data_dir.is_some() {
+            crate::clock::open(&store);
+        }
         let key_path = config.data_dir.as_ref().map(|dir| dir.join("vault.key"));
         let vault = Arc::new(Vault::open(store.clone(), key_path.as_deref())?);
         Ok(AppBuilder {
@@ -288,7 +293,27 @@ pub struct App {
     inner: Arc<Inner>,
 }
 
+/// An [`App`] that does not keep it alive: for a task that lasts as long as
+/// the application, and not the other way round.
+#[derive(Clone)]
+pub struct WeakApp {
+    inner: Weak<Inner>,
+}
+
+impl WeakApp {
+    /// The application, unless its last handle is gone.
+    pub fn upgrade(&self) -> Option<App> {
+        self.inner.upgrade().map(|inner| App { inner })
+    }
+}
+
 impl App {
+    pub fn downgrade(&self) -> WeakApp {
+        WeakApp {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+
     pub fn store(&self) -> &Arc<Store> {
         &self.inner.store
     }

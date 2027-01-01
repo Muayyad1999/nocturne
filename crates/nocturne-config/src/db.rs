@@ -137,9 +137,9 @@ fn newest_on(
     kind: &str,
     count: usize,
 ) -> rusqlite::Result<Vec<VersionRow>> {
-    // The same order the store uses to decide which version is the latest.
+    // By number, like the store when it decides which version is the latest.
     let mut statement = conn.prepare_cached(&format!(
-        "{VERSION_SELECT} WHERE c.device_id = ?1 AND c.kind = ?2 ORDER BY c.taken_at DESC, c.id DESC LIMIT ?3"
+        "{VERSION_SELECT} WHERE c.device_id = ?1 AND c.kind = ?2 ORDER BY c.id DESC LIMIT ?3"
     ))?;
     let rows = statement.query_map(params![device_id, kind, count as i64], version_row)?;
     rows.collect()
@@ -229,7 +229,7 @@ pub(crate) fn expired(
              WHERE c.device_id = ?1 AND c.kind = ?2
                AND c.id NOT IN (
                    SELECT k.id FROM configs k WHERE k.device_id = ?1 AND k.kind = ?2
-                   ORDER BY k.taken_at DESC, k.id DESC LIMIT ?3
+                   ORDER BY k.id DESC LIMIT ?3
                )
                AND NOT EXISTS (SELECT 1 FROM config_pins p WHERE p.version_id = c.id)
              ORDER BY c.id",

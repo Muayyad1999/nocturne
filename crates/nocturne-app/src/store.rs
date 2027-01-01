@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::clock::SLACK_MS;
 use crate::error::{AppError, AppResult};
 use crate::util::now_ms;
 
@@ -679,7 +680,11 @@ impl Store {
     /// however long ago that was: what was measured in the last minutes
     /// before the application was closed for a weekend is rolled up on
     /// Monday, before the raw samples are dropped.
-    pub fn samples_maintain(&self, now: i64) -> AppResult<()> {
+    ///
+    /// `now` says what is rolled up, `deleting` what goes: the moment from
+    /// which age is measured ([`crate::clock::for_deleting`]), or `None` to
+    /// delete nothing in this pass.
+    pub fn samples_maintain(&self, now: i64, deleting: Option<i64>) -> AppResult<()> {
         let rolled_to: Option<i64> = self.kv_get(ROLLED_TO)?;
         if rolled_to.is_none() {
             self.mend_hours(now)?;
@@ -707,10 +712,15 @@ impl Store {
                     i64::MAX
                 ],
             )?;
-            let cut = |keep: i64| floor_to(now - keep, COARSE_RES_S);
-            tx.execute("DELETE FROM samples WHERE ts < ?1", params![cut(RAW_RETENTION_MS)])?;
-            tx.execute("DELETE FROM rollups WHERE res = 300 AND bucket < ?1", params![cut(FINE_RETENTION_MS)])?;
-            tx.execute("DELETE FROM rollups WHERE res = 3600 AND bucket < ?1", params![cut(COARSE_RETENTION_MS)])?;
+            if let Some(deleting) = deleting {
+                // The two finer ones live on in the roll-up above them, so
+                // they are let go without the margin that `deleting` has.
+                let cut = |from: i64, keep: i64| floor_to(from - keep, COARSE_RES_S);
+                let sure = (deleting + SLACK_MS).min(now);
+                tx.execute("DELETE FROM samples WHERE ts < ?1", params![cut(sure, RAW_RETENTION_MS)])?;
+                tx.execute("DELETE FROM rollups WHERE res = 300 AND bucket < ?1", params![cut(sure, FINE_RETENTION_MS)])?;
+                tx.execute("DELETE FROM rollups WHERE res = 3600 AND bucket < ?1", params![cut(deleting, COARSE_RETENTION_MS)])?;
+            }
             tx.execute(
                 "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 params![ROLLED_TO, now.to_string()],
@@ -808,6 +818,12 @@ impl Store {
     }
 
     /// Snapshots of a device, newest first. `kind` of `None` lists every kind.
+    ///
+    /// Newest by number, here and wherever versions are put in order: numbers
+    /// are given out in the order the snapshots were taken, whatever day the
+    /// computer's clock put on them. By their date, one taken while the clock
+    /// was nine years ahead would be the latest for nine years, each backup
+    /// after it a change, and the real history the first to be let go.
     pub fn config_versions(
         &self,
         device_id: &str,
@@ -816,7 +832,7 @@ impl Store {
         self.with(|conn| {
             let mut statement = conn.prepare_cached(
                 "SELECT id, device_id, kind, sha256, lines, taken_at, source, note FROM configs
-                 WHERE device_id = ?1 AND (?2 IS NULL OR kind = ?2) ORDER BY taken_at DESC, id DESC",
+                 WHERE device_id = ?1 AND (?2 IS NULL OR kind = ?2) ORDER BY id DESC",
             )?;
             let rows = statement.query_map(params![device_id, kind], version_from_row)?;
             rows.collect()
@@ -827,7 +843,7 @@ impl Store {
         self.with(|conn| {
             conn.query_row(
                 "SELECT id, device_id, kind, sha256, lines, taken_at, source, note FROM configs
-                 WHERE device_id = ?1 AND kind = ?2 ORDER BY taken_at DESC, id DESC LIMIT 1",
+                 WHERE device_id = ?1 AND kind = ?2 ORDER BY id DESC LIMIT 1",
                 params![device_id, kind],
                 version_from_row,
             )
@@ -1397,7 +1413,9 @@ mod tests {
 
         let series = store.series_id("dev1", "if.in_bps", "Gi0/1").unwrap();
         store.samples_insert(&[(series, now_ms(), 1.0)]).unwrap();
-        store.samples_maintain(now_ms()).unwrap();
+        store
+            .samples_maintain(now_ms(), Some(now_ms() - SLACK_MS))
+            .unwrap();
         assert_eq!(store.sample_latest(series).unwrap().unwrap().1, 1.0);
         assert_eq!(synchronous(&store), 2, "back to FULL after the telemetry");
 
@@ -1609,7 +1627,7 @@ mod tests {
         );
         assert_eq!(store.sample_latest(series).unwrap().unwrap().1, 59.0);
 
-        store.samples_maintain(now).unwrap();
+        store.samples_maintain(now, Some(now - SLACK_MS)).unwrap();
         let rollups: i64 = store
             .with(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM rollups WHERE res = 300", [], |row| {
@@ -1621,7 +1639,9 @@ mod tests {
 
         // Far in the future everything raw has aged out, roll-ups answer instead.
         let later = now + RAW_RETENTION_MS + 3_600_000;
-        store.samples_maintain(later).unwrap();
+        store
+            .samples_maintain(later, Some(later - SLACK_MS))
+            .unwrap();
         let remaining: i64 = store
             .with(|conn| conn.query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0)))
             .unwrap();
@@ -1678,9 +1698,8 @@ mod tests {
 
         // Forty minutes past each hour, for as long as a five-minute value is kept and longer.
         for pass in 1..=31 * 24 {
-            store
-                .samples_maintain(hour + pass * HOUR_MS + 40 * 60_000)
-                .unwrap();
+            let at = hour + pass * HOUR_MS + 40 * 60_000;
+            store.samples_maintain(at, Some(at - SLACK_MS)).unwrap();
         }
         assert_eq!(hours_of(&store, series), [(hour, 0.0, 59.0, 29.5, 60)]);
         let fine: i64 = store
@@ -1704,11 +1723,13 @@ mod tests {
         store.samples_insert(&a_minute_each(series, hour)).unwrap();
         // The last pass of the day lies in the middle of a five-minute
         // bucket, of which it has so far rolled up nothing.
-        store.samples_maintain(hour + 32 * 60_000).unwrap();
+        let at = hour + 32 * 60_000;
+        store.samples_maintain(at, Some(at - SLACK_MS)).unwrap();
         assert!(hours_of(&store, series).is_empty(), "the hour is not over");
 
         // Ten days off.
-        store.samples_maintain(hour + 10 * DAY_MS).unwrap();
+        let at = hour + 10 * DAY_MS;
+        store.samples_maintain(at, Some(at - SLACK_MS)).unwrap();
         assert_eq!(hours_of(&store, series), [(hour, 0.0, 59.0, 29.5, 60)]);
         let fine: Vec<i64> = store
             .with(|conn| {
@@ -1770,7 +1791,7 @@ mod tests {
         // Nothing is left to repair this one from.
         hourly(gone, 40.0, 20);
 
-        store.samples_maintain(now).unwrap();
+        store.samples_maintain(now, Some(now - SLACK_MS)).unwrap();
         assert_eq!(
             hours_of(&store, series),
             [

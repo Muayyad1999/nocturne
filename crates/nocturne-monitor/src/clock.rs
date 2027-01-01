@@ -8,9 +8,10 @@
 //! The clock answers two different questions, and they must not be mixed up:
 //!
 //! * [`Clock::now_ms`] is the **time of day** — what a sample, an alert or a
-//!   history row is stamped with. It is whatever the machine believes, and
-//!   the machine changes its mind: NTP steps it, a person sets it, a laptop
-//!   boots with a flat RTC battery an hour out.
+//!   history row is stamped with. It follows the machine's clock as long as
+//!   that can be believed (`nocturne_app::clock`), and within that the machine
+//!   changes its mind: NTP steps it, a person sets it, a laptop boots with a
+//!   flat RTC battery an hour out.
 //! * [`Clock::monotonic_ms`] is **how much time has gone by**. It only ever
 //!   goes forwards and says nothing about the date. Every "is it time yet?"
 //!   in this crate — the next poll, the next run of a check, the next CLI
@@ -31,6 +32,13 @@ pub trait Clock: Send + Sync + 'static {
     /// readings means anything, and a reading is never comparable with
     /// [`Clock::now_ms`].
     fn monotonic_ms(&self) -> i64;
+
+    /// The moment from which the age of what is deleted for its age is
+    /// measured, or `None` while nothing may be. Not [`Clock::now_ms`]: see
+    /// [`nocturne_app::clock::for_deleting`].
+    fn for_deleting(&self) -> Option<i64> {
+        Some(self.now_ms() - nocturne_app::clock::SLACK_MS)
+    }
 }
 
 /// The real clock.
@@ -47,6 +55,10 @@ impl Clock for SystemClock {
         // different copies of this (unit) clock are comparable.
         static ORIGIN: OnceLock<Instant> = OnceLock::new();
         ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as i64
+    }
+
+    fn for_deleting(&self) -> Option<i64> {
+        nocturne_app::clock::for_deleting()
     }
 }
 

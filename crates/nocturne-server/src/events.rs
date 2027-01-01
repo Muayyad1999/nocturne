@@ -4,7 +4,7 @@
 //! never expects anything from the client except proof of life: it pings on
 //! a fixed interval and drops a client that stays silent for too long.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
@@ -12,6 +12,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade, close_code};
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use futures::{Sink, SinkExt, Stream, StreamExt};
+use nocturne_app::util::now_ms;
 use nocturne_suite::Event;
 use serde::Deserialize;
 use serde_json::json;
@@ -269,10 +270,9 @@ where
 }
 
 fn lagged_notice(missed: u64) -> String {
-    let at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since_epoch| since_epoch.as_millis() as i64);
-    json!({"topic": LAGGED_TOPIC, "payload": {"missed": missed}, "at": at}).to_string()
+    // The application's time, like every other event's: a screen reckons the
+    // engine's clock from `at`, and one stamp of another clock throws it off.
+    json!({"topic": LAGGED_TOPIC, "payload": {"missed": missed}, "at": now_ms()}).to_string()
 }
 
 #[cfg(test)]
@@ -486,10 +486,7 @@ mod tests {
         assert_eq!(notice["topic"], "events.lagged");
         assert_eq!(notice["payload"], json!({"missed": 6}));
         let at = notice["at"].as_i64().unwrap();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
+        let now = now_ms();
         assert!((now - 60_000..=now).contains(&at), "at = {at}, now = {now}");
         for n in 6..10 {
             assert_eq!(

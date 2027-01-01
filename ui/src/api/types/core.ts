@@ -1320,6 +1320,35 @@ export type VaultSetPasswordParams = VaultNewPassword | VaultRemovePassword;
 
 /** `vault.set_password` {@link VaultSetPasswordParams} → {@link VaultStatus} */
 
+// -------------------------------------------------------------------- clock
+
+/**
+ * What the engine makes of the clock of the computer it runs on. It counts the
+ * time itself and goes by that while the computer's clock cannot be believed
+ * (`docs/ARCHITECTURE.md`, "What time it is").
+ */
+export interface ClockStatus {
+  /** Which way the computer's clock is off; `null` while it is believed. */
+  doubt: 'ahead' | 'behind' | null;
+  /** What the computer's clock says. */
+  computer: number;
+  /** The time Nocturne goes by; `null` while there is nothing to go by but a clock that is surely wrong. */
+  counted: number | null;
+  /** How much longer than set old records are kept at present, beyond the three days always added. */
+  kept_longer_ms: number;
+  /** False for a date that cannot be right: before this version of Nocturne was written. */
+  can_confirm: boolean;
+}
+
+/** `clock.status` (no params) → {@link ClockStatus} */
+
+export interface ClockConfirmParams {
+  /** What the computer's clock said when the person was asked; refused if it says something else by now. */
+  computer: number;
+}
+
+/** `clock.confirm` {@link ClockConfirmParams} → {@link ClockStatus} */
+
 /** One entry of a log stream; the audit trail is the `audit` stream. */
 export interface LogEntry {
   id: number;
@@ -1460,6 +1489,7 @@ export interface SettingsChangedEvent {
  * | `profiles.changed` | {@link ProfilesChangedEvent} |
  * | `settings.changed` | {@link SettingsChangedEvent} |
  * | `vault.changed` | {@link VaultStatus} |
+ * | `clock.changed` | {@link ClockStatus} |
  * | `jobs.changed` | {@link Job} (a summary, without the log) |
  * | `connect.host_key_changed` | {@link HostKeyEvent} |
  * | `connect.host_key_unknown` | {@link HostKeyEvent} |

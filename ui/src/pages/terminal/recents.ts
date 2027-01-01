@@ -7,6 +7,7 @@
  */
 
 import type { AdhocTransport } from '@/api/types/terminal';
+import { appNow } from '@/lib/appTime';
 import { readStored, storageKey, writeStored } from '@/lib/storage';
 
 export interface RecentDevice {
@@ -59,7 +60,7 @@ export function readRecents(): Recent[] {
 export function rememberRecent(entry: NewRecent): Recent[] {
   const identity = (recent: Recent) =>
     recent.kind === 'device' ? `device:${recent.id}` : `adhoc:${recent.transport}:${recent.target}`;
-  const next: Recent = { ...entry, at: Date.now() };
+  const next: Recent = { ...entry, at: appNow() };
   const list = [next, ...readRecents().filter((recent) => identity(recent) !== identity(next))].slice(0, LIMIT);
   writeStored(KEY, list);
   return list;

@@ -17,6 +17,8 @@
  * empties them, and so does `clips.clear()`.
  */
 
+import { appNow } from './appTime';
+
 /** What a call site says about the text it wants remembered. */
 export interface ClipOrigin {
   /** What the text is, for the person choosing among clips: "Selection from SW1". */
@@ -82,7 +84,7 @@ function remember(text: string, origin: ClipOrigin): void {
   // what it was called last: ten copies of one address are not ten clips.
   const others = held.filter((clip) => clip.text !== text);
   counter += 1;
-  const clip: Clip = { id: counter, text, label: origin.label, source: origin.source, at: Date.now() };
+  const clip: Clip = { id: counter, text, label: origin.label, source: origin.source, at: appNow() };
   publish([clip, ...others].slice(0, CLIP_LIMIT));
 }
 

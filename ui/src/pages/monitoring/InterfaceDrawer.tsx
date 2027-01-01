@@ -15,6 +15,7 @@ import { Drawer } from '@/design/Drawer';
 import type { SeriesSlot } from '@/design/TimeSeriesChart';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { LabPill } from '@/design/StatusPill';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { formatRate } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { InterfaceState } from './Interfaces';
@@ -32,7 +33,8 @@ export interface InterfaceDrawerProps {
 export function InterfaceDrawer({ row, onClose }: InterfaceDrawerProps) {
   const [rangeId, setRangeId] = useState(DEFAULT_RANGE);
   const span = range(rangeId);
-  const since = Math.floor(Date.now() / 30_000) * 30_000 - span.span;
+  useAppShift();
+  const since = Math.floor(appNow() / 30_000) * 30_000 - span.span;
   const line = (metric: string, label: string, slot: SeriesSlot) => ({
     device_id: row.device_id,
     metric,

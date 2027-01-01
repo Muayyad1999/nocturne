@@ -353,30 +353,37 @@ async fn maintenance(app: App) {
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(MAINTENANCE_MS)).await;
         let now = state.clock.now_ms();
-        if let Err(err) = run_maintenance(&app, now) {
+        if let Err(err) = run_maintenance(&app, now, state.clock.for_deleting()) {
             tracing::warn!(%err, "the monitoring maintenance pass failed");
         }
     }
 }
 
-pub fn run_maintenance(app: &App, now: i64) -> nocturne_app::AppResult<()> {
+/// One pass: roll up to `now`, and delete what is too old by `deleting`
+/// ([`Clock::for_deleting`](crate::clock::Clock::for_deleting)).
+pub fn run_maintenance(app: &App, now: i64, deleting: Option<i64>) -> nocturne_app::AppResult<()> {
     let settings = MonitorSettings::load(app);
-    app.store().samples_maintain(now)?;
+    app.store().samples_maintain(now, deleting)?;
+    // Nothing is known to be old while nobody knows what day it is.
+    let Some(deleting) = deleting else {
+        return Ok(());
+    };
     // The store keeps raw samples for two days and roll-ups for just over a
     // year; the settings can only ask for less than that. Cut at the
     // beginning of an hour, like the store's own: half a bucket left behind
     // would be taken for a whole one.
-    let cut = |days: u32| (now - i64::from(days) * 86_400_000).div_euclid(3_600_000) * 3_600_000;
+    let cut =
+        |days: u32| (deleting - i64::from(days) * 86_400_000).div_euclid(3_600_000) * 3_600_000;
     let raw_before = cut(settings.retention_days_raw);
     let rollup_before = cut(settings.retention_days_rollup);
     app.store().with(|conn| {
         conn.execute("DELETE FROM samples WHERE ts < ?1", [raw_before])?;
         conn.execute("DELETE FROM rollups WHERE bucket < ?1", [rollup_before])
     })?;
-    alerts::prune(app, now - ALERT_HISTORY_DAYS * 86_400_000)?;
+    alerts::prune(app, deleting - ALERT_HISTORY_DAYS * 86_400_000)?;
     checks::store::prune(
         app,
-        now - i64::from(settings.check_history_days) * 86_400_000,
+        deleting - i64::from(settings.check_history_days) * 86_400_000,
     )?;
     Ok(())
 }

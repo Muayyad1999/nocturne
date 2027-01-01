@@ -211,18 +211,15 @@ pub fn prune(app: &App) -> AppResult<usize> {
         return Ok(0);
     };
     let keep = settings.keep_scans as usize;
-    let mut finished: Vec<Scan> = app
+    let finished: Vec<Scan> = app
         .store()
         .list::<Scan>(SCANS)?
         .into_iter()
         .filter(|scan| scan.state != "running")
         .collect();
-    if finished.len() <= keep {
-        return Ok(0);
-    }
-    finished.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));
     let mut removed = 0;
-    for scan in &finished[keep..] {
+    for scan in nocturne_app::clock::surplus(finished, keep, util::now_ms(), |scan| scan.started_at)
+    {
         delete_scan(app, &scan.id)?;
         removed += 1;
     }

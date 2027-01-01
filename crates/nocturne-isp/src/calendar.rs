@@ -28,7 +28,7 @@
 //! can do again on paper, and 2,073,600,000 of 2,678,400,000 is not.
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, TimeDelta};
-use nocturne_app::{AppError, AppResult};
+use nocturne_app::{AppError, AppResult, clock};
 
 use crate::model::Settings;
 
@@ -44,6 +44,23 @@ pub const MAX_OFFSET_MINUTES: i32 = 840;
 /// A month named under one offset and the same month named under another are
 /// never further apart than this.
 pub const WIDEST_SHIFT_MS: i64 = (MAX_OFFSET_MINUTES - MIN_OFFSET_MINUTES) as i64 * MINUTE_MS;
+
+/// The moment a paper carries: the one somebody gave, or `now`. While nobody
+/// knows for sure what day it is there is no `now` to put on it. An invoice,
+/// a payment and the terms of a plan keep their day for good and money is
+/// counted by it, so it has to be typed then.
+pub fn dated(given: Option<i64>, now: i64) -> AppResult<i64> {
+    if let Some(at) = given {
+        return Ok(at);
+    }
+    clock::believed().map_err(|mut doubt| {
+        doubt
+            .message
+            .push_str(" Or type the date this is to carry: it keeps that for good.");
+        doubt
+    })?;
+    Ok(now)
+}
 
 /// Whole days, `[first, end)`: `end` is the day after the last one, where
 /// the next stretch begins. Counted from 1 January 1970, as [`Calendar::day`]

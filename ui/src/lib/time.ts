@@ -4,6 +4,7 @@
  * engineers compare them with device logs; relative times are short (`5m ago`).
  */
 
+import { appNow } from './appTime';
 import { EMPTY, type Numeric } from './format';
 
 const SECOND = 1000;
@@ -27,7 +28,7 @@ function isMissing(value: Numeric): value is null | undefined {
 }
 
 /** Relative time: `just now`, `42s ago`, `5m ago`, `3h ago`, `12d ago`, `in 5m`. */
-export function formatRelative(at: Numeric, now: number = Date.now()): string {
+export function formatRelative(at: Numeric, now: number = appNow()): string {
   if (isMissing(at)) return EMPTY;
   const elapsed = now - at;
   const magnitude = Math.abs(elapsed);
@@ -45,7 +46,7 @@ export function formatRelative(at: Numeric, now: number = Date.now()): string {
  * How often a relative label for `at` needs re-rendering to stay correct:
  * every second while it counts seconds, then progressively less often.
  */
-export function relativeRefreshInterval(at: number, now: number = Date.now()): number {
+export function relativeRefreshInterval(at: number, now: number = appNow()): number {
   const magnitude = Math.abs(now - at);
   if (magnitude < MINUTE) return SECOND;
   if (magnitude < HOUR) return 15 * SECOND;
@@ -104,7 +105,7 @@ export function formatDateTime(at: Numeric, options: DateTimeOptions = {}): stri
  * A time of day, with its date when that is not today: `02:47:05`. For "as it
  * was at …", where yesterday's 02:47 would be taken for this morning's.
  */
-export function formatTimeOrDate(at: Numeric, now: number = Date.now()): string {
+export function formatTimeOrDate(at: Numeric, now: number = appNow()): string {
   return !isMissing(at) && formatDate(at) !== formatDate(now) ? formatDateTime(at) : formatTime(at);
 }
 

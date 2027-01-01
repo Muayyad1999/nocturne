@@ -25,6 +25,7 @@ import type {
   StateChange,
   SubscriptionRow,
 } from '@/api/types/isp';
+import { useDayInDoubt } from '@/app/ClockBand';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { ErrorState } from '@/design/ErrorState';
@@ -77,7 +78,8 @@ function ChangeState({
   const now = calendar === null ? '' : dayText(Date.now(), calendar);
   const words = STATE_WORDS[to];
   const label = words.label.toLowerCase();
-  const today = detail.data?.billing.today ?? now;
+  const inDoubt = useDayInDoubt();
+  const today = inDoubt ? '' : (detail.data?.billing.today ?? now);
   /** What is in the field: today until somebody chooses another day. */
   const chosen = lastDay === '' ? today : lastDay;
   const problem = !cancelling
@@ -186,7 +188,9 @@ function ChangeState({
             <Field
               label="The last day they had the service"
               error={problem ?? undefined}
-              hint="Charged whole. Their plans end on it."
+              hint={`Charged whole. Their plans end on it.${
+                inDoubt ? ' The computer’s date is in doubt (see the top of the page), so type the day.' : ''
+              }`}
             >
               <Input
                 type="date"

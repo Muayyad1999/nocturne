@@ -28,6 +28,7 @@ import { StatusDot } from '@/design/StatusDot';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { EMPTY, formatCount } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { usePollNow } from './data';
@@ -52,6 +53,7 @@ export function DeviceView({ deviceId, onBack }: DeviceViewProps) {
   const [rangeId, setRangeId] = useState(DEFAULT_RANGE);
   const [openAlert, setOpenAlert] = useState<string | null>(null);
   const poll = usePollNow();
+  useAppShift();
 
   const device = useRpc<DeviceRow>('devices.get', { id: deviceId }, { invalidateOn: ['devices.changed'] });
   const view = useRpc<MonitorDeviceView>(
@@ -91,7 +93,7 @@ export function DeviceView({ deviceId, onBack }: DeviceViewProps) {
   }
 
   const span = range(rangeId);
-  const since = Math.floor(Date.now() / 30_000) * 30_000 - span.span;
+  const since = Math.floor(appNow() / 30_000) * 30_000 - span.span;
   const has = new Set((series.data ?? []).map((entry) => entry.metric));
   const sensors = (series.data ?? []).filter((entry) => entry.metric === 'temp.c').map((entry) => entry.instance);
   const down = view.data?.down ?? false;

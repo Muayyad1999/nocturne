@@ -33,6 +33,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { Table, type TableColumn } from '@/design/Table';
 import { Button } from '@/design/Button';
 import { ToolbarSpacer } from '@/design/Toolbar';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { formatCount, plural } from '@/lib/format';
 import { dayTimeText } from './calendar';
 import {
@@ -64,11 +65,12 @@ export function Usage() {
   const calendar = useCalendar();
   const links = useLinks();
 
+  const shift = useAppShift();
   const span = useMemo(() => {
     if (window === 'latest') return {};
     const hours = window === '24h' ? 24 : 24 * 7;
-    return { since: Date.now() - hours * HOUR };
-  }, [window]);
+    return { since: appNow() - hours * HOUR };
+  }, [window, shift]);
 
   const report = useUsage({
     ...(state === '' ? {} : { state: state as CustomerState }),

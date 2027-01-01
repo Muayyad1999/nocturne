@@ -188,7 +188,12 @@ pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<
             &fresh,
         )?;
     }
-    let floor = prefixes::arp_floor(settings, now);
+    // Not from `now`: a clock that is nine years ahead for an hour would
+    // otherwise age out every address there is.
+    let floor = match nocturne_app::clock::for_deleting() {
+        Some(deleting) => prefixes::arp_floor(settings, deleting),
+        None => i64::MIN,
+    };
     result.addresses_aged_out =
         u32::try_from(db::prune_stale_arp(app.store(), floor)?).unwrap_or(u32::MAX);
 

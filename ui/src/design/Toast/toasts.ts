@@ -7,6 +7,7 @@
  */
 
 import { create } from 'zustand';
+import { appNow } from '@/lib/appTime';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -68,7 +69,7 @@ function show(tone: ToastTone, title: string, options: ToastOptions = {}): numbe
         : tone === 'error'
           ? null
           : DEFAULT_DURATION_MS,
-    at: Date.now(),
+    at: appNow(),
   };
   useToasts.setState((state) => ({
     toasts: [...state.toasts, item],
@@ -103,7 +104,7 @@ export const notifications = {
       title,
       description: options.description,
       duration: null,
-      at: Date.now(),
+      at: appNow(),
     };
     useToasts.setState((state) => ({
       history: [item, ...state.history].slice(0, HISTORY_LIMIT),

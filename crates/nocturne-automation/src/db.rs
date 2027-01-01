@@ -52,13 +52,10 @@ pub fn delete_run(app: &App, id: &str) -> AppResult<bool> {
 /// Drop the oldest runs past the retention setting, outputs included.
 pub fn prune_runs(app: &App) -> AppResult<usize> {
     let keep = Settings::load(app).keep_runs();
-    let mut runs: Vec<Run> = app.store().list(RUNS)?;
-    if runs.len() <= keep {
-        return Ok(0);
-    }
-    runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(b.id.cmp(&a.id)));
+    let runs: Vec<Run> = app.store().list(RUNS)?;
+    let now = nocturne_app::util::now_ms();
     let mut removed = 0;
-    for run in &runs[keep..] {
+    for run in nocturne_app::clock::surplus(runs, keep, now, |run| run.started_at) {
         delete_run(app, &run.id)?;
         removed += 1;
     }

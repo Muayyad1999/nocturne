@@ -30,6 +30,7 @@ import { Switch } from '@/design/Switch';
 import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { EMPTY, formatCount } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { alertsByDevice, useDevices, useOpenAlerts } from './data';
@@ -101,7 +102,8 @@ export function HealthTab() {
   const pinged = rows.filter((device) => device.monitor.icmp).slice(0, SPARK_LIMIT);
   const rttWindow = range('1h');
   // Pinned to the minute so the query key is stable between renders.
-  const since = Math.floor(Date.now() / 60_000) * 60_000 - rttWindow.span;
+  useAppShift();
+  const since = Math.floor(appNow() / 60_000) * 60_000 - rttWindow.span;
   const spark = useRpc<MetricSeries[]>(
     'metrics.query_many',
     {

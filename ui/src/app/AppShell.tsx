@@ -5,6 +5,7 @@ import { Toaster } from '@/design/Toast';
 import styles from './AppShell.module.css';
 import { AssistantDock } from './AssistantDock/AssistantDock';
 import { useBuiltinCommands, useShellStatusItems } from './builtins';
+import { ClockBand } from './ClockBand';
 import { CommandPalette } from './CommandPalette';
 import { Header } from './Header';
 import { HostKeyDialog } from './HostKeyDialog';
@@ -38,6 +39,7 @@ export function AppShell() {
       <Header />
       <main ref={mainRef} className={styles.main} tabIndex={-1}>
         <VaultBand />
+        <ClockBand />
         <Outlet />
       </main>
       {dockOpen && <AssistantDock />}

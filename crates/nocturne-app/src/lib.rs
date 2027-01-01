@@ -5,6 +5,7 @@
 //! thin adapters over those two.
 
 pub mod app;
+pub mod clock;
 pub mod collect;
 pub mod connect;
 pub mod credentials;
@@ -21,7 +22,7 @@ pub mod testing;
 pub mod util;
 pub mod vault;
 
-pub use app::{App, AppBuilder, AppConfig, Event, NoParams, Router};
+pub use app::{App, AppBuilder, AppConfig, Event, NoParams, Router, WeakApp};
 pub use error::{AppError, AppResult};
 
 /// Register every core module on a builder. Feature crates build on these.

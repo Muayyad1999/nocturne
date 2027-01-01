@@ -46,6 +46,7 @@ import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
+import { appNow } from '@/lib/appTime';
 import { formatCount, formatDuration, plural } from '@/lib/format';
 import { formatDate, formatTime, formatTimestamp } from '@/lib/time';
 import { UnavailableNote } from './Unavailable';
@@ -448,7 +449,7 @@ function Composer({
 }) {
   const [text, setText] = useState('');
   const [backdating, setBackdating] = useState(false);
-  const [at, setAt] = useState(() => toLocalInput(Date.now()));
+  const [at, setAt] = useState(() => toLocalInput(appNow()));
   const parsed = backdating ? new Date(at).getTime() : null;
   const badTime = backdating && !Number.isFinite(parsed);
   const ready = text.trim() !== '' && !badTime;
@@ -495,7 +496,7 @@ function Composer({
           className={styles.backdate}
           onClick={() => {
             setBackdating(!backdating);
-            if (!backdating) setAt(toLocalInput(Math.max(startedAt, Date.now() - 600_000)));
+            if (!backdating) setAt(toLocalInput(Math.max(startedAt, appNow() - 600_000)));
           }}
         >
           {backdating ? 'Note it as now' : 'It happened earlier…'}

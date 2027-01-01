@@ -28,6 +28,7 @@ import { ProgressBar } from '@/design/ProgressBar';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { Table, type TableColumn } from '@/design/Table';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { formatCount, plural } from '@/lib/format';
 import {
   capacityBasisText,
@@ -47,11 +48,12 @@ const HOUR = 3_600_000;
 
 export function Capacity() {
   const [window, setWindow] = useState('latest');
+  const shift = useAppShift();
   const span = useMemo(() => {
     if (window === 'latest') return {};
     const hours = window === '24h' ? 24 : 24 * 7;
-    return { since: Date.now() - hours * HOUR };
-  }, [window]);
+    return { since: appNow() - hours * HOUR };
+  }, [window, shift]);
 
   const report = useCapacity(span);
   const calendar = useCalendar();

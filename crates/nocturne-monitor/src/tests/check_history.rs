@@ -484,7 +484,7 @@ async fn pruning_old_changes_does_not_make_a_long_stable_check_unknown() {
     assert_eq!(before["summary"]["up_s"], 2 * 86_400);
 
     // The hourly pass, with a retention shorter than the check has been up.
-    crate::scheduler::run_maintenance(&harness.app, now).unwrap();
+    crate::scheduler::run_maintenance(&harness.app, now, Some(now)).unwrap();
 
     let after = harness.rpc("checks.history", ask).await;
     assert_eq!(
@@ -562,7 +562,7 @@ async fn pruning_still_drops_every_old_change_but_the_one_the_retention_opens_on
     }
     let now = base + 5 * DAY;
 
-    crate::scheduler::run_maintenance(&harness.app, now).unwrap();
+    crate::scheduler::run_maintenance(&harness.app, now, Some(now)).unwrap();
 
     let (kept, total) = crate::checks::store::events(&harness.app, &check, 0, now, 100).unwrap();
     assert_eq!(total, 1, "three changes are older than a day; one is kept");
@@ -618,7 +618,7 @@ async fn pruning_keeps_the_change_the_retention_opens_on_when_newer_changes_foll
     found_at(&harness, &check, CheckStatus::Down, base + 5 * DAY);
     let now = base + 5 * DAY;
 
-    crate::scheduler::run_maintenance(&harness.app, now).unwrap();
+    crate::scheduler::run_maintenance(&harness.app, now, Some(now)).unwrap();
 
     let (kept, total) = crate::checks::store::events(&harness.app, &check, 0, now, 100).unwrap();
     assert_eq!(
@@ -655,7 +655,7 @@ async fn pruning_takes_the_history_of_a_check_that_no_longer_exists() {
         })
         .unwrap();
 
-    crate::scheduler::run_maintenance(&harness.app, harness.now()).unwrap();
+    crate::scheduler::run_maintenance(&harness.app, harness.now(), Some(harness.now())).unwrap();
 
     let left: Vec<String> = harness
         .app

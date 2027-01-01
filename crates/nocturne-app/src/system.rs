@@ -1,5 +1,6 @@
 //! Application-level RPC: what is running, and the audit trail. The vault's
-//! own methods are in [`crate::vault`], and registered from here.
+//! own methods are in [`crate::vault`] and the clock's in [`crate::clock`];
+//! both are registered from here.
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -96,6 +97,8 @@ pub fn init(builder: &mut AppBuilder) {
         let entries: Vec<LogEntry> = app.store().log_query(&query)?;
         Ok(json!({"entries": entries}))
     });
+
+    crate::clock::rpc::init(builder);
 }
 
 #[cfg(test)]

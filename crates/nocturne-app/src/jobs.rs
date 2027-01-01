@@ -422,11 +422,9 @@ fn prune(app: &App) {
         return;
     };
     jobs.retain(|job| job.state.is_finished());
-    if jobs.len() <= HISTORY {
-        return;
-    }
-    jobs.sort_by_key(|job| job.finished_at.unwrap_or(job.started_at));
-    for job in &jobs[..jobs.len() - HISTORY] {
+    for job in crate::clock::surplus(jobs, HISTORY, now_ms(), |job| {
+        job.finished_at.unwrap_or(job.started_at)
+    }) {
         let _ = app.store().delete(COLLECTION, &job.id);
     }
 }

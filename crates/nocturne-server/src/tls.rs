@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
+use nocturne_app::util::now_ms;
 use rcgen::{
     CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose,
 };
@@ -218,7 +219,7 @@ fn generate(names: &[String], valid_for: time::Duration) -> anyhow::Result<(Stri
     params
         .distinguished_name
         .push(DnType::CommonName, "Nocturne server (self-signed)");
-    let now = OffsetDateTime::now_utc();
+    let now = OffsetDateTime::from_unix_timestamp(now_ms().div_euclid(1_000))?;
     params.not_before = now - BACKDATED_BY;
     params.not_after = now + valid_for;
     params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
@@ -246,7 +247,10 @@ fn check_reusable(cert_pem: &str, key_pem: &str, names: &[String]) -> Result<(),
     trusted
         .add(chain[0].clone())
         .map_err(|err| format!("the stored certificate cannot be trusted ({err})"))?;
-    let now = UnixTime::now();
+    // By the application's time: a computer nine years ahead for an hour does
+    // not make a good certificate look expired, and every browser that was
+    // told to trust it ask again.
+    let now = UnixTime::since_unix_epoch(Duration::from_millis(now_ms().unsigned_abs()));
     let soon = UnixTime::since_unix_epoch(Duration::from_secs(now.as_secs()) + RENEW_BEFORE);
     for (at, when) in [
         (now, "is not valid today"),

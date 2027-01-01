@@ -16,12 +16,12 @@
 //! instants are still taken from one that has them, and the days they fall
 //! on count whole.
 
-use nocturne_app::{App, AppError, AppResult, inventory, util};
+use nocturne_app::{App, AppError, AppResult, clock, inventory, util};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::billing::counted;
-use crate::calendar::{Calendar, day_text, parse_day};
+use crate::calendar::{Calendar, dated, day_text, parse_day};
 use crate::db;
 use crate::model::{
     Customer, CustomerState, Link, Period, Service, Settings, Subscription, SubscriptionState,
@@ -342,8 +342,12 @@ pub fn set_customer_state(
         let was = customer.state;
         let mut ended = Vec::new();
         if state == CustomerState::Cancelled {
-            let last_day = named.unwrap_or(today);
+            let last_day = match named {
+                Some(day) => day,
+                None => business.day(dated(None, now)?),
+            };
             if last_day > today {
+                clock::believed()?;
                 return Err(AppError::invalid(format!(
                     "{} is a day that has not come. End the plan with that last day, which bills \
                      it to then, and cancel the account when they have gone.",
@@ -709,7 +713,7 @@ pub fn create_subscription(
     let started_at = match (&input.first_day, input.started_at) {
         (Some(_), Some(_)) => return Err(named_twice()),
         (Some(day), None) => business.first_moment_of(parse_day(day)?),
-        (None, at) => at.unwrap_or(now),
+        (None, at) => dated(at, now)?,
     };
     // A tariff is a document in the core's collection, read through the
     // store, so it is fetched before the transaction rather than inside it.
@@ -1097,7 +1101,7 @@ fn ended(
         // plan sold to start on the first of next month and taken back today
         // never ran, and "now" would end it before it started; it ends where
         // it would have begun.
-        (None, None) => now.max(terms.started_at),
+        (None, None) => dated(None, now)?.max(terms.started_at),
     };
     let after = Subscription {
         state: SubscriptionState::Ended,
@@ -1322,7 +1326,7 @@ fn amended_from(
         // With no date given the new terms start now — or, for a plan that
         // has not begun yet, when it begins: they replace the old terms
         // before anybody was charged on them.
-        (None, None) => now.max(before.started_at),
+        (None, None) => dated(None, now)?.max(before.started_at),
     };
     if from < before.started_at {
         return Err(AppError::invalid(format!(

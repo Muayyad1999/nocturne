@@ -15,6 +15,7 @@ import { Field } from '@/design/Field';
 import { Select } from '@/design/Select';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
+import { appNow } from '@/lib/appTime';
 import { formatCount } from '@/lib/format';
 import { formatDate } from '@/lib/time';
 import { useDismiss } from './data';
@@ -49,7 +50,7 @@ export function DismissDialog({ insight, onClose }: DismissDialogProps) {
   if (!insight) return null;
 
   const days = period === 'forever' ? undefined : Number(period);
-  const until = days === undefined ? null : Date.now() + days * 86_400_000;
+  const until = days === undefined ? null : appNow() + days * 86_400_000;
 
   const submit = () => {
     dismiss.mutate(

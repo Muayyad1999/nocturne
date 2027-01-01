@@ -168,11 +168,9 @@ fn prune(app: &App) {
         return;
     };
     runs.retain(|run| run.ok.is_some());
-    if runs.len() <= keep {
-        return;
-    }
-    runs.sort_by_key(|run| run.finished_at.unwrap_or(run.started_at));
-    for run in &runs[..runs.len() - keep] {
+    for run in nocturne_app::clock::surplus(runs, keep, util::now_ms(), |run| {
+        run.finished_at.unwrap_or(run.started_at)
+    }) {
         let _ = app.store().delete(COLLECTION, &run.id);
     }
 }

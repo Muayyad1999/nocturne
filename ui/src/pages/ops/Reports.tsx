@@ -28,6 +28,7 @@ import { Panel } from '@/design/Panel';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow } from '@/lib/appTime';
 import { download } from '@/lib/download';
 import { formatBytes, formatCount, plural } from '@/lib/format';
 import { formatDateTime, formatTimestamp } from '@/lib/time';
@@ -64,8 +65,8 @@ export function ReportsTab() {
   const [kind, setKind] = useState<ReportKind>('inventory');
   const [format, setFormat] = useState<Format>('markdown');
   const [periodId, setPeriodId] = useState('7d');
-  const [since, setSince] = useState(() => periodChoice('7d').since(Date.now()));
-  const [until, setUntil] = useState(() => Date.now());
+  const [since, setSince] = useState(() => periodChoice('7d').since(appNow()));
+  const [until, setUntil] = useState(() => appNow());
   const [openSaved, setOpenSaved] = useState<string | null>(null);
   const [author] = useAuthor();
   const { printDocument, printFrame } = usePrintFrame();
@@ -136,7 +137,7 @@ export function ReportsTab() {
                   const id = event.target.value;
                   setPeriodId(id);
                   if (id !== 'custom') {
-                    const now = Date.now();
+                    const now = appNow();
                     setSince(periodChoice(id).since(now));
                     setUntil(now);
                   }

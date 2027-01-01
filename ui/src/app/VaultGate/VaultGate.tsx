@@ -19,6 +19,7 @@ import { Field } from '@/design/Field';
 import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
 import { toast } from '@/design/Toast';
+import { appNow } from '@/lib/appTime';
 import { useNow } from '@/lib/useNow';
 import { Firing } from './Firing';
 import { carryOnWithout, openVaultGate, useGate, useStandstill, useVault, useVaultGate } from './gate';
@@ -101,7 +102,7 @@ function Question({ since }: { since: number }) {
       { password },
       {
         onError: (error) => {
-          const from = Date.now();
+          const from = appNow();
           setWait({ from, until: from + (refusalOf(error.details).retry_in_ms ?? 0) });
           // Selected, so that typing it again replaces it.
           field.current?.focus();

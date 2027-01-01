@@ -26,6 +26,9 @@ tauri-build = { version = "2", features = [] }
 isp = ["nocturne-suite/isp"]
 
 [dependencies]
+# For the time the application goes by alone: the shell reaches the engine
+# through the suite.
+nocturne-app.workspace = true
 nocturne-suite.workspace = true
 # `tray-icon` is the icon "Keep running in the tray" leaves (src/tray.rs). On
 # Linux it is drawn by libayatana-appindicator3, loaded when the icon is
@@ -68,9 +71,6 @@ rfd = { version = "0.17", default-features = false }
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-# Only to start a job the way a feature does, so that quitting can be shown
-# to wait for it: the shell itself reaches the engine through the suite.
-nocturne-app.workspace = true
 
 [lints]
 workspace = true

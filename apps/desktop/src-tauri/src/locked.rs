@@ -84,7 +84,7 @@ pub fn ask() -> Payload {
     Payload {
         topic: ASK.to_string(),
         payload: json!({}),
-        at: crate::events::now_ms(),
+        at: nocturne_app::util::now_ms(),
     }
 }
 

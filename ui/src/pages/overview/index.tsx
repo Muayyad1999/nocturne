@@ -40,6 +40,7 @@ import { Button } from '@/design/Button';
 import { ErrorState } from '@/design/ErrorState';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow } from '@/lib/appTime';
 import { formatRelative } from '@/lib/time';
 import { useNow } from '@/lib/useNow';
 import { Activity, ActivitySkeleton } from './Activity';
@@ -107,7 +108,7 @@ export default function OverviewPage() {
   // that is up to ten seconds old would make a reading taken a moment ago
   // read as "in 7s" — the future.
   useNow(10_000);
-  const now = Date.now();
+  const now = appNow();
   const generatedAt = overview.data?.generated_at;
   const stale = generatedAt !== undefined && freshness(generatedAt, now) === 'stale';
   useStatusItem(

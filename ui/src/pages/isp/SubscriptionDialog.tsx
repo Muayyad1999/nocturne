@@ -39,6 +39,7 @@ import type {
   TariffRow,
   Unit,
 } from '@/api/types/isp';
+import { useDayInDoubt } from '@/app/ClockBand';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
@@ -115,7 +116,8 @@ function Terms({
   const [typedFrom, setFrom] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
-  const today = calendar === null ? '' : dayText(Date.now(), calendar);
+  const inDoubt = useDayInDoubt();
+  const today = calendar === null || inDoubt ? '' : dayText(Date.now(), calendar);
   // Today, in the field and not only in a hint: what is sent is what is seen.
   // Terms that have not begun are amended from their own first day.
   const from =
@@ -332,7 +334,9 @@ function Terms({
                   ? 'The first day at the new terms, charged whole; the day before is the last at the old ones.'
                   : 'Its first day, charged whole. A plan that starts part way through a month is charged for the days that are left of it, with the sum on the bill.'
               }${
-                calendar === null
+                inDoubt
+                  ? ' The computer’s date is in doubt (see the top of the page), so type the day.'
+                  : calendar === null
                   ? ' The business’s calendar is not known here: leave it empty for today.'
                   : ` A day of the business’s calendar (${offsetName(calendar)}); today is ${today}.`
               }`}

@@ -9,15 +9,16 @@ import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { Stat } from '@/design/Stat';
 import { Table, type TableColumn } from '@/design/Table';
+import { appNow, useAppShift } from '@/lib/appTime';
 import { formatCount } from '@/lib/format';
 import styles from './Assistant.module.css';
 
 const DAY = 86_400_000;
 
 const RANGES: { value: string; label: string; since: () => number }[] = [
-  { value: 'today', label: 'Today', since: () => new Date().setHours(0, 0, 0, 0) },
-  { value: '7d', label: 'Last 7 days', since: () => Date.now() - 7 * DAY },
-  { value: '30d', label: 'Last 30 days', since: () => Date.now() - 30 * DAY },
+  { value: 'today', label: 'Today', since: () => new Date(appNow()).setHours(0, 0, 0, 0) },
+  { value: '7d', label: 'Last 7 days', since: () => appNow() - 7 * DAY },
+  { value: '30d', label: 'Last 30 days', since: () => appNow() - 30 * DAY },
   { value: 'all', label: 'Everything', since: () => 0 },
 ];
 
@@ -29,11 +30,12 @@ type Row = AiUsage['by'][number];
  */
 export function Usage() {
   const [range, setRange] = useState('7d');
+  const shift = useAppShift();
   // Fixed when the period changes, not on every render: `since` is part of
   // the query's key, and a moving key would refetch for ever.
   const since = useMemo(
     () => (RANGES.find((item) => item.value === range) ?? RANGES[1]!).since(),
-    [range],
+    [range, shift],
   );
   const usage = useRpc<AiUsage>('ai.usage', { since }, { invalidateOn: ['ai.chats.changed'] });
 

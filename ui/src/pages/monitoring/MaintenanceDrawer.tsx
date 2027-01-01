@@ -16,6 +16,7 @@ import { Input } from '@/design/Input';
 import { Switch } from '@/design/Switch';
 import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
+import { appNow } from '@/lib/appTime';
 import { formatDuration } from '@/lib/format';
 import { fromLocalInput, toLocalInput } from './datetime';
 import styles from './Monitoring.module.css';
@@ -28,7 +29,7 @@ export interface MaintenanceDrawerProps {
 }
 
 export function MaintenanceDrawer({ window: existing, onClose }: MaintenanceDrawerProps) {
-  const now = Date.now();
+  const now = appNow();
   const [name, setName] = useState(existing?.name ?? '');
   const [starts, setStarts] = useState(toLocalInput(existing?.starts_at ?? now + HOUR));
   const [ends, setEnds] = useState(toLocalInput(existing?.ends_at ?? now + 3 * HOUR));

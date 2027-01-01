@@ -35,6 +35,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { Switch } from '@/design/Switch';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { registerCommand } from '@/app/CommandPalette/commands';
+import { appNow, onAppShift } from '@/lib/appTime';
 import { plural } from '@/lib/format';
 import { formatTime, formatTimestamp } from '@/lib/time';
 import { emptyReason, hasReceiver, histogramView, receiverVerdict, windowOf } from './coverage';
@@ -127,12 +128,14 @@ export function LinesPane({ capabilities, status, area }: LinesPaneProps) {
 
   // The time range. A fixed anchor keeps the histogram's buckets still while
   // lines arrive; the counts in them are refreshed by `logs.appended`.
-  const [anchor, setAnchor] = useState(() => Date.now());
+  const [anchor, setAnchor] = useState(appNow);
   useEffect(() => {
     if (!tail) return;
-    const timer = setInterval(() => setAnchor(Date.now()), REANCHOR_MS);
+    const timer = setInterval(() => setAnchor(appNow()), REANCHOR_MS);
     return () => clearInterval(timer);
   }, [tail]);
+  // The engine has begun or stopped counting the time itself: the last hour is another one.
+  useEffect(() => onAppShift(() => setAnchor(appNow())), []);
   const chosenSpan = spanOf(spanId);
   // The range ends at the end of the bucket that is running, not at the
   // instant the screen was opened: a line that arrives a second later belongs
@@ -201,7 +204,7 @@ export function LinesPane({ capabilities, status, area }: LinesPaneProps) {
   const [pinned, setPinned] = useState(true);
 
   const reload = useEffectEvent(() => {
-    setAnchor(Date.now());
+    setAnchor(appNow());
     logs.refresh();
   });
 

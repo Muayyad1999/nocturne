@@ -58,6 +58,7 @@ import { Textarea } from '@/design/Textarea';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow } from '@/lib/appTime';
 import { EMPTY, formatBytes, formatCount, formatDuration, formatPercent } from '@/lib/format';
 import { CollectBanner } from './CollectBanner';
 import { KindTable } from './collected';
@@ -870,7 +871,7 @@ function Notes({ device }: { device: DeviceRow }) {
           onClick={() =>
             save.mutate(
               { id: device.id, notes: text },
-              { onSuccess: () => setSavedAt(Date.now()) },
+              { onSuccess: () => setSavedAt(appNow()) },
             )
           }
         >

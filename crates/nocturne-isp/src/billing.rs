@@ -43,12 +43,12 @@
 
 use std::collections::BTreeMap;
 
-use nocturne_app::{App, AppError, AppResult, util};
+use nocturne_app::{App, AppError, AppResult, clock, util};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::calendar::{Calendar, DAY_MS, Days, add_months, month_of, parse_day};
+use crate::calendar::{Calendar, DAY_MS, Days, add_months, dated, month_of, parse_day};
 use crate::db;
 use crate::model::{
     CreditNote, CreditState, Customer, CustomerState, Invoice, InvoiceLine, InvoiceRef,
@@ -1254,8 +1254,11 @@ fn settle_terms(
             invoice.total.said()
         )));
     }
-    let issued = issued_at.unwrap_or(now);
+    let issued = dated(issued_at, now)?;
     if issued > now {
+        // By Nocturne's count a day somebody typed may not have come, when
+        // it is that count that is behind.
+        clock::believed()?;
         return Err(AppError::invalid(
             "an invoice cannot be issued in the future: until it goes out it is a draft",
         ));
@@ -1466,7 +1469,7 @@ pub fn record_payment(
 ) -> AppResult<RecordedPayment> {
     db::atomically(app.store(), |conn| {
         let now = util::now_ms();
-        let at = input.at.unwrap_or(now);
+        let at = dated(input.at, now)?;
         let customer = db::require_customer(conn, input.customer_id.trim())?;
         if input.amount.minor <= 0 {
             return Err(AppError::invalid(
@@ -1676,7 +1679,7 @@ pub fn issue_credit(
 ) -> AppResult<IssuedCredit> {
     db::atomically(app.store(), |conn| {
         let now = util::now_ms();
-        let at = input.at.unwrap_or(now);
+        let at = dated(input.at, now)?;
         let customer = db::require_customer(conn, input.customer_id.trim())?;
         if input.amount.minor <= 0 {
             return Err(AppError::invalid(

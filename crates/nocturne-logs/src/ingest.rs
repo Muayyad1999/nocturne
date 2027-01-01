@@ -23,7 +23,7 @@ use std::sync::atomic::Ordering;
 
 use nocturne_app::store::LogEntry;
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppError, AppResult, inventory};
+use nocturne_app::{App, AppError, AppResult, clock, inventory};
 use nocturne_netprobe::syslog::{SyslogMessage, facility_name, severity_name};
 use serde_json::{Map, Value, json};
 
@@ -369,8 +369,14 @@ pub fn prune_once(app: &App) -> AppResult<db::Pruned> {
     let settings = LogsSettings::load(app);
     let state = app.state::<LogsState>();
     let now = now_ms();
-    let before = (settings.retention_days > 0)
-        .then(|| now - i64::from(settings.retention_days) * 86_400_000);
+    // Age is measured from the time that has certainly come, not from what
+    // the computer's clock says: nine years ahead for an hour, it would
+    // otherwise take every line, trap and audit entry there is. Without such
+    // a time nothing goes by age; the row cap goes by number and holds
+    // whatever the time.
+    let before = clock::for_deleting()
+        .filter(|_| settings.retention_days > 0)
+        .map(|deleting| deleting - i64::from(settings.retention_days) * 86_400_000);
     let pruned = db::prune(app.store(), before, settings.max_rows, PRUNE_BATCH)?;
     state.retention.last_prune_at.store(now, Ordering::Relaxed);
     if pruned.by_age + pruned.by_rows > 0 {

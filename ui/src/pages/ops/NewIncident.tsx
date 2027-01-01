@@ -23,6 +23,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { LabPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
+import { appNow } from '@/lib/appTime';
 import { formatTimestamp } from '@/lib/time';
 import { useAuthor } from './author';
 import { useCreateIncident, useDevices, useOpenAlerts } from './data';
@@ -57,7 +58,7 @@ export function NewIncidentDialog({ open, canUseAlerts, onClose, onOpened }: New
   const [fromAlert, setFromAlert] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [severity, setSeverity] = useState<IncidentSeverity>('sev3');
-  const [startedAt, setStartedAt] = useState(() => toLocalInput(Date.now()));
+  const [startedAt, setStartedAt] = useState(() => toLocalInput(appNow()));
   const [deviceIds, setDeviceIds] = useState<string[]>([]);
   const [summary, setSummary] = useState('');
   const [author, setAuthor] = useAuthor();
@@ -80,7 +81,7 @@ export function NewIncidentDialog({ open, canUseAlerts, onClose, onOpened }: New
         : {
             title: title.trim(),
             severity,
-            started_at: started ?? Date.now(),
+            started_at: started ?? appNow(),
             device_ids: deviceIds,
             summary: summary.trim(),
             author,

@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { appNow } from '@/lib/appTime';
 import { EMPTY } from '@/lib/format';
 import { formatRelative, formatTimestamp, relativeRefreshInterval } from '@/lib/time';
 import { useNow } from '@/lib/useNow';
@@ -16,7 +17,7 @@ export interface TimeAgoProps extends Omit<ComponentProps<'time'>, 'children' | 
 export function TimeAgo({ at, ...rest }: TimeAgoProps) {
   const known = at != null && Number.isFinite(at);
   // Refresh as often as the label can change: every second at first, then less.
-  const now = useNow(known ? relativeRefreshInterval(at, Date.now()) : 60_000);
+  const now = useNow(known ? relativeRefreshInterval(at, appNow()) : 60_000);
 
   if (!known) return <span {...rest}>{EMPTY}</span>;
   return (

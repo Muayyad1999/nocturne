@@ -30,6 +30,7 @@ import type {
   Standing,
   SubscriptionRow,
 } from '@/api/types/isp';
+import { useDayInDoubt } from '@/app/ClockBand';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
 import { Dialog } from '@/design/Dialog';
@@ -73,7 +74,8 @@ function EndPlan({
   onOpenInvoice,
 }: EndPlanDialogProps & { plan: SubscriptionRow }) {
   const end = useEndSubscription();
-  const [lastDay, setLastDay] = useState(plan.last_day ?? billing.today);
+  const inDoubt = useDayInDoubt();
+  const [lastDay, setLastDay] = useState(plan.last_day ?? (inDoubt ? '' : billing.today));
   // One that has not begun cannot have had a last day yet.
   const [neverRan, setNeverRan] = useState(plan.first_day > billing.today);
   const [reason, setReason] = useState('');
@@ -311,7 +313,11 @@ function EndPlan({
           label="Last day"
           required
           error={problem ?? undefined}
-          hint={`Today is ${billing.today}. It may be a day still to come: the plan goes on until then.`}
+          hint={`${
+            inDoubt
+              ? 'The computer’s date is in doubt (see the top of the page), so type the day.'
+              : `Today is ${billing.today}.`
+          } It may be a day still to come: the plan goes on until then.`}
         >
           <Input
             type="date"

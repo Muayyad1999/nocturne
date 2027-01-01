@@ -41,6 +41,7 @@ import { Textarea } from '@/design/Textarea';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { appNow } from '@/lib/appTime';
 import { formatCount, plural } from '@/lib/format';
 import { formatDateTime, formatTimestamp } from '@/lib/time';
 import { useAuthor } from './author';
@@ -68,8 +69,8 @@ export function HandoverTab() {
   const [periodId, setPeriodId] = useState('8h');
   // The period is pinned the moment the tab opens, so the figures do not move
   // under the person reading them. "Now" is a choice, made by pressing it.
-  const [since, setSince] = useState(() => periodChoice('8h').since(Date.now()));
-  const [until, setUntil] = useState(() => Date.now());
+  const [since, setSince] = useState(() => periodChoice('8h').since(appNow()));
+  const [until, setUntil] = useState(() => appNow());
   const [notes, setNotes] = useState('');
   const [savedId, setSavedId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -83,7 +84,7 @@ export function HandoverTab() {
 
   const choose = (id: string) => {
     setPeriodId(id);
-    const now = Date.now();
+    const now = appNow();
     setSince(periodChoice(id).since(now));
     setUntil(now);
     setSavedId(null);

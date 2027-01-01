@@ -29,6 +29,7 @@ import { Input } from '@/design/Input';
 import { Panel } from '@/design/Panel';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
+import { appNow } from '@/lib/appTime';
 import { plural } from '@/lib/format';
 import { dayTimeText, periodText, recentMonths, revenueWindow } from './calendar';
 import { useCalendar, useCurrencies, useRevenue } from './data';
@@ -47,7 +48,7 @@ interface TypedRate {
 
 export function Revenue() {
   const calendar = useCalendar();
-  const months = useMemo(() => recentMonths(Date.now(), calendar, 12), [calendar]);
+  const months = useMemo(() => recentMonths(appNow(), calendar, 12), [calendar]);
   const [window, setWindow] = useState('30d');
   const [target, setTarget] = useState('');
   const [rates, setRates] = useState<TypedRate[]>([]);
@@ -56,7 +57,7 @@ export function Revenue() {
   // A rolling window's start is fixed when it is chosen and its end is the
   // engine's, read by read; the line above the figures says the window that
   // was actually read.
-  const span = useMemo(() => revenueWindow(window, Date.now(), calendar), [window, calendar]);
+  const span = useMemo(() => revenueWindow(window, appNow(), calendar), [window, calendar]);
 
   const currencies = useCurrencies();
   const revenue = useRevenue({ ...span, ...(convert ? { convert } : {}) });
@@ -91,7 +92,7 @@ export function Revenue() {
   const ready = target !== '' && supplied.length === others.length;
 
   const ask = () => {
-    if (ready) setConvert({ to: target, rates: supplied, at: Date.now() });
+    if (ready) setConvert({ to: target, rates: supplied, at: appNow() });
   };
 
   return (

@@ -1024,12 +1024,18 @@ async fn the_maintenance_pass_rolls_samples_up_and_forgets_old_alerts() {
         .rpc("alerts.resolve", json!({"id": alert["id"]}))
         .await;
 
-    crate::scheduler::run_maintenance(&harness.app, harness.now()).unwrap();
+    let pass = |now: i64| {
+        let deleting = now - nocturne_app::clock::SLACK_MS;
+        crate::scheduler::run_maintenance(&harness.app, now, Some(deleting)).unwrap();
+    };
+    pass(harness.now());
     assert_eq!(harness.all_alerts().len(), 1, "a fresh one stays");
 
-    // Ninety-one days later it is gone, and so are the raw samples.
-    let later = harness.now() + 91 * 86_400_000;
-    crate::scheduler::run_maintenance(&harness.app, later).unwrap();
+    // Ninety days and the three that deleting always waits: then it is gone,
+    // and so are the raw samples.
+    pass(harness.now() + 92 * 86_400_000);
+    assert_eq!(harness.all_alerts().len(), 1, "not a day early");
+    pass(harness.now() + 94 * 86_400_000);
     assert!(harness.all_alerts().is_empty());
     assert!(harness.samples(&id, "icmp.rtt_ms", "").is_empty());
 }
