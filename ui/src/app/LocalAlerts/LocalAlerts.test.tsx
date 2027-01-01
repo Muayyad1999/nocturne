@@ -262,6 +262,15 @@ describe('local alerts in the shell', () => {
     await pass(2_000);
     expect(audio.made).toHaveLength(1);
     expect(soundItem()?.textContent).toBe('Sound waits for a click: this browser does not allow sound before a click here');
+    // Settings tells it to whoever opens them later too, after the click that turned sound on.
+    const { useSoundRefusedAtLoad } = await import('.');
+    let refused: boolean | undefined;
+    const Later = () => ((refused = useSoundRefusedAtLoad()), null);
+    await click(document.body);
+    act(() => audio.made[0]?.run());
+    expect(soundItem()?.textContent).toBe('Sound on');
+    act(() => root?.render(<Later />));
+    expect(refused).toBe(true);
   });
 
   it('leave nothing listening on the window or the page once they are gone', async () => {

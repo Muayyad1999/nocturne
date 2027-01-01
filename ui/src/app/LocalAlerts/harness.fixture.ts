@@ -180,7 +180,7 @@ export function screenHarness(options: HarnessOptions = {}) {
       localNow: () => Date.now() + skew,
       desktop,
       gate,
-      speaker: createSpeaker(speech.apis, () => gate.refused()),
+      speaker: createSpeaker(speech.apis),
       election,
       attention: null,
       notifier: options.notifier ?? null,

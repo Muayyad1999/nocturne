@@ -23,6 +23,13 @@ import type { ThisScreenPrefs } from './types';
  */
 export const OWN_SOUND_WAIT_MS = 1_000;
 
+/**
+ * A line waits until its sound has ended, or nobody would understand its first
+ * words — but no longer than this: a person's own sound can last fifteen
+ * seconds. Nocturne's own are shorter than this, all of them.
+ */
+export const LINE_WAIT_MS = 3_000;
+
 /** With less than this left of a sound, the next one waits for its end instead of cutting it. */
 const TAIL_S = 0.25;
 
@@ -51,6 +58,27 @@ interface Sound {
   /** Null while a person's own sound is still being read. */
   playing: Playing | null;
   stopped: boolean;
+  /** When a line may be said. */
+  quiet: Quiet;
+}
+
+/** The moment after which a line no longer waits for a sound. */
+interface Quiet {
+  come: Promise<void>;
+  /** It comes in this time at the latest; the earliest of several counts. */
+  within(ms: number): void;
+  now(): void;
+}
+
+function quietToCome(): Quiet {
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  let resolve: () => void = () => {};
+  const come = new Promise<void>((done) => (resolve = done));
+  const now = () => {
+    for (const timer of timers) clearTimeout(timer);
+    resolve();
+  };
+  return { come, within: (ms) => void timers.push(setTimeout(now, ms)), now };
 }
 
 interface Line {
@@ -67,6 +95,7 @@ export function createPlayer(apis: PlayerApis): Player {
     if (!sound) return;
     sound.stopped = true;
     sound.playing?.stop();
+    sound.quiet.now();
     sound = null;
   };
 
@@ -93,11 +122,14 @@ export function createPlayer(apis: PlayerApis): Player {
       before = 0;
     }
     const at = () => (before > context.currentTime + LEAD_S ? before : undefined);
-    const mine: Sound = { alerts: alerts && new Set(alerts), rank, playing: null, stopped: false };
+    const mine: Sound = { alerts: alerts && new Set(alerts), rank, playing: null, stopped: false, quiet: quietToCome() };
+    mine.quiet.within(LINE_WAIT_MS);
     sound = mine;
-    const channelSound = () => {
-      mine.playing = playScore(output, scoreFor(item.sound, item.stage), at());
+    const begin = (playing: Playing) => {
+      mine.playing = playing;
+      mine.quiet.within((playing.end - context.currentTime) * 1_000);
     };
+    const channelSound = () => begin(playScore(output, scoreFor(item.sound, item.stage), at()));
     if (!item.own) {
       channelSound();
       return;
@@ -105,7 +137,7 @@ export function createPlayer(apis: PlayerApis): Player {
     const tooLate = new Promise<null>((resolve) => setTimeout(() => resolve(null), OWN_SOUND_WAIT_MS));
     void Promise.race([apis.ownSound(context).catch(() => null), tooLate]).then((buffer) => {
       if (mine.stopped) return;
-      if (buffer) mine.playing = playBuffer(output, buffer, at());
+      if (buffer) begin(playBuffer(output, buffer, at()));
       else channelSound();
     });
   };
@@ -116,7 +148,8 @@ export function createPlayer(apis: PlayerApis): Player {
       if (!output) return;
       if (item) start(output, item, soundFor);
       if (!line) return;
-      const said = apis.speaker.say(line, { voice: prefs.voice, volume: prefs.volume });
+      // After the sound that plays now, which is not always this burst's.
+      const said = apis.speaker.say(line, { voice: prefs.voice, volume: prefs.volume, after: sound?.quiet.come });
       lines = [...lines.filter((earlier) => earlier.said.pending()), { alerts: lineFor && new Set(lineFor), said }];
     },
     answered(alertId) {

@@ -382,7 +382,8 @@ at a moment still to come — more than five seconds of it — says that this
 screen's clock is behind and no event has told it so yet (the page has just
 opened, or the clock was set back): it is on the strip and makes no sound until
 the engine's next event says what time it is, or every alert open for an hour
-would sound as a new one. Quiet hours and "muted until" are times of day on this screen's own clock (Decision 5).
+would sound as a new one. Quiet hours and "muted until" are times of day on
+this screen's own clock (Decision 5).
 
 ### Sounds
 
@@ -508,7 +509,12 @@ Speech uses the platform's own synthesis, through the Web Speech API
   text to an online service (in Chrome, the voices named "Google …"); such a
   voice is never chosen, listed or used. Where there is no local voice,
   speech is unavailable on this screen and its settings say so.
-* One line at a time; at most one waits, and a newer burst replaces it.
+* A line is said when the sound it came with has ended, or its first words
+  would be lost under a siren — after three seconds at most: a person's own
+  sound of fifteen is not waited for.
+* One line at a time; at most one waits behind it, and a newer burst replaces
+  that one. A line that only waits for its sound has its turn already and is
+  not replaced, or nothing would be said while alerts keep coming.
   Repeats are sound only. The voice is this screen's choice (by `voiceURI`),
   else the first local voice whose language is English (the interface is in
   English), and the volume is this screen's. Nothing spoken is logged or sent
@@ -558,7 +564,10 @@ Speech uses the platform's own synthesis, through the Web Speech API
   because another came first (`conflict` with `details: {by, at, note}`; the
   engine's part comes with the last delivery): "Sara acknowledged this alert
   at 14:30: “replacing the PSU”. Theirs stands, and yours was not recorded.",
-  and not as an error.
+  and not as an error. This screen stops ringing when the engine has answered,
+  not only when its event arrives: the stream can be down while calls work. A
+  `conflict` says that the alert is not waiting for an answer any more, so what
+  is firing is read again.
 * **Under a dialog or a drawer** the strip, inside the application's root,
   is inert like the rest of the page (`ui/src/design/overlay/layers.ts`): it
   is still seen, the sound still plays, and it is usable again when the
@@ -600,8 +609,8 @@ Speech uses the platform's own synthesis, through the Web Speech API
   instead of any of these, with the warning tone: no alert can arrive, and
   "Sound on" would read as being covered. There is no sound for that: a laptop
   that is closed and opened would beep. It is hidden when this screen listens
-  to no enabled channel. It is an ordinary status item (`useStatusItem`, whose items are buttons, not menus):
-  selecting it opens Settings → This screen — except while it says "Sound
+  to no enabled channel. It is an ordinary status item (`useStatusItem`, whose
+  items are buttons, not menus): selecting it opens Settings → This screen — except while it says "Sound
   waits for a click", when the click itself turns sound on.
 * **The bell** keeps a line for each alert that rang on this screen
   (`notifications.record`, new in `ui/src/design/Toast/toasts.ts`: added to
@@ -631,8 +640,9 @@ that. Until it has happened:
   context inside that event; once its state is `running` the item reads
   "Sound on", and an alert still ringing then sounds once — a held-back alert
   that is no longer ringing does not;
-* a refused utterance (`error: not-allowed`) and an audio context that stays
-  `suspended` are treated the same way, whatever the reason.
+* an audio context that stays `suspended` is treated the same way, whatever
+  the reason. A refused utterance (`error: not-allowed`) is not: that line is
+  given up, and the sound, which demonstrably plays, goes on.
 
 A reload starts again from "waits for a click". A wall screen that must
 sound after an unattended reload is a browser — the desktop application
@@ -645,7 +655,10 @@ creates the audio context when the page loads; where
 context is made only if it answers `allowed`. If the context does not run,
 the item says "Sound waits for a click: this browser does not allow sound
 before a click here" — and Chromium logs its warning, once, for a choice the
-person made.
+person made. That it was refused is remembered until the page is loaded again
+(`useSoundRefusedAtLoad`): a click lets sound in, but the next unattended
+reload would wait for one again, and Settings says so to whoever opens it
+after that click too.
 
 The desktop application's WebView is built with media autoplay allowed —
 wry's default (`autoplay: true`), which Tauri 2.12 does not change and the
@@ -967,7 +980,9 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   the sample starts over), `turnOnSound()` → `Promise<boolean>` (called from
   a click), `useGate()` → `{state: 'unavailable' | 'waiting' | 'running',
   reason: 'click' | 'policy' | null}` (whether sound waits, and whether for a
-  click or for the browser's policy), `muteThisScreen(ms | 'manual')` (four
+  click or for the browser's policy), `useSoundRefusedAtLoad()` → `boolean`
+  (whether the browser refused to play without a click when the page was
+  loaded; it stays true after the click), `muteThisScreen(ms | 'manual')` (four
   hours at most, or until unmuted), `unmuteThisScreen()` and `MUTE_CHOICES`
   (the four mutes, with their words),
   `useNotificationAccess()` → `'desktop' | 'insecure' | 'unsupported' |

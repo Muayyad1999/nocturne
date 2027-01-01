@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BurstItem } from './burst';
 import { fakeAudio, fakeSpeech, LOCAL_VOICE } from './fakes.fixture';
 import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
-import { createPlayer, OWN_SOUND_WAIT_MS } from './player';
+import { createPlayer, LINE_WAIT_MS, OWN_SOUND_WAIT_MS } from './player';
 import { createSpeaker } from './speech';
 import { createOutput } from './synth';
 
@@ -40,7 +40,7 @@ async function player(ownSound: () => Promise<AudioBuffer | null> = async () => 
   await context.resume();
   const output = createOutput(context);
   const speech = fakeSpeech([LOCAL_VOICE, FRENCH], { endless: true });
-  const made = createPlayer({ gate: { output: () => output }, speaker: createSpeaker(speech.apis, () => {}), ownSound });
+  const made = createPlayer({ gate: { output: () => output }, speaker: createSpeaker(speech.apis), ownSound });
   const play = (sound: BurstItem | null, alerts: string[] | null, line: string | null = null) => {
     const answers = alerts && new Set(alerts);
     made.play({ sound, soundFor: answers, line, lineFor: answers }, { volume: 70, voice: null });
@@ -180,12 +180,12 @@ describe('one sound at a time', () => {
   it('a test and a resolved notice are not stopped by an answer, and everything is by a mute', async () => {
     const { audio, speech, player: made, play } = await player(async () => GONG);
     play(item({ kind: 'test', alertId: null, severity: null, own: true }), null, 'This is a test.');
-    await pass(1_000);
+    await pass(4_000);
     made.answered('a');
     expect(audio.buffers).toMatchObject([{ until: null }]);
-    expect(speech.cancelled).toBe(0);
+    expect([speech.lines, speech.cancelled]).toEqual([['This is a test.'], 0]);
     made.hush();
-    expect(audio.buffers[0]?.until).toBeCloseTo(1.03);
+    expect(audio.buffers[0]?.until).toBeCloseTo(4.03);
     expect(speech.cancelled).toBe(1);
   });
 
@@ -201,12 +201,13 @@ describe('one sound at a time', () => {
         return runs ? output : null;
       },
     };
-    const made = createPlayer({ gate, speaker: createSpeaker(speech.apis, () => {}), ownSound: async () => null });
+    const made = createPlayer({ gate, speaker: createSpeaker(speech.apis), ownSound: async () => null });
     const burst = { sound: item({}), soundFor: null, line: 'Critical alert: Device down.', lineFor: null };
     made.play(burst, { volume: 30, voice: 'Test French' });
     expect([audio.notes, speech.lines]).toEqual([[], []]);
     runs = true;
     made.play(burst, { volume: 30, voice: 'Test French' });
+    await pass(LINE_WAIT_MS);
     expect(speech.utterances).toMatchObject([{ voice: FRENCH, lang: 'fr-FR', volume: 0.3 }]);
     expect(audio.frequencies()).toHaveLength(8);
     expect(volumes).toEqual([30, 30]);
@@ -231,5 +232,56 @@ describe('one sound at a time', () => {
     expect(speech.cancelled).toBe(1);
     // The newest one waited, and is said now.
     expect(speech.lines).toEqual(['first', 'd']);
+  });
+});
+
+describe('the line', () => {
+  it('is said when its sound has ended, and a long sound of a person’s own is not waited for', async () => {
+    const siren = await player();
+    siren.play(item({}), ['a'], 'siren');
+    await pass(2_000);
+    expect(siren.speech.lines).toEqual([]);
+    await pass(100);
+    expect(siren.speech.lines).toEqual(['siren']);
+
+    // A short one of a person's own is waited for from when it has been read.
+    let answer: (buffer: AudioBuffer) => void = () => {};
+    const ping = await player(() => new Promise((resolve) => (answer = resolve)));
+    ping.play(item({ own: true }), ['a'], 'ping');
+    await pass(500);
+    answer({ duration: 1 } as AudioBuffer);
+    await pass(900);
+    expect(ping.speech.lines).toEqual([]);
+    await pass(200);
+    expect(ping.speech.lines).toEqual(['ping']);
+
+    const gong = await player(async () => GONG);
+    gong.play(item({ own: true }), ['a'], 'gong');
+    await pass(LINE_WAIT_MS - 1);
+    expect(gong.speech.lines).toEqual([]);
+    await pass(1);
+    expect(gong.speech.lines).toEqual(['gong']);
+    // The gong is for something worse and stands for this one too: no second wait for what is not waited for.
+    gong.player.hushSpeech();
+    gong.play(item({ key: 'b:0', alertId: 'b', severity: 'high', sound: 'alarm' }), ['b'], 'alarm');
+    await pass(0);
+    expect(gong.speech.lines).toEqual(['gong', 'alarm']);
+    expect(gong.audio.buffers).toMatchObject([{ until: null }]);
+  });
+
+  it('is said at once without a sound, and when its sound is cut for what nobody has to hear any more', async () => {
+    const silent = await player();
+    silent.play(null, ['a'], 'silent');
+    expect(silent.speech.lines).toEqual(['silent']);
+
+    const { speech, player: made } = await player();
+    // The siren is for the alert alone; the line names a resolved one too.
+    made.play({ sound: item({}), soundFor: new Set(['a']), line: 'both', lineFor: null }, { volume: 70, voice: null });
+    await pass(500);
+    made.answered('a');
+    await pass(0);
+    expect(speech.lines).toEqual(['both']);
+    // Nothing of the siren is waited for any more: one timer for each line being said.
+    expect(vi.getTimerCount()).toBe(2);
   });
 });

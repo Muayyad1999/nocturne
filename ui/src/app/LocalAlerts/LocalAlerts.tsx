@@ -118,7 +118,7 @@ function LocalAlertsOn() {
       localNow: Date.now,
       desktop,
       gate,
-      speaker: createSpeaker(browserSpeech(), () => gate.refused()),
+      speaker: createSpeaker(browserSpeech()),
       election: browserElection(desktop),
       attention: desktop
         ? null
@@ -156,7 +156,7 @@ function LocalAlertsOn() {
     <>
       {runtime && <Strip runtime={runtime} />}
       <LiveRegions />
-      <AckDialog />
+      {runtime && <AckDialog runtime={runtime} />}
     </>
   );
 }

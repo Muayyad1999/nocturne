@@ -62,6 +62,7 @@ describe('bursts', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(screen.sirens()).toBe(1);
     expect(screen.frequencies()).not.toContain(880);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(screen.speech.lines).toEqual(['High alert: Interface down. Critical alert: Device down. High alert: High CPU.']);
 
     // Thirteen alerts three seconds apart: twelve sounds in the minute, and the strip counts the one held back.
@@ -185,7 +186,7 @@ describe('bursts', () => {
     for (let index = 0; index < 40; index += 1) {
       screen.change(firing({ severity: 'high', state: 'resolved', resolved_at: Date.now() }), 'resolved');
     }
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(screen.speech.lines).toEqual(['40 alerts resolved.']);
     expect(screen.frequencies()).toEqual([1318.51, 1046.5]);
   });

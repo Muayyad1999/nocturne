@@ -39,6 +39,7 @@ export {
   useIsDesktop,
   useLocalVoices,
   useNotificationAccess,
+  useSoundRefusedAtLoad,
   useSoundState,
   useThisScreen,
   type NotificationAccess,

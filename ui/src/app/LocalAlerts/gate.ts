@@ -63,8 +63,12 @@ export interface Gate {
    * where the browser allows it; it answers the state that follows.
    */
   unlock(): Promise<GateState>;
-  /** Speech was refused (`not-allowed`): treated as a context that will not run. */
-  refused(): void;
+  /**
+   * Whether this browser refused sound when the page was loaded, although this
+   * screen asked to play without a click. It stays so until the page is loaded
+   * again: a click lets sound in, and the next load would wait for one again.
+   */
+  refusedAtLoad(): boolean;
   subscribe(listener: () => void): () => void;
 }
 
@@ -87,6 +91,9 @@ export function createGate(apis: GateApis): Gate {
     ? { state: 'waiting', reason: 'click' }
     : { state: 'unavailable', reason: null };
   let started = false;
+  let refusedAtLoad = false;
+  /** Somebody has clicked or pressed a key, or the gate was asked to open from a click. */
+  let pressed = false;
   const listeners = new Set<() => void>();
 
   const set = (next: GateSnapshot) => {
@@ -100,6 +107,7 @@ export function createGate(apis: GateApis): Gate {
   /** Waits for the next click or key (heard once, however often this is called). */
   const wait = (reason: WaitReason) => {
     for (const type of GESTURES) apis.target.addEventListener(type, onGesture, { capture: true, passive: true });
+    if (reason === 'policy') refusedAtLoad = true;
     set({ state: 'waiting', reason });
   };
 
@@ -110,6 +118,8 @@ export function createGate(apis: GateApis): Gate {
       return;
     }
     for (const type of GESTURES) apis.target.removeEventListener(type, onGesture, { capture: true });
+    // Nobody had to press anything: it was slow to start, not refused.
+    if (!pressed) refusedAtLoad = false;
     set({ state: 'running', reason: null });
   };
 
@@ -139,6 +149,7 @@ export function createGate(apis: GateApis): Gate {
     // browser would refuse and say so in the console; where it can tell,
     // nothing is tried then.
     if (!apis.AudioContext || (apis.userActivation && !apis.userActivation.isActive)) return snapshot.state;
+    pressed = true;
     const made = make();
     // `resume` inside the gesture is what starts it; a context that may not
     // start keeps its promise waiting, so the wait is bounded.
@@ -174,7 +185,7 @@ export function createGate(apis: GateApis): Gate {
       }
     },
     unlock,
-    refused: () => wait('click'),
+    refusedAtLoad: () => refusedAtLoad,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -164,6 +164,14 @@ export interface Runtime {
   silence(alertId: string): void;
   /** Takes a silenced alert off this screen's strip, until it resolves. */
   dismiss(alertId: string): void;
+  /**
+   * The engine has taken this screen's acknowledgement. Its event says so too,
+   * but the event stream can be down while calls are answered, and whoever has
+   * just acknowledged an alert must not go on hearing it until the stream is back.
+   */
+  acknowledged(alertId: string): void;
+  /** Reads again what is firing: something the engine answered says that this screen is behind. */
+  readAgain(): void;
   /** Ends the test's line before its ten seconds are up. */
   dismissTest(): void;
   dispose(): void;
@@ -724,6 +732,16 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     return true;
   };
 
+  /** An alert was acknowledged or has resolved: nothing of it rings here any more. */
+  const forget = (alertId: string): void => {
+    if (alerts.delete(alertId)) firing = new Set(alerts.keys());
+    answered.add(alertId);
+    if (answered.size > ANSWERED_KEPT) answered.delete(answered.values().next().value as string);
+    arrived.delete(alertId);
+    inBell.delete(alertId);
+    hush(alertId);
+  };
+
   const onAlertsChanged = (event: AlertsChangedEvent): void => {
     const { alert } = event;
     if (alert.state === 'firing' && answered.has(alert.id)) return;
@@ -737,12 +755,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (event.notification === 'firing') arrived.add(alert.id);
       if (snoozedAt(alert, clock.now())) hush(alert.id);
     } else {
-      if (alerts.delete(alert.id)) firing = new Set(alerts.keys());
-      answered.add(alert.id);
-      if (answered.size > ANSWERED_KEPT) answered.delete(answered.values().next().value as string);
-      arrived.delete(alert.id);
-      inBell.delete(alert.id);
-      hush(alert.id);
+      forget(alert.id);
     }
     lookUp(alert.screens);
     whenKnown(() => notice(event, mark));
@@ -897,6 +910,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       markSilenced(memory, alertId, 'dismissed', forgotten);
       evaluate();
     },
+    acknowledged(alertId) {
+      forget(alertId);
+      evaluate();
+    },
+    readAgain: () => void rebuild(),
     dismissTest() {
       test = null;
       evaluate();
