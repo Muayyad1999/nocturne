@@ -77,7 +77,7 @@ afterEach(() => {
   host.remove();
 });
 
-function show(only?: ConfigVersion): void {
+function show(only?: ConfigVersion, alone = false): void {
   act(() =>
     root.render(
       <DeleteVersions
@@ -85,6 +85,7 @@ function show(only?: ConfigVersion): void {
         deviceName="SW1"
         kind="running"
         only={only}
+        alone={alone}
         onClose={() => undefined}
         onDeleted={onDeleted}
       />,
@@ -106,6 +107,13 @@ const day = (value: string) =>
   });
 
 describe('deleting old versions', () => {
+  it('offers the other history only where a device has one', () => {
+    show();
+    expect(document.body.textContent).toContain('The startup configuration’s too');
+    show(undefined, true);
+    expect(document.body.textContent).not.toMatch(/startup/i);
+  });
+
   it('names what goes and what stays before anything happens', () => {
     engine = () => ({
       ...NOTHING,

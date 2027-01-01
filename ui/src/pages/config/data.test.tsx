@@ -225,6 +225,10 @@ describe('a history', () => {
     await wait(500);
     // Both pages again: a title or a state may be on either.
     expect(engine.calls.map(([, params]) => params.before_id)).toEqual([undefined, 31, undefined, 31]);
+    // The lines of a long history are counted after its list has been given.
+    happens('config.counted', { device_ids: ['d1'] });
+    await wait(500);
+    expect(engine.calls).toHaveLength(6);
   });
 
   it('follows the change of a version that lies beyond the loaded part, too', async () => {
