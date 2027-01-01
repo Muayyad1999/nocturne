@@ -964,7 +964,7 @@ how it is known.
 | `word` | The short line beside the camera | Building | Exact port | Offered first |
 |---|---|---|---|---|
 | `port`, with a proof | SW-B2 port 7 · Building B, floor 1 | yes | yes | – |
-| `port`, without one | SW-B2 port 7, alone there: directly, or through something nobody can read · Building B, floor 1 | yes | tilde | *Plugged in directly* · *A small switch stands between: name it*, which opens the form of that switch with port and building filled in |
+| `port`, without one | SW-B2 port 7, alone there: directly, or through something nobody can read · Building B, floor 1 | yes | tilde | *Plugged in directly* · *A small switch stands between: name it*, which opens the form of that switch with port and building filled in; in the list it is one press, the button *Small switch* beside the line, in every row the offer is made for and in no other |
 | `shared` | SW-B2 port 7, through phone 204 · Building B | yes | yes | – |
 | `box_port` | ATTIC-B port 3 (port test, 4 Dec) · hangs on SW-B2 port 12 · Building B | the box's | yes | – |
 | `box_port`, doubted | ATTIC-B port 3, written 4 Dec, doubted since 10:42: the box moved | the box's, tilde | amber | *Still right* · *Test again* |
@@ -1001,7 +1001,9 @@ how it is known.
   leads to another switch, by what the two say of each other or because the
   other one's own address is learnt there, is on the way; the last one on the
   way counts. Where two ports are not on one way, a table read more than five
-  minutes after the other is believed, and else both are said.
+  minutes after the other is believed, and else both are said, or all three. A
+  port with several neighbours has no switch to lead to: none of them is said to
+  have the camera.
 * An address is believed after a MAC address: what answers at the address of a
   camera may be its recorder, or something else since yesterday. Where nothing
   but a router says which device it is, and that router was read more than a day
@@ -1013,12 +1015,21 @@ how it is known.
   on.
 * **A camera on a box** is doubted where it is seen on a port that is neither
   the box's nor on the way there, and the box's own port does not list it or
-  listed it earlier. A box without a written uplink hangs where more than half
+  listed it earlier. The doubt stays when the camera falls silent afterwards:
+  that nobody lists it any more does not bring it back to the box. The same
+  holds where a later table lists it on a switch that reaches the box by another
+  port. Where the box's port is one of several that list the camera, the box is
+  said with a tilde. What is listed on the port of a box with other switches
+  behind it that nobody has read may be on one of those: "Behind ATTIC-B, which
+  leads to another switch", without a building. A box without a written uplink hangs where more than half
   of its cameras are seen; where no port has as many, each of them is doubted.
 * A table older than a day is named with its day in the line. Boxes that hang on
   one another are all on the port the first one hangs on.
 * Before a line says that a camera has gone from a port, that switch is read
   again without it; until then "not heard", never "gone".
+* The line is never cut before the port. Below a heading that names the switch
+  or the building already, a row says only the rest (`where.under`: "port 3
+  (list, today)"); the whole line comes with pointing and for a screen reader.
 * A click on the line opens *How do we know*: hop by hop, with the age of each
   table.
 * A camera with two network ports, or one that carries its recorder's MAC, is
@@ -2288,7 +2299,7 @@ Standing { id, change_id, switch: { device_id, interface }, camera: device_id, b
 | `cameras.get` | `{device_id}` → `{camera, row, identity, where /* Places' own */, names: {device?, picture?, recorder?, port?}, readings: [{topic, word, at, value?}], lenses: [{channel, name?, streams: [{stream, codec?, width?, height?, fps?, kbps?}], can: [use]}], logins: [LoginState], clock?: {off_ms, uncertain_ms, at}, page?: {url, needs?}, profile: {id, name, maturity, worked_here: [{what, model, firmware, count, first_at, change_id}]}, may: [right]}` | see* | thing | 8a |
 | `cameras.switches` | → `[{device_id, name, what: 'switch'\|'box', building, address?, cameras: int, read_at?, why?, login: bool, lab: bool}]`: what every place follows from; who fills in `building` has placed every camera | see | narrow | 8a |
 | `cameras.save` | `{rows: [{device_id, rev, set}], title?}` → `{step?, rows: [{device_id, rev}], conflicts: [{device_id, field, now, by}], login_left_out, removed, kept}`; `set` takes the written fields only. A step is done whole, but for its conflicts, or not at all. `login_left_out`: a login stood in an address and was not kept | arrange | thing | 8a |
-| `cameras.undo` | `{step}` → a new step, answered as `.save`; `removed` and `kept` say which added cameras went, and which stay because somebody has worked on them since. What was written goes back first, and only then is anything deleted. Passwords the step had put into the vault go too; `logins_kept` names those that stay, because something else uses them or somebody changed them. A program ended in the middle of any step puts back at its next start what was written, and an undo it carries to its end (`camera_doing`) | arrange | thing | 8a |
+| `cameras.undo` | `{step}` → a new step, answered as `.save`; `removed` and `kept` say which added cameras went, and which stay because somebody has worked on them since. What was written goes back first, and only then is anything deleted. Passwords the step had put into the vault go too; `logins_kept` names those that stay, because something else uses them or somebody changed them. A program ended in the middle of any step puts back at its next start what was written, and an undo it carries to its end (`camera_doing`), with a line in the audit log: removed, kept, `logins_kept`. One thing that cannot be put back is logged and does not keep the rest from it. A device that was made a camera by mistake gets the role back it had, whatever it was | arrange | thing | 8a |
 | `cameras.add` | `{things?: [ref], channels?: [{recorder_id, channel}], rows?: [{row?, name, kind?, address?, stream?, maker?, model?, serial?, mac?, number?, building?, hangs_on?, port?, looks_at?, tags?, notes?, credential_id?, login?}], boxes?: [{name, building?, hangs_on?, port?}], logins? /* the word of the import: the tick */, how?: 'typed'\|'import', credential_id?, site?, dry_run?}` → `{job_id}`, its result `{added, joined: [{row, device_id, by, differs: [{field, here, list}]}], refused: [{row, field?, word, why, device_id?, where?, propose?}], remarks: [{row, field, why}], boxes: [{name, rows, known, building?}], step?, logins: int}`; with `dry_run` that at once. Only the logins of cameras that are taken in go into the vault | arrange | whole | 8a |
 | `cameras.import.read` | `{text \| path \| piece: Piece, columns?, take?: [line]}` → `{columns: [{heading, field?, sure, held?}], rows, problems, held?: [line], passwords: int, logins?, notice?}`: passwords in a list are dropped unless the person ticks *put them into the vault*. They wait in memory for that, for ten minutes and for one use, under the word in `logins`. What cannot be read as an address is left out and not repeated: it may be a login. In a line with blanks between its words and no headings (`Gate 3 192.0.2.14 admin secret`) what stands before the address is the name; what stands behind it is never taken for one, is counted and not shown (`held`), and becomes a note when a person says so of that line (`take`), or a login when he calls the column *Password*. Cells that say nothing (`-`, `N/A`, six bytes of zero) are empty ones. The list itself is deleted as soon as it is read, whatever came of it, and the page says so. 16 MB, 20,000 lines and 200 columns at most; more is refused with a word and not cut | arrange, logins | whole | 8a |
 | `cameras.sign_in` | `{device_ids, credential_id, for: 'everyday'\|'changes'\|'onvif', reason?}` → `{job_id}`; per device `{word: 'took_it'\|'refused'\|'locked'\|'refused_or_locked'\|'not_tried', why?, tries_left?}`: one try each, two devices first and the others only when one of them took it, and the entry is set where it took it | logins | thing | 8b |

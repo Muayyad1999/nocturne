@@ -99,7 +99,7 @@ const previewColumns = (onTake: (row: number) => void): TableColumn<PreviewRow>[
       </Badge>
     ),
   },
-  { id: 'number', header: ADD.number, width: 64, align: 'right', sortValue: (row) => row.camera.number, cell: (row) => row.camera.number },
+  { id: 'number', header: ADD.number, width: 72, align: 'right', sortValue: (row) => row.camera.number, cell: (row) => row.camera.number },
   { id: 'name', header: FIELD.name, sortValue: (row) => row.camera.name, cell: (row) => <span title={row.camera.name}>{row.camera.name}</span> },
   { id: 'address', header: FIELD.address, width: 128, mono: true, sortValue: (row) => row.camera.address, cell: (row) => row.camera.address ?? row.camera.mac },
   {

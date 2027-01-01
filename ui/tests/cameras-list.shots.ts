@@ -104,11 +104,11 @@ test('the list, a camera and what can be done', async ({ page }) => {
     await shoot(page, theme, 'list', 'low');
     await shoot(page, theme, 'list', 'phone');
   });
-  // Cameras on a switch that can be asked, where a small one may stand between.
-  await both(page, `/cameras?on=${switches['SW-B2']}`, async (theme) => {
+  // Alone on a port of a switch that can be asked: a small one may stand between.
+  await both(page, '/cameras', async (theme) => {
+    await page.getByRole('button', { name: /hang on a port directly or through something/ }).click();
     await expect(page.getByRole('button', { name: /^A small switch stands between/ }).first()).toBeVisible();
     await shoot(page, theme, 'small-switch');
-    await shoot(page, theme, 'small-switch', 'phone');
   });
   await both(page, '/cameras?place=Building+B&by=state', async (theme) => {
     await page.getByRole('checkbox').nth(2).click();

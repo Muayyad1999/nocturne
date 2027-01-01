@@ -309,8 +309,8 @@ fn rows(
                             row: *line,
                             field: None,
                             why: format!(
-                                "{words} behind the address: held back and not shown, because it \
-                                 may be a login"
+                                "may be a login: {words} behind the address, held back and not \
+                                 shown"
                             ),
                         });
                         continue;
