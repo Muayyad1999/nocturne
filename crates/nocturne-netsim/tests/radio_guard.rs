@@ -979,6 +979,11 @@ fn a_node_reports_the_software_it_is_given() {
     lab.advance(2 * MINUTE);
     let heard = exec(&mut lab, station, "show cdp neighbors detail");
     assert!(heard.contains(", Version 1.5(1)R, "), "{heard}");
+    // The option is a radio's: a router goes on saying what it is.
+    let router = lab.add_node("router", Some("RT"), 0.0, 0.0).unwrap();
+    let before = exec(&mut lab, router, "show version");
+    options(&mut lab, router, |o| o.software = Some("1.5(1)R".into()));
+    assert_eq!(exec(&mut lab, router, "show version"), before);
 }
 
 /// The address of a host's card, as the host prints it.
