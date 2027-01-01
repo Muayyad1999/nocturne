@@ -2748,16 +2748,29 @@ By name, by delivery; those of S1, S2, S7 and S12 stand in `spec-identify.md`. A
 test that would still pass if the feature were deleted is not one. *(canvas)*
 reads the number painted in the picture; everything of a feature goes through
 `App::rpc`. Each delivery adds its rows to the suite's method test, and its
-browser test is `ui/tests/cameras-<delivery>.spec.ts`.
+browser test is `ui/tests/cameras-<delivery>.spec.ts`. Three tests belong to all
+of them, and each delivery lengthens their tables: **the sixteen tasks**,
+counted (`ui/tests/cameras-tasks.spec.ts`, begun by S8a) ·
+`no_camera_is_named_without_its_place`, which walks every screen and every
+method that names one (S8a) · `no_method_event_log_or_file_carries_a_secret`,
+which looks for a marked password and a marked user name in all of them (S8a).
+Two belong to the suite: `the_change_key_is_given_once` (S6b),
+`every_method_that_changes_something_leaves_a_line` (S8a).
 
 **S3, ONVIF** (`crates/nocturne-onvif`):
 `every_question_is_the_bytes_the_standard_writes`,
+`an_operation_of_another_class_is_refused_where_it_is_written`,
 `an_answer_under_other_prefixes_reads_the_same`,
 `the_clock_is_read_before_the_first_login`,
 `a_wrong_camera_clock_is_not_taken_for_a_wrong_password`,
 `digest_first_then_the_token_never_both`,
 `a_service_address_that_leads_elsewhere_is_refused`,
 `a_faults_own_reason_survives`, `a_document_type_is_refused`,
+`deep_wide_and_endless_documents_are_refused`,
+`every_odd_sign_goes_through_every_text_field`,
+`a_setting_without_an_answer_is_sent_once_and_stays_unknown`,
+`gateway_and_address_go_out_in_the_order_that_keeps_the_way_open` (both
+networks),
 `a_pull_point_is_renewed_before_it_ends`,
 `motion_is_understood_in_three_dialects`, `a_whole_object_goes_back_whole`,
 `a_move_always_carries_its_end`.
@@ -2768,135 +2781,201 @@ browser test is `ui/tests/cameras-<delivery>.spec.ts`.
 `a_real_parameter_set_stops_telling_decoders_to_wait` (both vectors),
 `the_changed_parameter_set_differs_in_nothing_else`,
 `rubbish_between_messages_is_skipped`,
+`a_megabyte_that_is_no_rtsp_closes_the_connection`,
+`a_picture_above_the_limit_is_refused_before_anything_opens_it`,
+`each_limit_is_met_by_a_camera_that_breaks_it`,
 `a_second_answer_is_not_taken_for_the_first`,
 `a_keep_alive_refused_is_tried_another_way`, `an_address_never_shows_a_login`,
 `a_password_with_every_odd_sign_signs_in`,
+`sound_nobody_asked_for_is_not_set_up`,
+`a_picture_that_falls_behind_says_by_how_much`,
 `a_dav_file_gives_the_pictures_it_holds_and_their_times`,
 `a_recording_cut_at_any_byte_keeps_every_whole_second`,
 `a_finished_recording_is_a_plain_mp4`, `our_streams_are_legal_h264_and_h265`,
-and, where they are installed, `ffprobe_reads_our_camera_and_our_files`,
-`retina_reads_our_camera`.
+`what_was_judged_once_has_not_changed_by_a_byte`,
+`the_camera_that_ships_sends_jpeg_and_nothing_else`, and, where it is installed,
+`ffprobe_reads_our_camera_and_our_files`.
 
-**S5, makes as files** (`crates/nocturne-drivers/src/web`): one test for each of
-the eleven refusals of the loader,
-`a_request_called_read_that_writes_does_not_load` first;
-`each_built_in_file_loads_and_names_what_it_never_met`, `a_new_make_is_a_file`
-(an invented one in a folder: read, set, shown),
+**S5, makes as files** (`crates/nocturne-drivers/src/web`):
+`the_eleven_files_load` first, then one test for each of the twelve refusals of
+the loader, `a_request_called_read_that_writes_does_not_load` before the others;
+`every_profile_that_was_there_loads_to_the_same_value`,
+`each_built_in_file_says_what_it_never_met`,
+`every_request_has_its_documented_answer_beside_it`,
+`every_table_agrees_with_the_makers_number_by_number`,
+`a_new_make_is_a_file` (an invented one in a folder: loaded, its requests
+written, its answers read, a setting rendered),
 `a_child_replaces_one_field_and_keeps_the_rest`,
 `a_field_the_device_did_not_send_is_never_written_back`,
 `channel_one_is_nought_where_the_make_counts_so`,
 `an_error_inside_a_good_answer_is_an_error`,
 `a_local_time_and_utc_give_the_same_moment`,
+`a_password_of_digits_stays_a_text` (`12345678`),
+`every_odd_sign_is_written_as_the_make_wants_it` (a name, a login, a password
+and a time, in each file, against a test camera that decodes),
+`where_the_standard_has_its_own_accounts_nothing_of_it_is_signed` (every topic,
+setting, use and operation of such a file),
 `a_secret_of_the_list_never_reaches_a_value`,
 `every_example_in_the_guide_loads`.
 
 **S6a, streams, logins, certificates** (`crates/nocturne-app`,
-`nocturne-transport`):
+`nocturne-transport`): `a_question_waits_for_the_one_before_it`,
+`a_stream_never_waits_for_a_question`,
+`a_stop_is_sent_while_a_question_hangs`,
+`no_more_questions_at_once_than_its_file_allows`,
+`a_recorder_gives_sixteen_streams_while_it_is_asked`,
 `one_refused_login_stops_every_automatic_question_on_every_protocol`,
-`the_try_before_the_lock_is_never_sent`, `a_used_challenge_is_no_refusal`,
-`a_refusal_is_remembered_across_a_restart`,
+`a_list_of_its_own_stops_its_own_way_only`,
+`the_third_try_is_never_sent_until_the_lock_was_read`,
+`once_it_was_read_the_last_try_is_never_sent`,
+`forgetting_lifts_the_stop_and_not_the_count`,
+`not_allowed_for_this_account_is_no_refusal`,
+`a_used_challenge_is_no_refusal`, `a_refusal_is_remembered_across_a_restart`,
+`a_new_address_is_signed_in_to_only_after_a_switch_showed_its_mac`,
 `another_certificate_stops_every_sign_in`,
+`https_never_falls_back_to_http_by_itself`,
+`a_password_in_clear_needs_a_yes_for_this_device`,
 `a_stream_goes_through_the_jump_host_of_its_device`,
-`two_connections_to_one_device_are_the_most`,
-`a_login_in_use_is_not_deleted_in_silence`.
+`what_a_device_repeats_of_our_secret_is_taken_out` (a camera that echoes the
+request in its error), `a_login_in_use_is_not_deleted_in_silence`,
+`a_connection_into_a_lab_without_a_lab_says_not_in_this_build`.
 
 **S6b, questions in a make's own words** (`crates/nocturne-app`):
-`every_request_of_every_file_is_refused_at_the_two_wrong_doors`,
-`a_redirect_never_receives_a_login`,
-`our_requests_never_go_through_a_proxy`,
+`every_request_of_every_file_and_the_standard_is_refused_at_the_two_wrong_doors`,
+`a_redirect_never_receives_a_login`, `our_requests_never_go_through_a_proxy`,
 `the_log_names_the_request_and_not_its_line`,
-`a_make_that_hangs_up_after_each_answer_is_asked_again_by_a_new_call`.
+`a_make_that_hangs_up_after_each_answer_is_asked_again_by_a_new_call`,
+`a_recording_of_a_device_writes_nothing_and_holds_no_secret`.
 
 **S8a, my cameras** (`crates/nocturne-cameras`):
 `a_camera_is_one_row_from_whichever_way_it_came`,
 `a_camera_nobody_signed_in_to_has_its_switch_port_and_building`,
 `the_row_says_where_it_hangs_or_why_that_is_not_known`,
 `a_list_from_a_spreadsheet_becomes_cameras_and_its_passwords_do_not`,
+`a_list_is_gone_from_the_disk_once_it_was_read` (the marked password is looked
+for in every file), `an_address_typed_with_a_login_is_kept_without_it`,
 `each_reading_carries_its_age`, `a_camera_without_an_address_is_no_failure`,
+`an_empty_text_finds_no_camera_without_an_address` (in the core),
+`a_claim_never_moves_a_camera_of_the_inventory`,
 `a_name_with_letters_missing_is_found`,
 `an_undone_edit_leaves_what_others_wrote`,
-`no_method_event_log_or_file_carries_a_secret` (a marked password looked for in
-all of them; every later delivery runs it again).
+`a_name_that_wants_to_be_code_does_no_harm_in_any_form`,
+`who_else_signs_in_is_told_to_whoever_keeps_the_logins`. In the browser, on rows
+that are typed and pasted: this delivery needs no lab.
 
 **S8b, signed in and read**:
-`one_login_is_tried_once_on_each_and_the_sum_is_said`,
+`one_login_is_tried_on_two_and_then_once_on_each_and_the_sum_is_said`,
 `refused_empty_and_could_not_ask_are_three_things`,
 `the_same_address_with_another_serial_is_another_camera`,
 `a_camera_that_moved_to_a_new_address_is_the_same_camera`,
-`a_reading_that_failed_leaves_the_last_one_with_its_age`,
+`a_reading_that_failed_leaves_the_last_one_with_its_age` (in the core, for any
+topic), `what_a_camera_says_of_itself_stands_on_the_page_of_every_device`,
 `a_still_is_kept_only_where_somebody_allowed_it`,
+`marking_a_lens_private_deletes_what_was_kept_of_it` (one case each: private,
+neighbour, keeping switched off, taken out, exchanged, another direction),
+`a_lamp_that_was_never_asked_is_not_green`,
 `the_standards_requests_are_one_list_in_both_engines`.
 
 **S9a, where they are**:
 `a_building_set_on_a_switch_reaches_every_camera_behind_it`,
+`a_building_saved_is_right_on_every_open_page_within_a_second` (a list, a page
+and a wall open; no device asked),
 `a_box_nobody_can_ask_gives_its_building_and_no_port`,
+`a_lone_camera_behind_a_box_is_not_called_exact`,
+`a_port_is_exact_when_it_gives_this_camera_its_power_or_a_person_said_so`,
 `naming_one_port_places_nine_cameras`,
 `the_counts_exclude_each_other_and_add_up`,
 `a_move_needs_the_old_switch_read_again_without_it`,
+`a_camera_that_moved_says_so_until_somebody_has_seen_it`,
 `a_camera_that_announces_itself_makes_no_uplink`,
 `without_places_the_switches_site_is_the_building`,
 `what_was_written_here_goes_over_to_places_once`,
+`the_first_rungs_stop_at_the_broken_one`,
 `forty_names_by_a_pattern_are_seen_before_they_are_kept`.
 
-**S9b, recorders**:
+**S9b, a recorder's list**:
 `a_channel_joins_its_camera_by_serial_or_mac_never_by_address`,
+`a_channel_the_recorder_calls_disconnected_joins_nothing`,
 `one_camera_on_two_recorders_is_one_row`,
 `a_recorders_own_sockets_are_told_and_unknown_ones_said`,
-`five_names_of_one_camera_stand_side_by_side`,
+`a_recorder_that_is_silent_says_nothing_about_its_cameras`,
+`the_change_engine_is_told_which_recorder_uses_a_login`.
+
+**S9c, recorders**: `five_names_of_one_camera_stand_side_by_side`,
 `a_channel_whose_camera_is_gone_is_an_open_point`,
-`a_recorder_that_is_silent_says_nothing_about_its_cameras`.
+`a_disk_in_trouble_is_said_once_with_its_recorder`,
+`a_line_where_both_disagree_is_the_finding`.
 
 **S10, live picture** (core `media`, server, shell, page):
-`a_ticket_opens_once_within_thirty_seconds_and_only_for_whom_it_was_made`,
+`a_ticket_opens_once_within_thirty_seconds_and_for_one_view`,
 `nothing_can_be_asked_for_through_the_media_channel`,
+`pictures_leave_this_computer_only_after_somebody_allowed_it_there`,
+`no_ticket_is_given_over_plain_http_from_elsewhere`,
 `ten_viewers_are_one_connection_at_the_camera`,
 `a_slow_viewer_does_not_slow_the_others`,
 `closing_the_last_viewer_hangs_up_after_ten_seconds`,
 `two_hundred_cameras_do_not_come_back_in_the_same_second`,
 `the_same_piece_can_be_fetched_twice_and_another_ends_the_view`,
 `live_is_taken_away_a_second_and_a_half_after_the_last_picture` (canvas),
-`every_state_has_its_words_and_no_others` (all 23),
+`a_picture_that_falls_behind_is_not_called_live` (canvas; a camera behind a slow
+pipe), `one_picture_that_is_too_large_leaves_the_other_tiles_alone`,
+`every_state_has_its_words_and_no_others` (all 24),
 `the_dots_stand_when_the_painter_stands`,
 `a_quiet_corridor_is_not_called_frozen`,
 `h265_nobody_can_show_falls_to_the_light_picture_and_says_so`,
-`who_watched_what_is_for_audit_and_oneself`,
+`the_list_of_a_tile_holds_every_key`,
 `looking_never_writes` (a day of watching against a camera that counts writes:
 none), and *the whole way* of "What must hold".
 
 **S11, cameras in the lab** (`nocturne-netsim`, `nocturne-lab`):
 `a_lab_with_cameras_replays_the_same`,
 `a_pulled_cable_cuts_the_picture_in_the_middle`,
+`a_connection_and_a_search_begin_where_nocturne_stands`,
 `a_new_address_moves_the_camera_in_every_table`,
 `a_switch_over_its_budget_refuses_the_last_port`,
 `every_way_to_misbehave_is_seen_by_who_should_see_it`,
 `a_search_in_a_lab_sends_nothing_to_the_real_network`,
+`the_monitor_knocks_at_a_lab_camera_as_at_a_real_one`,
 `the_ready_lab_holds_what_its_page_says`,
-`a_lab_camera_counts_nowhere_among_real_ones`.
+`a_lab_camera_counts_nowhere_among_real_ones`; and the lab tests of whatever
+landed before it (in the order for few hands: those of S7 and S9a).
 
 **S13, why it is dark**: `one_test_for_each_cause_of_the_ladder` (a table: facts
 in, first line out), `nothing_behind_the_broken_rung_is_asked`,
 `a_box_without_power_is_one_alarm_naming_eight`,
 `the_first_missed_answer_keeps_what_the_port_said`,
-`a_recorder_with_an_old_password_is_found_from_its_own_word`,
+`a_recorder_that_is_refused_is_found_from_its_own_word`,
+`an_old_password_is_said_only_after_a_change_of_ours`,
+`one_colour_is_said_only_by_a_window_that_shows_it`,
 `our_own_broken_way_is_not_the_cameras_fault`,
 `a_restart_we_made_rings_nobody_until_its_usual_time_is_over`,
 `three_left_behind_after_the_power_is_back_become_alarms`,
 `power_is_named_only_where_a_switch_was_asked`,
-`a_restart_at_a_box_is_never_offered`, `a_clock_is_compared_with_its_own_doubt`,
+`a_restart_at_a_box_is_never_offered`,
+`a_silent_camera_in_the_middle_of_a_firmware_change_keeps_its_power`,
+`a_clock_is_compared_with_its_own_doubt`,
 `the_answer_comes_within_ten_seconds_whatever_hangs`.
 
 **S14, settings through the pipeline** (`crates/nocturne-changes`), each kind
 with its success and its way back: `old_plans_keep_their_hash`,
 `the_hash_covers_only_what_the_plan_touches`,
+`https_or_http_is_part_of_the_hash`,
 `a_setting_changed_since_the_plan_leaves_this_camera_alone`,
 `done_is_what_was_read_back_not_what_was_answered`,
 `a_yes_that_did_nothing_is_tried_once_more_and_then_put_back`,
 `a_refused_step_puts_the_earlier_ones_back_in_reverse`,
+`every_setting_of_every_file_is_sent_exactly_once` (answered with nothing, with
+half an answer, with rubbish),
 `a_write_is_repeated_only_after_a_read_showed_no_effect`,
 `killed_at_every_byte_it_knows_afterwards_what_happened`,
 `only_the_fields_asked_for_change_and_whole_objects_go_back_whole`,
+`an_object_with_a_secret_in_it_comes_back_with_the_same_secret`,
 `a_near_value_is_said`, `another_serial_number_is_never_written_to`,
+`a_plan_for_an_address_without_a_serial_number_is_refused`,
+`two_changes_that_share_a_recorder_wait_for_each_other`,
+`no_answer_about_a_recorder_is_a_hit`,
 `unverified_is_agreed_to_by_make_and_operation`,
+`a_setting_of_a_make_that_came_as_a_file_goes_the_whole_way`,
 `shorter_keeping_asks_for_typed_words`,
 `the_last_administrator_cannot_be_removed`,
 `the_assistant_cannot_apply_either_kind`,
@@ -2905,56 +2984,86 @@ with its success and its way back: `old_plans_keep_their_hash`,
 **S15, set up one**: `every_group_shows_value_age_and_what_it_shall_be`,
 `what_was_never_read_cannot_be_edited`, `nothing_the_camera_refuses_is_offered`,
 `a_picture_setting_is_seen_before_and_after_and_taken_back`,
+`dragging_sends_nothing_and_trying_is_a_small_plan`,
 `the_cost_names_the_uplink_and_the_days`,
-`a_restart_is_one_press_and_still_a_plan`,
+`one_dialog_is_the_plan_where_nothing_protected_is_hit`,
 `a_new_address_is_proven_by_its_serial_number_there`,
 `an_address_in_use_is_refused_before_the_approval`,
+`an_address_no_device_may_have_is_refused` (network, broadcast, gateway, ours, a
+lease range), `an_address_out_of_reach_wants_other_witnesses`,
+`the_gateway_is_read_back_before_the_address_goes`,
 `a_camera_nowhere_to_be_found_is_lost_with_its_port_named`,
+`whoever_is_let_in_is_the_address_the_camera_sees`,
+`ports_work_after_a_restart_and_the_plan_says_so`,
+`a_password_a_recorder_signs_in_with_waits_until_it_has_its_own`,
 `the_new_password_is_in_the_vault_before_it_is_sent`,
+`a_login_is_not_deleted_while_its_change_runs`,
+`the_standard_is_not_asked_with_a_login_it_never_had`,
 `when_neither_password_works_nothing_more_is_tried`,
 `a_first_password_nobody_published_is_a_step_by_hand_that_is_noticed`,
 `copies_are_compared_in_words_and_name_who_did_it`.
 
-**S16, the wall**: `a_view_of_a_building_follows_the_building`,
+**S16a, the wall**: `a_view_of_a_building_follows_the_building`,
+`another_layout_makes_no_new_connection`,
 `a_tile_that_stays_keeps_its_stream`, `enlarging_shows_a_picture_at_once`
 (canvas), `hidden_tiles_get_nothing`,
 `a_full_uplink_is_said_before_the_view_opens`,
+`what_a_view_costs_is_asked_once_and_again_when_it_grew`,
 `a_wall_gives_in_in_the_written_order_and_says_so`,
-`one_key_covers_every_picture`, `a_tour_never_takes_a_held_tile`,
-`the_state_word_stays_when_the_tile_is_small`,
-`a_guard_sees_names_and_pictures_and_no_address`, `the_wall_by_keys_alone`.
+`one_key_covers_every_picture`,
+`the_state_word_stays_when_the_tile_is_small`, `the_wall_by_keys_alone`,
+`from_an_empty_program_to_forty_cameras_with_building_and_picture`.
+
+**S16b, tours, windows, the guard's page**: `a_tour_never_takes_a_held_tile`,
+`the_next_page_is_open_before_it_is_shown`,
+`a_window_comes_back_where_it_stood`,
+`a_restart_ends_in_the_wall_or_in_the_sentence_why_not` (a vault that opens by
+itself, and one that waits for a person).
 
 **S17, looking back**: `ten_minutes_ago_is_by_our_clock` (a camera 47 min
 behind; canvas), `not_recorded_and_could_not_ask_never_look_alike`,
 `the_autumn_hour_is_there_twice`, `a_clock_that_was_set_offers_both_moments`,
 `the_difference_of_that_day_counts_and_not_todays`,
 `it_never_jumps_to_another_time_in_silence`,
-`the_recorder_gives_one_film_at_a_time`,
+`a_recorder_that_gives_one_film_plays_one_and_shows_the_moment_on_the_others`,
+`a_recorder_that_gives_four_plays_four`,
+`backwards_goes_from_what_lies_here`,
 `the_whole_wall_goes_back_to_one_moment`,
-`the_last_thirty_seconds_need_no_recorder`,
+`the_last_seconds_need_no_recorder_and_the_tile_says_how_many`,
 `film_older_than_allowed_is_not_called_unrecorded`,
 `one_shaky_answer_does_not_empty_the_line`,
 `a_card_fills_the_hole_the_recorder_has`.
 
 **S18, keeping and handing out**: `a_clip_cut_off_plays_to_its_last_second`,
+`a_clip_from_a_building_without_listening_has_no_sound`,
+`the_recorders_own_file_says_that_it_holds_sound`,
 `a_full_folder_takes_nothing_a_person_kept`,
+`nobodys_clip_makes_room_for_another_persons`,
+`film_has_an_end_and_keeping_without_one_wants_a_reason`,
 `a_clip_says_where_the_camera_hung_then`,
 `a_copy_is_done_only_when_it_was_read_back`,
 `a_copy_goes_on_after_a_restart_with_what_is_missing`,
 `one_changed_byte_is_found_with_the_sums`, `a_copy_without_a_reason_is_refused`,
 `the_page_for_the_receiver_names_both_clocks`,
 `a_covered_face_cannot_be_uncovered`,
+`a_film_file_from_elsewhere_plays_steps_and_becomes_mp4`,
+`another_player_gets_one_start_in_a_minute`,
 `the_package_opens_in_another_browser` (the film played, its numbers read).
 
 **S19, set up many at once**:
 `whatever_breaks_at_whatever_step_the_word_is_true` (every step × every fault),
-`the_seven_counts_always_add_up`, `the_first_of_every_model_goes_alone`,
+`the_counts_always_add_up`, `the_first_of_every_model_goes_alone`,
+`the_first_camera_of_every_new_network_goes_alone`,
 `a_lost_camera_stops_new_ones`, `two_that_swap_go_over_a_free_address`,
 `cameras_that_share_an_address_go_one_at_a_time`,
+`two_cameras_that_change_places_between_read_and_write_are_never_mixed_up`,
 `a_value_one_model_refuses_is_asked_once`, `two_refused_logins_stop_the_batch`,
 `one_line_approves_these_two_hundred_and_no_other`,
+`a_night_run_needs_a_vault_that_opens_by_itself`,
 `the_recorder_never_disagrees_about_a_password_after_a_change`,
 `joining_one_camera_leaves_the_other_channels_as_they_were`,
+`a_camera_of_another_make_joins_by_the_open_standard`,
+`the_channel_taken_out_is_the_one_that_was_read`,
 `a_template_carries_no_address_password_name_or_mask`.
 
 **S20, the set-up list**: `a_lamp_is_green_by_proof_only`,
@@ -2962,43 +3071,51 @@ behind; canvas), `not_recorded_and_could_not_ask_never_look_alike`,
 `the_list_goes_on_tomorrow_where_it_stopped`,
 `two_hung_in_each_others_place_are_one_sentence`,
 `a_new_box_gets_everything_and_a_list_of_what_it_could_not`,
-`the_borrowed_address_is_given_back_after_a_crash`,
 `it_proves_what_another_program_has_set`. In the browser: sixty new cameras,
 faults included.
 
 **S21, is it recorded**: `five_seconds_are_opened_not_only_listed`,
 `a_hole_carries_the_networks_story_or_says_none_is_known`,
+`a_quiet_night_on_movement_is_not_called_a_hole`,
+`a_plan_nobody_could_read_says_cannot_say`,
 `a_recorder_not_asked_is_not_a_bad_night`,
 `days_kept_too_short_need_a_promise_to_be_said`,
 `a_marked_stretch_warns_before_it_is_overwritten`,
 `the_round_never_disturbs_a_copy`,
-`the_bridge_ends_by_itself_and_says_what_it_missed`.
+`the_stand_in_ends_by_itself_and_says_what_it_missed`,
+`the_stand_in_makes_room_first_and_holds_no_sound_nobody_may_hear`.
 
 **S22, what happened**: `a_dead_event_stream_is_a_gap_and_not_calm`,
-`forty_of_a_kind_are_one_row`, `a_rule_tried_on_last_week_tells_nobody`,
-`a_rule_may_do_only_what_its_author_may`,
+`forty_of_a_kind_are_one_row`, `a_rule_tried_on_what_was_kept_tells_nobody`,
+`a_number_of_rings_names_its_days`,
 `no_rule_opens_a_door_or_changes_a_setting`,
 `an_alarm_never_replaces_the_picture_somebody_holds`,
+`the_alarm_tiles_keys_work_only_with_its_frame`,
 `nothing_for_so_long_counts_only_while_somebody_listened`,
 `quiet_ends_by_itself`, `something_is_wrong_keeps_the_minute_before`.
 
 **S23, steer, hear, speak**: `a_dome_stops_when_the_page_is_gone`,
 `a_dome_stops_after_nocturne_was_killed`, `a_second_hand_is_told_who_steers`,
-`an_unconfirmed_stop_is_said`, `the_lamp_goes_out_by_itself`,
+`an_unconfirmed_stop_is_said`, `one_press_is_one_step`,
+`the_lamp_goes_out_by_itself`, `a_lamp_left_on_goes_out_at_the_next_start`,
+`a_relay_nobody_described_is_refused`, `the_siren_wants_a_reason`,
 `listening_is_off_until_a_building_allows_it`,
 `speaking_ends_with_the_button_and_is_written_down`,
+`speaking_to_eight_names_each_of_them`,
 `a_click_in_the_picture_turns_there_only_where_the_dome_can`.
 
 **S24, care**: `firmware_goes_to_one_of_a_model_first`,
-`a_file_for_another_model_is_refused`,
+`a_file_without_a_note_is_refused`, `a_file_for_another_model_is_refused`,
+`done_is_the_new_version_after_the_restart`,
+`a_camera_being_written_is_never_switched_off_by_us`,
 `a_firmware_change_compares_settings_after`,
 `house_rules_change_nothing_by_themselves`, `an_excuse_ends`,
-`a_standing_permission_stops_after_two_a_day`,
 `a_turned_lens_is_seen_beside_its_reference`,
 `a_fault_of_a_whole_model_is_said_with_its_numbers`,
 `accounts_a_person_does_not_know_are_shown`.
 
 **S25, on site**: `a_visitor_sees_one_camera_and_nothing_else`,
+`a_visit_keeps_nothing`,
 `the_best_sharpness_is_kept`, `looks_right_keeps_the_reference`,
 `steps_without_a_network_are_kept_and_that_is_said`.
 **S26, plans**: `a_spot_names_the_cameras_that_see_it_and_says_estimate`,
@@ -3012,14 +3129,33 @@ recorded or documented answers under `crates/nocturne-drivers/tests/web/<id>/`.
 
 **S29, a port's power** (`crates/nocturne-changes/src/port`):
 `a_port_is_switched_on_again_after_the_program_was_killed`,
+`a_vault_that_waits_says_which_port_is_still_dark`,
 `a_login_that_may_not_write_is_found_while_the_port_is_still_on`,
 `on_is_sent_until_it_is_read_back`,
 `a_port_with_a_second_address_is_not_switched_off`,
 `an_uplink_is_refused_with_its_reason`,
 `an_address_that_changed_since_the_plan_stops_it`,
+`port_and_row_are_tied_again_right_before_the_write`,
 `nothing_but_these_objects_is_ever_written` (an agent that writes down every
 SET), `commands_and_snmp_make_the_same_plan`,
 `the_reading_login_is_never_used_to_write`.
+
+**S30, first password by request**: `it_stays_locked_without_a_recording`,
+`what_is_sent_is_the_recording_byte_by_byte`,
+`the_first_password_is_in_the_vault_before_it_is_sent`.
+
+**S31, a standing permission**: `it_stops_after_two_a_day`,
+`another_address_on_the_port_ends_it`,
+`it_waits_longer_than_the_longest_write_of_the_profile`,
+`it_is_refused_where_a_person_must_open_the_vault`,
+`every_use_is_one_line_with_whose_permission_it_was`.
+
+**With People.** Four tests wait for the caller to have a name; until then the
+deliveries they belong to say in their answer that these are open. With P1b:
+`a_ticket_opens_only_for_whom_it_was_made`,
+`who_watched_what_is_for_audit_and_oneself` (S10). With P2:
+`a_guard_sees_names_and_pictures_and_no_address` (S16b),
+`a_rule_may_do_only_what_its_author_may` (S22).
 
 ## Compared with the four programs of the two makers
 
