@@ -117,6 +117,10 @@ mod tests {
         let (registry, _) = Registry::builtin();
         for platform in registry.platforms() {
             let id = platform.profile.id.as_str();
+            // What nobody recognised has no commands of its own.
+            if id == "generic" {
+                continue;
+            }
             hold(id, &corpus_of(id), PLACES, Wanted::NoValue, |text| {
                 let mut shown = text.to_string();
                 for found in platform.secrets_in(text) {

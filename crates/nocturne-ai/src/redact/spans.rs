@@ -102,6 +102,12 @@ fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usi
             at = next_line(text, start);
             continue;
         }
+        // And what it takes is a text, which none of the questions about a
+        // value (a word? a number? somebody's own words?) is written for.
+        if over_lines && start < end {
+            found(start..end);
+            continue;
+        }
         let (span, quoted) = inside_quotes(text, start..end);
         if span.is_empty() {
             continue;

@@ -402,12 +402,23 @@ fn restarts(line: &str) -> Vec<usize> {
         line.char_indices()
             .skip_while(|(index, _)| *index < from)
             .take_while(|(index, _)| *index < from + PROMPT_WITHIN)
-            .filter(|(_, ch)| matches!(ch, '#' | '>' | '$' | '%'))
+            .filter(|(index, ch)| {
+                matches!(ch, '#' | '$' | '%') || (*ch == '>' && !closes_a_placeholder(line, *index))
+            })
             .map(|(index, ch)| index + ch.len_utf8())
             .take(PROMPT_CANDIDATES),
     );
     at.retain(|index| *index < line.len());
     at
+}
+
+/// Is the `>` at `index` the end of what stands for a hidden value? What
+/// follows that is the rest of a command and not the beginning of one.
+fn closes_a_placeholder(line: &str, index: usize) -> bool {
+    line[..index].rfind('<').is_some_and(|open| {
+        let inside = &line[open + 1..index];
+        inside == "hidden" || inside.starts_with("secret:")
+    })
 }
 
 /// A line of a session log without the timestamp it was written under.

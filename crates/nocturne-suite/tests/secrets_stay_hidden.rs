@@ -320,7 +320,7 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
         ("audit.list", json!({"limit": 1000})),
         ("audit.search", json!({"text": "enable secret"})),
         ("jobs.list", json!({})),
-        ("search.query", json!({"query": "secret"})),
+        ("search.query", json!({"q": "secret"})),
     ] {
         // A method that wants other words is no reason to look away.
         match app.rpc(method, params).await {
