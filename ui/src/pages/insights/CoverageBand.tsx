@@ -1,5 +1,5 @@
 /**
- * What the last scan examined — above the findings, on every view.
+ * What the scans have examined — above the findings, on every view.
  *
  * This band is the difference between a tool an engineer trusts and one they
  * stop believing. It answers four questions without being asked: when did
@@ -18,7 +18,7 @@ import { StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount, formatDuration, plural } from '@/lib/format';
-import { coverageTotals, freshness, reasonTotals, word, type ReasonTotal } from './insight';
+import { answeredAt, coverageTotals, freshness, reasonTotals, word, type ReasonTotal } from './insight';
 import type { Scan } from './useScan';
 import { indexDevices, useCoverage, useDevices, useInsightsSettings } from './data';
 import styles from './Coverage.module.css';
@@ -33,7 +33,7 @@ export interface CoverageBandProps {
 const REASONS_SHOWN = 3;
 
 /** The band is a landmark: it is named once, for every state it can be in. */
-const LABEL = 'Coverage of the last scan';
+const LABEL = 'What the scans have covered';
 
 export function CoverageBand({ onOpen, scan }: CoverageBandProps) {
   const coverage = useCoverage();
@@ -53,7 +53,7 @@ export function CoverageBand({ onOpen, scan }: CoverageBandProps) {
       <section className={styles.band} aria-label={LABEL}>
         <ErrorState
           size="compact"
-          title="The coverage of the last scan could not be read"
+          title="The coverage could not be read"
           error={coverage.error}
           onRetry={() => void coverage.refetch()}
         />
@@ -82,9 +82,14 @@ export function CoverageBand({ onOpen, scan }: CoverageBandProps) {
   const data = coverage.data;
   const totals = coverageTotals(data);
   const reasons = reasonTotals(data);
-  const age = freshness(data.scanned_at);
+  const age = freshness(answeredAt(data));
+  const full = data.full_at;
+  // A scan of a few devices leaves what the others said standing.
+  const partly = data.scanned > 0 && data.scanned < data.devices;
+  // Nothing was recorded of a scan by a version that only knew the last one.
+  const neverFull = full === null && data.scanned > 0;
   const index = indexDevices(devices.data ?? [], settings.data?.include_lab ?? true);
-  const uncovered = devices.data === undefined ? 0 : Math.max(0, index.scannable - data.devices);
+  const added = devices.data === undefined ? 0 : Math.max(0, index.scannable - data.devices);
 
   return (
     <section className={styles.band} data-tone={age} aria-label={LABEL}>
@@ -94,13 +99,28 @@ export function CoverageBand({ onOpen, scan }: CoverageBandProps) {
           {formatCount(totals.checks)} checks over {plural(totals.devices, 'device')}
         </strong>
         <span className={styles.detail}>
-          scanned <TimeAgo at={data.scanned_at} /> in {formatDuration(data.took_ms)} ·{' '}
+          {partly ? (
+            <>
+              {plural(data.scanned, 'device')} scanned again <TimeAgo at={data.scanned_at} />
+              {full !== null && (
+                <>
+                  , all of them <TimeAgo at={full} />
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              scanned <TimeAgo at={data.scanned_at} /> in {formatDuration(data.took_ms)}
+            </>
+          )}{' '}
+          ·{' '}
           {plural(data.links, 'link')} from{' '}
           {data.link_source === 'topology' ? 'the topology' : 'collected neighbours'}
         </span>
         {age !== 'fresh' && (
           <StatusPill tone={age === 'stale' ? 'crit' : 'warn'}>
-            {age === 'stale' ? 'Over a day old' : 'Over an hour old'}
+            {partly ? 'Some answers are over ' : 'Over '}
+            {age === 'stale' ? 'a day old' : 'an hour old'}
           </StatusPill>
         )}
       </div>
@@ -110,19 +130,19 @@ export function CoverageBand({ onOpen, scan }: CoverageBandProps) {
           tone="crit"
           value={formatCount(totals.findings)}
           label={word(totals.findings, 'finding')}
-          title="Problems this scan found, each with the values it was decided from."
+          title="Problems the checks have found, each with the values it was decided from."
         />
         <Tile
           tone="ok"
           value={formatCount(totals.evaluated)}
           label="evaluated"
-          title="Device-by-check answers the scan actually reached: it looked, and this is what it saw."
+          title="Device-by-check answers the scans actually reached: a check looked, and this is what it saw."
         />
         <Tile
           tone="idle"
           value={formatCount(totals.skipped)}
           label="not evaluated"
-          title="Device-by-check answers the scan could not reach. Not a pass: no verdict at all."
+          title="Device-by-check answers the scans could not reach. Not a pass: no verdict at all."
         />
         <Tile
           tone="neutral"
@@ -149,15 +169,14 @@ export function CoverageBand({ onOpen, scan }: CoverageBandProps) {
       <div className={styles.notes}>
         {totals.skipped === 0 && totals.checksOn > 0 && (
           <p className={styles.note} data-tone="ok">
-            Every enabled check reached a verdict for every device in this scan.
+            Every enabled check reached a verdict for every device.
           </p>
         )}
-        {uncovered > 0 && (
+        {(added > 0 || neverFull) && (
           <p className={styles.note} data-tone="warn">
-            The last scan covered {formatCount(data.devices)} of {formatCount(index.scannable)}{' '}
-            devices in the inventory. The other {formatCount(uncovered)}{' '}
-            {word(uncovered, 'was', 'were')} not re-examined, so anything on{' '}
-            {uncovered === 1 ? 'it' : 'them'} is as old as its own last scan.{' '}
+            {added > 0
+              ? `${plural(added, 'device')} ${word(added, 'has', 'have')} joined the inventory since the last scan, and nothing has looked at ${word(added, 'it', 'them')}.`
+              : 'No scan has asked every check about every device yet.'}{' '}
             <button type="button" className={styles.inlineAction} onClick={() => scan.start()}>
               Scan every device
             </button>

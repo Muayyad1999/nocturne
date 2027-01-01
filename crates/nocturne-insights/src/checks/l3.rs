@@ -286,6 +286,8 @@ fn shared_on_purpose(port: &Interface, cidr: Cidr, virtuals: &HashSet<Ipv4Addr>)
 /// `R1 and R2`, `R1, R2 and R3`, `R1, R2, R3 and 4 more`.
 fn listed(names: &[&str]) -> String {
     const SHOWN: usize = 3;
+    let mut names = names.to_vec();
+    names.sort_unstable();
     if names.len() > SHOWN + 1 {
         return format!(
             "{} and {} more",
@@ -293,7 +295,7 @@ fn listed(names: &[&str]) -> String {
             names.len() - SHOWN
         );
     }
-    match names {
+    match names.as_slice() {
         [] => String::new(),
         [only] => (*only).to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),

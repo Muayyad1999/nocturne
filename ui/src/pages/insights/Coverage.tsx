@@ -1,6 +1,6 @@
 /**
- * Coverage in full: every check of the last scan accounted for, device by
- * device, with the reason for every answer it could not give.
+ * Coverage in full: every check accounted for, device by device, with the
+ * reason for every answer it could not give.
  *
  * The verdict column is the point of this screen. "3 findings", "Clear",
  * "Clear on 1 of 3", "Not evaluated" and "Off" are five different statements
@@ -22,6 +22,7 @@ import { SearchInput } from '@/design/SearchInput';
 import { Skeleton } from '@/design/Skeleton';
 import { StatusPill } from '@/design/StatusPill';
 import { Table, type TableColumn } from '@/design/Table';
+import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount, formatDuration, plural } from '@/lib/format';
 import { formatTimestamp } from '@/lib/time';
@@ -65,7 +66,7 @@ export function CoverageTab({ scan }: CoverageTabProps) {
       <EmptyState
         icon={Radar}
         title="No scan has run yet"
-        description="Coverage is the record of one scan: which checks reached a verdict for which devices, and why the others could not. There is nothing to account for until one has run."
+        description="Coverage is the record of the scans: which checks reached a verdict for which devices, and why the others could not. There is nothing to account for until one has run."
         action={
           <Button variant="primary" icon={Radar} loading={scan.running} onClick={() => scan.start()}>
             Run the first scan
@@ -148,6 +149,18 @@ export function CoverageTab({ scan }: CoverageTabProps) {
         ),
     },
     {
+      id: 'scanned_at',
+      header: 'Asked',
+      width: 110,
+      sortValue: (row) => row.scanned_at,
+      cell: (row) =>
+        row.scanned_at > 0 ? (
+          <TimeAgo at={row.scanned_at} />
+        ) : (
+          <span className={styles.zero}>—</span>
+        ),
+    },
+    {
       id: 'reasons',
       header: 'Why not',
       sortValue: (row) => row.reasons[0]?.reason ?? '',
@@ -173,14 +186,29 @@ export function CoverageTab({ scan }: CoverageTabProps) {
 
   return (
     <div className={styles.tab}>
-      <Panel title="The last scan" padding="md">
+      <Panel title="What this is from" padding="md">
         <KeyValue
           items={[
-            { label: 'Ran', value: formatTimestamp(data.scanned_at) },
-            { label: 'Took', value: formatDuration(data.took_ms) },
             {
-              label: 'Devices',
-              value: plural(data.devices, 'device'),
+              label: 'Last scan',
+              value: `${formatTimestamp(data.scanned_at)}, in ${formatDuration(data.took_ms)}`,
+            },
+            {
+              label: 'Looked at',
+              value:
+                data.scanned === 0
+                  ? null
+                  : data.scanned < data.devices
+                    ? `${formatCount(data.scanned)} of ${plural(data.devices, 'device')}; what was said about the others stands`
+                    : plural(data.devices, 'device'),
+            },
+            {
+              label: 'Last full scan',
+              value: data.full_at === null ? 'none yet' : formatTimestamp(data.full_at),
+            },
+            {
+              label: 'Oldest answer',
+              value: data.oldest_at === null ? null : formatTimestamp(data.oldest_at),
             },
             {
               label: 'Links',
@@ -198,7 +226,7 @@ export function CoverageTab({ scan }: CoverageTabProps) {
             },
             {
               label: 'Verdicts',
-              // Only the answers this scan actually gave: "0 clear only where
+              // Only the answers there are: "0 clear only where
               // they could look" is noise in a sentence that has to be read.
               value:
                 [
@@ -241,8 +269,7 @@ export function CoverageTab({ scan }: CoverageTabProps) {
         {reasons.length === 0 ? (
           <p className={styles.clean}>
             Every enabled check reached a verdict for every one of the{' '}
-            {plural(data.devices, 'device')} in this scan. Nothing was
-            skipped.
+            {plural(data.devices, 'device')}. Nothing was skipped.
           </p>
         ) : (
           <>
@@ -261,7 +288,7 @@ export function CoverageTab({ scan }: CoverageTabProps) {
       </Panel>
 
       <Panel
-        title="Every check in this scan"
+        title="Every check"
         padding="none"
         actions={
           <SearchInput
@@ -293,7 +320,7 @@ export function CoverageTab({ scan }: CoverageTabProps) {
               size="compact"
               icon={ScanSearch}
               title="No check matches"
-              description="Every check of the last scan is listed here; this search finds none of them."
+              description="Every check is listed here; this search finds none of them."
             />
           }
         />

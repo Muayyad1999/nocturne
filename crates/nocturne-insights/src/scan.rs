@@ -535,6 +535,11 @@ async fn classes(app: &App) -> AppResult<HashMap<String, QosRead>> {
         let params = json!({"limit": QOS_PAGE, "cursor": cursor});
         let answer = app.rpc("monitor.qos", params).await?;
         for device in rows(&answer["coverage"]["devices"]) {
+            // A read that worked and could not place a class says so, and then
+            // what is missing from the rows may be that one.
+            if !device["error"].is_null() {
+                continue;
+            }
             if let (Some("ok"), Some(device_id), Some(at)) = (
                 device["state"].as_str(),
                 device["device_id"].as_str(),
@@ -723,9 +728,9 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             },
         )?;
         let findings: usize = outcomes.iter().map(|outcome| outcome.found.len()).sum();
-        Ok::<_, AppError>((changed, coverage, findings, outcomes.len(), device_ids))
+        Ok::<_, AppError>((now, changed, coverage, findings, outcomes.len(), device_ids))
     });
-    let (changed, coverage, findings, checks_run, device_ids) = worker
+    let (now, changed, coverage, findings, checks_run, device_ids) = worker
         .await
         .map_err(|err| AppError::internal(format!("the scan did not finish: {err}")))??;
 
@@ -752,7 +757,7 @@ pub async fn run(app: &App, device_ids: Vec<String>, checks: Vec<String>) -> App
             "resolved": changed.resolved.len(),
         }),
     );
-    alerts::settle(app, After::Scan).await;
+    alerts::settle(app, After::Scan(now)).await;
     Ok(summary)
 }
 
@@ -1005,4 +1010,50 @@ pub fn coverage(app: &App) -> AppResult<Option<Coverage>> {
         }
         coverage
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With clocks that are numbers: the integration test shows that the
+    /// watcher does it, and this one shows when.
+    #[test]
+    fn a_scan_waits_for_a_pause_but_not_for_longer_than_its_patience() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let delay = Duration::from_millis(5_000);
+        let due = |events: &[u64], delay: Duration| {
+            let mut waiting = Waiting::default();
+            for ms in events {
+                waiting.add(at(*ms), Some("a"));
+            }
+            waiting.due(delay).map(|due| due - start)
+        };
+        assert_eq!(due(&[], delay), None, "nothing to scan for");
+        assert_eq!(due(&[0], delay), Some(Duration::from_secs(5)));
+        assert_eq!(
+            due(&[0, 3_000], delay),
+            Some(Duration::from_secs(8)),
+            "a burst is one scan"
+        );
+        let stream: Vec<u64> = (0..600).map(|second| second * 1_000).collect();
+        assert_eq!(due(&stream, delay), Some(Duration::from_secs(60)));
+        // Short delays have a short patience, and a delay longer than a
+        // minute is what somebody asked for.
+        let short = Duration::from_millis(50);
+        assert_eq!(due(&stream, short), Some(Duration::from_millis(600)));
+        let long = Duration::from_secs(300);
+        assert_eq!(due(&stream, long), Some(long));
+    }
+
+    #[test]
+    fn an_event_without_a_device_makes_the_next_scan_one_of_everything() {
+        let mut waiting = Waiting::default();
+        waiting.add(Instant::now(), Some("a"));
+        waiting.add(Instant::now(), None);
+        let batch = waiting.take();
+        assert!(batch.everything && batch.devices.contains("a"));
+        assert!(!waiting.everything && waiting.devices.is_empty() && waiting.since.is_none());
+    }
 }

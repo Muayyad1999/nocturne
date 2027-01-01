@@ -599,3 +599,79 @@ async fn the_drop_threshold_is_a_setting_and_moving_it_resolves_the_finding() {
         "{entry}"
     );
 }
+
+/// The class is taken off the port. Monitoring reads the QoS of the device
+/// again and lists what is there, a page at a time; the samples the class
+/// left are in the store for months.
+#[tokio::test]
+async fn a_finding_about_a_class_that_monitoring_no_longer_lists_ends() {
+    let mut builder = common::builder(With::all());
+    builder
+        .router
+        .add("monitor.qos", |app: App, params: Value| async move {
+            let listed = app.state::<common::Answers>();
+            let listed = listed.0.lock().get("monitor.qos").cloned();
+            let listed = listed.expect("the test says what monitoring has");
+            let rows = listed["rows"].as_array().expect("rows");
+            let from: usize = params["cursor"]
+                .as_str()
+                .map_or(0, |cursor| cursor.parse().expect("our cursor"));
+            // One row a page, whatever was asked for.
+            let next = (from + 1 < rows.len()).then(|| (from + 1).to_string());
+            Ok(json!({
+                "rows": rows.get(from..).unwrap_or_default().iter().take(1).collect::<Vec<_>>(),
+                "next_cursor": next,
+                "coverage": {"devices": listed["devices"]},
+            }))
+        });
+    let lab = nocturne_app::testing::lab(builder, &["WAN1"]).await;
+    let (app, wan1) = (&lab.app, lab.id("WAN1"));
+    let other = "GigabitEthernet2/0/4.223415|out|VIPSIP_POLICY_2048_OUT/class-default";
+    sampled(app, &wan1, "qos.queue_drop_ps", VOICE, 42.0);
+    sampled(app, &wan1, "qos.queue_drop_ps", other, 0.0);
+    let lists = |state: &str, error: Value, classes: &[&str]| {
+        let rows: Vec<Value> = classes
+            .iter()
+            .map(|class| json!({"device_id": wan1, "instance": class}))
+            .collect();
+        let devices = json!([{"device_id": wan1, "state": state, "error": error, "at": now_ms()}]);
+        common::answer(
+            app,
+            "monitor.qos",
+            json!({"rows": rows, "devices": devices}),
+        );
+    };
+    lists("ok", Value::Null, &[other, VOICE]);
+    scan(app, json!({})).await;
+    let id = listed(app, "qos_class_dropping").await[0]["id"].clone();
+
+    // A read that failed lists nothing, and one that left something out may
+    // have left out this: neither is news of the class.
+    for (state, error) in [
+        ("failed", "no answer"),
+        ("ok", "1 class could not be placed"),
+    ] {
+        lists(state, json!(error), &[]);
+        scan(app, json!({})).await;
+        assert_eq!(insight_state(app, &id).await.0, "open", "{error}");
+    }
+
+    lists("ok", Value::Null, &[other]);
+    scan(app, json!({})).await;
+    let over = app.rpc("insights.get", json!({"id": id})).await.unwrap();
+    assert_eq!(
+        over["state"], "resolved",
+        "at once: there is nothing to wait for"
+    );
+    let why = over["ended"].as_str().expect("a reason");
+    assert!(why.contains("VOICE is not on WAN1 any more"), "{why}");
+    assert_eq!(
+        app.state::<common::Board>().ended(id.as_str().unwrap()),
+        [format!("The finding is over: {why}.")]
+    );
+
+    // It is put back and drops again: a second occurrence.
+    lists("ok", Value::Null, &[other, VOICE]);
+    scan(app, json!({})).await;
+    assert_eq!(insight_state(app, &id).await, ("open".to_string(), 2));
+}

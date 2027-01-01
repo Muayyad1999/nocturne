@@ -329,7 +329,7 @@ function card(page: Page, titlePart: string) {
 }
 
 function band(page: Page) {
-  return page.getByRole('region', { name: 'Coverage of the last scan' });
+  return page.getByRole('region', { name: 'What the scans have covered' });
 }
 
 /**
@@ -458,6 +458,77 @@ test('coverage accounts for every check, and never shows "not evaluated" as a pa
   const unsaved = table.getByRole('row', { name: /unsaved_config/ });
   await expect(unsaved).toContainText('Not evaluated');
   await expect(unsaved).toContainText('no startup configuration stored');
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a scan of one device leaves standing what was said about the others', async ({
+  page,
+  request,
+}) => {
+  const console = watchConsole(page);
+  const rpc = rpcFor(request, backend);
+  await openApp(page, '/insights?view=coverage', { backend });
+  const table = page.getByRole('table', { name: 'Coverage of every check' });
+  const duplex = table.getByRole('row', { name: /duplex_mismatch/ });
+  await expect(duplex).toContainText('1 finding');
+  await expect(page.getByText('3 devices', { exact: true })).toBeVisible();
+
+  // What the automatic scan does after most collections.
+  await finished(rpc, await rpc<{ job_id: string }>('insights.scan', { id: 'Campus/ACC2' }));
+  await expect(page.getByText('1 of 3 devices; what was said about the others stands')).toBeVisible();
+  await expect(band(page)).toContainText('37 checks over 3 devices');
+  await expect(band(page)).toContainText('1 device scanned again');
+  await expect(band(page)).not.toContainText('joined the inventory');
+  await expect(duplex).toContainText('1 finding');
+
+  // A device nobody has looked at is not one fewer, and not a clean one.
+  const added = await rpc<{ id: string }>('devices.create', {
+    name: 'ACC9',
+    address: '192.0.2.9',
+    profile: 'cisco_ios',
+  });
+  await expect(band(page)).toContainText(
+    '1 device has joined the inventory since the last scan, and nothing has looked at it.',
+  );
+  await rpc('devices.delete', { ids: [added.id] });
+  await expect(band(page)).not.toContainText('joined the inventory');
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a finding that is over says how it ended', async ({ page, request }) => {
+  const console = watchConsole(page);
+  const rpc = rpcFor(request, backend);
+  const title = 'Telnet';
+  const telnet = (on: boolean) =>
+    rpc('settings.set', {
+      section: 'insights',
+      value: { enabled_checks: { telnet_enabled: on } },
+    });
+  await openApp(page, '/insights', { backend });
+  await page.getByRole('searchbox', { name: 'Search findings' }).fill('telnet_enabled');
+  await expect(card(page, title)).toBeVisible();
+
+  // Switched off, a check takes its findings with it at once: nobody is
+  // going to look again.
+  await telnet(false);
+  await expect(card(page, title)).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'State' }).selectOption('resolved');
+  const over = card(page, title);
+  await expect(over).toContainText('Resolved');
+  await expect(over).toContainText(/Over: .*switched off/);
+  await over.getByRole('button', { name: 'Details' }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer).toContainText('How it ended');
+  await page.keyboard.press('Escape');
+
+  // On again and scanned, it is found again.
+  await telnet(true);
+  await finished(rpc, await rpc<{ job_id: string }>('insights.scan', {}));
+  await expect(over).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'State' }).selectOption('open');
+  await expect(card(page, title)).toContainText('Repeat · 2');
 
   expect(console.messages).toEqual([]);
 });

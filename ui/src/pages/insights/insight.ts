@@ -116,7 +116,7 @@ export function stateTone(state: InsightState): StatusTone {
 
 // ---------------------------------------------------------------- verdicts
 
-/** What one check managed to say about the devices in the last scan. */
+/** What one check managed to say about the devices. */
 export type Verdict = 'findings' | 'clear' | 'partial' | 'not_evaluated' | 'off';
 
 /**
@@ -183,7 +183,7 @@ export function verdict(row: CheckCoverage): VerdictWords {
 // ------------------------------------------------------------ coverage sums
 
 export interface CoverageTotals {
-  /** Devices the last scan covered. */
+  /** Every device the scans cover. */
   devices: number;
   /** Checks in the catalogue, as the last scan saw it. */
   checks: number;
@@ -310,11 +310,26 @@ export function freshnessTone(value: Freshness): StatusTone {
   return value === 'stale' ? 'crit' : value === 'ageing' ? 'warn' : 'ok';
 }
 
+/**
+ * The age of what is on the screen: that of its oldest answer. After most
+ * collections a scan looks at one device, and what is said about the others
+ * does not get younger by it.
+ */
+export function answeredAt(coverage: Coverage): number {
+  return coverage.oldest_at ?? coverage.full_at ?? coverage.scanned_at;
+}
+
 // ----------------------------------------------------------------- history
 
 /** A problem that was found, went away and came back is not a new discovery. */
 export function isRepeat(insight: Insight): boolean {
   return insight.occurrences > 1;
+}
+
+/** How a finding ended, as a sentence. `null` while it has not, or where nobody recorded it. */
+export function ending(insight: Insight): string | null {
+  const ended = insight.state === 'resolved' ? (insight.ended ?? '') : '';
+  return ended === '' ? null : `${ended.charAt(0).toUpperCase()}${ended.slice(1)}.`;
 }
 
 /**

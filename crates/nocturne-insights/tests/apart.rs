@@ -199,7 +199,10 @@ async fn a_twin_is_no_duplicate_of_its_original() {
         .filter(|row| row["check"] == "duplicate_ip")
         .collect();
     assert_eq!(clash.len(), 1, "{clash:#?}");
-    assert_eq!(clash[0]["title"], "10.0.0.2/24 is configured on 2 devices");
+    assert_eq!(
+        clash[0]["title"],
+        "10.0.0.2/24 is configured on both Campus/SW1 and Campus/SW2"
+    );
     assert_eq!(clash[0]["lab"], true);
     let named: BTreeSet<&str> = [&clash[0]["device_id"], &clash[0]["related"][0]["device_id"]]
         .into_iter()

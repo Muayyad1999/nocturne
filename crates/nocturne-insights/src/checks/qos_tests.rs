@@ -1153,7 +1153,11 @@ fn a_policy_named_after_an_interface_is_split_from_its_class_at_the_last_slash()
     sampled(&mut odd, "qos.queue_drop_ps", "wan-uplink", &steady(20.0));
     let report = run("qos_class_dropping", &odd);
     assert_eq!(subjects(&report), ["a:wan-uplink"]);
-    assert!(report.findings[0].title.starts_with("WAN1: QoS class wan-uplink"));
+    assert!(
+        report.findings[0]
+            .title
+            .starts_with("WAN1: QoS class wan-uplink")
+    );
     assert_eq!(
         report.findings[0]
             .suggestion

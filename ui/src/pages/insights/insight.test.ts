@@ -4,9 +4,11 @@ import type { CheckCoverage, Coverage, Insight } from '@/api/types/insights';
 import { indexDevices } from './data';
 import {
   AGEING_MS,
+  answeredAt,
   checkVerdict,
   coverageTotals,
   dismissal,
+  ending,
   freshness,
   groupBySeverity,
   isRepeat,
@@ -33,6 +35,7 @@ function row(over: Partial<CheckCoverage> = {}): CheckCoverage {
     skipped: 0,
     findings: 0,
     reasons: [],
+    scanned_at: 1_000,
     ...over,
   };
 }
@@ -41,6 +44,9 @@ function coverage(checks: CheckCoverage[], over: Partial<Coverage> = {}): Covera
   return {
     scanned_at: 1_000,
     devices: 3,
+    scanned: 3,
+    full_at: 1_000,
+    oldest_at: 1_000,
     link_source: 'topology',
     links: 2,
     checks,
@@ -198,7 +204,28 @@ describe('how much a scan can still be believed', () => {
   });
 });
 
+describe('the age of what is on the screen', () => {
+  it('is that of its oldest answer: a scan of one device makes the others no younger', () => {
+    const one = coverage([row()], { scanned_at: 9_000, scanned: 1, oldest_at: 2_000 });
+    expect(answeredAt(one)).toBe(2_000);
+  });
+
+  it('is that of the scan where nothing else is known, as in what an older version stored', () => {
+    const old = coverage([], { scanned_at: 9_000, scanned: 0, full_at: null, oldest_at: null });
+    expect(answeredAt(old)).toBe(9_000);
+  });
+});
+
 describe('a finding’s history', () => {
+  it('says how it ended as a sentence, and only once it has', () => {
+    const ended = 'the class is not on WAN1 any more';
+    expect(ending(insight({ state: 'resolved', ended }))).toBe(
+      'The class is not on WAN1 any more.',
+    );
+    expect(ending(insight({ state: 'resolved' }))).toBeNull();
+    expect(ending(insight({ state: 'open', ended }))).toBeNull();
+  });
+
   it('marks a problem that came back as a repeat rather than a discovery', () => {
     expect(isRepeat(insight({ occurrences: 1 }))).toBe(false);
     expect(isRepeat(insight({ occurrences: 3 }))).toBe(true);

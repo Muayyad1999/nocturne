@@ -27,6 +27,7 @@ import { useDraftChange, useReopen } from './data';
 import {
   categoryLabel,
   dismissal,
+  ending,
   isRepeat,
   severityLabel,
   severityTone,
@@ -58,6 +59,7 @@ export function FindingCard({
   const reopen = useReopen();
   const fixable = (insight.suggestion?.config_lines?.length ?? 0) > 0;
   const dismissed = dismissal(insight);
+  const ended = ending(insight);
 
   return (
     <article className={styles.card} data-tone={severityTone(insight.severity)}>
@@ -111,6 +113,11 @@ export function FindingCard({
 
       <div className={styles.cardBody}>
         <div className={styles.cardWhy}>
+          {ended !== null && (
+            <p className={styles.ended}>
+              <span className={styles.suggestionLabel}>Over:</span> {ended}
+            </p>
+          )}
           <p className={styles.detail}>{insight.detail}</p>
           {insight.suggestion && (
             <p className={styles.suggestion}>

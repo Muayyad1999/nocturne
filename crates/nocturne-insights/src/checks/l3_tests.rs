@@ -241,7 +241,7 @@ fn where_a_redundancy_group_cannot_be_seen_the_finding_says_so_and_is_less_sever
     );
     assert_eq!(
         host.findings[0].title,
-        "10.0.0.1/24 is on SW1, PC7 and MT1, and Nocturne could not read whether PC7 shares it \
+        "10.0.0.1/24 is on MT1, PC7 and SW1, and Nocturne could not read whether PC7 shares it \
          on purpose"
     );
     let routers = run(
