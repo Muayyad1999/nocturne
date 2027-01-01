@@ -600,6 +600,11 @@ export interface PoePort {
    * else. Empty when nothing is wrong or the device does not say.
    */
   fault: string;
+  /**
+   * The row of the standard SNMP table (`pethPsePortTable`) it was read from.
+   * Absent when it was read from a command line or a maker's table alone.
+   */
+  row?: { group: number; port: number };
 }
 
 /** A row of `poe_budget`: one supply that ports are fed from. */

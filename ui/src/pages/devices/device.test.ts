@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceRow, Job } from '@/api/types/core';
 import {
+  canCollect,
+  collectableKinds,
   deviceStatus,
   EMPTY_FILTER,
   effectiveProfile,
@@ -174,5 +176,31 @@ describe('what a finished collection says', () => {
     expect(outcome.failed).toBe(true);
     expect(outcome.title).toBe('Could not collect from core-sw1');
     expect(outcome.detail).toContain('connection refused');
+  });
+});
+
+describe('what can be read from a device', () => {
+  const overSnmp = { enabled: true, icmp: true, snmp: true, interval_s: 60 };
+
+  it('is everything its agent is asked for, where there is no login and no device type', () => {
+    const plain = device({ transport: 'none', monitor: overSnmp });
+    expect(canCollect(plain)).toBe(true);
+    const kinds = collectableKinds(plain, undefined);
+    expect(kinds?.has('mac_table')).toBe(true);
+    expect(kinds?.has('health')).toBe(false);
+  });
+
+  it('is nothing for a device that is only pinged, whatever its type has commands for', () => {
+    const pinged = device({ transport: 'none' });
+    expect(canCollect(pinged)).toBe(false);
+    expect(collectableKinds(pinged, ['facts'])).toEqual(new Set());
+  });
+
+  it('is what the type and the agent have together, and unknown while the type is', () => {
+    expect(collectableKinds(device(), ['facts', 'qos' as never])).toEqual(new Set(['facts']));
+    expect(collectableKinds(device({ monitor: overSnmp }), ['health'])?.size).toBe(11);
+    expect(collectableKinds(device(), undefined)).toBeUndefined();
+    const lab = device({ monitor: overSnmp, lab: { lab_id: 'l', node: 'R1' } });
+    expect(collectableKinds(lab, ['health'])).toEqual(new Set(['health']));
   });
 });

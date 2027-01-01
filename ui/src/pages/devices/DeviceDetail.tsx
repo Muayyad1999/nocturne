@@ -62,6 +62,8 @@ import { EMPTY, formatBytes, formatCount, formatDuration, formatPercent } from '
 import { CollectBanner } from './CollectBanner';
 import { KindTable } from './collected';
 import {
+  canCollect,
+  collectableKinds,
   deviceStatus,
   effectiveProfile,
   KIND_DESCRIPTION,
@@ -135,15 +137,17 @@ export default function DeviceDetail({ id }: { id: string }) {
    * could collect is then unknown, not impossible — and the page says which.
    */
   const missingProfile = profileId !== undefined && profiles.data !== undefined && !profile;
-  const knownType = profile !== undefined;
   const profileName = (value: string) =>
     profiles.data?.profiles.find((row) => row.id === value)?.name ?? value;
 
-  /** The kinds this device type knows how to collect at all. */
-  const collectable = useMemo(
-    () => new Set(KINDS.filter((kind) => profile?.collects.includes(kind))),
-    [profile],
+  /** The kinds that can be read at all, by a command or from its agent. */
+  const readable = useMemo(
+    () => (data ? collectableKinds(data, profile?.collects) : undefined),
+    [data, profile],
   );
+  const collectable = useMemo(() => readable ?? new Set<Kind>(), [readable]);
+  /** Whether "cannot be read" may be said of the kinds that are not in it. */
+  const knownType = readable !== undefined;
   const collected = useMemo(
     () => new Map((status.data ?? []).map((entry) => [entry.kind, entry])),
     [status.data],
@@ -289,7 +293,7 @@ export default function DeviceDetail({ id }: { id: string }) {
             variant="primary"
             icon={RefreshCw}
             loading={collect.starting || collect.running}
-            disabled={data.transport === 'none'}
+            disabled={!canCollect(data)}
             onClick={() => collect.start([data.id])}
           >
             Collect
@@ -429,21 +433,25 @@ export default function DeviceDetail({ id }: { id: string }) {
           <Toolbar>
             <span className={styles.freshness}>
               Everything Nocturne has read from this device.
-              {profile
-                ? ` ${profile.name} can read ${
-                    collectable.size === KINDS.length
-                      ? `all ${KINDS.length} kinds`
-                      : `${formatCount(collectable.size)} of the ${KINDS.length} kinds`
-                  }.`
-                : missingProfile
-                  ? ` Its device type “${profileId}” is not installed, so what it can read is unknown.`
-                  : ' Its device type has not been worked out yet.'}
+              {data.transport === 'none'
+                ? data.monitor.snmp
+                  ? ' It has no login, so this is what its SNMP agent says.'
+                  : ' It has neither a login nor SNMP, so there is nothing to read it over.'
+                : profile
+                  ? ` ${profile.name}${data.monitor.snmp ? ' and its SNMP agent' : ''} can read ${
+                      collectable.size === KINDS.length
+                        ? `all ${KINDS.length} kinds`
+                        : `${formatCount(collectable.size)} of the ${KINDS.length} kinds`
+                    }.`
+                  : missingProfile
+                    ? ` Its device type “${profileId}” is not installed, so what it can read is unknown.`
+                    : ' Its device type has not been worked out yet.'}
             </span>
             <ToolbarSpacer />
             <Button
               icon={RefreshCw}
               loading={collect.starting || collect.running}
-              disabled={data.transport === 'none'}
+              disabled={!canCollect(data)}
               onClick={() => collect.start([data.id])}
             >
               Collect everything
@@ -537,8 +545,8 @@ function NeverCollected({ kind, collectable, knownType, onCollect, size = 'compa
       <EmptyState
         size={size}
         icon={CircleAlert}
-        title={`${KIND_LABEL[kind]} cannot be read from this device type`}
-        description={`Its device-type profile defines no command for ${KIND_LABEL[kind].toLowerCase()}. Settings → Device types says what each type can read.`}
+        title={`${KIND_LABEL[kind]} cannot be read from this device`}
+        description={`Its device type has no command for ${KIND_LABEL[kind].toLowerCase()} that Nocturne could log in to run, and it is not read over SNMP. Settings → Device types says what each type can read.`}
       />
     );
   }
@@ -680,7 +688,7 @@ function KindCard({
           Read <TimeAgo at={status.collected_at} /> over {status.source}.
         </p>
       ) : unsupported ? (
-        <p className={styles.kindText}>This device type has no command for it.</p>
+        <p className={styles.kindText}>It cannot be read from this device.</p>
       ) : (
         <p className={styles.kindText}>Never collected. {KIND_DESCRIPTION[kind]}</p>
       )}

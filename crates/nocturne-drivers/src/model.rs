@@ -691,6 +691,20 @@ pub struct PoePort {
     /// anything else. Empty when nothing is wrong or the device does not say.
     #[serde(default, deserialize_with = "lenient::string")]
     pub fault: String,
+    /// The row of `pethPsePortTable` this port was read from. Whoever switches
+    /// the port over SNMP writes this row, and never one worked out from the
+    /// interface's name. Absent when the power was read from a command line
+    /// or from a maker's table alone, and not a field a profile can map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<PoeRow>,
+}
+
+/// An index of `pethPsePortTable` (`pethPsePortGroupIndex` and
+/// `pethPsePortIndex`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoeRow {
+    pub group: u32,
+    pub port: u32,
 }
 
 /// One supply that ports are given power from (`Kind::PoeBudget`): a switch,
@@ -1212,6 +1226,7 @@ mod tests {
             let refused = serde_json::from_value::<PoePort>(nameless).unwrap_err();
             assert!(refused.to_string().contains("interface"), "{refused}");
         }
+        assert!(!Kind::Poe.empty_row().contains_key("row"));
         let written = serde_json::to_value(PoeBudget::default()).unwrap();
         assert_eq!(written["capacity_w"], json!(null));
         for kind in Kind::ALL {

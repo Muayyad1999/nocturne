@@ -494,6 +494,7 @@ async fn a_powered_port_served_by_net_snmp_is_one_row_of_the_standard_and_the_ma
         [json!({
             "interface": name, "enabled": true, "delivering": true, "class": 3,
             "drawn_w": 6.4, "allotted_w": null, "group": "1", "fault": "",
+            "row": {"group": 1, "port": 7},
         })]
     );
     assert_eq!(
@@ -502,4 +503,73 @@ async fn a_powered_port_served_by_net_snmp_is_one_row_of_the_standard_and_the_ma
             "group": "1", "capacity_w": 120.0, "allotted_w": null, "drawn_w": 7.0, "state": "on",
         })]
     );
+}
+
+/// The kernel's IPv4 routes: where to, by way of what, out of which
+/// interface. `/proc` has the addresses as the processor does.
+fn kernel_routes() -> BTreeSet<(String, String, String)> {
+    let address = |hex: &str| {
+        let bits = u32::from_str_radix(hex, 16).unwrap();
+        std::net::Ipv4Addr::from(bits.to_ne_bytes())
+    };
+    std::fs::read_to_string("/proc/net/route")
+        .unwrap_or_default()
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split_whitespace().collect();
+            let (to, mask) = (address(cells.get(1)?), address(cells.get(7)?));
+            let next_hop = address(cells.get(2)?);
+            let length = u32::from(mask).count_ones();
+            // Every device has these, and they lead nowhere.
+            if to.is_link_local() || to.is_loopback() || to.is_multicast() {
+                return None;
+            }
+            let next_hop = if next_hop.is_unspecified() {
+                String::new()
+            } else {
+                next_hop.to_string()
+            };
+            Some((format!("{to}/{length}"), next_hop, cells[0].to_string()))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_routes_of_this_machine_read_as_the_kernel_has_them_and_its_name_as_configured() {
+    let Some(agent) = start("") else { return };
+    let (app, id) = app_for(&agent).await;
+    let before = kernel_routes();
+    let Some(device) = collect_when_ready(&app, &id, json!(["routes", "facts"])).await else {
+        return;
+    };
+    let after = kernel_routes();
+    if before != after || before.is_empty() {
+        eprintln!("the routes of this machine are none or changing: nothing to compare");
+    } else {
+        assert!(
+            device["collected"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("routes")),
+            "{device}"
+        );
+        let read: BTreeSet<_> = rows(&app, &id, "routes")
+            .await
+            .iter()
+            .filter(|row| !text(row, "prefix").contains(':'))
+            .map(|row| {
+                (
+                    text(row, "prefix"),
+                    text(row, "next_hop"),
+                    text(row, "interface"),
+                )
+            })
+            .collect();
+        assert_eq!(read, before);
+    }
+
+    let facts = rows(&app, &id, "facts").await;
+    assert_eq!(text(&facts[0], "hostname"), "nocturne-tables");
+    assert_eq!(text(&facts[0], "serial"), "", "a computer's agent has none");
 }

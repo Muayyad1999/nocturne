@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_drivers::model::{PoeBudget, PoePort};
+use nocturne_drivers::model::{PoeBudget, PoePort, PoeRow};
 use nocturne_drivers::profile::{
     SnmpEntry, SnmpPoe, SnmpPoeRows, SnmpPoeState, SnmpPoeSupply, SnmpPoeWord,
 };
@@ -51,6 +51,8 @@ struct Said {
     class: Option<u32>,
     drawn_w: Option<f64>,
     allotted_w: Option<f64>,
+    /// Where the standard table says it, which is the one that is written to.
+    row: Option<PoeRow>,
 }
 
 impl Said {
@@ -75,6 +77,7 @@ impl Said {
         self.class = self.class.or(other.class);
         self.drawn_w = self.drawn_w.or(other.drawn_w);
         self.allotted_w = self.allotted_w.or(other.allotted_w);
+        self.row = self.row.or(other.row);
     }
 
     /// The row of an interface, with what the figures cannot mean left out.
@@ -101,6 +104,7 @@ impl Said {
             } else {
                 self.fault.to_string()
             },
+            row: self.row,
         }
     }
 }
@@ -136,8 +140,10 @@ impl Reader {
             }
         }
         rows.extend(standard.iter().filter_map(|row| {
-            let at = At::Port(numbered(&row.index)?);
-            Some((at, standard_port(row)))
+            let (group, port) = numbered(&row.index)?;
+            let mut said = standard_port(row);
+            said.row = group.map(|group| PoeRow { group, port });
+            Some((At::Port((group, port)), said))
         }));
         if rows.is_empty() {
             return Ok(None);

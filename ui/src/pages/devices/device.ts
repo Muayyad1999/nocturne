@@ -7,7 +7,7 @@
  */
 
 import type { StatusTone } from '@/design/tone';
-import type { DeviceRow, Kind, Transport } from '@/api/types/core';
+import { KINDS, type DeviceRow, type Kind, type Transport } from '@/api/types/core';
 
 /** A device's reachability as a tone and a word. `null` is unknown, never down. */
 export interface DeviceStatus {
@@ -109,6 +109,43 @@ export const KIND_DESCRIPTION: Record<Kind, string> = {
   poe: 'Which ports give power over Ethernet (PoE), how much, and why one gives none.',
   poe_budget: 'What the device can give to its ports in all, and how much of it is set aside.',
 };
+
+/**
+ * What an SNMP agent is asked for, whatever the make of the device
+ * (`snmp::KINDS` in the core). Health is read by the monitor and is not here.
+ */
+const SNMP_KINDS: readonly Kind[] = [
+  'facts',
+  'interfaces',
+  'neighbors',
+  'vlans',
+  'mac_table',
+  'arp',
+  'routes',
+  'inventory',
+  'poe',
+  'poe_budget',
+];
+
+/** Whether there is any way to read this device: a login, or an SNMP agent. */
+export function canCollect(device: Pick<DeviceRow, 'transport' | 'monitor'>): boolean {
+  return device.transport !== 'none' || device.monitor.snmp;
+}
+
+/**
+ * The kinds that can be read from a device: what its device type has commands
+ * for, and what its agent is asked for. `undefined` while neither is known.
+ */
+export function collectableKinds(
+  device: Pick<DeviceRow, 'transport' | 'monitor' | 'lab'>,
+  byCommand: readonly Kind[] | undefined,
+): Set<Kind> | undefined {
+  const overSnmp = device.monitor.snmp && !device.lab;
+  // Without a login no command of the device type will ever be sent.
+  if (device.transport === 'none') return new Set(overSnmp ? SNMP_KINDS : []);
+  if (!byCommand) return undefined;
+  return new Set(KINDS.filter((kind) => byCommand.includes(kind) || (overSnmp && SNMP_KINDS.includes(kind))));
+}
 
 /**
  * The text a device is searched by: the same fields the backend matches on,

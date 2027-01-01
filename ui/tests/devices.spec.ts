@@ -394,7 +394,7 @@ test.describe('one device', () => {
     // A Cisco IOS profile cannot read everything; the ones it cannot are said
     // to be impossible rather than merely missing.
     await expect(page.getByText('Never collected.').first()).toBeVisible();
-    await expect(page.getByText('This device type has no command for it.').first()).toBeVisible();
+    await expect(page.getByText('It cannot be read from this device.').first()).toBeVisible();
 
     await page.getByRole('tab', { name: 'Notes' }).click();
     await page

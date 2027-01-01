@@ -82,6 +82,18 @@ impl Setup {
             .collect()
     }
 
+    /// The row of the standard table each port was read from.
+    async fn standard_rows(&self) -> Vec<(String, Json)> {
+        let stored = self.stored("poe").await;
+        let rows = stored["rows"].as_array().unwrap();
+        rows.iter()
+            .map(|row| {
+                let port = row["interface"].as_str().unwrap().to_string();
+                (port, row.get("row").cloned().unwrap_or(Json::Null))
+            })
+            .collect()
+    }
+
     async fn no_power(&self) -> (String, String) {
         let outcome = self.collect(json!(["poe"])).await;
         assert_eq!(outcome["collected"], json!([]), "{outcome}");
@@ -158,6 +170,10 @@ async fn ciscos_own_table_has_the_watts_of_a_port_and_why_one_is_refused() {
             "{profile}"
         );
         assert_eq!(
+            setup.standard_rows().await[1].1,
+            json!({"group": 1, "port": 2})
+        );
+        assert_eq!(
             setup.budget().await,
             json!([{"group": "1", "capacity_w": 370.0, "allotted_w": 15.4, "drawn_w": 9.0, "state": "on"}]),
             "{profile}: what it can give, what is set aside, what is drawn"
@@ -231,6 +247,10 @@ async fn a_port_refused_for_want_of_power_is_told_from_one_that_somebody_switche
     setup.host.show(&mib);
     assert_eq!(setup.power().await, own);
     assert_eq!(setup.stored("poe").await.get("missing"), None);
+    // Which of them is which would have to be known to write to one.
+    for (port, row) in setup.standard_rows().await {
+        assert_eq!(row, Json::Null, "{port}");
+    }
 
     // The same rows where another seller of the kit has them.
     let moved: Vec<_> = mib
@@ -310,6 +330,10 @@ async fn in_a_stack_the_group_is_the_switch_the_port_is_in() {
             "Gi2/0/2: gives, draws ?, class 0, group 2",
         ]
     );
+    assert_eq!(
+        setup.standard_rows().await[2],
+        ("Gi2/0/1".to_string(), json!({"group": 2, "port": 1}))
+    );
     let budgets = setup.budget().await;
     let of = |row: &Json| {
         (
@@ -370,6 +394,11 @@ async fn a_table_numbered_by_the_port_alone_is_tied_to_the_names_on_the_front() 
             "gigabitEthernet 1/0/2 : copper: waits, draws 0 W, fault short_circuit",
             "gigabitEthernet 1/0/3 : copper: off, draws 0 W",
         ]
+    );
+    assert_eq!(
+        setup.standard_rows().await[0].1,
+        Json::Null,
+        "the maker's table alone has a row for it"
     );
     assert_eq!(
         setup.budget().await,
@@ -544,6 +573,12 @@ async fn power_stays_with_its_port_when_a_restart_numbers_the_interfaces_afresh(
     let mut after = setup.power().await;
     after.sort();
     assert_eq!(after, before);
+    assert!(
+        setup
+            .standard_rows()
+            .await
+            .contains(&("Gi1/0/1".to_string(), json!({"group": 1, "port": 1})))
+    );
 }
 
 #[tokio::test]
