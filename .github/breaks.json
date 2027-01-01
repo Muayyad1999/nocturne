@@ -1,0 +1,5 @@
+[
+{"name":"old spellings are dropped instead of moved","file":"crates/nocturne-app/src/connect/hostkeys.rs","old":"there.last_seen < known.last_seen)","new":"there.last_seen < known.last_seen && false)","test":"cargo test -p nocturne-app --lib -- hostkeys"},
+{"name":"a pipe is waited for","file":"crates/nocturne-server/src/vault_password.rs","old":"is_ok_and(|about| !about.is_file())","new":"is_ok_and(|about| about.is_dir())","test":"cargo test -p nocturne-server --lib -- vault_password"},
+{"name":"every key of a host is settled by trusting one","file":"crates/nocturne-app/src/connect/hostkeys.rs","old":"decided(&id, Some(&record.fingerprint))","new":"decided(&id, None)","test":"cargo test -p nocturne-app --lib -- hostkeys"}
+]
