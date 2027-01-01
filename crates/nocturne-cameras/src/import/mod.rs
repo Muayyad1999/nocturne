@@ -305,7 +305,6 @@ fn rows(
                     // The login in an address is a password of the list.
                     let cleaned = address::without_login(cell);
                     if cleaned.held_a_login {
-                        read.passwords += 1;
                         in_address = in_address.or_else(|| address::login_in(cell));
                     }
                     row.address = Some(cleaned.address);
@@ -313,7 +312,6 @@ fn rows(
                 Field::Stream => {
                     let cleaned = address::without_login(cell);
                     if cleaned.held_a_login {
-                        read.passwords += 1;
                         in_address = in_address.or_else(|| address::login_in(cell));
                     }
                     row.stream = Some(cleaned.address);
@@ -356,13 +354,11 @@ fn rows(
         }
         // A column made for it counts before what stood in an address.
         let login = match password {
-            Some(password) => {
-                read.passwords += 1;
-                Some((user.unwrap_or_default(), Zeroizing::new(password)))
-            }
+            Some(password) => Some((user.unwrap_or_default(), Zeroizing::new(password))),
             None => in_address,
         };
         if let Some((user, password)) = login {
+            read.passwords += 1;
             let known = logins
                 .iter()
                 .position(|login| login.user == user && login.password == password);

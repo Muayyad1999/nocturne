@@ -30,7 +30,7 @@ async fn a_list_from_a_spreadsheet_becomes_cameras_and_its_passwords_do_not() {
         .rpc("cameras.import.read", json!({"text": sheet()}))
         .await;
     assert!(!read.to_string().contains(MARKED), "{read:#}");
-    assert_eq!(read["passwords"], 4, "three cells and one in an address");
+    assert_eq!(read["passwords"], 3, "rows, and one of them has it twice");
     assert_eq!(read["columns"][5]["field"], "hangs_on");
     assert_eq!(read["columns"][9]["field"], "password");
     let rows = read["rows"].as_array().unwrap();

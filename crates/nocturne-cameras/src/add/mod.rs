@@ -1195,7 +1195,10 @@ async fn add(app: App, mut params: Params) -> AppResult<Value> {
         None => Vec::new(),
     };
     let title = match rows.len() {
-        0 => format!("Write down {} switches", params.boxes.len()),
+        0 => format!(
+            "Write down {}",
+            crate::say::count(params.boxes.len(), "switch", "switches")
+        ),
         1 => "Take in a camera".to_string(),
         many => format!("Take in {many} cameras"),
     };
@@ -1412,9 +1415,19 @@ fn take_in(
         let device_at = if fill.input == DeviceInput::default() {
             world.kept(&fill.device_id).device_at
         } else {
-            inventory::update(app, &fill.device_id, fill.input)?
-                .device
-                .updated_at
+            match inventory::update(app, &fill.device_id, fill.input) {
+                Ok(row) => row.device.updated_at,
+                // Those before it are in the inventory already: the step that
+                // takes them back has to be written all the same.
+                Err(err) => {
+                    ctx.warn(format!(
+                        "{}: {}",
+                        planner.called(&fill.device_id),
+                        err.message
+                    ));
+                    continue;
+                }
+            }
         };
         fill.camera.rev = at.max(world.camera(&fill.device_id).rev + 1);
         edits.append(&mut fill.edits);
