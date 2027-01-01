@@ -1,0 +1,37 @@
+[
+ {
+  "name": "the yearly plan is not offered by name",
+  "file": "ui/src/pages/isp/drafting.ts",
+  "old": "if (own) choices.push(own);",
+  "new": "if (own && own.label === '') choices.push(own);",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/drafting.test.ts"
+ },
+ {
+  "name": "a refusal loses its way on",
+  "file": "ui/src/pages/isp/drafting.ts",
+  "old": "'reason' in details",
+  "new": "'reasons' in details",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/drafting.test.ts"
+ },
+ {
+  "name": "what is billed past the last day is not mentioned",
+  "file": "ui/src/pages/isp/closing.ts",
+  "old": "if (plan.billed_to !== null && plan.billed_to > lastDay) {",
+  "new": "if (plan.billed_to !== null && plan.billed_to < lastDay) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/closing.test.ts"
+ },
+ {
+  "name": "a suspended customer stands among those with nothing to do",
+  "file": "ui/src/pages/isp/billing-rows.ts",
+  "old": "skip.code === 'billed' || skip.code === 'nothing'",
+  "new": "skip.code === 'billed' || skip.code === 'nothing' || skip.code === 'suspended'",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/billing-rows.test.ts"
+ },
+ {
+  "name": "the offer to round stays once it is switched on",
+  "file": "ui/src/pages/isp/RoundOffer.tsx",
+  "old": "if (draft === undefined ? step > 0 : draft.rounding !== null) return null;",
+  "new": "if (draft !== undefined && draft.rounding !== null) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/RoundOffer.test.tsx"
+ }
+]
