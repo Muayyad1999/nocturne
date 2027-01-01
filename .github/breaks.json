@@ -1,0 +1,156 @@
+[
+ {
+  "name": "an alert looked at before is shown as it was then",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "    void queryClient.invalidateQueries({ queryKey: rpcQueryKey('alerts.get', { id }), exact: true }, { cancelRefetch: false });",
+  "new": "    void queryClient;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "every opening asks twice",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "{ cancelRefetch: false }",
+  "new": "{ cancelRefetch: true }",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "repeats promise rings to what has no sound",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "  if (mute.length === reached.length) return",
+  "new": "  if (mute.length > reached.length) return",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the severities without a sound are not named",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "mute.length > 0 ?",
+  "new": "mute.length > 5 ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the filled time is marked too",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": " && !(oneEmpty && time !== '')",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "the days are blamed for a missing time",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "quiet.from !== quiet.to && !oneEmpty && ",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a deleted channel is named by its id",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "save.error.code === 'not_found'",
+  "new": "save.error.code === 'internal'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "an empty alert in the address opens a drawer",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "search.get('alert') || null",
+  "new": "search.get('alert')",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "the rule editor is silent about channels it could not read",
+  "file": "ui/src/pages/monitoring/RuleDrawer.tsx",
+  "old": "channels.isError && !channels.data",
+  "new": "channels.isError && channels.data",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "rules sort by the alphabet",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "severityRank(rule.severity)",
+  "new": "rule.severity",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "a cancelled question still sends the test",
+  "file": "ui/src/pages/monitoring/data.ts",
+  "old": "      if (!ok) return null;\n      await test",
+  "new": "      await test",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a failed test from the table says nothing",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "      toast.error('The test could not be sent', { description: error instanceof Error ? error.message : undefined });",
+  "new": "      void error;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "a stored never comes back as a ring every minute",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "    repeats: repeat_every_s > 0,",
+  "new": "    repeats: true,",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "days go out as they were ticked",
+  "file": "ui/src/pages/monitoring/channelForm.ts",
+  "old": "days: WEEKDAYS.filter((day) => quiet.days.includes(day))",
+  "new": "days: quiet.days",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/channelForm.test.ts"
+ },
+ {
+  "name": "a chosen floor is lost when the kind changes",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "chosenFloor ?? newFloor(kind)",
+  "new": "newFloor(kind)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "rows known before a failure are thrown away",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "(known || !query.isError) && children",
+  "new": "!query.isError && children",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "words of a URL when a screen channel is deleted",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "                        channel.kind === 'screen'\n                          ? 'Its sounds",
+  "new": "                        channel.kind !== 'screen'\n                          ? 'Its sounds",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "a webhook may be saved without its URL",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "(isWebhook && !willHaveSecret)}",
+  "new": "false}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "a switched-off channel reads as if it were on",
+  "file": "ui/src/pages/monitoring/Rules.tsx",
+  "old": "{!channel.enabled && <Badge tone=\"idle\">Off</Badge>}",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Rules.test.tsx"
+ },
+ {
+  "name": "the drawer opens the row's older copy",
+  "file": "ui/src/pages/monitoring/Alerts.tsx",
+  "old": "alerts.dataUpdatedAt > read.dataUpdatedAt",
+  "new": "alerts.dataUpdatedAt < read.dataUpdatedAt",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx"
+ },
+ {
+  "name": "a test that failed leaves the earlier success standing",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "    setScreenTested(null);\n    try",
+  "new": "    try",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ },
+ {
+  "name": "whoever turns critical off in quiet hours is not warned",
+  "file": "ui/src/pages/monitoring/ScreenChannelFields.tsx",
+  "old": "{quiet.keep === 'none' && (",
+  "new": "{quiet.keep === 'never' && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/ChannelDrawer.test.tsx"
+ }
+]
