@@ -25,6 +25,7 @@ import { PlacesSettings } from '@/pages/places/settings/PlacesSettings';
 import { Screen } from './Screen';
 import { Security } from './Security';
 import { availableSections, type SettingsSection } from './sections';
+import { Cameras } from './sections/cameras';
 import styles from './Settings.module.css';
 
 /** The sections this slice implements. Others are hidden until someone does. */
@@ -36,6 +37,7 @@ const BODIES: Record<string, () => React.ReactElement> = {
   'device-types': DeviceTypes,
   connections: Connections,
   places: PlacesSettings,
+  cameras: Cameras,
   about: About,
 };
 

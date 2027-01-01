@@ -88,6 +88,9 @@ pub fn stubs(builder: &mut AppBuilder) {
     builder
         .router
         .add("changes.create", |app: App, params: Value| async move {
+            if params["title"] == "Refused" {
+                return Err(nocturne_app::AppError::invalid("no such change"));
+            }
             let gate = app.state::<Gate>();
             if gate.hold_changes.load(Ordering::SeqCst) {
                 gate.pass().await;

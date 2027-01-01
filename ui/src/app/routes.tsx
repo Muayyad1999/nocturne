@@ -46,6 +46,7 @@ export function createAppRouter() {
         screen('places/*', () => import('@/pages/places')),
         screen('terminal', () => import('@/pages/terminal')),
         screen('topology', () => import('@/pages/topology')),
+        screen('cameras/*', () => import('@/pages/cameras')),
         screen('monitoring/:tab?', () => import('@/pages/monitoring')),
         screen('config/:tab?', () => import('@/pages/config')),
         screen('changes/:id?', () => import('@/pages/changes')),

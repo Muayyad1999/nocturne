@@ -1,0 +1,183 @@
+/* Adding cameras and writing where they hang. */
+
+.body,
+.panel,
+.fields,
+.options,
+.result {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.failed {
+  margin: 0;
+  color: var(--crit);
+}
+
+.notes {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.notes button {
+  flex: none;
+}
+
+.note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.drop[data-over] textarea {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.dropHint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  color: var(--text-2);
+}
+
+/* Out of sight until something is dragged here; then it lies over all of it,
+   because one browser engine hands a dropped file to nothing but this field. */
+.file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drop[data-over] .file {
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+}
+
+.columns,
+.boxes {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.columns legend,
+.boxes legend {
+  padding: 0 var(--sp-4);
+  font-weight: var(--fw-medium);
+}
+
+.columnList {
+  display: grid;
+  gap: var(--sp-8) var(--sp-12);
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.columnName {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.box {
+  display: grid;
+  align-items: center;
+  gap: var(--sp-6) var(--sp-8);
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr);
+}
+
+.box input:not([type]) {
+  height: 28px;
+  min-width: 0;
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font: inherit;
+}
+
+.box input:not([type]):focus {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.box input:disabled {
+  opacity: 0.5;
+}
+
+.resultRows {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
+}
+
+.resultCounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8) var(--sp-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refused {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.refused li {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .box {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

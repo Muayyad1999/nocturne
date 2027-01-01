@@ -130,6 +130,11 @@ test.describe('Terminal', () => {
     await expectOnScreen(page, 'FakeOS 1.0 console');
   }
 
+  /** A device's row in the list: not its open session, nor its entry among the recent ones. */
+  function deviceRow(page: Page, name: string): Locator {
+    return page.locator(`button[title^="${name} — "]`);
+  }
+
   // --------------------------------------------------------------- tests
 
   test('opens a session to a device and the device answers', async ({ page }) => {
@@ -526,6 +531,254 @@ test.describe('Terminal', () => {
     // It arrived as one paste, between the brackets, and nothing in it ran.
     await expect.poll(() => engine.device.bracketed).toEqual(['say HELD-ONE\rsay HELD-TWO\r']);
     expect(engine.device.said).toEqual([]);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  // The keyboard belongs to the session the text went to. These three press
+  // keys without clicking into the terminal first, which `typeInTerminal`
+  // does: a hand that has just pressed Paste is on the keyboard again.
+
+  test('a blank after a paste goes to the device, not to the button that pasted', async ({ page, context }) => {
+    const console = watchConsole(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await openDeviceSession(page);
+    const sheet = page.getByRole('dialog', { name: /Paste into SW1-LAB/ });
+
+    // The last line has no Enter behind it: it stands at the prompt, and what
+    // is typed next goes on with it.
+    await page.evaluate(() => navigator.clipboard.writeText('say BLANK-ONE\nsay BLANK'));
+    await page.getByRole('button', { name: 'Paste into this session' }).click();
+    await sheet.getByRole('button', { name: /^Paste anyway/ }).click();
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => engine.device.receivedWith('BLANK-ONE')).toBe('say BLANK-ONE\rsay BLANK');
+
+    await page.keyboard.press(' ');
+    await page.keyboard.type('TWO', { delay: 15 });
+    await page.keyboard.press('Enter');
+    await expect.poll(() => engine.device.receivedWith('BLANK-ONE')).toBe('say BLANK-ONE\rsay BLANK TWO\r');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(engine.device.said).toEqual(['say BLANK-ONE', 'say BLANK TWO']);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('Enter after a paste goes to the device, by whatever door the text came', async ({ page, context }) => {
+    const console = watchConsole(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await openDeviceSession(page);
+    const sheet = page.getByRole('dialog', { name: /Paste into SW1-LAB/ });
+    // Pressed with a key, the button has the focus, and a sheet gives it back
+    // there when it closes. A terminal keeps every key, Tab included, so the
+    // walk starts on the toolbar.
+    const pressPasteWithAKey = async () => {
+      await page.getByRole('button', { name: 'Find in scrollback' }).first().focus();
+      await tabTo(page, page.getByRole('button', { name: 'Paste into this session' }));
+      await page.keyboard.press('Enter');
+    };
+
+    await page.evaluate(() => navigator.clipboard.writeText('say ENTER-ONE\nsay ENTER-TWO\n'));
+    await pressPasteWithAKey();
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => engine.device.receivedWith('ENTER-ONE')).toBe('say ENTER-ONE\rsay ENTER-TWO\r');
+
+    // Two, because on the button the first would ask again and the second say yes.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => engine.device.receivedWith('ENTER-ONE')).toBe('say ENTER-ONE\rsay ENTER-TWO\r\r\r');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(engine.device.said).toEqual(['say ENTER-ONE', 'say ENTER-TWO']);
+
+    // One line that only reads goes without a question, and so without a
+    // sheet: the keyboard follows it just the same.
+    await page.evaluate(() => navigator.clipboard.writeText('show version'));
+    await pressPasteWithAKey();
+    await expect.poll(() => engine.device.receivedWith('ENTER-ONE')).toMatch(/\rshow version$/);
+    await page.keyboard.press('Enter');
+    await expectOnScreen(page, 'FakeOS Software, Version 1.0');
+    expect(engine.device.executed.filter((line) => line.startsWith('show version'))).toEqual(['show version']);
+
+    // Dropped on the terminal, with the keyboard still in the search field:
+    // after the yes it is in the terminal as well.
+    await page.getByLabel('Search devices').focus();
+    await page.evaluate(() => {
+      const screen = [...document.querySelectorAll('.xterm-screen')].find(
+        (element) => (element as HTMLElement).offsetParent !== null,
+      );
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', 'say DROP-ONE\nsay DROP');
+      for (const type of ['dragover', 'drop']) {
+        screen?.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      }
+    });
+    const drop = page.getByRole('dialog', { name: /Drop this text into SW1-LAB/ });
+    await expect(drop).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(drop).toBeHidden();
+    await expect.poll(() => engine.device.said).toContain('say DROP-ONE');
+    await page.keyboard.type(' TWO\r', { delay: 15 });
+    await expect.poll(() => engine.device.said).toEqual(['say ENTER-ONE', 'say ENTER-TWO', 'say DROP-ONE', 'say DROP TWO']);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a button of the toolbar does its work and leaves the keyboard in the terminal', async ({ page, context }) => {
+    const console = watchConsole(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await openDeviceSession(page);
+    await typeInTerminal(page, 'say BEFORE\r');
+    await expectOnScreen(page, '[BEFORE]');
+    engine.device.forget();
+
+    // A no to the question: nothing was sent, and the typing goes on where it was.
+    await page.evaluate(() => navigator.clipboard.writeText('say NEVER-ONE\nsay NEVER-TWO\n'));
+    await page.getByRole('button', { name: 'Paste into this session' }).click();
+    const sheet = page.getByRole('dialog', { name: /Paste into SW1-LAB/ });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await page.keyboard.type('say AFTER-NO\r', { delay: 15 });
+    await expectOnScreen(page, '[AFTER-NO]');
+
+    await page.getByRole('button', { name: 'Clear the screen' }).click();
+    await expect.poll(async () => (await screenText(page)).includes('[AFTER-NO]')).toBe(false);
+    await page.keyboard.type('say AFTER-CLEAR\r', { delay: 15 });
+    await expectOnScreen(page, '[AFTER-CLEAR]');
+
+    // Neither does one that is switched off: with one pane there is nothing to
+    // broadcast to. By force, because the button itself takes no click.
+    const broadcast = page.getByRole('button', { name: 'Broadcast' });
+    await expect(broadcast).toBeDisabled();
+    await broadcast.click({ force: true });
+    await page.keyboard.type('say AFTER-OFF\r', { delay: 15 });
+    await expectOnScreen(page, '[AFTER-OFF]');
+    expect(engine.device.said).toEqual(['say AFTER-NO', 'say AFTER-CLEAR', 'say AFTER-OFF']);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a double click opens one session', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await deviceRow(page, 'SW1-LAB').dblclick();
+    await expectOnScreen(page, 'FakeOS 1.0 console');
+    await expect(page.getByRole('tab', { name: /SW1-LAB/ })).toHaveCount(1);
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+
+    // An address typed by hand, and then its row among the recent ones, which
+    // belongs to no device that could be known to be dialled already.
+    const address = `127.0.0.1:${engine.device.port}`;
+    await page.getByLabel('Transport').selectOption('telnet');
+    await page.getByLabel('Host to connect to').fill(address);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect.poll(async () => (await engine.rpc<unknown[]>('terminal.list')).length).toBe(2);
+    await page
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name: 'Recent', exact: true }) })
+      .last()
+      .getByRole('button', { name: address })
+      .dblclick();
+    await expect(page.getByRole('tab')).toHaveCount(3);
+    // A second one would have been asked for at the same time as the first.
+    await page.waitForTimeout(500);
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(3);
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a device that is being dialled is not dialled again, and can be later', async ({ page }) => {
+    const console = watchConsole(page);
+    const second = await engine.rpc<{ id: string }>('devices.create', {
+      name: 'SW2-LAB',
+      address: '127.0.0.1',
+      port: engine.device.port,
+      transport: 'telnet',
+    });
+    const sessions = () => engine.rpc<{ id: string }[]>('terminal.list');
+    try {
+      await openApp(page, '/terminal', { backend: engine.backend });
+      const rows = [deviceRow(page, 'SW1-LAB'), deviceRow(page, 'SW2-LAB')] as const;
+      await expect(rows[1]).toBeVisible();
+      // Single clicks, all before a device has answered: a browser counts
+      // these as no double click. The second device is dialled meanwhile.
+      await page.evaluate(() => {
+        const row = (name: string) => document.querySelector<HTMLElement>(`button[title^="${name} — "]`);
+        for (const name of ['SW1-LAB', 'SW1-LAB', 'SW2-LAB', 'SW1-LAB']) row(name)?.click();
+      });
+      for (const row of rows) await expect(row.getByText('open', { exact: true })).toBeVisible();
+      expect(await sessions()).toHaveLength(2);
+
+      for (const session of await sessions()) await engine.rpc('terminal.close', { session_id: session.id });
+      for (const row of rows) await expect(row.getByText('open', { exact: true })).toHaveCount(0);
+      await rows[0].click();
+      await expect(rows[0].getByText('open', { exact: true })).toBeVisible();
+      expect(await sessions()).toHaveLength(1);
+    } finally {
+      await engine.rpc('devices.delete', { ids: [second.id] });
+    }
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a name and Enter open a session, or go to the one there is', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    const search = page.getByLabel('Search devices');
+    const row = deviceRow(page, 'SW1-LAB');
+    await expect(row).toBeVisible();
+
+    // Another name holds it too, further in, and is not the one that is meant.
+    const other = await engine.rpc<{ id: string }>('devices.create', {
+      name: 'OLD-SW1-LAB',
+      address: '192.0.2.77',
+      transport: 'telnet',
+    });
+    await expect(deviceRow(page, 'OLD-SW1-LAB')).toBeVisible();
+
+    // Enter in the empty field names no device, and opens none.
+    await search.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('sw1-l', { delay: 15 });
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(0);
+
+    await page.keyboard.press('Enter');
+    await expectOnScreen(page, 'FakeOS 1.0 console');
+    await expect(page.getByRole('tab', { name: /SW1-LAB/ })).toHaveCount(1);
+    await page.keyboard.type('say FROM-SEARCH\r', { delay: 15 });
+    await expectOnScreen(page, '[FROM-SEARCH]');
+
+    // The same again goes to that session.
+    await search.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('say SAME-ONE\r', { delay: 15 });
+    await expectOnScreen(page, '[SAME-ONE]');
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
+
+    await engine.rpc('devices.delete', { ids: [other.id] });
+    await expect(deviceRow(page, 'OLD-SW1-LAB')).toHaveCount(0);
+
+    // A name that is only like what was typed is listed and not opened.
+    await search.fill('slab');
+    await expect(row).toBeVisible();
+    await expect(page.getByText('No name holds “slab”.')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(search).toBeFocused();
+
+    // Down goes into the list, and up out of it again.
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(search).toBeFocused();
+
+    // And Enter on the row chooses it after all.
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('say CHOSEN\r', { delay: 15 });
+    await expectOnScreen(page, '[CHOSEN]');
+    expect(await engine.rpc<unknown[]>('terminal.list')).toHaveLength(1);
 
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
@@ -1456,6 +1709,9 @@ test.describe('Terminal', () => {
     await expect(sheet).toBeHidden();
     // The first line ran once (the console does not know it); the second is at the prompt.
     await expect.poll(() => engine.device.executed).toEqual(['SW1> say CLIP-ONE']);
+    // And the keyboard is there as well, not on the button that listed the clips.
+    await page.keyboard.press('Enter');
+    await expect.poll(() => engine.device.executed).toEqual(['SW1> say CLIP-ONE', '[CLIP-ONE]']);
 
     // A clip can become a snippet, or evidence that says who supplied it.
     await page.getByRole('button', { name: 'Clips, 1' }).click();
@@ -1536,6 +1792,22 @@ test.describe('Terminal', () => {
     // A clip can still be typed and saved as a snippet; keeping it needs evidence.
     await page.getByRole('button', { name: 'Clips', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Clips' })).toBeVisible();
+
+    // Two lines are worth a question, and after the yes the keyboard is in the
+    // terminal, also when the drawer was opened with a key.
+    await page.keyboard.press('Escape');
+    await typeInTerminal(page, '\r');
+    await engine.rpc('terminal.snippets.save', { name: 'Two lines', text: 'say ROAD-ONE\nsay ROAD' });
+    await page.getByRole('button', { name: 'Snippets' }).focus();
+    await page.keyboard.press('Enter');
+    await drawer.getByRole('button', { name: /Two lines/ }).first().click();
+    const sheet = page.getByRole('dialog', { name: /into SW1-LAB/ });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => engine.device.said).toContain('say ROAD-ONE');
+    await page.keyboard.type(' TWO\r', { delay: 15 });
+    await expect.poll(() => engine.device.said).toContain('say ROAD TWO');
 
     // And none of the withheld methods was so much as tried.
     expect(calls.called.filter(withheld)).toEqual([]);

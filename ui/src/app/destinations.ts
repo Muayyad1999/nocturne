@@ -5,6 +5,7 @@
 
 import {
   Activity,
+  Cctv,
   ClipboardList,
   FileCode,
   FlaskConical,
@@ -93,6 +94,15 @@ export const DESTINATIONS: readonly Destination[] = [
     icon: Waypoints,
     group: 'operate',
     keywords: ['map', 'links', 'neighbours', 'neighbors', 'lldp', 'cdp'],
+  },
+  {
+    id: 'cameras',
+    path: '/cameras',
+    label: 'Cameras',
+    icon: Cctv,
+    group: 'operate',
+    keywords: ['camera', 'video', 'recorder', 'nvr', 'cctv', 'surveillance'],
+    requires: 'cameras.list',
   },
   {
     id: 'monitoring',
