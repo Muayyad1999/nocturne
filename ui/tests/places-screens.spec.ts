@@ -254,7 +254,7 @@ test.describe('a campus', () => {
   });
 
   test('on a telephone every page fits its width, and one comes back to the tree', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 360, height: 780 });
     for (const route of ['/places', pageOf('b2a'), pageOf('b', '?tab=things'), pageOf('b2a', '?tab=about'), '/places/history', '/places/set', '/settings/places']) {
       await openApp(page, route, { backend, navCollapsed: true });
       await page.waitForTimeout(300);
@@ -267,5 +267,13 @@ test.describe('a campus', () => {
       });
       expect(over, route).toEqual([]);
     }
+    // What stands in front of a page is no wider than the telephone either.
+    await openApp(page, pageOf('b2a', `?tab=things&thing=gear:dev:${campus.devices['SW-02']}`), { backend, navCollapsed: true });
+    await expect(dialog(page).getByRole('button', { name: 'Place…' })).toBeVisible();
+    const sides = await dialog(page).getByRole('button').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => [left, right]));
+    expect(Math.min(...sides.map(([left]) => left ?? 0))).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...sides.map(([, right]) => right ?? 0))).toBeLessThanOrEqual(360);
+    const box = await dialog(page).boundingBox();
+    expect(Math.min(...sides.map(([left]) => left ?? 0))).toBeGreaterThan(box?.x ?? 0);
   });
 });

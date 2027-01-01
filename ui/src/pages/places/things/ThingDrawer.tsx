@@ -7,7 +7,7 @@ import { useRpc } from '@/api/hooks';
 import type { Gear, Ref } from '@/api/types/places/door';
 import type { HistoryPage } from '@/api/types/places/history';
 import type { PlacePage } from '@/api/types/places/tree';
-import { Button } from '@/design/Button';
+import { Button, IconButton } from '@/design/Button';
 import { Drawer } from '@/design/Drawer';
 import { ErrorState } from '@/design/ErrorState';
 import { Icon } from '@/design/Icon';
@@ -23,6 +23,7 @@ import { Known } from '../shared/Known';
 import { ownShown } from '../shared/OwnFields';
 import { GAP, type Places } from '../shared/places';
 import { StateText } from '../shared/state';
+import { useNarrow } from '../shared/useNarrow';
 import { useName, useSettings } from '../shared/useSettings';
 import { Name } from '../shared/Way';
 import { When } from '../shared/When';
@@ -42,6 +43,7 @@ export function ThingDrawer({ of, places, onClose, onPut }: ThingDrawerProps) {
   const page = useRpc<PlacePage>('places.get', { ref: of }, { invalidateOn: ['places.changed', 'devices.changed'] });
   const history = useRpc<HistoryPage>('places.history', { ref: of, limit: 8 }, { invalidateOn: ['places.changed'] });
   const settings = useSettings();
+  const isNarrow = useNarrow(480);
   const own = settings?.fields ?? [];
   const [isEditing, setEditing] = useState(false);
   const data = page.data;
@@ -88,6 +90,8 @@ export function ThingDrawer({ of, places, onClose, onPut }: ThingDrawerProps) {
       ]
     : [];
 
+  // Three buttons with words are wider than a telephone.
+  const keepOff = () => data && askPlace({ ask: 'keep_off', ref: of, name: data.name });
   return (
     <Drawer
       open
@@ -97,9 +101,13 @@ export function ThingDrawer({ of, places, onClose, onPut }: ThingDrawerProps) {
       footer={
         data && (
           <>
-            <Button icon={Hand} onClick={() => askPlace({ ask: 'keep_off', ref: of, name: data.name })}>
-              Do not touch…
-            </Button>
+            {isNarrow ? (
+              <IconButton icon={Hand} aria-label="Do not touch…" onClick={keepOff} />
+            ) : (
+              <Button icon={Hand} onClick={keepOff}>
+                Do not touch…
+              </Button>
+            )}
             <Button icon={PencilLine} onClick={() => setEditing(true)}>
               Edit
             </Button>
