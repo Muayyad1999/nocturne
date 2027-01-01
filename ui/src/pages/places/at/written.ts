@@ -89,13 +89,14 @@ export const joins = (found: ReadonlyMap<string, ThingRow>): Op[] =>
 export function beforehand(rows: readonly ThingRow[], isOne = false): string {
   const [first] = rows;
   if (!first) return '';
+  const stays = (its: string) => `${its} stay, and so does the place where none is given here.`;
   if (isOne) {
-    return `${apart(first.name)} is written down in Places already${first.place ? `, in ${apart(first.place.name)}` : ''}: it becomes this device and keeps its place and its cables.`;
+    return `${apart(first.name)} is written down in Places already${first.place ? `, in ${apart(first.place.name)}` : ''}: it becomes this device. ${stays('Its cables')}`;
   }
   const names = listed(rows.map((row) => row.name), 3);
   return rows.length === 1
-    ? `${names} is written down in Places already: that becomes the device and keeps its place and its cables.`
-    : `${rows.length} are written down in Places already, and become the devices with their places and cables: ${names}.`;
+    ? `${names} is written down in Places already and becomes that device. ${stays('Its cables')}`
+    : `${rows.length} are written down in Places already and become these devices: ${names}. ${stays('Their cables')}`;
 }
 
 /** Said after. */

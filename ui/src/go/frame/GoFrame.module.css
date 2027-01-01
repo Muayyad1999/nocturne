@@ -18,6 +18,11 @@
   --control-md: 48px;
 }
 
+/* And above the one large button, where a page has one: nobody waits for a message to go before calling. */
+:global(html[data-go]):has(.main) {
+  --statusbar-height: 136px;
+}
+
 :global(html[data-go]) :is(input, textarea, select) {
   font-size: 16px;
 }

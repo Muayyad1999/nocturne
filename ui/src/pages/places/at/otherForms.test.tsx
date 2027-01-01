@@ -249,7 +249,7 @@ describe('a list of devices with their places', () => {
   it('makes nothing twice of what is written down in Places, and says so before and after', async () => {
     writtenDown(byHand('SW-1'), byHand('SW-4'));
     await openWith();
-    expect(document.body.textContent).toContain('2 are written down in Places already, and become the devices with their places and cables: SW-1 and SW-4.');
+    expect(document.body.textContent).toContain('2 are written down in Places already and become these devices: SW-1 and SW-4. Their cables stay');
     answers['devices.list'] = () => rows.map((one, n) => deviceRow({ name: one.input.name ?? '', id: String(n + 1) }));
     click(byName('button', 'Import 4 devices'));
     await calm();
