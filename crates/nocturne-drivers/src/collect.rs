@@ -4767,6 +4767,44 @@ collect:
     }
 
     #[tokio::test]
+    async fn a_bridge_that_looks_at_no_tags_puts_nothing_in_a_vlan() {
+        // RouterOS prints the table and a `pvid=1` for it all the same.
+        let (registry, _) = Registry::builtin();
+        let platform = registry.get("mikrotik_routeros").unwrap();
+        let collector = Collector::new(registry.expressions());
+        for (filtering, listed, port_vlan) in [("yes", 2, Some(20)), ("no", 0, None)] {
+            let bridge = format!(" 0 R name=\"br1\" vlan-filtering={filtering} \n");
+            let mut device = Recorded::new()
+                .with(
+                    "/interface print detail",
+                    " 0 R name=\"ether2\" type=\"ether\" \n",
+                )
+                .with("/ip address print detail", "")
+                .with("/ipv6 address print detail", "")
+                .with("/interface vlan print detail", "")
+                .with("/interface bridge print detail", &bridge)
+                .with(
+                    "/interface bridge vlan print detail",
+                    " 0   bridge=br1 vlan-ids=10 tagged=ether2 untagged=\"\" \n",
+                )
+                .with(
+                    "/interface bridge port print detail",
+                    " 0   interface=ether2 bridge=br1 pvid=20 frame-types=admit-all \n",
+                );
+            let snapshot = collector
+                .collect(&mut device, &platform, &[Kind::Interfaces, Kind::Vlans])
+                .await;
+            assert_eq!(snapshot.problems, vec![], "{filtering}");
+            assert_eq!(snapshot.vlans.unwrap().len(), listed, "{filtering}");
+            assert_eq!(
+                snapshot.interfaces.unwrap()[0].vlan,
+                port_vlan,
+                "{filtering}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn the_bindings_of_ios_are_read_in_each_of_their_forms() {
         let (registry, _) = Registry::builtin();
         let platform = registry.get("cisco_ios").unwrap();

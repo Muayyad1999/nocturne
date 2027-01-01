@@ -532,16 +532,19 @@ async fn a_jump_host_is_signed_in_to_with_the_plain_name() {
 /// of its names, and a list one of them does not have is no failure.
 #[tokio::test]
 async fn a_real_router_is_read_whole_over_ssh() {
-    for (captures, prompt, leases) in [
+    for (captures, prompt, leases, unplaced) in [
         (
             "chr-7.16.2",
             "[admin@Kuliyya-\\D9\\83\\D9\\84\\D9\\8A\\D8\\A9] > ",
             14,
+            // The address of an interface whose name cannot be read back.
+            Some("the first `v,lan=5, 10.50.0.1/24`"),
         ),
         (
             "chr-6.49.17",
             "[admin@Kuliyya-\\D9\\83\\D9\\84\\D9\\8A\\D8\\A9] > ",
             13,
+            None,
         ),
     ] {
         let router = Router {
@@ -575,12 +578,22 @@ async fn a_real_router_is_read_whole_over_ssh() {
             .unwrap();
         let outcome = job.result.unwrap()["devices"][0].clone();
         // A virtual machine has no board to list. Everything else it has.
-        let problems = outcome["problems"].as_array().unwrap();
-        assert_eq!(problems.len(), 1, "{captures}: {outcome}");
+        let (boards, problems): (Vec<&Value>, Vec<&Value>) = outcome["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .partition(|problem| problem["kind"] == "inventory");
+        assert_eq!(boards.len(), 1, "{captures}: {outcome}");
+        assert_eq!(boards[0]["code"], "unsupported");
         assert_eq!(
-            (&problems[0]["kind"], &problems[0]["code"]),
-            (&json!("inventory"), &json!("unsupported"))
+            problems.len(),
+            usize::from(unplaced.is_some()),
+            "{captures}: {outcome}"
         );
+        if let Some(said) = unplaced {
+            let message = problems[0]["message"].as_str().unwrap();
+            assert!(message.contains(said), "{message}");
+        }
 
         let rows = async |kind: &str| {
             let found = app
