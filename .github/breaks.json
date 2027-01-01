@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a finding's own fix is prepared all the same",
+  "file": "crates/nocturne-insights/src/rpc.rs",
+  "old": "            && let Some(why) = platform.profile.config.why_not_computed()\n",
+  "new": "            && let Some(why) = platform.profile.config.why_not_computed().filter(|_| false)\n",
+  "test": "cargo test -p nocturne-insights --test rpc"
+ },
+ {
+  "name": "Junos lists have no order",
+  "file": "crates/nocturne-drivers/profiles/juniper_junos.yaml",
+  "old": "    - '^set security nat (?:source|destination|static) rule-set (?:\"[^\"]*\"|\\S+) rule (\"[^\"]*\"|\\S+)'\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- profile::"
+ },
+ {
+  "name": "a ping on Linux goes on for ever",
+  "file": "crates/nocturne-drivers/profiles/linux.yaml",
+  "old": "  ping: ping -c 4 {address}\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- profile::"
+ }
+]
