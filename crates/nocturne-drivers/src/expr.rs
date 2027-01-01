@@ -213,9 +213,32 @@ impl Compiled<'_> {
 /// expression evaluated against the same row.
 pub struct Context(Value);
 
+/// A variable that many contexts have, without a copy in each: another listing
+/// of the device, which a row of this one looks something up in.
+#[derive(Clone)]
+pub struct Shared(Value);
+
+impl Shared {
+    pub fn new(value: &serde_json::Value) -> Shared {
+        Shared(Value::from(Serde(value)))
+    }
+}
+
 impl Context {
     pub fn new(variables: &serde_json::Value) -> Context {
         Context(Value::from(Serde(variables)))
+    }
+
+    /// The same variables and some more; of two with one name the new one counts.
+    pub fn with(&self, more: impl IntoIterator<Item = (String, Shared)>) -> Context {
+        let mut all: Vec<(Value, Value)> = Vec::new();
+        for name in self.0.try_iter().into_iter().flatten() {
+            let value = self.0.get_item(&name).unwrap_or_default();
+            all.push((name, value));
+        }
+        let more = more.into_iter();
+        all.extend(more.map(|(name, Shared(value))| (Value::from(name), value)));
+        Context(Value::from_pairs(all))
     }
 }
 

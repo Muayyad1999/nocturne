@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::parse::COMMENT_MARK;
 use crate::profile::Platform;
 use crate::term::{Screen, Utf8Pieces};
 
@@ -360,7 +361,10 @@ impl CliSession {
     /// inside a word, which whoever puts the line together again has to know.
     pub async fn exec_verbatim(&mut self, command: &str) -> Result<CommandOutput, DriverError> {
         self.verbatim = self.platform.profile.cli.wraps_lines;
+        let mark = self.verbatim.then_some(COMMENT_MARK);
+        self.screen.free_text_behind(mark);
         let output = self.exec(command).await;
+        self.screen.free_text_behind(None);
         self.verbatim = false;
         output
     }
@@ -2252,7 +2256,8 @@ mod tests {
         let (registry, _) = crate::profile::Registry::builtin();
         let known: std::collections::BTreeSet<&str> = registry
             .platforms()
-            .filter(|platform| !platform.is_abstract())
+            // A camera is asked over its API and has no prompt.
+            .filter(|platform| !platform.is_abstract() && platform.profile.web.is_none())
             .map(|platform| platform.id())
             .collect();
         assert_eq!(

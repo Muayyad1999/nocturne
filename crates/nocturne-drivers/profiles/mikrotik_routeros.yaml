@@ -318,8 +318,14 @@ collect:
     # and means nothing there.
     - command: /interface bridge port print detail
       parser: kv
-      with: &bridges
-        bridges: {command: /interface bridge print detail, parser: kv, by: name}
+      with:
+        bridges: &bridges {command: /interface bridge print detail, parser: kv, by: name}
+        lists: &lists
+          command: /interface list print detail
+          parser: kv
+          by: name
+          # RouterOS before 6.36 has none.
+          none_if: ['^bad command name list\b']
       when: &port_of_a_filtering_bridge "'X' not in flags and bridges[bridge].vlan_filtering == 'yes'"
       map:
         name: interface
@@ -329,6 +335,11 @@ collect:
           'access' if frame_types == 'admit-only-untagged-and-priority-tagged'
           else ('trunk' if frame_types == 'admit-only-vlan-tagged' else none)
       merge_on: name
+      # The name may be that of a list of interfaces; each of them then has a
+      # port of its own beside this one, which the router made (D). `*1A` stands
+      # for an interface that is gone.
+      must_match: >-
+        'D' not in flags and interface not in lists and not interface is matching('^\*[0-9A-F]+$')
       optional: true
 
   neighbors:
@@ -354,9 +365,19 @@ collect:
         capabilities: system_caps
         protocol: discovered_by
 
+  # The names of interfaces are printed without quotes, and one with a blank and
+  # `word=` in it is cut there (`v lan=5` to `v`). So a name that no interface
+  # and no list has is not taken for a port: its line is named instead. An entry
+  # the router made itself (D) may be younger than the list of interfaces, and
+  # `*1A` is an interface that is gone.
   vlans:
     - command: /interface vlan print detail
       parser: kv
+      with:
+        known: &known {command: /interface print detail, parser: kv, by: name}
+      unread_if: >-
+        'D' not in flags and [interface]
+        | reject('in', known) | reject('matching', '^\*[0-9A-F]+$') | list
       map:
         id: vlan_id
         name: name
@@ -372,7 +393,13 @@ collect:
       parser: kv
       # RouterOS before 6.41 has no such table.
       none_if: ['^bad command name vlan\b']
-      with: *bridges
+      with:
+        bridges: *bridges
+        known: *known
+        lists: *lists
+      unread_if: >-
+        'D' not in flags and (tagged ~ ',' ~ untagged) | parts
+        | reject('in', known) | reject('in', lists) | reject('matching', '^\*[0-9A-F]+$') | list
       when: *port_of_a_filtering_bridge
       each: vlan_ids | numbers
       # `current-untagged` names what is in it by its `pvid` as well. In the
@@ -391,7 +418,13 @@ collect:
     # admits only frames with a tag.
     - command: /interface bridge port print detail
       parser: kv
-      with: *bridges
+      with:
+        bridges: *bridges
+        known: *known
+        lists: *lists
+      unread_if: >-
+        'D' not in flags and [interface]
+        | reject('in', known) | reject('in', lists) | reject('matching', '^\*[0-9A-F]+$') | list
       when: >-
         'X' not in flags and bridges[bridge].vlan_filtering == 'yes'
         and frame_types != 'admit-only-vlan-tagged'
@@ -440,9 +473,15 @@ collect:
       parser: kv
       # RouterOS 7 lists a route once for each next hop. RouterOS 6 lists it
       # once, with all of them in `gateway` and, in the same order, how each is
-      # doing in `gateway-status`.
+      # doing in `gateway-status`. An interface may have a comma in its name, so
+      # one status means one next hop, and several that are not as many as the
+      # parts of `gateway` cannot be told apart.
       each: &next_hops >-
-        gateway | parts if gateway_status else [gateway]
+        [gateway] if (gateway_status | parts | select('matching', '\s(?:reachable|unreachable|inactive|recursive)(?:\s|$)') | list | length) < 2
+        else gateway | parts
+      unread_if: &next_hops_mixed_up >-
+        (gateway_status | parts | select('matching', '\s(?:reachable|unreachable|inactive|recursive)(?:\s|$)') | list | length)
+        not in [0, 1, gateway | parts | length]
       map: &route
         # A disabled blackhole of RouterOS 7 is printed as
         # `dst-address=172.26.0.0/16 blackhole`, and a link's own network as
@@ -477,12 +516,16 @@ collect:
         active: >-
           'A' in flags and not (gateway_status | parts)[at] is matching('\s(?:unreachable|inactive)(?:\s|$)')
         # A gateway is an address, an address on an interface
-        # (`10.99.0.2%link-r5`), or the interface itself.
+        # (`10.99.0.2%link-r5`), or the interface itself. RouterOS 7 writes the
+        # routing table it is to be looked up in behind it (`10.99.0.2@main`,
+        # `ether1@main`); `<pppoe-someone@isp>` is a whole name, so what stands
+        # in front of the `@` has to be what the router says it came to.
         next_hop: >-
-          item | regex_search('^(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(?:%.*)?$')
+          item | regex_search('^(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(?:[%@].*)?$')
         interface: >-
-          item | regex_search('^[^%]*%(.+)$')
-          or (none if not item or item is matching('^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)$') else item)
+          (immediate_gw | regex_search('^(?:[^%]*%)?([^%]+)$') if immediate_gw and item is startingwith(immediate_gw ~ '@') else none)
+          or item | regex_search('^[^%]*%(.+)$')
+          or (none if not item or item is matching('^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(?:@.*)?$') else item)
           or immediate_gw | regex_search('^[^%]*%([^%]+)$')
           or (gateway_status | parts)[at]
              | regex_search('\s(?:reachable|recursive)\s+(?:via\s+)?(?:\d+(?:\.\d+){3}\s+)?(.+)$')
@@ -497,6 +540,7 @@ collect:
       # RouterOS 6 without the ipv6 package does not know the menu.
       none_if: ['^bad command name route\b']
       each: *next_hops
+      unread_if: *next_hops_mixed_up
       map: *route
 
   leases:

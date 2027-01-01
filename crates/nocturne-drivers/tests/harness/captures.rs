@@ -422,6 +422,8 @@ fn differ(path: &str, have: &Value, want: &Value, out: &mut Vec<String>) {
 /// mean something (`cli.wraps_lines`).
 fn as_received(platform: &Platform, bytes: &[u8]) -> String {
     let mut screen = Screen::new();
+    // What `CliSession::exec_verbatim` tells its screen.
+    screen.free_text_behind(platform.profile.cli.wraps_lines.then_some(";;;"));
     screen.feed(bytes);
     let whole = bytes.is_empty() || bytes.ends_with(b"\n");
     if !whole {

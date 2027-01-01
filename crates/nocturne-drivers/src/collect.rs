@@ -121,7 +121,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::expr::{Context, Expressions};
+use crate::expr::{Context, Expressions, Shared};
 use crate::ifname;
 use crate::model::{
     AddressPool, ArpEntry, Facts, Health, Interface, InventoryItem, Kind, Lease, MacEntry,
@@ -129,7 +129,7 @@ use crate::model::{
 };
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
-use crate::profile::{CollectStep, FoundSecret, InterfaceNames, Parser, Platform};
+use crate::profile::{CollectStep, FoundSecret, InterfaceNames, Parser, Platform, says_none};
 use crate::radio;
 use crate::session::{CliSession, DriverError};
 
@@ -457,9 +457,9 @@ pub struct Collector {
 #[derive(Default)]
 struct Mapped {
     rows: Vec<Row>,
-    /// Which of `rows` an earlier list must have (`must_match`), when the step
-    /// says it of any.
-    must_match: Vec<bool>,
+    /// The item behind each of `rows` that an earlier list must have
+    /// (`must_match`), as the device printed it, and `None` for any other.
+    must_match: Vec<Option<String>>,
     /// How many field expressions failed, and the first failure.
     field_errors: usize,
     first_field_error: Option<String>,
@@ -612,7 +612,7 @@ impl Collector {
             .map_or(true, |mapped| mapped.rows.iter().all(Row::is_empty));
         match said {
             Some(said) if nothing && radio::says_absent(step, &said) => Ok(Mapped::default()),
-            Some(said) if nothing && step.says_none(&said) => Ok(Mapped {
+            Some(said) if nothing && says_none(&step.none_if, &step.command, &said) => Ok(Mapped {
                 none: Some(said.trim().to_string()),
                 ..Mapped::default()
             }),
@@ -628,7 +628,11 @@ impl Collector {
         facts: Option<&Value>,
         lookups: &Row,
     ) -> Result<Mapped, String> {
-        let (parsed, unread) = parse_output(
+        let Parsed {
+            rows: parsed,
+            items,
+            unread,
+        } = parse_output(
             platform,
             &step.command,
             &step.parser,
@@ -655,6 +659,16 @@ impl Collector {
             .map(|condition| self.expressions.compile(condition))
             .transpose()
             .map_err(|err| format!("must_match: {err}"))?;
+        let unread_if = step
+            .unread_if
+            .as_deref()
+            .map(|condition| self.expressions.compile(condition))
+            .transpose()
+            .map_err(|err| format!("unread_if: {err}"))?;
+        let lookups: Vec<(String, Shared)> = lookups
+            .iter()
+            .map(|(name, listing)| (name.clone(), Shared::new(listing)))
+            .collect();
         let fields = step
             .map
             .iter()
@@ -672,89 +686,97 @@ impl Collector {
             first_unread: unread.into_iter().next(),
             ..Mapped::default()
         };
-        let mut items = Vec::with_capacity(parsed.len());
+        let mut said = items.into_iter();
         for (number, parsed_row) in parsed.into_iter().enumerate() {
-            let mut variables = variables(parsed_row, lower_case_aliases, facts);
-            if let Value::Object(variables) = &mut variables {
-                for (name, listing) in lookups {
-                    variables.insert(name.clone(), listing.clone());
-                }
-            }
-            let Some(each) = &each else {
-                items.push((number, variables));
-                continue;
+            let at_row = |what: &str, err| format!("{what}: {err} (row {})", number + 1);
+            let said = said.next().unwrap_or_default();
+            let variables = variables(parsed_row, lower_case_aliases, facts);
+            // Converted once: a line can stand for four thousand VLANs, and
+            // a listing it looks things up in can be long.
+            let whole = Context::new(&variables).with(lookups.iter().cloned());
+            // Of a row that `when` keeps, and once: nothing in it is about one
+            // item of `each`.
+            let mut makes_no_sense = None;
+            let list = match &each {
+                Some(each) => each
+                    .eval(&whole)
+                    .map(meaningful)
+                    .map_err(|err| at_row("each", err))?,
+                None => None,
             };
-            let list = each
-                .eval(&Context::new(&variables))
-                .map_err(|err| format!("each: {err} (row {})", number + 1))?;
-            let list = match meaningful(list) {
-                None => {
-                    items.push((number, variables));
+            let contexts: Box<dyn Iterator<Item = Context>> = match list {
+                None => Box::new(std::iter::once(whole)),
+                Some(Value::Array(list)) => {
+                    Box::new(list.into_iter().enumerate().map(move |(at, item)| {
+                        whole.with([
+                            ("item".to_string(), Shared::new(&item)),
+                            ("at".to_string(), Shared::new(&at.into())),
+                        ])
+                    }))
+                }
+                Some(other) => return Err(at_row("each", format!("this is no list: {other}"))),
+            };
+            for context in contexts {
+                if let Some(when) = &when
+                    && !when.truthy(&context).map_err(|err| at_row("when", err))?
+                {
+                    mapped.left_out = true;
                     continue;
                 }
-                Some(Value::Array(list)) => list,
-                Some(other) => {
-                    return Err(format!(
-                        "each: this is no list: {other} (row {})",
-                        number + 1
-                    ));
+                if let Some(condition) = &unread_if {
+                    let first = makes_no_sense.is_none();
+                    let truth = match makes_no_sense {
+                        Some(truth) => truth,
+                        None => condition
+                            .truthy(&context)
+                            .map_err(|err| at_row("unread_if", err))?,
+                    };
+                    makes_no_sense = Some(truth);
+                    if truth {
+                        mapped.left_out = true;
+                        if first {
+                            mapped.unread += 1;
+                            mapped.first_unread.get_or_insert_with(|| said.clone());
+                        }
+                        continue;
+                    }
                 }
-            };
-            for (at, item) in list.into_iter().enumerate() {
-                let mut variables = variables.clone();
-                if let Value::Object(variables) = &mut variables {
-                    variables.insert("item".into(), item);
-                    variables.insert("at".into(), at.into());
+                let must = match &must_match {
+                    Some(condition) => condition
+                        .truthy(&context)
+                        .map_err(|err| at_row("must_match", err))?,
+                    None => false,
+                };
+                let mut row = Row::new();
+                if fields.is_empty()
+                    && let Value::Object(variables) = &variables
+                {
+                    let own = variables.iter().filter(|(name, value)| {
+                        !matches!(name.as_str(), "row" | "facts") && !is_blank(value)
+                    });
+                    row.extend(own.map(|(name, value)| (name.clone(), value.clone())));
                 }
-                items.push((number, variables));
-            }
-        }
-        for (number, variables) in items {
-            let context = Context::new(&variables);
-            if let Some(when) = &when
-                && !when
-                    .truthy(&context)
-                    .map_err(|err| format!("when: {err} (row {})", number + 1))?
-            {
-                mapped.left_out = true;
-                continue;
-            }
-            let must = match &must_match {
-                Some(condition) => condition
-                    .truthy(&context)
-                    .map_err(|err| format!("must_match: {err} (row {})", number + 1))?,
-                None => false,
-            };
-            let mut row = Row::new();
-            if fields.is_empty()
-                && let Value::Object(variables) = variables
-            {
-                row.extend(variables.into_iter().filter(|(name, value)| {
-                    !matches!(name.as_str(), "row" | "facts")
-                        && !lookups.contains_key(name)
-                        && !is_blank(value)
-                }));
-            }
-            for (field, expression) in &fields {
-                match expression.eval(&context) {
-                    Ok(value) => {
-                        if let Some(value) = meaningful(value) {
-                            set_path(&mut row, field, value);
+                for (field, expression) in &fields {
+                    match expression.eval(&context) {
+                        Ok(value) => {
+                            if let Some(value) = meaningful(value) {
+                                set_path(&mut row, field, value);
+                            }
+                        }
+                        Err(err) => {
+                            mapped.field_errors += 1;
+                            mapped.first_field_error.get_or_insert_with(|| {
+                                format!("map.{field}: {err} (row {})", number + 1)
+                            });
                         }
                     }
-                    Err(err) => {
-                        mapped.field_errors += 1;
-                        mapped.first_field_error.get_or_insert_with(|| {
-                            format!("map.{field}: {err} (row {})", number + 1)
-                        });
-                    }
                 }
-            }
-            // What is listed is there, whether or not anything of it was
-            // found: the model refuses such a row, and it is counted.
-            if !row.is_empty() || step.lists_stack().is_some() {
-                mapped.rows.push(row);
-                mapped.must_match.push(must);
+                // What is listed is there, whether or not anything of it was
+                // found: the model refuses such a row, and it is counted.
+                if !row.is_empty() || step.lists_stack().is_some() {
+                    mapped.rows.push(row);
+                    mapped.must_match.push(must.then(|| said.clone()));
+                }
             }
         }
         Ok(mapped)
@@ -923,7 +945,18 @@ impl Collector {
             let started = Instant::now();
             let answer = outputs.get(platform, command).await;
             let outcome = match outputs.lookups(platform, step, &answer).await {
-                Ok(lookups) => self.read(platform, step, answer, facts, &lookups),
+                Ok(lookups) => {
+                    for (command, unread, first) in lookups.unread {
+                        let first = outputs.quote(platform, &first);
+                        let lines = plural(unread, "line");
+                        let said = format!("`{command}`: {lines}, the first `{first}`");
+                        // The listing of several steps is said once.
+                        if !skipped_lines.contains(&said) {
+                            skipped_lines.push(said);
+                        }
+                    }
+                    self.read(platform, step, answer, facts, &lookups.listings)
+                }
                 Err(error) => Err(error),
             };
             report.elapsed_ms = started.elapsed().as_millis() as u64;
@@ -938,7 +971,7 @@ impl Collector {
                         skipped_lines.push(format!(
                             "`{command}`: {}, the first `{}`",
                             plural(mapped.unread, "line"),
-                            beginning(&first, LINE_LIMIT)
+                            outputs.quote(platform, &first)
                         ));
                     }
                     for row in &mut mapped.rows {
@@ -996,12 +1029,18 @@ impl Collector {
                             .filter(|(_, stack)| **stack == step.stack.as_deref())
                             .map(|(row, _)| row)
                             .collect();
-                        let must: Vec<Row> = mapped
+                        let of = |row: &Row| -> String {
+                            let keys: Vec<_> = keys.iter().map(|key| row.get(*key)).collect();
+                            format!("{keys:?}")
+                        };
+                        // By their keys, because the rows of one key that match
+                        // nothing are made one.
+                        let must: HashMap<String, String> = mapped
                             .rows
                             .iter()
-                            .zip(&mapped.must_match)
-                            .filter(|(_, must)| **must)
-                            .map(|(row, _)| row.clone())
+                            .zip(&mut mapped.must_match)
+                            .rev()
+                            .filter_map(|(row, said)| Some((of(row), said.take()?)))
                             .collect();
                         let Merged {
                             merged,
@@ -1012,25 +1051,25 @@ impl Collector {
                             rows.extend(unmatched);
                             stacks.resize(rows.len(), step.stack.as_deref());
                             created = true;
-                        } else if merged > 0 {
-                            // Alike in every key: the rows of one key were made
-                            // one, and what else it holds may be another's.
+                        } else if step.must_match.is_some() {
                             let strays: Vec<&Row> = unmatched
                                 .iter()
-                                .filter(|left| {
-                                    must.iter().any(|row| {
-                                        keys.iter().all(|key| row.get(*key) == left.get(*key))
-                                    })
-                                })
+                                .filter(|left| must.contains_key(&of(left)))
                                 .collect();
                             if let Some(first) = strays.first() {
+                                // Only a listing has items; of anything else,
+                                // what was read of it.
+                                let said = match must.get(&of(first)) {
+                                    Some(said) if !said.is_empty() => said.clone(),
+                                    _ => spoken(first),
+                                };
                                 homeless.push(format!(
                                     "`{command}`: {} under no `{key}` that was listed, the first `{}`",
-                                    plural(strays.len(), "row"),
-                                    beginning(&spoken(first), LINE_LIMIT)
+                                    plural(strays.len(), "item"),
+                                    outputs.quote(platform, &said)
                                 ));
                             }
-                        } else if offered > 0 {
+                        } else if merged == 0 && offered > 0 {
                             unmerged.push(format!(
                                 "`{command}` read {} but none of them matched an existing row on `{key}`",
                                 plural(offered, "row")
@@ -1511,6 +1550,15 @@ impl From<String> for Failure {
     }
 }
 
+/// What a step looks things up in.
+#[derive(Default)]
+struct Lookups {
+    /// By the name the step knows it by, its rows by the value they are found by.
+    listings: Row,
+    /// A command of which not every line could be read, how many, and the first.
+    unread: Vec<(String, usize, String)>,
+}
+
 /// Runs each command once and remembers what it printed.
 struct Outputs<'a> {
     runner: &'a mut dyn Runner,
@@ -1529,6 +1577,13 @@ impl Outputs<'_> {
         Secrets::of(platform, printed)
     }
 
+    /// A line of the device for a message: without its secrets, which would no
+    /// longer be known for what they are once the line is cut.
+    fn quote(&self, platform: &Platform, line: &str) -> String {
+        let line = self.secrets(platform).hide(line);
+        beginning(&line, LINE_LIMIT).to_string()
+    }
+
     /// The first line with something on it that a command printed.
     fn first_line(&self, command: &str) -> Option<&str> {
         let output = self.cache.get(command)?.as_ref().ok()?;
@@ -1543,8 +1598,8 @@ impl Outputs<'_> {
         platform: &Platform,
         step: &CollectStep,
         answer: &Result<String, Failure>,
-    ) -> Result<Row, String> {
-        let mut lookups = Row::new();
+    ) -> Result<Lookups, String> {
+        let mut lookups = Lookups::default();
         if answer
             .as_ref()
             .map_or(true, |output| output.trim().is_empty())
@@ -1554,19 +1609,39 @@ impl Outputs<'_> {
         for (name, lookup) in &step.with {
             let command = lookup.command.trim();
             let described = |error: String| format!("`{command}`, which it needs: {error}");
-            let output = self
-                .get(platform, command)
-                .await
-                .map_err(|failure| described(failure.message))?;
-            let (rows, _) = parse_output(platform, command, &lookup.parser, false, &output)
-                .map_err(described)?;
             let mut listing = Row::new();
-            for row in rows {
+            let answer = self.get(platform, command).await;
+            let said = match &answer {
+                Ok(output) => Some(output.as_str()),
+                Err(failure) => failure.refusal.as_deref(),
+            };
+            if said.is_some_and(|said| says_none(&lookup.none_if, command, said)) {
+                lookups
+                    .listings
+                    .insert(name.clone(), Value::Object(listing));
+                continue;
+            }
+            let output = answer.map_err(|failure| described(failure.message))?;
+            let parsed = parse_output(platform, command, &lookup.parser, false, &output)
+                .map_err(described)?;
+            // What is looked up in it would not be there, and whoever asks
+            // cannot tell that from a device that does not have it.
+            if let Some(first) = parsed.unread.first() {
+                if parsed.rows.is_empty() {
+                    let first = self.quote(platform, first);
+                    return Err(described(format!("this is no listing: `{first}`")));
+                }
+                let unread = (command.to_string(), parsed.unread.len(), first.clone());
+                lookups.unread.push(unread);
+            }
+            for row in parsed.rows {
                 if let Some(key) = row.get(&lookup.by).map(key_text) {
                     listing.entry(key).or_insert(Value::Object(row));
                 }
             }
-            lookups.insert(name.clone(), Value::Object(listing));
+            lookups
+                .listings
+                .insert(name.clone(), Value::Object(listing));
         }
         Ok(lookups)
     }
@@ -1628,15 +1703,25 @@ impl Outputs<'_> {
     }
 }
 
-/// The rows a parser reads from what a command printed, and the lines it could
-/// place in none of them. `lists_radios`: no rows mean that there is no radio.
+/// What a parser makes of the output of a command.
+#[derive(Default)]
+struct Parsed {
+    rows: Vec<Row>,
+    /// Each of the rows as the device printed it, from a parser that can say.
+    items: Vec<String>,
+    /// The lines it could place in none of them.
+    unread: Vec<String>,
+}
+
+/// Read what a command printed. `lists_radios`: no rows mean that there is no
+/// radio.
 fn parse_output(
     platform: &Platform,
     command: &str,
     parser: &Parser,
     lists_radios: bool,
     output: &str,
-) -> Result<(Vec<Row>, Vec<String>), String> {
+) -> Result<Parsed, String> {
     let rows = match parser {
         Parser::Ntc(name) => parse::parse_ntc(
             platform.profile.ntc_platform.as_deref(),
@@ -1651,7 +1736,11 @@ fn parse_output(
         Parser::Kv => {
             let listing = parse::read_kv(output);
             if !listing.rows.is_empty() {
-                return Ok((listing.rows, listing.unread));
+                return Ok(Parsed {
+                    rows: listing.rows,
+                    items: listing.items,
+                    unread: listing.unread,
+                });
             }
             // No rows from a listing that does list something: it is printed
             // in a form this parser does not read (a table). That is a read
@@ -1667,14 +1756,22 @@ fn parse_output(
                 Some(line) if lists_radios => Err(format!(
                     "the device answered something that is neither a listing nor one of the step's `absent` answers: {line}"
                 )),
-                _ => return Ok((listing.rows, listing.unread)),
+                _ => {
+                    return Ok(Parsed {
+                        unread: listing.unread,
+                        ..Parsed::default()
+                    });
+                }
             }
         }
         Parser::Colon => Ok(parse::parse_colon(output)),
         Parser::Json(path) => parse::parse_json(output, path),
         Parser::Raw => Ok(parse::parse_raw(output)),
     };
-    rows.map(|rows| (rows, Vec::new()))
+    rows.map(|rows| Parsed {
+        rows,
+        ..Parsed::default()
+    })
 }
 
 /// The variables a step's expressions see for one parsed row.
@@ -2398,8 +2495,105 @@ collect:
         assert_eq!(snapshot.problems[0].code, ProblemCode::Partial);
         assert_eq!(
             snapshot.problems[0].message,
-            "what was read belongs to nothing that was listed, so it is missing: `show addresses`: 1 row under no `name` that was listed, the first `v,lan, 10.50.0.1/24`"
+            "what was read belongs to nothing that was listed, so it is missing: `show addresses`: 1 item under no `name` that was listed, the first `2 address=10.50.0.1/24 port=v,lan`"
         );
+    }
+
+    /// Names that the listing cannot be asked about one by one: `known` is the
+    /// list of them, and a second one that not every device has.
+    const NAMES: &str = r#"
+id: lister
+name: Lister
+policy:
+  read_only: ['^show\b']
+config:
+  secrets: ['\bkey="(?P<secret>[^"]*)"']
+collect:
+  vlans:
+    - command: show entries
+      parser: kv
+      with:
+        known: {command: show ports, parser: kv, by: name}
+        groups: {command: show groups, parser: kv, by: name, none_if: ['^bad command name groups\b']}
+      when: "'X' not in flags"
+      unread_if: "ports | parts | reject('in', known) | reject('in', groups) | list"
+      each: ids | numbers
+      map: {id: item, tagged: ports | parts}
+"#;
+
+    async fn entries(groups: &str, entries: &str) -> Snapshot {
+        let mut registry = Registry::empty();
+        let platform = registry.add(NAMES, Origin::Builtin).unwrap();
+        let mut device = Recorded::new()
+            .with("show ports", " 0   name=\"e1\" \n 1   name=\"e2\" \n")
+            .with("show groups", groups)
+            .with("show entries", entries);
+        Collector::new(registry.expressions())
+            .collect(&mut device, &platform, &[Kind::Vlans])
+            .await
+    }
+
+    #[tokio::test]
+    async fn an_item_that_makes_no_sense_is_left_out_and_quoted_once() {
+        let groups = " 0   name=\"office\" \n";
+        let snapshot = entries(
+            groups,
+            " 0   ids=5-9 ports=e1,office \n 1   ids=10-4000 ports=e1,v lan=5 x \n 2 X ids=7 ports=nobody \n",
+        )
+        .await;
+        let ids: Vec<_> = snapshot.vlans.unwrap().iter().map(|vlan| vlan.id).collect();
+        assert_eq!(ids, [5, 6, 7, 8, 9].map(Some));
+        assert_eq!(snapshot.problems.len(), 1, "{:?}", snapshot.problems);
+        assert_eq!(snapshot.problems[0].code, ProblemCode::Partial);
+        // One line, although it stands for four thousand VLANs, and none for
+        // what is switched off.
+        let said = "`show entries`: 1 line, the first `1 ids=10-4000 ports=e1,v lan=5 x`";
+        let message = &snapshot.problems[0].message;
+        assert!(message.contains(said), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_listing_the_device_does_not_have_is_empty_and_any_other_refusal_is_a_failure() {
+        let listed = " 0   ids=5 ports=e1 \n 1   ids=6 ports=office \n";
+        let snapshot = entries("bad command name groups (line 1 column 6)", listed).await;
+        assert_eq!(snapshot.vlans.unwrap().len(), 1);
+        let message = &snapshot.problems[0].message;
+        assert!(message.contains("`1 ids=6 ports=office`"), "{message}");
+
+        let snapshot = entries("not enough permissions (9)", listed).await;
+        assert_eq!(snapshot.vlans, None);
+        assert_eq!(snapshot.problems[0].code, ProblemCode::Failed);
+        let message = &snapshot.problems[0].message;
+        let said =
+            "`show groups`, which it needs: this is no listing: `not enough permissions (9)`";
+        assert!(message.contains(said), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_line_that_could_not_be_read_where_names_are_looked_up_is_named() {
+        let groups = "something else \n 0   name=\"office\" \n";
+        let snapshot = entries(groups, " 0   ids=5 ports=e1,office \n").await;
+        assert_eq!(snapshot.vlans.unwrap().len(), 1);
+        assert_eq!(snapshot.problems.len(), 1, "{:?}", snapshot.problems);
+        assert_eq!(snapshot.problems[0].code, ProblemCode::Partial);
+        let message = &snapshot.problems[0].message;
+        let said = "`show groups`: 1 line, the first `something else`";
+        assert!(message.contains(said), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_secret_at_the_place_where_a_quoted_line_is_cut_is_hidden_whole() {
+        for before in 150..=200 {
+            let note = "n".repeat(before - " 0   ids=5 ports=nobody note= key=\"".len());
+            let line =
+                format!(" 0   ids=5 ports=nobody note={note} key=\"correct-horse-battery\" \n");
+            let snapshot = entries("", &line).await;
+            let message = &snapshot.problems[0].message;
+            assert!(message.contains("`0 ids=5"), "{message}");
+            for piece in ["corr", "orse", "batt"] {
+                assert!(!message.contains(piece), "{before}: {message}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -4710,8 +4904,6 @@ collect:
         );
     }
 
-    /// Written by hand from the forms Cisco documents for IOS and IOS XE, and
-    /// the one a lab router prints. No real device was asked.
     #[tokio::test]
     async fn a_port_that_admits_only_tagged_frames_is_in_no_vlan_without_a_tag() {
         // The listings of the whole router beside the profile (7.16.2), with
@@ -4733,12 +4925,19 @@ collect:
             "pvid=30 frame-types=admit-only-vlan-tagged",
         );
         assert_ne!(ports, tagged_only);
+        // Its console cut a letter in two.
+        let interfaces = String::from_utf8_lossy(include_bytes!(
+            "../tests/profiles/mikrotik_routeros/captures/chr-7.16.2/interface_print_detail.txt"
+        ))
+        .replace("\r\n", "\n");
         for (ports, untagged) in [(ports, true), (tagged_only.as_str(), false)] {
             let mut device = Recorded::new()
                 .with(
                     "/interface vlan print detail",
                     listed!("interface_vlan_print_detail.txt"),
                 )
+                .with("/interface print detail", &interfaces)
+                .with("/interface list print detail", "")
                 .with(
                     "/interface bridge print detail",
                     "0 R name=\"br-campus\" vlan-filtering=yes \n",
@@ -4782,6 +4981,11 @@ collect:
                 .with("/ip address print detail", "")
                 .with("/ipv6 address print detail", "")
                 .with("/interface vlan print detail", "")
+                // What RouterOS before 6.36 says, which has no such lists.
+                .with(
+                    "/interface list print detail",
+                    "bad command name list (line 1 column 12)",
+                )
                 .with("/interface bridge print detail", &bridge)
                 .with(
                     "/interface bridge vlan print detail",
@@ -4804,6 +5008,8 @@ collect:
         }
     }
 
+    /// Written by hand from the forms Cisco documents for IOS and IOS XE, and
+    /// the one a lab router prints. No real device was asked.
     #[tokio::test]
     async fn the_bindings_of_ios_are_read_in_each_of_their_forms() {
         let (registry, _) = Registry::builtin();

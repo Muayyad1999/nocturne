@@ -42,6 +42,9 @@ pub fn field_name(raw: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
     pub rows: Vec<Row>,
+    /// Each of the rows as the device printed it, without its comment and with
+    /// its broken lines put together: what to quote when one makes no sense.
+    pub items: Vec<String>,
     /// Lines, as the device printed them, that are no part of any row: an item
     /// in a form this parser does not know, or text outside of all items.
     pub unread: Vec<String>,
@@ -128,7 +131,7 @@ pub fn read_kv(output: &str) -> Listing {
             Head::Unknown => listing.unread.push(line.trim_end().to_string()),
             Head::None => match items.last_mut() {
                 // A comment on a line of its own announces the next item.
-                _ if trimmed.starts_with(";;;") => {
+                _ if trimmed.starts_with(COMMENT_MARK) => {
                     pending_comment = comment_text(trimmed).to_string();
                 }
                 // Left of where the item's properties begin there are none.
@@ -140,6 +143,9 @@ pub fn read_kv(output: &str) -> Listing {
 
     for item in items {
         let Scanned { pairs, rest } = scan_pairs(&item.body);
+        let words = [&item.index, &item.flags, item.body.trim_end()];
+        let words = words.into_iter().filter(|word| !word.is_empty());
+        let printed = words.collect::<Vec<_>>().join(" ");
         // No property at all: a number on a line of its own, or a comment
         // without the item it is about.
         if pairs.is_empty() {
@@ -176,6 +182,7 @@ pub fn read_kv(output: &str) -> Listing {
         };
         row.insert("comments".into(), Value::Array(lines));
         listing.rows.push(row);
+        listing.items.push(printed);
     }
     listing
 }
@@ -279,7 +286,10 @@ struct Item {
 
 /// The narrowest console there is has 80 columns, and RouterOS breaks a line at
 /// the last one but one. A shorter line did not end at the edge.
-const NARROWEST_CUT: usize = 79;
+pub(crate) const NARROWEST_CUT: usize = 79;
+
+/// What RouterOS puts in front of a comment.
+pub(crate) const COMMENT_MARK: &str = ";;;";
 
 impl Item {
     /// A line after the first one, while the item has shown only its comment.
@@ -291,7 +301,7 @@ impl Item {
             self.push(line, exact);
             return;
         }
-        if begins && text.starts_with(";;;") {
+        if begins && text.starts_with(COMMENT_MARK) {
             self.comments.push(comment_text(text).to_string());
         } else if let Some(comment) = self.comments.last_mut() {
             // Before RouterOS 6.49 what somebody typed on several lines was
@@ -337,7 +347,7 @@ impl Head {
         let numbered = at <= 1 && first.chars().all(|c| c.is_ascii_digit());
         let (index, rest) = if numbered { (first, rest) } else { ("", text) };
         let (flags, rest) = split_flags(rest);
-        let begins = rest.starts_with(";;;") || starts_with_pair(rest);
+        let begins = rest.starts_with(COMMENT_MARK) || starts_with_pair(rest);
         if numbered {
             if !begins && !rest.is_empty() {
                 return Head::Unknown;
@@ -353,7 +363,7 @@ impl Head {
             }
         }
         let shift = index.len().saturating_sub(2);
-        let comment = rest.starts_with(";;;");
+        let comment = rest.starts_with(COMMENT_MARK);
         Head::Item(Box::new(Item {
             index: index.to_string(),
             flags,
@@ -378,7 +388,7 @@ fn indent(line: &str) -> usize {
 /// What is behind the `;;;` in front of a comment. A comment may begin with
 /// one of its own.
 fn comment_text(text: &str) -> &str {
-    let text = text.strip_prefix(";;;").unwrap_or(text);
+    let text = text.strip_prefix(COMMENT_MARK).unwrap_or(text);
     text.strip_prefix(' ').unwrap_or(text)
 }
 

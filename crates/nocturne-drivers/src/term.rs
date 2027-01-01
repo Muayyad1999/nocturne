@@ -6,6 +6,8 @@
 //! person would have read, incrementally, so the driver can look for a prompt
 //! on the line still being drawn.
 
+use crate::parse::NARROWEST_CUT;
+
 /// Bytes that arrive in pieces, as text.
 ///
 /// A device's output is cut wherever a packet, a serial read or a channel
@@ -148,6 +150,22 @@ pub struct Screen {
     state: State,
     /// Parameter bytes of the escape sequence being read.
     params: String,
+    /// What stands in front of free text. See [`Screen::free_text_behind`].
+    free_text: Option<&'static str>,
+    free: Free,
+    /// A carriage return in free text waits for what follows it.
+    returned: bool,
+}
+
+/// Whether the line being drawn is free text from here on.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Free {
+    #[default]
+    No,
+    /// The mark stands on this line.
+    Marked,
+    /// The line before was free text as wide as a console, which may go on here.
+    Carried,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +184,20 @@ enum State {
 impl Screen {
     pub fn new() -> Screen {
         Screen::default()
+    }
+
+    /// From here on, or no longer, what follows `mark` on a line is text that
+    /// somebody typed, and moves nothing.
+    ///
+    /// RouterOS 6 prints the carriage return of a comment as it is (recorded
+    /// from 6.49.17). On a terminal what follows it is drawn over the beginning
+    /// of the line: over the number and the flags of the item, so that a comment
+    /// could be read as another item, or as a property of the one before it. So
+    /// it is a blank, unless the line ends there.
+    pub fn free_text_behind(&mut self, mark: Option<&'static str>) {
+        self.free_text = mark;
+        self.free = Free::No;
+        self.returned = false;
     }
 
     /// Feed more output. Text is decoded as UTF-8, with replacement
@@ -213,6 +245,7 @@ impl Screen {
     pub fn clear_current_line(&mut self) {
         self.line.clear();
         self.column = 0;
+        self.free = Free::No;
     }
 
     /// Finish: completed lines plus whatever is on the current line.
@@ -227,6 +260,7 @@ impl Screen {
 
     fn feed_char(&mut self, ch: char) {
         match self.state {
+            State::Text if self.free != Free::No => self.typed(ch),
             State::Text => self.text(ch),
             State::Escape => self.escape(ch),
             State::Csi => self.csi(ch),
@@ -237,6 +271,28 @@ impl Screen {
             },
             State::OscEscape => self.state = if ch == '\\' { State::Text } else { State::Osc },
             State::Skip => self.state = State::Text,
+        }
+    }
+
+    /// A character of free text.
+    fn typed(&mut self, ch: char) {
+        match ch {
+            '\n' => self.commit_line(),
+            '\r' => self.returned = true,
+            '\t' => self.text(ch),
+            // Nor does an escape or a backspace somebody typed move anything.
+            ch if ch.is_control() => {}
+            ch => {
+                if std::mem::take(&mut self.returned) {
+                    self.put(' ');
+                }
+                self.put(ch);
+                // A comment goes on in the first column of the next line, where
+                // the properties of an item never begin.
+                if self.free == Free::Carried && self.line == [' '; 3] {
+                    self.free = Free::No;
+                }
+            }
         }
     }
 
@@ -268,10 +324,30 @@ impl Screen {
             self.line.push(ch);
         }
         self.column += 1;
+        if let Some(mark) = self.free_text
+            && self.column == self.line.len()
+            && mark.ends_with(ch)
+            && self
+                .line
+                .iter()
+                .rev()
+                .zip(mark.chars().rev())
+                .filter(|(drawn, mark)| **drawn == *mark)
+                .count()
+                == mark.chars().count()
+        {
+            self.free = Free::Marked;
+        }
     }
 
     fn commit_line(&mut self) {
         let text: String = self.line.iter().collect();
+        self.free = if self.free != Free::No && text.len() >= NARROWEST_CUT {
+            Free::Carried
+        } else {
+            Free::No
+        };
+        self.returned = false;
         self.done.push(text);
         self.line.clear();
         self.column = 0;
@@ -394,6 +470,66 @@ mod tests {
         screen.feed(b"\r\n\x1b[");
         screen.feed(b"1mbold\x1b[0m\r\n");
         assert_eq!(screen.take_lines(), vec!["SW1#", "bold"]);
+    }
+
+    fn commented(bytes: &[u8], cut: usize) -> Vec<String> {
+        let mut screen = Screen::new();
+        screen.free_text_behind(Some(";;;"));
+        screen.feed(&bytes[..cut]);
+        screen.feed(&bytes[cut..]);
+        screen.take_lines_verbatim()
+    }
+
+    /// The first is recorded from RouterOS 6.49.17; the others are what
+    /// somebody could type there.
+    #[test]
+    fn a_carriage_return_in_a_comment_is_a_blank_and_moves_nothing() {
+        for (printed, lines) in [
+            (
+                &b"12  R  ;;; tab  here \r cr\r\n       name=\"c-tab\"\r\n"[..],
+                ["12  R  ;;; tab  here   cr", "       name=\"c-tab\""],
+            ),
+            (
+                b" 3 X  ;;; off\rdisabled=no name=\"evil\"\r\n       name=\"e3\"\r\n",
+                [
+                    " 3 X  ;;; off disabled=no name=\"evil\"",
+                    "       name=\"e3\"",
+                ],
+            ),
+            (
+                b" 3 X  ;;; \r\r 4  R  name=\"evil\"\x08\x08\x1b[1G\r\r\n       name=\"e3\"\r\n",
+                [" 3 X  ;;;   4  R  name=\"evil\"[1G", "       name=\"e3\""],
+            ),
+        ] {
+            for cut in 0..=printed.len() {
+                assert_eq!(commented(printed, cut), lines, "cut at {cut}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_comment_as_wide_as_the_console_goes_on_as_free_text_and_ends_with_its_item() {
+        let wide = format!(" 3 X  ;;; {}", "x".repeat(70));
+        let printed = format!("{wide}\r\n{wide}\rname=\"evil\"\r\n       name=\"e3\"\rgone\r\n");
+        assert_eq!(
+            commented(printed.as_bytes(), 0),
+            [
+                wide.clone(),
+                format!("{wide} name=\"evil\""),
+                // No longer a comment: what the device draws over, it means.
+                "gone   name=\"e3\"".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn outside_a_comment_a_line_is_drawn_over_as_before() {
+        assert_eq!(commented(b"; ;; 10%\r; ;; 100%\r\n", 3), ["; ;; 100%"]);
+        let mut screen = Screen::new();
+        screen.free_text_behind(Some(";;;"));
+        screen.free_text_behind(None);
+        screen.feed(b";;; 10%\r;;; 100%\r\n");
+        assert_eq!(screen.take_lines(), [";;; 100%"]);
     }
 
     #[test]

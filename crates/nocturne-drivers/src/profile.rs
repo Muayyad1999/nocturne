@@ -490,6 +490,11 @@ pub struct CollectStep {
     /// matches nothing is left out without a word.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub must_match: Option<String>,
+    /// An expression that is true of a row that cannot mean what it seems to
+    /// say: a port of a name no interface has. The row is left out, and its
+    /// line is quoted as one that could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread_if: Option<String>,
     /// An expression that gives a list: the row is read once for each item,
     /// which is `item` in `map` and `when`, and `at` its place from 0. Where
     /// the list is empty the row is read once, without an `item`.
@@ -524,37 +529,37 @@ impl CollectStep {
         let keys = self.merge_on.as_deref().unwrap_or_default().split(',');
         keys.map(str::trim).filter(|key| !key.is_empty()).collect()
     }
+}
 
-    /// Whether what the device answered says that it has no such list: one
-    /// line, beside log lines echoed into it, and what a pattern of `none_if`
-    /// found in it names a word of the command. A device gives the same answer
-    /// to any wrong word, and a mistyped command must not read as "none".
-    pub(crate) fn says_none(&self, answer: &str) -> bool {
-        let mut lines = answer
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !parse::is_log_echo(line));
-        let (Some(line), None) = (lines.next(), lines.next()) else {
-            return false;
-        };
-        self.none_if
-            .iter()
-            .filter_map(|pattern| Regex::new(pattern).ok())
-            .filter_map(|pattern| pattern.find(line))
-            .any(|found| self.names_its_list(found.as_str()))
-    }
+/// Whether what the device answered to a command says that it has no such list:
+/// one line, beside log lines echoed into it, and what a pattern of `none_if`
+/// found in it names a word of the command. A device gives the same answer to
+/// any wrong word, and a mistyped command must not read as "none".
+pub(crate) fn says_none(none_if: &[String], command: &str, answer: &str) -> bool {
+    let mut lines = answer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !parse::is_log_echo(line));
+    let (Some(line), None) = (lines.next(), lines.next()) else {
+        return false;
+    };
+    none_if
+        .iter()
+        .filter_map(|pattern| Regex::new(pattern).ok())
+        .filter_map(|pattern| pattern.find(line))
+        .any(|found| names_its_list(command, found.as_str()))
+}
 
-    /// Whether a text has a word of the command in it that says what is listed.
-    fn names_its_list(&self, text: &str) -> bool {
-        let words = |text: &str| -> Vec<String> {
-            text.split(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_'))
-                .filter(|word| word.len() > 2 && !matches!(*word, "show" | "print" | "display"))
-                .map(str::to_ascii_lowercase)
-                .collect()
-        };
-        let said = words(text);
-        words(&self.command).iter().any(|word| said.contains(word))
-    }
+/// Whether a text has a word of the command in it that says what is listed.
+fn names_its_list(command: &str, text: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_'))
+            .filter(|word| word.len() > 2 && !matches!(*word, "show" | "print" | "display"))
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let said = words(text);
+    words(command).iter().any(|word| said.contains(word))
 }
 
 /// Another listing of the device that a step looks things up in: the interface
@@ -566,6 +571,10 @@ pub struct Lookup {
     pub parser: Parser,
     /// The field, as the parser names it, its rows are found by.
     pub by: String,
+    /// Answers that mean the device has no such listing: then nothing is in it.
+    /// Any other refusal fails the step that looks something up.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub none_if: Vec<String>,
 }
 
 /// What a step runs its command once for, when that is not the device.
@@ -1868,6 +1877,21 @@ fn check_parser(
     }
 }
 
+/// What can be wrong with the answers that mean "no such list", for the command
+/// that stands at `at`.
+fn check_none_if(problems: &mut Vec<String>, at: &str, command: &str, none_if: &[String]) {
+    for (number, pattern) in none_if.iter().enumerate() {
+        let at = format!("{at}.none_if[{number}]");
+        if compile_one(problems, &at, pattern).is_some()
+            && !names_its_list(command, &radio::literal(pattern))
+        {
+            problems.push(format!(
+                "{at}: `{pattern}` names nothing the command lists: write the word in it that the device does not know, or a mistyped command would read as \"none\""
+            ));
+        }
+    }
+}
+
 /// Everything about one collection step that can be wrong without a device to try it on.
 fn check_step(
     problems: &mut Vec<String>,
@@ -1898,6 +1922,7 @@ fn check_step(
             &lookup.parser,
             profile,
         );
+        check_none_if(problems, &at, &lookup.command, &lookup.none_if);
         if lookup.by.trim().is_empty() {
             problems.push(format!(
                 "{at}.by: say which field of the listing its rows are found by"
@@ -1919,15 +1944,11 @@ fn check_step(
             "{at}.none_if: a step of {kind} has `absent` for this, which names the stack"
         ));
     }
-    for (number, pattern) in step.none_if.iter().enumerate() {
-        let at = format!("{at}.none_if[{number}]");
-        if compile_one(problems, &at, pattern).is_some()
-            && !step.names_its_list(&radio::literal(pattern))
-        {
-            problems.push(format!(
-                "{at}: `{pattern}` names nothing the command lists: write the word in it that the device does not know, or a mistyped command would read as \"none\""
-            ));
-        }
+    check_none_if(problems, at, &step.command, &step.none_if);
+    if let Some(condition) = &step.unread_if
+        && let Err(err) = expressions.check(condition)
+    {
+        problems.push(format!("{at}.unread_if: {err}"));
     }
     if step.or_add && step.merge_on.is_none() {
         problems.push(format!(
