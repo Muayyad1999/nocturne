@@ -591,9 +591,10 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, count: <pa
   not in the answer just read**. That binds our own fields. What stands in `with`
   is the file's own and is sent even where the device did not answer that field;
   an entry of a list that is sent back alone carries its other fields as they
-  were read, beside those of `with`. When a way of several requests breaks off
-  after the first was sent, the step has failed and says that a part of it is
-  written: it is never "the device does not have it", and no other way is tried.
+  were read, beside those of `with`. When a way of several requests, of a
+  setting or an operation, breaks off after the first was sent, the step has
+  failed and says that a part of it is written: it is never "the device does not
+  have it", and no other way is tried.
 * **A `move` sends 0** for an axis nobody pushed. A `stop` is told no values:
   where its request carries some, the file says them in `with`.
 
