@@ -1,0 +1,1 @@
+[{"name": "a worked out rollback holds a line that cannot be typed", "file": "crates/nocturne-changes/src/apply.rs", "old": "let (commands, left_out) = typed::way_back(second.commands, &cli.platform, &run.hide);", "new": "let (commands, left_out) = (second.commands, Vec::new());", "test": "cargo test -p nocturne-changes --test typed"}]
