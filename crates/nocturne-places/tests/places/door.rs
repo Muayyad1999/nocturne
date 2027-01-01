@@ -131,10 +131,7 @@ async fn a_preview_is_refused_when_a_row_moved_since() {
         .clone();
 
     let err = world
-        .refused(
-            "places.apply",
-            json!({"ops": list, "hash": shown["hash"]}),
-        )
+        .refused("places.apply", json!({"ops": list, "hash": shown["hash"]}))
         .await;
     assert_eq!(err.code, "conflict");
     let rows = &err.details.expect("which, who and when")["rows"];
@@ -144,7 +141,8 @@ async fn a_preview_is_refused_when_a_row_moved_since() {
     assert_eq!(rows[0]["step"], step);
     assert!(rows[0]["at"].is_i64());
     assert!(
-        err.message.starts_with("This computer changed Closet 2A on "),
+        err.message
+            .starts_with("This computer changed Closet 2A on "),
         "{}",
         err.message
     );
@@ -194,7 +192,9 @@ async fn what_was_just_written_is_in_the_next_answer() {
     let world = World::new();
     for n in 1..=30 {
         let written = world
-            .write(json!([{"op": "place.save", "name": format!("Building {n}"), "kind": "building"}]))
+            .write(
+                json!([{"op": "place.save", "name": format!("Building {n}"), "kind": "building"}]),
+            )
             .await;
         let of = text(&written["ops"][0]["ref"]);
         let list = world.ask("places.list", json!({})).await;
@@ -328,7 +328,10 @@ async fn a_step_sent_twice_across_a_restart_is_done_once() {
     let second = world.ask("places.apply", sent).await;
     assert_eq!(second["again"], true);
     assert_eq!(second["step"], first["step"]);
-    assert_eq!(second["ops"], first["ops"], "the same answer, with its refs");
+    assert_eq!(
+        second["ops"], first["ops"],
+        "the same answer, with its refs"
+    );
     assert_eq!(
         names(&world.ask("places.list", json!({})).await["places"]),
         ["Building B", "Closet 1"]
@@ -410,8 +413,7 @@ async fn what_needs_a_reason_passes_with_one_and_keeps_it() {
             {"op": "gear.save", "name": "Radio 2", "kind": "radio_bridge", "volts": 54, "place": "Closet 2A"},
         ]))
         .await;
-    let ops =
-        json!([{"op": "cable.connect", "a": "Injector 1", "b": "Radio 2"}]);
+    let ops = json!([{"op": "cable.connect", "a": "Injector 1", "b": "Radio 2"}]);
     let shown = world.preview(ops.clone()).await;
     let asked = problems(&shown, 0)
         .into_iter()

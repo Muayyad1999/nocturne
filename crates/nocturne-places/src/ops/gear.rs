@@ -254,7 +254,7 @@ impl Doing<'_> {
                     .place
                     .as_ref()
                     .and_then(|place| self.view().place(place)?.frame.as_ref())
-                    .map_or(MAX_UNITS, |frame| u32::from(frame.units));
+                    .map_or(MAX_UNITS, |frame| frame.units);
                 if *h == 0 || u.saturating_add(*h) > units * 2 {
                     return Err(stop(
                         Code::WrongValue,
@@ -371,6 +371,7 @@ impl Doing<'_> {
             }
             Some(Cables::TakeOut) => {
                 for cable in &cables {
+                    self.unname(cable, None);
                     self.draft.remove(cable);
                 }
                 if !cables.is_empty() {

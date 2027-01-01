@@ -1,7 +1,7 @@
 //! People to call.
 
 use nocturne_app::util::new_id;
-use nocturne_cabling::ident::{Ref, RefKind};
+use nocturne_cabling::ident::{Ref, RefKind, in_order};
 use nocturne_cabling::model::{Body, Contact};
 use nocturne_cabling::op::{RemoveContact, SaveContact};
 use nocturne_cabling::rules::{Code, listing};
@@ -39,13 +39,15 @@ impl Doing<'_> {
     pub(super) fn contact_remove(&mut self, op: &RemoveContact) -> Result<Ref, Stop> {
         let of = self.contact(&op.of)?;
         self.unchanged(&of, op.rev)?;
-        let doors: Vec<String> = self
+        let mut doors: Vec<_> = self
             .draft
             .records()
             .named_by(&of)
             .iter()
-            .map(|of| self.name(of))
+            .map(|of| (in_order(&self.view().spelled_path(of)), self.name(of)))
             .collect();
+        doors.sort();
+        let doors: Vec<String> = doors.into_iter().map(|(_, name)| name).collect();
         if !doors.is_empty() {
             self.say(
                 Code::AlsoGoes,

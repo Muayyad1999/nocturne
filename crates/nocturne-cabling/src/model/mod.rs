@@ -34,7 +34,8 @@ pub use gear::{
 pub use kinds::{Does, GearKind, Passes, PlaceKind};
 pub use note::{Decide, Decision, Remark};
 pub use place::{
-    Accepted, Access, CordDefaults, CountedFrom, Duct, FireSeal, Frame, FrameForm, Geo, Holes, Notice, Place,
+    Accepted, Access, CordDefaults, CountedFrom, Duct, FireSeal, Frame, FrameForm, Geo, Holes,
+    Notice, Place,
 };
 pub use port::{Port, PortMark};
 pub use rec::{Alias, Checked, Fields, How, KeepOff, Rec, Secret, Src, Who, WhoKind};

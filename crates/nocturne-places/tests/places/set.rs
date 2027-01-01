@@ -62,7 +62,10 @@ async fn a_way_down_is_made_level_by_level_and_only_if_somebody_says_so() {
     assert_eq!(problem["offers"][0]["label"], "Make Floor 3 in Building B");
 
     let done = world
-        .ask("places.set", json!({"things": ["SW-1"], "to": to, "create": true}))
+        .ask(
+            "places.set",
+            json!({"things": ["SW-1"], "to": to, "create": true}),
+        )
         .await;
     let made: Vec<(String, String)> = done["made"]
         .as_array()
@@ -144,7 +147,10 @@ async fn something_without_a_place_says_so_and_is_not_missing() {
     let id = world.device("VPN gateway").await;
     world.device("SW-9").await;
     let list = world.ask("places.list", json!({})).await;
-    assert_eq!((&list["without_place"], &list["nowhere"]), (&json!(2), &json!(0)));
+    assert_eq!(
+        (&list["without_place"], &list["nowhere"]),
+        (&json!(2), &json!(0))
+    );
     world
         .ask(
             "places.set",
@@ -152,7 +158,10 @@ async fn something_without_a_place_says_so_and_is_not_missing() {
         )
         .await;
     let list = world.ask("places.list", json!({})).await;
-    assert_eq!((&list["without_place"], &list["nowhere"]), (&json!(1), &json!(1)));
+    assert_eq!(
+        (&list["without_place"], &list["nowhere"]),
+        (&json!(1), &json!(1))
+    );
     let of = world.ask("places.of", json!({"device_ids": [id]})).await;
     assert_eq!(of["rows"][0]["nowhere"], "cloud");
     assert_eq!(
@@ -163,7 +172,9 @@ async fn something_without_a_place_says_so_and_is_not_missing() {
         .ask("places.contents", json!({"tray": "without_place"}))
         .await;
     assert_eq!(names(&tray["rows"]), ["SW-9"]);
-    let tray = world.ask("places.contents", json!({"tray": "nowhere"})).await;
+    let tray = world
+        .ask("places.contents", json!({"tray": "nowhere"}))
+        .await;
     assert_eq!(names(&tray["rows"]), ["VPN gateway"]);
 }
 
@@ -205,7 +216,8 @@ async fn a_place_that_cannot_be_made_is_said_for_every_thing() {
 async fn sent_twice_it_answers_the_same_and_knows_what_it_made() {
     let world = World::new();
     world.device("SW-1").await;
-    let sent = json!({"things": ["SW-1"], "to": "Building B / Closet 1", "create": true, "once": "tap"});
+    let sent =
+        json!({"things": ["SW-1"], "to": "Building B / Closet 1", "create": true, "once": "tap"});
     let first = world.ask("places.set", sent.clone()).await;
     let mut second = world.ask("places.set", sent).await;
     assert_eq!(second["again"], true);

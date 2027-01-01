@@ -58,6 +58,11 @@ fn contacts(app: &App, params: &ContactsParams) -> AppResult<Rows<ContactRow>> {
                 .any(|key| typed.keys().any(|typed| key.contains(typed)))
         })
     };
+    // A number is typed with the gaps somebody likes.
+    let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+    let wanted = params.q.as_deref().map(digits).unwrap_or_default();
+    let dialled =
+        |phone: &str| typed.is_none() || (!wanted.is_empty() && digits(phone).contains(&wanted));
     let mut all: Vec<ContactRow> = view
         .records
         .contacts()
@@ -66,7 +71,7 @@ fn contacts(app: &App, params: &ContactsParams) -> AppResult<Rows<ContactRow>> {
             let contact = row.contact()?;
             let phone = contact.phone.clone();
             let fits = is_in(&contact.rec.name)
-                || phone.as_deref().is_some_and(&is_in)
+                || phone.as_deref().is_some_and(dialled)
                 || contact.rec.aliases.iter().any(|alias| is_in(&alias.name));
             fits.then(|| ContactRow {
                 name: contact.rec.name.clone(),

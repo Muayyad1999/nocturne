@@ -18,7 +18,6 @@ pub struct Shards<K, V> {
     parts: Box<[Arc<HashMap<K, V>>]>,
     /// Which part a key lies in. The same for every copy.
     random: RandomState,
-    len: usize,
 }
 
 impl<K, V> Clone for Shards<K, V> {
@@ -26,7 +25,6 @@ impl<K, V> Clone for Shards<K, V> {
         Shards {
             parts: self.parts.clone(),
             random: self.random.clone(),
-            len: self.len,
         }
     }
 }
@@ -38,7 +36,6 @@ impl<K, V> Default for Shards<K, V> {
         Shards {
             parts: vec![empty; PARTS].into_boxed_slice(),
             random: RandomState::new(),
-            len: 0,
         }
     }
 }
@@ -68,9 +65,7 @@ impl<K: Eq + Hash + Clone, V: Clone> Shards<K, V> {
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         let part = self.part(&key);
-        let old = Arc::make_mut(&mut self.parts[part]).insert(key, value);
-        self.len += usize::from(old.is_none());
-        old
+        Arc::make_mut(&mut self.parts[part]).insert(key, value)
     }
 
     pub fn remove<Q>(&mut self, key: &Q) -> Option<V>
@@ -83,13 +78,7 @@ impl<K: Eq + Hash + Clone, V: Clone> Shards<K, V> {
         if !self.parts[part].contains_key(key) {
             return None;
         }
-        let old = Arc::make_mut(&mut self.parts[part]).remove(key);
-        self.len -= usize::from(old.is_some());
-        old
-    }
-
-    pub fn len(&self) -> usize {
-        self.len
+        Arc::make_mut(&mut self.parts[part]).remove(key)
     }
 
     /// In no order.
@@ -129,11 +118,9 @@ impl<K: Eq + Hash + Clone, T: Ord + Clone> Lists<K, T> {
 
     pub fn add(&mut self, key: K, item: T) {
         let part = self.0.part(&key);
-        let list = Arc::make_mut(&mut self.0.parts[part]).entry(key);
-        if matches!(list, std::collections::hash_map::Entry::Vacant(_)) {
-            self.0.len += 1;
-        }
-        let list = list.or_default();
+        let list = Arc::make_mut(&mut self.0.parts[part])
+            .entry(key)
+            .or_default();
         if let Err(at) = list.binary_search(&item) {
             list.insert(at, item);
         }
@@ -157,7 +144,6 @@ impl<K: Eq + Hash + Clone, T: Ord + Clone> Lists<K, T> {
         });
         if empty {
             part.remove(key);
-            self.0.len -= 1;
         }
     }
 }
@@ -177,7 +163,7 @@ mod tests {
         other.remove("8");
         assert_eq!(one.get("7"), Some(&7));
         assert_eq!(one.get("8"), Some(&8));
-        assert_eq!((one.len(), other.len()), (5_000, 4_999));
+        assert_eq!((one.iter().count(), other.iter().count()), (5_000, 4_999));
         assert_eq!(other.get("7"), Some(&700));
         assert_eq!(other.iter().count(), 4_999);
         // And only what was touched is a second time in memory.
@@ -202,7 +188,7 @@ mod tests {
         assert_eq!(lists.of(&None), [1, 3]);
         lists.take(&None, &1);
         lists.take(&None, &3);
-        assert_eq!(lists.0.len(), 0);
+        assert_eq!(lists.0.iter().count(), 0);
         assert_eq!(lists.of(&Some("nothing".into())), [0_u32; 0]);
     }
 }

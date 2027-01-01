@@ -215,7 +215,10 @@ pub fn what_holds(view: &View<'_>, of: &Ref) -> (HeldAccess, Vec<HeldContact>) {
         }
     };
     for (role, field) in [
-        (Role::Holder, (|access| access.holder.as_ref()) as fn(&Access) -> Option<&Ref>),
+        (
+            Role::Holder,
+            (|access| access.holder.as_ref()) as fn(&Access) -> Option<&Ref>,
+        ),
         (Role::Deputy, |access| access.deputy.as_ref()),
     ] {
         let found = chain

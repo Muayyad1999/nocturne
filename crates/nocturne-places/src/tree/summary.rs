@@ -86,7 +86,10 @@ fn is_a_tile(view: &View<'_>, of: &Ref, level: Level) -> bool {
         (Level::Closet, PlaceKind::Rack) => {
             !above(|kind| matches!(kind, PlaceKind::Closet | PlaceKind::Rack))
         }
-        (Level::Closet, PlaceKind::Room | PlaceKind::Area | PlaceKind::Floor | PlaceKind::Store) => {
+        (
+            Level::Closet,
+            PlaceKind::Room | PlaceKind::Area | PlaceKind::Floor | PlaceKind::Store,
+        ) => {
             !above(|kind| kind == PlaceKind::Closet)
                 && view
                     .records

@@ -5,7 +5,9 @@
 
 use crate::range;
 
-use super::{By, Folded, Known, Names, PortMiss, PortName, Ref, RefKind, Side, find_port, fold};
+use super::{
+    By, Folded, Known, Names, PortMiss, PortName, Ref, RefKind, Side, find_port, fold, in_order,
+};
 use crate::model::GearState;
 
 /// What a text may lead to, and from where it was asked.
@@ -449,6 +451,17 @@ fn choose(
     let same = known.iter().filter(|known| rank(known) == best).count();
     if same > 1 {
         known.truncate(same);
+        // In the order of the places they are in: whoever is asked twice is
+        // shown the same list twice.
+        known.sort_by_cached_key(|known| {
+            let way = names.above(&known.of);
+            let way: Vec<_> = way
+                .iter()
+                .rev()
+                .map(|at| in_order(&names.name(at)))
+                .collect();
+            (way, known.of.clone())
+        });
         return Err(Miss::Several {
             what: text.to_owned(),
             among: known,

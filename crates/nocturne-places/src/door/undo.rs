@@ -174,9 +174,14 @@ fn prepare(
         let (before, after) = match (row.read(row.before.as_ref()), row.read(row.after.as_ref())) {
             (Ok(before), Ok(after)) => (before, after),
             (Err(why), _) | (_, Err(why)) => {
-                kept.insert(row.of.clone(), stays(&detail, &row.of, format!(
-                    "this version cannot read what it was ({why})"
-                )));
+                kept.insert(
+                    row.of.clone(),
+                    stays(
+                        &detail,
+                        &row.of,
+                        format!("this version cannot read what it was ({why})"),
+                    ),
+                );
                 continue;
             }
         };
@@ -192,7 +197,10 @@ fn prepare(
         if is(&after) {
             open.push((row.of.clone(), before));
         } else {
-            kept.insert(row.of.clone(), changed(app, &detail, &row.of, now.is_some())?);
+            kept.insert(
+                row.of.clone(),
+                changed(app, &detail, &row.of, now.is_some())?,
+            );
         }
     }
 

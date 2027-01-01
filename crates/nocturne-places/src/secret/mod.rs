@@ -46,9 +46,7 @@ pub fn init(builder: &mut AppBuilder) {
             refs: &["ref"],
             assistant: NEVER,
         },
-        |app: App, caller: Caller, params: SetParams| async move {
-            set(&app, &caller, params).await
-        },
+        |app: App, caller: Caller, params: SetParams| async move { set(&app, &caller, params).await },
     );
     out::add(
         builder,
@@ -218,7 +216,8 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
                 )));
             }
         };
-        let blank = matches!(&body, Body::Gear(gear) if of.device_id().is_some() && gear.is_blank());
+        let blank =
+            matches!(&body, Body::Gear(gear) if of.device_id().is_some() && gear.is_blank());
         if blank {
             draft.remove(&of);
         } else {

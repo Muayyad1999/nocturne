@@ -46,7 +46,7 @@ pub fn clean_note(what: &str, text: &str) -> Result<String, Box<Problem>> {
         return Err(Box::new(Problem::new(
             Code::TooLong,
             format!(
-                "{} has {} KiB; {} is the most.",
+                "{}: {} KiB is too long; {} KiB is the most.",
                 capital(what),
                 text.len().div_ceil(1024),
                 MAX_NOTE / 1024

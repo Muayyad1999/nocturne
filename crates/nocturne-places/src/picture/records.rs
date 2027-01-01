@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nocturne_cabling::ident::{By, Folded, Form, Ref, RefKind, door_name, fold};
+use nocturne_cabling::ident::{By, Folded, Form, Ref, door_name, fold};
 use nocturne_cabling::model::{At, Body, End, Row};
 
 use super::shards::{Lists, Shards};
@@ -428,13 +428,5 @@ impl Records {
             || !self.ports.of(gear).is_empty()
             || !self.cables.of(gear).is_empty()
             || !self.named_by.of(gear).is_empty()
-    }
-
-    pub fn count(&self, kind: RefKind) -> usize {
-        self.rows.iter().filter(|(of, _)| of.is(kind)).count()
-    }
-
-    pub fn len(&self) -> usize {
-        self.rows.len()
     }
 }

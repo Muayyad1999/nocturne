@@ -4,7 +4,7 @@
 use nocturne_cabling::ident::{RefKind, same_name};
 use nocturne_cabling::model::{Alias, Fields, Rec};
 use nocturne_cabling::op::{Said, Set, Settable};
-use nocturne_cabling::rules::{Code, clean_name, clean_note, looks_like_a_secret};
+use nocturne_cabling::rules::{Code, clean_name, clean_note, listing, looks_like_a_secret};
 use serde_json::Value;
 
 use super::names::From;
@@ -43,7 +43,29 @@ impl Doing<'_> {
             };
             Ok(of.to_string())
         })?;
+        if let Some(Value::String(said)) = set.0.get_mut("use") {
+            *said = self.a_use(said)?;
+        }
         Ok(set)
+    }
+
+    /// One of the uses in the settings, by its name or as it is kept. Any
+    /// other word would be one that no page shows and no rule knows.
+    fn a_use(&self, said: &str) -> Result<String, Stop> {
+        let uses = &self.moment.settings.uses;
+        uses.iter()
+            .find(|known| known.id == said || same_name(&known.name, said))
+            .map(|known| known.id.clone())
+            .ok_or_else(|| {
+                let names: Vec<String> = uses.iter().map(|known| known.name.clone()).collect();
+                stop(
+                    Code::WrongValue,
+                    format!(
+                        "“{said}” is none of the uses in the settings: {}.",
+                        listing(&names, 12)
+                    ),
+                )
+            })
     }
 
     /// These fields on top of the record.
@@ -121,9 +143,7 @@ impl Doing<'_> {
         }
         rec.aliases = aliases;
 
-        if set.get("fields").is_some() {
-            self.own_fields(&mut rec.fields)?;
-        }
+        self.own_fields(&rec.fields, set)?;
         if let Some(keep_off) = &rec.keep_off
             && keep_off.why.trim().is_empty()
         {
@@ -136,9 +156,14 @@ impl Doing<'_> {
         Ok(())
     }
 
-    /// Only fields that are defined, with a value of their kind.
-    pub(super) fn own_fields(&self, fields: &mut Fields) -> Result<(), Stop> {
-        for (key, value) in fields {
+    /// Only fields that are defined, with a value of their kind. Asked of
+    /// those that are written now: one whose definition is gone from the
+    /// settings stays as it is, and is in nobody's way.
+    pub(super) fn own_fields(&self, fields: &Fields, set: &Set) -> Result<(), Stop> {
+        let Some(Value::Object(written)) = set.get("fields") else {
+            return Ok(());
+        };
+        for (key, value) in fields.iter().filter(|(key, _)| written.contains_key(*key)) {
             let Some(field) = self
                 .moment
                 .settings
