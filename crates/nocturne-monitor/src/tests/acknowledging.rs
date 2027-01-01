@@ -202,7 +202,8 @@ async fn a_name_or_a_note_that_is_too_long_is_refused_by_its_field_and_nothing_i
         let id = raised(&harness, &format!("{method}:{field}")).await;
         // Characters, not bytes: a name in Arabic is as long as it looks.
         let mut params = json!({"id": id});
-        params[field] = json!("\u{639}".repeat(max + 1));
+        // What is kept is what counts, blanks at its end as well.
+        params[field] = json!("\u{639}".repeat(max) + " ");
         let error = harness.app.rpc(method, params.clone()).await.unwrap_err();
         assert_eq!(
             (error.code, error.details),

@@ -1153,7 +1153,7 @@ const NOTE_MAX: usize = 2_000;
 
 /// Refuse a text that is too long, naming the field it was typed into.
 fn within(field: &str, text: Option<&str>, max: usize) -> AppResult<()> {
-    let length = text.map_or(0, |text| text.trim().chars().count());
+    let length = text.map_or(0, |text| text.chars().count());
     if length <= max {
         return Ok(());
     }
@@ -1173,7 +1173,7 @@ pub struct AckParams {
     pub author: Option<String>,
     /// The acknowledgement the person had in front of them as they pressed,
     /// `null` when the alert was waiting for one. Left out, nobody was
-    /// looking (a script, the assistant) and the latest word stands.
+    /// looking (a script) and the latest word stands.
     #[serde(deserialize_with = "told")]
     pub seen: Option<Option<SeenAck>>,
 }

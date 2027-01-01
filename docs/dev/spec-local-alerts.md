@@ -513,10 +513,11 @@ switched on again decides.
   today; "… nothing here is being looked at" where nothing ever was. On the
   strip in the place of the status of an alert of a rule — never cut short,
   since its end is the time: it goes below the name where the line is too
-  narrow — and once above the list; at the top of the bell's panel, which may be empty for that very
-  reason; at the top of Monitoring, with the way to the switch. The sound item
-  says "Sound on, monitoring off" instead of "Sound on", with the warning tone.
-  The words come from one place (`monitoringOff.ts`).
+  narrow — and once above the list; at the top of the bell's panel, which may
+  be empty for that very reason; at the top of Monitoring, with the way to the
+  switch. The sound item says "Sound on, monitoring off" instead of "Sound
+  on", with the warning tone. The words come from one place
+  (`monitoringOff.ts`).
 
 ### Quiet hours, mute, silence here
 
@@ -1382,7 +1383,8 @@ With the last delivery, in `acknowledging.rs`:
 `of_two_people_who_acknowledge_one_alert_at_once_one_is_told_about_the_other`
 (two callers through `App::rpc` on four threads, forty rounds),
 `whoever_has_seen_the_first_acknowledgement_can_put_theirs_on_top_and_the_trail_keeps_both`,
-`a_script_that_does_not_say_what_it_saw_acknowledges_as_it_always_did`; and in
+`a_script_that_does_not_say_what_it_saw_acknowledges_as_it_always_did`,
+`a_name_or_a_note_that_is_too_long_is_refused_by_its_field_and_nothing_is_kept_of_it`; and in
 `nobody_looks.rs`:
 `switched_off_it_says_since_when_nothing_was_looked_at_and_ends_no_alert`
 (with the real scheduler running, an hour off and on again) and

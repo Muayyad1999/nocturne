@@ -1554,11 +1554,12 @@ then the answer is a `conflict` with `details: {by, at, note}`. Every screen
 says "Sara acknowledged this 3 seconds ago: “on my way”" and offers *Put mine
 on top*, which sends that one as `seen`. Not a `take_over: true`: with `seen` a
 third person who comes in between is named as well. A call that says nothing of
-what it saw is a script's, and the latest word stands. `alerts.note {id, note}` adds a note without changing
-who has it. The drawer lists all that was done to an alert, notes and times,
-from the audit trail, which keeps them (`audit.search {reference: {type:
-"alert", id}}`), and follows its record: today it goes on saying *Firing*
-after somebody took it, also after one took it oneself (seen).
+what it saw is a script's, and the latest word stands. `alerts.note {id, note}`
+adds a note without changing who has it. The drawer lists all that was done to
+an alert, notes and times, from the audit trail, which keeps them
+(`audit.search {reference: {type: "alert", id}}`), and follows its record:
+today it goes on saying *Firing* after somebody took it, also after one took it
+oneself (seen).
 
 *Who* is a name the browser already has: the one Operations remembers for
 incidents and notes (`ops/author.ts`, moved to `lib/author.ts`, from where
