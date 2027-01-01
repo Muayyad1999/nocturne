@@ -183,6 +183,20 @@ export interface OfRow {
   /** Missing: nobody wrote one and none follows. */
   place?: PlaceOf;
   nowhere?: Nowhere;
+  /** Missing: nobody wrote a cable that says it. */
+  on?: HangsOn;
+}
+
+/** What a thing hangs on, by the cables somebody wrote; through panels too. */
+export interface HangsOn {
+  ref: Ref;
+  name: string;
+  port?: string;
+  /** `either`: a cable joins the two, and nothing says which one is above. */
+  way: 'up' | 'either';
+  /** How many other things it hangs on besides. */
+  more?: number;
+  basis: Basis;
 }
 
 /** `places.contents` {@link ContentsParams} → {@link Rows}<{@link ThingRow}> */

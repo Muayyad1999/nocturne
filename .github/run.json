@@ -1,0 +1,1 @@
+{"server": null, "commands": ["test -p nocturne-places", "clippy -p nocturne-places --all-targets -- -D warnings"], "tests": [], "keep": []}

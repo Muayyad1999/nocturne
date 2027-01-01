@@ -266,6 +266,102 @@ async fn a_column_of_another_list_asks_where_all_of_them_are() {
     assert!(err.message.contains("2000"), "{err}");
 }
 
+/// What each of them hangs on, as a list beside it would say it.
+async fn on(world: &World, names: &[&str]) -> Vec<String> {
+    let mut refs = Vec::new();
+    for name in names {
+        refs.push(text(&world.get(name).await["ref"]));
+    }
+    let all = world.ask("places.of", json!({ "refs": refs })).await;
+    rows(&all)
+        .iter()
+        .map(|row| match &row["on"] {
+            Value::Null => "-".to_owned(),
+            on => {
+                let sign = if on["way"] == "up" { "" } else { "? " };
+                let port = on["port"].as_str().map(|port| format!(" {port}"));
+                let more = on["more"].as_u64().map(|more| format!(" +{more}"));
+                format!(
+                    "{sign}{}{}{}",
+                    text(&on["name"]),
+                    port.unwrap_or_default(),
+                    more.unwrap_or_default()
+                )
+            }
+        })
+        .collect()
+}
+
+/// A cable has two ends and no arrow. Which of the two hangs on the other is
+/// said where it follows, through panels too, and left open where it does not.
+#[tokio::test]
+async fn what_a_thing_hangs_on_is_told_from_what_does_not_say_which_is_above() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "gear.save", "name": "CORE", "kind": "switch", "ports": "24", "place": "Building B"},
+            {"op": "gear.save", "name": "ACCESS", "kind": "switch", "ports": "24", "place": "Building C"},
+            {"op": "gear.save", "name": "Panel A", "kind": "panel", "ports": "24", "place": "Building B"},
+            {"op": "gear.save", "name": "Panel C", "kind": "panel", "ports": "24", "place": "Building C"},
+            {"op": "gear.save", "name": "ATTIC", "kind": "unmanaged_switch", "ports": "8"},
+            {"op": "gear.save", "name": "LOBBY", "kind": "unmanaged_switch", "ports": "8"},
+            {"op": "gear.save", "name": "CAM-1", "kind": "camera"},
+            {"op": "gear.save", "name": "CAM-2", "kind": "camera"},
+            {"op": "gear.save", "name": "CAM-3", "kind": "camera"},
+            {"op": "gear.save", "name": "LONELY", "kind": "camera"},
+            {"op": "gear.save", "name": "PDU", "kind": "switch", "ports": "8"},
+        ]))
+        .await;
+    world
+        .write(json!([
+            // Both ports are known, and nothing says which one is above.
+            {"op": "cable.connect", "a": "CORE 1", "b": "ACCESS 24"},
+            // Written down with the port of the other one only.
+            {"op": "cable.connect", "a": "ATTIC", "b": "ACCESS 5"},
+            {"op": "cable.connect", "a": "LOBBY", "b": "ATTIC 8"},
+            {"op": "cable.connect", "a": "CAM-1", "b": "ATTIC 2"},
+            {"op": "cable.connect", "a": "CAM-2", "b": "ATTIC"},
+            // Through two panels, as it is in the wall.
+            {"op": "cable.connect", "a": "CAM-3", "b": "Panel C 7"},
+            {"op": "cable.connect", "a": "Panel C 7 rear", "b": "Panel A 7 rear"},
+            {"op": "cable.connect", "a": "Panel A 7", "b": "CORE 7"},
+            // It is plugged into a socket, and nobody knows what is behind.
+            {"op": "cable.connect", "a": "LONELY", "b": "Panel C 9"},
+            {"op": "cable.connect", "a": "PDU 1", "b": "CORE 9", "cable": {"kind": "power"}},
+        ]))
+        .await;
+    let all = [
+        "CORE", "ACCESS", "ATTIC", "LOBBY", "CAM-1", "CAM-2", "CAM-3", "LONELY", "PDU",
+    ];
+    assert_eq!(
+        on(&world, &all).await,
+        [
+            "? ACCESS 24",
+            "? CORE 1",
+            "ACCESS 5",
+            "ATTIC 8",
+            "ATTIC 2",
+            "ATTIC",
+            "CORE 7",
+            "-",
+            "-",
+        ]
+    );
+    // On two switches: the first by name, and that there is one more. A
+    // second cord to the same one is no second switch.
+    world
+        .write(json!([
+            {"op": "cable.connect", "a": "ATTIC", "b": "CORE 11"},
+            {"op": "cable.connect", "a": "ATTIC", "b": "CORE 12"},
+        ]))
+        .await;
+    assert_eq!(on(&world, &["ATTIC"]).await, ["ACCESS 5 +1"]);
+    let of = text(&world.get("CAM-1").await["ref"]);
+    let row = &rows(&world.ask("places.of", json!({"refs": [of]})).await)[0];
+    assert_eq!(row["on"]["basis"]["mark"], "written", "{row}");
+}
+
 #[tokio::test]
 async fn one_unreadable_row_does_not_empty_the_picture() {
     let dir = tempfile::tempdir().unwrap();

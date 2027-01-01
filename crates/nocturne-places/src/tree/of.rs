@@ -5,6 +5,7 @@ use nocturne_cabling::ident::{self, Names, Ref, RefKind, Wanted};
 use nocturne_cabling::model::{Basis, Nowhere};
 use serde::{Deserialize, Serialize};
 
+use super::hangs::{self, HangsOn};
 use super::{PathPart, Rows, basis_of, path_to};
 use crate::picture::{self, View};
 
@@ -49,6 +50,9 @@ pub struct OfRow {
     pub place: Option<PlaceOf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nowhere: Option<Nowhere>,
+    /// What it hangs on, by the cables somebody wrote. Missing: nobody did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<HangsOn>,
 }
 
 /// The place somebody wrote for it: its own, for a port that of its thing. A
@@ -82,6 +86,7 @@ fn row(view: &View<'_>, of: Option<&Ref>) -> OfRow {
     OfRow {
         place: written_place(view, of),
         nowhere: view.gear(&gear).and_then(|gear| gear.nowhere),
+        on: hangs::hangs_on(view, &gear),
         ..OfRow::default()
     }
 }
