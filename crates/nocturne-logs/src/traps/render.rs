@@ -15,6 +15,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use nocturne_app::store::LogEntry;
 use nocturne_snmp::{Value, VarBind, names};
@@ -131,10 +132,30 @@ fn status_word(bind: &VarBind) -> Option<String> {
     Some(format!("{word}({number})"))
 }
 
+/// The address a binding carries as bytes.
+///
+/// RouterOS 7 writes its own address (snmpTrapAddress) as sixteen bytes
+/// with an IPv4 address mapped into them, where the MIB asks for an
+/// IpAddress. Sixteen bytes alone are not an address — an engine id or a
+/// digest is as long — so the object has to be one that holds an address.
+fn address_of(bind: &VarBind) -> Option<IpAddr> {
+    let Value::OctetString(bytes) = &bind.value else {
+        return None;
+    };
+    let bytes: [u8; 16] = bytes.as_slice().try_into().ok()?;
+    let name = names::describe(&bind.oid)?;
+    let object = name.split('.').next().unwrap_or(&name);
+    (object.ends_with("Address") || object.ends_with("Addr"))
+        .then(|| IpAddr::from(bytes).to_canonical())
+}
+
 /// A value as text, before it is redacted and cut.
 fn value_text(bind: &VarBind) -> String {
     if let Some(word) = status_word(bind) {
         return word;
+    }
+    if let Some(address) = address_of(bind) {
+        return address.to_string();
     }
     match &bind.value {
         // An OID as a value is usually an object or a notification, and
@@ -453,6 +474,24 @@ mod tests {
             notification,
             interfaces,
         )
+    }
+
+    #[test]
+    fn sixteen_bytes_are_an_address_where_the_object_holds_one() {
+        let sixteen = |name: &str, head: u8| {
+            let mut bytes = vec![0u8; 16];
+            bytes[0] = head;
+            bytes[10..].copy_from_slice(&[0xff, 0xff, 10, 213, 8, 2]);
+            value_text(&VarBind::new(oid(name), Value::OctetString(bytes)))
+        };
+        // snmpTrapAddress, without the instance, as the routers send it.
+        assert_eq!(sixteen("1.3.6.1.6.3.18.1.3", 0), "10.213.8.2");
+        assert_eq!(sixteen("1.3.6.1.6.3.18.1.3.0", 0x20), "2000::ffff:ad5:802");
+        // snmpEngineID is as long and no address.
+        assert_eq!(
+            sixteen("1.3.6.1.6.3.10.2.1.1.0", 0),
+            "00 00 00 00 00 00 00 00 00 00 ff ff 0a d5 08 02"
+        );
     }
 
     #[test]

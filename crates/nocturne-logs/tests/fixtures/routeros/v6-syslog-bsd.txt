@@ -1,0 +1,46 @@
+<30>Jan  1 10:24:26 Core Router log action changed by admin
+<30>Jan  1 10:24:26 Core Router user admin logged out from 10.213.6.1 via ssh
+<30>Jan  1 10:24:28 Core Router user admin logged in from 10.213.6.1 via ssh
+<30>Jan  1 10:24:28 Core Router device changed by admin
+<30>Jan  1 10:24:43 Core Router dns changed by admin
+<30>Jan  1 10:24:45 مر x system identity changed by admin
+<30>Jan  1 10:24:45 مر x user admin logged out from 10.213.6.1 via ssh
+<30>Jan  1 10:24:47 مر x user admin logged in from 10.213.6.1 via ssh
+<30>Jan  1 10:24:47 مر x dns changed by admin
+<30>Jan  1 10:24:49 مر x a
+<30>Jan  1 10:24:49 مر x b
+<30>Jan  1 05:22:35 Core Router vlan test 3 link up
+<30>Jan  1 05:22:35 Core Router device added by admin
+<30>Jan  1 05:22:37 Core Router ?????????? 1 link up
+<30>Jan  1 05:22:38 Core Router qu"ote" \ x link up
+<30>Jan  1 05:22:40 Core Router ether1 backup link up
+<30>Jan  1 05:22:42 Core Router ?????????? 1 link down
+<30>Jan  1 05:22:42 Core Router device removed by admin
+<30>Jan  1 05:22:42 Core Router ether1 backup link down
+<30>Jan  1 05:22:42 Core Router qu"ote" \ x link down
+<30>Jan  1 05:22:42 Core Router vlan test 3 link down
+<30>Jan  1 05:22:45 Core Router undo: device removed by admin
+<30>Jan  1 05:22:46 Core Router user op3 added by admin
+<30>Jan  1 05:22:48 Core Router user op3 removed by admin
+<30>Jan  1 05:50:07 edge-r6 log action changed by admin
+<30>Jan  1 05:50:08 edge-r6 fmt info
+<28>Jan  1 05:50:08 edge-r6 fmt warning
+<27>Jan  1 05:50:08 edge-r6 fmt error
+<30>Jan  1 05:50:08 edge-r6 DROP9999  input: in:ether1 out:(unknown 0), src-mac 06:9e:1d:16:eb:fb, proto TCP (SYN), 10.213.9.1:33848->10.213.9.2:9999, len 60
+<27>Jan  1 05:50:12 edge-r6 login failure for user fmtuser from 10.213.9.1 via ssh
+<30>Jan  1 05:50:13 edge-r6 address changed by admin
+<30>Jan  1 05:50:14 edge-r6 ICMP-IN input: in:(unknown 1) out:(unknown 0), proto ICMP (type 3, code 1), 192.0.2.1->192.0.2.1, len 528
+<30>Jan  1 05:50:15 edge-r6 Failed to open TCP connection: No route to host
+<30>Jan  1 05:50:15 edge-r6     RemoteAddress=192.0.2.2
+<27>Jan  1 05:50:39 edge-r6 login failure for user root from 10.213.9.1 via ssh
+<27>Jan  1 05:50:40 edge-r6 login failure for user admin from 10.213.9.1 via ssh
+<27>Jan  1 05:50:41 edge-r6 phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.9[500] abb943f7ede053db:0000000000000000
+<30>Jan  1 05:50:43 edge-r6 initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.9[500]
+<27>Jan  1 05:50:50 edge-r6 login failure for user mallory from 10.213.9.1 via telnet
+<27>Jan  1 05:50:51 edge-r6 phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.8[500] 96edf4dc57a06b78:0000000000000000
+<27>Jan  1 05:50:52 edge-r6 login failure for user a user from 9.9.9.9 via ssh from 10.213.9.1 via telnet
+<30>Jan  1 05:50:58 edge-r6 initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.8[500]
+<27>Jan  1 05:51:01 edge-r6 phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.7[500] b9e3169fef2a8c03:0000000000000000
+<27>Jan  1 05:51:01 edge-r6 phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.6[500] 79cbce6bbeb244f8:0000000000000000
+<30>Jan  1 05:51:08 edge-r6 initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.7[500]
+<30>Jan  1 05:51:08 edge-r6 initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.6[500]

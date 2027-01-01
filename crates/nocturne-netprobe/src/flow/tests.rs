@@ -494,6 +494,155 @@ fn netflow_v9_ipv6_template_with_wide_counters() {
     );
 }
 
+/// The payloads of a recording, one a line.
+fn recorded(lines: &str) -> Vec<Vec<u8>> {
+    lines
+        .lines()
+        .map(|line| {
+            line.as_bytes()
+                .chunks(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn what_routeros_sends_as_version_1_is_read_whole() {
+    // (source, destination, source port, destination port, protocol, bytes, packets, flags)
+    for (sent, first, bytes, packets, count) in [
+        (
+            include_str!("tests/routeros/v7-netflow-v1.hex"),
+            ("10.213.8.2", "10.213.8.1", 5760, 14, 6, 284, 3, 0x18),
+            0,
+            0,
+            10,
+        ),
+        (
+            include_str!("tests/routeros/v6-netflow-v1.hex"),
+            ("10.213.9.2", "10.213.9.1", 5870, 1024, 6, 260, 3, 0x18),
+            278_532,
+            418,
+            6,
+        ),
+    ] {
+        let mut decoder = Decoder::new();
+        let mut records = Vec::new();
+        for datagram in recorded(sent) {
+            records.extend(decoder.decode(&datagram, exporter()).unwrap());
+        }
+        assert_eq!(records.len(), count);
+        assert_eq!(decoder.stats().errors, 0);
+        let one = &records[0];
+        assert_eq!(one.version, 1);
+        assert_eq!((one.src.as_str(), one.dst.as_str()), (first.0, first.1));
+        assert_eq!(
+            (
+                one.src_port,
+                one.protocol,
+                one.bytes,
+                one.packets,
+                one.tcp_flags
+            ),
+            (first.2, first.4, first.5, first.6, first.7)
+        );
+        if bytes > 0 {
+            let total = |of: fn(&FlowRecord) -> u64| records.iter().map(of).sum::<u64>();
+            assert_eq!(total(|record| record.bytes), bytes);
+            assert_eq!(total(|record| record.packets), packets);
+        }
+    }
+}
+
+#[test]
+fn a_version_1_record_as_long_as_cisco_wrote_it_is_read_too() {
+    let record = |bytes: u32| {
+        Bytes::default()
+            .ip4([192, 0, 2, 1])
+            .ip4([192, 0, 2, 2])
+            .ip4([0, 0, 0, 0])
+            .u16(1)
+            .u16(2)
+            .u32(3) // packets
+            .u32(bytes)
+            .u32(10)
+            .u32(20)
+            .u16(5000)
+            .u16(443)
+            .u16(0)
+            .u8(6)
+            .u8(0xb8)
+            .u8(0x1b)
+            .u8(0)
+            .u16(0)
+            .u32(0)
+            .u32(0) // the reserved bytes RouterOS leaves out
+    };
+    let mut datagram = Bytes::default().u16(1).u16(2).u32(0).u32(0).u32(0).0;
+    datagram.extend(record(100).0);
+    datagram.extend(record(200).0);
+    let records = Decoder::new().decode(&datagram, exporter()).unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| (record.bytes, record.dst_port, record.tos, record.tcp_flags))
+            .collect::<Vec<_>>(),
+        [(100, 443, 0xb8, 0x1b), (200, 443, 0xb8, 0x1b)]
+    );
+}
+
+#[test]
+fn the_rate_routeros_6_writes_back_to_front_is_the_one_it_was_given() {
+    let mut decoder = Decoder::new();
+    let mut rates = std::collections::BTreeMap::<(u32, Option<u32>), usize>::new();
+    for datagram in recorded(include_str!("tests/routeros/v6-netflow-v9-sampled.hex")) {
+        for record in decoder.decode(&datagram, exporter()).unwrap() {
+            *rates
+                .entry((
+                    record.sampling,
+                    decoder.reversed_rate().filter(|_| record.sampling > 0),
+                ))
+                .or_default() += 1;
+        }
+    }
+    // `sampling-interval=10 sampling-space=10`: one in two.
+    assert_eq!(
+        rates.into_iter().collect::<Vec<_>>(),
+        [((0, None), 100), ((2, Some(33_554_432)), 5)]
+    );
+}
+
+#[test]
+fn a_rate_somebody_may_mean_is_turned_round_only_for_an_exporter_that_does_so() {
+    let (router, other): (SocketAddr, SocketAddr) = (
+        "192.0.2.1:2055".parse().unwrap(),
+        "192.0.2.2:2055".parse().unwrap(),
+    );
+    let mut decoder = Decoder::new();
+    let mut rate = |exporter: SocketAddr, written: u32| {
+        let [template, data] = v9_sampling_options(written);
+        let records = decoder
+            .decode(
+                &v9_message(1, 4, &[template, data, v9_template(), v9_data()]),
+                exporter,
+            )
+            .unwrap();
+        (records[0].sampling, decoder.reversed_rate())
+    };
+    // 1 in 65,536 is a rate; 256 back to front is the same number.
+    assert_eq!(rate(router, 65_536), (65_536, None));
+    assert_eq!(
+        rate(router, 1000u32.swap_bytes()),
+        (1000, Some(1000u32.swap_bytes()))
+    );
+    assert_eq!(rate(router, 65_536), (256, Some(65_536)));
+    assert_eq!(rate(other, 65_536), (65_536, None));
+    // After its upgrade to version 7 the same router writes it rightly.
+    assert_eq!(rate(router, 1000), (1000, None));
+    // Large from either end: nothing says which is meant.
+    assert_eq!(rate(other, u32::MAX), (u32::MAX, None));
+}
+
 #[test]
 fn netflow_v9_options_announce_the_sampling_rate() {
     // Options template 257: scope "system" (type 1, 4 bytes), then SAMPLING_INTERVAL (34) and
@@ -949,7 +1098,17 @@ fn malformed_datagrams_are_errors_with_a_reason() {
         (vec![], "shorter than a version field"),
         (vec![0], "shorter than a version field"),
         (vec![0, 7, 0, 0], "version 7"),
-        (vec![0, 1, 0, 0, 0, 0, 0, 0], "version 1"),
+        (vec![0, 1, 0, 1], "NetFlow v1 header is incomplete"),
+        // One record announced, and as long as no version 1 record is.
+        (
+            Bytes::default().u16(1).u16(1).u32(0).u32(0).u32(0).u32(0).0,
+            "announces 1 records; 4 bytes follow",
+        ),
+        // None announced, none there.
+        (
+            Bytes::default().u16(1).u16(0).u32(0).u32(0).u32(0).0,
+            "announces 0 records",
+        ),
         (vec![0, 5, 0, 1], "NetFlow v5 header is incomplete"),
         (vec![0, 9, 0, 1, 0, 0], "NetFlow v9 header is incomplete"),
         (vec![0, 10, 0, 16], "IPFIX message header is incomplete"),
@@ -1777,8 +1936,10 @@ async fn a_collector_nobody_empties_holds_no_more_bytes_than_it_may_however_many
         records: Decoder::new()
             .decode(&v5_datagram(), "127.0.0.1:9".parse().unwrap())
             .unwrap(),
+        sent: ExportClock::default(),
         sets_without_template: 0,
         templates: 0,
+        reversed_rate: None,
     }
     .weight();
     // Room for a million records, and in bytes for two datagrams and a half.

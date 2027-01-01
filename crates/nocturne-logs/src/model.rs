@@ -127,7 +127,7 @@ pub struct FlowStatus {
     pub error: Option<String>,
     /// Datagrams taken off the socket.
     pub received: u64,
-    /// Datagrams that are not a NetFlow v5, NetFlow v9 or IPFIX export.
+    /// Datagrams that are not a NetFlow v1, v5 or v9 or an IPFIX export.
     pub malformed: u64,
     /// Flow records decoded.
     pub records: u64,
@@ -172,6 +172,9 @@ pub struct FlowDrops {
     /// From an exporter no device claims, with `unknown_sources: "drop"`.
     /// The exporter is still listed.
     pub unclaimed: u64,
+    /// Sent again in another version by an exporter that sends several at
+    /// once, and counted already.
+    pub repeated: u64,
     /// The inventory could not be read to say whose the exporter is.
     pub unreadable: u64,
 }
@@ -285,7 +288,7 @@ pub struct FlowExporter {
     pub device: Option<String>,
     /// Why no device does (empty when one does).
     pub reason: String,
-    /// What it last spoke: 5, 9 or 10 (IPFIX).
+    /// The version its flows are counted from: 1, 5, 9 or 10 (IPFIX).
     pub version: u8,
     pub first_at: i64,
     pub last_at: i64,
@@ -295,12 +298,17 @@ pub struct FlowExporter {
     /// Flow records it sent that were not counted because no device claims
     /// it and `unknown_sources` is `drop`.
     pub dropped: u64,
+    /// Flow records it sent again in another version, and that were counted
+    /// once.
+    pub repeated: u64,
     /// Templates known for it right now.
     pub templates: u32,
     /// Data sets it sent before the template that describes them.
     pub sets_without_template: u64,
     /// The sampling rates it has said.
     pub sampling: Vec<u32>,
+    /// What is wrong with what it sends and was put right here, in words.
+    pub notes: Vec<String>,
 }
 
 /// How much is stored and what retention last did.
@@ -539,6 +547,13 @@ pub struct LogRule {
     /// ifIndex=3 …`). Named groups are available to the signal's title
     /// template and are reported with the signal.
     pub pattern: String,
+    /// The part of `pattern` that stands for the topics RouterOS puts in
+    /// front of a line (`system,info `); the pattern begins with it. A
+    /// router set to `bsd-syslog=yes` sends the same line without them, so
+    /// on a line without topics of a device known to run RouterOS the rule
+    /// looks for the rest of its patterns in the words alone. Empty for
+    /// every other rule: another maker's line is never read this way.
+    pub topics: String,
     /// Only lines at least this severe (numerically ≤, as syslog counts).
     pub min_severity: Option<u8>,
     pub scope: Scope,
@@ -551,6 +566,10 @@ pub struct LogRule {
     /// The opposite event. A line matching this clears the alert the rule
     /// raised for the same device and instance.
     pub clear_pattern: Option<String>,
+    /// What keeps a line that matches `clear_pattern` from clearing
+    /// anything: a `linkUp` that says in the same breath that the port is
+    /// still down.
+    pub clear_unless_pattern: Option<String>,
     /// Clear the alert after this long without a matching line.
     pub clear_after_s: Option<u32>,
     pub emit: Signal,
@@ -575,11 +594,13 @@ impl Default for LogRule {
             platform: String::new(),
             stream: crate::db::STREAM.to_string(),
             pattern: String::new(),
+            topics: String::new(),
             min_severity: None,
             scope: Scope::default(),
             threshold: None,
             after: None,
             clear_pattern: None,
+            clear_unless_pattern: None,
             clear_after_s: None,
             emit: Signal::Alert {
                 severity: "medium".into(),

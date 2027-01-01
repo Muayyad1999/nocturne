@@ -1,0 +1,7 @@
+                  time: 11:20:02
+                  date: 2027-01-05
+  time-zone-autodetect: no
+        time-zone-name: Europe/Istanbul
+            gmt-offset: +03:00
+            dst-active: no
+

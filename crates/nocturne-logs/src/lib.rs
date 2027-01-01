@@ -45,6 +45,7 @@ pub mod model;
 pub mod pull;
 pub mod query;
 pub mod receiver;
+pub mod routeros;
 pub mod rules;
 pub mod settings;
 pub mod setup;

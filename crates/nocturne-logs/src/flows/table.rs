@@ -37,6 +37,7 @@ use std::sync::Arc;
 use nocturne_netprobe::flow::{FlowBatch, FlowRecord};
 use serde::Serialize;
 
+use super::once::Once;
 use crate::attribute::Attribution;
 
 /// The width of a bucket.
@@ -375,12 +376,67 @@ struct Exporter {
     /// Flow records not taken, because no device claims the address and the
     /// settings say to drop what such addresses send.
     dropped: u64,
+    /// Flow records not taken, because they had been in another version.
+    repeated: u64,
+    /// What keeps them from being counted again.
+    once: Once,
+    /// A sampling rate it wrote back to front: as written, and as meant.
+    reversed_rate: Option<(u32, u32)>,
     sets_without_template: u64,
     templates: u32,
     rates: Vec<u32>,
     open: Option<Open>,
     /// Oldest first.
     minutes: VecDeque<Arc<Minute>>,
+}
+
+impl Exporter {
+    /// The bucket for what arrives in `minute`.
+    fn open_at(&mut self, minute: i64, keys: &mut usize) -> &mut Open {
+        // A clock that stepped back does not get a bucket before the newest
+        // one there is: what arrives now is counted in that one.
+        let newest = self
+            .open
+            .as_ref()
+            .map(|open| open.summary.minute)
+            .or(self.minutes.back().map(|last| last.summary.minute));
+        let minute = newest.map_or(minute, |newest| newest.max(minute));
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.summary.minute < minute)
+            && let Some(open) = self.open.take()
+        {
+            shelve(&mut self.minutes, keys, open);
+        }
+        self.open.get_or_insert_with(|| Open {
+            summary: Summary {
+                minute,
+                ..Summary::default()
+            },
+            ..Open::default()
+        })
+    }
+
+    fn count<'a>(
+        &mut self,
+        records: impl Iterator<Item = &'a FlowRecord>,
+        minute: i64,
+        keys: &mut usize,
+    ) {
+        for record in records {
+            let open = self.open_at(minute, keys);
+            open.summary.count(record);
+            let counts = Counts::of(record);
+            for (dimension, key) in keys_of(record) {
+                open.tallies[dimension.slot()].add(key, counts);
+            }
+            if record.sampling > 1 {
+                note_rate(&mut self.rates, record.sampling);
+            }
+            self.records += 1;
+        }
+    }
 }
 
 /// One exporter as `flows.exporters` lists it.
@@ -395,6 +451,12 @@ pub struct ExporterInfo {
     pub datagrams: u64,
     pub records: u64,
     pub dropped: u64,
+    /// Flow records it sent again in another version.
+    pub repeated: u64,
+    /// The versions it sends at once; empty when it sends one.
+    pub at_once: Vec<u8>,
+    /// A sampling rate it wrote back to front: as written, and as meant.
+    pub reversed_rate: Option<(u32, u32)>,
     pub sets_without_template: u64,
     pub templates: u32,
     pub rates: Vec<u32>,
@@ -403,7 +465,7 @@ pub struct ExporterInfo {
 /// What one batch came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taken {
-    /// Its records are in the buckets.
+    /// Its records are in the buckets, once.
     Counted,
     /// The exporter is listed and its records were not kept (no device
     /// claims it, and such sources are dropped).
@@ -412,13 +474,17 @@ pub enum Taken {
     NoRoom,
 }
 
-/// What the table has let go of, counted since the process started.
+/// What became of the records, counted since the process started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Released {
     /// Records from exporters there was no room to follow.
     pub refused_records: u64,
     /// Records from exporters no device claims, dropped as the settings say.
     pub unclaimed_records: u64,
+    /// Records added to the buckets.
+    pub counted_records: u64,
+    /// Records that had been counted from another version already.
+    pub repeated_records: u64,
     /// Minutes let go before they were a day old, to stay under [`MAX_KEYS`].
     pub evicted_minutes: u64,
 }
@@ -536,6 +602,9 @@ impl Table {
                     datagrams: 0,
                     records: 0,
                     dropped: 0,
+                    repeated: 0,
+                    once: Once::default(),
+                    reversed_rate: None,
                     sets_without_template: 0,
                     templates: 0,
                     rates: Vec::new(),
@@ -554,7 +623,9 @@ impl Table {
             exporter.reason = attribution.reason;
             exporter.attributed_at = index_stamp;
         }
-        exporter.version = batch.version;
+        if let Some(written) = batch.reversed_rate {
+            exporter.reversed_rate = Some((written, written.swap_bytes()));
+        }
         exporter.last_at = exporter.last_at.max(now);
         exporter.datagrams += 1;
         exporter.templates = batch.templates;
@@ -562,48 +633,28 @@ impl Table {
         if drop_unclaimed && exporter.device_id.is_none() {
             exporter.dropped += records;
             self.released.unclaimed_records += records;
+            exporter.version = batch.version;
             return Taken::Unclaimed;
         }
-        if batch.records.is_empty() && batch.sets_without_template == 0 {
-            // Templates only: nothing a bucket would say.
+        let admitted = exporter.once.admit(batch, now);
+        exporter.repeated += admitted.repeated;
+        self.released.repeated_records += admitted.repeated;
+        let taken = (admitted.new.len() + admitted.waited.len()) as u64;
+        // The version shown is the one its numbers come from.
+        if taken > 0 || batch.sets_without_template > 0 || exporter.records == 0 {
+            exporter.version = batch.version;
+        }
+        if taken == 0 && batch.sets_without_template == 0 {
+            // Templates only, or flows that are counted already: nothing a
+            // bucket would say.
             return Taken::Counted;
         }
 
-        // A clock that stepped back does not get a bucket before the newest
-        // one there is: what arrives now is counted in that one.
-        let newest = exporter
-            .open
-            .as_ref()
-            .map(|open| open.summary.minute)
-            .or(exporter.minutes.back().map(|last| last.summary.minute));
-        let minute = newest.map_or(minute, |newest| newest.max(minute));
-        if exporter
-            .open
-            .as_ref()
-            .is_some_and(|open| open.summary.minute < minute)
-            && let Some(open) = exporter.open.take()
-        {
-            shelve(&mut exporter.minutes, &mut self.keys, open);
-        }
-        let open = exporter.open.get_or_insert_with(|| Open {
-            summary: Summary {
-                minute,
-                ..Summary::default()
-            },
-            ..Open::default()
-        });
+        let open = exporter.open_at(minute, &mut self.keys);
         open.summary.sets_without_template += u64::from(batch.sets_without_template);
-        for record in &batch.records {
-            open.summary.count(record);
-            if record.sampling > 1 {
-                note_rate(&mut exporter.rates, record.sampling);
-            }
-            let counts = Counts::of(record);
-            for (dimension, key) in keys_of(record) {
-                open.tallies[dimension.slot()].add(key, counts);
-            }
-        }
-        exporter.records += records;
+        exporter.count(admitted.waited.iter(), minute, &mut self.keys);
+        exporter.count(admitted.new.into_iter(), minute, &mut self.keys);
+        self.released.counted_records += taken;
         self.trim();
         Taken::Counted
     }
@@ -650,6 +701,9 @@ impl Table {
         let oldest_kept = minute - KEEP_MINUTES;
         let mut gone = Vec::new();
         for (address, exporter) in &mut self.exporters {
+            let waited = exporter.once.overdue(now);
+            self.released.counted_records += waited.len() as u64;
+            exporter.count(waited.iter(), minute, &mut self.keys);
             if exporter
                 .open
                 .as_ref()
@@ -760,7 +814,7 @@ impl Table {
     }
 
     /// Every exporter followed, most recently heard first.
-    pub fn exporters(&self) -> Vec<ExporterInfo> {
+    pub fn exporters(&self, now: i64) -> Vec<ExporterInfo> {
         let mut exporters: Vec<ExporterInfo> = self
             .exporters
             .iter()
@@ -774,6 +828,9 @@ impl Table {
                 datagrams: exporter.datagrams,
                 records: exporter.records,
                 dropped: exporter.dropped,
+                repeated: exporter.repeated,
+                at_once: exporter.once.at_once(now).to_vec(),
+                reversed_rate: exporter.reversed_rate,
                 sets_without_template: exporter.sets_without_template,
                 templates: exporter.templates,
                 rates: exporter.rates.clone(),
@@ -781,6 +838,14 @@ impl Table {
             .collect();
         exporters.sort_by(|a, b| b.last_at.cmp(&a.last_at).then(a.address.cmp(&b.address)));
         exporters
+    }
+
+    /// Records that wait to be told apart from ones counted already.
+    pub fn waiting(&self) -> usize {
+        self.exporters
+            .values()
+            .map(|exporter| exporter.once.waiting())
+            .sum()
     }
 
     pub fn released(&self) -> Released {
@@ -851,9 +916,11 @@ mod tests {
         FlowBatch {
             exporter: exporter.parse().unwrap(),
             version: 9,
+            sent: nocturne_netprobe::flow::ExportClock::default(),
             records,
             sets_without_template: 0,
             templates: 1,
+            reversed_rate: None,
         }
     }
 
@@ -1120,7 +1187,7 @@ mod tests {
             Held::default(),
             "nothing is left, and nothing is counted as held"
         );
-        assert!(table.exporters().is_empty());
+        assert!(table.exporters(T0).is_empty());
     }
 
     #[test]
@@ -1222,7 +1289,7 @@ mod tests {
         );
         assert_eq!(taken, Taken::Counted);
         assert_eq!(table.held().exporters, MAX_EXPORTERS);
-        let listed = table.exporters();
+        let listed = table.exporters(T0);
         assert_eq!(listed[0].device_id.as_deref(), Some("core1"));
         assert!(
             !listed
@@ -1243,7 +1310,7 @@ mod tests {
             true,
         );
         assert_eq!(taken, Taken::Unclaimed);
-        let listed = table.exporters();
+        let listed = table.exporters(T0);
         assert_eq!(
             (listed[0].records, listed[0].dropped, listed[0].datagrams),
             (0, 1, 1)
@@ -1262,7 +1329,7 @@ mod tests {
             vec![record("10.0.0.1", "10.0.0.2", 1)],
             T0,
         );
-        assert_eq!(table.exporters()[0].device_id, None);
+        assert_eq!(table.exporters(T0)[0].device_id, None);
         // Same index: nobody is asked again.
         table.add(
             &batch("10.0.0.254", vec![]),
@@ -1273,8 +1340,8 @@ mod tests {
         );
         // A newer index knows the address.
         table.attribute_all(2, |_| device("core1"));
-        assert_eq!(table.exporters()[0].device_id.as_deref(), Some("core1"));
-        assert_eq!(table.exporters()[0].reason, "");
+        assert_eq!(table.exporters(T0)[0].device_id.as_deref(), Some("core1"));
+        assert_eq!(table.exporters(T0)[0].reason, "");
         let selected = Selection {
             device_id: Some("core1".into()),
             exporter: None,
@@ -1314,7 +1381,7 @@ mod tests {
             ),
             "as exported: a thousand bytes, not a hundred thousand"
         );
-        assert_eq!(table.exporters()[0].rates, vec![100]);
+        assert_eq!(table.exporters(T0)[0].rates, vec![100]);
     }
 
     #[test]
@@ -1329,7 +1396,7 @@ mod tests {
         assert_eq!(summary.sets_without_template, 3);
         assert_eq!((summary.records, summary.total), (0, Counts::default()));
         assert!(talkers.is_empty() && other.is_zero());
-        assert_eq!(table.exporters()[0].sets_without_template, 3);
+        assert_eq!(table.exporters(T0)[0].sets_without_template, 3);
     }
 
     #[test]

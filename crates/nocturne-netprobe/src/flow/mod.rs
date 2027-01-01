@@ -1,4 +1,4 @@
-//! Flow export collection: NetFlow v5, NetFlow v9 and IPFIX.
+//! Flow export collection: NetFlow v1, v5 and v9, and IPFIX.
 //!
 //! The collector decodes what arrives and hands it on through a queue with a limit. An
 //! exporter sends as fast as its flow cache empties, and anybody who can reach the port can
@@ -28,7 +28,7 @@ use crate::ProbeError;
 pub struct FlowRecord {
     /// The address of the device that exported the flow.
     pub exporter: String,
-    /// 5, 9, or 10 (IPFIX).
+    /// 1, 5, 9, or 10 (IPFIX).
     pub version: u8,
     /// Source and destination address; empty when the record does not carry one.
     pub src: String,
@@ -156,13 +156,58 @@ pub struct FlowBatch {
     /// The address the datagram came from. An IPv4 sender is an IPv4 address also when the
     /// socket is bound to `::` (where the system reports it as `::ffff:a.b.c.d`).
     pub exporter: IpAddr,
-    /// 5, 9, or 10 (IPFIX).
+    /// 1, 5, 9, or 10 (IPFIX).
     pub version: u8,
+    /// When the exporter says it sent this.
+    pub sent: ExportClock,
     pub records: Vec<FlowRecord>,
     /// Data sets in this datagram that were dropped because their template is not known.
     pub sets_without_template: u32,
     /// How many templates the decoder holds for this exporter's address after this datagram.
     pub templates: u32,
+    /// The sampling rate as the datagram wrote it, when its bytes were the wrong way round
+    /// (see [`Decoder::reversed_rate`]); the records carry the one that is meant.
+    pub reversed_rate: Option<u32>,
+}
+
+/// When an exporter says it sent a datagram, by its own clocks, and from which port.
+///
+/// This tells one flush of a flow cache from the next. An exporter that reports the same flows
+/// in several versions at once sends them together, and every one of those datagrams carries
+/// the same clocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExportClock {
+    pub port: u16,
+    /// Unix seconds.
+    pub seconds: u32,
+    /// Milliseconds since it booted. IPFIX does not say.
+    pub uptime: Option<u32>,
+}
+
+impl ExportClock {
+    /// From the header of a datagram that decoded. NetFlow v1, v5 and v9 have both clocks at
+    /// the same place.
+    fn of(datagram: &[u8], port: u16) -> ExportClock {
+        let number = |at: usize| {
+            datagram
+                .get(at..at + 4)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_be_bytes)
+        };
+        let ipfix = datagram.get(1) == Some(&10);
+        ExportClock {
+            port,
+            seconds: number(if ipfix { 4 } else { 8 }).unwrap_or(0),
+            uptime: number(4).filter(|_| !ipfix),
+        }
+    }
+
+    /// Whether both were sent in one go, as far as what they say goes.
+    pub fn same_moment(&self, other: &ExportClock) -> bool {
+        self.port == other.port
+            && self.seconds == other.seconds
+            && (self.uptime == other.uptime || self.uptime.is_none() || other.uptime.is_none())
+    }
 }
 
 /// What a collector threw away because nobody took it in time.
@@ -332,7 +377,7 @@ pub struct FlowCollector {
 }
 
 impl FlowCollector {
-    /// Listens for NetFlow v5 / v9 and IPFIX export datagrams. What each datagram held
+    /// Listens for NetFlow v1 / v5 / v9 and IPFIX export datagrams. What each datagram held
     /// arrives on the queue as one [`FlowBatch`].
     ///
     /// At most `limits.records` flow records wait to be taken (and at most that many
@@ -459,7 +504,7 @@ async fn collect(
             }
         };
         let exporter = canonical(peer);
-        let (decoded, stats, before, templates) = {
+        let (decoded, stats, before, templates, reversed_rate) = {
             let mut decoder = decoder.lock();
             let before = decoder.stats().missing_template_sets;
             let decoded = decoder.decode(&datagram[..length], exporter);
@@ -468,6 +513,7 @@ async fn collect(
                 decoder.stats(),
                 before,
                 decoder.templates_of(exporter.ip()),
+                decoder.reversed_rate(),
             )
         };
         // Told once it is settled where the datagram went: whoever reads that a record was
@@ -486,12 +532,14 @@ async fn collect(
         let count = records.len();
         let batch = FlowBatch {
             exporter: exporter.ip(),
-            // The decoder accepted it, so the first two bytes are 5, 9 or 10.
+            // The decoder accepted it, so the first two bytes are 1, 5, 9 or 10.
             version: datagram[1],
+            sent: ExportClock::of(&datagram[..length], peer.port()),
             records,
             sets_without_template: (stats.missing_template_sets - before).min(u64::from(u32::MAX))
                 as u32,
             templates,
+            reversed_rate,
         };
         let weight = batch.weight();
         let refused = {

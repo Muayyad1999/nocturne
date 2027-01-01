@@ -1,4 +1,4 @@
-//! The flow collector: NetFlow v5, NetFlow v9 and IPFIX on one UDP socket,
+//! The flow collector: NetFlow v1, v5 and v9 and IPFIX on one UDP socket,
 //! added up in memory into the answer to "who is filling this link".
 //!
 //! The engine (`nocturne_netprobe::flow`) owns the socket and the decoding;
@@ -8,7 +8,7 @@
 //! is bounded and no disk at all — and everything it knows is gone when
 //! the application stops, which is why every answer says what it covers.
 //!
-//! Four things a number from here must not be mistaken for:
+//! Five things a number from here must not be mistaken for:
 //!
 //! * **It is the exporter's word.** Flow export is unauthenticated UDP.
 //!   Whoever can reach the port can send records about traffic that never
@@ -24,8 +24,11 @@
 //! * **It may be seen twice.** A conversation that crosses two exporters
 //!   is reported by both. An answer over several exporters adds both up;
 //!   `coverage.exporters` says how many it is over.
+//! * **It may be sent twice.** An exporter that reports its flows in two
+//!   versions at once is counted once and says so ([`notes`]).
 
 pub mod label;
+pub mod once;
 pub mod table;
 
 use std::collections::HashMap;
@@ -132,8 +135,6 @@ pub struct FlowState {
     pub table: Mutex<Table>,
     rate: Mutex<RateWindow>,
     last_at: AtomicI64,
-    /// Flow records added to the buckets.
-    counted: AtomicU64,
     /// Flow records dropped because the inventory could not be read.
     unreadable: AtomicU64,
     /// The `unknown_sources: "drop"` setting, as the counting task reads it
@@ -174,17 +175,23 @@ impl FlowState {
                 waiting(FlowCounters::waiting_bytes),
             )
         };
-        let (held, released, exporters) = {
+        let (held, released, waiting, exporters) = {
             let mut table = self.table.lock();
             // Nothing else runs on a timer here: what is a day old goes
             // when somebody looks, or when the next datagram arrives.
             table.tidy(now);
-            (table.held(), table.released(), table.exporters())
+            (
+                table.held(),
+                table.released(),
+                table.waiting() as u64,
+                table.exporters(now),
+            )
         };
         let drops = FlowDrops {
             queue_full: collected.queue_full,
             no_room: released.refused_records,
             unclaimed: released.unclaimed_records,
+            repeated: released.repeated_records,
             unreadable: self.unreadable.load(Ordering::Relaxed),
         };
         FlowStatus {
@@ -195,10 +202,14 @@ impl FlowState {
             received: collected.received,
             malformed: collected.malformed,
             records: collected.records,
-            counted: self.counted.load(Ordering::Relaxed),
-            dropped: drops.queue_full + drops.no_room + drops.unclaimed + drops.unreadable,
+            counted: released.counted_records,
+            dropped: drops.queue_full
+                + drops.no_room
+                + drops.unclaimed
+                + drops.repeated
+                + drops.unreadable,
             drops,
-            queued,
+            queued: queued + waiting,
             queued_bytes,
             max_queued_bytes: self.max_queued_bytes.0.load(Ordering::Relaxed),
             rate_per_minute: self.rate.lock().per_minute(now),
@@ -382,11 +393,6 @@ pub fn take(app: &App, batch: &FlowBatch, now: i64) -> Option<table::Taken> {
         flows.last_at.fetch_max(now, Ordering::Relaxed);
         flows.rate.lock().record(now, 1);
     }
-    if taken == table::Taken::Counted {
-        flows
-            .counted
-            .fetch_add(batch.records.len() as u64, Ordering::Relaxed);
-    }
     Some(taken)
 }
 
@@ -444,6 +450,36 @@ fn attributed(app: &App, now: i64) -> AppResult<Arc<Index>> {
     Ok(index)
 }
 
+/// What is wrong with what an exporter sends, in words for the person who can
+/// put it right.
+fn notes(exporter: &table::ExporterInfo) -> Vec<String> {
+    let name = |version: &u8| match version {
+        10 => "IPFIX".to_string(),
+        version => format!("NetFlow v{version}"),
+    };
+    let mut notes = Vec::new();
+    if let Some((last, first)) = exporter.at_once.split_last() {
+        let versions = match first.is_empty() {
+            // The same version twice over, which shows only beside another.
+            true => name(last),
+            false => format!(
+                "{} and {}",
+                first.iter().map(name).collect::<Vec<_>>().join(", "),
+                name(last)
+            ),
+        };
+        notes.push(format!(
+            "Sends the same flows as {versions} at once; each is counted once. Switch flow export off and on at the device to end it (RouterOS 7 goes on with the old version after `/ip traffic-flow target` was given another)."
+        ));
+    }
+    if let Some((written, meant)) = exporter.reversed_rate {
+        notes.push(format!(
+            "Writes its sampling rate with the bytes in reverse: {written} is read as 1 in {meant} (RouterOS 6 does this)."
+        ));
+    }
+    notes
+}
+
 /// `flows.exporters`: who has sent flow export, known to the inventory or not.
 fn exporters(app: &App, now: i64) -> AppResult<Vec<FlowExporter>> {
     let index = attributed(app, now)?;
@@ -451,11 +487,12 @@ fn exporters(app: &App, now: i64) -> AppResult<Vec<FlowExporter>> {
     let listed = {
         let mut table = state.flows.table.lock();
         table.tidy(now);
-        table.exporters()
+        table.exporters(now)
     };
     Ok(listed
         .into_iter()
         .map(|exporter| FlowExporter {
+            notes: notes(&exporter),
             address: exporter.address.to_string(),
             device: exporter
                 .device_id
@@ -470,6 +507,7 @@ fn exporters(app: &App, now: i64) -> AppResult<Vec<FlowExporter>> {
             datagrams: exporter.datagrams,
             records: exporter.records,
             dropped: exporter.dropped,
+            repeated: exporter.repeated,
             templates: exporter.templates,
             sets_without_template: exporter.sets_without_template,
             sampling: exporter.rates,

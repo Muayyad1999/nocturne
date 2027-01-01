@@ -1,6 +1,6 @@
 //! The flow collector, through `App::rpc` and a real UDP socket on port 0.
 //!
-//! Two kinds of datagram are sent here, and each test says which:
+//! Three kinds of datagram are sent here, and each test says which:
 //!
 //! * **captured** — what softflowd 1.1.0 and nfdump's nfreplay 1.7.3 sent
 //!   when they were run, written down as hex (the engine's
@@ -11,7 +11,8 @@
 //!   format and RFC 3954, for what softflowd cannot be made to send:
 //!   interface numbers, data before its template, a chosen sampling rate.
 //!
-//! None of it is from a router or a switch.
+//! * **recorded from real routers** — RouterOS 7.16.2 and 6.49.17, in the
+//!   engine's `flow/tests/routeros`.
 
 mod support;
 
@@ -30,7 +31,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use nocturne_app::App;
-use nocturne_netprobe::flow::{FlowBatch, FlowRecord};
+use nocturne_netprobe::flow::{ExportClock, FlowBatch, FlowRecord};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use support::*;
@@ -232,7 +233,7 @@ async fn the_collector_is_off_until_someone_turns_it_on_and_an_empty_answer_says
             "records": 0,
             "counted": 0,
             "dropped": 0,
-            "drops": {"queue_full": 0, "no_room": 0, "unclaimed": 0, "unreadable": 0},
+            "drops": {"queue_full": 0, "no_room": 0, "unclaimed": 0, "repeated": 0, "unreadable": 0},
             "queued": 0,
             "queued_bytes": 0,
             "max_queued_bytes": 67_108_864,
@@ -531,6 +532,127 @@ async fn a_sampling_exporter_has_its_rate_reported_and_its_counts_left_as_sent()
         let exporters = app.rpc("flows.exporters", Value::Null).await.unwrap();
         assert_eq!(exporters[0]["sampling"], json!([100]), "softflowd {name}");
     }
+}
+
+/// A real router's export, replayed as it was recorded: see
+/// `flow/tests/routeros/SOURCE.md` in the engine.
+macro_rules! recorded {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../nocturne-netprobe/src/flow/tests/routeros/",
+            $name
+        ))
+        .lines()
+        .map(hex)
+        .collect::<Vec<_>>()
+    };
+}
+
+#[tokio::test]
+async fn flows_sent_in_several_versions_at_once_are_counted_once() {
+    // What was sent, added up over every version of it, and what there was:
+    // the records that differ in their flow, their sizes or their times.
+    for (name, datagrams, sent, flows, bytes, packets, versions) in [
+        (
+            "changed five times",
+            recorded!("v7-versions-at-once.hex"),
+            265,
+            97,
+            85_264,
+            546,
+            "NetFlow v1, NetFlow v5, NetFlow v9 and IPFIX",
+        ),
+        (
+            "a hundred and fifty flows at once, the streams interleaved",
+            recorded!("v7-versions-interleaved.hex"),
+            655,
+            170,
+            110_570,
+            705,
+            "NetFlow v1, NetFlow v5 and NetFlow v9",
+        ),
+    ] {
+        let (lab, _id, port) = exporting_switch().await;
+        let app = &lab.app;
+        send_datagrams("127.0.0.1", port, &datagrams).await;
+        let status = wait_until_flows_settled(app, sent).await;
+        // Nothing waits for more than two seconds to be told apart.
+        let status = match status["flows"]["queued"] == json!(0) {
+            true => status,
+            false => {
+                wait_for(app, "the last flush to be counted", |status| {
+                    status["flows"]["queued"] == json!(0)
+                })
+                .await
+            }
+        };
+        let answer = top(app, json!({"by": "application"})).await;
+        assert_eq!(
+            answer["total"],
+            json!({"bytes": bytes, "packets": packets, "flows": flows}),
+            "{name}"
+        );
+        assert_eq!(flows_of(&status, "counted"), flows, "{name}");
+        assert_eq!(
+            status["flows"]["drops"]["repeated"],
+            json!(sent - flows),
+            "{name}"
+        );
+        let exporters = app.rpc("flows.exporters", Value::Null).await.unwrap();
+        assert_eq!(exporters[0]["records"], json!(flows), "{name}");
+        assert_eq!(exporters[0]["repeated"], json!(sent - flows), "{name}");
+        let note = exporters[0]["notes"][0].as_str().unwrap();
+        assert!(
+            note.contains(&format!("as {versions} at once")) && note.contains("off and on"),
+            "{name}: {note}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_version_that_was_changed_or_a_second_program_loses_nothing() {
+    let (lab, _id, port) = exporting_switch().await;
+    let app = &lab.app;
+    let old = v5(0, &[V5::https([10, 9, 0, 1], 1_000, 1)]);
+    // The same address, another moment.
+    let mut new = hex(captures::SOFTFLOWD_V9);
+    new[8..12].copy_from_slice(&1_763_000_004u32.to_be_bytes());
+    send_datagrams("127.0.0.1", port, &[old.clone(), new, old]).await;
+    let status = wait_until_flows_settled(app, 9).await;
+    assert_eq!(flows_of(&status, "counted"), 9, "{:#}", status["flows"]);
+    let exporters = app.rpc("flows.exporters", Value::Null).await.unwrap();
+    assert_eq!(exporters[0]["notes"], json!([]));
+}
+
+#[tokio::test]
+async fn a_rate_written_back_to_front_is_reported_as_it_was_meant_and_said() {
+    let (lab, _id, port) = exporting_switch().await;
+    let app = &lab.app;
+    send_datagrams("127.0.0.1", port, &recorded!("v6-netflow-v9-sampled.hex")).await;
+    wait_until_flows_settled(app, 105).await;
+    let answer = top(app, json!({"by": "application"})).await;
+    assert_eq!(answer["coverage"]["sampling"], json!([2]));
+    assert_eq!(answer["coverage"]["sampled_records"], json!(5));
+    let exporters = app.rpc("flows.exporters", Value::Null).await.unwrap();
+    assert_eq!(exporters[0]["sampling"], json!([2]));
+    let note = exporters[0]["notes"][0].as_str().unwrap();
+    assert!(note.contains("33554432 is read as 1 in 2"), "{note}");
+}
+
+#[tokio::test]
+async fn version_1_is_read_like_any_other() {
+    let (lab, _id, port) = exporting_switch().await;
+    let app = &lab.app;
+    send_datagrams("127.0.0.1", port, &recorded!("v6-netflow-v1.hex")).await;
+    let status = wait_until_flows_settled(app, 6).await;
+    assert_eq!(flows_of(&status, "malformed"), 0);
+    let exporters = app.rpc("flows.exporters", Value::Null).await.unwrap();
+    assert_eq!(exporters[0]["version"], json!(1));
+    let answer = top(app, json!({"by": "application"})).await;
+    assert_eq!(
+        answer["total"],
+        json!({"bytes": 278_532, "packets": 418, "flows": 6})
+    );
 }
 
 #[tokio::test]
@@ -986,9 +1108,11 @@ fn batch(exporter: &str, records: Vec<FlowRecord>) -> FlowBatch {
     FlowBatch {
         exporter: exporter.parse().expect("an address"),
         version: 9,
+        sent: ExportClock::default(),
         records,
         sets_without_template: 0,
         templates: 1,
+        reversed_rate: None,
     }
 }
 

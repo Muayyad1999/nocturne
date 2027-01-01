@@ -1,4 +1,5 @@
-//! Decoder for NetFlow v5, NetFlow v9 (RFC 3954) and IPFIX (RFC 7011) export datagrams.
+//! Decoder for NetFlow v1 and v5, NetFlow v9 (RFC 3954) and IPFIX (RFC 7011) export
+//! datagrams.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -51,6 +52,11 @@ pub struct Decoder {
     per_exporter: HashMap<IpAddr, u32>,
     /// The sampling rate each exporter announced in its options data.
     sampling: HashMap<(SocketAddr, u32), u32>,
+    /// The exporters that write their sampling rate with its bytes the wrong way round; see
+    /// [`turned`].
+    reversed: HashSet<IpAddr>,
+    /// The rate as it was written in the datagram decoded last, when it was turned round.
+    reversed_rate: Option<u32>,
     /// Counts template (re)definitions; orders templates by age for eviction.
     clock: u64,
     stats: DecoderStats,
@@ -64,6 +70,10 @@ const MAX_RATES: usize = 2 * MAX_TEMPLATES;
 /// More fields than any real template has.
 const MAX_FIELDS: usize = 1024;
 
+const V1_HEADER: usize = 16;
+/// A NetFlow v1 record as Cisco wrote it down, and as RouterOS sends it: without the four
+/// reserved bytes at its end. What is read stands at the same place in both.
+const V1_RECORDS: [usize; 2] = [52, 48];
 const V5_HEADER: usize = 24;
 const V5_RECORD: usize = 48;
 const V9_HEADER: usize = 20;
@@ -104,7 +114,7 @@ impl Decoder {
         Decoder::default()
     }
 
-    /// Decodes one export datagram: NetFlow v5, v9 or IPFIX.
+    /// Decodes one export datagram: NetFlow v1, v5, v9 or IPFIX.
     ///
     /// Templates are learned as they arrive; a data set whose template is not known yet is
     /// counted and dropped. Options templates are understood only as far as needed to skip
@@ -115,15 +125,17 @@ impl Decoder {
         datagram: &[u8],
         exporter: SocketAddr,
     ) -> Result<Vec<FlowRecord>, ProbeError> {
+        self.reversed_rate = None;
         let result = match datagram
             .get(..2)
             .map(|version| u16::from_be_bytes([version[0], version[1]]))
         {
+            Some(1) => decode_v1(datagram, exporter),
             Some(5) => decode_v5(datagram, exporter),
             Some(9) => self.decode_v9(datagram, exporter),
             Some(10) => self.decode_ipfix(datagram, exporter),
             Some(version) => Err(malformed(format!(
-                "version {version} is not NetFlow v5, v9 or IPFIX"
+                "version {version} is not NetFlow v1, v5, v9 or IPFIX"
             ))),
             None => Err(malformed("the datagram is shorter than a version field")),
         };
@@ -146,6 +158,12 @@ impl Decoder {
     /// source ids (observation domains).
     pub fn templates_of(&self, exporter: IpAddr) -> u32 {
         self.per_exporter.get(&exporter).copied().unwrap_or(0)
+    }
+
+    /// The sampling rate the datagram decoded last wrote with its bytes the wrong way round,
+    /// as it was written: RouterOS 6 means 2 by 33554432. The records say what is meant.
+    pub fn reversed_rate(&self) -> Option<u32> {
+        self.reversed_rate
     }
 
     /// How many announced sampling rates are remembered.
@@ -457,6 +475,12 @@ impl Decoder {
                     draft.set(field.id, value);
                 }
             }
+            if let Some(written) = draft.sampling.filter(|_| draft.sampling_as_number)
+                && let Some(meant) = turned(&mut self.reversed, context.exporter.ip(), written)
+            {
+                draft.sampling = Some(meant);
+                self.reversed_rate = Some(written);
+            }
             if !complete {
                 // A variable-length field ran past the set: the rest cannot be interpreted.
                 break;
@@ -473,6 +497,28 @@ impl Decoder {
             self.announce(source, rate);
         }
     }
+}
+
+/// The sampling rate an exporter means by `written`, when its bytes are the wrong way round.
+///
+/// RouterOS 6 writes samplingInterval that way: 1 in 2 arrives as `02 00 00 00`, 33,554,432.
+/// Nobody samples one packet in sixteen million and more, so a number that large which is a
+/// smaller one from the other end is that smaller one, and its exporter is remembered. Only of
+/// an exporter that has been caught so is a number between believed to be reversed too: 256
+/// arrives as 65,536, which somebody else may mean.
+fn turned(reversed: &mut HashSet<IpAddr>, exporter: IpAddr, written: u32) -> Option<u32> {
+    const NOBODY_USES: u32 = 1 << 24;
+    let meant = written.swap_bytes();
+    if written >= NOBODY_USES && meant < NOBODY_USES {
+        // Whoever can reach the port can claim to be any exporter. Forgetting them all costs
+        // the real ones nothing but the numbers between, until they say a large one again.
+        if reversed.len() >= MAX_RATES {
+            reversed.clear();
+        }
+        reversed.insert(exporter);
+        return Some(meant);
+    }
+    (reversed.contains(&exporter) && written >= 1 << 16 && meant < 1 << 16).then_some(meant)
 }
 
 /// What a v9 / IPFIX message header says about all its records.
@@ -519,6 +565,8 @@ struct Draft {
     src_as: u32,
     dst_as: u32,
     sampling: Option<u32>,
+    /// It was samplingInterval as a number of four bytes, the one RouterOS 6 turns round.
+    sampling_as_number: bool,
     /// PSAMP's way of saying a rate (RFC 5477): `interval` packets are taken, then `space`
     /// packets are let pass.
     sample_interval: Option<u64>,
@@ -570,7 +618,10 @@ impl Draft {
             23 | 85 => self.fallback_bytes = self.fallback_bytes.or(Some(number)),
             24 | 86 => self.fallback_packets = self.fallback_packets.or(Some(number)),
             32 | 139 => self.icmp_type_code = Some(number as u16),
-            34 | 50 => self.sampling = Some(number.min(u64::from(u32::MAX)) as u32),
+            34 | 50 => {
+                self.sampling = Some(number.min(u64::from(u32::MAX)) as u32);
+                self.sampling_as_number = id == 34 && value.len() == 4;
+            }
             150 => self.start_epoch = Some(number.saturating_mul(1000)),
             151 => self.end_epoch = Some(number.saturating_mul(1000)),
             152 => self.start_epoch = Some(number),
@@ -654,6 +705,56 @@ impl Draft {
     }
 }
 
+/// NetFlow v1, the one before there were autonomous systems and sampling in it. RouterOS still
+/// offers it, in both versions.
+fn decode_v1(datagram: &[u8], exporter: SocketAddr) -> Result<Vec<FlowRecord>, ProbeError> {
+    let header = datagram
+        .get(..V1_HEADER)
+        .ok_or_else(|| malformed("the NetFlow v1 header is incomplete"))?;
+    let count = usize::from(be16(&header[2..4]));
+    let records = &datagram[V1_HEADER..];
+    let length = V1_RECORDS
+        .into_iter()
+        .find(|length| count > 0 && records.len() == count * length)
+        .ok_or_else(|| {
+            malformed(format!(
+                "the NetFlow v1 header announces {count} records; {} bytes follow it",
+                records.len()
+            ))
+        })?;
+    Ok(records
+        .chunks_exact(length)
+        .map(|record| {
+            let next_hop = ipv4(record, 8);
+            FlowRecord {
+                exporter: exporter.ip().to_string(),
+                version: 1,
+                src: ipv4(record, 0).to_string(),
+                dst: ipv4(record, 4).to_string(),
+                src_port: be16(&record[32..34]),
+                dst_port: be16(&record[34..36]),
+                protocol: record[38],
+                bytes: u64::from(be32(&record[20..24])),
+                packets: u64::from(be32(&record[16..20])),
+                tos: record[39],
+                tcp_flags: record[40],
+                input_if: u32::from(be16(&record[12..14])),
+                output_if: u32::from(be16(&record[14..16])),
+                src_as: 0,
+                dst_as: 0,
+                next_hop: (!next_hop.is_unspecified()).then(|| next_hop.to_string()),
+                start_ms: u64::from(be32(&record[24..28])),
+                end_ms: u64::from(be32(&record[28..32])),
+                sampling: 0,
+            }
+        })
+        .collect())
+}
+
+fn ipv4(record: &[u8], offset: usize) -> Ipv4Addr {
+    Ipv4Addr::from(be32(&record[offset..offset + 4]))
+}
+
 fn decode_v5(datagram: &[u8], exporter: SocketAddr) -> Result<Vec<FlowRecord>, ProbeError> {
     let header = datagram
         .get(..V5_HEADER)
@@ -677,20 +778,12 @@ fn decode_v5(datagram: &[u8], exporter: SocketAddr) -> Result<Vec<FlowRecord>, P
     Ok(records
         .chunks_exact(V5_RECORD)
         .map(|record| {
-            let ipv4 = |offset: usize| {
-                Ipv4Addr::new(
-                    record[offset],
-                    record[offset + 1],
-                    record[offset + 2],
-                    record[offset + 3],
-                )
-            };
-            let next_hop = ipv4(8);
+            let next_hop = ipv4(record, 8);
             FlowRecord {
                 exporter: exporter.ip().to_string(),
                 version: 5,
-                src: ipv4(0).to_string(),
-                dst: ipv4(4).to_string(),
+                src: ipv4(record, 0).to_string(),
+                dst: ipv4(record, 4).to_string(),
                 src_port: be16(&record[32..34]),
                 dst_port: be16(&record[34..36]),
                 protocol: record[38],

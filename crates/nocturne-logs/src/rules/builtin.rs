@@ -13,8 +13,8 @@
 //! Every rule carries a line it is meant to match and where that line came
 //! from. "Quoted from" means the line stands in the vendor's documentation
 //! as written here; "Synthetic" means the documentation gives the message's
-//! format and the values were filled in by hand. Neither is a line recorded
-//! from a device of ours. The oldest rules name the vendor's documentation
+//! format and the values were filled in by hand; "Recorded from" means a
+//! device wrote it, and names the version. The oldest rules name the vendor's documentation
 //! without a page, which is all that is known about where their lines came
 //! from. A trap rule's line is the message this application wrote for a
 //! notification net-snmp sent, and says so.
@@ -34,6 +34,10 @@ pub const SNMP: &str = "Any SNMP agent (SNMPv2-MIB, IF-MIB)";
 
 const IOS_DOC: &str = "Cisco IOS / IOS-XE system message documentation";
 const ROS_DOC: &str = "MikroTik RouterOS logging documentation";
+/// What a real router wrote, with its addresses replaced by ones from
+/// documentation. The recordings are in this crate's
+/// `tests/fixtures/routeros`, and its tests read every line of them.
+const ROS_RECORDED: &str = "Recorded from MikroTik RouterOS 7.16.2 or 6.49.17 (CHR, a virtual router) on 1 January 2027, with the addresses replaced";
 
 // A login line carries one field its sender does not write: the user name,
 // which is whatever was typed at the prompt. Someone who types
@@ -47,9 +51,37 @@ const ROS_DOC: &str = "MikroTik RouterOS logging documentation";
 const IOS_LOGIN_FAILED: &str = r"%SEC_LOGIN-4-LOGIN_FAILED: ?Login failed \[user: ?(?P<user>.*)\] \[Source: ?(?P<source>[^\]]*)\] \[localport: ?\d+\] \[Reason:";
 /// IOS `Login Success [user: …] [Source: …] [localport: …] at …`.
 const IOS_LOGIN_SUCCESS: &str = r"%SEC_LOGIN-5-LOGIN_SUCCESS: ?Login Success \[user: ?(?P<user>.*)\] \[Source: ?(?P<source>[^\]]*)\] \[localport: ?\d+\] at ";
-/// RouterOS `login failure for user … from … via …`, which ends the line.
+/// RouterOS `login failure for user … from … via …`, which ends the line. It
+/// needs no topics in front to be told from anything else.
 const ROS_LOGIN_FAILURE: &str =
     r"login failure for user (?P<user>.*) from (?P<source>\S+) via (?P<service>\S+)\s*$";
+
+// RouterOS marks a line with topics in front, and a router set to
+// `bsd-syslog=yes` leaves them out. Each pattern below is the topics and
+// then the words, so that a device known to run RouterOS can be matched by
+// the words alone (`LogRule::topics`).
+
+const ROS_SYSTEM: &str = r"(?:^|\s)system,info ";
+const ROS_INTERFACE: &str = r"(?:^|\s)interface,info ";
+const ROS_OSPF: &str = r"(?:^|\s)\S*ospf\S* ";
+
+/// Who did it, at the end of a line about the configuration.
+///
+/// RouterOS 6 writes the user and nothing else (`by admin`). RouterOS 7
+/// writes the way in, the user and the address, then what was done:
+/// `by ssh-cmd:admin@10.0.0.5/action:16 (/interface set …)`, with the
+/// console's own options behind the user of a terminal session
+/// (`ssh:admin+ct511w4098h@…`), and for a script the scheduler ran its name
+/// alone (`by script:nightly (…)`). A name holds no blank in either version
+/// (`invalid user name`), a script's may.
+const ROS_BY: &str = r" by (?:script:(?P<script>[^()]*?)|(?:(?P<via>[a-z][\w-]*):)?(?P<by>[^\s()@/:+]+)(?:\+[^\s()@/]*)?(?:@(?P<from>[^\s()/]*))?(?:/[^()]*?)?)(?: \(.*\))?\s*$";
+
+/// What was done to the configuration. RouterOS has no one wording for it:
+/// `filter rule added`, `changed snmp settings`, `new script scheduled`,
+/// `script removed from scheduler`, `monitoring new host`. All of them have
+/// one of these verbs, and `router rebooted by …` has none.
+const ROS_WHAT: &str =
+    r"(?P<what>(?:\S.*?\s)??(?:added|removed|changed|moved|scheduled|monitoring)\b.*?)";
 
 fn rule(
     id: &str,
@@ -101,6 +133,10 @@ trait Tuned {
     fn at_least(self, count: u32, window_s: u32, group_by: &[&str]) -> Self;
     /// The opposite event: a line matching this clears the alert.
     fn cleared_by(self, pattern: &str) -> Self;
+    /// … unless it matches this as well.
+    fn unless(self, pattern: &str) -> Self;
+    /// The RouterOS topics the patterns begin with.
+    fn marked_by(self, topics: &str) -> Self;
     /// Clear the alert after this long without a matching line.
     fn cleared_after(self, seconds: u32) -> Self;
     /// Only while this other rule's alert is open for the same instance.
@@ -126,6 +162,16 @@ impl Tuned for LogRule {
 
     fn cleared_by(mut self, pattern: &str) -> Self {
         self.clear_pattern = Some(pattern.to_string());
+        self
+    }
+
+    fn unless(mut self, pattern: &str) -> Self {
+        self.clear_unless_pattern = Some(pattern.to_string());
+        self
+    }
+
+    fn marked_by(mut self, topics: &str) -> Self {
+        self.topics = topics.to_string();
         self
     }
 
@@ -181,7 +227,12 @@ fn traps() -> Vec<LogRule> {
             &trap_line("linkDown ifIndex.3 i 3 ifAdminStatus.3 i 1 ifOperStatus.3 i 2"),
         )
         .per(&["ifindex"])
-        .cleared_by(r"^linkUp\b.*?\bifIndex=(?P<ifindex>\d+)"),
+        .cleared_by(r"^linkUp\b.*?\bifIndex=(?P<ifindex>\d+)")
+        // RouterOS sends linkUp when a port is switched on, before it has a
+        // link, and says so: `ifOperStatus=down(2)`. A second one follows
+        // when there is a link. Every other state means the port left
+        // "down", which is what the notification is for (RFC 2863).
+        .unless(r"\bifOperStatus=(?:down|notPresent|lowerLayerDown)\("),
         rule(
             "builtin.trap.cold_start",
             "Trap: device restarted (coldStart)",
@@ -442,55 +493,94 @@ fn ios() -> Vec<LogRule> {
 }
 
 fn routeros() -> Vec<LogRule> {
+    let account = r"(?P<account>\S+)";
     vec![
         rule(
             "builtin.routeros.config_changed",
             "RouterOS: configuration changed",
-            r"system,info,?\S* .*changed by (?P<by>\S+)",
+            &format!("{ROS_SYSTEM}{ROS_WHAT}{ROS_BY}"),
             Signal::ConfigChanged,
-            "system,info,account ip address changed by admin",
-            ROS_DOC,
-        ),
+            "system,info filter rule moved by ssh-cmd:admin@192.0.2.10 ()",
+            ROS_RECORDED,
+        )
+        .marked_by(ROS_SYSTEM),
+        // RouterOS 7 prints the command, and with it the group. Full rights
+        // mean everything, the other accounts included.
+        rule(
+            "builtin.routeros.full_user",
+            "RouterOS: a user was given full rights",
+            &format!(
+                r"{ROS_SYSTEM}user {account} (?:added|changed) by (?:script:[^()]*?|(?:[a-z][\w-]*:)?(?P<by>[^\s()@/:+]+)[^\s()]*) \([^()]*/user (?:add|set) (?:.* )?group=full\b.*\)\s*$"
+            ),
+            alert("high", "User {account} was given full rights"),
+            "system,info user intruder added by ssh-cmd:admin@192.0.2.10 (*4 = /user add group=full name=intruder)",
+            ROS_RECORDED,
+        )
+        .marked_by(ROS_SYSTEM)
+        .per(&["account"])
+        .cleared_after(86_400),
+        // RouterOS 6 says that there is a new user and not what it may do.
+        rule(
+            "builtin.routeros.user_added",
+            "RouterOS: a user was added, rights unknown",
+            &format!(r"{ROS_SYSTEM}user {account} added by (?P<by>[^\s()@/:+]+)\s*$"),
+            alert(
+                "medium",
+                "User {account} was added by {by}; the router does not say with which rights",
+            ),
+            "system,info user op3 added by admin",
+            ROS_RECORDED,
+        )
+        .marked_by(ROS_SYSTEM)
+        .per(&["account"])
+        .cleared_after(86_400),
         rule(
             "builtin.routeros.login_failed",
             "RouterOS: login failure",
             ROS_LOGIN_FAILURE,
             Signal::LoginFailure,
-            "system,error,critical login failure for user admin from 10.0.0.5 via ssh",
-            ROS_DOC,
+            "system,error,critical login failure for user root from 192.0.2.10 via ssh",
+            ROS_RECORDED,
         ),
+        // The name is everything up to the last ` link down`: it may hold
+        // blanks, quotes, any script.
         rule(
             "builtin.routeros.link_down",
             "RouterOS: interface down",
-            r"interface,info (?P<interface>[\w.@/-]+) link down",
+            &format!(r"{ROS_INTERFACE}(?P<interface>.+) link down\s*$"),
             Signal::InterfaceDown {
                 interface_group: "interface".into(),
             },
-            "interface,info ether3 link down",
-            ROS_DOC,
-        ),
+            "interface,info vlan test 3 link down",
+            ROS_RECORDED,
+        )
+        .marked_by(ROS_INTERFACE),
         rule(
             "builtin.routeros.link_up",
             "RouterOS: interface up",
-            r"interface,info (?P<interface>[\w.@/-]+) link up",
+            &format!(r"{ROS_INTERFACE}(?P<interface>.+) link up(?: \([^()]*\))?\s*$"),
             Signal::InterfaceUp {
                 interface_group: "interface".into(),
             },
-            "interface,info ether3 link up (speed 1G, full duplex)",
-            ROS_DOC,
-        ),
+            "interface,info ether1 link up (speed 1G, full duplex)",
+            ROS_RECORDED,
+        )
+        .marked_by(ROS_INTERFACE),
         rule(
             "builtin.routeros.ospf_state",
             "RouterOS: OSPF neighbour state change",
-            r"ospf\S*,?\S* .*(?:neighbor|neighbour) (?P<neighbor>\S+?):? state change from (?P<from>Full) to (?P<state>[\w-]+)",
+            &format!(
+                r"{ROS_OSPF}.*(?:neighbor|neighbour) (?P<neighbor>\S+?):? state change from (?P<from>Full) to (?P<state>[\w-]+)"
+            ),
             alert("medium", "OSPF neighbour {neighbor} went {from} → {state}"),
             "route,ospf,info OSPFv2 neighbor 10.0.0.2: state change from Full to Down",
             ROS_DOC,
         )
+        .marked_by(ROS_OSPF)
         .per(&["neighbor"])
-        .cleared_by(
-            r"ospf\S*,?\S* .*(?:neighbor|neighbour) (?P<neighbor>\S+?):? state change from \S+ to Full\b",
-        ),
+        .cleared_by(&format!(
+            r"{ROS_OSPF}.*(?:neighbor|neighbour) (?P<neighbor>\S+?):? state change from \S+ to Full\b"
+        )),
         // ------------------------------------------------------ security
         rule(
             "builtin.routeros.login_burst",
@@ -505,11 +595,12 @@ fn routeros() -> Vec<LogRule> {
         rule(
             "builtin.routeros.flap_storm",
             "RouterOS: interface flapping",
-            r"interface,info (?P<interface>[\w.@/-]+) link down",
+            &format!(r"{ROS_INTERFACE}(?P<interface>.+) link down\s*$"),
             alert("high", "{interface} is flapping: it keeps going down"),
             "interface,info ether1 link down",
             "Synthetic: written to the message format `%{DATA:network.name} link down` in MikroTik's RouterOS documentation, \"Syslog with Elasticsearch\" (https://help.mikrotik.com/docs/spaces/ROS/pages/282132697/Syslog+with+Elasticsearch). That page gives the message and not its topics: the `interface,info` in front and the interface name are filled in by hand, and it is not a line a device sent",
         )
+        .marked_by(ROS_INTERFACE)
         .at_least(5, 300, &["interface"])
         .cleared_after(900),
     ]

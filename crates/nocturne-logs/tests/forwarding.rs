@@ -547,6 +547,7 @@ async fn a_line_read_back_from_a_devices_own_buffer_is_handed_on_too() {
         &core,
         "show logging",
         "Log Buffer (4096 bytes):\n\n*Mar  1 00:20:00.000: %SYS-5-CONFIG_I: Configured from console by admin on vty0 (10.0.0.5)\n",
+        None,
     )
     .expect("the buffer is stored");
     assert_eq!(pulled.stored, 1);

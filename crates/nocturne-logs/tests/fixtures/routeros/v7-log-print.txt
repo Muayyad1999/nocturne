@@ -1,0 +1,30 @@
+ 01-01 10:37:22 system,info log action changed by ssh-cmd:admin@10.213.7.1/action:0 (/system logging action set "")
+ 01-01 10:37:22 system,info log action changed by ssh-cmd:admin@10.213.7.1/action:1 (/system logging action set "")
+ 01-01 11:37:22 system,info,account user admin logged out from 10.213.7.1 via ssh
+ 01-01 11:37:22 system,info system time zone settings changed by ssh-cmd:admin@10.213.7.1 (/system clock set time-zone-name=Europe/Istanbul; /system clock manual set)
+ 01-01 11:37:23 system,clock,info change time Jan/01/2027 11:37:23 => Dec/31/2026 23:59:50
+ 2026-12-31 23:59:50 system,info,account user admin logged in from 10.213.7.1 via ssh
+ 2026-12-31 23:59:50 script,info before the year turned
+ 2026-12-31 23:59:50 system,info,account user admin logged out from 10.213.7.1 via ssh
+ 01-01 00:00:01 system,info,account user admin logged in from 10.213.7.1 via ssh
+ 01-01 00:00:01 script,info after the year turned
+ 01-01 00:00:01 system,info,account user admin logged out from 10.213.7.1 via ssh
+ 01-01 00:00:01 system,info,account user admin logged in from 10.213.7.1 via ssh
+ 11:20:00 system,clock,info change time Jan/01/2027 00:00:01 => Jan/05/2027 11:20:00
+ 11:20:00 script,info line one
+ 11:20:00 script,info line two
+ 11:20:00 script,info   line three
+ 11:20:00 script,info tabthere "quoted" \ back
+ 11:20:00 script,warning last   blanks   
+ 11:20:00 script,info D985D8B1D8ADD8A8D8A7
+ 11:20:00 script,info 
+ 11:20:00 script,error twice
+ 11:20:00 script,error twice
+ 11:20:00 interface,info vlan test 3 link up
+ 11:20:00 system,info device added by ssh-cmd:admin@10.213.7.1 (*9 = /interface vlan add interface=ether1 name="vlan test 3" vlan-id=77)
+ 11:20:00 interface,info vlan test 3 link down
+ 11:20:00 system,info device removed by ssh-cmd:admin@10.213.7.1/action:2 (/interface vlan remove "vlan test 3")
+ 11:20:01 system,info,account user admin logged out from 10.213.7.1 via ssh
+ 11:20:01 system,error,critical login failure for user guest from 10.213.7.1 via ssh
+ 11:20:01 system,info,account user admin logged in from 10.213.7.1 via ssh
+

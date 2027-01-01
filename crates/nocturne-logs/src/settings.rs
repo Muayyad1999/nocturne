@@ -48,7 +48,7 @@ pub struct LogsSettings {
     pub queue_limit_bytes: u64,
 }
 
-/// The flow collector: NetFlow v5, NetFlow v9 and IPFIX on one UDP port.
+/// The flow collector: NetFlow v1, v5 and v9 and IPFIX on one UDP port.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FlowSettings {
