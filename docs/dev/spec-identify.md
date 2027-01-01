@@ -192,9 +192,9 @@ What no sum may pass:
    it by one, **before** the answers are compared. The best word wins; equal
    words: the stronger single claim, then more families; still equal: the answer
    is the set. A set that one claim gave keeps its word ("camera or recorder",
-   *likely*); one made of claims that exclude each other is *possible*. A model and a longer
-   form of it (`IPC-HFW2431S`, `DH-IPC-HFW2431S-S-S2`) are one answer, and the
-   longer is shown.
+   *likely*); one made of claims that exclude each other is *possible*. A model
+   and a longer form of it (`IPC-HFW2431S`, `DH-IPC-HFW2431S-S-S2`) are one
+   answer, and the longer is shown.
 
 What follows from an entry of another device's list that is not called
 connected stays E, through every step, and its reason says "not checked". A
@@ -423,9 +423,10 @@ written as `%70`, `\u0070` or `&#112;`, or goes to a port a printer prints
 (9100 to 9107) · a name, a registered name or a number already stands for
 another maker · the licence text of a source is missing · its patterns take more
 than 512 MiB together · a whole device in `cases` comes out otherwise. A folder
-without a pack is refused too. Input is cut at 4 KiB a field, 64 KiB a page or a video description. Each pack has a
-version, kept with every conclusion; a new one works all of them out again from
-what was seen, in the background, asking nobody.
+without a pack is refused too. Input is cut at 4 KiB a field, 64 KiB a page or a
+video description. Each pack has a version, kept with every conclusion; a new
+one works all of them out again from what was seen, in the background, asking
+nobody.
 
 **A finder** says how its question is built and its answer read: `head` (bytes,
 with `{len:u64le}` for the length of `text`), `text` (`{uuid}` is new each
