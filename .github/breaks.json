@@ -1,0 +1,247 @@
+[
+ {
+  "name": "the login of the command line is not used for SNMP",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "        .or_else(|| device.credential_id.clone())\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a simulated device is asked over SNMP",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "if !device.monitor.snmp || device.lab.is_some() {",
+  "new": "if !device.monitor.snmp {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a device with a command line keeps the type SNMP described",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "if device.transport != Transport::None || !device.profile.is_empty() {",
+  "new": "if !device.profile.is_empty() {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the SNMP port of the device is not used",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "device.monitor.snmp_port.unwrap_or(PORT)",
+  "new": "PORT",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a login that may read no port is called fine",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "if shows_ports(&mut client).await == Some(false) {",
+  "new": "if shows_ports(&mut client).await.is_none() {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a name of two lines is offered",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "text(&asked[0]).map(|name| name.split_whitespace().collect::<Vec<_>>().join(\" \"))",
+  "new": "text(&asked[0])",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a version 1 agent without a name has not answered",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "Err(SnmpError::Agent { status, .. }) if status == NO_SUCH_NAME => {}\n",
+  "new": "Err(SnmpError::Agent { status, .. }) if status == 99 => {}\n",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "the SNMP login is checked again at every save",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        && snmp_login_before.as_ref() != Some(login)\n",
+  "new": "        && !snmp_login_before.as_deref().unwrap_or_default().is_empty() == snmp_login_before.is_some()\n",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a bulk interval out of range is brought nearer",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "            && !(MIN_INTERVAL_S..=MAX_INTERVAL_S).contains(&seconds)",
+  "new": "            && seconds == u32::MAX",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a simulated device is given SNMP by a bulk edit",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        if device.lab.is_some() {\n            return monitor;\n        }\n        if let Some(snmp)",
+  "new": "        if let Some(snmp)",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a device named twice counts twice",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "        if changed.iter().any(|device| &device.id == id) {",
+  "new": "        if changed.iter().any(|device| &device.id == id && device.id.is_empty()) {",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a bulk edit leaves no audit entry",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "            \"device.bulk_update\",\n            None,\n",
+  "new": "            \"device.other\",\n            None,\n",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a bulk edit is told to nobody",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "app.publish(\"devices.changed\", &json!({\"ids\": ids, \"change\": \"updated\"}));",
+  "new": "let _ = &ids;",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a missing login of the jump host is said to be the device's",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "json!({\"field\": \"jump_device_id\"})",
+  "new": "json!({\"field\": \"credential_id\"})",
+  "test": "cargo test -p nocturne-app --lib -- connect::tests"
+ },
+ {
+  "name": "a version 3 user is no login for SNMP",
+  "file": "crates/nocturne-app/src/model.rs",
+  "old": "            !self.user.is_empty()\n",
+  "new": "            self.has_community\n",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "what was typed is put back by a poll",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "same(form[key], before[key]) ? now[key] : form[key]",
+  "new": "now[key]",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a device that could not be read before cannot be saved",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "if (logins && !unreadable(stored, logins)) {",
+  "new": "if (logins) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts"
+ },
+ {
+  "name": "a test of a changed form tries the old device",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "stored && !unsaved ? stored : await save()",
+  "new": "stored ?? (await save())",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "Escape in the box closes the form",
+  "file": "ui/src/pages/devices/SnmpLogin.tsx",
+  "old": "        if (event.key === 'Escape') onCancel();",
+  "new": "        if (event.key === 'Escape') return;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "no way to the vault from the box",
+  "file": "ui/src/pages/devices/SnmpLogin.tsx",
+  "old": "{isBehindTheVault(refusal) && (",
+  "new": "{refusal.code === 'x' && isBehindTheVault(refusal) && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "the old refusal is held against a new login",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "    createCredential.reset();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a lab that is gone sends people to the address",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "'not_found', 'unavailable', 'internal']",
+  "new": "'internal']",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "a jump host without a login is told to be monitored only",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "field === 'credential_id'\n",
+  "new": "field !== 'x'\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "a name somebody gave is offered to be replaced",
+  "file": "ui/src/pages/devices/monitoring.ts",
+  "old": "own !== '' && own !== name && unnamed ? own",
+  "new": "own !== '' && own !== name ? own",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/monitoring.test.ts"
+ },
+ {
+  "name": "the bulk edit forgets the login typed in it",
+  "file": "ui/src/pages/devices/BulkEditDialog.tsx",
+  "old": "    if (typed) {\n      const kept",
+  "new": "    if (typed && ids.length === 0) {\n      const kept",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "the form an address opened cannot be closed",
+  "file": "ui/src/pages/devices/DeviceDetail.tsx",
+  "old": "        now.delete('edit');\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDetail.test.tsx"
+ },
+ {
+  "name": "the page does not open the form its address asks for",
+  "file": "ui/src/pages/devices/DeviceDetail.tsx",
+  "old": "open={editing || editAt !== null}",
+  "new": "open={editing}",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDetail.test.tsx"
+ },
+ {
+  "name": "a device without an address stays watched",
+  "file": "crates/nocturne-app/src/inventory.rs",
+  "old": "Transport::None => device.monitor.enabled = false",
+  "new": "Transport::None => {}",
+  "test": "cargo test -p nocturne-app --lib -- inventory"
+ },
+ {
+  "name": "a device without an address is sent a question",
+  "file": "crates/nocturne-app/src/connect/try_snmp.rs",
+  "old": "if device.address.is_empty() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-app --lib -- connect::try_snmp"
+ },
+ {
+  "name": "a device with a login needs no address in the form",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "} else if (form.address.trim() === '' && !simulated) {",
+  "new": "} else if (false) {",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ },
+ {
+  "name": "a device without an address needs no name",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "    if (form.name.trim() === '') problems.name",
+  "new": "    if (false) problems.name",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ },
+ {
+  "name": "the switch promises a watch without an address",
+  "file": "ui/src/pages/devices/monitoring.ts",
+  "old": "return form.monitor_enabled && !hasNobody(form);",
+  "new": "return form.monitor_enabled;",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ },
+ {
+  "name": "a left login is not asked about",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "if (left.length > 0 && (await",
+  "new": "if (false && (await",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ },
+ {
+  "name": "a login another device uses is asked about",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "!used.has(id) && ",
+  "new": "",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ },
+ {
+  "name": "bulk edit does not name the unwatched",
+  "file": "ui/src/pages/devices/bulk.ts",
+  "old": "edits.monitor_enabled ? real.filter(hasNobody) : []",
+  "new": "[]",
+  "test": "cd ui && pnpm exec vitest run src/pages/devices"
+ }
+]
