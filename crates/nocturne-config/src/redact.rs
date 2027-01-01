@@ -67,7 +67,8 @@ mod secrets;
 #[cfg(test)]
 mod tests {
     use super::secrets::{
-        PLACES, Wanted, corpus, corpus_of, hold, hold_together, leaves_ordinary_lines,
+        PLACES, Place, Wanted, corpus, corpus_of, hold, hold_together, leaves_ordinary_lines,
+        survivor,
     };
     use super::*;
     use nocturne_drivers::profile::Registry;
@@ -111,25 +112,47 @@ mod tests {
     }
 
     /// A collection that quotes what a command printed asks the device type's
-    /// own patterns and nothing else (`Platform::secrets_in`).
+    /// own patterns and nothing else (`Platform::secrets_in`). They need not
+    /// know every command, the built-in rules do; but a value one of them
+    /// stops in the middle of leaves its rest to be read.
     #[test]
-    fn a_device_type_finds_the_secrets_of_its_own_commands_without_help() {
+    fn what_a_device_types_own_pattern_finds_of_a_secret_it_finds_whole() {
         let (registry, _) = Registry::builtin();
+        let mut found_whole = 0;
+        let mut cut: Vec<String> = Vec::new();
         for platform in registry.platforms() {
             let id = platform.profile.id.as_str();
-            // What nobody recognised has no commands of its own, and a base
-            // other profiles build on (`_…`) is no device's type.
-            if id == "generic" || id.starts_with('_') {
-                continue;
-            }
-            hold(id, &corpus_of(id), PLACES, Wanted::NoValue, |text| {
-                let mut shown = text.to_string();
-                for found in platform.secrets_in(text) {
-                    shown = shown.replace(found.value, "<hidden>");
+            for entry in corpus_of(id) {
+                let text = entry
+                    .at(Place::Middle, &entry.text)
+                    .expect("any entry stands in a configuration");
+                let found = platform.secrets_in(&text);
+                let mut shown = text.clone();
+                for secret in &found {
+                    shown = shown.replace(secret.value, "<hidden>");
                 }
-                shown
-            });
+                for value in &entry.values {
+                    // A password of several words that no quote closes: a
+                    // pattern cannot tell its rest from an option behind it.
+                    // The built-in rules take the line to its end.
+                    if value.contains(' ') && !entry.text.contains('"') {
+                        continue;
+                    }
+                    let touched = found.iter().any(|secret| {
+                        secret.value.len() > 3
+                            && (value.contains(secret.value) || secret.value.contains(value))
+                    });
+                    if touched {
+                        found_whole += 1;
+                        if let Some(rest) = survivor(value, &shown) {
+                            cut.push(format!("{id}: {rest:?} is left of {:?}", entry.text));
+                        }
+                    }
+                }
+            }
         }
+        assert!(cut.is_empty(), "{} cut: {cut:#?}", cut.len());
+        assert!(found_whole > 300, "only {found_whole} were found at all");
     }
 
     #[test]
