@@ -30,6 +30,7 @@ function things(count: number): ThingRow[] {
     kind,
     name,
     state: { word: 'answers' },
+    keep_off: false,
     basis: { mark: 'assumed', because: '' },
   });
   return [

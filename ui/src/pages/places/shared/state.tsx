@@ -1,6 +1,6 @@
 /** How things are, in one of four words, each with a sign of its own shape. */
 
-import { CircleQuestionMark } from 'lucide-react';
+import { CircleQuestionMark, Hand } from 'lucide-react';
 import type { Tone } from '@/api/types/places/door';
 import type { State, StateWord } from '@/api/types/places/tree';
 import { Icon } from '@/design/Icon';
@@ -55,6 +55,15 @@ export function StateText({ state }: { state: State }) {
     </span>
   );
   return why ? <Tooltip content={why}>{text}</Tooltip> : text;
+}
+
+/** Behind a name in a list: somebody wrote "do not touch" on it. Why stands on its own page. */
+export function KeepOffMark() {
+  return (
+    <span className={styles.off} title="Do not touch">
+      <Icon icon={Hand} size={14} label="Do not touch" />
+    </span>
+  );
 }
 
 /** One line of the same for a copy or a file. */

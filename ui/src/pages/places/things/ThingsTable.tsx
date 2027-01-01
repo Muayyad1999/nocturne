@@ -46,7 +46,7 @@ import { fold } from '../shared/fold';
 import { GEAR_LABELS, gearIcon } from '../shared/kinds';
 import { Known, knownText } from '../shared/Known';
 import { above, type Placed, type Places, wayTo } from '../shared/places';
-import { STATE_ORDER, STATE_WORDS, StateText, stateLine } from '../shared/state';
+import { KeepOffMark, STATE_ORDER, STATE_WORDS, stateLine, StateText } from '../shared/state';
 import { apart, listed, middle } from '../shared/text';
 import { useAllRows } from '../shared/usePlaces';
 import { useHeld } from '../shared/useHeld';
@@ -166,7 +166,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
       { title: `Remove ${namesOf(many)}`, forGood: true },
     );
 
-  const heads = ['Name', 'State', 'Kind', 'Model', 'Ports', 'Place', 'Where', 'Known'];
+  const heads = ['Name', 'State', 'Kind', 'Model', 'Ports', 'Place', 'Where', 'Known', 'Do not touch'];
   const cells = (row: ThingRow) => [
     row.name,
     stateLine(row.state),
@@ -176,6 +176,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
     wayOf(row),
     row.at ?? '',
     row.place ? knownText(row.basis) : '',
+    row.keep_off ? 'yes' : '',
   ];
   const copy = async (many: readonly ThingRow[]) => {
     const [only] = many;
@@ -286,6 +287,7 @@ export function ThingsTable({ asked, places, placed, empty, children, file }: Th
               >
                 <Name>{middle(row.name, 48)}</Name>
               </Link>
+              {row.keep_off && <KeepOffMark />}
               {row.belongs && (
                 <Badge variant="outline" title={`It belongs to ${BELONGS[row.belongs]}`}>
                   {row.belongs}

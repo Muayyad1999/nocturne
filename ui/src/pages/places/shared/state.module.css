@@ -14,3 +14,9 @@
 .state[data-tone='unknown'] {
   color: var(--text-2);
 }
+
+.off {
+  display: inline-flex;
+  flex: none;
+  color: var(--crit);
+}

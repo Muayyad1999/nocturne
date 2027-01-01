@@ -32,6 +32,7 @@ const things: ThingRow[] = [
     name: 'SW-1',
     place: { ref: 'place:b2a', name: 'Closet 2A' },
     state: { word: 'silent', since: 1_700_000_000_000, why: 'timed out' },
+    keep_off: true,
     basis: { mark: 'written', by: 'Sara', at: 1_700_000_000_000 },
   } as unknown as ThingRow,
 ];
@@ -138,6 +139,11 @@ describe('a place', () => {
   it('puts what is silent first, with its name', async () => {
     await open();
     expect(byName('section[aria-label="Trouble"] li', /SW-1/).textContent).toContain('silent');
+  });
+
+  it('marks what nobody is to touch', async () => {
+    await open();
+    expect(byName('section[aria-label="Trouble"] li', /SW-1/).querySelector('[title="Do not touch"]')).not.toBeNull();
   });
 
   it('says that it is gone, and not that it is empty, when there is none of this address', async () => {

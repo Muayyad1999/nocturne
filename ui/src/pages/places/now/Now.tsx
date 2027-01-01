@@ -17,7 +17,7 @@ import { countOf } from '../browse/Overview';
 import type { PlaceTabProps } from '../place/tabs';
 import { placePath } from '../shared/doors';
 import { gearIcon, PLACE_KINDS } from '../shared/kinds';
-import { STATE_ORDER, STATE_WORDS, StateText, ToneSign, toneWords } from '../shared/state';
+import { KeepOffMark, STATE_ORDER, STATE_WORDS, StateText, ToneSign, toneWords } from '../shared/state';
 import { HEALTH_MS, useAllRows } from '../shared/usePlaces';
 import { Name, Way } from '../shared/Way';
 import { When } from '../shared/When';
@@ -106,6 +106,7 @@ export function Now({ placed, places }: PlaceTabProps) {
                   <button type="button" className={styles.thing} onClick={() => open(row.ref)}>
                     <Name>{row.name}</Name>
                   </button>
+                  {row.keep_off && <KeepOffMark />}
                   <StateText state={row.state} />
                   <span className={styles.where}>
                     <Way names={below(row)} />
