@@ -14,15 +14,28 @@
 
 import type { ChangeView, Step } from '@/api/types/changes';
 import type { Job, JobLine } from '@/api/types/core';
+import { radioStepLabel } from './radio/order';
 
 /** `SW1: drift check — the running configuration is still the one the plan was computed against` */
-const STEP = /: ([a-z][a-z_ ]*) — (.*)$/s;
+const STEP = /: ([a-z][a-z_ ]*) — /g;
 
+const isKnown = (name: string) => radioStepLabel(name) !== name;
+
+/**
+ * The step a line tells of. The line begins with the device's name, which may
+ * hold a colon or a dash of its own: `HQ: core — 2: connect — …`. Where it does
+ * not begin with the name the inventory has (not read yet, or the device was
+ * renamed), only a step this page knows is taken for one.
+ */
 function stepOf({ message, level, ts }: JobLine, device: string): Step | undefined {
-  // The line begins with the device's name, which may hold a colon or a dash of its own.
-  const said = message.startsWith(`${device}: `) ? message.slice(device.length) : message;
-  const [, name, detail = ''] = STEP.exec(said) ?? [];
-  return name === undefined ? undefined : { name, ok: level !== 'error', detail, at: ts };
+  const own = message.startsWith(`${device}: `);
+  for (const found of message.slice(own ? device.length : 0).matchAll(STEP)) {
+    const [head, name = ''] = found;
+    if (own ? found.index > 0 : !isKnown(name)) continue;
+    const detail = message.slice((own ? device.length : 0) + found.index + head.length);
+    return { name, ok: level !== 'error', detail, at: ts };
+  }
+  return undefined;
 }
 
 /** What `all` has beyond `known`. Each of `known` stands for one of `all`: a step can be taken twice, and say the same. */
@@ -111,4 +124,31 @@ export function underway(
   }
   if (job) return { status: 'known' };
   return read.error ? { status: 'unreadable', why: read.error.message } : { status: 'reading' };
+}
+
+/**
+ * The same, of one device. A long log loses lines from its middle, so what was
+ * done after the last line of a device that stands before the gap is not known.
+ */
+export function underwayOn(how: Underway, job: Job | undefined, deviceId: string): Underway {
+  if (how.status !== 'known' || !job || job.log_dropped === 0) return how;
+  const last = job.log.findLastIndex((line) => line.device_id === deviceId);
+  return last >= 0 && last < job.log.length / 2 ? { status: 'unreadable', why: 'the log of its job has a gap' } : how;
+}
+
+/**
+ * In place of the steps that cannot be shown, where not all are known. `some`:
+ * the change holds the first of them, from before the device was changed.
+ */
+export function missingSteps({ status }: Underway, some: boolean): string | undefined {
+  if (status === 'known') return undefined;
+  if (status === 'interrupted') {
+    return some
+      ? 'What was done after these steps, before it stopped, is not on record.'
+      : 'Which steps had been done when it stopped is not on record.';
+  }
+  if (status === 'reading') return some ? 'Reading what has been done since.' : 'Reading which steps have been done.';
+  return some
+    ? 'What has been done after these steps could not be read.'
+    : 'Which steps have been done could not be read.';
 }

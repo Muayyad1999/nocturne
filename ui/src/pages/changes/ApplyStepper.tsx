@@ -20,6 +20,8 @@ export interface ApplyStepperProps {
   guard: boolean;
   /** The change writes itself to the startup configuration once it is verified. */
   save?: boolean;
+  /** `false`: there may have been more steps than these, so none is said to come next. */
+  known?: boolean;
   label: string;
   /** Instead of the pipeline's own rows: a radio change has steps of its own. */
   rows?: readonly StepperRow[];
@@ -29,8 +31,9 @@ export function ApplyStepper({
   result,
   guard,
   save,
+  known,
   label,
-  rows = stepper(result, { guard, save }),
+  rows = stepper(result, { guard, save, known }),
 }: ApplyStepperProps) {
   if (rows.length === 0) return null;
   return (

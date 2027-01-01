@@ -451,23 +451,6 @@ export function deviceState(
   return { tone: targetStateTone(state), label };
 }
 
-/**
- * In place of the steps that cannot be shown, where not all are known. `some`:
- * the change holds the first of them, from before the device was changed.
- */
-export function missingSteps({ status }: Underway, some: boolean): string | undefined {
-  if (status === 'known') return undefined;
-  if (status === 'interrupted') {
-    return some
-      ? 'What was done after these steps, before it stopped, is not on record.'
-      : 'Which steps had been done when it stopped is not on record.';
-  }
-  if (status === 'reading') return some ? 'Reading what has been done since.' : 'Reading which steps have been done.';
-  return some
-    ? 'What has been done after these steps could not be read.'
-    : 'Which steps have been done could not be read.';
-}
-
 /** Where a change stands while it runs, for the banner above it. */
 export function nowSentence(rows: readonly StepperRow[], { device, peer, plan }: RadioFacts, how: Underway): string {
   if (how.status === 'reading') return 'Reading how far it is.';

@@ -70,6 +70,16 @@ describe('the checks after a change', () => {
 });
 
 describe('the steps of a change', () => {
+  it('end with the last one reported, where there may have been more', () => {
+    const result = { state: 'applying', steps: [{ name: 'backup', ok: true, detail: '', at: 1 }] } as never;
+    const states = (known?: boolean) => {
+      act(() => root.render(<ApplyStepper result={result} guard={false} known={known} label="Pipeline on SW1" />));
+      return [...host.querySelectorAll<HTMLElement>('[data-testid="apply-step"]')].map((row) => row.dataset.status);
+    };
+    expect(states(false)).toEqual(['done']);
+    expect(states().slice(0, 2)).toEqual(['done', 'running']);
+  });
+
   it('are the pipeline’s own unless a change brings steps of its own', () => {
     act(() =>
       root.render(

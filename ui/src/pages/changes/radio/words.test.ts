@@ -29,7 +29,6 @@ import {
   inSeconds,
   kindLabel,
   linkEffect,
-  missingSteps,
   noUndo,
   nowSentence,
   operationWords,
@@ -257,28 +256,6 @@ describe('the state of a radio change', () => {
     expect(deviceState('pending', 'interrupted')?.label).toBe('Interrupted');
     expect(deviceState('applying', 'interrupted')?.label).toBe('Interrupted');
     expect(deviceState('applying')?.label).toBe('Applying');
-  });
-
-  it('says why no step is shown, or no further one, and never that none was done', () => {
-    const cases = [
-      { status: 'known' },
-      { status: 'reading' },
-      { status: 'unreadable', why: 'gone' },
-      { status: 'interrupted', why: 'gone' },
-    ] as const;
-    expect(cases.map((how) => missingSteps(how, false))).toEqual([
-      undefined,
-      'Reading which steps have been done.',
-      'Which steps have been done could not be read.',
-      'Which steps had been done when it stopped is not on record.',
-    ]);
-    // The change holds the steps from before the device was changed, and that is not all there was.
-    expect(cases.map((how) => missingSteps(how, true))).toEqual([
-      undefined,
-      'Reading what has been done since.',
-      'What has been done after these steps could not be read.',
-      'What was done after these steps, before it stopped, is not on record.',
-    ]);
   });
 
   it('never says that nothing was sent by a change Nocturne was closed in the middle of', () => {

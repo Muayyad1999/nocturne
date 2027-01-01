@@ -480,11 +480,12 @@ export interface StepperRow {
  * order it reported them, followed by the ones still to come while the device
  * is working. Nothing is invented — a step that has not happened is
  * "waiting", never "done". `guard`, `save`: whether this change arms a
- * dead-man switch, and whether it saves.
+ * dead-man switch, and whether it saves. Without `known` the steps reported may
+ * not be all there were, and nothing is said of the rest.
  */
 export function stepper(
   result: TargetResult | undefined,
-  { guard = false, save = true }: { guard?: boolean; save?: boolean } = {},
+  { guard = false, save = true, known = true }: { guard?: boolean; save?: boolean; known?: boolean } = {},
 ): StepperRow[] {
   const steps: Step[] = result?.steps ?? [];
   const running = result?.state === 'applying' || result === undefined;
@@ -498,7 +499,7 @@ export function stepper(
 
   // While a device is still working, show what is still to come. Once it has
   // stopped, the steps that happened are the whole truth.
-  if (!running) return rows;
+  if (!running || !known) return rows;
 
   const names = steps.map((step) => step.name);
   const failed = (...at: string[]) => steps.some((step) => !step.ok && at.includes(step.name));

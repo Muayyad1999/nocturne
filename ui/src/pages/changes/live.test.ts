@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeView, TargetResult } from '@/api/types/changes';
 import type { Job, JobLine } from '@/api/types/core';
-import { underway, withSteps } from './live';
+import { missingSteps, underway, underwayOn, withSteps } from './live';
 
 const R1 = 'tgkc5hqovhfg67ld';
 const R2 = 'aaaaaaaaaaaaaaaa';
@@ -83,6 +83,20 @@ describe('a device that is being worked on', () => {
     ]);
     // Until the inventory is read the name is not known, and most names need no knowing.
     expect(resultOf(withSteps(change(), job(log), new Map()))?.steps).toHaveLength(6);
+  });
+
+  it('is not given a step out of its own name, when that is not the one the inventory has now', () => {
+    const log = ['connect — logged in', 'reach_test — gone: twice — good', 'something new — the engine learned it'].map(
+      (said, index): JobLine => ({ ts: index, level: 'info', message: `HQ: core — 2: ${said}`, device_id: R2 }),
+    );
+    for (const names of [new Map<string, string>(), new Map([[R2, 'renamed meanwhile']])]) {
+      expect(resultOf(withSteps(change(), job(log), names), R2)?.steps).toMatchObject([
+        { name: 'connect', detail: 'logged in' },
+        { name: 'reach_test', detail: 'gone: twice — good' },
+      ]);
+    }
+    // Under its own name the engine's word is taken as it is, known here or not.
+    expect(resultOf(withSteps(change(), job(log), NAMES), R2)?.steps.at(-1)?.name).toBe('something new');
   });
 
   it('goes on from the steps the engine wrote down before it changed the device', () => {
@@ -176,5 +190,49 @@ describe('what is known of a change that is being applied', () => {
       });
       expect(underway(change({ state: 'rolled_back' }), ended, 'j1')).toEqual({ status: 'known' });
     }
+  });
+
+  it('says why no step is shown, or no further one, and never that none was done', () => {
+    const cases = [
+      { status: 'known' },
+      { status: 'reading' },
+      { status: 'unreadable', why: 'gone' },
+      { status: 'interrupted', why: 'gone' },
+    ] as const;
+    expect(cases.map((how) => missingSteps(how, false))).toEqual([
+      undefined,
+      'Reading which steps have been done.',
+      'Which steps have been done could not be read.',
+      'Which steps had been done when it stopped is not on record.',
+    ]);
+    // The change holds the steps from before the device was changed, and that is not all there was.
+    expect(cases.map((how) => missingSteps(how, true))).toEqual([
+      undefined,
+      'Reading what has been done since.',
+      'What has been done after these steps could not be read.',
+      'What was done after these steps, before it stopped, is not on record.',
+    ]);
+  });
+
+  it('is not all that was done on a device whose last line stands before the gap in a long log', () => {
+    const line = (device_id: string, name: string, step: string): JobLine => ({
+      ts: 1,
+      level: 'info',
+      message: `${name}: ${step} — done`,
+      device_id,
+    });
+    const begun = line(R1, 'Live/R1', 'apply');
+    const other = (count: number) => Array.from({ length: count }, () => line(R2, 'HQ: core — 2', 'connect'));
+    const known = { status: 'known' } as const;
+    // The engine keeps the first and the last half of the lines, and counts what fell out between them.
+    const gap = job([...other(1), begun, ...other(4)], { log_dropped: 3 });
+    expect(underwayOn(known, gap, R1)).toEqual({ status: 'unreadable', why: 'the log of its job has a gap' });
+    expect(underwayOn(known, gap, R2)).toBe(known);
+    expect(underwayOn(known, job([...other(4), begun], { log_dropped: 3 }), R1)).toBe(known);
+    expect(underwayOn(known, job([begun, ...other(4)]), R1)).toBe(known);
+    // One nothing was reported of still waits, as far as anybody can tell.
+    expect(underwayOn(known, job(other(4), { log_dropped: 3 }), R1)).toBe(known);
+    const reading = { status: 'reading' } as const;
+    expect(underwayOn(reading, gap, R1)).toBe(reading);
   });
 });

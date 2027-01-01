@@ -33,7 +33,7 @@ import { ApplyStepper, Checks } from '../ApplyStepper';
 import { CommandList } from '../CommandList';
 import { canApprove, hitKindLabel, RISK_LABEL, riskTone, type StepperRow } from '../change';
 import card from '../DeviceCard.module.css';
-import type { Underway } from '../live';
+import { missingSteps, type Underway } from '../live';
 import { figureRows } from './figures';
 import { FiguresView } from './FiguresView';
 import { holdsOf } from './holds';
@@ -56,7 +56,6 @@ import {
   inSeconds,
   kindLabel,
   linkEffect,
-  missingSteps,
   noUndo,
   operationWords,
   settingSentence,

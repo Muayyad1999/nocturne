@@ -91,7 +91,7 @@ import {
   undoNotices,
 } from './change';
 import { DeviceCard } from './DeviceCard';
-import { underway, withSteps } from './live';
+import { underway, underwayOn, withSteps } from './live';
 import { radioStepper, stoppedAt } from './radio/order';
 import { RadioCard } from './radio/RadioCard';
 import { applyLead, approveLead, statementOf, type ArmedThere } from './radio/statement';
@@ -787,6 +787,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                 protectedDevice={Boolean(device?.protected)}
                 defaultOpen={data.targets.length === 1 && data.state !== 'draft'}
                 onSeen={seen}
+                how={underwayOn(how, applyJob.data, target.device_id)}
               />
             );
           })}

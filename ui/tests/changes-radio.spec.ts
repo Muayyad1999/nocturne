@@ -1102,6 +1102,36 @@ test.describe('the page around it', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('does not say what an ordinary change is at either, where its job cannot tell', async ({ page }) => {
+    const plan = radio.planOf(radio.retunePlan(), { commands: ['interface ether3', 'comment uplink'], protected_hits: [] });
+    const lines = radio.changeOf({
+      id: 'lines2lines2line',
+      title: 'Name the uplink',
+      intent: { type: 'lines', lines: ['interface ether3', 'comment uplink'] } as never,
+      plan: { ...plan, radio: undefined },
+      over: { origin: 'user', options: {} },
+    });
+    const { changes, jobs } = radio.underway(lines, 'connect', 'drift check', 'snapshot', 'backup', 'apply');
+    // The steps the engine wrote down just before it changed the device.
+    changes[0].targets[0]!.result = radio.resultOf({ steps: radio.steps('connect', 'drift check', 'snapshot', 'backup') });
+    const status = () => attributes(page.getByTestId('apply-step'), 'data-status');
+
+    await open(page, { changes, jobs });
+    await expect.poll(status).toEqual([...Array<string>(5).fill('done'), 'running', 'waiting', 'waiting']);
+    await expect(page.getByTestId('steps-missing')).toHaveCount(0);
+
+    await open(page, { changes });
+    await expect(page.getByTestId('steps-missing')).toHaveText('What has been done after these steps could not be read.');
+    expect(await status()).toEqual(Array<string>(4).fill('done'));
+
+    // Another device's lines pushed this one's out of the middle of the log.
+    const others = Array.from({ length: 6 }, () => ({ ts: 1, level: 'info', message: 'SW9: connect — ok', device_id: 'sw9' }));
+    const [job] = jobs;
+    await open(page, { changes, jobs: [{ ...job, log: [...job.log, ...others], log_dropped: 12 }] });
+    await expect(page.getByTestId('steps-missing')).toHaveText('What has been done after these steps could not be read.');
+    expect(await status()).toEqual(Array<string>(5).fill('done'));
+  });
+
   test('reads the same whether the engine writes null for what it has nothing for or leaves it out', async ({
     context,
   }) => {
