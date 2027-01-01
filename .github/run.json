@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo clippy -p nocturne-lab -p nocturne-netsim --all-targets -- -D warnings", "cargo fmt -p nocturne-lab -p nocturne-netsim --check"], "tests": [], "keep": []}
