@@ -139,7 +139,6 @@ impl BitWriter {
     }
 
     /// What was written, for whoever wrote that last bit itself.
-    #[cfg(any(test, feature = "camera"))]
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.bytes
     }

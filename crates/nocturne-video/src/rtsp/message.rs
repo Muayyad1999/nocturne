@@ -3,8 +3,6 @@
 
 use bytes::Bytes;
 
-use crate::error::said;
-
 /// What a camera can be asked. Nothing else is ever sent to one, and none of
 /// these changes a setting in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,9 +44,9 @@ const MAX_SESSION: usize = 256;
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum First {
     Answer {
+        /// Why, in the sender's words, is not kept: cameras repeat what they
+        /// were asked there, and a login can stand in it.
         code: u16,
-        /// In the sender's words, cleaned.
-        reason: String,
     },
     Request {
         method: String,
@@ -157,6 +155,12 @@ impl Message {
             .map(|(_, value)| &value[..])
     }
 
+    /// All of them.
+    #[cfg(any(test, feature = "camera"))]
+    pub(crate) fn all_lines(&self) -> &[(String, Vec<u8>)] {
+        &self.lines
+    }
+
     /// The same as text; `None` where it is none.
     pub(crate) fn text(&self, name: &str) -> Option<&str> {
         std::str::from_utf8(self.line(name)?).ok()
@@ -170,7 +174,7 @@ impl Message {
     /// The code of an answer.
     pub(crate) fn code(&self) -> Option<u16> {
         match self.first {
-            First::Answer { code, .. } => Some(code),
+            First::Answer { code } => Some(code),
             First::Request { .. } => None,
         }
     }
@@ -233,12 +237,9 @@ fn first(line: &[u8]) -> Option<First> {
     if let Some((_, rest)) = line.split_at_checked(ANSWER).filter(|_| answers(line)) {
         let rest = rest.trim_ascii_start();
         let end = rest.iter().position(|&byte| byte == b' ');
-        let (code, reason) = rest.split_at(end.unwrap_or(rest.len()));
+        let code = &rest[..end.unwrap_or(rest.len())];
         let code: u16 = std::str::from_utf8(code).ok()?.parse().ok()?;
-        return (100..1000).contains(&code).then(|| First::Answer {
-            code,
-            reason: said(reason),
-        });
+        return (100..1000).contains(&code).then_some(First::Answer { code });
     }
     let line = std::str::from_utf8(line).ok()?;
     let mut words = line.split(' ').filter(|word| !word.is_empty());

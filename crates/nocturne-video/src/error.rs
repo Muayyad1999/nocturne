@@ -21,6 +21,9 @@ pub enum Error {
         /// As in [`Error::Refused`].
         realm: Option<String>,
     },
+    /// The camera knows who asks and does not let this account do it.
+    #[error("the camera does not allow this account to see the stream")]
+    NotAllowed,
     /// No room for one more viewer. Asking again in a minute can work.
     #[error("the camera serves as many viewers as it can")]
     Full,

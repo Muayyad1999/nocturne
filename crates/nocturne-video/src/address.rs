@@ -146,6 +146,15 @@ impl Address {
         !logins(&self.rest).is_empty()
     }
 
+    /// Whether a text holds something of a login that stands in this address:
+    /// a device can repeat what it was asked by in anything it says.
+    pub(crate) fn repeated_in(&self, text: &str) -> bool {
+        logins(&self.rest)
+            .into_iter()
+            .map(|login| &self.rest[login])
+            .any(|login| text.contains(login) || text.contains(&decoded(login)))
+    }
+
     /// All of it, for the device.
     pub(crate) fn sent(&self) -> String {
         format!("{}{}", self.before_path(), self.rest)

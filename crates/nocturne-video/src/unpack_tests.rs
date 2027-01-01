@@ -131,7 +131,7 @@ fn units_cut_into_packets_come_back_whole_and_in_order() {
     let mut reader = Reader::new(JPEG);
     for number in 0..3 {
         let scan = camera::jpeg::scan(&small(), &moment(number));
-        reader.take(&packer.jpeg(&small(), &scan, number * 3600));
+        reader.take(&packer.jpeg((320, 192), &scan, number * 3600));
         let frame = reader.frames.pop().expect("a picture at its marker");
         assert_eq!(frame.kind, Kind::Key);
         let scan_at = frame.body.len() - 2 - scan.len();

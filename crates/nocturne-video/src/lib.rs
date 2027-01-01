@@ -26,4 +26,8 @@ mod testkit;
 pub use address::{Address, BadAddress};
 pub use error::Error;
 pub use media::{Codec, Description, Kind, MAX_POINTS, MAX_UNIT, Unit};
+pub use rtsp::{
+    Ask, Counts, Frames, From, KeepAlive, Manners, Media, Play, Session, Track, TrackState, Tracks,
+    open,
+};
 pub use nocturne_transport::digest::{Basic, Login};

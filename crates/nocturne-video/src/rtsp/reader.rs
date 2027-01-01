@@ -311,7 +311,7 @@ impl Reader {
             track: self.track,
             kind: frame.kind,
             stream_us: place,
-            filmed: if line.live { self.filmed.at(place) } else { moment },
+            filmed: moment.or_else(|| self.filmed.at(place)),
             gap_before: frame.gap_before,
             behind: line.live.then(|| self.lag.behind(at, place)),
             description,
@@ -381,7 +381,7 @@ impl Reader {
     /// What we tell the camera about this track.
     pub(super) fn arrived(&self, viewer: u32, now: Instant) -> Option<rtp::Arrived> {
         // Before the first packet there is nobody to report about.
-        if self.source == 0 && self.sequence.highest() == 0 {
+        if !self.sequence.begun() {
             return None;
         }
         let (last_report, since) = self.report.map_or((0, 0), |(ntp, came)| {
@@ -395,6 +395,11 @@ impl Reader {
             last_report,
             since,
         })
+    }
+
+    /// Under which name its packets come.
+    pub(super) fn source(&self) -> u32 {
+        self.source
     }
 
     pub(super) fn sound(&self) -> bool {

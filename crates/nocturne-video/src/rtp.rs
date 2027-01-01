@@ -305,6 +305,17 @@ impl Sequence {
         step
     }
 
+    /// Whether anything came.
+    pub(crate) fn begun(&self) -> bool {
+        self.last.is_some()
+    }
+
+    /// What comes next belongs to another place of the film and may have any
+    /// number.
+    pub(crate) fn anew(&mut self) {
+        self.last = None;
+    }
+
     /// The highest number so far, with how often they began again.
     pub(crate) fn highest(&self) -> u32 {
         u32::from(self.turns) << 16 | u32::from(self.last.unwrap_or(0))

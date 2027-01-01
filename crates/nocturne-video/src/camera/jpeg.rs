@@ -52,7 +52,7 @@ pub fn still(scene: &Scene, moment: &Moment) -> Vec<u8> {
         file.extend_from_slice(&TABLES[usize::from(number) * 64..][..64]);
     }
     file.extend_from_slice(&[0xff, 0xc0]);
-    let frame = frame(scene);
+    let frame = frame(scene.width(), scene.height());
     file.extend_from_slice(&(frame.len() as u16 + 2).to_be_bytes());
     file.extend_from_slice(&frame);
     for (number, table) in crate::jpeg::standard_huffman() {
@@ -69,10 +69,10 @@ pub fn still(scene: &Scene, moment: &Moment) -> Vec<u8> {
 
 /// The beginning of the frame, without its marker and length: sizes, and three
 /// components with colour at half of both sides.
-pub(crate) fn frame(scene: &Scene) -> Vec<u8> {
+pub(crate) fn frame(width: u32, height: u32) -> Vec<u8> {
     let mut frame = vec![8];
-    frame.extend_from_slice(&(scene.height() as u16).to_be_bytes());
-    frame.extend_from_slice(&(scene.width() as u16).to_be_bytes());
+    frame.extend_from_slice(&(height as u16).to_be_bytes());
+    frame.extend_from_slice(&(width as u16).to_be_bytes());
     frame.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     frame
 }

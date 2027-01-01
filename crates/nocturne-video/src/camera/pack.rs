@@ -3,7 +3,6 @@
 use bytes::Bytes;
 
 use super::jpeg;
-use super::picture::Scene;
 
 /// The largest payload: what fits into a frame of Ethernet beside the heads of
 /// IP, TCP, the RTSP connection and RTP.
@@ -147,15 +146,20 @@ impl Packer {
         packets
     }
 
-    /// A JPEG picture (RFC 2435). One too large for the fields of its head, or
+    /// A JPEG picture (RFC 2435). The size is what its head says. One too large for the fields of its head, or
     /// of an odd size, brings the head of the file along (ONVIF Streaming,
     /// 5.1.4).
-    pub(crate) fn jpeg(&mut self, scene: &Scene, scan: &[u8], ticks: u32) -> Vec<Vec<u8>> {
+    pub(crate) fn jpeg(
+        &mut self,
+        (width, height): (u32, u32),
+        scan: &[u8],
+        ticks: u32,
+    ) -> Vec<Vec<u8>> {
         let side = |points: u32| (points % 8 == 0 && points <= 2040).then_some((points / 8) as u8);
-        let sides = side(scene.width()).zip(side(scene.height()));
+        let sides = side(width).zip(side(height));
         let mut large = Vec::new();
         if sides.is_none() {
-            let frame = jpeg::frame(scene);
+            let frame = jpeg::frame(width, height);
             large.extend_from_slice(&[0xff, 0xc0, 0, frame.len() as u8 + 2]);
             large.extend_from_slice(&frame);
             // Filling up to a whole word, which a file may have before any
@@ -198,6 +202,8 @@ impl Packer {
 
     /// Anything that fits into one packet.
     pub(crate) fn whole(&mut self, marker: bool, ticks: u32, body: &[u8]) -> Vec<u8> {
-        self.packet(marker, ticks, None, &[body])
+        let extension = self.first();
+        let extension = extension.as_ref().map(|(id, words)| (*id, &words[..]));
+        self.packet(marker, ticks, extension, &[body])
     }
 }

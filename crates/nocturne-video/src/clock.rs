@@ -154,6 +154,8 @@ pub(crate) struct Lag {
     /// The earliest any unit ever came, against its own time.
     least: Option<i64>,
     at_us: i64,
+    /// The same of the last unit.
+    last: i64,
 }
 
 /// How much faster or slower than ours a camera's clock may run, in millionths.
@@ -161,8 +163,7 @@ pub(crate) struct Lag {
 const DRIFT: i64 = 200;
 
 impl Lag {
-    /// How long the last unit was under way, as far as it is known: its delay
-    /// against the least there was, and that least.
+    /// How much later the last unit came than its own time says.
     pub(crate) fn now(&self) -> i64 {
         self.last
     }
@@ -178,6 +179,7 @@ impl Lag {
         };
         self.least = Some(least);
         self.at_us = arrived_us;
+        self.last = ahead;
         Duration::from_micros((ahead - least).unsigned_abs())
     }
 }
