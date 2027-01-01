@@ -217,12 +217,15 @@ async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
     )
     .await;
 
+    // Not through `exec`, which prints what it runs.
     let password = &real.password;
-    quietly(
-        &mut admin,
-        &format!("/user add name=noc@corp group=full password=\"{password}\""),
-    )
-    .await;
+    let added = admin
+        .session()
+        .exec(&format!(
+            "/user add name=noc@corp group=full password=\"{password}\""
+        ))
+        .await;
+    assert!(added.is_ok_and(|answer| answer.error.is_none()));
     for user in ["noc@corp", "admin+ct80w"] {
         let mut session = real.sign_in(user).await;
         assert_eq!(session.hostname(), before, "as {user}");
