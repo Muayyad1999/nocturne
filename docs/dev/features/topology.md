@@ -186,6 +186,13 @@ lab goes beside. When only things of a lab have a stored place, the real
 network stays where it was drawn, unless that is where they were put: what a
 person placed is not moved, so the real drawing then goes beside.
 
+A view can be narrowed to labs, and the real network is then not on the
+drawing but still has its places in the view. Arranging or moving something
+there takes none of them away, and a lab without a place is put clear of
+them, so that it stands beside the real network when the whole view is shown
+again. Arranging a view that has the real network in it arranges all of the
+view: places of what a filter hides are given anew.
+
 ## Other RPC (contract)
 
 | Method | Params → Result |
