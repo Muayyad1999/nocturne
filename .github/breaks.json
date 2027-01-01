@@ -1,0 +1,7 @@
+[
+{"name":"a new method is in neither list","edits":[["ui/src/api/methods.json","    \"places.set\",\n",""]],"test":"cargo test -p nocturne-server --test it every_method"},
+{"name":"a change is listed as a read","edits":[["ui/src/api/methods.json","    \"places.set\",\n",""],["ui/src/api/methods.json","    \"places.secret.names\",\n","    \"places.secret.names\",\n    \"places.read\",\n"]],"test":"cargo test -p nocturne-server --test it every_method"},
+{"name":"what was asked for in clear is kept","file":"crates/nocturne-server/src/calls.rs","old":" && !asks_for_clear_text(params)","new":"","test":"cargo test -p nocturne-server --lib -- calls::"},
+{"name":"only the outermost redact counts","file":"crates/nocturne-server/src/calls.rs","old":"        Value::Array(items) => items.iter().any(asks_for_clear_text),\n","new":"","test":"cargo test -p nocturne-server --lib -- calls::"},
+{"name":"the page does not read the list","file":"ui/src/api/requestLimits.ts","old":"new Set(reads)","new":"new Set(reads.slice(1))","test":"pnpm --dir ui exec vitest run src/api/requestLimits.test.ts"}
+]
