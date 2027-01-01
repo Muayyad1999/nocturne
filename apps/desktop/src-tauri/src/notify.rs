@@ -617,6 +617,15 @@ mod tests {
             shown(&interface, including(true, false)),
             words("High alert", "Interface down")
         );
+        // From an engine newer than this build: not taken for a word it knows.
+        let newer = Alert {
+            severity: "dire".into(),
+            ..alert()
+        };
+        assert_eq!(
+            shown(&newer, including(false, false)),
+            words("Unknown alert", "Device down")
+        );
         let named = Alert {
             device: Some("SW<script>1".into()),
             ..alert()
@@ -762,6 +771,85 @@ mod tests {
             1,
             "remembered, not asked again"
         );
+    }
+
+    /// The engine puts the most specific of an alert's channels first. What
+    /// that one says holds, and not what the channel everybody has says.
+    #[tokio::test(start_paused = true)]
+    async fn of_several_channels_the_first_that_is_on_says_how_an_alert_is_shown() {
+        let (mut notices, window, _events) = by_hand().await;
+        let app = notices.channels.app.clone();
+        let screen = json!({"system_notification": "always", "include_title": true});
+        let night = add_channel(&app, "Night shift", json!({"screen": screen})).await;
+        let everybody = crate::testing::BUILTIN;
+        let firing = |id: &str, screens: [&str; 2]| Event {
+            topic: "alerts.changed".into(),
+            payload: json!({"notification": "firing", "alert": {
+                "id": id, "severity": "critical", "state": "firing",
+                "title": "CORE-SW1 is not answering", "rule_name": "Device down",
+                "screens": screens,
+            }}),
+            at: wall_clock_ms(),
+        };
+        let titled = words("Critical alert", "CORE-SW1 is not answering");
+        let plain = words("Critical alert", "Device down");
+
+        notices.hear(firing("a", [&night, everybody])).await;
+        assert_eq!(window.shown(), [titled]);
+        notices.gap_over().await;
+        notices.hear(firing("b", [everybody, &night])).await;
+        assert_eq!(window.shown(), [plain.clone()]);
+
+        // The first is switched off by now: the next one decides.
+        let off = json!({"id": night, "name": "Night shift", "kind": "screen", "enabled": false, "screen": screen});
+        rpc(&app, "notify.channels.save", off).await;
+        notices.channels.stale = true;
+        notices.gap_over().await;
+        notices.hear(firing("c", [&night, everybody])).await;
+        assert_eq!(window.shown(), [plain]);
+    }
+
+    /// A storm is delivered to every webhook, and each delivery says how it
+    /// went. Only an edit is a reason to ask the engine for the list again.
+    #[tokio::test]
+    async fn how_a_delivery_went_does_not_have_the_channels_read_again() {
+        let mut builder = nocturne_app::AppBuilder::new(AppConfig::in_memory()).unwrap();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let times = asked.clone();
+        builder.router.add(
+            "notify.channels.list",
+            move |_: App, _: nocturne_app::NoParams| {
+                times.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let screen = json!({"include_device": false, "include_title": false, "system_notification": "away"});
+                async move { Ok(json!([{"id": "a", "enabled": true, "screen": screen}])) }
+            },
+        );
+        let window = Arc::new(FakeWindow::default());
+        let mut notices = Notices::new(builder.build(), "Nocturne".into(), window);
+        let mut reads_after = async |change: Value| {
+            let alert = json!({"notification": "firing", "alert": {"id": "x", "screens": ["a"]}});
+            for (topic, payload) in [
+                ("monitor.status_changed", change),
+                ("alerts.changed", alert),
+            ] {
+                let topic = topic.into();
+                notices
+                    .hear(Event {
+                        topic,
+                        payload,
+                        at: 0,
+                    })
+                    .await;
+            }
+            asked.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        let edit = json!({"what": "channel", "channel_id": "a"});
+        assert_eq!(reads_after(edit.clone()).await, 1);
+        for ok in [true, false] {
+            let delivered = json!({"what": "channel", "channel_id": "a", "ok": ok});
+            assert_eq!(reads_after(delivered).await, 1, "{ok}");
+        }
+        assert_eq!(reads_after(edit).await, 2);
     }
 
     #[tokio::test(start_paused = true)]

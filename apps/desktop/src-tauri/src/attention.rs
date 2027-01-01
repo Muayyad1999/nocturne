@@ -74,6 +74,8 @@ pub fn urgency(severity: &str) -> UserAttentionType {
 pub struct Attention {
     focused: AtomicBool,
     standing: Mutex<Option<Standing>>,
+    /// When it was last read that no alert needs attention.
+    none_at: Mutex<Option<Instant>>,
 }
 
 /// A request that has not been taken back.
@@ -97,6 +99,12 @@ impl Attention {
     /// main thread may have been busy for longer than the alert lasted.
     pub fn ask(&self, taskbar: &impl Taskbar, wanted: UserAttentionType, heard: Instant) {
         if self.focused() || !taskbar.has_a_button() {
+            return;
+        }
+        // Over already, and the number that says so was here first: it is read
+        // beside the channels that decide about the alert, and nothing says
+        // which of the two is quicker. No other number would come after this.
+        if self.none_at.lock().is_some_and(|read_at| heard < read_at) {
             return;
         }
         // On Windows a request replaces the one before it: the few flashes
@@ -134,11 +142,15 @@ impl Attention {
     /// stores an alert before it announces it: zero then says that it is over,
     /// however late it asked, and nothing may come after it to say so again.
     pub fn count(&self, taskbar: &impl Taskbar, firing: u64, read_at: Instant) {
+        if firing > 0 {
+            return;
+        }
+        *self.none_at.lock() = Some(read_at);
         let heard_since = self
             .standing
             .lock()
             .is_some_and(|stands| stands.heard > read_at);
-        if firing == 0 && !heard_since {
+        if !heard_since {
             self.take_back(taskbar);
         }
     }
@@ -325,6 +337,31 @@ mod tests {
         assert_eq!(taskbar.since(), [CRITICAL, None]);
     }
 
+    /// The same alert, and the number is there before the request: the shell
+    /// was still reading the channels that decide about it.
+    #[test]
+    fn an_alert_that_was_over_before_it_could_ask_asks_for_nothing() {
+        let (attention, taskbar) = (Attention::default(), Asked::default());
+        let later = || {
+            std::thread::sleep(Duration::from_millis(2));
+            Instant::now()
+        };
+        let heard = Instant::now();
+        attention.count(&taskbar, 0, later());
+        attention.ask(&taskbar, urgency("critical"), heard);
+        assert_eq!(taskbar.since(), []);
+
+        // One heard of after that number asks, whatever came before it…
+        attention.ask(&taskbar, urgency("critical"), later());
+        assert_eq!(taskbar.since(), [CRITICAL]);
+        attention.take_back(&taskbar);
+        // …and a number that is not zero says nothing against anybody.
+        let heard = later();
+        attention.count(&taskbar, 1, later());
+        attention.ask(&taskbar, urgency("high"), heard);
+        assert_eq!(taskbar.since(), [None, INFORMATIONAL]);
+    }
+
     #[test]
     fn a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing() {
         let (attention, taskbar) = (Attention::default(), Asked::default());
@@ -370,7 +407,12 @@ mod tests {
             })
         };
         assert!(at("attention.take_back(") < at("window.show()"), "{body}");
-        assert!(at("window.show()") < at("window.set_focus()"), "{body}");
+        // Focus alone does not bring back a window that is minimised.
+        assert!(at("window.show()") < at("window.unminimize()"), "{body}");
+        assert!(
+            at("window.unminimize()") < at("window.set_focus()"),
+            "{body}"
+        );
     }
 
     #[test]

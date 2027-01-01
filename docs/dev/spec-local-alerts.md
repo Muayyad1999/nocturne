@@ -847,12 +847,14 @@ the same things: the alert's `screens` and the channels.
   nothing to come for — unless the shell has heard of an alert since that
   number was read: it is not in it, and has it read again. What counts is
   when the alert was heard of, not when the busy main thread came to ask for
-  it: an alert that came and went meanwhile would flash for ever. While a
-  critical alert's request stands, a lesser alert makes none: on Windows a
-  request replaces the one before it, and its few flashes would end the
-  flashing that was to go on until somebody comes. A window hidden in the
-  tray has no taskbar button and is asked for nothing (on macOS it is: the
-  Dock icon stays); the tray is its sign.
+  it: an alert that came and went meanwhile would flash for ever. For the
+  same reason an alert heard of before the last zero was read asks for
+  nothing when it comes to ask after it. While a critical alert's request
+  stands, a lesser alert makes none: on Windows a request replaces the one
+  before it, and its few flashes would end the flashing that was to go on
+  until somebody comes. A window hidden in the tray has no taskbar button
+  and is asked for nothing (on macOS it is: the Dock icon stays); the tray
+  is its sign.
 * **Tray and badge**: at start, and after every `alerts.changed` and
   `monitor.status_changed {what: "channel"}`, at most once a second, the
   shell reads `alerts.summary`. While `on_screens.firing` is above zero the
@@ -1277,6 +1279,7 @@ the window behind a small trait, as `src/events.rs` puts the windows:
 * `the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over`
 * `a_count_read_before_an_alert_came_does_not_take_its_request_back`
 * `a_request_carried_out_late_is_taken_back_by_the_number_read_before_it_ran`
+* `an_alert_that_was_over_before_it_could_ask_asks_for_nothing`
 * `a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing`
 * `the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels`
 * `the_marked_icons_differ_from_the_plain_ones_only_in_their_mark`

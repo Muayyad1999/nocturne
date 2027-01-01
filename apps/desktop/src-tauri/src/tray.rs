@@ -1275,6 +1275,8 @@ mod tests {
         let start = &start[..start.find("\n}").expect("a function ends")];
         for (follower, drives) in [
             ("notify::watch(", "MainWindow {"),
+            // By the edition's own name, which the count is titled with.
+            ("notify::watch(", "product(handle),"),
             ("tray::follow(", "tray::keep_in_tray("),
             ("tray::count_alerts(", "tray::show_count("),
         ] {

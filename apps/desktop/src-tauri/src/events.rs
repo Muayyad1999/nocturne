@@ -182,7 +182,7 @@ mod tests {
     /// Windows whose toolkit panics as often as it is told to.
     struct Faulty {
         faults: AtomicU32,
-        emitted: Mutex<Vec<(String, serde_json::Value)>>,
+        emitted: Mutex<Vec<Payload>>,
     }
 
     impl Windows for Arc<Faulty> {
@@ -192,14 +192,21 @@ mod tests {
                 self.faults.store(left - 1, Ordering::SeqCst);
                 panic!("the toolkit is broken");
             }
-            let emitted = (payload.topic.clone(), payload.payload.clone());
-            self.emitted.lock().push(emitted);
+            self.emitted.lock().push(payload.clone());
         }
     }
 
     impl Faulty {
+        /// What was emitted since the last call, as (topic, payload).
         fn emitted(&self) -> Vec<(String, serde_json::Value)> {
-            std::mem::take(&mut *self.emitted.lock())
+            let emitted = std::mem::take(&mut *self.emitted.lock());
+            // The page tells the engine's time by every event, the notice of
+            // a gap included: one dated in another age sets its clock there.
+            for dated in &emitted {
+                assert!((now_ms() - dated.at).abs() < 3_600_000, "{dated:?}");
+            }
+            let pair = |payload: Payload| (payload.topic, payload.payload);
+            emitted.into_iter().map(pair).collect()
         }
     }
 
