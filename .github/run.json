@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-drivers --lib --tests", "cargo test -p nocturne-changes", "cargo test -p nocturne-automation --test typed", "cargo test -p nocturne-app --lib", "cargo clippy -p nocturne-drivers -p nocturne-changes --all-targets -- -D warnings"], "tests": [], "keep": []}
