@@ -1,0 +1,44 @@
+[
+ {
+  "name": "v no interface table means no port",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "                        && !ports.is_empty()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib"
+ },
+ {
+  "name": "v a run says each failure twice",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "result.state == DeviceState::Failed && worked.contains(&result.device_id)",
+  "new": "result.state == DeviceState::Failed && (worked.contains(&result.device_id) || true)",
+  "test": "cargo test -p nocturne-automation"
+ },
+ {
+  "name": "v the vault's own words drift",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "the credential vault is locked; enter the master password to continue",
+  "new": "the vault is locked; enter the master password",
+  "test": "cargo test -p nocturne-config --test backups"
+ },
+ {
+  "name": "v Look among all does nothing",
+  "file": "ui/src/pages/monitoring/Interfaces.tsx",
+  "old": "<Button onClick={() => onProblemsOnlyChange(false)}>",
+  "new": "<Button onClick={() => onProblemsOnlyChange(true)}>",
+  "test": "pnpm --dir ui exec playwright test tests/monitoring.spec.ts --project=e2e --trace off --retries=0 -g \"the filter of the interfaces\""
+ },
+ {
+  "name": "n a job with failures is drawn green",
+  "file": "ui/src/pages/ops/ops.ts",
+  "old": "job.failed?.length ? 'warn' : 'ok'",
+  "new": "job.failed?.length ? 'ok' : 'ok'",
+  "test": "pnpm --dir ui exec playwright test tests/ops.spec.ts --project=e2e --trace off --retries=0 -g \"not drawn as one that went well\""
+ },
+ {
+  "name": "n the list says how far instead of how many failed",
+  "file": "ui/src/pages/ops/Jobs.tsx",
+  "old": "if (job.state === 'succeeded' && job.failed?.length) {",
+  "new": "if (job.state === 'running' && job.failed?.length) {",
+  "test": "pnpm --dir ui exec playwright test tests/ops.spec.ts --project=e2e --trace off --retries=0 -g \"not drawn as one that went well\""
+ }
+]
