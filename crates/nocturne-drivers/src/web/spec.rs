@@ -667,6 +667,8 @@ pub struct Way {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Watch {
     pub request: String,
+    /// Which entry of a list speaks of the camera that is meant.
+    pub pick: Option<Pick>,
     pub state: String,
     pub percent: Option<String>,
     pub good: Vec<Value>,
@@ -965,7 +967,7 @@ pub mod known {
         "assumed", "becomes", "then_try", "watch",
     ];
     pub const WATCH: &[&str] = &[
-        "request", "state", "percent", "good", "has_it", "ask_again", "bad", "says",
+        "request", "pick", "state", "percent", "good", "has_it", "ask_again", "bad", "says",
     ];
     pub const STREAM: &[&str] = &[
         "rtsp", "ask", "with", "at", "onvif", "request", "needs", "clock", "format", "speed",
@@ -2279,6 +2281,7 @@ fn operation(place: &Place<'_>) -> Operation {
             };
             Some(Watch {
                 request,
+                pick: keys.get("pick").map(pick),
                 state: path(state),
                 percent: keys.get("percent").map(path),
                 good: keys.values("good"),

@@ -115,11 +115,23 @@ impl<'n> Spot<'n> {
             Nth::Number(number) => number,
             Nth::Slot => self.target.slot,
         };
+        // `{channel}` among the values is the number the device itself gives
+        // this camera.
+        let channel = (self.target.channel.checked_sub(1)? + self.tells_from).to_string();
+        let ours = |value: &Value| match value {
+            Value::String(text) if text == "{channel}" => Value::from(channel.clone()),
+            other => other.clone(),
+        };
+        let tests: Vec<(String, Value)> = pick
+            .where_
+            .iter()
+            .map(|(path, value)| (path.clone(), ours(value)))
+            .collect();
         let mut found = Vec::new();
         for (number, entry) in self.root.each(&Path::read(&format!("{list}[*]")).ok()?) {
             let outer = Path::read(&format!("{list}[{number}]")).ok()?;
             let fits = |node: &Node| {
-                pick.where_.iter().all(|(path, value)| {
+                tests.iter().all(|(path, value)| {
                     let said_ = Path::read(path)
                         .ok()
                         .and_then(|path| node.text_at(&path))
@@ -139,7 +151,7 @@ impl<'n> Spot<'n> {
                     }
                 }
                 None if pick.any => {
-                    if any_fits(entry, &pick.where_) {
+                    if any_fits(entry, &tests) {
                         found.push(outer);
                     }
                 }
@@ -983,6 +995,27 @@ fn half_written(there: &Posix, want: &Map<String, Value>) -> Result<String, Stri
     let summer = summer_from_ours(&Value::Object(ours))
         .ok_or("summer time needs its month, week, day and hour, twice")?;
     Ok(there.with_summer(Some(summer)))
+}
+
+/// Where a field stands in this answer, for sending it along unchanged.
+pub(super) fn places(field: &Field, spot: &Spot<'_>, keys: &IndexMap<String, Field>) -> Vec<Path> {
+    let paths: Vec<&String> = match &field.at {
+        At::One(path) => vec![path],
+        At::All(paths) => paths.iter().collect(),
+        At::Either(paths) => {
+            let word = chosen(field, spot, keys);
+            paths
+                .iter()
+                .filter(|(name, _)| Some(name) == word.as_ref())
+                .map(|(_, path)| path)
+                .collect()
+        }
+    };
+    paths
+        .into_iter()
+        .filter_map(|path| spot.path(path))
+        .filter(|path| !path.is_many())
+        .collect()
 }
 
 const NOT_THERE: &str = "this device did not send this field, so it is not written";

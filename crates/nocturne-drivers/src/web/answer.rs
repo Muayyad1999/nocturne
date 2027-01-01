@@ -41,6 +41,15 @@ pub enum Outcome {
     /// An order whose answer says neither yes nor no. It is judged by reading,
     /// and never sent again.
     Unknown,
+    // What no answer says: whoever has the connection does.
+    /// It wants a login, and none was offered.
+    NeedsLogin,
+    /// Nobody listens at that address and port.
+    Closed,
+    /// Nothing came in time. For an order this is as good as `Unknown`.
+    Silent,
+    /// Nobody asked, for the reason beside it.
+    NotAsked,
 }
 
 /// An answer, judged and read.
@@ -54,6 +63,12 @@ pub struct Heard {
     pub text: Option<String>,
     /// Written, and it works after a restart.
     pub restart_needed: bool,
+}
+
+impl Default for Heard {
+    fn default() -> Heard {
+        Heard::of(Outcome::Empty, "")
+    }
 }
 
 impl Heard {
@@ -88,6 +103,10 @@ impl Heard {
             Outcome::Absent => Word::NotSupported,
             Outcome::LoginRefused | Outcome::NotAllowed | Outcome::Failed => Word::Refused,
             Outcome::Broken | Outcome::Unknown => Word::Broken,
+            Outcome::NeedsLogin => Word::NeedsLogin,
+            Outcome::Closed => Word::Closed,
+            Outcome::Silent => Word::Timeout,
+            Outcome::NotAsked => Word::NotAsked,
         }
     }
 }

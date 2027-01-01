@@ -463,19 +463,7 @@ impl Node {
         if !last.at.is_empty() {
             return false;
         }
-        let holder = above.iter().try_fold(self, |here, step| {
-            let What::Fields(fields) = &mut here.what else {
-                return None;
-            };
-            let mut next = fields.get_mut(&step.name)?;
-            for at in &step.at {
-                let (At::One(number), What::List(list)) = (at, &mut next.what) else {
-                    return None;
-                };
-                next = list.get_mut(number)?;
-            }
-            Some(next)
-        });
+        let holder = self.holder(above);
         match holder.map(|node| &mut node.what) {
             Some(What::Fields(fields)) => {
                 fields.insert(last.name.clone(), Node::one(value));
@@ -485,9 +473,38 @@ impl Node {
         }
     }
 
-    /// The list at a path, to be written anew.
-    pub fn list_mut(&mut self, path: &Path) -> Option<&mut BTreeMap<u32, Node>> {
-        let here = path.steps.iter().try_fold(self, |here, step| {
+    /// Adds an entry to a list, `name[3]`, where its holder is there. A make
+    /// that answers in lines says nothing at all about an empty list.
+    pub fn append(&mut self, path: &Path, value: Value) -> bool {
+        let Some((last, above)) = path.steps.split_last() else {
+            return false;
+        };
+        let [At::One(number)] = last.at[..] else {
+            return false;
+        };
+        let holder = if above.is_empty() {
+            Some(self)
+        } else {
+            self.holder(above)
+        };
+        let Some(What::Fields(fields)) = holder.map(|node| &mut node.what) else {
+            return false;
+        };
+        let list = fields.entry(last.name.clone()).or_insert_with(|| Node {
+            what: What::List(BTreeMap::new()),
+            ..Node::default()
+        });
+        match &mut list.what {
+            What::List(list) => {
+                list.insert(number, Node::one(value));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn holder(&mut self, steps: &[Step]) -> Option<&mut Node> {
+        steps.iter().try_fold(self, |here, step| {
             let What::Fields(fields) = &mut here.what else {
                 return None;
             };
@@ -499,7 +516,29 @@ impl Node {
                 next = list.get_mut(number)?;
             }
             Some(next)
-        })?;
+        })
+    }
+
+    /// A value of ours as a part of an answer.
+    pub fn from_json(value: &Value) -> Node {
+        let what = match value {
+            Value::Object(map) => What::Fields(
+                map.iter()
+                    .map(|(name, value)| (name.clone(), Node::from_json(value)))
+                    .collect(),
+            ),
+            Value::Array(list) => What::List((0..).zip(list.iter().map(Node::from_json)).collect()),
+            one => What::One(one.clone()),
+        };
+        Node {
+            what,
+            ..Node::default()
+        }
+    }
+
+    /// The list at a path, to be written anew.
+    pub fn list_mut(&mut self, path: &Path) -> Option<&mut BTreeMap<u32, Node>> {
+        let here = self.holder(&path.steps)?;
         match &mut here.what {
             What::List(list) => Some(list),
             _ => None,

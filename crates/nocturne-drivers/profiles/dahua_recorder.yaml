@@ -23,7 +23,7 @@ api:
 
 channels:                          # what the recorder says of each of its cameras: one question for all of them
   steps:
-    - {request: channel_list, rows: ["uuid:System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice[*]"], map: {index: "{*}", address: Address, serial: SerialNo, model: DeviceType, mac: {at: Mac, form: mac, nothing_when: ["", "ff:ff:ff:ff:ff:ff"]}, enabled: Enable, by: ProtocolType}}
+    - {request: channel_list, rows: ["RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice.System_CONFIG_NETCAMERA_INFO_[*]", "RemoteDevice[*]"], map: {index: "{*}", address: Address, serial: SerialNo, model: DeviceType, mac: {at: Mac, form: mac, nothing_when: ["", "ff:ff:ff:ff:ff:ff"]}, enabled: Enable, by: ProtocolType}}
     - {request: channel_names, rows: "ChannelTitle[*]", map: {index: "{*}", name: Name}, merge_on: index}
     - {request: channel_state, rows: "states[*]", map: {index: channel, state: connectionState, why: errorMessage}, merge_on: index, optional: true}
   states:

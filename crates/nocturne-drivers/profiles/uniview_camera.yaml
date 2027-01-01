@@ -201,14 +201,14 @@ use:
   presets: [{request: presets, rows: "PresetInfos[*]", map: {number: ID, name: Name}}]
   move:                            # goes on until told to stop: the engine sends stop on release, on lost focus and after 2 s
     - {request: ptz, codes: {up: 1026, down: 1028, right: 1282, left: 1284, up_left: 1794, down_left: 1796, up_right: 2050, down_right: 2052, nearer: 770, wider: 772}, range: [1, 9], stops_itself: false, can: {request: can_move, at: IsSupportPTZ}}
-  stop:    [{request: ptz, codes: {move: 2305, nearer: 769, wider: 771}}]
+  stop:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {move: 2305, nearer: 769, wider: 771}}]
   goto:    [{request: goto}]
-  focus:   [{request: ptz, codes: {near: 514, near_stop: 513, far: 516, far_stop: 515}}]
-  iris:    [{request: ptz, codes: {open: 260, open_stop: 259, close: 258, close_stop: 257}}]
+  focus:   [{request: ptz, with: {pan: 0, tilt: 0}, codes: {near: 514, near_stop: 513, far: 516, far_stop: 515}}]
+  iris:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {open: 260, open_stop: 259, close: 258, close_stop: 257}}]
   patrol:  [{request: patrol_start, stop: {request: patrol_stop}}]
-  lamp:    [{request: ptz, codes: {start: 2817, stop: 2818}}]
-  wiper:   [{request: ptz, codes: {start: 2561, stop: 2562}}]
-  heater:  [{request: ptz, codes: {start: 3073, stop: 3074}}]
+  lamp:    [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 2817, stop: 2818}}]
+  wiper:   [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 2561, stop: 2562}}]
+  heater:  [{request: ptz, with: {pan: 0, tilt: 0}, codes: {start: 3073, stop: 3074}}]
 
 # events: the standard's pull point, inherited. The maker's own way posts to an address of ours and needs an open port on
 # this computer; it is left out, because asking gives the same events and opens nothing.

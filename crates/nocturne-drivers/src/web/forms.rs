@@ -136,7 +136,7 @@ fn unpack(packed: &[u8]) -> Option<Vec<u8>> {
             }
             -127..=-1 => {
                 let (byte, after) = after.split_first()?;
-                out.resize(out.len() + 1 - isize::from(head) as usize, *byte);
+                out.resize(out.len() + 1 + usize::from(head.unsigned_abs()), *byte);
                 after
             }
             i8::MIN => after,

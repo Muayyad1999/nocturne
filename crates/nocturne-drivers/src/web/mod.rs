@@ -20,21 +20,24 @@
 //! `maturity` and `proven` in `docs/profiles.md`.
 
 pub mod answer;
-// pub mod ask;
+pub mod ask;
 mod check;
-// pub mod deed;
-// pub mod events;
+pub mod deed;
+pub mod events;
 pub mod field;
 pub mod fill;
 pub mod forms;
 mod merge;
 mod read;
 pub mod seal;
-// pub mod setting;
+pub mod setting;
 pub mod spec;
 pub mod standard;
 pub mod time;
 pub mod tree;
+
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
@@ -44,6 +47,8 @@ use crate::camera::Class;
 use crate::profile::Origin;
 
 pub use answer::{Heard, Outcome, Reply};
+pub use ask::{Device, Gap, Question, Reading, Span, Standard, Visit};
+pub use deed::{Acted, Deed, Told, Wish};
 pub use field::Target;
 pub use fill::{Ask, Hidden, Know, Rendered, Unasked};
 pub use spec::Make;
