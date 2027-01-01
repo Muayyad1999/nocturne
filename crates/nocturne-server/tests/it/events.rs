@@ -455,3 +455,114 @@ async fn a_plain_get_on_the_event_stream_explains_itself() {
     );
     server.shutdown().await;
 }
+
+/// Heartbeats fast enough to wait for.
+fn fast_heartbeat() -> Timing {
+    Timing {
+        heartbeat_interval: Duration::from_millis(200),
+        engine_patience: Duration::from_millis(700),
+        ..Timing::default()
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_asks_for_heartbeats_hears_them_between_the_events_whatever_its_filter() {
+    let server = TestServer::start_with(|_| {}, fast_heartbeat()).await;
+    let mut socket = server.events("topics=wanted.*&heartbeat=1").await;
+
+    for _ in 0..3 {
+        let frame = next_event(&mut socket).await;
+        assert_eq!(frame["topic"], "events.heartbeat");
+        assert_eq!(frame["payload"], json!({"interval_ms": 200}));
+    }
+    server.app.publish("wanted.one", &json!(1));
+    assert_eq!(
+        next_event_on(&mut socket, "wanted.one").await["payload"],
+        1,
+        "events still arrive"
+    );
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_word_heartbeat_is_answered_at_once() {
+    // The documented interval: whatever answers within a second was asked for.
+    let server = TestServer::start().await;
+    let mut socket = server.events("topics=nothing&heartbeat=1").await;
+    assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
+
+    let asked = Instant::now();
+    socket
+        .send(Message::Text("heartbeat".into()))
+        .await
+        .unwrap();
+    let frame = next_event(&mut socket).await;
+    assert_eq!(frame["topic"], "events.heartbeat");
+    assert_eq!(frame["payload"], json!({"interval_ms": 5000}));
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_script_that_did_not_ask_reads_events_and_nothing_else() {
+    let server = TestServer::start_with(|_| {}, fast_heartbeat()).await;
+    let mut socket = server.events("topics=wanted").await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    server.app.publish("wanted", &json!("the first frame"));
+    assert_eq!(next_event(&mut socket).await["payload"], "the first frame");
+
+    let url = server.ws_url(&format!(
+        "/api/events?token={}&heartbeat=soon",
+        server.token
+    ));
+    let (status, _, body) = refusal(ws_connect(&url, &[]).await);
+    assert_eq!((status, &body["error"]["code"]), (400, &json!("invalid")));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_engine_whose_store_is_stuck_does_not_look_alive() {
+    let server = TestServer::start_with(|_| {}, fast_heartbeat()).await;
+    let mut socket = server.events("topics=nothing&heartbeat=1").await;
+    assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
+
+    // Somebody takes the store's lock and does not give it back.
+    let (let_go, held) = std::sync::mpsc::channel::<()>();
+    let (holding, is_held) = tokio::sync::oneshot::channel();
+    let app = server.app.clone();
+    let holder = std::thread::spawn(move || {
+        let _ = app.store().with(|_| {
+            let _ = holding.send(());
+            let _ = held.recv();
+            Ok(())
+        });
+    });
+    within("the lock", is_held).await.unwrap();
+
+    // The socket is open and its task is well; the heartbeats stop all the same.
+    within("the silence", async {
+        while tokio::time::timeout(Duration::from_millis(1_500), next_event(&mut socket))
+            .await
+            .is_ok()
+        {}
+    })
+    .await;
+    let url = server.ws_url(&format!("/api/events?token={}", server.token));
+    let (status, _, body) = refusal(ws_connect(&url, &[]).await);
+    assert_eq!(
+        (status, &body["error"]["code"]),
+        (503, &json!("unavailable")),
+        "a new stream would carry nothing either: {body}"
+    );
+
+    let_go.send(()).unwrap();
+    holder.join().unwrap();
+    assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
+    let mut again = server.events("heartbeat=1").await;
+    next_event_on(&mut again, "events.heartbeat").await;
+    server.shutdown().await;
+}

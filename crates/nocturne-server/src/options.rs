@@ -121,6 +121,12 @@ pub struct Timing {
     pub ws_ping_interval: Duration,
     /// A WebSocket client that sends nothing (not even a pong) for this long is dropped.
     pub ws_idle_timeout: Duration,
+    /// A WebSocket client that asked for heartbeats gets one when nothing else
+    /// was sent to it for this long. It is told the interval in each of them.
+    pub heartbeat_interval: Duration,
+    /// How long the engine may take to answer before heartbeats stop and new
+    /// event streams are refused.
+    pub engine_patience: Duration,
     /// How long a client may take to complete the TLS handshake and to send a
     /// complete request head.
     pub header_read_timeout: Duration,
@@ -134,6 +140,8 @@ impl Default for Timing {
         Timing {
             ws_ping_interval: Duration::from_secs(20),
             ws_idle_timeout: Duration::from_secs(60),
+            heartbeat_interval: Duration::from_secs(5),
+            engine_patience: Duration::from_secs(30),
             header_read_timeout: Duration::from_secs(15),
             shutdown_grace: Duration::from_secs(5),
         }
@@ -170,6 +178,8 @@ mod tests {
         let timing = Timing::default();
         assert_eq!(timing.ws_ping_interval, Duration::from_secs(20));
         assert_eq!(timing.ws_idle_timeout, Duration::from_secs(60));
+        assert_eq!(timing.heartbeat_interval, Duration::from_secs(5));
+        assert_eq!(timing.engine_patience, Duration::from_secs(30));
         assert_eq!(timing.header_read_timeout, Duration::from_secs(15));
         assert_eq!(timing.shutdown_grace, Duration::from_secs(5));
     }

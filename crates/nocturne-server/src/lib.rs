@@ -43,6 +43,7 @@ pub mod instance;
 mod logging;
 mod options;
 mod private_file;
+mod pulse;
 mod router;
 mod rpc;
 mod server;

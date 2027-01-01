@@ -156,7 +156,7 @@ pub async fn serve_with_timing(
 
     let shutdown = CancellationToken::new();
     let state = ServerState::new(
-        app,
+        app.clone(),
         &options.token,
         OriginPolicy::new(scheme, local_addr),
         ui,
@@ -164,6 +164,13 @@ pub async fn serve_with_timing(
         shutdown.clone(),
     );
     let in_flight = state.in_flight.clone();
+    let pulse = state.pulse.clone();
+    let stop_asking = shutdown.clone();
+    tokio::spawn(async move {
+        pulse
+            .watch(app, timing.heartbeat_interval, stop_asking)
+            .await;
+    });
     let connections = Arc::new(Connections {
         router: router::build(state),
         tls: tls_config.map(TlsAcceptor::from),

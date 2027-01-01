@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use crate::auth::TokenCheck;
 use crate::guard::OriginPolicy;
 use crate::options::Timing;
+use crate::pulse::Pulse;
 use crate::ui::UiSource;
 
 /// More event streams than this at once is a client bug, not a busy day.
@@ -22,6 +23,8 @@ pub(crate) struct ServerState {
     pub(crate) origin: OriginPolicy,
     pub(crate) ui: UiSource,
     pub(crate) timing: Timing,
+    /// Whether the engine answers; what heartbeats rest on.
+    pub(crate) pulse: Arc<Pulse>,
     /// Cancelled when the server starts shutting down.
     pub(crate) shutdown: CancellationToken,
     /// RPC calls and event streams that outlive the connection that started them.
@@ -44,6 +47,7 @@ impl ServerState {
             origin,
             ui,
             timing,
+            pulse: Arc::new(Pulse::new(timing.engine_patience)),
             shutdown,
             in_flight: InFlight::default(),
             event_streams: Arc::new(Semaphore::new(MAX_EVENT_STREAMS)),
