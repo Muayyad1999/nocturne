@@ -220,7 +220,8 @@ impl Console {
             "end" => self.config = false,
             _ => {
                 let mut words = text.trim().splitn(3, ' ');
-                if words.next() == Some("banner")
+                if self.config
+                    && words.next() == Some("banner")
                     && let Some(rest) = words.nth(1)
                     && let Some(end) = rest.bytes().next()
                     && !rest[1..].contains(end as char)

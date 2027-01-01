@@ -274,6 +274,7 @@ async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed
     let (mut session, seen) = session_as(platform, habits).await;
     let mut random = Random(seed);
     let mut let_through = 0;
+    let mut before = String::new();
     for _ in 0..4000 {
         let line = random.line();
         if line.is_empty() {
@@ -290,20 +291,19 @@ async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed
             Err(DriverError::Untypable { .. }) => {
                 assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")
             }
-            Err(err) => panic!("{line:?}: {err}"),
+            Err(err) => panic!("{line:?} after {before:?}: {err} {ran:?}"),
         }
         // The same line as a command that reads.
         let result = session.exec(&line).await;
         let (bytes, ran) = typed(&seen);
         match result {
-            // A banner outside configuration mode is no command: the console
-            // is asked for nothing else with it here.
             Ok(_) => assert_eq!(ran, [line.as_str()]),
             Err(DriverError::Untypable { .. }) => {
                 assert!(ran.is_empty() && bytes.is_empty(), "{line:?} ran {ran:?}")
             }
-            Err(err) => panic!("{line:?}: {err}"),
+            Err(err) => panic!("{line:?} after {before:?}: {err} {ran:?}"),
         }
+        before = line;
     }
     let_through
 }

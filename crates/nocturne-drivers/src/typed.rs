@@ -242,6 +242,15 @@ pub fn without_tabs(text: &str) -> Cow<'_, str> {
     Cow::Owned(rows.join("\n"))
 }
 
+/// For a `banner …` whose text goes on after this line: the sign that will
+/// end it. Until then every line is its text and no command.
+pub fn opens_banner(line: &str) -> Option<char> {
+    let sign = BANNER.captures(line)?.get(1)?;
+    (!line[sign.end()..].contains(sign.as_str()))
+        .then(|| sign.as_str().chars().next())
+        .flatten()
+}
+
 /// The first control character in a line that is a key press to any console
 /// there is, whatever its type. For a text whose device type is not known, or
 /// of which most is never typed.
