@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers --lib radio::", "cargo test -p nocturne-drivers --test guide", "git diff --stat Cargo.lock"], "tests": [], "keep": ["Cargo.lock"]}

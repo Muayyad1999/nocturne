@@ -82,6 +82,12 @@ pub fn row_command(
         .get(stack)
         .and_then(|stack| stack.values.get(INTERFACE))
         .ok_or_else(|| format!("`radio.stacks.{stack}.values` has no pattern for `interface`"))?;
+    if !interface.is_ascii() {
+        return Err(
+            "its name has letters beyond ASCII, and a device that loses them on the command line would answer for another radio"
+                .into(),
+        );
+    }
     if !admits(pattern, interface) {
         return Err(format!(
             "its name does not match `{pattern}`, and nothing else is put into a command"
@@ -162,10 +168,13 @@ fn put(command: &str, interface: &str) -> String {
 }
 
 /// Whether a value may be put into a command: the pattern matches all of it,
-/// and not a part, and no control character is in it, whatever the pattern
-/// says of those: a line break ends one command and begins the next.
+/// and not a part, and, whatever the pattern says of those, nothing in it is a
+/// control character (a line break ends one command and begins the next) or
+/// beyond ASCII. RouterOS 7 throws such letters away as they are typed, so the
+/// name of one radio would become that of another.
 fn admits(pattern: &str, value: &str) -> bool {
     !value.trim().is_empty()
+        && value.is_ascii()
         && !value.chars().any(char::is_control)
         && whole(pattern).is_ok_and(|pattern| pattern.is_match(value))
 }

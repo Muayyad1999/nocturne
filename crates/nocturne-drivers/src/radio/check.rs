@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 
 use indexmap::IndexMap;
 use regex::Regex;
+use regex_syntax::hir::{Class, Hir, HirKind};
 
 use super::operation::{self, Shape};
 use super::schema::*;
-use super::{INTERFACE, SAMPLES, admits, names_in, whole};
+use super::{INTERFACE, SAMPLES, admits, literal, names_in, whole};
 use crate::expr::Expressions;
 use crate::model::{Kind, RadioRole};
 use crate::policy::{Classification, CommandClass, Policy};
@@ -45,8 +46,14 @@ const NEEDED_TO_WRITE: [&str; 9] = [
     "default_name",
 ];
 
-/// A guard's name as the change engine writes it.
+/// What the name of every guard begins with, and one as the change engine
+/// writes it.
+const GUARD_PREFIX: &str = "nocturne-guard-";
 const GUARD_NAME: &str = "nocturne-guard-abcdefghijklmn27";
+
+/// How many commands a template is judged as, at most. Each name in it has a
+/// handful of samples, and together they multiply.
+const MOST_FILLED: usize = 216;
 
 /// Everything about the section that can be wrong without a device. `policy`
 /// is `None` when the profile's own does not compile, which is said elsewhere.
@@ -605,9 +612,8 @@ impl Stack<'_> {
             let Some(pattern) = self.stack.values.get(name) else {
                 continue;
             };
-            // Once for all that is tried below; one that does not compile has
-            // been said of `values`.
-            let Ok(value) = whole(pattern) else {
+            // One that does not compile has been said of `values`.
+            let Ok(value) = regex_syntax::parse(pattern) else {
                 continue;
             };
             let place = format!("{{{name}}}");
@@ -617,13 +623,13 @@ impl Stack<'_> {
             let active = if in_quotes { IN_QUOTES } else { BARE };
             // A comma is what a list is made of. In a radio's name it makes two
             // of one, and the line would be about both, quoted or not.
-            if matches!(name, INTERFACE | "default_name") && admits_char(&value, name, ',') {
+            if matches!(name, INTERFACE | "default_name") && may_hold(&value, ',') {
                 let text = format!(
                     "`{place}` may hold ',' by its pattern `{pattern}`, and `a,b` names two radios; keep it out of the pattern"
                 );
                 self.problem(key, text);
             }
-            if let Some(found) = active.chars().find(|ch| admits_char(&value, name, *ch)) {
+            if let Some(found) = active.chars().find(|ch| may_hold(&value, *ch)) {
                 let advice = if in_quotes {
                     "which means something between double quotes"
                 } else {
@@ -891,6 +897,9 @@ impl Guard<'_> {
         self.is_read_only("mark_read.command", &guard.mark_read.command);
         self.read("leftover.command", &guard.leftover.command, &[]);
 
+        if guard.clock.fields.is_empty() {
+            self.problem("clock.fields", "say where in the answer the time stands");
+        }
         for (field, pattern) in &guard.clock.fields {
             self.picks(&format!("clock.fields.{field}"), pattern);
         }
@@ -908,6 +917,19 @@ impl Guard<'_> {
             &[DATE, &DATE[1..], &[]],
         );
         self.picks("leftover.name", &guard.leftover.name);
+        // What these find is taken for a revert of Nocturne's: the first is
+        // offered for removal, the second stops every change on the device.
+        for (key, pattern) in [
+            ("leftover.name", &guard.leftover.name),
+            ("line", &guard.line),
+        ] {
+            if !literal(pattern).contains(GUARD_PREFIX) {
+                self.problem(
+                    key,
+                    format!("write `{GUARD_PREFIX}` in it, which every guard's name begins with; without it somebody else's entry would be taken for one"),
+                );
+            }
+        }
         if guard.tolerance_s == 0 {
             self.problem(
                 "tolerance_s",
@@ -968,16 +990,22 @@ impl Guard<'_> {
         let undone: Vec<usize> = (0..body.len())
             .filter(|index| body[*index].trim() == "{rollback}")
             .collect();
-        let named = |lines: &[String]| lines.iter().any(|line| names_in(line).contains(&"name"));
+        let removes = |line: &String| {
+            let mut disarm = self.guard.disarm.iter().map(|line| line.trim());
+            names_in(line).contains(&"name") && disarm.any(|disarm| disarm == line.trim())
+        };
         match undone[..] {
             [at] => {
-                if !named(&body[..at]) {
+                if !body[..at].iter().any(removes) {
                     self.problem(
                         "body",
-                        "before `{rollback}` it must remove its own entry by `{name}`: a revert that stops at an error would otherwise run again for ever",
+                        "before `{rollback}` it must remove its own entry by `{name}`, with a line of `disarm`: a revert that stops at an error would otherwise run again for ever",
                     );
                 }
-                if !named(&body[at + 1..]) {
+                if !body[at + 1..]
+                    .iter()
+                    .any(|line| names_in(line).contains(&"name"))
+                {
                     self.problem(
                         "body",
                         "after `{rollback}` it must leave a mark that holds `{name}`: nothing else says that the lines before it ran",
@@ -1007,6 +1035,18 @@ impl Guard<'_> {
                         index + 1,
                         before + 1
                     ),
+                );
+            }
+        }
+        // `"` written as `\"` needs a rule for `\` too: a `\"` in the body would
+        // become `\\"`, which is a `\` and the end of the quotes.
+        for (from, to) in rules.iter().filter(|(from, _)| !from.is_empty()) {
+            if let Some(put) = to.strip_suffix(from.as_str()).filter(|put| !put.is_empty())
+                && !rules.iter().any(|(other, _)| other == put)
+            {
+                self.problem(
+                    "escape",
+                    format!("`{from}` is written as `{to}`, and nothing says how a `{put}` that is in the text already is written"),
                 );
             }
         }
@@ -1200,7 +1240,7 @@ fn check_format(format: &str, dates: &[&[&str]]) -> Result<(), String> {
 
 /// What ends a value, or begins something else, outside double quotes on one
 /// command line or another.
-const BARE: &str = " \t;\"'\\$[](){}|&<>`#=?";
+const BARE: &str = " \t;\"'\\$[](){}|&<>`#=?*!~";
 /// The same between double quotes.
 const IN_QUOTES: &str = "\"\\$`?";
 
@@ -1219,20 +1259,25 @@ fn inside_quotes(before: &str) -> bool {
     inside
 }
 
-/// Whether a value with `ch` in it can match the whole pattern: tried with the
-/// samples of the name, because a pattern cannot be asked what it admits. What
-/// is sent is looked at again when it is there.
-fn admits_char(pattern: &Regex, name: &str, ch: char) -> bool {
-    samples(name).iter().chain(&["a", "1"]).any(|text| {
-        [
-            format!("{ch}"),
-            format!("{text}{ch}"),
-            format!("{ch}{text}"),
-            format!("{text}{ch}{text}"),
-        ]
-        .iter()
-        .any(|value| pattern.is_match(value))
-    })
+/// Whether a value that matches the pattern may have `ch` in it: whether any
+/// part of the pattern takes that character. Trying values would not do, for a
+/// pattern can ask for something before it that nobody thinks of trying.
+fn may_hold(pattern: &Hir, ch: char) -> bool {
+    match pattern.kind() {
+        HirKind::Empty | HirKind::Look(_) => false,
+        HirKind::Literal(text) => std::str::from_utf8(&text.0).is_ok_and(|text| text.contains(ch)),
+        HirKind::Class(Class::Unicode(class)) => class
+            .iter()
+            .any(|range| (range.start()..=range.end()).contains(&ch)),
+        HirKind::Class(Class::Bytes(class)) => class
+            .iter()
+            .any(|range| (char::from(range.start())..=char::from(range.end())).contains(&ch)),
+        HirKind::Repetition(repeated) => may_hold(&repeated.sub, ch),
+        HirKind::Capture(group) => may_hold(&group.sub, ch),
+        HirKind::Concat(parts) | HirKind::Alternation(parts) => {
+            parts.iter().any(|part| may_hold(part, ch))
+        }
+    }
 }
 
 /// Values a command is judged with when the profile is loaded and no device is
@@ -1246,8 +1291,8 @@ fn samples(name: &str) -> &'static [&'static str] {
     }
 }
 
-/// A command with every combination of samples its values admit: nothing when
-/// one of them admits none.
+/// A command with every combination of samples its values admit, or the first
+/// [`MOST_FILLED`] of them: nothing when one of them admits none.
 fn filled(command: &str, values: &IndexMap<String, String>) -> Vec<String> {
     let names: BTreeSet<&str> = names_in(command).into_iter().collect();
     let mut commands = vec![command.to_string()];
@@ -1265,6 +1310,7 @@ fn filled(command: &str, values: &IndexMap<String, String>) -> Vec<String> {
                     .iter()
                     .map(move |command| command.replace(&place, sample))
             })
+            .take(MOST_FILLED)
             .collect();
     }
     commands
