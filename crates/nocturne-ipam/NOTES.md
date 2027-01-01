@@ -39,14 +39,14 @@ tests/common/network.rs  routers whose tables were read at a time the test choos
 tests/rpc.rs         the surface and its failure modes (15)
 tests/arithmetic.rs  /31, /32, /30, /126, /127, /64, /0, splits, VLSM, next free (5)
 tests/reconcile.rs   reconciliation against genuinely configured devices (20)
-tests/holders.rs     hand-overs, quarrels, gaps, who had it when, the alert, putting aside (21)
-tests/taken.rs       HSRP, shut interfaces, pools, translations, reserving several, gone labs (10)
-tests/reread.rs      devices that answer, that do not, and that are not asked (5)
+tests/holders.rs     hand-overs, quarrels, gaps, who had it when, the alert, putting aside (22)
+tests/taken.rs       HSRP, shut interfaces, pools, translations, reserving several, gone labs (11)
+tests/reread.rs      devices that answer, that do not, and that are not asked (6)
 tests/performance.rs 50,000 addresses in 200 prefixes, timed (1)
 ui/src/api/types/ipam.ts
 ```
 
-72 unit tests and 77 through `App::rpc`; no `unsafe`.
+76 unit tests and 80 through `App::rpc`; no `unsafe`.
 
 ## The one distinction
 
@@ -80,9 +80,10 @@ never run at once: the second waits, and then finds the work done.
   SQLite's string order *is* address order and a range is one index scan. Prefixes and VLANs stay
   documents — there are thousands, not millions, and the tree is built in memory anyway.
 - **Namespaces.** `scope` is `""` for production and `lab:<lab id>` for a lab, from
-  `collected::network_of` (the core's `Device::network`); a lab prefix carries it as its `site`. Nothing in a lab can be counted towards a
-  production prefix, which the tests check. A production `site` is only a filter — containment is
-  containment, so a branch's /24 still nests inside the estate-wide /8.
+  `collected::network_of` (the core's `Device::network`); a lab prefix carries it as its `site`.
+  Nothing in a lab can be counted towards a production prefix, which the tests check. A production
+  `site` is only a filter — containment is containment, so a branch's /24 still nests inside the
+  estate-wide /8.
 - **`free` is "not seen".** `Status::Free` means no record and nothing has ever answered. Every
   answer that rests on absence carries its coverage: `ipam.prefix.get` has `coverage` and a
   `note`, `ipam.next_address` has `basis` and a breakdown of what it skipped, `ipam.reconcile`
