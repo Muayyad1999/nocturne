@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-changes --test locked -- --nocapture", "cargo clippy -p nocturne-changes -p nocturne-app --all-targets -- -D warnings", "cargo test -p nocturne-app connect", "cargo test -p nocturne-terminal --test \"*\" host", "cargo test -p nocturne-detect host_key"], "tests": [], "keep": []}
