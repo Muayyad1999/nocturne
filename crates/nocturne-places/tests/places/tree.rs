@@ -1,10 +1,10 @@
 //! The tree, one place, what is in it, and where something is.
 
+use std::time::Duration;
+
 use nocturne_app::inventory;
 use nocturne_app::util::now_ms;
 use nocturne_cabling::escape::HOSTILE;
-use std::time::Duration;
-
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
