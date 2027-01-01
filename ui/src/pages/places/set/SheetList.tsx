@@ -28,6 +28,11 @@ export function SheetList({ keys, active, head, row, empty }: SheetListProps) {
     getItemKey: (index) => keys[index] ?? index,
     estimateSize: () => ROW_PX,
     overscan: 10,
+    // The head stands above the rows in the same scrolled box, which the
+    // arithmetic does not know: without it the row one types in would be just
+    // below the edge. And one more row, to see what comes next.
+    scrollPaddingEnd: 2 * ROW_PX,
+    scrollPaddingStart: ROW_PX,
     // Its field has the focus and maybe a half typed name: scrolled away, it
     // must not be gone when one comes back.
     rangeExtractor: (range) => {

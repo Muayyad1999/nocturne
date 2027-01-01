@@ -13,9 +13,9 @@ export interface Campus {
 }
 
 /** `count` switches with no place and no Site, as on the first evening. */
-export async function seedSwitches(rpc: Rpc, count: number, more: Record<string, unknown> = {}): Promise<Record<string, string>> {
+export async function seedSwitches(rpc: Rpc, count: number, more: Record<string, unknown> = {}, first = 1): Promise<Record<string, string>> {
   const made: Record<string, string> = {};
-  for (let n = 1; n <= count; n++) {
+  for (let n = first; n < first + count; n++) {
     const name = `SW-${String(n).padStart(2, '0')}`;
     const device = await rpc<{ id: string }>('devices.create', {
       name,

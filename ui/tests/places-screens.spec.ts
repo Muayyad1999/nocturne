@@ -71,6 +71,17 @@ test.describe('the first evening', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('the row one types in stays in sight, also where only a part of many rows is drawn', async ({ page }) => {
+    await seedSwitches(rpc, 160, {}, 41);
+    await openApp(page, '/places/set', { backend });
+    await expect(page.getByRole('combobox', { name: /SW-01/ })).toBeFocused();
+    await page.keyboard.type('Building B');
+    for (let n = 0; n < 30; n++) {
+      await page.keyboard.press('Enter');
+      await expect(page.locator('input:focus')).toBeInViewport({ ratio: 1 });
+    }
+  });
+
   test('forty switches get their buildings in under a minute with the mouse', async ({ page }) => {
     await openApp(page, '/places/set', { backend });
     await expect(page.getByRole('combobox', { name: /SW-01/ })).toBeVisible();
