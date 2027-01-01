@@ -10,7 +10,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { PacketEvent } from '@/api/types/lab';
-import { Button } from '@/design/Button';
+import { IconButton } from '@/design/Button';
 import { KIND_WORD, packetTime, placeOf, summaryBeside } from './packets';
 import styles from './Packets.module.css';
 
@@ -177,9 +177,13 @@ export function PacketList({ events, current, nameOf, onPick, empty }: PacketLis
         )}
       </div>
       {!following && events.length > 0 && (
-        <Button size="sm" icon={ArrowDown} className={styles.newest} onClick={() => setFollowing(true)}>
-          To the newest
-        </Button>
+        <IconButton
+          size="sm"
+          icon={ArrowDown}
+          aria-label="To the newest"
+          className={styles.newest}
+          onClick={() => setFollowing(true)}
+        />
       )}
     </div>
   );

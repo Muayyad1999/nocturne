@@ -107,7 +107,6 @@ test('an event lights its hop, and the keys go from one to the next', async ({ p
   expect(first).toBeDefined();
   const before = events.findIndex((event) => event.seq === first?.seq);
   await packets(page).getByRole('button', { name: 'First event' }).click();
-  await page.locator('body').press('Escape');
   for (let step = 0; step < before; step += 1) await page.keyboard.press('ArrowRight');
   const wanted = cable('Staff-PC1', 'AS1');
   await expect(page.locator(`[data-packet-cable="${wanted.id}"][data-now]`)).toHaveCount(1);
@@ -129,7 +128,8 @@ test('an event lights its hop, and the keys go from one to the next', async ({ p
 
   // Space plays on from there, to the end.
   await packets(page).getByLabel('How fast they are played').selectOption('4');
-  await page.locator('body').press('Space');
+  await lines(page).focus();
+  await page.keyboard.press('Space');
   await expect(packets(page).getByRole('button', { name: 'Pause' })).toBeVisible();
   await expect(packets(page).getByRole('button', { name: 'Play', exact: true })).toBeVisible({
     timeout: 60_000,
@@ -219,7 +219,7 @@ test('a fault is seen and repaired', async ({ page }) => {
   await page.keyboard.press('Shift+F10');
   await page.getByRole('menuitem', { name: 'Break something…' }).click();
   const drawer = page.getByRole('dialog', { name: 'Faults' });
-  await expect(drawer.getByText(/^Nothing\./)).toBeVisible();
+  await expect(drawer.getByText(/Nothing\. Whatever/)).toBeVisible();
   await expect(drawer.getByLabel('Device')).toHaveValue(String(nodeId('AS2')));
   await drawer.getByLabel('What goes wrong').selectOption({ label: 'Power off' });
   await drawer.getByRole('button', { name: 'Break it' }).click();
@@ -245,14 +245,16 @@ test('a fault is seen and repaired', async ({ page }) => {
   ]);
 
   await drawer.getByRole('button', { name: 'Repair everything' }).click();
-  await expect(drawer.getByText(/^Nothing\./)).toBeVisible();
+  await expect(drawer.getByText(/Nothing\. Whatever/)).toBeVisible();
   expect(await rpc<FaultRow[]>('labs.fault.list', { lab_id: lab.id })).toEqual([]);
   await expect(page.locator('[data-fault]')).toHaveCount(0);
 
   // Pressed by mistake: everything is as broken as before.
   await page.getByRole('button', { name: 'Break again' }).click();
   await expect(page.locator('[data-fault]')).toHaveCount(2);
-  await drawer.getByRole('button', { name: 'Close' }).click();
+  // The press on the message closes a drawer that was open behind it, or not.
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
   // Its mark is in the middle of the cable, and a click there is one on the cable.
   await page.locator(`[data-cable-id="${link.id}"] [data-fault]`).click();
   await page.getByRole('group', { name: 'Broken on purpose' }).getByRole('button', { name: /^Repair/ }).click();
@@ -277,7 +279,7 @@ test('traffic says what arrives of it, and why when nothing does', async ({ page
   await form.getByRole('button', { name: 'Add' }).click();
   const line = drawer.getByRole('listitem').filter({ hasText: 'SRV1 to Staff-PC1' });
   await expect(line).toContainText('EF');
-  await expect(line).toContainText(/Arrives 3.*bit\/s|Arrives 3.*bps/, { timeout: 20_000 });
+  await expect(line).toContainText(/Arrives 3 Mb/, { timeout: 20_000 });
   const flows = await rpc<FlowRow[]>('labs.flow.list', { lab_id: lab.id });
   expect(flows.find((row) => row.flow.name === 'SRV1 to Staff-PC1')?.flow).toMatchObject({
     bps: 3_000_000,
@@ -302,5 +304,10 @@ test('traffic says what arrives of it, and why when nothing does', async ({ page
   await line.getByRole('button', { name: 'Remove the traffic SRV1 to Staff-PC1' }).click();
   await expect(line).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(line).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const rows = await rpc<FlowRow[]>('labs.flow.list', { lab_id: lab.id });
+      return rows.find((row) => row.flow.name === 'SRV1 to Staff-PC1')?.flow.dscp;
+    })
+    .toBe(46);
 });

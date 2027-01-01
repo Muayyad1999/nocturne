@@ -566,7 +566,7 @@ export default function LabEditor({ id }: { id: string }) {
             title="Somebody is following the packets of this lab"
             onClick={() => follow(true)}
           >
-            Packets are being recorded
+            <span className={styles.recordedLabel}>Packets are being recorded</span>
           </Button>
         )}
 

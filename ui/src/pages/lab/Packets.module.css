@@ -265,11 +265,17 @@
   margin: 0;
 }
 
+/* In the head of the list: over the lines it would hide the last of them. */
 .newest {
   position: absolute;
-  right: 14px;
-  bottom: 8px;
-  box-shadow: var(--shadow-float);
+  top: 1px;
+  right: 1px;
+  background: var(--bg-2);
+}
+
+.newest[data-icon-only][data-size='sm'] {
+  width: 26px;
+  height: 20px;
 }
 
 .count {

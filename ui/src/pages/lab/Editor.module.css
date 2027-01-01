@@ -123,6 +123,18 @@
   padding: 12px;
 }
 
+/* With this on it the toolbar needs more room than the others, and sooner. */
+@container labmain (width < 1180px) {
+  .recordedLabel {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    white-space: nowrap;
+  }
+}
+
 /*
  * Below about 900px of content — 1280 with the assistant dock open — the
  * toolbar's secondary buttons give way to their icons rather than wrapping

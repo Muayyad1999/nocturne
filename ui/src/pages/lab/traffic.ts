@@ -49,9 +49,9 @@ export interface FlowDraft {
 }
 
 export const UNITS = [
-  { value: '1000', label: 'kbit/s' },
-  { value: '1000000', label: 'Mbit/s' },
-  { value: '1000000000', label: 'Gbit/s' },
+  { value: '1000', label: 'kb/s' },
+  { value: '1000000', label: 'Mb/s' },
+  { value: '1000000000', label: 'Gb/s' },
 ] as const;
 
 /** What the simulator's rate can hold is more than this; no port in it is faster. */
@@ -69,7 +69,7 @@ export function flowOf(
   const rate = draft.rate.trim().replace(',', '.');
   const bps = Math.round(Number(rate) * Number(draft.unit));
   if (!/^\d+(\.\d+)?$/.test(rate) || bps < 1 || bps > MOST_BPS) {
-    return { field: 'bps', wrong: `A number above zero, ${formatCount(1_000)} Gbit/s at most.` };
+    return { field: 'bps', wrong: `A number above zero, ${formatCount(1_000)} Gb/s at most.` };
   }
   const seconds = (text: string, least: number): number | null => {
     const value = Number(text);

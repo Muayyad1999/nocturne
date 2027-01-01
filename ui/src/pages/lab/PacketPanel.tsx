@@ -317,6 +317,7 @@ export function TraceVerdict({ lab, store, trace }: { lab: LabView; store: Recor
   const end = useStore(store, (recorder) => recorder.recording.ends.get(trace));
   const events = useStore(store, (recorder) => recorder.recording.events);
   const death = useMemo(() => (end ? deathOf(events, end) : undefined), [end, events]);
+  const looked = useStore(store, (recorder) => death !== undefined && recorder.current?.seq === death.seq);
   const hops = useMemo(() => (end?.ok ? hopsOf(events, trace) : null), [end, events, trace]);
 
   return (
@@ -332,14 +333,17 @@ export function TraceVerdict({ lab, store, trace }: { lab: LabView; store: Recor
                 : `It arrived after ${hops} ${hops === 1 ? 'hop' : 'hops'}`
               : 'It did not arrive'}
         </b>
-        <p>
-          {end
-            ? end.summary
-            : lab.speed === 0
-              ? 'The lab is paused. It goes on when the lab does.'
-              : 'It is played as it goes.'}
-        </p>
-        {death && (
+        {/* While the place where it died is looked at, the reason is there. */}
+        {!looked && (
+          <p>
+            {end
+              ? end.summary
+              : lab.speed === 0
+                ? 'The lab is paused. It goes on when the lab does.'
+                : 'It is played as it goes.'}
+          </p>
+        )}
+        {death && !looked && (
           <Button size="sm" onClick={() => store.setState({ current: death, playing: false })}>
             Show where
           </Button>
