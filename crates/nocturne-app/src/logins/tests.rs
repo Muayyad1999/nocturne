@@ -1577,8 +1577,10 @@ mod arithmetic {
 
     /// Everything at once, for days: questions, streams that are asked twice,
     /// two logins, passwords that change at the device while others are on
-    /// their way, stops that somebody lifts again and again. The device never
-    /// hears the wrong try that would lock it.
+    /// their way and are typed into the vault right or wrong, stops that
+    /// somebody lifts again and again. The device never hears the wrong try
+    /// that would lock it. Left out is a password that was given up at the
+    /// device and comes back: unanswered tries are forgiven when it works.
     #[test]
     fn whatever_happens_the_last_try_is_never_sent() {
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
@@ -1600,18 +1602,25 @@ mod arithmetic {
                 });
             }
             let (mut now, mut next, mut right, mut sent) = (0_i64, 1, 1_u64, 0);
+            // Every password by the number of the login, which begins at 0
+            // for both entries; 0 is one that never was right.
+            let mut typed: Vec<u64> = vec![1, 0];
+            let mut vault = [0_u64, 1];
             // What the device counted, by its own clock.
             let mut counted: Vec<i64> = Vec::new();
             for _ in 0..40_000 {
                 now += random(20_000) as i64;
-                let login = key(1 + random(2));
-                // Both are entries of their own.
+                let entry = random(2) as usize;
                 let login = Key {
-                    credential_id: Some(login.version.to_string()),
-                    ..login
+                    credential_id: Some(format!("vault {entry}")),
+                    ..key(vault[entry])
                 };
                 match random(20) {
-                    0 => right = random(3),
+                    0 if random(3) == 0 => right += 1,
+                    0 => {
+                        vault[entry] = typed.len() as u64;
+                        typed.push(if random(3) > 0 { right } else { 0 });
+                    }
                     1 => book
                         .logins
                         .iter_mut()
@@ -1647,7 +1656,7 @@ mod arithmetic {
                         let id = open[random(open.len() as u64) as usize];
                         let at = book.tries.iter().position(|t| t.id == id).unwrap();
                         let ended = book.tries[at].clone();
-                        if ended.key.version == right {
+                        if typed[ended.key.version as usize] == right {
                             book.tries.remove(at);
                             book.worked(&ended.key, now);
                             continue;
