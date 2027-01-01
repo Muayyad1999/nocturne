@@ -40,6 +40,7 @@ const SERVICES: &[(u16, &str)] = &[
     (81, "http"),
     (88, "kerberos"),
     (102, "iso-tsap"),
+    (104, "dicom"),
     (106, "pop3pw"),
     (110, "pop3"),
     (111, "rpcbind"),
@@ -100,6 +101,7 @@ const SERVICES: &[(u16, &str)] = &[
     (2222, "ssh"),
     (2375, "docker"),
     (2376, "docker-s"),
+    (2575, "hl7"),
     (2717, "pn-requester"),
     (3000, "http"),
     (3128, "http-proxy"),
@@ -139,6 +141,7 @@ const SERVICES: &[(u16, &str)] = &[
     (8088, "http"),
     (8291, "winbox"),
     (8443, "https"),
+    (8554, "rtsp"),
     (8728, "routeros-api"),
     (8729, "routeros-api-s"),
     (8880, "http"),
@@ -153,8 +156,13 @@ const SERVICES: &[(u16, &str)] = &[
     (10000, "webmin"),
     (10050, "zabbix-agent"),
     (10051, "zabbix-trapper"),
+    (11112, "dicom"),
+    (20000, "dnp3"),
     (27017, "mongodb"),
     (32768, "filenet-tms"),
+    (34567, "xiongmai-video"),
+    (37777, "dahua-video"),
+    (44818, "ethernet-ip"),
     (49152, "msrpc"),
     (49153, "msrpc"),
     (49154, "msrpc"),
@@ -209,6 +217,10 @@ mod tests {
         assert_eq!(service_name(22), "ssh");
         assert_eq!(service_name(443), "https");
         assert_eq!(service_name(8291), "winbox");
+        // Whatever makes a first look stop has a name a person can read.
+        for port in crate::traces::look::CAREFUL_PORTS {
+            assert_ne!(service_name(port), "", "{port}");
+        }
         assert_eq!(service_name(6646), "");
         assert_eq!(service_name(12345), "");
         assert_eq!(service_port("SSH"), Some(22));

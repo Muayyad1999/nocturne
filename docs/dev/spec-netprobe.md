@@ -308,6 +308,13 @@ pub mod flow {
     }
 }
 
+// ------------------------------------------- finders, traces, manners
+// Who is there, and one question to one device: the searches and the first look. Their contract,
+// what each may send and how often, stands in `spec-identify.md` ("The packs", "Manners").
+pub mod finders { /* ask, listen, hears_itself, cards, cards_in, Search, Report, Trouble; common::Common */ }
+pub mod traces { /* trace, ask, first_look, Trace, Dial, Direct, Limits */ }
+pub mod manners { /* the numbers of "Manners", `may_be_asked`, `Pace` */ }
+
 #[derive(thiserror::Error, Debug)]
 pub enum ProbeError { /* Resolve, Timeout, Unreachable(String), Refused, Permission(String), Unsupported(String), Invalid(String), Io(std::io::Error), Protocol(String) */ }
 ```

@@ -42,7 +42,8 @@ This document is the map. Each box below has its own specification under
 │  snmp      v1/v2c/v3 client, trap decoding, OID names                            │
 │  textfsm   TextFSM engine + bundled ntc-templates (≈980 parsers)                 │
 │  netprobe  ping, sweep, traceroute, port scan, DNS, WHOIS, TLS, HTTP, NTP,       │
-│            TFTP/syslog/flow servers                                              │
+│            searches for devices, a first look at one, TFTP/syslog/flow servers   │
+│  identify  what a thing on the network is, how sure, and why: rules as data      │
 │  tools     subnet/VLSM maths, MAC/OUI, secret decoders, converters, references   │
 │  netsim    deterministic network simulator with an IOS-style CLI                 │
 │  design    requirements → complete network design, proven in the simulator       │

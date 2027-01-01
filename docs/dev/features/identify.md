@@ -21,6 +21,8 @@ join::things(&packs, &sightings, &apart, now)             // which sightings are
 device_type::choose(&packs, &identity, &seen, types)      // the one that is chosen, those that are offered, what is open
 packs.finder("dahua_search")?.question(uuid) / .read(..)  // the bytes to send, and what an answer says
 packs.question("axis_basic")?.read(status, realm, body)   // one question over the web port
+packs.compile()                                           // works the patterns out ahead; the core does it in the background at start
+packs.sources() / .licence_text(id)                       // where things were learnt; shown by the core's `system.licences`
 Shelf::default().put(Own { name, text, asks_on })         // a person's own pack, taken whole or refused with its lines
 ```
 
@@ -61,7 +63,7 @@ Everything about makers is data, in `crates/nocturne-identify/data/`:
 
 | File | What is in it |
 |---|---|
-| `fields.yaml` | every field there is, its sentence, how much each source is worth, answers that say nothing |
+| `fields.yaml` | every field there is, its sentence, how much each source is worth, which field is read like another, answers that say nothing |
 | `makers.yaml` | 324 makers: how they write themselves, their registered names and numbers, how they name their models |
 | `rules/cameras.yaml`, `rules/things.yaml` | traces, written by hand, each with examples and counter-examples |
 | `rules/recog.yaml` | some 1,600 rules made from the open collection Recog by `examples/import_recog.rs` |
@@ -90,7 +92,7 @@ what one of them says stands among the whole devices.
 
 A device decides what it writes, so everything has an end: 4 KiB of a field,
 64 KiB of a page or a video description, 1,024 entries of a list, 1,024
-observations, 65,507 bytes of an answer, 32 levels of XML, 1,400 bytes of a
+observations and as many words of persons beside them, 65,507 bytes of an answer, 32 levels of XML, 1,400 bytes of a
 question, 4 MiB for a compiled pattern and 512 MiB for all of one pack. Patterns run in time that grows with the
 text and not with their shape. What a device wrote stands in quotation marks, on
 one line, cut, without the letters that turn a line round.
@@ -102,3 +104,7 @@ by chance for a few seconds in each run (nothing that supports nothing raises a
 word, whatever excludes an answer lowers it), nonsense in every field, in
 answers and in pack files; the registered names against the registry of
 `nocturne-tools`; and in a release build 20,000 things in under a second.
+
+The searches and the first look that feed it are in `nocturne-netprobe`
+(`finders/`, `traces/`). To see what a network or one address really answers:
+`cargo run -p nocturne-netprobe --example who_is_there -- [address]`.

@@ -120,7 +120,9 @@ observations a thing. A thing nobody named and nothing saw for 90 days is
 forgotten, one with a private MAC after seven. **A thing that only an answer
 claims**, whose MAC no switch, router or lease shows, stands last: at most 500
 from one address and 2,000 in all, and they go first when the list is full,
-never one a switch has seen or a person named. So one box that answers a search
+never one a switch has seen or a person named. What a person said of a thing is
+counted apart from what was seen of it, so that no number of sightings pushes
+it out. So one box that answers a search
 ten thousand times fills no list, and two hundred new cameras at one factory
 address still fit. Serial numbers and addresses of people's telephones are not
 exported with rules.
@@ -241,7 +243,7 @@ itself.** Field names are exact: rules, tests and exports use them.
 | **Open ports** | a connection and nothing more | `ports.tcp`, `ports.any` | E |
 | **A page** | one `GET /` (three redirects on the same host, 64 KiB), then its icon | `http.{status, server, title, realm, cookie, icon.mmh3, icon.md5}` | C · E |
 | **A certificate** | one handshake; one older than TLS 1.2 is an observation too | `tls.{subject, issuer, names, sha256, version, not_after}` | B · C |
-| **A greeting** | what a server says first; a login question is never answered | `ssh.{banner, key}`, `telnet.banner`, `ftp.banner` | C |
+| **A greeting** | what a server says first; a login question is never answered | `ssh.banner`, `telnet.banner`, `ftp.banner`; `ssh.key` comes from the core, which remembers the keys it has met: seeing one takes a whole exchange of keys | C |
 | **Video** | `OPTIONS` and one `DESCRIBE` without a login; the time of an ONVIF device, which needs none | `rtsp.{status, server, realm, sdp}`, `onvif.clock` | C; that anything answers there at all, E |
 | **The makers' questions** | an address only one firmware serves, asked without a login: the refusal is the answer | `ask.dahua_cgi.realm`, `ask.uniview_lapi.{realm, body}`, `ask.hikvision_isapi.status`; Axis answers with `maker.*` | C |
 | **A printer** | printing protocol, port 631, reading only | `ipp.{make_and_model, name, location}` | B |
@@ -311,7 +313,9 @@ their search may be switched off") · really nothing.
   `always: true`: these devices say it by themselves, so it is worth hearing
   even where its question is switched off.
 * **A first look** at one thing: at most 2 connections at once, 15 in all, 30 s,
-  2 s to connect, 5 s an answer, 256 KiB. After two refusals or silences of one
+  2 s to connect, 5 s an answer, 256 KiB. It knocks at no more than 32 ports; a
+  knock nobody answers to is no connection, and after six silent ports with no
+  answer at all it stops knocking. After two refusals or silences of one
   family that family is left; after a reset or a growing answer time everything
   is. Behind one switch port at most 16 connections a second.
 * **Never**: a login nobody chose, a factory password, a second attempt; a call
@@ -323,6 +327,17 @@ their search may be switched off") · really nothing.
   alone: no page, no question, until a person allows it for this one. The row
   says "Left alone: looks like a building controller".
 * The name `Nocturne/<version>` is in every question that has a place for it.
+* What a page or a header holds that could belong to a person's session is not
+  kept: of a cookie its name, and a value only up to 16 characters.
+* **Nobody signs in to find out what a thing is** when it is known to be a
+  camera, a recorder or a door. The core finds out the type of a device nobody
+  chose one for by signing in with its login; to a camera that is one of the
+  few wrong tries after which it locks the account. So
+  `connect::contact::before_signing_in` takes a first look (8 s at most, kept
+  for an hour, anew for *Test connection*), and what is *likely* or better such
+  a thing gets no login and the answer says so. Choosing its type is enough to
+  be believed. It cannot look through a jump host: there the sign-in comes
+  first, as before.
 * `smb` beyond its first answer begins a login and looks like an attack: off,
   and says so beside its switch.
 * **What Nocturne asks** (a page, and `identity.asks`) is made from the finders,
@@ -465,22 +480,38 @@ impl Finder { fn question(&self, uuid: &str) -> Packet;
 struct Packet { to: Vec<To>, port: u16, group: Option<IpAddr>, bytes: Vec<u8>, again_ms: Vec<u64>, hear_ms: u64, hear: Option<Hear> }
 enum To { Group, Broadcast, OneAddress }      struct Hear { udp: u16, join: Option<IpAddr>, always: bool }
 // nocturne-netprobe::finders (S2): sockets, and no maker. The crate depends on nocturne-identify for Packet, WebQuestion and Observation
-fn ask(packet: Packet, targets: Targets) -> impl Stream<Item = Heard>;
+fn ask(packet: Packet, targets: Targets) -> Search /* a stream of Heard; `report()` says at any time what went wrong */;
+fn listen(hear: Hear, cards: Vec<Card>, hear_ms: u64) -> Search /* sends nothing */;     async fn hears_itself(card: &Card) -> Result<bool, ProbeError> /* false: a firewall lets nothing in */;
+fn cards() -> Vec<Card>;     fn cards_in(cards: &[Card], networks: &[IpNet]) -> Vec<Card> /* only those a person named */;
+struct Report { troubles: Vec<Trouble>, sent, heard, again, dropped, heard_itself }
+enum Trouble { PortHeld, NotHeard, CardSilent, LeftOut, NoCard, NotThisWay }            // each says itself in a sentence
 enum Targets { Everybody { cards: Vec<Card> }, Each { addresses: Vec<IpAddr>, a_second: u32 } /* one after the other, where the finder allows OneAddress */ }
-struct Heard { bytes: Vec<u8>, from: SocketAddr, card: Card { name, address }, at: i64 }
+struct Heard { bytes: Vec<u8>, from: SocketAddr, card: Card { name, address, prefix }, at: i64 }
 // nocturne-netprobe::traces (S2): one question to one device, an answer or a refusal as observations of the table "Where the evidence comes from"
 async fn trace(dial: &dyn Dial, what: &Trace, limits: &Limits) -> Vec<Observation>;
 enum Trace { Page { port, tls }, Icon { port, tls, path }, Certificate { port }, Greeting { port }, Video { port }, OnvifClock { port }, Web { port, tls, question: WebQuestion },
+             Description { port, path } /* of an SSDP answer */, WsDescription { port, path, endpoint } /* of a WS-Discovery one */,
              Ports(Vec<u16>), Printer, Telephone, NetBios, Smb, SnmpEngine, ReverseName }
+async fn first_look(dial: &dyn Dial, look: &Look<'_>) -> Looked { seen, left: Option<Left>, connections };   // all of them in the order of "Manners", each by what the one before it showed
 struct Limits { connect_ms, answer_ms, bytes }         // those of "Manners"
-#[async_trait] trait Dial { async fn tcp(&self, port: u16) -> io::Result<Box<dyn Duplex>>; async fn udp(&self, port: u16, bytes: &[u8], hear_ms: u64) -> io::Result<Vec<Vec<u8>>>; fn address(&self) -> IpAddr; }
+#[async_trait] trait Dial { async fn tcp(&self, port: u16) -> io::Result<Box<dyn Duplex>>; async fn udp(&self, port: u16, bytes: &[u8], hear_ms: u64) -> io::Result<Vec<Vec<u8>>>; fn address(&self) -> IpAddr;
+   async fn ready(&self); async fn names(&self, answer_ms: u64) -> io::Result<Vec<String>>; fn may_be_asked(&self) -> Result<(), String>; /* with answers of their own: no waiting, no name server, yes */ }
 // `Direct(IpAddr)` of netprobe opens sockets; for a thing of a lab discovery hands in one over the core's `SimConnector::{stream, ask}`
 ```
 
 Times are milliseconds since 1970 (`i64`). An answer that is no answer to this
 question is `Unread` and is counted, not kept. Common searches are code in
 `netprobe` and in `nocturne-onvif`, and end in the same `Heard`: ONVIF, mDNS,
-SSDP, NetBIOS, the first step of SNMP version 3.
+SSDP, NetBIOS, the first step of SNMP version 3 (`finders::common::Common`).
+
+**Where a question goes.** To everybody means the card's limited broadcast
+(255.255.255.255) or the group, out of a socket of its own on each card, never
+the broadcast address of a network, which a router may pass on. An answer
+counts from a private or link-local address, from the networks the cards are in
+and, because new cameras have one, from a factory address nobody's card can
+reach; one from a public address is dropped and counted. The same bytes from
+the same sender are given out once. Asking single addresses opens no port to
+listen on (`hear`): their answer comes back to the socket that asked.
 
 **A rule can send nothing.** A pack from elsewhere may hold finders and
 questions; they arrive switched off, are shown word for word, and a person
@@ -492,7 +523,10 @@ device words become kinds by a table in the converter, unknown words none. A
 text the device writes about itself gives the brand, a web server, realm, icon
 or certificate the builder. B where a product or model is named in SNMP, SIP,
 mDNS or DHCP text, else C, E below its certainty of 0.7. Only the first of its
-rules that matches counts (`first_only: true`). Its weak points are answered by
+rules that matches counts (`first_only: true`). Its rules for SNMP text are
+tried on LLDP's description too, and those for a telephone's `User-Agent` on
+its `Server` line, where no rule of that field knows the text (`reads_like` in
+`fields.yaml`). Its weak points are answered by
 the rules above, which stand before it. It calls IOS and Junos routers; they run
 switches, access points and firewalls too, and RouterOS runs in MikroTik's
 switches and radios, so those kinds are a set and the board decides. What it
@@ -713,7 +747,9 @@ Each breaks when its rule is taken away.
 `a_telephone_is_asked_and_never_called`,
 `a_sign_in_question_is_read_and_never_answered`,
 `encryption_too_old_for_us_is_an_answer`,
-`no_port_is_open_when_no_search_runs`.
+`no_port_is_open_when_no_search_runs`. In the core (`crates/nocturne-app`):
+`no_login_is_sent_to_a_thing_known_to_be_a_camera`,
+`video_alone_makes_no_camera_of_a_server`.
 
 **S7, found and named** (`crates/nocturne-discovery`, in a lab where a wire is
 needed): `tables_alone_give_maker_port_and_building_without_a_packet`,
