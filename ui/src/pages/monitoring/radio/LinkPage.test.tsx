@@ -588,6 +588,13 @@ describe('the ladder', () => {
     expect(rungs()[2]).toContain('it was seen to work on another radio of the same role and software');
   });
 
+  it('does not let a test whose order never ran as it should read like a passed one', async () => {
+    world.find('rl-tower').detail.proofs = [proof('failed', { stages: { frame: false, real_line: false }, valid: false, invalid_because: null })];
+    await open();
+    expect(rungs()[2]).toContain('The order did not run as it should.');
+    expect(rungs()[2]).not.toContain('The order ran on time');
+  });
+
   it('does not hold a move back for a survey that was never made: surveys inform and gate nothing', async () => {
     world.find('rl-tower').detail.ladder = ladder(null, 'neither end has been surveyed', 'the revert has not been tested on TOWER-A', 'the revert has to be tested first');
     await open();

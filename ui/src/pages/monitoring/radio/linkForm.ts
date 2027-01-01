@@ -5,7 +5,7 @@
 
 import type { RadioStatus } from '@/api/types/monitor';
 import type { LinkEndInput, LinkPolicy } from '@/api/types/radio';
-import { airText, plainMac } from './words';
+import { airText } from './words';
 
 /** `40`, `2.5`: megabits a second. Empty means that nothing was committed, which is not a rate of zero. */
 export function parseRate(text: string): { bps: number | null } | { error: string } {
@@ -129,7 +129,6 @@ export function pairProblem(master: EndForm, slave: EndForm): string | null {
   if (master.known && slave.known && master.device_id && master.device_id === slave.device_id && master.interface.trim() === slave.interface.trim()) {
     return 'These are the same radio.';
   }
-  if (!master.known && !slave.known && plainMac(master.mac) === plainMac(slave.mac)) return 'These are the same radio.';
   return null;
 }
 
