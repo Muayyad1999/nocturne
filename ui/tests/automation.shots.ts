@@ -258,10 +258,10 @@ for (const theme of THEMES) {
 
     test('answers with passwords in them, hidden and shown', async ({ page }) => {
       await openApp(page, `/automation/run?run=${secrets}`, { backend, theme });
-      const odd = page.getByRole('listitem').filter({ hasText: 'A hidden value is different' }).first();
-      await odd.getByRole('button').first().click();
+      await page.getByText('A hidden value is different').first().waitFor();
       await shoot(page, theme, 'automation-secrets-compare');
 
+      await page.keyboard.press('Control+b');
       await page.setViewportSize({ width: 390, height: 844 });
       await shoot(page, theme, 'automation-secrets-compare-phone');
       await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
@@ -269,6 +269,7 @@ for (const theme of THEMES) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await shoot(page, theme, 'automation-secrets-compare-rtl');
       await page.evaluate(() => document.documentElement.removeAttribute('dir'));
+      await page.keyboard.press('Control+b');
 
       await page.getByRole('tab', { name: 'Search output' }).click();
       await shoot(page, theme, 'automation-secrets-search');

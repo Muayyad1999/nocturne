@@ -638,9 +638,7 @@ test.describe('what a device answered with a password in it', () => {
       })
       .toBe(3);
     const audited = async () =>
-      (await rpc<unknown[]>('audit.list', { limit: 200 })).filter((entry) =>
-        JSON.stringify(entry).includes('config.view_unredacted'),
-      ).length;
+      JSON.stringify(await rpc('audit.list', { limit: 200 })).split('"config.view_unredacted"').length - 1;
     const before = await audited();
 
     const console = watchConsole(page);
@@ -650,7 +648,6 @@ test.describe('what a device answered with a password in it', () => {
     // The comparison sees that a password is different and shows neither.
     const odd = page.getByRole('listitem').filter({ hasText: 'Differs' }).first();
     await expect(odd).toContainText('A hidden value is different');
-    await odd.getByRole('button').first().click();
     await expect(odd).toContainText('<secret:');
     await expect(body).not.toContainText('Cedar-Fallow-88');
     await expect(body).not.toContainText('Harbor-Quill-27');

@@ -1,5 +1,6 @@
 .note {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-8);
   padding: var(--sp-6) var(--sp-8);
@@ -32,7 +33,8 @@
 .text {
   margin: 0;
   flex: 1;
-  min-width: 0;
+  /* Beside the icon always; on a phone the button goes below, not the words into a column. */
+  min-width: min(28ch, 100% - 24px);
   color: var(--text-2);
   line-height: 1.4;
 }
@@ -49,6 +51,9 @@
 }
 
 .marker {
+  /* Its brackets stay with it in a page that runs from right to left. */
+  direction: ltr;
+  unicode-bidi: isolate;
   font-family: var(--font-mono);
   color: var(--maint);
   background: var(--maint-soft);
