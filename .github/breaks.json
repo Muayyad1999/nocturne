@@ -1,0 +1,30 @@
+[
+ {
+  "name": "the head runs off a narrow window",
+  "file": "ui/src/pages/monitoring/radio/Radio.module.css",
+  "old": "  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: flex-end;",
+  "new": "  display: flex;\n  flex: none;\n  align-items: center;",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'a narrow window'"
+ },
+ {
+  "name": "the evidence of a recommendation is wider than a phone",
+  "file": "ui/src/pages/monitoring/radio/Radio.module.css",
+  "old": "minmax(min(260px, 100%), 1fr)",
+  "new": "minmax(260px, 1fr)",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'a narrow window'"
+ },
+ {
+  "name": "hidden words widen the page",
+  "file": "ui/src/pages/monitoring/radio/Radio.module.css",
+  "old": ".radio {\n  position: relative;\n",
+  "new": ".radio {\n",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'a narrow window'"
+ },
+ {
+  "name": "a button is wider than a phone",
+  "file": "ui/src/pages/monitoring/radio/Radio.module.css",
+  "old": "  line-height: 1.3;\n  white-space: normal;",
+  "new": "  line-height: 1.3;",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'a narrow window'"
+ }
+]
