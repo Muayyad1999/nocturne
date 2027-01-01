@@ -15,12 +15,12 @@ import { useRpc } from '@/api/hooks';
 import type { MetricSeries, SeriesRef } from '@/api/types/monitor';
 import { ErrorState } from '@/design/ErrorState';
 import { Icon } from '@/design/Icon';
-import { TimeSeriesChart, type ChartSeries, type SeriesSlot } from '@/design/TimeSeriesChart';
+import { TimeSeriesChart, type ChartMark, type ChartSeries, type SeriesSlot } from '@/design/TimeSeriesChart';
 import { formatCount, formatDuration } from '@/lib/format';
 import { formatTime } from '@/lib/time';
 import styles from './Monitoring.module.css';
 import { alignSeries, unrecorded } from './series';
-import { metricFormat, metricMax, seriesLabel } from './vocab';
+import { metricFormat, metricMax, metricRoom, seriesLabel } from './vocab';
 
 export interface ChartLine extends SeriesRef {
   /** What this line is called in the legend. Defaults to the metric and instance. */
@@ -42,6 +42,8 @@ export interface MetricChartProps {
   height?: number;
   /** Refetch when these event topics fire. */
   invalidateOn?: string[];
+  /** What was done to the thing measured, marked on the time axis. */
+  marks?: readonly ChartMark[];
 }
 
 export function MetricChart({
@@ -54,6 +56,7 @@ export function MetricChart({
   step_s,
   height = 200,
   invalidateOn = ['monitor.polled'],
+  marks,
 }: MetricChartProps) {
   const params = {
     series: lines.map(({ device_id, metric, instance }) => ({ device_id, metric, instance: instance ?? '' })),
@@ -87,6 +90,9 @@ export function MetricChart({
     slot: line.slot,
   }));
 
+  const room = metricRoom(metric);
+  const recorded = room === undefined ? [] : values.flat().filter((value) => value !== null);
+
   const missing = gaps.reduce((total, gap) => total + (gap.to - gap.from), 0);
   const unknown = unrecorded(series, answers).map((line) => line.label);
 
@@ -98,7 +104,9 @@ export function MetricChart({
         timestamps={timestamps}
         series={series}
         formatValue={metricFormat(metric)}
-        max={metricMax(metric)}
+        min={room !== undefined && recorded.length > 0 ? Math.min(...recorded) - room : undefined}
+        max={room !== undefined && recorded.length > 0 ? Math.max(...recorded) + room : metricMax(metric)}
+        marks={marks}
         height={height}
         // Only the first load: a refetch on every poll would make the picture
         // blink once a minute for no reason.
