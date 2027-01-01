@@ -487,6 +487,19 @@ mod tests {
     }
 
     #[test]
+    fn a_list_somebody_is_working_on_has_its_hour_before_it_again() {
+        let shelf = Shelf::default();
+        let ana = who("ana");
+        let (id, _) = shelf.keep(&ana, Sheet::default());
+        shelf.age(KEPT_MS * 3 / 4);
+        shelf.replace(&ana, &id, Sheet::default()).unwrap();
+        shelf.age(KEPT_MS * 3 / 4);
+        assert!(shelf.get(&ana, &id).is_ok(), "the answer began it anew");
+        shelf.age(KEPT_MS / 2);
+        assert!(shelf.get(&ana, &id).is_err());
+    }
+
+    #[test]
     fn nobody_reaches_the_list_of_somebody_else() {
         let shelf = Shelf::default();
         let (ana, ben) = (who("ana"), who("ben"));

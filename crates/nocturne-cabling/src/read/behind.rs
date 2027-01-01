@@ -114,9 +114,7 @@ fn stands_in(grid: &Grid, around: &Around<'_>) -> Option<usize> {
     for line in &grid.lines[titles..] {
         // Twice the same name with another letter: the letter tells them
         // apart, and belongs to them.
-        let Some((_, last)) = in_two(line).filter(|(name, _)| names.insert(fold(name).key)) else {
-            return None;
-        };
+        let (_, last) = in_two(line).filter(|(name, _)| names.insert(fold(name).key))?;
         which.push(core(last));
     }
     if which.len() < 2 {
