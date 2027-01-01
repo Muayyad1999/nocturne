@@ -871,7 +871,11 @@ async fn a_long_read_does_not_replace_what_somebody_has_read_meanwhile() {
     host.line.delay(Duration::from_millis(10));
     let row = json!({"mac": CAMERA, "interface": "Gi0/1", "kind": "dynamic"});
     let logging_in = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // In the middle of the table's forty pages, however long it takes to
+        // come to them.
+        while host.line.asked() < 25 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         store(&app, &id, Kind::MacTable, vec![row.clone()], "cli").unwrap();
     };
     let (outcome, ()) = tokio::join!(collect(&app, &id, json!(["mac_table", "arp"])), logging_in);
