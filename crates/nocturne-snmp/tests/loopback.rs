@@ -801,6 +801,43 @@ async fn retries_recover_lost_datagrams() {
     assert_eq!(relay.seen(), 6);
 }
 
+/// What is no answer is ignored, and is no reason to wait longer for the one that is: a device
+/// that keeps sending what nobody asked for would hold its poll, and whoever waits for that,
+/// for as long as it likes.
+#[tokio::test]
+async fn strays_do_not_make_the_client_wait_any_longer() {
+    let _clock = StoppedClock::stop();
+    let device = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = device.local_addr().unwrap();
+    let mut client = client(addr, v2c(), TIMEOUT.as_millis() as u64, 1).await;
+    let chatter = async {
+        let mut request = [0u8; 1_500];
+        // The request, and the one retry.
+        for _ in 0..2 {
+            // By the clock that stands still: it runs out only when that lets go, for a client
+            // that never asks again.
+            let (_, from) = tokio::time::timeout(TIMEOUT * 10, device.recv_from(&mut request))
+                .await
+                .expect("the client asks, and asks again")
+                .unwrap();
+            for _ in 0..3 {
+                tokio::time::advance(TIMEOUT / 4).await;
+                device.send_to(b"nobody asked", from).await.unwrap();
+                a_moment().await;
+            }
+            // Past the timeout, not up to it: tokio lets a timer go off at the next whole
+            // millisecond.
+            tokio::time::advance(TIMEOUT / 4 + Duration::from_millis(2)).await;
+        }
+    };
+    let started = tokio::time::Instant::now();
+    let sys_name = [oid(oids::SYS_NAME)];
+    let (got, ()) = tokio::join!(client.get(&sys_name), chatter);
+    assert!(matches!(got, Err(SnmpError::Timeout)), "{got:?}");
+    // By the clock that only this test moves, so whatever the machine is busy with.
+    assert_eq!(started.elapsed(), (TIMEOUT + Duration::from_millis(2)) * 2);
+}
+
 #[tokio::test]
 async fn late_replies_are_matched_or_ignored() {
     let running = Running::start(switch_view(8)).await;
