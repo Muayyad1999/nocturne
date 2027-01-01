@@ -286,6 +286,9 @@ const REPORTS: Duration = Duration::from_secs(5);
 /// before the next one of a film is fetched.
 const MAX_WAITING: usize = 4 * 1024 * 1024;
 const FILM_WAITING: usize = 256 * 1024;
+/// Above this nothing more is read from a viewer, nor taken from the events he
+/// wants: one who asks and asks and never reads would fill the memory.
+const MAX_OUT: usize = 16 * 1024 * 1024;
 const BACKCHANNEL: &str = "www.onvif.org/ver20/backchannel";
 
 impl fmt::Debug for Camera {
@@ -456,8 +459,9 @@ impl Camera {
             }
             let due = one.due();
             let writes = !one.out.is_empty();
+            let room = one.out.len() < MAX_OUT;
             tokio::select! {
-                got = read.read(&mut space) => match got {
+                got = read.read(&mut space), if room => match got {
                     Ok(length) if length > 0 => {
                         one.heard = Instant::now();
                         one.wire.push(&space[..length]);
@@ -487,7 +491,7 @@ impl Camera {
                         Some(events) => events.recv().await,
                         None => pending().await,
                     }
-                } => match more {
+                }, if room => match more {
                     Some(bytes) => one.out.put_slice(&bytes),
                     None => {
                         one.events = None;

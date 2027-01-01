@@ -108,8 +108,14 @@ impl Unpacker {
                         .filter(|&bits| bits <= 16)
                         .unwrap_or(usual)
                 };
+                // Units of one fixed size, which no camera sends: nothing in
+                // the head would say where the next one begins.
+                let size = bits("sizelength", 13);
+                if size == 0 {
+                    return Err(OTHER_AAC.to_owned());
+                }
                 Way::Aac(Head {
-                    size: bits("sizelength", 13),
+                    size,
                     index: bits("indexlength", 3),
                     delta: bits("indexdeltalength", 3),
                 })
@@ -120,7 +126,7 @@ impl Unpacker {
                     .and_then(from_hex)
                     .and_then(|config| setup_in_latm(&config))
                     .filter(|_| format.parameter("cpresent") != Some("1"))
-                    .ok_or("the camera's sound is AAC in a form nothing here reads")?;
+                    .ok_or(OTHER_AAC)?;
                 describe_aac(&mut description, &config)?;
                 Way::Latm
             }
@@ -280,6 +286,8 @@ impl Unpacker {
         (whole.len() > full + size).then(|| whole.slice(full + 1..full + 1 + size))
     }
 }
+
+const OTHER_AAC: &str = "the camera's sound is AAC in a form nothing here reads";
 
 fn not_played(name: &str) -> String {
     let name = match name {

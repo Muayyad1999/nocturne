@@ -220,6 +220,11 @@ fn sound_that_lies_about_its_lengths_is_left_out() {
         ("mpeg4-generic/16000", "config=1"),
         ("mpeg4-generic/16000", "mode=CELP-cbr; config=1188"),
         ("mpeg4-generic/16000", "config=17"),
+        // Heads without a bit in them, of which a packet holds any number.
+        (
+            "mpeg4-generic/16000",
+            "config=1408; sizelength=0; indexlength=0; indexdeltalength=0",
+        ),
         ("MP4A-LATM/16000", "config=400028103fc0; cpresent=1"),
         ("MP4A-LATM/16000", "config=c0"),
         ("MP4A-LATM/16000", ""),
