@@ -17,6 +17,7 @@ import { ErrorState } from '@/design/ErrorState';
 import { Icon } from '@/design/Icon';
 import { Skeleton } from '@/design/Skeleton';
 import { Splitter } from '@/design/Splitter';
+import { PasteButton } from '../paste/PasteButton';
 import { PlaceDetail } from '../place/PlaceDetail';
 import { SectionNav } from '../SectionNav';
 import { above } from '../shared/places';
@@ -87,7 +88,7 @@ export function Browse({ parts }: { parts: readonly string[] }) {
 
   return (
     <div className={styles.screen}>
-      <SectionNav />
+      <SectionNav>{!isEmpty && <PasteButton {...(opened && !opened.closed ? { into: opened.row.ref } : {})} />}</SectionNav>
       <PlacesNote list={list} error={query.isError ? query.error : null} at={query.dataUpdatedAt} />
       {isEmpty ? (
         <div className={styles.scroll}>{body}</div>

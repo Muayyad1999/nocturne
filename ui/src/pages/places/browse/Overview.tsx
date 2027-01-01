@@ -9,6 +9,7 @@ import { Icon } from '@/design/Icon';
 import { Skeleton } from '@/design/Skeleton';
 import { formatCount, plural } from '@/lib/format';
 import { useNavigate } from 'react-router';
+import { ListThatWaits } from '../paste/PasteButton';
 import { placePath } from '../shared/doors';
 import { PLACE_KINDS } from '../shared/kinds';
 import type { Places } from '../shared/places';
@@ -29,6 +30,7 @@ export function Overview({ places, list }: { places: Places; list: PlaceList }) 
   const favourites = (mine?.favourites ?? []).flatMap((ref) => places.byRef.get(ref) ?? []);
   return (
     <div className={styles.overview}>
+      <ListThatWaits />
       {list.without_place > 0 && (
         <div className={styles.free}>
           <p>

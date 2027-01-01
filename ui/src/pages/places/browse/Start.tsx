@@ -10,6 +10,7 @@ import { Icon, type LucideIcon } from '@/design/Icon';
 import { useRpc } from '@/api/hooks';
 import { plural } from '@/lib/format';
 import { pagesOf } from '../pages';
+import { ListThatWaits, PasteButton } from '../paste/PasteButton';
 import { NO_PLACES } from '../shared/places';
 import { GET_DEVICES } from '../shared/doors';
 import { listed } from '../shared/text';
@@ -62,6 +63,7 @@ export function Start({ free }: { free: number }) {
   if (free === 0) {
     return (
       <div className={styles.start}>
+        <ListThatWaits />
         <EmptyState
           icon={MapPinned}
           title="No devices yet"
@@ -73,6 +75,7 @@ export function Start({ free }: { free: number }) {
               </Button>
               {/* Where most switches have no management there is nothing to find. */}
               <Button onClick={() => void navigate('/places/set')}>Write switches down</Button>
+              <PasteButton size="md" />
               <Button onClick={() => void navigate('/lab')}>Practise in a lab</Button>
             </>
           }
@@ -83,6 +86,7 @@ export function Start({ free }: { free: number }) {
   }
   return (
     <div className={styles.start}>
+      <ListThatWaits />
       <EmptyState
         icon={MapPinned}
         title={free === 1 ? 'Your one device has no place yet' : `Your ${free} devices have no place yet`}

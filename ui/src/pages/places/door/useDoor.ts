@@ -360,8 +360,10 @@ export function useDoor(): Door {
           note(outcome.applied, words.title);
           await refresh();
           say(outcome.applied, words);
-        } else if (outcome.is === 'failed') failed(outcome, words);
-        else if (outcome.is !== 'left') toast.error(`Not saved: ${words.title}`, { description: outcome.text });
+        } else if (outcome.is === 'failed') {
+          // Sending the same again would be refused again: the page says what to do.
+          if (!(words.quiet && outcome.error.code === 'conflict')) failed(outcome, words);
+        } else if (outcome.is !== 'left') toast.error(`Not saved: ${words.title}`, { description: outcome.text });
         return outcome;
       },
 

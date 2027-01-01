@@ -1,0 +1,619 @@
+.source,
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.source {
+  max-width: 960px;
+}
+
+.quiet {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+/* --- where a list comes in */
+
+.drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-12);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.drop[data-over='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dropLabel {
+  font-weight: var(--fw-medium);
+}
+
+.field {
+  width: 100%;
+  white-space: pre;
+  overflow-x: auto;
+  tab-size: 14;
+}
+
+.dropRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* During a drag the input is the drop target: see Source.tsx. */
+.drop[data-over='true'] .file {
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  clip-path: none;
+  opacity: 0;
+}
+
+.wrong {
+  color: var(--crit);
+  overflow-wrap: anywhere;
+}
+
+.forms h2 {
+  margin-bottom: var(--sp-8);
+  font-size: var(--fs-13);
+}
+
+.forms dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-6) var(--sp-16);
+  margin: 0;
+}
+
+.forms dt {
+  color: var(--text-2);
+}
+
+.forms dd {
+  margin: 0;
+  color: var(--text-3);
+}
+
+.forms code {
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.waiting li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-2);
+}
+
+.waiting p {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- the preview */
+
+.head h2 {
+  font-size: var(--fs-16);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--radius-control);
+  background: var(--info-soft);
+}
+
+.settings {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+}
+
+.settings summary {
+  padding: var(--sp-8) var(--sp-12);
+  cursor: pointer;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--sp-12);
+  padding: var(--sp-4) var(--sp-12) var(--sp-12);
+}
+
+.questions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-6) var(--sp-12);
+  padding: var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--bg-2);
+}
+
+.asks {
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.rowsLink {
+  color: var(--accent);
+  font-size: var(--fs-12);
+}
+
+.rowsLink:hover {
+  text-decoration: underline;
+}
+
+.answers {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.answer {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+  max-width: 100%;
+}
+
+.answer button {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-sm);
+  white-space: normal;
+  text-align: start;
+}
+
+.answer button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.free {
+  width: 200px;
+}
+
+.freeText {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+}
+
+.given {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.given > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  color: var(--text-2);
+}
+
+.given > li > .question {
+  flex: 1 1 100%;
+}
+
+.given strong {
+  color: var(--text-1);
+}
+
+.makes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+  list-style: none;
+}
+
+.tree li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.newName {
+  overflow-wrap: anywhere;
+}
+
+.looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+}
+
+.none {
+  padding: var(--sp-16);
+  color: var(--text-3);
+}
+
+/* --- the rows */
+
+.grid {
+  overflow: auto;
+  max-height: max(320px, 62vh);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+}
+
+.grid table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-width: 150px;
+  max-width: 260px;
+  padding: var(--sp-6) var(--sp-8);
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  font-weight: var(--fw-medium);
+  text-align: start;
+  vertical-align: top;
+}
+
+.grid thead th > * {
+  display: block;
+  margin-bottom: var(--sp-4);
+}
+
+.heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.secret {
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+
+.grid tbody th,
+.grid td {
+  padding: var(--sp-6) var(--sp-8);
+  border-bottom: 1px solid var(--line);
+  font-weight: var(--fw-regular);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.grid thead th.what,
+.grid tbody th.what {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 300px;
+  min-width: 260px;
+  background: var(--bg-1);
+}
+
+.grid thead th.what {
+  z-index: 3;
+  background: var(--bg-2);
+}
+
+.grid tbody th.what {
+  z-index: 1;
+}
+
+.grid [data-at]:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.grid td[data-ask] {
+  background: var(--warn-soft);
+}
+
+.grid td[data-wrong] {
+  background: var(--crit-soft);
+}
+
+.grid [data-left] .text,
+.grid tr[data-status='left'] .text,
+.grid tr[data-status='skipped'] .text {
+  color: var(--text-3);
+}
+
+.grid tr[data-status='left'] .text {
+  text-decoration: line-through;
+}
+
+.row {
+  display: flex;
+  gap: var(--sp-6);
+}
+
+.number {
+  flex: none;
+  min-width: 2.5ch;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.sign {
+  flex: none;
+  width: 16px;
+  font-weight: var(--fw-semibold);
+  text-align: center;
+}
+
+.sign[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.sign[data-tone='info'] {
+  color: var(--info);
+}
+
+.sign[data-tone='warn'] {
+  color: var(--warn);
+}
+
+.sign[data-tone='crit'] {
+  color: var(--crit);
+}
+
+.sign[data-tone='idle'] {
+  color: var(--idle);
+}
+
+.say {
+  min-width: 0;
+}
+
+.rowButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+}
+
+.pairs {
+  margin: 0;
+  padding-inline-start: var(--sp-20);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.text[data-from='above'] {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.text[data-from='you'] {
+  color: var(--accent);
+}
+
+.means,
+.there,
+.problem,
+.held {
+  display: block;
+  font-size: var(--fs-12);
+}
+
+.means {
+  color: var(--text-2);
+}
+
+.means::before {
+  content: '= ';
+}
+
+.there {
+  color: var(--warn);
+}
+
+.problem {
+  color: var(--crit);
+}
+
+.held {
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.back {
+  display: block;
+  color: var(--accent);
+  font-size: var(--fs-12);
+}
+
+.edit {
+  width: 100%;
+  min-width: 120px;
+  padding: 2px var(--sp-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-badge);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font: inherit;
+}
+
+.parts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* What writes is always in reach, however long the list is. */
+.bar {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-16));
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-inline: calc(-1 * var(--sp-16));
+  padding: var(--sp-8) var(--sp-16);
+  border-top: 1px solid var(--line-strong);
+  background: var(--bg-1);
+}
+
+.barText {
+  flex: 1;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  text-align: end;
+}
+
+@media (max-width: 700px) {
+  .forms dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .forms dd {
+    margin-bottom: var(--sp-8);
+  }
+
+  /* One row below the other, each cell with its heading: nothing is cut off
+     and nobody pushes a table aside with one finger. */
+  .grid {
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    background: none;
+  }
+
+  .grid table,
+  .grid thead,
+  .grid tbody,
+  .grid tr,
+  .grid thead th,
+  .grid tbody th.what,
+  .grid td {
+    display: block;
+    position: static;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .grid thead th.what {
+    display: none;
+  }
+
+  .grid thead,
+  .grid tbody tr {
+    margin-bottom: var(--sp-8);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--bg-1);
+  }
+
+  .grid td {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    column-gap: var(--sp-8);
+  }
+
+  .grid td:empty {
+    display: none;
+  }
+
+  .grid td::before {
+    content: attr(data-label);
+    grid-row: span 6;
+    color: var(--text-3);
+    font-size: var(--fs-12);
+  }
+
+  .grid td > * {
+    grid-column: 2;
+  }
+
+  .edit,
+  .field {
+    font-size: var(--fs-16);
+  }
+
+  .free {
+    width: 100%;
+  }
+
+  .barText {
+    flex-basis: 100%;
+    order: -1;
+    text-align: start;
+  }
+}
