@@ -378,9 +378,9 @@ function Channels() {
       id: 'name',
       header: 'Channel',
       required: true,
-      // Two badges stand beside the name: left to what the others leave, the
-      // name was the part that went on a narrow window.
-      width: 260,
+      // Up to three badges stand beside the name: left to what the others
+      // leave, the name was the part that went on a narrow window.
+      width: 296,
       sortValue: (channel) => channel.name,
       cell: (channel) => (
         <span className={styles.cell}>

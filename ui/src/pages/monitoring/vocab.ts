@@ -165,6 +165,12 @@ export function worstSeverity(severities: readonly Severity[]): Severity | null 
   return worst;
 }
 
+/**
+ * As long as the engine keeps an alert once it has resolved. No method says
+ * it, so a test holds this to the engine's own `ALERT_HISTORY_DAYS`.
+ */
+export const ALERT_KEPT_DAYS = 90;
+
 // ---------------------------------------------------------------- channels
 
 /** What a kind of channel is called, and the line under the editor's title. */

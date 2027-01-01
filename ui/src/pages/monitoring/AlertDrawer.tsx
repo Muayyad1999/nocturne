@@ -32,7 +32,7 @@ import { useChannels } from './data';
 import { MetricChart } from './MetricChart';
 import styles from './Monitoring.module.css';
 import { stepFor } from './series';
-import { conditionMetric, conditionText, metricFormat, metricLabel, severityLabel, severityTone } from './vocab';
+import { ALERT_KEPT_DAYS, conditionMetric, conditionText, metricFormat, metricLabel, severityLabel, severityTone } from './vocab';
 
 const BEFORE_MS = 15 * 60_000;
 const AFTER_MS = 15 * 60_000;
@@ -42,9 +42,6 @@ const SNOOZE_CHOICES: readonly { label: string; minutes: number }[] = [
   { label: 'For 4 hours', minutes: 240 },
   { label: 'For a day', minutes: 1_440 },
 ];
-
-/** As long as the engine keeps an alert once it has resolved (`ALERT_HISTORY_DAYS`). */
-const KEPT_DAYS = 90;
 
 export interface AlertDrawerProps {
   /** Undefined while an alert opened by its address is being read, and when it could not be. */
@@ -122,7 +119,7 @@ export function AlertDrawer({ alert, error, onRetry, onClose }: AlertDrawerProps
           <ErrorState
             size="compact"
             title="This alert is not kept any more"
-            error={`A resolved alert is kept for ${KEPT_DAYS} days. If it is newer than that, the link is not whole.`}
+            error={`A resolved alert is kept for ${ALERT_KEPT_DAYS} days. If it is newer than that, the link is not whole.`}
           />
         ) : error ? (
           <ErrorState size="compact" title="The alert could not be read" error={error} onRetry={onRetry} />

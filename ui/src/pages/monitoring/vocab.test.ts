@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import type { ChannelKind, Condition, Scope, ScreenSound } from '@/api/types/monitor';
 import {
+  ALERT_KEPT_DAYS,
   CHANNEL_KINDS,
   channelKindHelp,
   channelKindLabel,
@@ -119,6 +121,11 @@ describe('severity and scope', () => {
     expect(scopeText({ ...scope, include_lab: true })).toBe('Every device, lab included');
     expect(scopeText({ ...scope, sites: ['HQ'], roles: ['core'] })).toBe('Sites HQ, roles core');
   });
+});
+
+test('a resolved alert is said to be kept as long as the engine keeps it', () => {
+  const scheduler = readFileSync(new URL('../../../../crates/nocturne-monitor/src/scheduler.rs', import.meta.url), 'utf8');
+  expect(/const ALERT_HISTORY_DAYS: i64 = (\d+);/.exec(scheduler)?.[1]).toBe(String(ALERT_KEPT_DAYS));
 });
 
 describe('channels in words', () => {
