@@ -114,7 +114,7 @@ mod tests {
             id: Some(id),
             name: name.into(),
             status: status.into(),
-            interfaces: Vec::new(),
+            ..Vlan::default()
         }
     }
 
