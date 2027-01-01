@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" _xmlns:xsd="http://www.w3.org/2001/XMLSchema" _xmlns:c14n="http://www.w3.org/2001/10/xml-exc-c14n#" _xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" _xmlns:ds="http://www.w3.org/2000/09/xmldsig#" _xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" _xmlns:wsa5="http://www.w3.org/2005/08/addressing" _xmlns:xmime="http://tempuri.org/xmime.xsd" _xmlns:xop="http://www.w3.org/2004/08/xop/include" _xmlns:ns1="http://www.onvif.org/ver20/analytics/humanface" _xmlns:ns2="http://www.onvif.org/ver20/analytics/humanbody" _xmlns:wsrfbf="http://docs.oasis-open.org/wsrf/bf-2" _xmlns:wstop="http://docs.oasis-open.org/wsn/t-1" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:acert="http://www.axis.com/vapix/ws/cert" _xmlns:wsrfr="http://docs.oasis-open.org/wsrf/r-2" _xmlns:aa="http://www.axis.com/vapix/ws/action1" _xmlns:acertificates="http://www.axis.com/vapix/ws/certificates" _xmlns:aentry="http://www.axis.com/vapix/ws/entry" _xmlns:aev="http://www.axis.com/vapix/ws/event1" _xmlns:aeva="http://www.axis.com/vapix/ws/embeddedvideoanalytics1" _xmlns:ali1="http://www.axis.com/vapix/ws/light/CommonBinding" _xmlns:ali2="http://www.axis.com/vapix/ws/light/IntensityBinding" _xmlns:ali3="http://www.axis.com/vapix/ws/light/AngleOfIlluminationBinding" _xmlns:ali4="http://www.axis.com/vapix/ws/light/DayNightSynchronizeBinding" _xmlns:ali="http://www.axis.com/vapix/ws/light" _xmlns:apc="http://www.axis.com/vapix/ws/panopsiscalibration1" _xmlns:arth="http://www.axis.com/vapix/ws/recordedtour1" _xmlns:asd="http://www.axis.com/vapix/ws/shockdetection" _xmlns:aweb="http://www.axis.com/vapix/ws/webserver" _xmlns:tan1="http://www.onvif.org/ver20/analytics/wsdl/RuleEngineBinding" _xmlns:tan2="http://www.onvif.org/ver20/analytics/wsdl/AnalyticsEngineBinding" _xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl" _xmlns:tds="http://www.onvif.org/ver10/device/wsdl" _xmlns:tev1="http://www.onvif.org/ver10/events/wsdl/NotificationProducerBinding" _xmlns:tev2="http://www.onvif.org/ver10/events/wsdl/EventBinding" _xmlns:tev3="http://www.onvif.org/ver10/events/wsdl/SubscriptionManagerBinding" _xmlns:tev="http://www.onvif.org/ver10/events/wsdl" _xmlns:tev4="http://www.onvif.org/ver10/events/wsdl/PullPointSubscriptionBinding" _xmlns:tev5="http://www.onvif.org/ver10/events/wsdl/NotificationConsumerBinding" _xmlns:tev6="http://www.onvif.org/ver10/events/wsdl/PullPointBinding" _xmlns:tev7="http://www.onvif.org/ver10/events/wsdl/CreatePullPointBinding" _xmlns:tev8="http://www.onvif.org/ver10/events/wsdl/PausableSubscriptionManagerBinding" _xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" _xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl" _xmlns:tmd="http://www.onvif.org/ver10/deviceIO/wsdl" _xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" _xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" _xmlns:trc="http://www.onvif.org/ver10/recording/wsdl" _xmlns:trp="http://www.onvif.org/ver10/replay/wsdl" _xmlns:trt="http://www.onvif.org/ver10/media/wsdl" _xmlns:tse="http://www.onvif.org/ver10/search/wsdl" _xmlns:ter="http://www.onvif.org/ver10/error" _xmlns:tns1="http://www.onvif.org/ver10/topics" _xmlns:tnsaxis="http://www.axis.com/2009/event/topics">
+  <Header xmlns="http://www.w3.org/2003/05/soap-envelope"></Header>
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetCapabilitiesResponse xmlns="http://www.onvif.org/ver10/device/wsdl">
+      <Capabilities xmlns="http://www.onvif.org/ver10/device/wsdl">
+        <Analytics xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+          <RuleSupport xmlns="http://www.onvif.org/ver10/schema">true</RuleSupport>
+          <AnalyticsModuleSupport xmlns="http://www.onvif.org/ver10/schema">true</AnalyticsModuleSupport>
+        </Analytics>
+        <Device xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/device_service</XAddr>
+          <Network xmlns="http://www.onvif.org/ver10/schema">
+            <IPFilter xmlns="http://www.onvif.org/ver10/schema">true</IPFilter>
+            <ZeroConfiguration xmlns="http://www.onvif.org/ver10/schema">true</ZeroConfiguration>
+            <IPVersion6 xmlns="http://www.onvif.org/ver10/schema">true</IPVersion6>
+            <DynDNS xmlns="http://www.onvif.org/ver10/schema">true</DynDNS>
+          </Network>
+          <System xmlns="http://www.onvif.org/ver10/schema">
+            <DiscoveryResolve xmlns="http://www.onvif.org/ver10/schema">true</DiscoveryResolve>
+            <DiscoveryBye xmlns="http://www.onvif.org/ver10/schema">true</DiscoveryBye>
+            <RemoteDiscovery xmlns="http://www.onvif.org/ver10/schema">false</RemoteDiscovery>
+            <SystemBackup xmlns="http://www.onvif.org/ver10/schema">false</SystemBackup>
+            <SystemLogging xmlns="http://www.onvif.org/ver10/schema">true</SystemLogging>
+            <FirmwareUpgrade xmlns="http://www.onvif.org/ver10/schema">false</FirmwareUpgrade>
+            <SupportedVersions xmlns="http://www.onvif.org/ver10/schema">
+              <Major xmlns="http://www.onvif.org/ver10/schema">1</Major>
+              <Minor xmlns="http://www.onvif.org/ver10/schema">2</Minor>
+            </SupportedVersions>
+          </System>
+          <IO xmlns="http://www.onvif.org/ver10/schema">
+            <InputConnectors xmlns="http://www.onvif.org/ver10/schema">2</InputConnectors>
+            <RelayOutputs xmlns="http://www.onvif.org/ver10/schema">0</RelayOutputs>
+          </IO>
+          <Security xmlns="http://www.onvif.org/ver10/schema">
+            <TLS1.1 xmlns="http://www.onvif.org/ver10/schema">true</TLS1.1>
+            <TLS1.2 xmlns="http://www.onvif.org/ver10/schema">true</TLS1.2>
+            <OnboardKeyGeneration xmlns="http://www.onvif.org/ver10/schema">true</OnboardKeyGeneration>
+            <AccessPolicyConfig xmlns="http://www.onvif.org/ver10/schema">true</AccessPolicyConfig>
+            <X.509Token xmlns="http://www.onvif.org/ver10/schema">false</X.509Token>
+            <SAMLToken xmlns="http://www.onvif.org/ver10/schema">false</SAMLToken>
+            <KerberosToken xmlns="http://www.onvif.org/ver10/schema">false</KerberosToken>
+            <RELToken xmlns="http://www.onvif.org/ver10/schema">false</RELToken>
+            <Extension xmlns="http://www.onvif.org/ver10/schema">
+              <TLS1.0 xmlns="http://www.onvif.org/ver10/schema">true</TLS1.0>
+            </Extension>
+          </Security>
+        </Device>
+        <Events xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+          <WSSubscriptionPolicySupport xmlns="http://www.onvif.org/ver10/schema">false</WSSubscriptionPolicySupport>
+          <WSPullPointSupport xmlns="http://www.onvif.org/ver10/schema">true</WSPullPointSupport>
+          <WSPausableSubscriptionManagerInterfaceSupport xmlns="http://www.onvif.org/ver10/schema">false</WSPausableSubscriptionManagerInterfaceSupport>
+        </Events>
+        <Imaging xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+        </Imaging>
+        <Media xmlns="http://www.onvif.org/ver10/schema">
+          <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+          <StreamingCapabilities xmlns="http://www.onvif.org/ver10/schema">
+            <RTPMulticast xmlns="http://www.onvif.org/ver10/schema">true</RTPMulticast>
+            <RTP_TCP xmlns="http://www.onvif.org/ver10/schema">true</RTP_TCP>
+            <RTP_RTSP_TCP xmlns="http://www.onvif.org/ver10/schema">true</RTP_RTSP_TCP>
+          </StreamingCapabilities>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <ProfileCapabilities xmlns="http://www.onvif.org/ver10/schema">
+              <MaximumNumberOfProfiles xmlns="http://www.onvif.org/ver10/schema">32</MaximumNumberOfProfiles>
+            </ProfileCapabilities>
+          </Extension>
+        </Media>
+        <Extension xmlns="http://www.onvif.org/ver10/schema">
+          <DeviceIO xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+            <VideoSources xmlns="http://www.onvif.org/ver10/schema">1</VideoSources>
+            <VideoOutputs xmlns="http://www.onvif.org/ver10/schema">0</VideoOutputs>
+            <AudioSources xmlns="http://www.onvif.org/ver10/schema">1</AudioSources>
+            <AudioOutputs xmlns="http://www.onvif.org/ver10/schema">0</AudioOutputs>
+            <RelayOutputs xmlns="http://www.onvif.org/ver10/schema">0</RelayOutputs>
+          </DeviceIO>
+          <Recording xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+            <ReceiverSource xmlns="http://www.onvif.org/ver10/schema">false</ReceiverSource>
+            <MediaProfileSource xmlns="http://www.onvif.org/ver10/schema">true</MediaProfileSource>
+            <DynamicRecordings xmlns="http://www.onvif.org/ver10/schema">true</DynamicRecordings>
+            <DynamicTracks xmlns="http://www.onvif.org/ver10/schema">false</DynamicTracks>
+            <MaxStringLength xmlns="http://www.onvif.org/ver10/schema">4096</MaxStringLength>
+          </Recording>
+          <Search xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+            <MetadataSearch xmlns="http://www.onvif.org/ver10/schema">false</MetadataSearch>
+          </Search>
+          <Replay xmlns="http://www.onvif.org/ver10/schema">
+            <XAddr xmlns="http://www.onvif.org/ver10/schema">http://192.168.2.82/onvif/services</XAddr>
+          </Replay>
+        </Extension>
+      </Capabilities>
+    </GetCapabilitiesResponse>
+  </Body>
+</Envelope>
