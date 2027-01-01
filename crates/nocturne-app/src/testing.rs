@@ -779,6 +779,8 @@ impl FakeDevice {
                                     }
                                     send(format!("Reload scheduled in {minutes} minutes\n")).await;
                                 } else if let Some(target) = other.strip_prefix("ping ") {
+                                    // `ping 192.0.2.7 count=4` too.
+                                    let target = target.split_whitespace().next().unwrap_or("");
                                     let unreachable = self
                                         .state
                                         .lock()

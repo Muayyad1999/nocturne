@@ -159,6 +159,10 @@ pub struct Cli {
     /// What "Enter" is on this platform.
     pub newline: String,
     pub exit: String,
+    /// How the device itself is asked to ping `{address}`, in a form that
+    /// ends by itself. The bare command of some platforms goes on until
+    /// somebody stops it, and whoever waits for its end waits for ever.
+    pub ping: String,
     /// Output patterns that mean an exec command was rejected.
     pub errors: Vec<String>,
     /// Interactive questions to answer automatically in exec mode.
@@ -182,11 +186,19 @@ impl Default for Cli {
             pager: None,
             newline: "\n".into(),
             exit: "exit".into(),
+            ping: "ping {address}".into(),
             errors: Vec::new(),
             answers: Vec::new(),
             unsolicited: Vec::new(),
             timeout_s: 30,
         }
+    }
+}
+
+impl Cli {
+    /// The command that has the device ping `address`.
+    pub fn ping_command(&self, address: &str) -> String {
+        self.ping.replace("{address}", address)
     }
 }
 
@@ -1400,6 +1412,9 @@ impl Platform {
         if profile.cli.newline.is_empty() {
             problems.push("cli.newline: must not be empty".into());
         }
+        if !profile.cli.ping.contains("{address}") {
+            problems.push("cli.ping: needs `{address}` where the address goes".into());
+        }
         if !profile.config.enter.is_empty() && profile.cli.config_prompt.is_none() {
             problems.push("cli.config_prompt: required when config.enter is set, so the driver can tell it is in configuration mode".into());
         }
@@ -2221,6 +2236,8 @@ cli:
         assert!(err.contains("config.computed_why"), "{err}");
         let err = refused(&mut registry, "  ordered: ['(']\n");
         assert!(err.contains("config.ordered"), "{err}");
+        let err = refused(&mut registry, "  save: []\ncli:\n  ping: ping\n");
+        assert!(err.contains("cli.ping"), "{err}");
 
         // A person's own type that saves with a command, built on one that
         // needs none, goes on working: the command is what counts.
@@ -2238,6 +2255,20 @@ cli:
             .unwrap();
         let keeps = |id: &str| registry.get(id).unwrap().profile.config.nothing_to_save();
         assert!(keeps("acme_y") && !keeps("acme_z"));
+    }
+
+    #[test]
+    fn every_type_asks_for_a_ping_that_it_may_send_and_that_ends() {
+        let registry = Registry::builtin().0;
+        let ping = |id: &str| {
+            let platform = registry.get(id).unwrap();
+            let command = platform.profile.cli.ping_command("192.0.2.7");
+            assert!(platform.policy.is_read_only(&command), "{id}: {command}");
+            command
+        };
+        // A bare `/ping` of RouterOS goes on until somebody stops it.
+        assert_eq!(ping("mikrotik_routeros"), "/ping 192.0.2.7 count=4");
+        assert_eq!(ping("cisco_ios"), "ping 192.0.2.7");
     }
 
     #[test]

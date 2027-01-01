@@ -328,6 +328,13 @@ async fn a_check_that_fails_after_the_lines_were_taken_sends_nothing_back() {
     );
     assert_eq!(different(&applied, "+"), vec![DNS]);
     assert_eq!(check(&applied, "ping 192.0.2.7")["ok"], false);
+    // In the device type's own words: a bare ping never ends on some, and the
+    // change would wait for it for ever.
+    assert!(
+        lab.fake("R1")
+            .seen()
+            .contains(&"ping 192.0.2.7 count=4".to_string())
+    );
 }
 
 #[tokio::test]

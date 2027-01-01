@@ -761,13 +761,29 @@ static SUCCESS_RATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)success rate is (\d+)\s*percent").expect("ping success pattern")
 });
 static PACKET_LOSS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(\d+)(?:\.\d+)?%\s*packet loss").expect("packet loss pattern")
+    // `0% packet loss`, and RouterOS's `packet-loss=0%`.
+    Regex::new(r"(?i)(\d+)(?:\.\d+)?%\s*packet loss|packet-loss=(\d+)%")
+        .expect("packet loss pattern")
 });
+
+/// Whether a device's ping came back, and how it says so; `None` when its
+/// answer does not tell.
+fn ping_verdict(text: &str) -> Option<(bool, String)> {
+    let percent = |caps: regex::Captures<'_>| -> Option<u32> {
+        caps.iter().skip(1).flatten().next()?.as_str().parse().ok()
+    };
+    if let Some(back) = SUCCESS_RATE.captures(text).and_then(percent) {
+        return Some((back > 0, format!("{back}% of the packets came back")));
+    }
+    let loss = PACKET_LOSS.captures(text).and_then(percent)?;
+    Some((loss < 100, format!("{loss}% packet loss")))
+}
 
 /// Ask the device itself to ping something it must still be able to reach.
 async fn ping_check(cli: &mut Cli, address: &str) -> Check {
     let name = format!("ping {address}");
-    let output = match cli.read(&format!("ping {address}")).await {
+    let command = cli.platform.profile.cli.ping_command(address);
+    let output = match cli.read(&command).await {
         Ok(output) => output,
         Err(err) => {
             return Check {
@@ -787,17 +803,7 @@ async fn ping_check(cli: &mut Cli, address: &str) -> Check {
         };
     }
     let text = output.output;
-    let verdict = SUCCESS_RATE
-        .captures(&text)
-        .and_then(|caps| caps[1].parse::<u32>().ok())
-        .map(|percent| (percent > 0, format!("{percent}% of the packets came back")))
-        .or_else(|| {
-            PACKET_LOSS
-                .captures(&text)
-                .and_then(|caps| caps[1].parse::<u32>().ok())
-                .map(|loss| (loss < 100, format!("{loss}% packet loss")))
-        });
-    match verdict {
+    match ping_verdict(&text) {
         Some((ok, detail)) => Check {
             name,
             ok,
@@ -844,6 +850,30 @@ mod tests {
             ordered: vec!["^/ip firewall filter add\\b".into()],
             ..ConfigSpec::default()
         }
+    }
+
+    #[test]
+    fn a_ping_is_read_in_the_words_of_the_device_that_sent_it() {
+        // Recorded from RouterOS 7.16.2.
+        let answered = "  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 10.213.4.1                                 56  64 2ms237us\n    1 10.213.4.1                                 56  64 1ms118us\n    sent=2 received=2 packet-loss=0% min-rtt=1ms118us avg-rtt=1ms677us max-rtt=2ms237us\n";
+        let silent = "  SEQ HOST                                     SIZE TTL TIME       STATUS\n    0 10.213.4.2                                 84  64 778ms900us host unreachable\n    1 10.213.4.77                                                  timeout\n    sent=2 received=0 packet-loss=100%\n";
+        assert_eq!(
+            ping_verdict(answered),
+            Some((true, "0% packet loss".into()))
+        );
+        assert_eq!(
+            ping_verdict(silent),
+            Some((false, "100% packet loss".into()))
+        );
+        assert_eq!(
+            ping_verdict("Success rate is 80 percent (4/5)"),
+            Some((true, "80% of the packets came back".into()))
+        );
+        assert_eq!(
+            ping_verdict("5 packets transmitted, 0 received, 100% packet loss"),
+            Some((false, "100% packet loss".into()))
+        );
+        assert_eq!(ping_verdict("nothing of the kind"), None);
     }
 
     #[test]

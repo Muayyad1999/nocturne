@@ -477,6 +477,10 @@ pub fn routeros_profile() -> String {
     );
     let yaml = styled_profile("test_routeros", "routeros", "mikrotik_routeros")
         .replace("  save: ['write memory']\n", &said);
+    // The fake knows no menus: its `ping` has no slash.
+    let ping = platform.profile.cli.ping.trim_start_matches('/');
+    let yaml = yaml.replacen("cli:\n", &format!("cli:\n  ping: {ping}\n"), 1);
+    assert!(yaml.contains("count="), "{yaml}");
     let (start, rest) = yaml.split_once("  guard:\n").expect("a guard to take out");
     let (_, end) = rest.split_once("policy:\n").expect("what follows it");
     let yaml = format!("{start}policy:\n{end}");

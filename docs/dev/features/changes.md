@@ -365,7 +365,8 @@ Per device (in `options.parallel` lanes, in target order):
    class that matches it (``missing from the device: `policy-map WAN /
    classes in the order VOICE, VIDEO` ``). The same comparison decides
    whether a rollback put the device back. Then run the neighbour / interface
-   / route comparisons and the pings.
+   / route comparisons and the pings (`cli.ping` of the device type: a
+   command that ends by itself).
    Any failed check → rollback. Where the result could not be predicted (a
    grammar the engine cannot apply commands to: RouterOS, Junos `set`), the
    configuration check depends on what was asked for. An exact intended

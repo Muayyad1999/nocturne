@@ -98,6 +98,8 @@ cli:
   # RouterOS sends a bare carriage return; a line feed leaves the line unsent.
   newline: "\r"
   exit: quit
+  # Without a count a ping goes on until somebody stops it (7.16.2, 6.49.17).
+  ping: /ping {address} count=4
   errors:
     # The parser's own complaints, with the position it stopped at.
     - '^\s*(?:bad command name|expected end of command|syntax error|ambiguous command name|invalid command name)\b'
