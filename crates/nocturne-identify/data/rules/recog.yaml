@@ -154,9 +154,9 @@ rules:
   - {id: recog_sysdescr_fbc4d401, see: snmp.sys_descr, re: '^APC Embedded PowerNet SNMP Agent \(.*SW v(?P<g1>[^,]+),.*M[oO][dD]:\s*(?P<g2>[^,]+),',
      gives: {brand: apc, kind: ups, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'APC Embedded PowerNet',
      match: [{v: 'APC Embedded PowerNet SNMP Agent (FW v3.0.2 SW v2.2.4.a, HW ged~, MOD: AP9605, Mfg: 06/24/1998, SN: X)', model: AP9605, firmware: '2.2.4.a'}, {v: 'APC Embedded PowerNet SNMP Agent (SW v2.0.3, HW v2.0B, Mod: AP9206, Mfg 06/22/94, SN: A94063028359)', model: AP9206, firmware: '2.0.3'}]}
-  - {id: recog_sysdescr_acf08abf, see: snmp.sys_descr, re: '^APC (?:Environmental (?:Management System|Manager|Monitoring Unit)|InfraStruXure Manager|.* Rack PDU|NetBotz Rack Access|Web/SNMP Management Card).*AF1:\s*v?(?P<g1>\S+).*MN:\s*(?P<g2>\S+)',
-     gives: {brand: apc, kind: ups, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'APC UPS',
-     match: [{v: 'APC Environmental Management System (MB:v3.6.9 PF:v2.6.4 PN:apc_hw02_aos_264.bin AF1:v2.6.7 AN1:apc_hw02_ems_267.bin MN:AP9320 HR:4 SN: ZA0747015277 MD:11/25/2007)', model: AP9320, firmware: '2.6.7'}, {v: 'APC Environmental Manager (MB:v3.8.0 PF:v3.0.3 PN:apc_hw03_aos_303.bin AF1:v3.0.4 AN1:apc_hw03_mem_304.bin MN:AP9340 HR:05 SN: ZA0739002849 MD:09/25/2007)', model: AP9340, firmware: '3.0.4'}, {v: 'APC Environmental Monitoring Unit (MB:v3.6.3 PF:v2.2.2 PN:apc_hw02_aos_222.bin AF1:v2.2.2 AN1:apc_hw02_ems_222.bin MN:AP9319 HR:3 SN:WA0339160711 MD:09/30/2003)', model: AP9319, firmware: '2.2.2'}]}
+  - {id: recog_sysdescr_acf08abf, see: snmp.sys_descr, re: '^APC (?:Environmental (?:Management System|Manager|Monitoring Unit)|InfraStruXure Manager|.* Rack PDU|NetBotz Rack Access|Web/SNMP Management Card).*AF1:\s*v?(?:\S+).*MN:\s*(?:\S+)',
+     gives: {brand: apc}, strength: C, from: recog, note: 'APC UPS',
+     match: ['APC Environmental Management System (MB:v3.6.9 PF:v2.6.4 PN:apc_hw02_aos_264.bin AF1:v2.6.7 AN1:apc_hw02_ems_267.bin MN:AP9320 HR:4 SN: ZA0747015277 MD:11/25/2007)', 'APC Environmental Manager (MB:v3.8.0 PF:v3.0.3 PN:apc_hw03_aos_303.bin AF1:v3.0.4 AN1:apc_hw03_mem_304.bin MN:AP9340 HR:05 SN: ZA0739002849 MD:09/25/2007)', 'APC Environmental Monitoring Unit (MB:v3.6.3 PF:v2.2.2 PN:apc_hw02_aos_222.bin AF1:v2.2.2 AN1:apc_hw02_ems_222.bin MN:AP9319 HR:3 SN:WA0339160711 MD:09/30/2003)']}
   - {id: recog_sysdescr_dedf93df, see: snmp.sys_descr, re: '^Apple Base Station V(?:[^\s]+) Compatible$',
      gives: {brand: apple, kind: access_point}, strength: C, from: recog, note: 'Apple Airport base station',
      match: ['Apple Base Station V3.84 Compatible']}
@@ -329,7 +329,7 @@ rules:
      gives: {brand: cisco, kind: conference, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'Cisco TelePresence - verbose variant',
      match: [{v: 'Cisco Codec SoftW: TC5.1.0.280662 MCU: Cisco TelePresence SX20 Date: 2012-02-14 S/N: FTT16070041 BootSW: Board: 101790-6 [28]', model: SX20, firmware: 'TC5.1.0.280662'}, {v: 'TANDBERG Codec SoftW: TC4.2.0.259927 MCU: Cisco TelePresence MX200 Date: 2011-06-30 S/N: FTT1530000O BootSW: Board: 101770-4 [20]', model: MX200, firmware: 'TC4.2.0.259927'}, {v: 'TANDBERG Codec SoftW: TC5.1.3.292001 MCU: Cisco TelePresence MX300 Date: 2012-06-21 S/N: FTT16030013 BootSW: Board: 101770-5 [22]', model: MX300, firmware: 'TC5.1.3.292001'}]}
   - {id: recog_sysdescr_882856fa, see: snmp.sys_descr, re: 'SoftW:\s+(?P<g1>ce\d+\S*)[\s\S]*?MCU:\s+(?P<g2>[^\n]+)',
-     gives: {brand: cisco, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'Cisco TelePresence Collaboration Endpoint (RoomOS)',
+     gives: {brand: cisco, kind: conference, model: '${g2}', firmware: '${g1}'}, strength: B, from: recog, note: 'Cisco TelePresence Collaboration Endpoint (RoomOS)',
      match: [{v: "SNMP:\n  Uptime: 840410\n  Description: Cisco Codec\nSoftW: ce9.15.0.11.aec227943ed\nMCU: Cisco Webex Room Kit\nDate: 2021-01-28\nS/N: FOC2236NA6V", firmware: 'ce9.15.0.11.aec227943ed'}]}
   - {id: recog_sysdescr_bc0c59b4, see: snmp.sys_descr, re: '^Cisco TelePresence (?P<g1>(?:HD )?MCU(?: MSE)? \d+)',
      gives: {brand: cisco, kind: conference, model: '${g1}'}, strength: B, from: recog, note: 'Cisco TelePresence w/Model',
@@ -596,31 +596,31 @@ rules:
      gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Switch - HP prefix and build path variant',
      match: [{v: 'ProCurve J4900B Switch 2626, revision H.08.98, ROM H.08.02 (/sw/code/build/fish(ts_08_5))', model: J4900B, firmware: 'H.08.98'}]}
   - {id: recog_sysdescr_f3888d51, see: snmp.sys_descr, re: '^HP ProCurve (?P<g1>\S+) - \d+ GE, (?P<g2>[A-Z]{1,2}\.[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Switch - HP prefix variant',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Switch - HP prefix variant',
      match: [{v: 'HP ProCurve 1810G - 8 GE, H.1.2, eCos-2.0', model: '1810G', firmware: 'H.1.2'}, {v: 'HP ProCurve 1810G - 24 GE, P.1.14, eCos-2.0', model: '1810G', firmware: 'P.1.14'}, {v: 'HP ProCurve 1810G - 8 GE, P.1.8, eCos-2.0', model: '1810G', firmware: 'P.1.8'}]}
   - {id: recog_sysdescr_afffb0ca, see: snmp.sys_descr, re: '^HP V1810\S+ (?:[A-Z]{1,2}\.[^,]+),',
      gives: {brand: hp, kind: switch}, strength: C, from: recog, note: 'HP Procurve 1810 Series Switch',
      match: ['HP V1810-48G, PK.1.4, eCos-2.0, CFE-3.8']}
   - {id: recog_sysdescr_90114462, see: snmp.sys_descr, re: '^ProCurve (?P<g1>\S+) (?:.*?) Switch, revision (?P<g3>[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP ProCurve Switch - extended model variant',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP ProCurve Switch - extended model variant',
      match: [{v: 'ProCurve J9145A 2910al-24G Switch, revision W.14.03, ROM W.14.04 (/sw/code/build/sbm(t4a_RC3))', model: J9145A, firmware: 'W.14.03'}, {v: 'ProCurve J9145A 2910al-24G Switch, revision W.14.30, ROM W.14.04 (/sw/code/build/sbm(t4a))', model: J9145A, firmware: 'W.14.30'}, {v: 'ProCurve 516733-B21 6120XG Blade Switch, revision Z.14.26, ROM Z.14.09 (/sw/code/build/vern(Z_14_zinfip_t4b))', model: '516733-B21', firmware: 'Z.14.26'}]}
   - {id: recog_sysdescr_11cd352c, see: snmp.sys_descr, re: '^ProCurve (?P<g1>\S+) Switch (?:[^,]+), revision (?P<g3>[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP Switch - build path variant',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP Switch - build path variant',
      match: [{v: 'ProCurve j9020a Switch 2510-48, revision U.11.04, ROM R.10.06 (/sw/code/build/dosx(ndx))', model: j9020a, firmware: 'U.11.04'}, {v: 'ProCurve j9020a Switch 2510-48, revision U.11.08, ROM R.10.06 (/sw/code/build/dosx(ndx))', model: j9020a, firmware: 'U.11.08'}, {v: 'ProCurve j9020a Switch 2510-48, revision U.11.11, ROM R.10.06 (/sw/code/build/dosx(ndx))', model: j9020a, firmware: 'U.11.11'}]}
   - {id: recog_sysdescr_058b49d3, see: snmp.sys_descr, re: '^HP(?P<g1>\S+) HP ProCurve Switch (?:[^,]+), revision (?P<g3>[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP ProCurve Switch - model first variant',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP ProCurve Switch - model first variant',
      match: [{v: 'HPJ3298A HP ProCurve Switch 212M, revision D.05.04, ROM D.05.01 (/sw/code/build/srao(f98))', model: J3298A, firmware: 'D.05.04'}, {v: 'HPJ4121A HP ProCurve Switch 4000M, revision C.05.04, ROM C.05.02 (/sw/code/build/vgro(f98))', model: J4121A, firmware: 'C.05.04'}, {v: 'HPJ4122A HP ProCurve Switch 2400M, revision C.05.04, ROM C.05.02 (/sw/code/build/vgro(f98))', model: J4122A, firmware: 'C.05.04'}]}
   - {id: recog_sysdescr_a57b3662, see: snmp.sys_descr, re: '^HP (?P<g1>\S+) (?:\S+) Switch, revision (?P<g3>[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP Switch - rom variant',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP Switch - rom variant',
      match: [{v: 'HP J9145A E2910al-24G Switch, revision W.15.08.0007, ROM W.14.06 (/ws/swbuildm/rel_galt_qaoff/code/build/sbm(rel_galt_qaoff)) (Formerly ProCurve)', model: J9145A, firmware: 'W.15.08.0007'}, {v: 'HP J9623A E2620-24 Switch, revision RA.15.05.0006, ROM RA.15.10 (/sw/code/build/xform(RA_15_05)) (Formerly ProCurve)', model: J9623A, firmware: 'RA.15.05.0006'}, {v: 'HP J9625A E2620-24-PoEP Switch, revision RA.15.05.0006, ROM RA.15.10 (/sw/code/build/xform(RA_15_05)) (Formerly ProCurve)', model: J9625A, firmware: 'RA.15.05.0006'}]}
   - {id: recog_sysdescr_ff47ee80, see: snmp.sys_descr, re: '^HP (?P<g1>\S+) Switch (?:[^,]+), revision (?P<g3>[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP Switch - extended model variant',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'HP Switch - extended model variant',
      match: [{v: 'HP J8692A Switch E3500yl-24G, revision K.15.05.0002, ROM K.15.13 (/sw/code/build/btm(K_15_05)) (Formerly ProCurve)', model: J8692A, firmware: 'K.15.05.0002'}, {v: 'HP J8697A Switch E5406zl, revision K.15.06.0006, ROM K.15.19 (/sw/code/build/btm(K_15_06)) (Formerly ProCurve)', model: J8697A, firmware: 'K.15.06.0006'}, {v: 'HP J8698A Switch E5412zl, revision K.15.08.0007, ROM K.15.28 (/ws/swbuildm/rel_galt_qaoff/code/build/btm(rel_galt_qaoff)) (Formerly ProCurve)', model: J8698A, firmware: 'K.15.08.0007'}]}
   - {id: recog_sysdescr_60d9888b, see: snmp.sys_descr, re: '^HP(?P<g1>\S+) ProCurve \S+ Hub \d+M+, ROM (?P<g2>[^,]+),',
-     gives: {kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Hub',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Hub',
      match: [{v: 'HPJ3288A ProCurve 10/100 Hub 12M, ROM A.01.00, EEPROM A.01.00, HW A.02.00', model: J3288A, firmware: 'A.01.00'}, {v: 'HPJ3289A ProCurve 10/100 Hub 24M, ROM A.01.00, EEPROM A.01.00, HW A.02.00', model: J3289A, firmware: 'A.01.00'}]}
   - {id: recog_sysdescr_6d4e97db, see: snmp.sys_descr, re: '^PROCURVE (?P<g1>\S+) - (?P<g2>\S+)$',
-     gives: {kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Switch',
+     gives: {brand: hp, kind: switch, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Switch',
      match: [{v: 'PROCURVE J9028A - PB.02.01', model: J9028A, firmware: 'PB.02.01'}, {v: 'PROCURVE J9028A - PB.02.03', model: J9028A, firmware: 'PB.02.03'}, {v: 'PROCURVE J9028A - PB.03.02', model: J9028A, firmware: 'PB.03.02'}]}
   - {id: recog_sysdescr_b6d6f3c4, see: snmp.sys_descr, re: '^HP Pro[cC]urve Access Point (?P<g1>\S+): v(?P<g2>\S+)',
      gives: {brand: hp, kind: access_point, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'HP ProCurve Wireless Access Point - serial number variant',
@@ -719,7 +719,7 @@ rules:
      gives: {brand: intermec, kind: pos}, strength: C, from: recog, note: 'Intermec Data Collection Terminal',
      match: ['Intermec CX Terminal']}
   - {id: recog_sysdescr_8d88abeb, see: snmp.sys_descr, re: '^Thermal Label Printer Intermec (?P<g1>\S+)$',
-     gives: {brand: intermec, kind: printer, model: 'Thermal Label Printer ${g1}'}, strength: B, from: recog, note: 'Intermec Thermal Label Printer',
+     gives: {brand: intermec, kind: label_printer, model: 'Thermal Label Printer ${g1}'}, strength: B, from: recog, note: 'Intermec Thermal Label Printer',
      match: [{v: 'Thermal Label Printer Intermec PM43', model: 'Thermal Label Printer PM43'}]}
   - {id: recog_sysdescr_1195095f, see: snmp.sys_descr, re: '^Honeywell (?P<g1>PM\d+);P(?:[\d\.]+)$',
      gives: {brand: honeywell, kind: printer, model: 'Thermal Label Printer ${g1}'}, strength: B, from: recog, note: 'Honeywell Thermal Label Printer (Previously Intermec)',
@@ -1328,7 +1328,7 @@ rules:
      gives: {kind: [firewall, router]}, strength: C, from: recog, note: 'Xyplex Edgeblaster',
      match: ['Xyplex Corporation EdgeBlaster']}
   - {id: recog_sysdescr_78b5dd74, see: snmp.sys_descr, re: '^ZebraNet PrintServer$',
-     gives: {brand: zebra, kind: printer, model: 'ZebraNet PrintServer'}, strength: B, from: recog, note: 'Zebra ZebraNet PrintServer',
+     gives: {brand: zebra, kind: label_printer, model: 'ZebraNet PrintServer'}, strength: B, from: recog, note: 'Zebra ZebraNet PrintServer',
      match: [{v: 'ZebraNet PrintServer', model: 'ZebraNet PrintServer'}]}
   - {id: recog_sysdescr_2e832c5f, see: snmp.sys_descr, re: '^Prestige 645$',
      gives: {brand: zyxel, kind: router}, strength: C, from: recog, note: 'ZxXEL Prestige 645 ADSL router',
@@ -1374,7 +1374,7 @@ rules:
      gives: {brand: technicolor, kind: router, model: '${g1}', firmware: '${g2}'}, strength: B, from: recog, note: 'Thomson TGxxx Router with build info',
      match: [{v: 'Thomson TG784 Build 8.4.2.Q', model: TG784, firmware: '8.4.2.Q'}, {v: 'Thomson TG784n Build 8.4.H.F', model: TG784n, firmware: '8.4.H.F'}, {v: 'Thomson TG797n v2 Build 8.C.D.9', model: TG797n, firmware: '8.C.D.9'}]}
   - {id: recog_sip_agent_0e92d11e, see: sip.user_agent, re: '(?i)^AXIS (?P<g1>\S+) Network Video Door Station$',
-     gives: {brand: axis, kind: camera, model: '${g1}'}, strength: B, from: recog, note: 'Axis Network Video Door stations, which have voice',
+     gives: {brand: axis, kind: intercom, model: '${g1}'}, strength: B, from: recog, note: 'Axis Network Video Door stations, which have voice',
      match: [{v: 'AXIS A8105-E Network Video Door Station', model: 'A8105-E'}]}
   - {id: recog_sip_agent_47d2e313, see: sip.user_agent, re: '(?i)^AXIS (?P<g1>\S+) Network (?:Audio Bridge|(?:Cabinet|Horn) Speaker)$',
      gives: {brand: axis, model: '${g1}'}, strength: B, from: recog, note: 'Axis Network audio devices',
@@ -1534,10 +1534,10 @@ rules:
      gives: {brand: cisco, kind: router, model: '${g1}'}, strength: B, from: recog, note: 'Cisco/Linksys WRP Wireless Router',
      match: [{v: 'aabbccddeeff_FinalStage_Linksys/WRP400-2.00.26', model: WRP400}, {v: 'Linksys/WRP200-1.01.08', model: WRP200}, {v: 'Linksys/WRP400-1.00.05B2', model: WRP400}]}
   - {id: recog_sip_server_d68b1a3b, see: sip.server, re: '^TANDBERG\/(?:\d+) \((?P<g2>X\d+\S*).*\) ?(?P<g3>.*)$',
-     gives: {brand: cisco, model: '${g3}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco TelePresence Expressway',
+     gives: {brand: cisco, kind: conference, model: '${g3}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco TelePresence Expressway',
      match: [{v: 'TANDBERG/528 (X7.3.7.01c84fd) Cisco-EX60', model: 'Cisco-EX60', firmware: 'X7.3.7.01c84fd'}, {v: 'TANDBERG/4137 (X12.5.2 (TEST SW))', firmware: 'X12.5.2'}, {v: 'TANDBERG/4130 (X8.2.1)', firmware: 'X8.2.1'}]}
   - {id: recog_sip_server_62bf85c2, see: sip.server, re: '^TANDBERG\/(?:\d+) \((?P<g2>ce\d+\S*).*\) ?(?P<g3>.*)$',
-     gives: {brand: cisco, model: '${g3}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco TelePresence Collaboration Endpoint (RoomOS)',
+     gives: {brand: cisco, kind: conference, model: '${g3}', firmware: '${g2}'}, strength: B, from: recog, note: 'Cisco TelePresence Collaboration Endpoint (RoomOS)',
      match: [{v: 'TANDBERG/529 (ce9.15.0.d97b604b745) Cisco-RoomKit', model: 'Cisco-RoomKit', firmware: 'ce9.15.0.d97b604b745'}, {v: 'TANDBERG/529 (ce9.15.0.d97b604b745)', firmware: 'ce9.15.0.d97b604b745'}]}
   - {id: recog_sip_server_f95f6831, see: sip.server, re: '^(?P<g1>TANDBERG\/(?:\d+)) \((?P<g3>(?:[abd-zA-WZ]|XC)*\d+\S*).*\) ?(?:Cisco-)?(?:.*)$',
      gives: {brand: cisco, kind: conference, model: '${g1}', firmware: '${g3}'}, strength: B, from: recog, note: 'Cisco/Tandberg TelePresence',
@@ -2232,7 +2232,7 @@ rules:
      gives: {brand: gallagher}, strength: C, from: recog, note: 'Gallagher device',
      match: ['Gallagher Group Limited']}
   - {id: recog_dhcp_7e659961, see: dhcp.class, re: '^Zebra Technologies ZTC (?P<g1>Z[T|D|Q]\d{3})-\d{3}dpi\s(?:ZPL|CPCL)$',
-     gives: {brand: zebra, kind: printer, model: '${g1}'}, strength: B, from: recog, note: 'Zebra Label Printer',
+     gives: {brand: zebra, kind: label_printer, model: '${g1}'}, strength: B, from: recog, note: 'Zebra Label Printer',
      match: [{v: 'Zebra Technologies ZTC ZD410-203dpi ZPL', model: ZD410}, {v: 'Zebra Technologies ZTC ZQ620-203dpi ZPL', model: ZQ620}, {v: 'Zebra Technologies ZTC ZT230-203dpi ZPL', model: ZT230}]}
   - {id: recog_dhcp_9cf1ec53, see: dhcp.class, re: '^ZEBRA$',
      gives: {brand: zebra}, strength: C, from: recog, note: 'Zebra device',
@@ -2533,7 +2533,7 @@ rules:
      gives: {kind: pdu}, strength: C, from: recog, note: 'Emerson Network Power Rack PDU Card',
      match: ['Emerson Network Power Rack PDU Card']}
   - {id: recog_title_b1e16cf1, see: http.title, re: '^ConnectUPS Web/SNMP Card$',
-     gives: {brand: apc, kind: ups}, strength: C, from: recog, note: 'ConnectUPS Web/SNMP Card',
+     gives: {brand: apc, kind: [ups, pdu]}, strength: C, from: recog, note: 'ConnectUPS Web/SNMP Card',
      match: ['ConnectUPS Web/SNMP Card']}
   - {id: recog_title_b02b1400, see: http.title, re: '^Calient Technologies Inc\.$',
      gives: {kind: switch}, strength: C, from: recog, note: 'Calient Photonic Switch',
@@ -2959,7 +2959,7 @@ rules:
      gives: {brand: eaton, kind: ups}, strength: E, from: recog, note: 'Eaton UPS Network Card',
      match: ['Network Management Card']}
   - {id: recog_title_91bff3e5, see: http.title, re: '^UPS Properties$',
-     gives: {brand: apc, kind: ups}, strength: E, from: recog, note: 'APC UPS Network Card',
+     gives: {brand: apc, kind: [ups, pdu]}, strength: E, from: recog, note: 'APC UPS Network Card',
      match: ['UPS Properties']}
   - {id: recog_title_6f840969, see: http.title, re: '^HP (?:[\w ]+) PostScript',
      gives: {brand: hp, kind: printer}, strength: C, from: recog, note: 'HP Printer',
@@ -3272,7 +3272,7 @@ rules:
      gives: {brand: alpha, kind: ups}, strength: C, from: recog, note: 'Alpha Technologies Novus UPS',
      match: ['Novus Telnet Interface (v2.00.01)']}
   - {id: recog_telnet_840cf589, see: telnet.banner, re: 'UPS SYSTEMS SNMP/Web agent Configuration menu',
-     gives: {brand: apc, kind: ups}, strength: E, from: recog, note: 'APC UPS Network Card',
+     gives: {brand: apc, kind: [ups, pdu]}, strength: E, from: recog, note: 'APC UPS Network Card',
      match: ['UPS SYSTEMS SNMP/Web agent Configuration menu']}
   - {id: recog_telnet_fdb91043, see: telnet.banner, re: '(?i)Welcome to (?:\S+Dome [^\)]+) \d+\.\d+.\d+\.\d+ from',
      gives: {brand: bosch, kind: camera}, strength: C, from: recog, note: 'Bosch Dome IP Cameras',
@@ -3477,7 +3477,7 @@ rules:
      gives: {brand: konica, kind: printer}, strength: C, from: recog, note: 'Konica Minolta FTP Server',
      match: ['KM23BC97 FTP server (KM FTPD version 1.00) ready.', 'KM23BF0A FTP server (KM FTPD version 1.00) ready.', 'KM23CBDB FTP server (KM FTPD version 1.00) ready.']}
   - {id: recog_ftp_2d2ff7cb, see: ftp.banner, re: '^(?:ZBR-\d+) Version (?:\S+) ready\.?$',
-     gives: {brand: zebra, kind: printer}, strength: C, from: recog, note: 'Zebra ZebraNet Print Server FTP',
+     gives: {brand: zebra, kind: label_printer}, strength: C, from: recog, note: 'Zebra ZebraNet Print Server FTP',
      match: ['ZBR-46686 Version 7.02 ready.', 'ZBR-79071 Version V56.17.5Z ready.', 'ZBR-46687 Version 7.02 ready.']}
   - {id: recog_ftp_cb08bafd, see: ftp.banner, re: '^(?:ET(?:\S{1,32})) Dell (?:\S+ Laser Printer) FTP Server',
      gives: {brand: dell, kind: printer}, strength: C, from: recog, note: 'Dell Laser Printer',
@@ -4777,7 +4777,7 @@ rules:
      gives: {builder: yealink, kind: phone}, strength: C, from: recog, note: 'Yealink VoIP Phone',
      match: ['CN=Yealink Equipment Issuing CA,OU=yealink.com,O=Yealink Network Technology Co.\,Ltd.,L=Xiamen,ST=Fujian,C=CN']}
   - {id: recog_issuer_d9b5ebf3, see: tls.issuer, re: '^CN=[a-zA-Z0-9]+,OU=Internally Generated Certificate,O=American Power Conversion Corp,L=Default Locality,ST=Default State,C=US$',
-     gives: {builder: apc, kind: ups}, strength: C, from: recog, note: 'APC UPS',
+     gives: {builder: apc, kind: [ups, pdu]}, strength: C, from: recog, note: 'APC UPS',
      match: ['CN=ZA1117619249,OU=Internally Generated Certificate,O=American Power Conversion Corp,L=Default Locality,ST=Default State,C=US']}
   - {id: recog_issuer_cdd1b696, see: tls.issuer, re: '^CN=ASA Temporary Self Signed Certificate$',
      gives: {builder: cisco, kind: firewall}, strength: C, from: recog, note: 'Cisco ASA Temp Cert',

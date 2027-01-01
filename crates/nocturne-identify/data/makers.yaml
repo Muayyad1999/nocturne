@@ -235,7 +235,7 @@ makers:
      models: [{re: '^(?:ProLiant|Synergy|Apollo|Superdome|Integrity)', kind: server, match: [ProLiant DL360 Gen10]},
         {re: '^(?:AP|IAP|RAP)-?[0-9]{3}', kind: access_point, match: [AP-515, IAP-305]},
         {re: '^J(?:L[0-9]{3}|97[0-9]{2})A', kind: switch, match: [JL256A, J9772A]}]}
-  - {id: hp, name: HP, says: [HP, Hewlett-Packard, Hewlett Packard, HP Inc.], mac: [Hewlett Packard, HP], numbers: [11],
+  - {id: hp, name: HP, says: [HP, Hewlett-Packard, Hewlett Packard, HP Inc., ProCurve], mac: [Hewlett Packard, HP], numbers: [11],
      models: [{re: '(?i:laserjet|officejet|deskjet|designjet|pagewide|photosmart|smart tank|ink tank|jetdirect|envy (?:photo|inspire|[0-9]{4}))|^(?:Neverstop )?Laser ',
          kind: printer,
          match: [LaserJet M404dn, Color LaserJet MFP M479fdw, OfficeJet Pro 8710, DesignJet T630, ENVY 5540 series,
@@ -402,7 +402,7 @@ makers:
      models: [{re: '^(?i:e-studio)', kind: printer, match: [e-STUDIO3515AC]}]}
   - {id: pantum, name: Pantum, says: [Pantum], mac: [Zhuhai Pantum Electronics], mostly: [printer]}
   - {id: zebra, name: Zebra, says: [Zebra, Zebra Technologies], mac: [Zebra Technologies], numbers: [10642],
-     models: [{re: '^(?:TC|MC|ET|WT)[0-9]{2}', kind: mobile, match: [TC21, MC3300]},
+     mostly: [label_printer], models: [{re: '^(?:TC|MC|ET|WT)[0-9]{2}', kind: mobile, match: [TC21, MC3300]},
         {re: '^(?:ZTC |ZT|ZD|ZQ|ZM|ZE|GK|GX|GC|QLn|105SL|[0-9]{3}Xi|S4M|LP|TLP)', kind: label_printer,
          match: [ZT411, ZD420, GK420d, QLn320, ZTC ZT230-200dpi ZPL, '110Xi4']}]}
   - {id: sato, name: SATO, says: [SATO], mac: [SATO], mostly: [label_printer]}
@@ -587,7 +587,7 @@ makers:
          match: [OLED65C9PUA, '55UK6500PLA', webOS TV OLED65G1RLA]}]}
   - {id: sony, name: Sony, says: [Sony, SONY, Sony Corporation],
      mac: [Sony, Sony Interactive Entertainment, SONY Visual Products, Sony Home Entertainment&Sound Products], numbers: [122],
-     models: [{re: '^(?:KDL?|XR|XBR|K)-[0-9]{2}', kind: tv, match: [KD-55XE9005, XR-65A80J]},
+     models: [{re: '^(?:K[DE]|KDL|XR|XBR|K)-[0-9]{2}', kind: tv, match: [KD-55XE9005, KE-55XH9096, XR-65A80J]},
         {re: '^SNC-', kind: camera, match: [SNC-EB640]}, {re: '^VPL-', kind: projector, match: [VPL-FHZ75]}]}
   - {id: philips, name: Philips, says: [Philips, PHILIPS, TP Vision], mac: [TPVision Europe, Philips],
      models: [{re: '^[0-9]{2}(?:PUS|PFS|PFL|OLED|PML|HFL)', kind: tv, match: ['55PUS7304/12', '65OLED806/12']},
@@ -608,6 +608,11 @@ makers:
         {re: '^Nest Cam', kind: camera, match: [Nest Cam]},
         {re: '^(?:Home(?: Mini| Max)?|Nest (?:Audio|Mini|Hub).*)$', kind: speaker, match: [Home Mini, Nest Audio, Nest Hub Max]}]}
   - {id: amazon, name: Amazon, says: [Amazon], mac: [Amazon Technologies], numbers: [4843]}
+  - {id: denon, name: Denon, says: [Denon, DENON, DENON PROFESSIONAL], mac: [D&M Holdings], mostly: [media_player]}
+  - {id: marantz, name: Marantz, says: [Marantz], mostly: [media_player]}
+  - {id: onkyo, name: Onkyo, says: [ONKYO, Onkyo, Onkyo & Pioneer Corporation], mac: [Onkyo Technology], mostly: [media_player]}
+  - {id: bang_olufsen, name: Bang & Olufsen, says: [Bang & Olufsen], mac: [Bang & Olufsen], mostly: [speaker]}
+  - {id: bluesound, name: Bluesound, says: [Bluesound], mac: [Lenbrook Industries], mostly: [media_player]}
   - {id: sonos, name: Sonos, says: [Sonos, 'Sonos, Inc.'], mac: [Sonos, SONOS], mostly: [speaker]}
   - {id: bose, name: Bose, says: [Bose, Bose Corporation], mac: [Bose], numbers: [6036], mostly: [speaker]}
   - {id: biamp, name: Biamp, mac: [Biamp, Biamp Systems], numbers: [44457], mostly: [speaker, conference]}
@@ -678,6 +683,7 @@ makers:
 
   # ---- small things
 
+  - {id: homewizard, name: HomeWizard, says: [HomeWizard], mac: [HomeWizard], mostly: [meter, small_thing]}
   - {id: signify, name: Philips Hue, says: [Signify, Signify Netherlands B.V.], mac: [Philips Lighting, Signify], numbers: [56314],
      mostly: [light, small_thing]}
   - {id: ikea, name: IKEA, says: [IKEA of Sweden], mac: [IKEA of Sweden], mostly: [light, small_thing]}

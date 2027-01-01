@@ -641,6 +641,10 @@ fn gives(file: &File, from: &Fingerprint, packs: &Packs, groups: usize, told: &m
     }
     let maker = template(from, "hw.vendor", groups)
         .or_else(|| template(from, "os.vendor", groups))
+        // "ProCurve" stands there as a family, and nobody beside it.
+        .or_else(|| {
+            template(from, "os.family", groups).filter(|name| packs.maker_of(name).is_some())
+        })
         .filter(|name| !name.contains("${"));
     let id = maker.as_ref().and_then(|name| {
         let found = packs.maker_of(name).map(|maker| maker.id.clone());
@@ -649,19 +653,25 @@ fn gives(file: &File, from: &Fingerprint, packs: &Packs, groups: usize, told: &m
         }
         found
     });
-    let kinds = word.map_or(Vec::new(), |word| {
-        let kinds = kinds(word, &from.description, id.as_deref(), packs);
-        if kinds.is_empty() {
-            *told.words.entry(word.to_owned()).or_default() += 1;
-        }
-        kinds
-    });
+    let kinds = kinds(
+        word.unwrap_or_default(),
+        &from.description,
+        id.as_deref(),
+        packs,
+    );
+    if let (true, Some(word)) = (kinds.is_empty(), word) {
+        *told.words.entry(word.to_owned()).or_default() += 1;
+    }
 
     let certainty = ["hw.certainty", "os.certainty"]
         .iter()
         .find_map(|name| fixed(name)?.parse::<f64>().ok())
         .unwrap_or(1.0);
-    let model = model(from, groups).filter(|model| !NO_MODEL.contains(&model.as_str()));
+    let model = model(from, groups)
+        .filter(|model| !NO_MODEL.contains(&model.as_str()))
+        // The number there is the one of the network card, and the box it is
+        // in has another.
+        .filter(|_| from.description != "APC UPS");
     let strength = if certainty < CERTAIN {
         Strength::E
     } else if file.told && model.is_some() {
@@ -816,7 +826,7 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
             // Who makes label printers alone is known by the maker.
             let labels = maker
                 .and_then(|id| packs.maker(id))
-                .is_some_and(|maker| maker.mostly == [LabelPrinter]);
+                .is_some_and(|maker| maker.mostly.contains(&LabelPrinter));
             vec![if labels { LabelPrinter } else { Printer }]
         }
         "Router" | "Broadband Router" | "ADSL Router" | "ADSL Modem" | "DSL Modem"
@@ -839,6 +849,7 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
             vec![ManagementProcessor]
         }
         "NAS" | "Storage" | "Storage Appliance" | "Tape Library" => vec![Storage],
+        "IP Camera" | "Web Cam" if has(&["door station"]) => vec![Intercom],
         "IP Camera" | "Web Cam" => vec![Camera],
         "Video Encoder" => vec![Encoder],
         // A recorder of television is no recorder of cameras.
@@ -871,19 +882,24 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
         }
         "VoIP Server" | "VoIP Switch" => vec![PhoneExchange],
         "SIP Gateway" | "VoIP Gateway" | "Media Gateway" => vec![VoiceGateway],
+        "" if has(&["telepresence"]) => vec![Conference],
         "Video Conferencing" | "ViewStation" | "Wireless Presenter" => vec![Conference],
+        // It stands there for everything of this maker, sockets and sensors
+        // too; the rule `apc_card` tells them apart.
+        "UPS" if about == "apc ups" => Vec::new(),
         "UPS" => vec![Ups],
         "PDU" => vec![Pdu],
         "Power Meter" => vec![Meter],
         "Power Device" => {
-            if has(&["ups"]) {
+            if maker == Some("apc") {
+                // One card for all it makes.
+                vec![Ups, Pdu]
+            } else if has(&["ups"]) {
                 vec![Ups]
             } else if has(&["sunny"]) {
                 vec![Inverter]
             } else if has(&["pdu", "cdu", "sentry", "expert power"]) {
                 vec![Pdu]
-            } else if maker == Some("apc") {
-                vec![Ups, Pdu]
             } else {
                 Vec::new()
             }

@@ -20,6 +20,20 @@ rules:
      note: 'a habit: every computer that runs containers or virtual machines forwards too', match: [router],
      reject: [bridge, neither]}
 
+  - {id: apc_card, see: snmp.sys_descr,
+     re_table: {'^APC Web/SNMP Management Card .* AN1:(?:apc_hw[0-9]+_)?(?:sumx|sy|smx|sx|su)[0-9_]*': ups,
+        '^APC Web/SNMP Management Card .* AN1:(?:apc_hw[0-9]+_)?(?:ms|rpdu|rpdu2g)[0-9_]*': pdu,
+        '^APC [A-Za-z ]*Rack PDU ': pdu, '^APC Environmental ': sensor, '^APC NetBotz Rack Access ': access_control},
+     gives: {brand: apc, kind: '${table}'}, strength: B, from: recog,
+     note: "one network card sits in all it makes; the name of the program on it (AN1) tells in what. The number in the text (MN) is the card's",
+     match: [{v: 'APC Web/SNMP Management Card (MB:v3.6.8 PF:v2.6.4 PN:apc_hw02_aos_264.bin AF1:v2.6.1 AN1:apc_hw02_sy_261.bin MN:AP9619 HR:A10 SN: ZA0624022354 MD:06/09/2006) (Embedded PowerNet SNMP Agent SW v2.2 compatible)', kind: ups},
+        {v: 'APC Web/SNMP Management Card (MB:v3.2.0 PF:v3.0.3 PN:aos303.bin AF1:v2.2.0 AN1:ms220.bin MN: AP9606 HR: G9 SN: JA0130009715 MD: 07/26/2001)', kind: pdu}],
+     reject: [APC 16-port IP KVM]}
+  - {id: apc_own_number, see: snmp.sys_descr, re: '^APC (?:[A-Za-z ]*Rack PDU|Environmental) .*MN: ?(?P<model>AP[0-9A-Z]+)',
+     gives: {model: '${model}'}, strength: B, from: recog, note: 'where the card is no part but the thing itself, the number is its own',
+     match: [{v: 'APC Switched Rack PDU (MB:v3.6.4 PF:v2.2.7 PN:apc_hw02_aos_227.bin AF1:v2.2.0 AN1:apc_hw02_rpdu_220.bin MN:AP7900 HR:B2 SN: JA0410012030 MD:03/02/2004)', model: AP7900}],
+     reject: ['APC Web/SNMP Management Card (MB:v3.6.4 PF:v2.5.0 PN:apc_hw02_aos_250.bin AF1:v2.5.1 AN1:apc_hw02_sy_251.bin MN:AP9619 HR:A10 SN: ZA0435001769 MD:08/30/2004)']}
+
   # ---- what it says to its neighbours
 
   - {id: lldp_telephone, see: lldp.capabilities, contains: telephone, gives: {kind: [phone, conference, intercom]}, strength: B,
@@ -41,11 +55,32 @@ rules:
 
   - {id: mdns_types, see: mdns.type,
      table: {_axis-video._tcp: [camera, intercom], _axis-nvr._tcp: recorder, _ipp._tcp: printer, _ipps._tcp: printer,
-        _pdl-datastream._tcp: printer, _printer._tcp: printer, _uscan._tcp: [printer, scanner], _googlecast._tcp: media_player,
-        _sonos._tcp: speaker, _shelly._tcp: small_thing, _esphomelib._tcp: small_thing, _nut._tcp: server},
+        _pdl-datastream._tcp: printer, _printer._tcp: printer, _uscan._tcp: [printer, scanner], _googlecast._tcp: [media_player, tv, speaker],
+        _androidtvremote2._tcp: [tv, media_player], _philipstv_rpc._tcp: tv, _philipstv_s_rpc._tcp: tv, _viziocast._tcp: [tv, speaker],
+        _sonos._tcp: speaker, _bangolufsen._tcp: speaker, _soundtouch._tcp: speaker, _devialet-http._tcp: speaker,
+        _heos-audio._tcp: [media_player, speaker], _musc._tcp: [media_player, speaker], _linkplay._tcp: [media_player, speaker],
+        _volumio._tcp: media_player, _stream-magic._tcp: media_player, _xbmc-jsonrpc-h._tcp: [media_player, computer],
+        _lifx._udp: light, _nanoleafapi._tcp: light, _nanoleafms._tcp: light, _wled._tcp: light, _elg._tcp: light,
+        _hue._tcp: small_thing, _shelly._tcp: small_thing, _esphomelib._tcp: small_thing, _plugwise._tcp: small_thing,
+        _lutron._tcp: small_thing, _bond._tcp: small_thing, _slzb-06._tcp: small_thing, _homewizard._tcp: [meter, small_thing],
+        _hwenergy._tcp: [meter, small_thing], _enphase-envoy._tcp: inverter, _technove-stations._tcp: charger,
+        _openevse._tcp: charger, _fbx-api._tcp: router, _nut._tcp: [server, storage, computer, small_thing]},
      gives: {kind: '${table}'}, strength: B, from: ha,
-     note: 'the door station of another maker announces the service of Axis; a printer that scans announces the one of scanners',
-     match: [{v: _axis-video._tcp, kind: [camera, intercom]}, {v: _ipp._tcp, kind: printer}], reject: [_http._tcp, _ssh._tcp]}
+     note: 'the door station of another maker announces the service of Axis; a printer that scans announces the one of scanners; a television casts as a stick behind it does',
+     match: [{v: _axis-video._tcp, kind: [camera, intercom]}, {v: _ipp._tcp, kind: printer}, {v: _lifx._udp, kind: light}],
+     reject: [_http._tcp, _ssh._tcp, _hap._tcp]}
+  - {id: ssdp_types, see: ssdp.device_type,
+     re_table: {'^urn:schemas-upnp-org:device:InternetGatewayDevice:': [router, firewall],
+        '^urn:schemas-upnp-org:device:WLANAccessPointDevice:': [access_point, router],
+        '^urn:schemas-upnp-org:device:Printer:': printer, '^urn:schemas-upnp-org:device:DigitalSecurityCamera:': camera,
+        '^urn:schemas-upnp-org:device:ZonePlayer:': speaker, '^urn:schemas-denon-com:device:AiosDevice:': [media_player, speaker],
+        '^urn:samsung\.com:device:MainTVServer2:': tv, '^urn:roku-com:device:player:': [media_player, tv],
+        '^urn:schemas-upnp-org:device:fritzbox:': router},
+     gives: {kind: '${table}'}, strength: B, from: ha,
+     note: 'what plays and shows films (MediaRenderer, MediaServer) is anything from a television to a computer and says nothing here',
+     match: [{v: 'urn:schemas-upnp-org:device:InternetGatewayDevice:1', kind: [firewall, router]},
+        {v: 'urn:schemas-upnp-org:device:ZonePlayer:1', kind: speaker}],
+     reject: ['urn:schemas-upnp-org:device:Basic:1', 'urn:schemas-upnp-org:device:MediaRenderer:1']}
 
   # ---- printing and telephones
 
@@ -64,6 +99,11 @@ rules:
      gives: {brand: '${group}', builder: '${group}'}, strength: C, from: recog,
      match: [{v: SSH-2.0-ROSSSH, brand: mikrotik}, {v: SSH-2.0-Cisco-1.25, brand: cisco}],
      reject: [SSH-2.0-OpenSSH_9.6, SSH-2.0-dropbear_2012.55]}
+
+  - {id: building_server, see: http.server, re: '^(?:Niagara Web Server|Loxone Miniserver|Microsoft WinCE Fidelix)\b',
+     gives: {kind: building_controller, careful: true}, strength: C, from: recog,
+     note: 'the collection calls them programs; they are what a building is run by', match: [Niagara Web Server/3.8.111],
+     reject: [Apache/2.4.58 (Debian)]}
 
   # ---- habits
 
