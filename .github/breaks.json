@@ -1,0 +1,79 @@
+[
+ {
+  "name": "the camera's goodbye is not heard",
+  "file": "crates/nocturne-video/src/rtp.rs",
+  "old": "BYE => return Some(Said::Bye),",
+  "new": "BYE => {}",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "filling behind a packet is taken for picture",
+  "file": "crates/nocturne-video/src/rtp.rs",
+  "old": "if head[0] & 0x20 != 0 && !rest.is_empty() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "the filming time goes astray when the clock is moved",
+  "file": "crates/nocturne-video/src/clock.rs",
+  "old": "            *place += by_us;\n        }\n    }\n\n    /// When the picture",
+  "new": "            *place += 0 * by_us;\n        }\n    }\n\n    /// When the picture",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "a clip is never brought to the disk itself",
+  "file": "crates/nocturne-video/src/mp4/clip.rs",
+  "old": ">= SYNC_US",
+  "new": ">= i64::MAX",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "what a track cuts off its beginning is played",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "return Some(late - from);",
+  "new": "return Some(late);",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "pieces of other lengths are told as one",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "lines.last().is_none_or(|&(_, count)| count != chunk.count)",
+  "new": "lines.is_empty()",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "half a document of what a camera sees is handed on",
+  "file": "crates/nocturne-video/src/metadata.rs",
+  "old": "let begins = document.trim_ascii_start().first() == Some(&b'<');",
+  "new": "let begins = true;",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "marks to begin anew inside a JPEG are forgotten",
+  "file": "crates/nocturne-video/src/jpeg.rs",
+  "old": "            open.restart = Some(be16(restart));",
+  "new": "            let _ = be16(restart);",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "any dollar sign on a strange channel is a packet",
+  "file": "crates/nocturne-video/src/rtsp/wire.rs",
+  "old": "Some(version == 2 && long_enough && (known || !self.astray))",
+  "new": "Some(version == 2)",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "a stream of a hundred tracks is set up",
+  "file": "crates/nocturne-video/src/sdp.rs",
+  "old": "skipping = all.sections.len() >= MAX_SECTIONS;",
+  "new": "skipping = false;",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "film of a recorder goes on for ever after its end",
+  "file": "crates/nocturne-video/src/rtp.rs",
+  "old": "last: flags & 0x10 != 0,",
+  "new": "last: false,",
+  "test": "cargo test -p nocturne-video --lib"
+ }
+]
