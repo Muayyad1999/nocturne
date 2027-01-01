@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::instant::DeviceInstant;
 use crate::parse::Row;
 
 /// A channel the device says it may use (`allowed`).
@@ -44,15 +45,6 @@ pub struct GuardEntry {
     pub name: String,
     pub run_count: Option<u32>,
     pub next_run: Option<DeviceInstant>,
-}
-
-/// A moment on the device's own clock. It is compared with another of the same
-/// device and with nothing else.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeviceInstant {
-    /// As the device printed it.
-    pub text: String,
-    pub seconds: i64,
 }
 
 /// The fields of an operation's row, and those without which it is no row.

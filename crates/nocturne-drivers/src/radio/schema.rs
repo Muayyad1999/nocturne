@@ -415,6 +415,12 @@ pub struct RadioGuard {
     pub arm: Vec<String>,
     /// How the platform writes a delay of `{seconds}`.
     pub delay: String,
+    /// From when the device counts the delay.
+    pub counts_from: CountsFrom,
+    /// For a device that counts from its start: the delay, in seconds, of an
+    /// entry that is added, read and removed to see when that was. Longer than
+    /// any device has been up.
+    pub probe_s: Option<u32>,
     /// The device's own time.
     pub clock: GuardClock,
     /// Prints the armed entry. Read-only.
@@ -434,6 +440,18 @@ pub struct RadioGuard {
     pub effect: String,
     /// The roles it has not been checked on.
     pub unverified: Vec<RadioRole>,
+}
+
+/// From when a device counts the delay of a revert.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountsFrom {
+    /// From the moment the entry is added: it runs one delay later.
+    #[default]
+    Arming,
+    /// From the start of the device: the entry runs at whole multiples of its
+    /// delay after that, whenever it was added.
+    DeviceStart,
 }
 
 /// How the device's time is read: `fields` pick parts out of the answer,

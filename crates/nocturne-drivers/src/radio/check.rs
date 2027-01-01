@@ -11,11 +11,14 @@ use regex_syntax::hir::{Class, Hir, HirKind};
 
 use super::operation::{self, Shape};
 use super::schema::*;
-use super::{INTERFACE, SAMPLES, admits, literal, names_in, whole};
+use super::{INTERFACE, SAMPLES, admits, find_word, literal, names_in, whole};
 use crate::expr::Expressions;
+use crate::guard;
+use crate::instant::{DATE, TIME, TOKENS};
 use crate::model::{Kind, RadioRole};
 use crate::policy::{Classification, CommandClass, Policy};
 use crate::profile::{self, Origin, Parser, Profile, field_list, first_line};
+use crate::typed::Typing;
 
 /// What a survey may measure: the kinds of rows the drivers have.
 const MEASURES: [&str; 1] = ["networks"];
@@ -46,9 +49,7 @@ const NEEDED_TO_WRITE: [&str; 9] = [
     "default_name",
 ];
 
-/// What the name of every guard begins with, and one as the change engine
-/// writes it.
-const GUARD_PREFIX: &str = "nocturne-guard-";
+/// The name of a guard, as the change engine writes it.
 const GUARD_NAME: &str = "nocturne-guard-abcdefghijklmn27";
 /// The same, and one of a change that arms two.
 const GUARD_NAMES: [&str; 2] = [GUARD_NAME, "nocturne-guard-abcdefghijklmn27-1"];
@@ -56,6 +57,89 @@ const GUARD_NAMES: [&str; 2] = [GUARD_NAME, "nocturne-guard-abcdefghijklmn27-1"]
 /// How many commands a template is judged as, at most. Each name in it has a
 /// handful of samples, and together they multiply.
 const MOST_FILLED: usize = 216;
+
+/// Words that take a radio off the air, or its link down, on one platform or
+/// another. Several of them look like a look: `align monitor`, `snooper`.
+const OFF_THE_AIR: [&str; 9] = [
+    "scan",
+    "snooper",
+    "sniffer",
+    "spectral",
+    "freq-usage",
+    "frequency-monitor",
+    "align",
+    "bandwidth-test",
+    "flood-ping",
+];
+
+/// What is allowed and is likely a mistake. None of it keeps a profile from
+/// loading, and each names its place.
+pub(crate) fn warnings(profile: &Profile, policy: &Policy) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (name, stack) in &profile.radio.stacks {
+        for (value, pattern) in &stack.values {
+            if !samples(value).iter().any(|sample| admits(pattern, sample)) {
+                warnings.push(format!(
+                    "radio.stacks.{name}.values.{value}: `{pattern}` admits none of the values commands are tried with when a profile is loaded ({}), so a command with `{{{value}}}` in it was not judged; it is judged when it is sent",
+                    samples(value).join(", ")
+                ));
+            }
+        }
+    }
+    let collects = [Kind::Radio, Kind::RadioPeers].iter().any(|kind| {
+        let steps = profile.collect.get(kind);
+        steps.is_some_and(|steps| !steps.is_empty())
+    });
+    if !collects {
+        return warnings;
+    }
+    if profile.policy.disruptive.is_empty() {
+        warnings.push(
+            "policy.disruptive: it is empty and the profile reads radios: nothing here says which commands take a radio off the air, so one that does is refused only as long as no `policy.read_only` pattern covers it"
+                .into(),
+        );
+    }
+    for word in OFF_THE_AIR {
+        if let Some(command) = taken_for_a_read(profile, policy, word) {
+            warnings.push(format!(
+                "policy.read_only: `{command}` passes for a read, and `{word}` is a word of commands that take a radio off the air or its link down; put it under `policy.disruptive`, which is asked first"
+            ));
+        }
+    }
+    warnings
+}
+
+/// A command with this word that the policy takes for a read: the word in a
+/// radio menu the profile reads, or in a pattern of `read_only` that names it.
+fn taken_for_a_read(profile: &Profile, policy: &Policy, word: &str) -> Option<String> {
+    let stacks = &profile.radio.stacks;
+    let steps = [Kind::Radio, Kind::RadioPeers]
+        .iter()
+        .filter_map(|kind| profile.collect.get(kind))
+        .flatten();
+    let in_a_menu = steps
+        .filter_map(|step| {
+            let stack = step
+                .stack
+                .as_deref()
+                .filter(|name| stacks.contains_key(*name))?;
+            let menu = find_word(&step.command, stack).into_iter().next()?;
+            Some(format!("{} {word}", step.command[..menu.end].trim()))
+        })
+        // `show radio scan` shows what a scan found.
+        .filter(|command| !Policy::generic().is_read_only(command))
+        .find(|command| policy.is_read_only(command));
+    let names = |patterns: &[String]| {
+        patterns
+            .iter()
+            .any(|pattern| !find_word(&literal(pattern), word).is_empty())
+    };
+    let by_name = || {
+        let stricter = names(&profile.policy.disruptive) || names(&profile.policy.dangerous);
+        (names(&profile.policy.read_only) && !stricter).then(|| format!("… {word}"))
+    };
+    in_a_menu.or_else(by_name)
+}
 
 /// Everything about the section that can be wrong without a device. `policy`
 /// is `None` when the profile's own does not compile, which is said elsewhere.
@@ -89,6 +173,7 @@ pub(crate) fn check_section(
         Guard {
             guard,
             policy,
+            typing: &profile.cli.typing,
             problems,
         }
         .check();
@@ -506,6 +591,18 @@ impl Stack<'_> {
     fn parse(&mut self, at: &str, parser: &Parser, command: &str, map: &IndexMap<String, String>) {
         let at = format!("{}.{at}", self.at);
         profile::check_parser(self.problems, &at, parser, command.trim(), self.profile);
+        // A list with a line missing is no list, so a parser must be able to
+        // say that it did not understand one.
+        let silent = match parser {
+            Parser::Ntc(_) | Parser::Raw => true,
+            Parser::Textfsm(template) => !template.contains("-> Error"),
+            Parser::Regex(_) | Parser::Kv | Parser::Colon | Parser::Json(_) => false,
+        };
+        if silent {
+            self.problems.push(format!(
+                "{at}.parser: it would pass over a line it does not know, and a list with a line missing looks like a whole one; use `regex`, `kv`, `colon`, `json`, or a `textfsm` template that ends in `^. -> Error`"
+            ));
+        }
         for (field, expression) in map {
             if let Err(err) = self.expressions.check(expression) {
                 self.problems.push(format!("{at}.map.{field}: {err}"));
@@ -549,6 +646,7 @@ impl Stack<'_> {
         let names = names_in(command);
         self.declared(&key, &names);
         self.quoted(&key, command);
+        self.typed(&key, command);
         for name in names {
             if name == "control_mhz" {
                 self.problem(
@@ -581,6 +679,15 @@ impl Stack<'_> {
             ),
         };
         self.problem(&key, text);
+    }
+
+    /// A line the console of this platform would not take as it stands is
+    /// refused on every radio. What the values add is asked when it is sent.
+    fn typed(&mut self, key: &str, line: &str) {
+        let typing = &self.profile.cli.typing;
+        if let Err(problem) = typing.check(line, false) {
+            self.problem(key, problem.sentence("the console `cli.typing` describes"));
+        }
     }
 
     /// The mildest verdict a command gets with values the stack admits, as in
@@ -679,6 +786,7 @@ impl Stack<'_> {
         let names = names_in(line);
         self.declared(key, &names);
         self.quoted(key, line);
+        self.typed(key, line);
         self.names_its_radio(key, line);
         for name in &names {
             if ![INTERFACE, "default_name", value].contains(name) {
@@ -824,6 +932,7 @@ impl Stack<'_> {
 struct Guard<'a> {
     guard: &'a RadioGuard,
     policy: Option<&'a Policy>,
+    typing: &'a Typing,
     problems: &'a mut Vec<String>,
 }
 
@@ -848,6 +957,7 @@ impl Guard<'_> {
         self.template("delay", &guard.delay, &["seconds"], &["seconds"]);
         self.lines("arm", &guard.arm, &["name", "delay", "body"]);
         self.lines("disarm", &guard.disarm, &["name"]);
+        self.counting();
 
         self.read("clock.command", &guard.clock.command, &[]);
         self.read("check", &guard.check, &["name"]);
@@ -893,10 +1003,10 @@ impl Guard<'_> {
             ("leftover.name", &guard.leftover.name),
             ("line", &guard.line),
         ] {
-            if !literal(pattern).contains(GUARD_PREFIX) {
+            if !literal(pattern).contains(guard::PREFIX) {
                 self.problem(
                     key,
-                    format!("write `{GUARD_PREFIX}` in it, which every guard's name begins with; without it somebody else's entry would be taken for one"),
+                    format!("write `{}` in it, which every guard's name begins with; without it somebody else's entry would be taken for one", guard::PREFIX),
                 );
             }
         }
@@ -933,6 +1043,28 @@ impl Guard<'_> {
             } else if guard.unverified[..index].contains(role) {
                 self.problem("unverified", format!("`{}` is listed twice", role.as_str()));
             }
+        }
+    }
+
+    /// Where the device counts from its start, the engine has to see when that
+    /// was before it can say when an entry would run.
+    fn counting(&mut self) {
+        const A_YEAR: u32 = 365 * 86_400;
+        let probe = self.guard.probe_s;
+        match (self.guard.counts_from, probe) {
+            (CountsFrom::DeviceStart, None) => self.problem(
+                "probe_s",
+                "with `counts_from: device_start` the engine looks when an entry with a very long delay would run, to work out when the device began to count; give that delay in seconds, longer than any device has been up, such as 157680000 (five years)",
+            ),
+            (CountsFrom::DeviceStart, Some(seconds)) if seconds < A_YEAR => self.problem(
+                "probe_s",
+                format!("a device that has been up for longer than {seconds} s would be taken for one that started later; give years, such as 157680000"),
+            ),
+            (CountsFrom::Arming, Some(_)) => self.problem(
+                "probe_s",
+                "nothing is looked up on a device that counts from the arming; leave it out, or write `counts_from: device_start`",
+            ),
+            _ => {}
         }
     }
 
@@ -1086,7 +1218,10 @@ impl Guard<'_> {
             let key = format!("{key}[{index}]");
             if line.trim().is_empty() {
                 self.problem(&key, "must not be empty");
-            } else if let Some(verdict) = self.judge(line)
+                continue;
+            }
+            self.typed(&key, line);
+            if let Some(verdict) = self.judge(line)
                 && verdict.class != CommandClass::Change
             {
                 let text = match verdict.class {
@@ -1108,6 +1243,7 @@ impl Guard<'_> {
         if command.trim().is_empty() {
             return;
         }
+        self.typed(key, command);
         if let Some(verdict) = self.judge(command)
             && verdict.class != CommandClass::ReadOnly
         {
@@ -1115,18 +1251,24 @@ impl Guard<'_> {
         }
     }
 
+    /// The line as it is sent, without the lines that undo the change: what
+    /// of it the console would not take, it would take on no device.
+    fn typed(&mut self, key: &str, line: &str) {
+        let guard = self.guard;
+        let own: Vec<String> = guard
+            .body
+            .iter()
+            .filter(|line| line.trim() != "{rollback}")
+            .map(|line| filled_for_guard(line.trim(), ""))
+            .collect();
+        let sent = filled_for_guard(line.trim(), &guard::as_body(guard, &own));
+        if let Err(problem) = self.typing.check(&sent, false) {
+            self.problem(key, problem.sentence("the console `cli.typing` describes"));
+        }
+    }
+
     fn judge(&self, command: &str) -> Option<Classification> {
-        let sent = fill(command.trim(), |name| {
-            Some(
-                match name {
-                    "name" => GUARD_NAME,
-                    "delay" => "100",
-                    "body" => "revert",
-                    _ => return None,
-                }
-                .to_string(),
-            )
-        });
+        let sent = filled_for_guard(command.trim(), "revert");
         self.policy.map(|policy| policy.classify(&sent))
     }
 
@@ -1154,23 +1296,18 @@ impl Guard<'_> {
     }
 }
 
-/// The tokens of a date format, each with the part of an instant it gives.
-/// `%a` is the day of the week, which the rest says already.
-const TOKENS: [(char, &str); 9] = [
-    ('Y', "the year"),
-    ('m', "the month"),
-    ('b', "the month"),
-    ('d', "the day"),
-    ('e', "the day"),
-    ('H', "the hour"),
-    ('M', "the minute"),
-    ('S', "the second"),
-    ('a', ""),
-];
-
-/// The parts of a date, and those of a time of day.
-const DATE: &[&str] = &["the year", "the month", "the day"];
-const TIME: &[&str] = &["the hour", "the minute", "the second"];
+/// A line of the guard with a name and a delay in it.
+fn filled_for_guard(line: &str, body: &str) -> String {
+    fill(line, |name| {
+        let value = match name {
+            "name" => GUARD_NAME,
+            "delay" => "100",
+            "body" => body,
+            _ => return None,
+        };
+        Some(value.to_string())
+    })
+}
 
 /// A format is literal text and tokens of the small set. It gives each part of
 /// the time of day once, and a date in one of the forms of `dates`: with a part

@@ -9,8 +9,12 @@
 //! Every parser yields rows of string-keyed JSON values, which is what the
 //! mapping expressions in a profile are evaluated against.
 
+use std::collections::HashSet;
+
 use regex::Regex;
 use serde_json::{Map, Value};
+
+use crate::profile::Parser;
 
 /// One parsed record.
 pub type Row = Map<String, Value>;
@@ -140,6 +144,70 @@ pub fn kv_other_text(output: &str) -> Option<&str> {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))
+}
+
+/// The first line of an output that a parser makes nothing of, for an answer
+/// of which every line counts. `None` for the parsers that read the output as
+/// a whole or see to it themselves (a template with an `Error` rule).
+pub(crate) fn unread_line<'o>(parser: &Parser, output: &'o str) -> Option<&'o str> {
+    match parser {
+        Parser::Kv => kv_unread_line(output),
+        Parser::Colon => {
+            let mut seen = HashSet::new();
+            output
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .find(|line| {
+                    // Of a name that comes twice only the first is kept.
+                    !line
+                        .split_once(':')
+                        .map(|(key, _)| (key, field_name(key)))
+                        .is_some_and(|(key, name)| {
+                            !name.is_empty() && !key.trim().contains("  ") && seen.insert(name)
+                        })
+                })
+        }
+        Parser::Regex(pattern) => {
+            let pattern = Regex::new(pattern).ok()?;
+            let read: Vec<_> = pattern
+                .find_iter(output)
+                .map(|found| found.range())
+                .collect();
+            let mut at = 0;
+            output.split_inclusive('\n').find(|line| {
+                let start = at;
+                at += line.len();
+                let text = start..start + line.trim_end().len();
+                !line.trim().is_empty()
+                    && !read
+                        .iter()
+                        .any(|read| read.start < text.end && text.start < read.end)
+            })
+        }
+        Parser::Ntc(_) | Parser::Textfsm(_) | Parser::Json(_) | Parser::Raw => None,
+    }
+}
+
+/// A line [`parse_kv`] loses or takes for a part of an item that it is not:
+/// what stands before the first item, a row of a table, and what begins at the
+/// left edge (an item's further lines are indented).
+fn kv_unread_line(output: &str) -> Option<&str> {
+    let mut in_item = false;
+    output.lines().find(|line| {
+        let text = line.trim();
+        if text.is_empty() || is_legend(text) || is_log_echo(text) {
+            return false;
+        }
+        if kv_unread_item(text).is_some() {
+            return true;
+        }
+        if Item::start(text).is_some() {
+            in_item = true;
+            return false;
+        }
+        let belongs = line.starts_with(char::is_whitespace) || starts_with_pair(text);
+        !(text.starts_with(";;;") || (in_item && belongs))
+    })
 }
 
 /// One listed item while its lines are being gathered.

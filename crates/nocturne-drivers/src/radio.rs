@@ -24,10 +24,15 @@
 //!
 //! The section itself is in [`RadioSpec`]: what it may say in `schema`, what
 //! it must satisfy to load in `check`, what its tables make of a radio that was
-//! read in `rows`, and the rows its operations give in `operation`.
+//! read in `rows`, and the rows its operations give in `operation`. Whoever
+//! asks a radio something or changes it gets the lines from [`render`] and the
+//! rows from [`read_operation`]; the revert a device runs by itself is in
+//! [`guard`](crate::guard), for it is not only about radios.
 
 mod check;
 mod operation;
+mod read;
+mod render;
 mod rows;
 mod schema;
 #[cfg(test)]
@@ -43,8 +48,11 @@ use crate::parse::is_log_echo;
 use crate::policy::{Classification, CommandClass, Policy};
 use crate::profile::{CollectStep, Per, Platform, Profile, field_list, first_line};
 
-pub(crate) use check::check_section;
+pub(crate) use check::{check_section, warnings};
 pub use operation::{AllowedRow, DeviceInstant, GuardEntry, Heard, ScanEntry};
+pub use read::{OperationRows, Rows, read_operation, refused};
+pub(crate) use render::filled_in;
+pub use render::{render, values};
 pub(crate) use rows::{capped, complete, listed, strip};
 pub use schema::*;
 

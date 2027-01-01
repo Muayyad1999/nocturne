@@ -17,6 +17,10 @@
 //!   reads the answers into the common words of [`camera`]. It sends nothing.
 //! * [`term`] — cleans raw terminal bytes (escape sequences, backspaces,
 //!   pager redraws) into plain text.
+//! * [`guard`] — the revert a device performs by itself when nobody confirms:
+//!   arming it, reading back that it is armed, taking it away.
+//! * [`instant`] — reads a moment as a device prints it, by the formats its
+//!   profile declares.
 //! * [`typed`] — what of a text a console would not take as that text: keys,
 //!   letters it cuts to seven bits, lines it cuts short. Asked before
 //!   anything is typed.
@@ -32,8 +36,10 @@ pub mod camera;
 pub mod collect;
 pub mod detect;
 pub mod expr;
+pub mod guard;
 pub mod hier;
 pub mod ifname;
+pub mod instant;
 pub mod model;
 pub mod parse;
 pub mod policy;

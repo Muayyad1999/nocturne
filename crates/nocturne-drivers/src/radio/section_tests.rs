@@ -118,8 +118,10 @@ radio:
       - ':log info ("{name}" . " ran")'
     join: '; '
     escape: [['\', '\\'], ['"', '\"'], ['$', '\$']]
-    arm: ['/system scheduler add name={name} interval={delay} on-event="{body}"']
+    arm: ['/system scheduler add name={name} start-time=startup interval={delay} on-event="{body}"']
     delay: '{seconds}s'
+    counts_from: device_start
+    probe_s: 157680000
     clock:
       command: /system clock print
       fields: {time: 'time: (\S+)', date: 'date: (\S+)'}

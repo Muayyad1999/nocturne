@@ -1123,6 +1123,9 @@ pub struct Platform {
     pub origin: Origin,
     /// The YAML this platform was loaded from (before inheritance).
     pub source: String,
+    /// What the profile may say and is likely a mistake (`place: what`). It
+    /// loads all the same.
+    pub warnings: Vec<String>,
     pub policy: Policy,
     pub(crate) prompt: Regex,
     pub(crate) user_prompt: Option<Regex>,
@@ -1600,6 +1603,7 @@ impl Platform {
         let mut profile = profile;
         compile_snmp_patterns(&mut profile.snmp);
         Ok(Platform {
+            warnings: radio::warnings(&profile, &policy),
             policy,
             prompt: prompt.unwrap_or_else(fallback),
             user_prompt,
@@ -1951,6 +1955,9 @@ pub struct ProfileSummary {
     /// Camera, recorder, encoder or intercom; nothing for a command line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<crate::camera::Kind>,
+    /// [`Platform::warnings`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// All known platforms.
@@ -2224,6 +2231,7 @@ impl Registry {
                         || profile.config.syntax == Syntax::Routeros,
                     syntax: profile.config.syntax,
                     kind: profile.web.as_ref().map(|make| make.kind),
+                    warnings: platform.warnings.clone(),
                 }
             })
             .collect();

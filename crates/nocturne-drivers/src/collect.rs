@@ -121,7 +121,7 @@ use crate::model::{
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
 use crate::profile::{CollectStep, FoundSecret, InterfaceNames, Parser, Platform};
-use crate::radio;
+use crate::radio::{self, OperationStep};
 use crate::session::{CliSession, DriverError};
 
 /// Anything that can run one read-only command and return its cleaned output.
@@ -579,6 +579,16 @@ impl Collector {
         facts: Option<&Value>,
     ) -> Result<Mapped, String> {
         let parsed = parse_output(platform, step, output)?;
+        self.map_parsed(platform, step, parsed, facts)
+    }
+
+    fn map_parsed(
+        &self,
+        platform: &Platform,
+        step: &CollectStep,
+        parsed: Vec<Row>,
+        facts: Option<&Value>,
+    ) -> Result<Mapped, String> {
         // TextFSM names its values in capitals; let expressions use either spelling.
         let lower_case_aliases = matches!(step.parser, Parser::Ntc(_) | Parser::Textfsm(_));
         let when = step
@@ -1436,6 +1446,62 @@ fn parse_output(platform: &Platform, step: &CollectStep, output: &str) -> Result
         Parser::Json(path) => parse::parse_json(output, path),
         Parser::Raw => Ok(parse::parse_raw(output)),
     }
+}
+
+/// The rows of an answer of which nothing may be lost: each of its lines went
+/// into a row, and each row gave something. A match of a `regex` in which no
+/// group took part is no row; that is how a pattern passes over a heading.
+pub(crate) fn whole_answer(
+    platform: &Platform,
+    step: &OperationStep,
+    output: &str,
+) -> Result<Vec<Row>, String> {
+    let step = CollectStep {
+        command: step.command.clone(),
+        parser: step.parser.clone(),
+        map: step.map.clone(),
+        ..CollectStep::default()
+    };
+    if let Some(line) = parse::unread_line(&step.parser, output) {
+        return Err(format!("nothing could be made of `{}`", line.trim()));
+    }
+    let mut parsed = parse_output(platform, &step, output)?;
+    if matches!(step.parser, Parser::Regex(_)) {
+        parsed.retain(|row| !row.values().all(is_blank));
+    }
+    let items = parsed.len();
+    let mapped =
+        Collector::new(Arc::new(Expressions::new())).map_parsed(platform, &step, parsed, None)?;
+    match mapped.first_field_error {
+        Some(error) => Err(error),
+        None if mapped.rows.len() < items => Err(format!(
+            "{} of its {items} rows gave nothing that is asked for",
+            items - mapped.rows.len()
+        )),
+        None => Ok(mapped.rows),
+    }
+}
+
+/// Merges the rows of a later command of an operation into those of the ones
+/// before it, as the steps of a collection are.
+pub(crate) fn merge_rows(rows: &mut [Row], new: Vec<Row>, key: &str, model: &Row) {
+    // No row of an operation is found by the name of an interface.
+    let names = Names {
+        fields: &[],
+        canonical: false,
+    };
+    merge(
+        &mut rows.iter_mut().collect::<Vec<_>>(),
+        new,
+        key,
+        &names,
+        model,
+    );
+}
+
+/// An error that says what the device printed, without the secrets in it.
+pub(crate) fn without_secrets(platform: &Platform, outputs: &[&str], error: &str) -> String {
+    Secrets::of(platform, outputs.iter().copied()).hide(error)
 }
 
 /// The variables a step's expressions see for one parsed row.
