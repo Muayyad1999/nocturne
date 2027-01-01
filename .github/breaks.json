@@ -1,0 +1,65 @@
+[
+ {
+  "name": "what RouterOS prints is not read",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "    printed::find(text, &mut found);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"
+ },
+ {
+  "name": "a printed value ends at its first quote",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "    LazyLock::new(|| regex(r#\"\"(?:[,;)}\\]]*[ \\t\\r]*$|,?[ \\t]+(?P<next>[a-z.][a-z0-9.-]*)=)\"#));",
+  "new": "    LazyLock::new(|| regex(r#\"\"(?P<next>zzz)?\"#));",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus printed_value_ends"
+ },
+ {
+  "name": "a table's titles name no secret",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "        for titles in TITLES.find_iter(text) {\n            table(text, titles.range(), found);\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"
+ },
+ {
+  "name": "the community's name is shown",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "    if text.contains(\"security=\") {",
+  "new": "    if text.contains(\"security=zz\") {",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"
+ },
+ {
+  "name": "a property may occur twice in an entry",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "next == \".id=\"",
+  "new": "!next.is_empty()",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"
+ },
+ {
+  "name": "only the first value of a value list is hidden",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "    values(text, found);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus real_routeros"
+ },
+ {
+  "name": "a value in a script ends at the first escaped quote",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "slashes % (2 * (level + 1)) == level =>",
+  "new": "slashes >= level =>",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus script_ends"
+ },
+ {
+  "name": "no rule for the keys ss prints",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "(?:\\bmd5keys:|,)",
+  "new": "(?:\\bmd5keyz:)",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus built_in_rules_hide"
+ },
+ {
+  "name": "the question asked of all types together loses the line ends",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "                .multi_line(true)\n                .crlf(true)\n                .build()\n",
+  "new": "                .build()\n",
+  "test": "cargo test -p nocturne-ai --lib redact"
+ }
+]
