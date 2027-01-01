@@ -116,8 +116,11 @@ impl Copy<'_> {
             .find(|interface| ifname::same(&interface.name, name))
     }
 
+    /// Whether its model has this port, or the one this sub-interface is on.
     fn has_port(&self, name: &str) -> bool {
-        self.ports.iter().any(|port| ifname::same(port, name))
+        self.ports
+            .iter()
+            .any(|port| ifname::same(port, port_under(name)))
     }
 
     fn cabled(&self, name: &str) -> bool {
@@ -158,6 +161,23 @@ pub fn is_virtual(name: &str) -> bool {
     ["vlan", "loopback", "port-channel", "tunnel", "bvi", "null"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+}
+
+/// `GigabitEthernet0/0` of `GigabitEthernet0/0.10`; any other name is its own.
+fn port_under(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((port, number))
+            if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            port
+        }
+        _ => name,
+    }
+}
+
+/// Whether the configuration divides a port into this and others.
+pub fn is_sub_interface(name: &str) -> bool {
+    port_under(name) != name
 }
 
 // -------------------------------------------------------------------- tables
@@ -274,7 +294,12 @@ fn why_interface(
         (Some(theirs), None) if !is_virtual(&theirs.name) && !lab.has_port(&theirs.name) => {
             return Some("the simulated model does not have it".into());
         }
-        (None, Some(ours)) if !is_virtual(&ours.name) && lab.has_port(&ours.name) => {
+        // A sub-interface is no port the model brought with it.
+        (None, Some(ours))
+            if !is_virtual(&ours.name)
+                && !is_sub_interface(&ours.name)
+                && lab.has_port(&ours.name) =>
+        {
             return Some("only the simulated model has it".into());
         }
         _ => return None,
@@ -316,7 +341,7 @@ fn why_down(name: &str, copy: &BTreeMap<Name, Interface>, lab: &Copy) -> Option<
             .then(|| "none of its ports is up in the lab".to_string());
     }
     // A sub-interface is as up as the port it is on.
-    let port = name.split('.').next().unwrap_or(name);
+    let port = port_under(name);
     (lab.has_port(port) && !lab.cabled(port))
         .then(|| "nothing is cabled to it in the lab".to_string())
 }

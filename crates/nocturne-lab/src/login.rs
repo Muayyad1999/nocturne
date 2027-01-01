@@ -179,9 +179,7 @@ fn free_name(app: &App, wanted: &str) -> AppResult<String> {
     std::iter::once(wanted.to_string())
         .chain((2..1_000).map(|n| format!("{wanted} {n}")))
         .find(free)
-        .ok_or_else(|| {
-            AppError::conflict(format!("too many credentials are called `{wanted}`"))
-        })
+        .ok_or_else(|| AppError::conflict(format!("too many credentials are called `{wanted}`")))
 }
 
 fn credential_of(app: &App, record: &LabRecord) -> AppResult<Option<Credential>> {

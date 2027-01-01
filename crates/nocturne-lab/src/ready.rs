@@ -203,7 +203,7 @@ impl Shut {
 async fn log_in(app: &App, target: &Target) -> Result<Cli, Shut> {
     let mut cli = connect::cli(app, &target.device_id, CliOptions::default())
         .await
-        .map_err(|err| match err.code.as_str() {
+        .map_err(|err| match &*err.code {
             "unauthorized" => Shut::Login(err.message),
             _ => Shut::Other(err.message),
         })?;
@@ -402,7 +402,11 @@ pub fn tell(ctx: &JobCtx, reading: &Reading) {
         ctx.device(id, "warn", format!("{}: {problem}", reading.node));
     }
     if let Some(error) = &reading.error {
-        ctx.device(id, "error", format!("{} was not read: {error}", reading.node));
+        ctx.device(
+            id,
+            "error",
+            format!("{} was not read: {error}", reading.node),
+        );
     }
 }
 
