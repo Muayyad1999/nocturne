@@ -211,6 +211,8 @@ export interface ThingRow {
   belongs?: 'provider' | 'building' | 'customer';
   /** Only where it is not in place. */
   standing?: 'spare' | 'retired';
+  /** Somebody wrote "do not touch" on it. Why stands on its own page. */
+  keep_off: boolean;
   basis: Basis;
 }
 

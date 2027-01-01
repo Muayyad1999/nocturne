@@ -149,7 +149,8 @@ async fn what_is_in_a_place_is_found_by_a_part_of_any_of_its_names() {
             {"op": "place.save", "ref": "Rack 1", "frame": {"form": "cabinet", "units": 42}},
             {"op": "gear.save", "name": "SW-10", "kind": "switch", "model": "C2960X", "place": "Rack 1", "at": {"u": 22, "h": 2}},
             {"op": "gear.save", "name": "SW-9", "kind": "switch", "place": "Closet 2A", "at": {"spot": "above the door"}},
-            {"op": "gear.save", "name": "CAM-1", "kind": "camera", "place": "Closet 2A", "macs": ["00:1a:2b:3c:4d:5e"]},
+            {"op": "gear.save", "name": "CAM-1", "kind": "camera", "place": "Closet 2A", "macs": ["00:1a:2b:3c:4d:5e"],
+                "keep_off": {"why": "The police look through it", "whose": "Security"}},
             {"op": "gear.save", "name": "VM-1", "kind": "virtual_machine", "nowhere": "virtual"},
             {"op": "gear.save", "name": "Lost", "kind": "switch"},
         ]))
@@ -163,6 +164,10 @@ async fn what_is_in_a_place_is_found_by_a_part_of_any_of_its_names() {
         ["CAM-1", "SW-9", "SW-10"],
         "by the tree, and then as people sort"
     );
+    // Whether it may be touched; why is on its own page.
+    let marked: Vec<&Value> = (0..3).map(|n| &deep["rows"][n]["keep_off"]).collect();
+    assert_eq!(marked, [true, false, false]);
+    assert!(!deep.to_string().contains("police"), "{deep}");
     assert_eq!(deep["rows"][1]["at"], "above the door");
     assert_eq!(deep["rows"][2]["at"], "unit 12");
     assert_eq!(deep["rows"][2]["model"], "C2960X");

@@ -141,6 +141,24 @@ async fn a_camera_that_is_only_an_address_in_a_table_has_a_building() {
 }
 
 #[tokio::test]
+async fn a_title_counts_right() {
+    let world = World::new();
+    world.campus().await;
+    for n in 1..=3 {
+        world.device(&format!("SW-{n}")).await;
+    }
+    for things in [vec!["SW-1"], vec!["SW-2", "SW-3"]] {
+        world
+            .ask("places.set", json!({"things": things, "to": "Building C"}))
+            .await;
+    }
+    assert_eq!(
+        world.titles(json!({"limit": 2})).await,
+        ["Put 2 things into Building C", "Put SW-1 into Building C"]
+    );
+}
+
+#[tokio::test]
 async fn something_without_a_place_says_so_and_is_not_missing() {
     let world = World::new();
     world.campus().await;

@@ -1467,7 +1467,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.list` | → `{places: [{id, kind, name, short?, parent?, rank?, lab_id?, closed?, devices, worst?}], without_place, nowhere, rev, unreadable?}`, the whole tree in its order | s | narrow | 1 |
 | `places.get` | `{ref}` → the record, path, children, key and contacts that hold here (with `of`), coverage, open tickets, last look | s | thing | 1 |
 | `places.of` | `{refs? \| device_ids? \| macs?}` 2,000 at most → `{rows: [{ref?, device_id?, mac?, place?, nowhere?}], total}` in the order asked, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
-| `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, basis}]` | s | thing | 1 |
+| `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, keep_off, basis}]`, `keep_off` whether, not why | s | thing | 1 |
 | `places.summary` | `{level: 'building'\|'closet', in?}` → `[{ref, worst, lines: [{text, ref}], devices: {answers, silent, not_asked, unknown}, ports?: {up, down, unknown}, findings?, not_written?, unnamed?, tickets?}]`; a count nobody can make yet is absent | s | narrow | 1 |
 | `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
 | `places.apply`, `.undo`, `.read` | "One door", "Text that becomes operations"; another person's step: `a` | by op, d, d | thing | 1 |
