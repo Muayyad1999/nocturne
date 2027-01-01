@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a pin says the same sentence for everybody",
+  "file": "ui/src/pages/config/PinVersion.tsx",
+  "old": "reason }, { onSuccess: onClose }",
+  "new": "reason: 'Kept by hand' }, { onSuccess: onClose }",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "the dialog goes although the pin was refused",
+  "file": "ui/src/pages/config/PinVersion.tsx",
+  "old": "    pin.mutate({ version_id: version.id, reason }, { onSuccess: onClose });",
+  "new": "    pin.mutate({ version_id: version.id, reason });\n    onClose();",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "a pin without a word is offered",
+  "file": "ui/src/pages/config/PinVersion.tsx",
+  "old": "disabled={reason === ''}",
+  "new": "disabled={why === ''}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "Unpin takes the pin of the change along",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "for (const reason of own) await",
+  "new": "for (const reason of version.pin_reasons ?? []) await",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "the pin of a change goes without a question",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "    if (!ok) return;\n    try {\n      for (const { reason }",
+  "new": "    try {\n      for (const { reason }",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "one's own reason is hidden beside the pin of a change",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "{own.length > 0 && (\n        <div>",
+  "new": "{own.length > 0 && held.length === 0 && (\n        <div>",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "the reason cannot be put back",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "for (const reason of own) pin.mutate({ version_id: version.id, reason });",
+  "new": "void own;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "a refused unpin is called done",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "      return; // The hook has said what went wrong, and the button still says what is so.",
+  "new": "      // nothing",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "a version nothing keeps is said to be kept",
+  "file": "ui/src/pages/config/wording.ts",
+  "old": "  return (version.pin_reasons ?? [])\n    .filter((reason) => reason.startsWith(FOR_CHANGE))",
+  "new": "  return [...(version.pin_reasons ?? []), ...neededBy(version).map((entry) => FOR_CHANGE + entry.id)]\n    .filter((reason) => reason.startsWith(FOR_CHANGE))",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Pins.test.tsx"
+ },
+ {
+  "name": "the change's own words are shown as a person's",
+  "file": "ui/src/pages/config/wording.ts",
+  "old": "filter((reason) => !reason.startsWith(FOR_CHANGE))",
+  "new": "filter((reason) => reason !== '')",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/wording.test.ts"
+ },
+ {
+  "name": "a pin without a reason is taken",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "    if reason.is_empty() {\n        return Err(AppError::invalid(\n            \"say why",
+  "new": "    if reason.len() > 1_000_000 {\n        return Err(AppError::invalid(\n            \"say why",
+  "test": "cargo test -p nocturne-config --test versions -- a_pinned_version_says_why"
+ },
+ {
+  "name": "one reason taken off takes them all",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "db::unpin(app.store(), version_id, reason.as_deref())?",
+  "new": "db::unpin(app.store(), version_id, None)?",
+  "test": "cargo test -p nocturne-config --test versions -- a_pinned_version_says_why"
+ }
+]
