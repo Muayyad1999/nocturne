@@ -1,0 +1,25 @@
+[
+ {
+  "name": "an address is looked up by reading all of them",
+  "file": "crates/nocturne-ipam/src/db.rs",
+  "old": "AND family = ?2 AND ip_key = ?3\n ORDER BY",
+  "new": "AND family = ?2 AND +ip_key = ?3\n ORDER BY",
+  "test": "cargo test -p nocturne-ipam --lib what_was_seen_on_one_address"
+ },
+ {
+  "name": "two presses at the very same moment get two jobs",
+  "edits": [
+   [
+    "crates/nocturne-ipam/src/reread.rs",
+    "let _one_press_at_a_time = state",
+    "let released = state"
+   ],
+   [
+    "crates/nocturne-ipam/src/reread.rs",
+    "    let at_it = jobs::list(",
+    "    drop(released);\n    let at_it = jobs::list("
+   ]
+  ],
+  "test": "cargo test -p nocturne-ipam --test reread presses_at_the_very_same"
+ }
+]
