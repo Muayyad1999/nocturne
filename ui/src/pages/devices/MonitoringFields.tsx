@@ -16,7 +16,9 @@ import { Switch } from '@/design/Switch';
 import type { DeviceForm, FormField } from './form';
 import {
   hasInterval,
+  hasNobody,
   INTERVAL_S,
+  isWatched,
   loginProblem,
   snmpChoice,
   snmpLogin,
@@ -68,7 +70,8 @@ export function MonitoringFields({
   const under = useRef<HTMLDivElement>(null);
   useFocusFollows(draft.draft !== null, under);
 
-  const off = !form.monitor_enabled;
+  const nobody = hasNobody(form);
+  const off = !isWatched(form);
   const known = logins ?? [];
   const missing = logins ? loginProblem(form, known) : null;
   const wrong = said('monitor.snmp_credential_id');
@@ -86,12 +89,17 @@ export function MonitoringFields({
       <div className={styles.switchRow}>
         <Switch
           data-autofocus={(autoFocus && !focusLogin) || undefined}
-          checked={form.monitor_enabled}
+          checked={!off}
+          disabled={nobody}
           onChange={(event) => onChange({ monitor_enabled: event.target.checked })}
         >
           Monitor this device
         </Switch>
-        <p className={styles.switchHint}>Check regularly that it answers, and keep its history.</p>
+        <p className={styles.switchHint}>
+          {nobody
+            ? 'It has no address, so there is nobody to ask.'
+            : 'Check regularly that it answers, and keep its history.'}
+        </p>
       </div>
 
       <div className={styles.switchRow}>

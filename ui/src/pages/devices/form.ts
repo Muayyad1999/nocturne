@@ -11,8 +11,10 @@
 import type { Credential, DeviceInput, DeviceRow } from '@/api/types/core';
 import {
   hasInterval,
+  hasNobody,
   INTERVAL_S,
   intervalProblem,
+  isWatched,
   loginProblem,
   MAX_INTERVAL_S,
   MIN_INTERVAL_S,
@@ -203,9 +205,9 @@ export function usable(field: FormField, form: DeviceForm, simulated: boolean): 
       return form.transport !== 'none';
     case 'monitor.snmp_credential_id':
     case 'monitor.snmp_port':
-      return form.monitor_enabled && form.monitor_snmp && !simulated;
+      return isWatched(form) && form.monitor_snmp && !simulated;
     case 'monitor.interval_s':
-      return form.monitor_enabled && hasInterval(form);
+      return isWatched(form) && hasInterval(form);
   }
 }
 
@@ -223,7 +225,10 @@ export function problemsOf(
 ): Problems {
   const problems: Problems = {};
   const simulated = stored?.lab != null;
-  if (form.address.trim() === '' && !simulated) {
+  if (hasNobody(form)) {
+    // Every other device without a name is listed under its address.
+    if (form.name.trim() === '') problems.name = 'Give it a name: it has no address to be listed under.';
+  } else if (form.address.trim() === '' && !simulated) {
     problems.address =
       form.transport === 'serial'
         ? 'Type the name of the serial port, such as COM3.'
@@ -252,5 +257,5 @@ export function problemsOf(
 export function unreadable(stored: DeviceRow | null, logins: readonly Credential[]): boolean {
   if (!stored || stored.lab) return false;
   const monitored = monitoredOf(stored);
-  return monitored.monitor_enabled && loginProblem(monitored, logins) !== null;
+  return isWatched(monitored) && loginProblem(monitored, logins) !== null;
 }

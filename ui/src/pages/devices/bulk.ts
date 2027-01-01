@@ -7,7 +7,9 @@
 import type { Credential, DeviceBulkUpdateParams, DeviceRow } from '@/api/types/core';
 import { formatDuration } from '@/lib/format';
 import {
+  hasNobody,
   intervalProblem,
+  isWatched,
   loginProblem,
   monitoredOf,
   portProblem,
@@ -148,7 +150,7 @@ function after(device: DeviceRow, edits: Edits): Monitored {
 }
 
 function lacksLogin(monitored: Monitored, logins: readonly Credential[]): boolean {
-  return monitored.monitor_enabled && loginProblem(monitored, logins) !== null;
+  return isWatched(monitored) && loginProblem(monitored, logins) !== null;
 }
 
 export interface Consequences {
@@ -156,6 +158,8 @@ export interface Consequences {
   simulated: DeviceRow[];
   /** Devices the edit would leave switched on for SNMP with nothing to ask with. */
   unreadable: DeviceRow[];
+  /** Devices without an address, which stay unwatched whatever is switched on. */
+  nobody: DeviceRow[];
 }
 
 export function consequences(
@@ -166,6 +170,7 @@ export function consequences(
   const real = devices.filter((device) => device.lab == null);
   return {
     simulated: isAboutSnmp(edits) ? devices.filter((device) => device.lab != null) : [],
+    nobody: edits.monitor_enabled ? real.filter(hasNobody) : [],
     unreadable: real.filter(
       (device) =>
         lacksLogin(after(device, edits), logins) && !lacksLogin(monitoredOf(device), logins),

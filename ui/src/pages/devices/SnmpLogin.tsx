@@ -72,7 +72,11 @@ export interface SnmpDraftState {
   keep: () => Promise<Credential | null>;
 }
 
-export function useSnmpDraft(logins: readonly Credential[]): SnmpDraftState {
+/** `onMade` hears of every new login that was put into the vault. */
+export function useSnmpDraft(
+  logins: readonly Credential[],
+  onMade?: (login: Credential) => void,
+): SnmpDraftState {
   const [draft, setDraft] = useState<SnmpDraft | null>(null);
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState<RpcError | null>(null);
@@ -111,6 +115,7 @@ export function useSnmpDraft(logins: readonly Credential[]): SnmpDraftState {
         const kept = draft.of
           ? await update.mutateAsync({ id: draft.of.id, ...draftInput(draft) })
           : await create.mutateAsync(draftInput(draft));
+        if (!draft.of) onMade?.(kept);
         start(null);
         return kept;
       } catch (error) {

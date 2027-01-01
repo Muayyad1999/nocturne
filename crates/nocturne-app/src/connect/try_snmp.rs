@@ -74,6 +74,19 @@ struct Answer {
 /// The test of a device without a command line: what SNMP comes to, or word
 /// that there is nothing to log in to.
 pub(super) async fn whole_test(app: &App, device: &Device) -> ConnectionTest {
+    // A switch without management, a camera behind its recorder.
+    if device.address.is_empty() {
+        return ConnectionTest {
+            error: Some(
+                AppError::invalid(format!(
+                    "`{}` has no address, so there is nobody to ask",
+                    device.name
+                ))
+                .with_details(json!({"field": "address"})),
+            ),
+            ..ConnectionTest::default()
+        };
+    }
     match ask(app, device).await {
         Some(snmp) => ConnectionTest {
             ok: snmp.ok,

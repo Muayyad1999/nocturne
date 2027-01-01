@@ -35,6 +35,20 @@ export interface Monitored {
   interval_s: string;
 }
 
+/**
+ * Whether there is nobody to ask: a device that is only monitored may have no
+ * address, as a switch without management has none. The engine keeps one on
+ * the list and watches it in no way, whatever is switched on for it.
+ */
+export function hasNobody({ transport, address }: Pick<Monitored, 'transport' | 'address'>): boolean {
+  return transport === 'none' && address.trim() === '';
+}
+
+/** Whether it will be asked anything by itself. */
+export function isWatched(form: Monitored): boolean {
+  return form.monitor_enabled && !hasNobody(form);
+}
+
 // ------------------------------------------------------------- the login
 
 /** Whether a login holds something to ask a device with over SNMP. */
@@ -206,6 +220,7 @@ export type Check =
   | { by: 'nothing' };
 
 export function checkOf(form: Monitored, simulated: boolean): Check {
+  if (hasNobody(form)) return { by: 'nothing' };
   const login = simulated || form.transport !== 'none';
   // A simulated device has no agent, and the engine does not ask for one.
   const snmp = form.monitor_snmp && !simulated;

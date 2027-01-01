@@ -72,7 +72,7 @@ import {
 } from './device';
 import { DeviceDrawer } from './DeviceDrawer';
 import { InterfaceDrawer } from './InterfaceDrawer';
-import { checkOfDevice, monitoredOf, ownName, snmpLogin } from './monitoring';
+import { checkOfDevice, hasNobody, monitoredOf, ownName, snmpLogin } from './monitoring';
 import { PingAnswer, usePing } from './Ping';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
@@ -295,9 +295,13 @@ export default function DeviceDetail({ id }: { id: string }) {
     },
     {
       label: 'Monitoring',
-      value: data.monitor.enabled ? `Every ${formatDuration(data.monitor.interval_s * 1000)}` : 'Off',
+      value: hasNobody(data)
+        ? 'None: it has no address to ask'
+        : data.monitor.enabled
+          ? `Every ${formatDuration(data.monitor.interval_s * 1000)}`
+          : 'Off',
     },
-    ...(data.monitor.snmp && !data.lab
+    ...(data.monitor.snmp && !data.lab && !hasNobody(data)
       ? [
           {
             label: 'SNMP login',
@@ -348,9 +352,11 @@ export default function DeviceDetail({ id }: { id: string }) {
             loading={runTest.isPending || ping.running}
             disabled={check.by === 'nothing' || (check.by === 'ping' && !canPing)}
             title={
-              check.by === 'nothing'
-                ? 'Nothing is switched on for it that could be tried'
-                : undefined
+              hasNobody(data)
+                ? 'It has no address, so there is nobody to ask'
+                : check.by === 'nothing'
+                  ? 'Nothing is switched on for it that could be tried'
+                  : undefined
             }
             onClick={() => void onTest()}
           >

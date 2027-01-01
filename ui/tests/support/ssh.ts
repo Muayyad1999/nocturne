@@ -8,6 +8,7 @@ import type { Rpc } from './seed';
 
 export interface SshDevice {
   id: string;
+  port: number;
   /** Another key from now on, at the same address. */
   replace: () => Promise<void>;
 }
@@ -34,6 +35,7 @@ export async function sshDevice(rpc: Rpc, name: string): Promise<SshDevice> {
   });
   return {
     id: device.id,
+    port,
     async replace() {
       await rpc('labs.unexpose', { id: exposed.id });
       exposed = await expose(port);

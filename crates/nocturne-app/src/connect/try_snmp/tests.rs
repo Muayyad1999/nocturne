@@ -412,6 +412,25 @@ async fn what_is_missing_is_named_at_the_field_it_is_missing_from() {
         "{answer}"
     );
 
+    // Nobody can be asked who has no address.
+    let nowhere = app
+        .rpc(
+            "devices.create",
+            json!({"name": "ATTIC", "transport": "none", "monitor": {"snmp": true, "snmp_credential_id": login}}),
+        )
+        .await
+        .unwrap();
+    let answer = test(app, nowhere["id"].as_str().unwrap()).await;
+    assert_eq!(
+        (
+            answer["ok"].as_bool(),
+            &answer["snmp"],
+            &answer["failed_at"]
+        ),
+        (Some(false), &Value::Null, &Value::Null)
+    );
+    assert!(message(&answer["error"]).contains("no address"), "{answer}");
+
     // And with SNMP off there is nothing to log in to at all.
     app.rpc(
         "devices.update",

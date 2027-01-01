@@ -124,7 +124,7 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
   const size = plural(ids.length, 'device');
   const selected = (devices.data ?? []).filter(({ id }) => ids.includes(id));
   // Nothing is said about what the devices will lack until the logins are known.
-  const { simulated, unreadable } = consequences(selected, edits, credentials.data ?? []);
+  const { simulated, unreadable, nobody } = consequences(selected, edits, credentials.data ?? []);
   const lacking = credentials.data && !typed ? unreadable : [];
 
   const apply = async () => {
@@ -256,6 +256,12 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
             }
           />
         </ArmedRow>
+
+        {nobody.length > 0 && (
+          <p className={styles.nothing}>
+            {`${namesOf(nobody)} ${nobody.length === 1 ? 'has' : 'have'} no address, so there is nobody to ask: ${nobody.length === 1 ? 'it stays' : 'they stay'} unwatched.`}
+          </p>
+        )}
 
         <ArmedRow
           label="SNMP"

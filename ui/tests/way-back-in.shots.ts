@@ -40,6 +40,7 @@ let dataDir: string;
 const devices: Record<string, SshDevice> = {};
 
 const reach = (rpc: Rpc, name: string) => rpc('devices.test', { id: devices[name]!.id });
+const forget = (rpc: Rpc, name: string) => rpc('hostkeys.forget', { host: '127.0.0.1', port: devices[name]!.port });
 
 test.beforeAll(async () => {
   test.setTimeout(900_000);
@@ -185,19 +186,26 @@ for (const theme of THEMES) {
   test(`${THEME_FOLDER[theme]}: a host key that changed, and one nobody has confirmed`, async ({ page, request }) => {
     const rpc = rpcFor(request, backend);
     await rpc('vault.unlock', { password: MASTER });
+    // Each theme starts with every key known and none refused: what the one
+    // before left refused would be asked about first, in an order of its own.
+    for (const name of Object.keys(devices)) {
+      await forget(rpc, name);
+      await reach(rpc, name);
+    }
+    const changed = ['EDGE-1', LONG, 'EDGE-3'];
     await openApp(page, '/settings/security', { backend, theme });
-    // The second theme meets the keys as the first one left them: replaced, and refused.
-    const untouched = (await rpc<unknown[]>('hostkeys.refused')).length === 0;
-    await page.getByText(untouched ? 'No key is refused' : 'An unconfirmed key').waitFor();
+    await page.getByText('No key is refused').waitFor();
     await shoot(page, theme, 'security-unlocked');
-    for (const name of untouched ? ['EDGE-1', LONG, 'EDGE-3'] : []) await devices[name]!.replace();
+    for (const name of changed) await devices[name]!.replace();
 
     await reach(rpc, 'EDGE-1');
     const question = page.getByRole('dialog', { name: 'EDGE-1 shows another key than before' });
     await question.waitFor();
+    // One after the other: of two that are met at once the newer is asked first.
     await reach(rpc, LONG);
+    await question.getByRole('button', { name: /^1 more host waits/ }).waitFor();
     await reach(rpc, 'EDGE-3');
-    await question.getByRole('button', { name: /more hosts wait/ }).waitFor();
+    await question.getByRole('button', { name: /^2 more hosts wait/ }).waitFor();
     await atEverySize(page, theme, 'key-changed');
 
     await question.getByRole('textbox', { name: /to trust it$/ }).fill('EDGE-1');
@@ -214,6 +222,7 @@ for (const theme of THEMES) {
 
     await rpc('settings.set', { section: 'connections', value: { host_key_policy: 'strict' } });
     devices['SW-7'] ??= await sshDevice(rpcFor(calls, backend), 'SW-7');
+    await forget(rpc, 'SW-7');
     await reach(rpc, 'SW-7');
     await page.getByRole('button', { name: 'Look at it…', exact: true }).waitFor();
     await shoot(page, theme, 'security-refused');

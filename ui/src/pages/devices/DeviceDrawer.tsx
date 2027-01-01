@@ -29,6 +29,7 @@ import { destination } from '@/app/destinations';
 import { isBehindTheVault } from '@/app/wayBackIn';
 import { Button } from '@/design/Button';
 import { Combobox, type ComboboxOption } from '@/design/Combobox';
+import { confirm } from '@/design/Dialog';
 import { Drawer } from '@/design/Drawer';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
@@ -54,6 +55,7 @@ import {
 import {
   checkOf,
   draftTouched,
+  hasNobody,
   loginProblem,
   monitoredOf,
   ownName,
@@ -135,6 +137,8 @@ function OpenDrawer({
   const [newLogin, setNewLogin] = useState<LoginDraft | null>(null);
   /** Whether somebody tried to keep that login, which has to have a name for it. */
   const [askedToKeep, setAskedToKeep] = useState(false);
+  /** The logins that were put into the vault from here. */
+  const [made, setMade] = useState<readonly Credential[]>([]);
   /** Counts up to show the first thing that keeps the form from being saved. */
   const [reveal, setReveal] = useState(0);
   const formRef = useRef<HTMLDivElement>(null);
@@ -148,7 +152,7 @@ function OpenDrawer({
     invalidateOn: ['profiles.changed'],
   });
   const logins = credentials.data ?? null;
-  const snmp = useSnmpDraft(logins ?? []);
+  const snmp = useSnmpDraft(logins ?? [], (login) => setMade((before) => [...before, login]));
   const ping = usePing();
   const canPing = useHasMethod('probe.ping') === true;
 
@@ -164,6 +168,10 @@ function OpenDrawer({
     invalidates: ['credentials.'],
     errorToast: false,
   });
+  const takeOut = useRpcMutation<unknown, { id: string }>('credentials.delete', {
+    invalidates: ['credentials.'],
+    errorToast: 'The login was not taken out of the vault',
+  });
   const runTest = useRpcMutation<ConnectionTest, { id: string }>('devices.test', {
     errorToast: 'The test could not be run',
   });
@@ -177,10 +185,12 @@ function OpenDrawer({
     setStored(latest);
   }, [stored, latest]);
 
-  // Opened for how it is monitored: that part first, not the name.
+  // Opened for how it is monitored: that part first, not the name. Without an
+  // address there is nothing to set there yet.
+  const [opensAtAddress] = useState(() => hasNobody(form));
   useEffect(() => {
-    if (at === 'monitoring') monitoringRef.current?.scrollIntoView?.({ block: 'start' });
-  }, [at]);
+    if (at === 'monitoring' && !opensAtAddress) monitoringRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [at, opensAtAddress]);
 
   // The first field that is wrong takes the focus, wherever it is.
   useEffect(() => {
@@ -204,6 +214,7 @@ function OpenDrawer({
     create.isPending || update.isPending || createCredential.isPending || snmp.saving;
   const monitorOnly = form.transport === 'none';
   const serial = form.transport === 'serial';
+  const nobody = hasNobody(form);
   // Said and not refused: two sites behind jump hosts may use the same addresses.
   const typedAddress = form.address.trim();
   const sameAddress = devices.find(
@@ -282,6 +293,7 @@ function OpenDrawer({
     }
     try {
       const kept = await createCredential.mutateAsync(newLogin);
+      setMade((before) => [...before, kept]);
       edit({ credential_id: kept.id });
       typeLogin(null);
       return kept;
@@ -349,6 +361,24 @@ function OpenDrawer({
     }
   };
 
+  /**
+   * Closes the form. A login that was made in it and that no device uses in
+   * the end would stay in the vault, where nobody knows what it is for.
+   */
+  const leave = async (now = stored) => {
+    const used = new Set(
+      [now, ...devices].flatMap((each) =>
+        each ? [each.credential_id, each.monitor.snmp_credential_id] : [],
+      ),
+    );
+    const left = made.filter(({ id }) => !used.has(id) && logins?.some((login) => login.id === id));
+    if (left.length > 0 && (await confirm(aboutLeftLogins(left, now)))) {
+      // One that cannot be taken out is told as a toast, and keeps nobody here.
+      await Promise.allSettled(left.map(({ id }) => takeOut.mutateAsync({ id })));
+    }
+    onClose();
+  };
+
   const onSave = async () => {
     const saved = await save();
     if (!saved) return;
@@ -359,7 +389,7 @@ function OpenDrawer({
     if (missing && broken) {
       toast.warning(title, { description: `It still cannot be read over SNMP. ${missing}` });
     } else toast.success(title);
-    onClose();
+    await leave(saved);
   };
 
   const onTest = async (login: boolean) => {
@@ -382,14 +412,14 @@ function OpenDrawer({
   return (
     <Drawer
       open
-      onClose={onClose}
+      onClose={() => void leave()}
       size="lg"
       className={styles.drawer}
       title={stored ? `Edit ${stored.name}` : 'Add device'}
       description={editing ? whenItCounts(form) : whatFollows(form)}
       footer={
         <>
-          <Button onClick={onClose} disabled={saving}>
+          <Button onClick={() => void leave()} disabled={saving}>
             {editing ? 'Close' : 'Cancel'}
           </Button>
           <Button variant="primary" loading={saving} onClick={() => void onSave()}>
@@ -403,7 +433,12 @@ function OpenDrawer({
           <h4 className={styles.sectionTitle}>How to reach it</h4>
           <Field
             label="Name"
-            hint="What you will call it here. Left empty, the address is used."
+            required={nobody}
+            hint={
+              nobody
+                ? 'What you will call it here.'
+                : 'What you will call it here. Left empty, the address is used.'
+            }
             error={said('name')}
           >
             <Input
@@ -417,7 +452,7 @@ function OpenDrawer({
           <div className={monitorOnly ? undefined : styles.row}>
             <Field
               label={serial ? 'Serial port' : 'Address'}
-              required={!simulated}
+              required={!simulated && !monitorOnly}
               hint={
                 sameAddress ? (
                   <>
@@ -426,6 +461,8 @@ function OpenDrawer({
                   </>
                 ) : serial ? (
                   'COM3 or /dev/ttyUSB0'
+                ) : monitorOnly ? (
+                  'Hostname or IP address. Left empty for a switch without management: it is then on the list and not watched.'
                 ) : (
                   'Hostname or IP address'
                 )
@@ -433,6 +470,8 @@ function OpenDrawer({
               error={said('address')}
             >
               <Input
+                // Opened to have it watched: that starts with somewhere to ask.
+                data-autofocus={(at === 'monitoring' && nobody) || undefined}
                 mono
                 value={form.address}
                 placeholder={serial ? '/dev/ttyUSB0' : '10.0.0.1'}
@@ -455,6 +494,14 @@ function OpenDrawer({
               </Field>
             )}
           </div>
+          {stored && hasNobody(stored) && !nobody && monitorOnly && !form.monitor_enabled && (
+            <p className={styles.kept}>
+              <span>It was not watched, because it had no address.</span>
+              <Button size="sm" onClick={() => edit({ monitor_enabled: true })}>
+                Watch it from now on
+              </Button>
+            </p>
+          )}
           {!editing && !serial && <NoAddress />}
 
           <Field
@@ -706,7 +753,7 @@ function OpenDrawer({
                 Ping it
               </Button>
             )}
-            <p className={styles.testHint}>{checkHint(check, unsaved, editing, canPing)}</p>
+            <p className={styles.testHint}>{nobody ? 'It has no address, so there is nobody to ask.' : checkHint(check, unsaved, editing, canPing)}</p>
           </div>
           <div ref={answerRef} className={styles.answer}>
             {testing && <TestResultPending />}
@@ -737,8 +784,26 @@ function OpenDrawer({
   );
 }
 
+const NOBODY = 'Without an address nothing is asked of it: it is on the list, and not watched.';
+
+/** The question about logins that were made here and that nothing uses. */
+function aboutLeftLogins(left: readonly Credential[], stored: DeviceRow | null) {
+  const names = left.map(({ name }) => `“${name}”`).join(' and ');
+  const one = left.length === 1;
+  return {
+    title: `Keep the ${one ? 'login' : 'logins'} ${names}?`,
+    description: `${one ? 'It was' : 'They were'} made for this device, which ${
+      stored ? `does not use ${one ? 'it' : 'them'}` : 'was not added'
+    }. Nothing else uses ${one ? 'it' : 'them'} either.`,
+    confirmLabel: 'Take out of the vault',
+    cancelLabel: one ? 'Keep it' : 'Keep them',
+    tone: 'danger' as const,
+  };
+}
+
 /** What happens to a device once it is added, for somebody who is about to do it. */
 function whatFollows(form: DeviceForm): string {
+  if (hasNobody(form)) return NOBODY;
   if (!form.monitor_enabled) {
     return 'It is not monitored: Nocturne reads it only when you ask, or a schedule of yours does.';
   }
@@ -751,8 +816,9 @@ function whatFollows(form: DeviceForm): string {
 }
 
 /** From when on what is changed about a device counts. */
-function whenItCounts({ transport }: DeviceForm): string {
-  return transport === 'none'
+function whenItCounts(form: DeviceForm): string {
+  if (hasNobody(form)) return NOBODY;
+  return form.transport === 'none'
     ? 'Changes take effect the next time it is asked.'
     : 'Changes take effect on the next connection.';
 }
@@ -796,13 +862,14 @@ function NoAddress() {
       <summary className={styles.asideSummary}>What if it has no address?</summary>
       <div className={styles.asideBody}>
         <p>
-          A switch without management has no address, no web page and no SNMP. There is nothing to
-          add here, because nothing could ask it anything.
+          A switch without management has no address, no web page and no SNMP, so nothing can ask it
+          anything. To have it on the list all the same, choose “Monitor only” below, leave the
+          address empty and give it a name.
         </p>
         <p>
-          Put it on the map instead: “Links drawn by hand” on{' '}
+          What it is doing is seen on the map: “Links drawn by hand” on{' '}
           <Link to={destination('topology').path}>{destination('topology').label}</Link> draws it on
-          the port of the managed switch it hangs on, under any name you give it. That port is what
+          the port of the managed switch it hangs on. That port is what
           can be watched: whether the link is up, its traffic and its errors.
         </p>
         <p>
