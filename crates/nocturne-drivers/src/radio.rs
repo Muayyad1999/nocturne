@@ -30,6 +30,8 @@ mod check;
 mod operation;
 mod rows;
 mod schema;
+#[cfg(test)]
+mod section_tests;
 
 use std::ops::Range;
 
