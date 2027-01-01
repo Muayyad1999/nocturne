@@ -15,8 +15,8 @@ use nocturne_transport::{Connection, ConnectionInfo, Input, Output, TransportKin
 use parking_lot::Mutex;
 use serde_json::json;
 
-struct Simulator {
-    lab: Arc<Mutex<SimLab>>,
+pub struct Simulator {
+    pub lab: Arc<Mutex<SimLab>>,
 }
 
 #[async_trait::async_trait]

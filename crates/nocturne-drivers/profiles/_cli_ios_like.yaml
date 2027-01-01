@@ -51,6 +51,9 @@ cli:
     - '^Command rejected\b'
     - '^Command authorization failed'
     - '^startup-config is not present'
+    # A switch that takes its VLANs from another one; the prompt is the one of
+    # the VLAN all the same.
+    - '(?i)^VTP VLAN configuration not allowed\b'
   answers:
     - {prompt: '\[confirm\]\s*$', answer: ''}
     - {prompt: 'Destination filename \[[^\]]*\]\?\s*$', answer: ''}

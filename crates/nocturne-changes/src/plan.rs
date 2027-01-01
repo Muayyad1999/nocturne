@@ -193,21 +193,56 @@ fn validate_lines(
 /// Drop the commands that remove configuration, keeping the sections that
 /// still have something to do. This is what makes an `Intended` change
 /// additive: the configuration must be *present*, not exclusive.
-fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
-    let kept: Vec<&String> = commands
-        .iter()
-        .filter(|line| {
-            let lower = line.trim().to_ascii_lowercase();
-            !(lower.starts_with("no ")
-                || lower.starts_with("undo ")
-                || lower.starts_with("default interface ")
-                || lower.starts_with("delete ")
-                || lower.contains("switchport trunk allowed vlan remove "))
-        })
-        .collect();
-
-    // A section that has nothing left to do in it is not worth entering.
+///
+/// `running` is what the device has, `config` what has to be present.
+fn strip_removals(
+    commands: &[String],
+    running: &ConfigTree,
+    config: &ConfigTree,
+    syntax: Syntax,
+) -> Vec<String> {
     let leaves = |line: &str| matches!(line.trim(), "exit" | "quit" | "end" | "return");
+    let has = |tree: &ConfigTree, path: &[&str], line: &str| {
+        let path: Vec<&str> = path.iter().copied().chain([line]).collect();
+        tree.find(&path).is_some()
+    };
+    let mut open: Vec<&str> = Vec::new();
+    let mut kept: Vec<&String> = Vec::new();
+    for command in commands {
+        let line = command.trim();
+        let lower = line.to_ascii_lowercase();
+        if leaves(line) {
+            open.pop();
+            kept.push(command);
+            continue;
+        }
+        let removes = lower.starts_with("no ")
+            || lower.starts_with("undo ")
+            || lower.starts_with("default interface ")
+            || lower.starts_with("delete ")
+            || lower.contains("switchport trunk allowed vlan remove ")
+            // How a suspended VLAN is no longer one: nobody asked for that by
+            // not saying that it is suspended (`asked_anyway`).
+            || lower == "state active"
+            // `aaa new-model` takes back the `no aaa new-model` a device
+            // prints. That `config` does not repeat the one does not ask for
+            // the other, and where it does ask, once is enough.
+            || (has(running, &open, &format!("no {line}"))
+                && (!has(config, &open, line) || (open.is_empty() && kept.contains(&command))));
+        if removes {
+            continue;
+        }
+        if hier::opens_section(line, syntax) {
+            if !hier::opens_nested(line, syntax) {
+                open.clear();
+            }
+            open.push(line);
+        }
+        kept.push(command);
+    }
+
+    // A section that has nothing left to do in it is not worth entering,
+    // unless entering it is what makes it: `vlan 40` has no other line.
     let mut out: Vec<String> = Vec::new();
     let mut index = 0;
     while index < kept.len() {
@@ -229,7 +264,8 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
             body += 1;
             end += 1;
         }
-        if body > 0 {
+        let made = !hier::opens_nested(line, syntax) && !has(running, &[], line.trim());
+        if body > 0 || made {
             out.push(line.clone());
             index += 1;
             continue;
@@ -237,6 +273,36 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
         index = end;
         if index < kept.len() && matches!(kept[index].trim(), "exit" | "quit") {
             index += 1;
+        }
+    }
+    out
+}
+
+/// What an additive configuration asks for that remediation leaves out, because
+/// a device that has it prints nothing: `state active` in a VLAN is the same
+/// as no such line, and still makes a suspended one active again. Asked for
+/// and not so yet, it is sent as it was written.
+fn asked_anyway(running: &str, config: &str, commands: &[String], syntax: Syntax) -> Vec<String> {
+    let (mut tree, _) = predict(running, commands, syntax);
+    let mut section: Option<&str> = None;
+    let mut out = Vec::new();
+    for raw in config.lines() {
+        let line = raw.trim();
+        if !raw.starts_with(char::is_whitespace) {
+            section = hier::opens_section(line, syntax).then_some(line);
+        }
+        let within = section.filter(|open| *open != line);
+        if !hier::is_said_anyway(within, line) {
+            continue;
+        }
+        let sent: Vec<String> = match within {
+            Some(open) => vec![open.to_string(), line.to_string(), "exit".to_string()],
+            None => vec![line.to_string()],
+        };
+        let before = tree.render();
+        tree.apply(&sent, syntax);
+        if tree.render() != before {
+            out.extend(sent);
         }
     }
     out
@@ -278,6 +344,7 @@ pub async fn plan_on(
     // What the change is about, which the device may not print all of.
     let running = read.whole();
     let Running { printed, apart } = read;
+    let keeps_apart = platform.profile.config.apart.as_ref();
     hide.learn(&running);
     match intent {
         Intent::Lines { lines } => hide.learn_lines(lines),
@@ -293,12 +360,7 @@ pub async fn plan_on(
 
     let mut warnings: Vec<String> = Vec::new();
     // Named only where it is needed below: what this device does not print.
-    let kept_apart = platform
-        .profile
-        .config
-        .apart
-        .as_ref()
-        .filter(|_| apart.is_some());
+    let kept_apart = keeps_apart.filter(|_| apart.is_some());
     if let Some(spec) = kept_apart {
         warnings.push(format!(
             "`{}` shows no {what} in its running configuration, so Nocturne reads them on their own, before the change and after it. Only what that shows of them is checked, and can be put back.",
@@ -307,13 +369,26 @@ pub async fn plan_on(
         ));
     }
     let (mut commands, unknown) = match intent {
-        Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
+        Intent::Lines { lines } => {
+            validate_lines(&apart::as_read(&platform, lines.clone()), syntax, &hide)?
+        }
         Intent::Intended {
             config,
             exact,
             apart,
         } => {
-            let config = apart::whole(config, apart.as_deref());
+            let config = apart::config_as_read(&platform, config);
+            let untold = exact
+                .then(|| apart::with_untold(&platform, &config, apart.as_deref(), &running))
+                .flatten();
+            if let (Some(_), Some(spec)) = (&untold, keeps_apart) {
+                warnings.push(format!(
+                    "`{}` shows its {what} in its running configuration now, and the configuration this goes back to was written without them: which there were is not known. They stay as they are.",
+                    device.name,
+                    what = spec.what
+                ));
+            }
+            let config = untold.unwrap_or_else(|| apart::whole(&config, apart.as_deref()));
             let remediation = hier::remediate(&running, &config, syntax);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
@@ -327,7 +402,15 @@ pub async fn plan_on(
             let commands = if *exact {
                 remediation.commands
             } else {
-                strip_removals(&remediation.commands, syntax)
+                let mut commands = strip_removals(
+                    &remediation.commands,
+                    &ConfigTree::parse(&running, syntax),
+                    &ConfigTree::parse(&config, syntax),
+                    syntax,
+                );
+                let asked = asked_anyway(&running, &config, &commands, syntax);
+                commands.extend(asked);
+                commands
             };
             (commands, Vec::new())
         }
@@ -362,13 +445,26 @@ pub async fn plan_on(
         )));
     }
 
+    // It is there whatever the change does, and seen in no configuration: made,
+    // it would be missing afterwards, and given another name, nobody would see
+    // that it kept it when the change was undone.
+    if let Some(spec) = keeps_apart
+        && let Some(line) = apart::fixed(&platform, &commands)
+    {
+        return Err(AppError::invalid(format!(
+            "`{}` is about one of the {} that every device of this type has and that no configuration of it shows, so what this change did to it could be neither checked nor undone. Leave it out of this change.",
+            hide.line(&line),
+            spec.what
+        )));
+    }
+
     // Sent, the line would be missing after the change whatever the device made
     // of it; and undoing it would take it away where it had been there before.
     if let Some(spec) = kept_apart
         && let Some((line, section)) = apart::unseen(&platform, &commands)
     {
         return Err(AppError::invalid(format!(
-            "`{}` in `{section}` could be neither checked nor undone on `{}`: its running configuration shows no {}, and what is read of them on its own says nothing about such a line. Leave it out of this change, and configure it by hand.",
+            "`{}` in `{section}` could be neither checked nor undone on `{}`: its running configuration shows no {}, and what is read of them on its own says nothing about such a line. Leave it out of this change, and configure it by hand. If it is not meant for `{section}`, put an `exit` in front of it.",
             hide.line(line),
             device.name,
             spec.what
@@ -1082,7 +1178,15 @@ mod tests {
             "no vlan 20",
         ]);
         assert_eq!(
-            strip_removals(&commands, Syntax::Ios),
+            strip_removals(
+                &commands,
+                &ConfigTree::parse(
+                    "interface GigabitEthernet0/1\ninterface GigabitEthernet0/2\n description x\nvlan 20\n",
+                    Syntax::Ios
+                ),
+                &ConfigTree::parse("vlan 30\n name Voice\n", Syntax::Ios),
+                Syntax::Ios
+            ),
             vec![
                 "vlan 30",
                 "name Voice",
@@ -1091,6 +1195,31 @@ mod tests {
                 "switchport trunk allowed vlan add 30",
                 "exit",
             ]
+        );
+    }
+
+    /// A device prints some things it does not do: `no aaa new-model`, `no ip
+    /// address`. A configuration that only had to be present, and did not
+    /// repeat them, switched AAA on.
+    #[test]
+    fn additive_intent_takes_back_no_negation_and_makes_a_section_without_lines() {
+        let running = "no aaa new-model\nno ip http server\ninterface Vlan1\n no ip address\n shutdown\nvlan 20\n";
+        let additive = |config: &str| {
+            strip_removals(
+                &hier::remediate(running, config, Syntax::Ios).commands,
+                &ConfigTree::parse(running, Syntax::Ios),
+                &ConfigTree::parse(config, Syntax::Ios),
+                Syntax::Ios,
+            )
+        };
+        assert_eq!(
+            additive("interface Vlan1\n description x\n"),
+            ["interface Vlan1", "description x", "exit"]
+        );
+        assert_eq!(additive("ip http server\n"), ["ip http server"]);
+        assert_eq!(
+            additive("vlan 20\nvlan 40,41\n"),
+            ["vlan 40", "exit", "vlan 41", "exit"]
         );
     }
 }

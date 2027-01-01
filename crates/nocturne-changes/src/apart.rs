@@ -18,10 +18,12 @@
 //! collector as well, and from planning to undoing the change is about the two
 //! together. What is stored as a version stays what the device printed.
 
+use std::collections::BTreeSet;
+
 use nocturne_app::connect::Cli;
 use nocturne_app::{App, profiles};
 use nocturne_drivers::collect::{Collector, Runner};
-use nocturne_drivers::hier;
+use nocturne_drivers::hier::{self, ConfigTree};
 use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::{CliSession, DriverError};
 
@@ -56,6 +58,87 @@ pub fn whole(printed: &str, apart: Option<&str>) -> String {
         }
         _ => printed.to_string(),
     }
+}
+
+/// Typed lines with those that open such a section written as the device reads
+/// them: `no vlan  30` removes VLAN 30, and was a line about nothing here.
+pub fn as_read(platform: &Platform, lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|line| {
+            if platform.is_apart(line.trim()) {
+                line.split_whitespace().collect::<Vec<_>>().join(" ")
+            } else {
+                line
+            }
+        })
+        .collect()
+}
+
+/// The same of a configuration, where only a line that is not indented opens a
+/// section.
+pub fn config_as_read(platform: &Platform, config: &str) -> String {
+    let lines = config.lines().map(|line| {
+        if line.starts_with(char::is_whitespace) {
+            line.to_string()
+        } else {
+            as_read(platform, vec![line.to_string()]).remove(0)
+        }
+    });
+    let mut out = lines.collect::<Vec<_>>().join("\n");
+    if config.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// The first line of a change about a section that every such device has and no
+/// configuration speaks of.
+pub fn fixed(platform: &Platform, commands: &[String]) -> Option<String> {
+    hier::one_vlan_at_a_time(commands)
+        .into_iter()
+        .map(|line| line.trim().to_string())
+        .find(|line| platform.is_fixed(line))
+}
+
+/// The configuration a device is to have exactly, with what it prints now and
+/// `config` does not say: `None` where `config` says all there is to say.
+///
+/// A switch that is set to print its VLANs prints every one it has. In a
+/// configuration from before that they are not none, they are unknown; taken
+/// for none, going back to it removed them all.
+pub fn with_untold(
+    platform: &Platform,
+    config: &str,
+    apart: Option<&str>,
+    running: &str,
+) -> Option<String> {
+    if apart.is_some() || platform.prints_apart(config) || !platform.prints_apart(running) {
+        return None;
+    }
+    // Where the lines that decide whether they are printed are the same, they
+    // would have been.
+    let decided = |text: &str| -> BTreeSet<String> {
+        text.lines()
+            .filter(|line| platform.moves_apart(line))
+            .map(|line| line.trim().to_string())
+            .collect()
+    };
+    if decided(config) == decided(running) {
+        return None;
+    }
+    let mut kept = ConfigTree::parse(running, platform.profile.config.syntax);
+    kept.roots
+        .retain(|section| platform.prints_apart(&section.text));
+    Some(whole(config, Some(&kept.render())))
+}
+
+/// A printed configuration without what the device may keep apart.
+pub fn without(platform: &Platform, printed: &str) -> String {
+    let mut rest = ConfigTree::parse(printed, platform.profile.config.syntax);
+    rest.roots
+        .retain(|section| !platform.prints_apart(&section.text));
+    rest.render()
 }
 
 /// Whether a change is about something the device may keep apart.

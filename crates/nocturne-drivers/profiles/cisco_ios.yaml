@@ -100,12 +100,19 @@ config:
     what: VLANs
     lines: ['^vlan \d']
     moved_by: ['^vtp mode\b']
+    # "VLAN IDs 1 and 1002 to 1005 are automatically created and cannot be
+    # removed" (the same guide), and a configuration never has them.
+    fixed: ['^vlan (?:1|100[2-5])$']
     collect: vlans
+    # So a table without the first or the last of them is not the whole table.
+    always: [id == 1, id == 1005]
     # No configuration speaks of the ones every switch has.
     when: id > 1 and id not in [1002, 1003, 1004, 1005]
     write:
       - "'vlan ' ~ id"
-      - "' name ' ~ name if name is not matching('^VLAN0*' ~ id ~ '$')"
+      # A VLAN without a name of its own is called VLAN0040. VLAN40 is a name
+      # somebody gave it.
+      - "' name ' ~ name if name != 'VLAN%04d'|format(id)"
       - "' state suspend' if status is matching('^sus')"
       - "' shutdown' if status is matching('/lshut$')"
     # Of the rest (`remote-span`, a private VLAN) `show vlan` says something in
@@ -251,13 +258,37 @@ collect:
       optional: true
 
   vlans:
+    # The bundled template takes the first word of a name for the name, and the
+    # second for the status: a VLAN learned from another switch can have blanks
+    # in its name. What the status can be is known, so it ends the name.
     - command: show vlan
-      parser: {ntc: auto}
+      parser:
+        textfsm: |
+          Value Required VLAN_ID (\d+)
+          Value VLAN_NAME (\S(?:.*\S)?)
+          Value STATUS ((?:act|sus)[a-z/]*)
+          Value List PORTS (\S.*\S|\S)
+
+          Start
+            ^VLAN\s+Name\s+Status\b -> Vlans
+
+          Vlans
+            ^\d+ -> Continue.Record
+            ^${VLAN_ID}\s+${VLAN_NAME}\s+${STATUS}\s*$$
+            ^${VLAN_ID}\s+${VLAN_NAME}\s+${STATUS}\s+${PORTS}\s*$$
+            ^\s*$$
+            # The ports of a VLAN, continued.
+            ^\s+${PORTS}\s*$$
+            ^[-\s]+$$
+            ^VLAN\s+Type\b -> Done
+            ^. -> Error
+
+          Done
       map:
         id: VLAN_ID
         name: VLAN_NAME
         status: STATUS
-        interfaces: INTERFACES
+        interfaces: PORTS | join(',') | replace(' ', '') | split(',') | select | list
 
   mac_table:
     - command: show mac address-table
