@@ -18,6 +18,7 @@ use nocturne_app::{App, AppError, AppResult, Router, util};
 use nocturne_netprobe::local::Neighbour;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 use crate::db;
 use crate::identify::{self, Consoles, Context, Known, Neighbours};
