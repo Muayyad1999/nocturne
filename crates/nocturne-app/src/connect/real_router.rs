@@ -192,25 +192,55 @@ async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
     admin.close().await;
 
     // Arabic is typed and shown in the prompt as escapes, six characters a
-    // letter; `?` is a help key on version 6 and typed as an escape too. But
-    // it is shown as it is, and the driver then does not know the new prompt
-    // for the one it asked for: that session ends in a timeout.
-    let arabic = "\\D9\\85".repeat(21);
-    for name in ["Core @ Site 2", "q\\3Fx", arabic.as_str()] {
+    // letter; `?` is a help key on version 6 and typed as an escape too, but
+    // shown as it is. And a name may hold all that a prompt is made of.
+    let arabic = r"\D9\85".repeat(21);
+    let longest = "[2345678901234567890123456789012345678901234567890123456789012]>";
+    for (name, shown) in [
+        ("Core @ Site 2", "Core @ Site 2"),
+        (r"q\3Fx", "q?x"),
+        (arabic.as_str(), arabic.as_str()),
+        ("reboot? [y/N] no", "reboot? [y/N] no"),
+        ("x [y/N]:", "x [y/N]:"),
+        ("a] > b", "a] > b"),
+        ("[admin@b] >", "[admin@b] >"),
+        ("] >", "] >"),
+        (r#"a@b/c \"d\" \\ e;#"#, r#"a@b/c "d" \ e;#"#),
+        ("x", "x"),
+        (longest, longest),
+    ] {
         let mut admin = real.sign_in("admin").await;
-        let renamed = admin
-            .session()
-            .exec(&format!("/system identity set name=\"{name}\""))
-            .await;
-        eprintln!("renamed to {name}: {renamed:?}");
+        // The session that renames the router goes on with it.
+        quietly(&mut admin, &format!("/system identity set name=\"{name}\"")).await;
+        assert_eq!(admin.hostname(), shown);
         let mut next = real.sign_in("admin").await;
         eprintln!("{name}: prompt {:?}", next.session().prompt());
-        assert_eq!(next.hostname(), name.replace("\\3F", "?"));
-        let identity = exec(&mut next, "/system identity print").await;
-        assert!(identity.output.contains("name: "), "{identity:?}");
+        assert_eq!(next.hostname(), shown);
+        // Output that holds the very prompt, and others', is output.
+        let prompt = format!("[admin@{}] >", name.replace('?', "\\3F"));
+        for session in [&mut admin, &mut next] {
+            let identity = exec(session, "/system identity print").await;
+            assert!(identity.output.contains("name: "), "{identity:?}");
+            let said = exec(
+                session,
+                &format!(":put \"one\\r\\n{prompt} \\r\\n[noc@edge] > \\r\\n{prompt} two\""),
+            )
+            .await;
+            let rows: Vec<&str> = said.output.lines().map(str::trim_end).collect();
+            assert_eq!(rows.len(), 4, "{said:?}");
+            assert_eq!((rows[0], rows[2]), ("one", "[noc@edge] >"));
+            // (`:put` prints the bytes of Arabic, the prompt their escapes.)
+            if name != arabic {
+                let prompt = format!("[admin@{shown}] >");
+                assert_eq!(
+                    (rows[1], rows[3]),
+                    (prompt.as_str(), format!("{prompt} two").as_str())
+                );
+            }
+            quietly(session, "/log info \"x\"").await;
+        }
         next.close().await;
         admin.close().await;
-        assert!(renamed.is_ok() || name.contains("\\3F"), "{renamed:?}");
     }
     // Nobody has to know its type first, whatever it is called.
     let (app, id) = real.device("admin", "").await;
@@ -247,6 +277,33 @@ async fn a_real_router_is_read_whatever_it_and_its_user_are_called() {
         refused.message.contains("`nobody+ct511w4098h`"),
         "{refused:?}"
     );
+}
+
+/// Says how long it takes, and is only of use beside the same numbers of
+/// another state of the program on the same machine.
+#[tokio::test]
+#[ignore = "needs a real RouterOS to sign in to, see the head of the file"]
+async fn a_login_to_a_real_router_and_ten_reads_are_timed() {
+    let real = Real::from_environment();
+    let (app, id) = real.device("admin", "mikrotik_routeros").await;
+    let (mut logins, mut reads) = (Vec::new(), Vec::new());
+    for _ in 0..8 {
+        let started = Instant::now();
+        let mut session = cli(&app, &id, CliOptions::default()).await.unwrap();
+        logins.push(started.elapsed());
+        let started = Instant::now();
+        for _ in 0..5 {
+            for command in ["/system identity print", "/ip address print detail"] {
+                session.read(command).await.unwrap();
+            }
+        }
+        reads.push(started.elapsed());
+        session.close().await;
+    }
+    logins.sort();
+    reads.sort();
+    eprintln!("TIMED login {:?}, least {:?}", logins[4], logins[0]);
+    eprintln!("TIMED ten reads {:?}, least {:?}", reads[4], reads[0]);
 }
 
 #[tokio::test]

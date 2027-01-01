@@ -334,6 +334,8 @@ async fn a_question_that_reads_like_the_command_is_answered_or_ends_in_an_error(
 
     // One that shows nothing of what is typed: this may be its question or
     // an echo cut off. Nothing is typed on a guess, and nobody waits for ever.
+    // (The empty line before it was typed at the prompt, to ask whether that
+    // was all of the answer to the first command.)
     let (mut session, seen) = session_as(
         profile("{}"),
         Habits {
@@ -352,7 +354,7 @@ async fn a_question_that_reads_like_the_command_is_answered_or_ends_in_an_error(
     );
     assert_eq!(
         String::from_utf8(typed(&seen).0).unwrap(),
-        format!("configure terminal\n{line}\n")
+        format!("configure terminal\n\n{line}\n")
     );
 }
 

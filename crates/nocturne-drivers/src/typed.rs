@@ -357,6 +357,44 @@ impl Typing {
         Ok(out)
     }
 
+    /// What the console makes of the escapes in `text`, as far as it can be
+    /// shown in plain letters: `q\3F` is `q?`, `\"` is `"`. Bytes of other
+    /// letters stay as they are, which is how such a console shows them.
+    pub(crate) fn as_read(&self, text: &str) -> String {
+        if !self.byte_escapes {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('\\') {
+            out.push_str(&rest[..at]);
+            rest = &rest[at..];
+            let byte = rest
+                .get(1..3)
+                .filter(|digits| digits.bytes().all(|digit| digit.is_ascii_hexdigit()))
+                .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+            let taken = match byte {
+                Some(byte) if byte.is_ascii_graphic() || byte == b' ' => {
+                    out.push(byte as char);
+                    3
+                }
+                Some(_) => {
+                    out.push_str(&rest[..3]);
+                    3
+                }
+                // The letter behind the backslash, whatever it is.
+                None => {
+                    let letter = rest[1..].chars().next();
+                    out.extend(letter);
+                    1 + letter.map_or(0, char::len_utf8)
+                }
+            };
+            rest = &rest[taken..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     /// Whether `text` can be typed (see [`Typing::keys`]).
     pub fn check(&self, text: &str, banners: bool) -> Result<(), Box<Untypable>> {
         self.keys(text, banners).map(|_| ())

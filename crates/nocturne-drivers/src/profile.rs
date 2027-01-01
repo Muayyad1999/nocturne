@@ -1234,6 +1234,51 @@ impl Platform {
             .map(|host| host.as_str())
     }
 
+    /// The name a prompt line shows, where the prompt names the user too
+    /// (the `user` group): `[noc@corp@core] >` is `corp@core` to the user
+    /// `noc` and `core` to `noc@corp`, and only who signed in can tell.
+    pub(crate) fn prompt_name<'a>(&self, line: &'a str, user: Option<&str>) -> Option<&'a str> {
+        let caps = self.prompt.captures(line)?;
+        let host = caps.name("host")?;
+        let Some(shown) = caps.name("user") else {
+            return Some(host.as_str().trim());
+        };
+        // Without the options the device took off the name (`admin+ct80w`).
+        let user = user.map(|user| {
+            let mark = self.profile.cli.login.username_suffix.chars().next();
+            match mark.filter(|mark| !mark.is_alphanumeric()) {
+                Some(mark) => user.split(mark).next().unwrap_or_default(),
+                None => user,
+            }
+        });
+        let whole = line.get(shown.start()..host.end()).unwrap_or_default();
+        Some(
+            user.filter(|user| !user.is_empty())
+                .and_then(|user| whole.strip_prefix(user)?.strip_prefix('@'))
+                .filter(|name| !name.is_empty())
+                .unwrap_or(host.as_str())
+                .trim(),
+        )
+    }
+
+    /// Whether a line can be the beginning of a prompt that is still being
+    /// drawn, somewhere inside the brackets that hold the device's name.
+    pub(crate) fn is_inside_prompt(&self, line: &str) -> bool {
+        line.trim_start().starts_with('[')
+            && !self.is_prompt(line)
+            && ["] >", "]>", "]$", "]#"]
+                .iter()
+                .any(|rest| self.is_prompt(&format!("{line}{rest}")))
+    }
+
+    /// Whether `name` can be what the text `typed` called the device, as its
+    /// prompt would show it: as it stands, or with the escapes of a quoted
+    /// string read.
+    pub(crate) fn may_be_called(&self, name: &str, typed: &str) -> bool {
+        !name.is_empty()
+            && (typed.contains(name) || self.profile.cli.typing.as_read(typed).contains(name))
+    }
+
     /// Whether a prompt line belongs to configuration mode.
     pub fn is_config_prompt(&self, line: &str) -> bool {
         self.config_prompt

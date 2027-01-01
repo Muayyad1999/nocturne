@@ -23,7 +23,24 @@ exec:
   - '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] <SAFE> /ip address> '
   # The same router signed in to without the login options, in 80 columns.
   - '<\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > '
+  # Names that RouterOS 7.16.2 (CHR) took and showed on 1 January 2027.
+  - '[admin@reboot? [y/N] no] > '
+  - '[admin@a] > b] > '
+  - '[admin@[admin@b] >] > '
+  - '[admin@x [y/N]:] > '
+  - '[admin@a@b/c "d" \ $e;#] > '
+  - '[admin@1234567890123456789012345678901234567890123456789012345678901234] > '
+  - '[admin@ lead and trail ] > '
+  - '[admin@] >] > '
+  - '[admin@] >] /ip/address> '
+  - '[admin@<x> <SAFE>] > '
+  - '[admin@Core Router 1 of Site 2, rack 12] > '
 not_prompts:
+  - '[admin@12345678901234567890123456789012345678901234567890123456789012345] > '  # no identity is that long
+  - '[admin@a [y/N]:'                          # a name that is still being drawn
+  - ';;; xrn[admin@MikroTik] > rny'            # a comment, as /ip address print shows it
+  - '      ;;; [admin@MikroTik] > '             # and as print detail does
+  - ' 12:40:27 script,info [admin@MikroTik] > hello'
   # Everything below is ordinary output of the commands this profile runs.
   - "Flags: X - disabled, I - invalid, D - dynamic"
   - " 0   address=1.2.3.6/30 network=1.2.3.4 interface=ether1 actual-interface=ether1"
@@ -57,3 +74,8 @@ hosts:
   "[noc@corp@core-rtr] <SAFE> /ip address> ": core-rtr
   "[admin@Core @ Site 2] > ": Core @ Site 2
   '[admin@\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85] > ': '\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85\D9\85'
+  '[admin@reboot? [y/N] no] > ': 'reboot? [y/N] no'
+  '[admin@a] > b] > ': 'a] > b'
+  '[admin@[admin@b] >] > ': '[admin@b] >'
+  '[admin@] >] /ip/address> ': '] >'
+  '[admin@<x> <SAFE>] > ': '<x> <SAFE>'

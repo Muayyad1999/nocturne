@@ -8,6 +8,12 @@
 //! line, a tab completes the word before it, and a line that is full takes no
 //! more letters.
 
+// Each test program uses a part of this.
+#![allow(dead_code)]
+
+pub mod line;
+pub mod router;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -178,7 +184,6 @@ pub fn console(habits: Habits) -> (Console, Arc<Mutex<Seen>>) {
 }
 
 impl Console {
-    #[allow(dead_code)]
     pub fn dribbling(mut self) -> Console {
         self.dribble = true;
         self
@@ -217,11 +222,12 @@ impl Console {
             return;
         }
         if self.habits.redraws {
-            // In one piece: a prompt that came alone would be taken for the end
-            // of the answer.
-            let prompt = self.habits.prompts[usize::from(self.config)];
-            let drawn = [b"\r", prompt.as_bytes(), &self.line].concat();
-            self.emit(&drawn);
+            // The prompt comes in a piece of its own, and then looks like the
+            // end of the answer.
+            self.emit(b"\r");
+            self.prompt();
+            let line = self.line.clone();
+            self.emit(&line);
         } else {
             self.emit(&[byte]);
         }

@@ -35,6 +35,18 @@ exec:
   - "C:\\>"                                 # Nocturne's lab hosts
   - "PS C:\\Users\\admin> "
   - "2960X-48-Stack#"
+  # Names that RouterOS 7.16.2 (CHR) took and showed on 1 January 2027.
+  - '[admin@reboot? [y/N] no] > '
+  - '[admin@a] > b] > '
+  - '[admin@[admin@b] >] > '
+  - '[admin@x [y/N]:] > '
+  - '[admin@a@b/c "d" \ $e;#] > '
+  - '[admin@1234567890123456789012345678901234567890123456789012345678901234] > '
+  - '[admin@ lead and trail ] > '
+  - '[admin@] >] > '
+  - '[admin@] >] /ip/address> '
+  - '[admin@<x> <SAFE>] > '
+  - '[admin@Core Router 1 of Site 2, rack 12] > '
 not_prompts:
   - "Password: "
   - "login: "

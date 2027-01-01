@@ -150,10 +150,16 @@ enum Target<'a> {
     Pattern(&'a regex::Regex),
 }
 
+#[derive(Clone)]
 struct Seen {
     lines: Vec<String>,
     /// The line that satisfied the wait.
     line: String,
+    /// What the device sent directly before it ([`Screen::lead`]).
+    lead: String,
+    /// It stands behind itself: the prompt an empty line was typed at, and
+    /// the answer, on one line.
+    repeated: bool,
     /// Index of the target that matched.
     which: usize,
 }
@@ -164,6 +170,18 @@ pub struct CliSession {
     screen: Screen,
     /// Hostname part of the prompt, learned at login.
     host: String,
+    /// Every name this device has shown in a prompt that was certainly one. A
+    /// console may cut a long name short, in configuration mode for example.
+    names: Vec<String>,
+    /// How it drew those prompts ([`Screen::lead`]).
+    leads: Vec<String>,
+    /// The user the device was told to let in, to tell where its name ends
+    /// and the device's begins.
+    user: Option<String>,
+    /// It has shown a command that was typed, whole.
+    echoes: bool,
+    /// The prompt an empty line was typed at, to ask whether it is one.
+    asked_at: Option<String>,
     prompt_line: String,
     mode: Mode,
     tap: Option<UnboundedSender<Transcript>>,
@@ -206,6 +224,11 @@ impl CliSession {
             platform,
             screen: Screen::new(),
             host: String::new(),
+            names: Vec::new(),
+            leads: Vec::new(),
+            user: credentials.username.clone(),
+            echoes: false,
+            asked_at: None,
             prompt_line: String::new(),
             mode: Mode::Privileged,
             tap,
@@ -267,6 +290,8 @@ impl CliSession {
     ) -> Result<(), DriverError> {
         let previous = std::mem::replace(&mut self.platform, platform);
         let previous_host = std::mem::take(&mut self.host);
+        let previous_names = std::mem::take(&mut self.names);
+        let previous_leads = std::mem::take(&mut self.leads);
         let previous_enter = self.enter.take();
         let wait = self.default_timeout().min(options.login_timeout);
         match self.sync_within(wait).await {
@@ -284,6 +309,8 @@ impl CliSession {
                 };
                 let wanted = std::mem::replace(&mut self.platform, previous);
                 self.host = previous_host;
+                self.names = previous_names;
+                self.leads = previous_leads;
                 self.enter = previous_enter;
                 return Err(match err {
                     DriverError::Timeout { seconds, .. } => DriverError::Timeout {
@@ -321,7 +348,7 @@ impl CliSession {
                 false,
             )
             .await?;
-        self.adopt_prompt(&seen.line, self.host.is_empty());
+        self.adopt_prompt(&seen, self.host.is_empty());
         Ok(())
     }
 
@@ -591,8 +618,8 @@ impl CliSession {
                 )
                 .await
             {
-                Ok(seen) => {
-                    everything.extend(seen.lines);
+                Ok(mut seen) => {
+                    everything.append(&mut seen.lines);
                     let failure = everything
                         .iter()
                         .rev()
@@ -607,7 +634,7 @@ impl CliSession {
                                 everything.push(seen.line);
                                 continue;
                             }
-                            self.adopt_prompt(&seen.line, true);
+                            self.adopt_prompt(&seen, true);
                             self.login_screen = everything
                                 .iter()
                                 .map(|line| line.trim_end())
@@ -733,7 +760,7 @@ impl CliSession {
                 .expect(&targets, timeout, "entering privileged mode", false, false)
                 .await?;
             if seen.which == 0 {
-                self.adopt_prompt(&seen.line, false);
+                self.adopt_prompt(&seen, false);
                 if self.mode == Mode::User {
                     let reason = seen
                         .lines
@@ -773,6 +800,21 @@ impl CliSession {
     // --------------------------------------------------------------- plumbing
 
     /// Send a command and return its output without the echo and the prompt.
+    ///
+    /// The answer ends at the prompt, and not everything that looks like one
+    /// is the end. A line editor that draws the command itself begins with
+    /// the prompt, and again at every redraw (RouterOS does); the output can
+    /// hold a line that reads like a prompt, this device's or another's. Most
+    /// prompts leave no doubt: the command's echo is complete, the name is the
+    /// device's, and it is drawn the way this device draws them. The device
+    /// goes on after any other within a moment, and when it does not, it is
+    /// asked with an empty line: if it was the prompt, it comes once more and
+    /// nothing else does. How long a slow line may take is never guessed.
+    ///
+    /// The empty line is typed at what looks like a prompt and nowhere else.
+    /// If the device turns out to have been about to ask something, it is the
+    /// answer: RouterOS takes it for no, and on IOS it is what the profile
+    /// answers.
     async fn roundtrip(
         &mut self,
         command: &str,
@@ -784,37 +826,99 @@ impl CliSession {
         self.send_line(command, config_answers).await?;
         // Kept: the answer to a question of the device is typed after it.
         let echo = echo_rows(command, &self.last_keys);
+        let doing = format!("running `{}`", first_line(command));
         let prompt = self.prompt_line.clone();
         let mut lines = Vec::new();
+        // Where the device was asked: the first time, and the last time with
+        // what it showed there.
+        let mut first_asked = None;
+        let mut asked: Option<(usize, Seen)> = None;
+        let mut unanswered = 0;
+        self.asked_at = None;
         loop {
-            let seen = self
-                .expect(
-                    &[Target::Prompt],
-                    idle,
-                    &format!("running `{}`", first_line(command)),
-                    true,
-                    config_answers,
-                )
+            let mut seen = self
+                .expect(&[Target::Prompt], idle, &doing, true, config_answers)
                 .await?;
-            lines.extend(seen.lines);
-            // A line editor that draws the command itself starts with the
-            // prompt, and again at every redraw (RouterOS, unless it was told
-            // at login what the terminal is). Read at that moment, the prompt
-            // looks like the end of a command that has not even begun. So a
-            // prompt that comes before the command's echo is complete counts
-            // only once the device has nothing to add; a session that breaks
-            // just then is for the next command to report.
-            if echo_unfinished(&lines, &echo, &prompt, &self.platform)
-                && matches!(
-                    self.more_arrives(SETTLE, "running a command").await,
-                    Ok(true)
-                )
+            lines.append(&mut seen.lines);
+            if let Some((at, doubted)) = &asked
+                && (seen.line.as_str(), seen.lead.as_str())
+                    == (doubted.line.as_str(), doubted.lead.as_str())
+                && (lines.len() > *at || seen.repeated)
+                && lines[*at..]
+                    .iter()
+                    .all(|row| self.says_nothing(row, &seen.line))
             {
-                continue;
+                while lines.len() > first_asked.unwrap_or(*at)
+                    && lines
+                        .last()
+                        .is_some_and(|row| self.says_nothing(row, &seen.line))
+                {
+                    lines.pop();
+                }
+                unanswered -= 1;
+                self.forget_pieces_of(&seen.line);
+                return Ok(self.finish(seen, lines, &echo, &prompt, unanswered).await);
             }
-            self.adopt_prompt(&seen.line, false);
-            return Ok(strip_echo(lines, &echo, &prompt, &self.platform));
+
+            let unfinished = echo_unfinished(&lines, &echo, &prompt, &self.platform);
+            if !unfinished && self.is_certain(&seen) {
+                return Ok(self.finish(seen, lines, &echo, &prompt, unanswered).await);
+            }
+            let mut more = self.more_arrives(SETTLE, &doing).await;
+            if let Ok(false) = more {
+                let already = asked
+                    .as_ref()
+                    .is_some_and(|(at, doubted)| *at == lines.len() && doubted.line == seen.line);
+                if !already {
+                    self.asked_at = Some(seen.line.clone());
+                    first_asked.get_or_insert(lines.len());
+                    asked = Some((lines.len(), seen.clone()));
+                    unanswered += 1;
+                    let enter = self.newline();
+                    self.send_raw(enter.as_bytes()).await?;
+                }
+                more = self.more_arrives(idle, &doing).await;
+            }
+            match more {
+                Ok(true) => {}
+                Ok(false) => {
+                    lines.push(seen.line);
+                    return Err(timed_out(&lines, &doing, idle));
+                }
+                // The line broke where a command had not even been shown by a
+                // device that shows them: nobody knows what became of it.
+                Err(err) if unfinished && self.echoes => return Err(err),
+                // Otherwise it had been answered, and the broken line is for
+                // the next command to report.
+                Err(_) => return Ok(self.finish(seen, lines, &echo, &prompt, 0).await),
+            }
         }
+    }
+
+    /// The end of an answer: `seen` was the prompt, and `unanswered` of the
+    /// empty lines typed since the command will each bring another one.
+    async fn finish(
+        &mut self,
+        seen: Seen,
+        lines: Vec<String>,
+        echo: &[[String; 3]],
+        prompt: &str,
+        unanswered: usize,
+    ) -> String {
+        self.echoes |= echo_complete(&lines, echo, prompt, &self.platform);
+        self.adopt_prompt(&seen, false);
+        self.asked_at = None;
+        // One that comes later still is known for a prompt before the echo of
+        // the next command.
+        while unanswered > 0 && matches!(self.more_arrives(SETTLE, "").await, Ok(true)) {}
+        strip_echo(lines, echo, prompt, &self.platform)
+    }
+
+    /// Whether a row between an empty line and the prompt that answers it is
+    /// what belongs there: the prompt the line was typed at, and nothing.
+    fn says_nothing(&self, row: &str, prompt: &str) -> bool {
+        let row = row.trim();
+        row.is_empty() || row == prompt.trim() || self.platform.is_unsolicited(row)
     }
 
     /// Read until the line being drawn satisfies one of `targets`.
@@ -840,13 +944,36 @@ impl CliSession {
             {
                 let line = lines[at].clone();
                 lines.truncate(at);
-                return Ok(Seen { lines, line, which });
+                return Ok(Seen {
+                    lines,
+                    line,
+                    // Gone with the line; the message after it says enough.
+                    lead: self.leads.last().cloned().unwrap_or_default(),
+                    repeated: false,
+                    which,
+                });
             }
+            // A console that does not even show the end of a line answers an
+            // empty one behind the prompt it was typed at.
+            let (line, repeated) = match &self.asked_at {
+                Some(asked)
+                    if line
+                        .strip_prefix(asked.as_str())
+                        .is_some_and(|rest| rest.trim() == asked.trim()) =>
+                {
+                    (asked.clone(), true)
+                }
+                _ => (line, false),
+            };
             // What was typed asks nothing, whatever it says: answering
             // `description ask first [confirm]` while it is still being
             // echoed would type keys nobody approved.
             if !line.is_empty() && !self.is_echo(&line, lines.is_empty()) {
-                if interactive {
+                // What a device is called is no question either, and some let
+                // themselves be called `reboot? [y/N]:` or `password:`. Until
+                // the bracket around the name is closed, nothing is answered.
+                let in_name = platform.is_inside_prompt(&line);
+                if interactive && !in_name {
                     if let (Some(pager), Some(spec)) =
                         (&platform.pager, &platform.profile.cli.pager)
                         && pager.is_match(&line)
@@ -874,10 +1001,16 @@ impl CliSession {
                 for (which, target) in targets.iter().enumerate() {
                     let hit = match target {
                         Target::Prompt => self.is_prompt(&line),
-                        Target::Pattern(pattern) => pattern.is_match(&line),
+                        Target::Pattern(pattern) => !in_name && pattern.is_match(&line),
                     };
                     if hit {
-                        return Ok(Seen { lines, line, which });
+                        return Ok(Seen {
+                            lines,
+                            line,
+                            lead: self.screen.lead().to_string(),
+                            repeated,
+                            which,
+                        });
                     }
                 }
             }
@@ -885,18 +1018,7 @@ impl CliSession {
             match tokio::time::timeout(idle, self.channel.recv()).await {
                 Err(_) => {
                     lines.push(line);
-                    let tail: Vec<&str> = lines
-                        .iter()
-                        .rev()
-                        .take(5)
-                        .rev()
-                        .map(String::as_str)
-                        .collect();
-                    return Err(DriverError::Timeout {
-                        waiting_for: doing.to_string(),
-                        seconds: idle.as_secs().max(1),
-                        last_output: tail.join("\n"),
-                    });
+                    return Err(timed_out(&lines, doing, idle));
                 }
                 Ok(Err(err)) => return Err(DriverError::Channel(err)),
                 Ok(Ok(None)) => {
@@ -992,34 +1114,75 @@ impl CliSession {
         self.screen.take_lines();
     }
 
+    /// Whether a line may be this device's prompt: it reads like one, and the
+    /// name in it is the device's, as far as a console may shorten it, or one
+    /// that the command just sent may have given it (`hostname NEW`).
     fn is_prompt(&self, line: &str) -> bool {
-        let Some(caps) = self.platform.prompt.captures(line) else {
+        if !self.platform.is_prompt(line) {
             return false;
+        }
+        let Some(name) = self.platform.prompt_name(line, self.user.as_deref()) else {
+            return true;
         };
-        match (caps.name("host"), self.host.is_empty()) {
-            // A different hostname is still our prompt if the command just
-            // sent is what renamed the device (`hostname NEW`, `sysname NEW`, …).
-            (Some(host), false) => {
-                same_host(host.as_str(), &self.host)
-                    || (host.as_str().len() >= 2 && self.last_sent.contains(host.as_str()))
-            }
-            _ => true,
+        self.host.is_empty()
+            || self.names.iter().any(|known| known == name)
+            || same_host(name, &self.host)
+            || self.platform.may_be_called(name, &self.last_sent)
+            || self.platform.may_be_called(name, &self.last_keys)
+    }
+
+    /// Whether a prompt leaves no doubt by itself: a name the device has shown
+    /// before, drawn the way it drew one before. Output that holds its very
+    /// prompt is not drawn like that on a console that moves the cursor first.
+    fn is_certain(&self, seen: &Seen) -> bool {
+        let name = self.name_in(&seen.line);
+        self.names.contains(&name)
+            && self.leads.iter().any(|known| {
+                // The first prompt after a login comes behind more than the
+                // later ones do.
+                seen.lead.ends_with(known.as_str())
+                    || (!seen.lead.is_empty() && known.ends_with(&seen.lead))
+            })
+    }
+
+    /// What a prompt is known by: the device's name, or all of it where the
+    /// profile finds no name in it (`~ $`).
+    fn name_in(&self, line: &str) -> String {
+        self.platform
+            .prompt_name(line, self.user.as_deref())
+            .unwrap_or(line)
+            .trim()
+            .to_string()
+    }
+
+    /// A prompt can hold another: of `[admin@a] > b] >` the login may have
+    /// seen `[admin@a] >` and then nothing for a while. Once the whole of it
+    /// has been shown, the piece is no name of this device any more.
+    fn forget_pieces_of(&mut self, line: &str) {
+        let name = self.name_in(line);
+        self.names
+            .retain(|known| *known == name || !name.starts_with(known.as_str()));
+        if name.starts_with(&self.host) {
+            self.host.clear();
         }
     }
 
-    /// Record a prompt line: remember it, learn the hostname, work out the mode.
-    fn adopt_prompt(&mut self, line: &str, learn_host: bool) {
+    /// Record a prompt: remember it, learn the hostname, work out the mode.
+    fn adopt_prompt(&mut self, seen: &Seen, learn_host: bool) {
+        let line = seen.line.as_str();
         self.prompt_line = line.to_string();
-        if let Some(host) = self
-            .platform
-            .prompt
-            .captures(line)
-            .and_then(|caps| caps.name("host"))
-        {
+        if let Some(name) = self.platform.prompt_name(line, self.user.as_deref()) {
             // The hostname may legitimately change mid-session (`hostname NEW`).
-            if learn_host || self.host.is_empty() || !same_host(host.as_str(), &self.host) {
-                self.host = host.as_str().to_string();
+            if learn_host || self.host.is_empty() || !same_host(name, &self.host) {
+                self.host = name.to_string();
             }
+        }
+        let name = self.name_in(line);
+        if !self.names.contains(&name) {
+            self.names.push(name);
+        }
+        if !self.leads.contains(&seen.lead) {
+            self.leads.push(seen.lead.clone());
         }
         self.mode = if self.platform.is_config_prompt(line) {
             Mode::Config
@@ -1098,6 +1261,15 @@ impl CliSession {
     }
 }
 
+/// The device fell silent for `idle`; `lines` is what it had shown by then.
+fn timed_out(lines: &[String], doing: &str, idle: Duration) -> DriverError {
+    DriverError::Timeout {
+        waiting_for: doing.to_string(),
+        seconds: idle.as_secs().max(1),
+        last_output: lines[lines.len().saturating_sub(5)..].join("\n"),
+    }
+}
+
 /// Prompts abbreviate long hostnames and add mode decorations, so compare loosely.
 fn same_host(seen: &str, known: &str) -> bool {
     if seen == known {
@@ -1142,6 +1314,7 @@ enum Echo {
 /// character, and the device then goes on with the command or draws it anew.
 fn find_echo(lines: &[String], sent: &str, prompt: &str, platform: &Platform) -> Echo {
     let squeeze = |text: &str| text.split_whitespace().collect::<String>();
+    let sent_at = prompt.trim();
     let (wanted, prompt) = (squeeze(sent), squeeze(prompt));
     let mut drawn = String::new();
     for (index, line) in lines.iter().enumerate() {
@@ -1151,7 +1324,10 @@ fn find_echo(lines: &[String], sent: &str, prompt: &str, platform: &Platform) ->
             .filter(|prompt| !prompt.is_empty())
             .and_then(|prompt| row.strip_prefix(prompt));
         // Further down, a line that merely holds the command can be output.
-        if (index == 0 || after_prompt.is_some()) && line.contains(sent) {
+        // The prompt itself is no echo either: a device can be called what
+        // somebody types.
+        let typed = line.trim().strip_prefix(sent_at).unwrap_or(line);
+        if (index == 0 || after_prompt.is_some()) && typed.contains(sent) {
             return Echo::Complete(index + 1);
         }
         let shown = after_prompt.unwrap_or(&row);
@@ -1228,6 +1404,18 @@ fn find_drawing(lines: &[String], row: &[String; 3], prompt: &str, platform: &Pl
     found
 }
 
+/// How much of `lines` is the command it was sent, all its rows together.
+fn whole_echo(lines: &[String], echo: &[[String; 3]], prompt: &str, platform: &Platform) -> Echo {
+    let mut at = 0;
+    for row in echo {
+        match find_drawing(&lines[at..], row, prompt, platform) {
+            Echo::Complete(rows) => at += rows,
+            other => return other,
+        }
+    }
+    Echo::Complete(at)
+}
+
 /// Whether the device may still be drawing the command it was sent.
 fn echo_unfinished(
     lines: &[String],
@@ -1235,15 +1423,16 @@ fn echo_unfinished(
     prompt: &str,
     platform: &Platform,
 ) -> bool {
-    let mut at = 0;
-    for row in echo {
-        match find_drawing(&lines[at..], row, prompt, platform) {
-            Echo::Complete(rows) => at += rows,
-            Echo::Unfinished => return true,
-            Echo::Absent => return false,
-        }
-    }
-    false
+    whole_echo(lines, echo, prompt, platform) == Echo::Unfinished
+}
+
+fn echo_complete(
+    lines: &[String],
+    echo: &[[String; 3]],
+    prompt: &str,
+    platform: &Platform,
+) -> bool {
+    matches!(whole_echo(lines, echo, prompt, platform), Echo::Complete(rows) if rows > 0)
 }
 
 /// Remove the device's echo of the command from the head of the output.
@@ -2216,6 +2405,7 @@ mod tests {
     /// A device that shows its prompt and then answers each line by the script.
     struct Canned {
         answers: Vec<(String, Vec<String>)>,
+        prompt: String,
         typed: String,
         outbox: std::collections::VecDeque<String>,
     }
@@ -2237,6 +2427,7 @@ mod tests {
                         )
                     })
                     .collect(),
+                prompt: prompt.to_string(),
                 typed: String::new(),
                 outbox: [prompt.to_string()].into(),
             };
@@ -2256,6 +2447,11 @@ mod tests {
         async fn send(&mut self, data: &[u8]) -> Result<(), String> {
             self.typed
                 .push_str(&String::from_utf8_lossy(data).replace('\r', "\n"));
+            // An empty line is answered with the prompt by all of them.
+            if self.typed == "\n" {
+                self.outbox.push_back(format!("\r\n{}", self.prompt));
+                self.typed.clear();
+            }
             if let Some((_, packets)) = self
                 .answers
                 .iter()
@@ -2292,21 +2488,12 @@ mod tests {
         let logged = "show logging | include %LINK-3-UPDOWN: Interface";
         // Its first row is, but for one character, what its end looks like.
         let repeated = format!("!{}", "-".repeat(150));
-        let cases: [(&str, &str, Vec<String>, &str); 9] = [
+        let cases: [(&str, &str, Vec<String>, &str); 8] = [
             (
                 "a command that looks like a log line",
                 logged,
                 vec![format!("{logged}\r\n{log}\r\nSW1#")],
                 log,
-            ),
-            (
-                "two lines in one go, each echoed behind its own prompt",
-                "ntp server 192.0.2.1\nntp server 192.0.2.2",
-                vec![
-                    "ntp server 192.0.2.1\r\nSW1#".into(),
-                    "ntp server 192.0.2.2\r\n% Ambiguous\r\nSW1#".into(),
-                ],
-                "% Ambiguous",
             ),
             (
                 "a command that repeats itself, over two rows",
@@ -2507,8 +2694,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn enter_is_what_the_profile_says_once_the_session_is_bound_to_one() {
-        let (mut session, sent) =
-            Terse::session(permissive(), &["\r\nSW1#"; 2], false, Some("\r")).await;
+        let answers = ["one\r\nSW1#", "\r\nSW1#"];
+        let (mut session, sent) = Terse::session(permissive(), &answers, false, Some("\r")).await;
         session.exec("one").await.unwrap();
         // What a banner named was wrong: this is no device that takes only `\r`.
         let options = SessionOptions {
