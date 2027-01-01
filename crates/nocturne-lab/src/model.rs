@@ -146,6 +146,8 @@ pub struct LabSummary {
     pub devices: usize,
     pub links: usize,
     pub running: bool,
+    /// It is being loaded, and a stop ends that.
+    pub starting: bool,
     pub updated_at: i64,
     /// The teaching lab it was made from; what a person has changed in it
     /// since is not said here.
@@ -159,6 +161,9 @@ pub struct LabView {
     pub name: String,
     pub description: String,
     pub running: bool,
+    /// It is being loaded: still a stopped lab in everything it shows, and
+    /// `labs.stop` ends that.
+    pub starting: bool,
     /// Simulated time per real second; `0` while the lab is paused.
     pub speed: f32,
     /// Microseconds of simulated time since the lab was started; `0` while it

@@ -81,6 +81,7 @@ pub(crate) fn view(app: &App, id: &str) -> AppResult<LabView> {
         name: record.spec.name,
         description: record.spec.description,
         running: running.is_some(),
+        starting: running.is_none() && runtime::starting(app, id),
         speed,
         sim_time,
         snapshot,
@@ -1179,6 +1180,7 @@ pub fn init(builder: &mut AppBuilder) {
                 devices: devices.get(&record.id).copied().unwrap_or(0),
                 links: record.spec.links.len(),
                 running: runtime::running(&app, &record.id).is_some(),
+                starting: runtime::starting(&app, &record.id),
                 example: record.example,
                 id: record.id,
                 name: record.spec.name,
@@ -1294,7 +1296,6 @@ pub fn init(builder: &mut AppBuilder) {
     router.add(
         "labs.node.update",
         |app: App, params: NodeUpdateParams| async move {
-            let record = model::load(&app, &params.lab_id)?;
             let renamed = params
                 .name
                 .as_ref()
@@ -1302,7 +1303,7 @@ pub fn init(builder: &mut AppBuilder) {
                 .filter(|name| !name.eq_ignore_ascii_case(params.node.trim()));
             let (node_name, rename) = (params.node.clone(), renamed.clone());
             let (x, y, powered, host) = (params.x, params.y, params.powered, params.host.clone());
-            let (was, node) = runtime::edit(&app, &params.lab_id, move |sim| {
+            let change = move |sim: &mut Lab| {
                 let node = node_of(sim, &node_name)?;
                 let was = node_view(sim, node)?.name;
                 if let Some(name) = rename {
@@ -1318,18 +1319,17 @@ pub fn init(builder: &mut AppBuilder) {
                 if let Some(powered) = powered {
                     sim.set_power(node, powered);
                 }
-                Ok((was, node_view(sim, node)?))
-            })?;
-            if let Some(name) = &renamed {
-                runtime::change_record(&app, &params.lab_id, |record| {
-                    if let Some(copy) = record.copies.remove(&was) {
-                        record.copies.insert(name.clone(), copy);
-                    }
-                    Ok(())
-                })?;
-                devices::rename_node(&app, &record, &was, name)?;
+                let node = node_view(sim, node)?;
+                let name = node.name.clone();
+                Ok((node, was, name))
+            };
+            let node = if renamed.is_some() {
+                let node = runtime::edit_and_rename(&app, &params.lab_id, change)?;
                 runtime::settle_devices(&app, &params.lab_id)?;
-            }
+                node
+            } else {
+                runtime::edit(&app, &params.lab_id, change)?.0
+            };
             if let Some(lab) = runtime::running(&app, &params.lab_id)
                 && params.powered.is_some()
             {
