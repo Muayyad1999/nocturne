@@ -116,8 +116,9 @@ export function ApprovalCard({ chatId, approval }: ApprovalCardProps) {
     // One card, one answer. The engine takes the first and has forgotten the
     // question by the second, which would come back as a failure to answer
     // and read as though the first had not counted. An answer the engine
-    // took holds until the card goes, with the step's end; only one that
-    // did not reach it can be given again.
+    // took holds until the card goes, with the step's end or with the next
+    // read of the chat, which no longer has the question; only one that did
+    // not reach it can be given again.
     if (answering) return;
     setAnswering(allow ? 'allow' : 'deny');
     void rpc<AiApproved>('ai.approve', { chat_id: chatId, call_id: approval.call_id, allow }).catch(

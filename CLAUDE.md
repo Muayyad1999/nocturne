@@ -162,10 +162,15 @@ fallback page that says so.
   Windows, macOS and Linux. Before adding a dependency, check its features:
   `cargo tree -i aws-lc-rs` and `cargo tree -i openssl-sys` must find nothing.
 * **CI (`.github/workflows/ci.yml`) must stay green**: fmt, clippy with
-  `-D warnings`, `cargo test`, a portability matrix, the interface's unit tests
-  and build, the end-to-end suite, and a compile of the desktop shell
-  (which `cargo test` never touches, because it is outside
-  `default-members`). Installers and server binaries are built by
-  `release.yml` on a tag, not on every push. `try.yml` runs only the crates and
-  browser tests you name, on any branch, by hand: quicker while working, and
-  never a substitute for all of CI before something goes onto `main`.
+  `-D warnings`, the Rust tests, the interface's unit tests and build, the
+  end-to-end suite, and a compile of the desktop shell (which `cargo test`
+  never touches, because it is outside `default-members`). The Rust tests run
+  in parts, side by side (`scripts/test-part.sh`); a new crate is in the part
+  `rest` by itself. Installers and server binaries are built by `release.yml`
+  on a tag, not on every push. `try.yml` runs only the crates and browser tests
+  you name, on any branch, by hand: quicker while working, and never a
+  substitute for all of CI before something goes onto `main`.
+* **Windows first.** For now CI tests, and a release builds, for Windows only;
+  Linux and macOS come back later, so keep the code portable. The tests against
+  real software (net-snmp, OpenSSH, telnetd) exist on Linux only and skip on
+  Windows: run them on a Linux machine when you change what they cover.

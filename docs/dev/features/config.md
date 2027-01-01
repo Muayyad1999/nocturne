@@ -11,13 +11,22 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
 
 ## Backups
 
-* `config.backup {device_ids?: [..], filter?: DeviceFilter, kinds?: ["running","startup"]}`
-  → `{job_id}`. Per device: open a CLI session, fetch each kind (the profile
+* `config.backup {device_ids?: [..], filter?: DeviceFilter, kinds?: ["running","startup"], origin?}`
+  → `{job_id}`. `origin` is who asked: `user` (default), `schedule`,
+  `assistant`, `system` (Nocturne itself, after a device reported a change),
+  `automation` (a step of a playbook) or `trigger`; the versions stored say
+  `manual`, `scheduled`, `assistant`, `event`, `playbook` or `trigger`. Per device: open a CLI session, fetch each kind (the profile
   cleans volatile lines), `store.config_insert` (identical content is not
   stored twice — the version's `last_seen` moves instead). Devices without
   CLI access or whose profile defines no config command are reported as
   skipped with the reason, not failed. Job result:
   `{backed_up, unchanged, changed, skipped: [{device_id, reason}], failed: [{device_id, error}]}`.
+* The command a device type reads its configuration with is held to that type's
+  own policy before it is sent. One the policy does not know is refused with
+  the advice to add it to `policy.read_only`. One on its `disruptive` or
+  `dangerous` list is refused with the policy's reason and the key
+  (`config.running`, `config.startup`) that needs another command: both lists
+  are tested before the read-only one, so adding it there would change nothing.
 * A changed running-config publishes `config.changed {device_id, kind,
   version_id, previous_id, added, removed}` and audits it. First-ever backup
   publishes `config.first_backup`.
@@ -121,7 +130,8 @@ Events: `compliance.finished {run_id, summary}`.
 
 Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
-fails; a monitor-only device skipped; cancellation mid-job; concurrency
+fails; a monitor-only device skipped; a device type whose own read is not a
+read, a radio survey among them; cancellation mid-job; concurrency
 bound); retention incl. pinned versions; search (plain, regex, section path,
 context lines, redaction of secrets in results, invalid regex); diff sections;
 compare; export/refusal; every `Check` variant with pass/fail/not-applicable

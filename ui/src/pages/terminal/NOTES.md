@@ -22,7 +22,7 @@ appearance.ts       design tokens → an xterm ITheme
 tokens.css          the sixteen ANSI colours (belong in design/tokens.css)
 Pane.tsx            tabs, the quiet header, the surface, find, drop zones
 SessionList.tsx     devices, open sessions, recent, quick connect, this machine
-PasteSheet.tsx      the seat belt
+PasteSheet.tsx      the seat belt                              (component tested)
 SnippetsDrawer.tsx  saved commands: list, tags, variants, form (component tested)
 SnippetUse.tsx      one snippet about to be sent: variables, exact text, sessions
 SnippetImport.tsx   a document checked (dry run), then applied
@@ -36,7 +36,7 @@ recents.ts          recently dialled targets (local, no secrets)
 assistant.ts        "Explain this" → the dock
 ```
 
-Tests: `ui/tests/terminal.spec.ts` (34, against a real engine and a real
+Tests: `ui/tests/terminal.spec.ts` (35, against a real engine and a real
 console), `ui/tests/terminal.shots.ts` (`pnpm shots`, PNGs into
 `tests/shots/terminal/` in both themes and at 760 px), `ui/tests/terminal-support.ts` (the fake console,
 the engine, and a private sshd for the SFTP test). Both Playwright files
@@ -80,6 +80,12 @@ under which output went missing and Paste and links did nothing.
   map's docked session get the same seat belt (a plain confirm dialog there;
   the sheet here, via `setPasteAsker`). Never call `terminals.input` with
   pasted text, and never add a `paste` listener of your own.
+* **A line's class is the policy's, and so is its reason.** `disruptive` (a
+  radio survey) ranks between a change and `dangerous`; two devices that
+  disagree about a line give it the worse one (`worstClasses`), in a snippet
+  and in a paste while typing is broadcast. What both questions say and colour
+  comes from `paste.ts`, so that the sheet and the plain dialog cannot
+  disagree.
 * **Paste chords are the browser's.** Ctrl+Shift+V / ⌘V are not handled:
   xterm is told to ignore the key and the browser's `paste` event does the
   rest, with no clipboard permission. Reading the clipboard is only for the

@@ -13,7 +13,8 @@
  *   await backend.stop();
  *
  * Each call gets a fresh data directory, so tests never share state. Set
- * `NOCTURNE_SERVER_BIN` to a built binary to skip cargo.
+ * `NOCTURNE_SERVER_BIN` to a built binary to skip cargo, and
+ * `NOCTURNE_ISP_SERVER_BIN` to one of the ISP edition.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -61,7 +62,7 @@ export interface BackendOptions {
   port?: number;
   /**
    * Cargo features the server is built with (`['isp']` for the ISP edition).
-   * Only used when the binary is compiled here: a `NOCTURNE_SERVER_BIN`
+   * Only used when the binary is compiled here: a binary that is named
    * already has whatever it was built with, so a spec that needs a feature
    * also has to check the methods are there.
    */
@@ -73,7 +74,8 @@ function command(options: BackendOptions, dataDir: string): { bin: string; args:
   if (options.uiDir) args.push('--ui-dir', resolve(UI_DIR, options.uiDir));
   args.push(...(options.args ?? []));
 
-  const bin = process.env.NOCTURNE_SERVER_BIN;
+  const isp = options.features?.includes('isp') ? process.env.NOCTURNE_ISP_SERVER_BIN : undefined;
+  const bin = isp ?? process.env.NOCTURNE_SERVER_BIN;
   if (bin) return { bin, args };
   const features = options.features?.length ? ['--features', options.features.join(',')] : [];
   return {
@@ -102,12 +104,10 @@ export async function startBackend(options: BackendOptions = {}): Promise<Backen
 
   const child = spawn(bin, args, {
     cwd: REPO_DIR,
-    env: {
-      ...process.env,
-      // Share the repository's build cache so a test run does not recompile.
-      CARGO_TARGET_DIR:
-        process.env.CARGO_TARGET_DIR ?? join(process.env.HOME ?? tmpdir(), '.cache/nocturne-target/main'),
-    },
+    // As it is: cargo then finds what `cargo build -p nocturne-server` made.
+    // A target directory of the tests' own meant that all of it was compiled
+    // a second time, five minutes of it while the first test's clock ran.
+    env: process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
