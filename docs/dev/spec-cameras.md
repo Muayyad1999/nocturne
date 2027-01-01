@@ -3746,6 +3746,9 @@ reason:
 * *Fields of our own for IPv6, the speed of the network port, and gain and codec
   of the sound*: no two of the makes' documents mean the same by them; one raw
   setting reaches them.
+* *Pictures a camera stored, as a list of their own*: none of the eleven files has
+  a documented request for it; where the list of film names them, they are marks
+  on the time line.
 * *Speaking to all*: one wrong press would speak to a whole site; eight at most.
 * *Another player on the desktop*: it would need an open port on that computer.
 * *A running time as the proof of a restart*: no make publishes one; the link,
