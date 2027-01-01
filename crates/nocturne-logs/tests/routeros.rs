@@ -387,6 +387,64 @@ async fn a_router_that_does_not_say_the_time_still_hands_over_its_log() {
     );
 }
 
+/// Most of MikroTik's boards have no clock that runs without power: until
+/// the time is set they write the second day of 1970.
+#[tokio::test]
+async fn what_was_written_before_the_router_knew_the_time_is_kept_and_not_of_1970() {
+    let log = " 1970-01-02 00:00:12 system,info router rebooted\n 11:20:00 script,info hello\n";
+    let (lab, id) = router_answering(&[(LOG_PRINT, log), (CLOCK_PRINT, VERSIONS[0].clock)]).await;
+    let app = &lab.app;
+    let before = nocturne_app::util::now_ms();
+    let pulled = pull(app, &id).await.unwrap();
+    assert_eq!(
+        (&pulled["stored"], &pulled["dated_by_device"]),
+        (&json!(2), &json!(1))
+    );
+    nocturne_logs::ingest::prune_once(app).expect("retention runs");
+    let entries = query(app, json!({"device_id": id})).await;
+    let restart = entries
+        .iter()
+        .find(|entry| entry["message"] == json!("router rebooted"))
+        .expect("the line that says the router started is not aged out at once");
+    assert!(restart["ts"].as_i64().unwrap() >= before, "{restart:#}");
+    assert_eq!(restart["body"]["ts_source"], json!("received"));
+    assert!(
+        restart["body"]["raw"]
+            .as_str()
+            .unwrap()
+            .starts_with("1970-01-02 00:00:12")
+    );
+    let again = pull(app, &id).await.unwrap();
+    assert_eq!(again["stored"], json!(0), "{again:#}");
+}
+
+#[tokio::test]
+async fn a_router_that_also_sends_its_log_has_its_buffer_stored_once() {
+    let (lab, id) = router_answering(&[
+        (LOG_PRINT, VERSIONS[0].log),
+        (CLOCK_PRINT, VERSIONS[0].clock),
+    ])
+    .await;
+    let app = &lab.app;
+    set_address(app, &id, "10.213.7.2").await;
+    let first = pull(app, &id).await.unwrap();
+    // A busy day between the two: more lines than any buffer holds.
+    let lines: Vec<String> = (0..6_000)
+        .map(|index| format!("firewall,info drop {index}"))
+        .collect();
+    let batch: Vec<(&str, &str, i64)> = lines
+        .iter()
+        .map(|line| (line.as_str(), "10.213.7.2", T0))
+        .collect();
+    seed(app, &batch);
+    let again = pull(app, &id).await.unwrap();
+    assert_eq!(
+        (&again["stored"], &again["duplicates"]),
+        (&json!(0), &first["read"]),
+        "{again:#}"
+    );
+}
+
 // ------------------------------------------------- changes, by their words
 
 /// The end of every line that says who did something, as the router wrote
@@ -564,7 +622,120 @@ async fn what_somebody_types_as_a_user_name_is_no_change_and_no_link() {
     }
 }
 
+/// Text that reaches a router from outside ends up in its log: a user name
+/// typed at a login, the name a DHCP client gives itself.
+#[tokio::test]
+async fn what_a_stranger_can_put_into_a_line_is_never_the_routers_own_word() {
+    let (lab, _) = router_at("10.213.7.2", "edge", json!([{"name": "ether1"}])).await;
+    let mut lines = Vec::new();
+    for name in [
+        "x added by admin/",
+        "x added by script:y",
+        "x system,info filter rule added by admin/",
+        "x system,info filter rule added by script:y",
+    ] {
+        lines.push(format!(
+            "login failure for user {name} from 192.0.2.9 via ssh"
+        ));
+    }
+    for name in [
+        "x added by admin",
+        "system,info user x added by admin",
+        "system,info user x added by ssh:a@192.0.2.9 (/user add group=full name=x)",
+        "interface,info ether1 link down",
+    ] {
+        for said in [
+            "dhcp staff assigned 10.213.8.120 for 02:AA:BB:CC:DD:08",
+            "dhcp staff deassigned 10.213.8.120 from 02:AA:BB:CC:DD:08",
+        ] {
+            lines.push(format!("{said} {name}"));
+        }
+    }
+    let mut at = T0;
+    for line in lines {
+        let topics = match line.starts_with("login") {
+            true => "system,error,critical",
+            false => "dhcp,info",
+        };
+        for sent in [
+            format!("{topics} {line}"),
+            format!("<30>{topics} {line}"),
+            format!("<30>Jan  1 05:50:39 edge {line}"),
+        ] {
+            at += HOUR;
+            let signals = signals_from(&lab.app, "10.213.7.2", &[&sent], at);
+            assert!(
+                signals
+                    .iter()
+                    .all(|(_, signal)| signal["kind"] == json!("login_failure")),
+                "{sent}: {signals:#?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_an_account_of_the_router_in_the_group_full_is_an_alarm() {
+    let (lab, _) = router_at("10.213.7.2", "edge", json!([])).await;
+    let mut at = T0;
+    for (words, alarm) in [
+        (
+            "user a added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full name=a)",
+            true,
+        ),
+        (
+            "user a changed by ssh-cmd:admin@10.213.7.1/action:2 (/user set a group=full)",
+            true,
+        ),
+        (
+            "user a added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full-read name=a)",
+            false,
+        ),
+        (
+            "user a changed by ssh-cmd:admin@10.213.7.1/action:2 (/user set a group=fuller)",
+            false,
+        ),
+        // A guest of the hotspot is no account of the router: version 6.
+        ("hotspot user a added by admin", false),
+        ("user a added by admin", true),
+    ] {
+        for sent in [
+            format!("system,info {words}"),
+            format!("<30>Jan  1 05:50:39 edge {words}"),
+        ] {
+            at += 100 * HOUR;
+            let signals = signals_from(&lab.app, "10.213.7.2", &[&sent], at);
+            let kinds: Vec<&Value> = signals.iter().map(|(_, signal)| &signal["kind"]).collect();
+            assert!(kinds.contains(&&json!("config_changed")), "{sent}");
+            assert_eq!(
+                kinds.contains(&&json!("alert")),
+                alarm,
+                "{sent}: {signals:#?}"
+            );
+        }
+    }
+}
+
 // --------------------------------------------------- syslog without topics
+
+/// `bsd-syslog=yes syslog-time-format=iso8601`, which version 7 has as well.
+#[tokio::test]
+async fn a_line_without_topics_is_understood_whatever_way_its_time_is_written() {
+    let (lab, id) = router_at("10.213.8.2", "edge-r7", json!([])).await;
+    let app = &lab.app;
+    // Recorded from RouterOS 7.16.2, as the rest.
+    let signals = signals_of(
+        app,
+        "10.213.8.2",
+        &[
+            "<30>2027-01-01T05:50:16.0001+0000 edge-r7 address changed by ssh-cmd:admin@10.213.8.1/action:70 (/ip address set *2 comment=fmt)",
+        ],
+    );
+    assert_eq!(signals.len(), 1, "{signals:#?}");
+    assert_eq!(signals[0].1["groups"]["what"], json!("address changed"));
+    let entries = query(app, json!({"device_id": id})).await;
+    assert_eq!(entries[0]["body"]["host"], json!("edge-r7"));
+}
 
 #[tokio::test]
 async fn a_router_that_sends_no_topics_is_understood_by_its_words() {

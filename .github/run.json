@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-logs --no-fail-fast --test routeros", "cargo test -p nocturne-logs --lib -- routeros"], "tests": [], "keep": []}

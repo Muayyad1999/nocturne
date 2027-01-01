@@ -361,6 +361,20 @@ mod tests {
         );
         assert_eq!(Clock::read("time: 11:20:00\ndate: 2027-01-01\n"), None);
         assert_eq!(Clock::read("expected end of command"), None);
+        // Whatever a device prints there, it is read or it is not.
+        for line in [
+            "gmt-offset: +999999999:00",
+            "gmt-offset: +-5:00",
+            "gmt-offset: +",
+            "gmt-offset: é",
+        ] {
+            let text = format!("time: 11:20:00\ndate: 2027-01-01\n{line}\n");
+            assert_eq!(Clock::read(&text), None, "{line}");
+        }
+        assert_eq!(
+            Clock::read("time: 11:20:00\ndate: 262142-12-31\ngmt-offset: +00:00\n"),
+            None
+        );
     }
 
     #[test]
