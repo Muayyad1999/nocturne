@@ -256,7 +256,7 @@ connects anyway; the hit says so in its title and `connection: went_ahead`.
 `protected_change_outside_window` judges a change once it has finished
 (`applied`, `partially_applied`, `rolled_back`, `failed`, and no job on it),
 for the devices the pipeline sent something to (target state `applied`,
-`rolled_back`, `rollback_failed`, `guard_fired`) that have protected hits. A
+`rolled_back`, `rollback_failed`, `guard_fired`, `left_as_is`) that have protected hits. A
 window counts when its scope covers the device — the monitor's rule for
 windows, restated here because the crates do not link — and it was open when
 the change finished or closed no more than `grace_minutes` before. A later

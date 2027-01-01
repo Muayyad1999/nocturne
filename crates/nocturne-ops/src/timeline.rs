@@ -739,6 +739,28 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_kept_part_of_a_failed_change_is_said_to_have_it() {
+        let change: ChangeDetail = serde_json::from_value(serde_json::json!({
+            "id": "c1", "title": "guest queue", "state": "partially_applied",
+            "created_at": 1_000,
+            "targets": [{"device_id": "d1", "result": {
+                "state": "left_as_is", "started_at": 2_000, "finished_at": 3_000,
+                "error": "the device rejected line 2",
+            }}],
+        }))
+        .expect("a change as `changes.get` answers it");
+        let entries = change_entries(&change, &devices(), 9_000);
+        let last = entries.iter().max_by_key(|entry| entry.ts).unwrap();
+        assert_eq!(last.ts, 3_000);
+        assert!(
+            last.text.contains("what it took was left on it")
+                && last.text.contains("the device rejected line 2"),
+            "{}",
+            last.text
+        );
+    }
+
+    #[test]
     fn an_alert_contributes_one_entry_per_time_it_carries() {
         let entries = alert_entries(&alert("a1"), &devices(), 9_000);
         assert_eq!(

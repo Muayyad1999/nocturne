@@ -738,11 +738,11 @@ async fn apply_device(
                 false,
                 "not saved: the dead-man switch is still armed, and saving now would make the change survive the reload it will cause",
             );
-        } else if cli.platform.profile.config.saves_itself {
+        } else if cli.platform.profile.config.nothing_to_save() {
             run.step(
                 "save",
                 true,
-                "nothing to save: this device type keeps every line by itself as it accepts it",
+                "nothing to save: this device type keeps what it accepted by itself",
             );
         } else {
             match cli.session().save().await {

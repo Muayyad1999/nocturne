@@ -112,6 +112,23 @@ async function configOf(rpc: Rpc, lab: string, node = 'SW1'): Promise<string> {
   return config.text;
 }
 
+/** The simulated switch, as a device type Nocturne works nothing out for. */
+function byHandProfile(why: string): string {
+  return [
+    'id: e2e_by_hand',
+    'name: Switch done by hand',
+    'extends: cisco_ios',
+    'config:',
+    '  syntax: flat',
+    '  guard: null',
+    '  save: []',
+    '  saves_itself: true',
+    '  computed: false',
+    `  computed_why: ${JSON.stringify(why)}`,
+    '',
+  ].join('\n');
+}
+
 function cards(page: Page) {
   return page.getByTestId('device-card');
 }
@@ -448,6 +465,78 @@ test.describe('applying', () => {
     const after = await configOf(rpc, 'Drift');
     expect(after).not.toContain('description seven');
     expect(after).toContain('description eight');
+
+    expect(console.messages).toEqual([]);
+  });
+});
+
+test.describe('a device type nothing is worked out for', () => {
+  test('says so before, keeps what the device took, and sends nothing to undo it', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(300_000);
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const device = await startLab(rpc, 'ByHand');
+    // The simulated switch under a device type of the person's own that has
+    // no dead-man switch, saves by itself and refuses computed commands.
+    const why = 'Nothing is worked out for this switch. Type the lines you want.';
+    await rpc('profiles.save', { yaml: byHandProfile(why) });
+    await rpc('devices.update', { id: device, profile: 'e2e_by_hand' });
+
+    const id = await planned(rpc, 'Two time servers', device, [
+      'ntp server 192.0.2.1',
+      'frobnicate the lights',
+      'ntp server 192.0.2.2',
+    ]);
+    await openApp(page, `/changes/${id}`, { backend });
+    const card = cards(page).first();
+    await expect(card.getByTestId('no-dead-man-switch')).toContainText(
+      `a line that cuts Nocturne off from ${device} cannot be taken back from here`,
+    );
+    await expect(card.getByTestId('not-predicted')).toContainText('cannot predict');
+    await expect(card.getByText(why).first()).toBeVisible();
+
+    // The name is asked for, and not because something is protected.
+    const approval = page.getByRole('region', { name: 'Approval' });
+    await expect(approval).toContainText('no dead-man switch');
+    await expect(approval).not.toContainText('protected');
+    const approve = page.getByRole('button', { name: /Approve & apply to 1 device/ });
+    await expect(approve).toBeDisabled();
+    await page.getByRole('textbox', { name: `Type ${device} to confirm` }).fill(device);
+    await approve.click();
+
+    // The second line is refused: the first stays, the third is never sent.
+    await expect(card.getByTestId('left-as-is')).toContainText(why, { timeout: 120_000 });
+    await expect(card).toContainText('accepted line 1 of 3');
+    await expect(card).toContainText('Line 3 was not sent');
+    await expect(card.getByTestId('apply-step').filter({ hasText: 'Not undone' })).toBeVisible();
+    await expect(card.getByTestId('apply-step').filter({ hasText: 'Roll back' })).toHaveCount(0);
+    await expect(page.getByText('what such a device took of it is still on it')).toBeVisible();
+    await expect(page.getByText('nothing of it was left')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Roll back…' })).toHaveCount(0);
+    const config = await configOf(rpc, 'ByHand');
+    expect(config).toContain('ntp server 192.0.2.1');
+    expect(config).not.toContain('ntp server 192.0.2.2');
+
+    // A change that goes through is kept, and the check nobody could make
+    // does not look like one that passed.
+    const kept = await planned(rpc, 'The second time server', device, ['ntp server 192.0.2.2']);
+    await openApp(page, `/changes/${kept}`, { backend });
+    await page.getByRole('textbox', { name: `Type ${device} to confirm` }).fill(device);
+    await page.getByRole('button', { name: /Approve & apply to 1 device/ }).click();
+    const unchecked = card.getByTestId('verify-check').filter({ hasText: 'configuration' });
+    await expect(unchecked).toContainText('not checked against a prediction', { timeout: 120_000 });
+    await expect(unchecked).toHaveAttribute('data-ok', 'not-run');
+    await expect(
+      page.getByText('Not every configuration could be checked against a prediction'),
+    ).toBeVisible();
+    await expect(card.getByText('keeps what it accepted by itself')).toBeVisible();
+    await expect(
+      card.getByRole('heading', { name: `What is different in the configuration of ${device}` }),
+    ).toBeVisible();
+    expect(await configOf(rpc, 'ByHand')).toContain('ntp server 192.0.2.2');
 
     expect(console.messages).toEqual([]);
   });

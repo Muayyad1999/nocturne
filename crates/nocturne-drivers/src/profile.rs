@@ -323,6 +323,12 @@ impl Default for ConfigSpec {
 const NOT_COMPUTED: &str = "Nocturne cannot yet work out by itself how to bring this type of device to a given configuration. Type the lines you want, or compare the two versions and do it by hand.";
 
 impl ConfigSpec {
+    /// The device keeps what it accepted without being told to. A command in
+    /// `save` outweighs `saves_itself`: whoever wrote it down meant it.
+    pub fn nothing_to_save(&self) -> bool {
+        self.saves_itself && self.save.is_empty()
+    }
+
     /// Why no command that Nocturne works out itself is sent to this device
     /// type, or `None` where that is allowed.
     ///
@@ -1397,9 +1403,6 @@ impl Platform {
         if !profile.config.enter.is_empty() && profile.cli.config_prompt.is_none() {
             problems.push("cli.config_prompt: required when config.enter is set, so the driver can tell it is in configuration mode".into());
         }
-        if profile.config.saves_itself && !profile.config.save.is_empty() {
-            problems.push("config.saves_itself: a device that keeps every line by itself has nothing to save, but `config.save` has commands".into());
-        }
         if profile.config.computed == Some(false) && profile.config.computed_why.trim().is_empty() {
             problems.push("config.computed_why: required when `config.computed` is false: it is what the person is told, with what they can do instead".into());
         }
@@ -2214,12 +2217,27 @@ cli:
                 .unwrap_err()
                 .to_string()
         };
-        let err = refused(&mut registry, "  save: [write]\n  saves_itself: true\n");
-        assert!(err.contains("config.saves_itself"), "{err}");
         let err = refused(&mut registry, "  computed: false\n");
         assert!(err.contains("config.computed_why"), "{err}");
         let err = refused(&mut registry, "  ordered: ['(']\n");
         assert!(err.contains("config.ordered"), "{err}");
+
+        // A person's own type that saves with a command, built on one that
+        // needs none, goes on working: the command is what counts.
+        registry
+            .add(
+                "id: acme_y\nname: Acme\nconfig:\n  saves_itself: true\n",
+                Origin::User,
+            )
+            .unwrap();
+        registry
+            .add(
+                "id: acme_z\nname: Acme\nextends: acme_y\nconfig:\n  save: [write]\n",
+                Origin::User,
+            )
+            .unwrap();
+        let keeps = |id: &str| registry.get(id).unwrap().profile.config.nothing_to_save();
+        assert!(keeps("acme_y") && !keeps("acme_z"));
     }
 
     #[test]

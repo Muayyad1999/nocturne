@@ -101,9 +101,12 @@ cli:
     - '^\s*(?:bad command name|expected end of command|syntax error|ambiguous command name|invalid command name)\b'
     - '^\s*no such (?:item|command|argument)\b'
     - '^\s*(?:invalid value|input does not match|value of \S+ is invalid)\b'
+    # A value it will not take, in the words real routers used (7.16.2 and
+    # 6.49.17). A line refused like this changed nothing.
+    - '^\s*(?:value of \S+ out of range|expected value of|expected closing brace|invalid or unexpected argument)\b'
     # What a command says when the device refuses to do it:
     # "failure: already have such address", "action failed", "couldn't ...".
-    - '(?i)^\s*(?:failure|error):\s+\S'
+    - '(?i)^\s*(?:failure|(?:script )?error):\s+\S'
     # `cannot` on its own is left out on purpose: it is a word that turns up
     # in an interface or firewall comment, and a comment is not a refusal.
     - "(?i)^\\s*(?:action failed|not enough permissions|couldn't|unable to)\\b"

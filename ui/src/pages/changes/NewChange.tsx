@@ -447,7 +447,8 @@ export function NewChange({ open, onClose, deviceId }: NewChangeProps) {
                   checked={options.save ?? true}
                   onChange={(event) => setOptions((was) => ({ ...was, save: event.target.checked }))}
                 >
-                  Write to the startup configuration once it has verified
+                  Write to the startup configuration once it has verified (devices that keep every line by
+                  themselves have nothing to write)
                 </Checkbox>
                 <Checkbox
                   checked={options.stop_on_failure ?? true}
