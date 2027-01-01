@@ -53,12 +53,22 @@ pub struct DiscoverySettings {
     pub max_crawl_depth: u32,
 }
 
+/// How many addresses are probed at once where nobody has said so.
+///
+/// Windows takes as many echo requests at once as it is given, so there the
+/// rate is what holds a scan back: of 500 probes a second that each wait 800
+/// ms, 400 are out at any moment, whatever they are. Elsewhere each of them is
+/// a socket of this process, and a system may allow it as few as 256.
+pub(crate) const fn default_concurrency(windows: bool) -> u32 {
+    if windows { 400 } else { 64 }
+}
+
 impl Default for DiscoverySettings {
     fn default() -> Self {
         DiscoverySettings {
             max_hosts: 4_096,
             rate: 500,
-            concurrency: 64,
+            concurrency: default_concurrency(cfg!(windows)),
             timeout_ms: 800,
             ports: "22,23,80,443,161,8291".into(),
             allow_public: false,

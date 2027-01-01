@@ -19,7 +19,7 @@ import type { AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
 import type { Found, Scan } from '@/api/types/discovery';
 import { standing } from './reading';
-import { CRAWL_SCAN, RUNNING_JOB, RUNNING_SCAN, SWEEP_NEW } from './recorded.fixture';
+import { CRAWL_SCAN, RUNNING_JOB, RUNNING_SCAN, SWEEP_NEW, SWEEP_SCAN } from './recorded.fixture';
 import { ScanView } from './ScanView';
 
 const engine = vi.hoisted(() => ({
@@ -174,6 +174,20 @@ describe('a crawl that ended before it found anything', () => {
     await open({ ...none, state: 'cancelled', devices_read: 0, devices_failed: 0 });
     expect(host?.textContent).toContain('Stopped before it found anything');
     expect(host?.textContent).not.toContain('could be read');
+  });
+});
+
+describe('a scan of a machine that can send no ping', () => {
+  it('says over its finds what may be missing, and why', async () => {
+    await open({ ...SWEEP_SCAN, no_echo: 'no way is left to send one' });
+    expect(host?.textContent).toContain(
+      'a host that answers only to ping is missing here: no way is left to send one.',
+    );
+  });
+
+  it('is not said of one that could', async () => {
+    await open(SWEEP_SCAN);
+    expect(host?.textContent).not.toContain('Echo requests could not be sent');
   });
 });
 

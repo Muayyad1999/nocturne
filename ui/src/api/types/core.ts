@@ -88,7 +88,7 @@ export interface Facts {
 /** What Nocturne knows about a device, updated by monitoring and collection. */
 export interface DeviceState {
   device_id: string;
-  /** `null` until the first check — not "down". */
+  /** `null` until the first check, and while this machine cannot ask the device — not "down". */
   reachable?: boolean | null;
   rtt_ms?: number | null;
   last_seen?: number | null;
@@ -923,7 +923,12 @@ export interface ProfileSummary {
   collects: Kind[];
   can_configure: boolean;
   syntax: Syntax;
+  /** Only on a camera's or a recorder's type: it has no command line. */
+  kind?: CameraKind;
 }
+
+/** What a type without a command line is for. */
+export type CameraKind = 'camera' | 'recorder' | 'encoder' | 'intercom';
 
 /** A row of `profiles.list`. */
 export interface ProfileRow extends ProfileSummary {
@@ -1129,6 +1134,11 @@ export interface Profile {
     /** Prints the device's own SSH host key. */
     host_key?: string;
   };
+  /**
+   * Only on a camera's or a recorder's type. `cli`, `config` and `policy` are
+   * then nobody's: they hold what a type has that says nothing of its own.
+   */
+  kind?: CameraKind;
 }
 
 export interface ProfileDetail {
