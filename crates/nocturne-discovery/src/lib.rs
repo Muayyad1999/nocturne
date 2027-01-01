@@ -22,10 +22,11 @@
 //!    no sweep at startup, and no "while we are here" probing from any other
 //!    code path in this crate.
 //! 2. **The settings are the leash, not a suggestion.** `max_hosts`, `rate`,
-//!    `concurrency`, `timeout_ms` and the `never_scan` list bound every scan
-//!    ([`settings`]). A request may ask for *less* than the settings allow
-//!    and never for more, and a block in `never_scan` is dropped from the
-//!    plan whatever the request says.
+//!    `concurrency` and the `never_scan` list bound every scan ([`settings`]).
+//!    A request may ask for *less* than the settings allow and never for more
+//!    (it may wait longer for an answer: that sends nothing more), and a block
+//!    in `never_scan` is dropped from the plan whatever the request says.
+//!    Settings that cannot be read are no leash, so then no scan starts.
 //! 3. **Targets are vetted before a packet is sent** ([`targets`]):
 //!    multicast, broadcast and unspecified addresses are refused outright;
 //!    anything that is not private, link-local, unique-local or loopback is
@@ -37,14 +38,22 @@
 //! 5. **Discovery never tries credentials against a device it merely found.**
 //!    There is no login anywhere in this crate. SNMP is attempted only with
 //!    the credentials the request names, because a scan without an SNMP
-//!    community can identify almost nothing; the SSH banner is read from
-//!    what the server volunteers before any authentication; and the only
-//!    devices whose command line is used are the ones already in the
+//!    community can identify almost nothing (and then of every address, since
+//!    plenty of devices answer SNMP and nothing else); the SSH banner is read
+//!    from what the server volunteers before any authentication; and the
+//!    only devices whose command line is used are the ones already in the
 //!    inventory, through the core's read-only gate (`collect::run`), during
 //!    a crawl the user asked for.
-//! 6. **A find is a proposal.** `discovery.add` is a separate, explicit act,
-//!    it creates devices through `inventory::create` like any other import,
-//!    and it still logs in nowhere.
+//! 6. **A lab address is not a real address.** A crawl that reads a lab
+//!    device's tables sends nothing to the addresses they name — not an echo,
+//!    not a connection, not an SNMP GET, not a reverse lookup — and matches
+//!    them only to that lab's own devices. A sweep's finds are on the real
+//!    network and are never matched to a lab device. The leash of rule 3
+//!    holds for a crawl's candidates on the real network as for a sweep's.
+//! 7. **A find is a proposal.** `discovery.add` is a separate, explicit act
+//!    on the finds a person names (or on all the new ones, when that is
+//!    asked for in so many words), it creates devices through
+//!    `inventory::create` like any other import, and it still logs in nowhere.
 //!
 //! # What identification refuses to guess
 //!
@@ -80,6 +89,7 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
         settings::SECTION,
         &settings::DiscoverySettings::default(),
     );
+    nocturne_app::settings::check_writes(builder, settings::SECTION, settings::check_write);
     builder.state(db::DiscoveryState::default());
     // A scan that was running when the process ended did not finish; without
     // this it would sit in the list as `running` for ever.
