@@ -1,0 +1,30 @@
+jan/01 10:34:44 system,info log action changed by admin 
+jan/01 10:34:44 system,info log action changed by admin 
+jan/01 10:34:44 system,info system time zone settings changed by admin 
+jan/01 11:34:44 system,info,account user admin logged out from 10.213.6.1 via ssh 
+dec/31/2026 23:59:50 system,info change time Jan/01/2027 11:34:45 => Dec/31/2026 23:59:50 
+dec/31/2026 23:59:50 system,info,account user admin logged in from 10.213.6.1 via ssh 
+dec/31/2026 23:59:50 script,info before the year turned 
+dec/31/2026 23:59:50 system,info,account user admin logged out from 10.213.6.1 via ssh 
+jan/01 00:00:01 system,info,account user admin logged in from 10.213.6.1 via ssh 
+jan/01 00:00:01 script,info after the year turned 
+jan/01 00:00:01 system,info,account user admin logged out from 10.213.6.1 via ssh 
+jan/01 00:00:03 system,info,account user admin logged in from 10.213.6.1 via ssh 
+jan/01 00:00:03 system,info change time Jan/01/2027 00:00:03 => Jan/05/2027 11:20:00 
+11:20:00 script,info line one 
+11:20:00 script,info line two 
+11:20:00 script,info   line three 
+11:20:00 script,info tab\there "quoted" \ back 
+11:20:00 script,warning last   blanks    
+11:20:00 script,info \D9\85\D8\B1\D8\AD\D8\A8\D8\A7 
+11:20:00 script,info 
+11:20:00 script,error twice 
+11:20:00 script,error twice 
+11:20:00 interface,info vlan test 3 link up 
+11:20:00 system,info device added by admin 
+11:20:00 interface,info vlan test 3 link down 
+11:20:00 system,info device removed by admin 
+11:20:01 system,info,account user admin logged out from 10.213.6.1 via ssh 
+11:20:02 system,error,critical login failure for user guest from 10.213.6.1 via ssh 
+11:20:03 system,info,account user admin logged in from 10.213.6.1 via ssh 
+

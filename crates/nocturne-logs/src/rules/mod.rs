@@ -96,6 +96,84 @@ pub struct Compiled {
     pub pattern: Regex,
     /// The rule's opposite event, when it has one.
     pub clear: Option<Regex>,
+    /// What keeps a line from being that opposite event after all.
+    pub clear_unless: Option<Regex>,
+    /// The pattern and the opposite event without the topics in front, for
+    /// a line that carries none (see `LogRule::topics`).
+    words: Option<(Regex, Option<Regex>)>,
+}
+
+/// What a line is to a rule.
+enum Hit {
+    Event(BTreeMap<String, String>),
+    Opposite(BTreeMap<String, String>),
+}
+
+impl Compiled {
+    fn of(rule: LogRule) -> Result<Compiled, regex::Error> {
+        let given = |pattern: &Option<String>| -> Result<Option<Regex>, regex::Error> {
+            pattern
+                .as_deref()
+                .filter(|pattern| !pattern.is_empty())
+                .map(Regex::new)
+                .transpose()
+        };
+        let bare = |pattern: &str| {
+            pattern
+                .strip_prefix(rule.topics.as_str())
+                .map(Regex::new)
+                .transpose()
+        };
+        let words = match rule.topics.is_empty() {
+            true => None,
+            false => match bare(&rule.pattern)? {
+                Some(pattern) => Some((
+                    pattern,
+                    match rule.clear_pattern.as_deref() {
+                        Some(clear) => bare(clear)?,
+                        None => None,
+                    },
+                )),
+                None => None,
+            },
+        };
+        Ok(Compiled {
+            pattern: Regex::new(&rule.pattern)?,
+            clear: given(&rule.clear_pattern)?,
+            clear_unless: given(&rule.clear_unless_pattern)?,
+            words,
+            rule,
+        })
+    }
+
+    /// What `line` is to this rule. `words` is the line without priority,
+    /// time and host when it is known to be a RouterOS line that came
+    /// without its topics, and `None` for every other line.
+    fn hit(&self, line: &str, words: Option<&str>, severity: Option<u8>) -> Option<Hit> {
+        let severe_enough = self
+            .rule
+            .min_severity
+            .is_none_or(|min| severity.is_some_and(|severity| severity <= min));
+        let said = |written: &Regex, bare: Option<&Regex>| {
+            groups_of(written, line).or_else(|| groups_of(bare?, words?))
+        };
+        let bare = self.words.as_ref();
+        if severe_enough && let Some(groups) = said(&self.pattern, bare.map(|(event, _)| event)) {
+            return Some(Hit::Event(groups));
+        }
+        // Not the rule's event. It may be its opposite, which is looked at
+        // whatever its severity: a recovery is routinely logged lower than
+        // the failure.
+        let groups = said(
+            self.clear.as_ref()?,
+            bare.and_then(|(_, clear)| clear.as_ref()),
+        )?;
+        let kept_open = self
+            .clear_unless
+            .as_ref()
+            .is_some_and(|unless| unless.is_match(line));
+        (!kept_open).then_some(Hit::Opposite(groups))
+    }
 }
 
 /// The line a rule sees: what the device actually wrote.
@@ -152,21 +230,12 @@ pub fn compiled(app: &App) -> AppResult<Arc<Vec<Compiled>>> {
         .into_iter()
         .filter(|rule| rule.enabled)
         .filter_map(|rule| {
-            let clear = rule
-                .clear_pattern
-                .as_deref()
-                .filter(|pattern| !pattern.is_empty());
-            match (Regex::new(&rule.pattern), clear.map(Regex::new).transpose()) {
-                (Ok(pattern), Ok(clear)) => Some(Compiled {
-                    rule,
-                    pattern,
-                    clear,
-                }),
-                (Err(err), _) | (_, Err(err)) => {
-                    tracing::warn!(rule = rule.id, %err, "a log rule's pattern does not compile");
-                    None
-                }
-            }
+            let id = rule.id.clone();
+            Compiled::of(rule)
+                .inspect_err(|err| {
+                    tracing::warn!(rule = id, %err, "a log rule's pattern does not compile");
+                })
+                .ok()
         })
         .collect();
     let compiled = Arc::new(compiled);
@@ -303,12 +372,65 @@ fn instance_of(
     plain(&written, MAX_INSTANCE_CHARS).trim().to_string()
 }
 
-/// What a signal is called: the alert's title with the pattern's captures
-/// filled in, or the rule's name and what it signals.
-fn title_of(rule: &LogRule, groups: &BTreeMap<String, String>) -> (Option<String>, String) {
+/// Who a configuration line names, in words: the user, or the script that
+/// did it when the router names no user.
+fn author(groups: &BTreeMap<String, String>) -> Option<String> {
+    groups
+        .get("by")
+        .cloned()
+        .or_else(|| Some(format!("the script {}", groups.get("script")?)))
+}
+
+/// Where a line says it was done from. RouterOS writes `::` for a session
+/// of its REST interface, which is its way of saying that it does not know.
+fn origin(groups: &BTreeMap<String, String>) -> Option<&String> {
+    let from = groups.get("from")?;
+    let unsaid = from.trim().is_empty()
+        || from
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_unspecified());
+    (!unsaid).then_some(from)
+}
+
+/// What a signal is called. An alert has the title its rule gives it, with
+/// the pattern's captures filled in. Every other signal says what happened
+/// and to what, as far as the line said so: five events in a row called
+/// after their rule cannot be told apart.
+fn title_of(
+    rule: &LogRule,
+    groups: &BTreeMap<String, String>,
+    interface: Option<&str>,
+) -> (Option<String>, String) {
+    let interface = interface.unwrap_or("an interface");
     let (severity, title) = match &rule.emit {
         Signal::Alert { severity, title } => (Some(severity.clone()), render(title, groups)),
-        other => (None, format!("{}: {}", rule.name, other.kind())),
+        Signal::InterfaceDown { .. } => (None, format!("{interface} went down")),
+        Signal::InterfaceUp { .. } => (None, format!("{interface} came up")),
+        Signal::ConfigChanged => {
+            let mut title = "configuration changed".to_string();
+            if let Some(author) = author(groups) {
+                title.push_str(&format!(" by {author}"));
+            }
+            if let Some(from) = origin(groups) {
+                title.push_str(&format!(" from {from}"));
+            }
+            if let Some(what) = groups.get("what") {
+                title.push_str(&format!(": {what}"));
+            }
+            (None, title)
+        }
+        // The user name is left out on purpose: people type passwords into
+        // that field, and a title travels further than the line does.
+        Signal::LoginFailure => {
+            let mut title = "failed login".to_string();
+            for (word, name) in [("from", "source"), ("via", "service")] {
+                if let Some(value) = groups.get(name).filter(|value| !value.is_empty()) {
+                    title.push_str(&format!(" {word} {value}"));
+                }
+            }
+            (None, title)
+        }
+        Signal::Reload => (None, "restarted".to_string()),
     };
     let title = plain(&title, MAX_TITLE_CHARS);
     if title.trim().is_empty() {
@@ -317,6 +439,21 @@ fn title_of(rule: &LogRule, groups: &BTreeMap<String, String>) -> (Option<String
         return (severity, plain(&rule.name, MAX_TITLE_CHARS));
     }
     (severity, title)
+}
+
+/// Whether a login failure is the router's own doing: its `/tool fetch`
+/// signing in at its own FTP or SSH service writes the same line as a
+/// stranger at the door, with one of the router's own addresses in it.
+fn is_the_routers_own(
+    rule: &LogRule,
+    groups: &BTreeMap<String, String>,
+    index: &Index,
+    device_id: Option<&str>,
+) -> bool {
+    rule.platform == builtin::ROUTEROS
+        && groups.get("source").is_some_and(|source| {
+            device_id.is_some_and(|device_id| index.is_own_address(device_id, source))
+        })
 }
 
 /// What makes two sightings the same alert, and what clears it again.
@@ -503,6 +640,11 @@ pub fn evaluate(app: &App, index: &Index, batch: &[Prepared]) {
         for item in batch {
             let line = line_of(&item.entry);
             let device_id = item.entry.device_id.as_deref();
+            let words = (item.mnemonic.is_none()
+                && device_id
+                    .and_then(|id| index.device(id))
+                    .is_some_and(|device| device.routeros))
+            .then_some(item.entry.message.as_str());
             for compiled in rules.iter() {
                 let rule = &compiled.rule;
                 if rule.stream != item.entry.stream {
@@ -511,56 +653,53 @@ pub fn evaluate(app: &App, index: &Index, batch: &[Prepared]) {
                 if !in_scope(&rule.scope, index, device_id) {
                     continue;
                 }
-                let severe_enough = rule
-                    .min_severity
-                    .is_none_or(|min| item.entry.severity.is_some_and(|severity| severity <= min));
-                let matched = severe_enough
-                    .then(|| groups_of(&compiled.pattern, line))
-                    .flatten();
-                let Some(groups) = matched else {
-                    // Not the rule's event. It may be its opposite, which
-                    // is looked at whatever its severity: a recovery is
-                    // routinely logged lower than the failure.
-                    let Some(groups) = compiled
-                        .clear
-                        .as_ref()
-                        .and_then(|clear| groups_of(clear, line))
-                    else {
-                        continue;
-                    };
-                    let interface = interface_of(rule, &groups, item.interface.as_ref());
-                    let instance = instance_of(rule, &groups, interface.as_deref());
-                    let key: Key = (device_id.unwrap_or_default().to_string(), instance);
-                    match memory.opposite(
-                        &rule.id,
-                        &key,
-                        throttle_ms(rule),
-                        item.entry.id,
-                        item.entry.ts,
-                        wall,
-                    ) {
-                        Opposite::Cleared(open) => said.push(Said::Cleared(Cleared::of(
-                            open,
-                            Reason::Opposite,
-                            Some(item.entry.id),
-                            item.entry.ts,
-                        ))),
-                        Opposite::Unknown => said.push(Said::Cleared(Cleared {
-                            rule_id: rule.id.clone(),
-                            rule_name: rule.name.clone(),
-                            dedup_key: dedup_key(&rule.id, device_id, &key.1),
-                            title: rule.name.clone(),
-                            device_id: item.entry.device_id.clone(),
-                            instance: key.1,
-                            reason: Reason::Opposite,
-                            note: "the opposite event arrived".into(),
-                            entry_id: Some(item.entry.id),
-                            at: item.entry.ts,
-                            known: false,
-                        })),
-                        Opposite::Held | Opposite::Nothing => {}
-                    }
+                let groups = match compiled.hit(line, words, item.entry.severity) {
+                    Some(Hit::Event(groups)) => Ok(groups),
+                    Some(Hit::Opposite(groups)) => Err(groups),
+                    None => continue,
+                };
+                if let Ok(groups) | Err(groups) = &groups
+                    && is_the_routers_own(rule, groups, index, device_id)
+                {
                     continue;
+                }
+                let groups = match groups {
+                    Ok(groups) => groups,
+                    Err(groups) => {
+                        let interface = interface_of(rule, &groups, item.interface.as_ref());
+                        let instance = instance_of(rule, &groups, interface.as_deref());
+                        let key: Key = (device_id.unwrap_or_default().to_string(), instance);
+                        match memory.opposite(
+                            &rule.id,
+                            &key,
+                            throttle_ms(rule),
+                            item.entry.id,
+                            item.entry.ts,
+                            wall,
+                        ) {
+                            Opposite::Cleared(open) => said.push(Said::Cleared(Cleared::of(
+                                open,
+                                Reason::Opposite,
+                                Some(item.entry.id),
+                                item.entry.ts,
+                            ))),
+                            Opposite::Unknown => said.push(Said::Cleared(Cleared {
+                                rule_id: rule.id.clone(),
+                                rule_name: rule.name.clone(),
+                                dedup_key: dedup_key(&rule.id, device_id, &key.1),
+                                title: rule.name.clone(),
+                                device_id: item.entry.device_id.clone(),
+                                instance: key.1,
+                                reason: Reason::Opposite,
+                                note: "the opposite event arrived".into(),
+                                entry_id: Some(item.entry.id),
+                                at: item.entry.ts,
+                                known: false,
+                            })),
+                            Opposite::Held | Opposite::Nothing => {}
+                        }
+                        continue;
+                    }
                 };
                 let interface = interface_of(rule, &groups, item.interface.as_ref());
                 let instance = instance_of(rule, &groups, interface.as_deref());
@@ -578,7 +717,7 @@ pub fn evaluate(app: &App, index: &Index, batch: &[Prepared]) {
                 else {
                     continue;
                 };
-                let (severity, title) = title_of(rule, &groups);
+                let (severity, title) = title_of(rule, &groups, interface.as_deref());
                 if severity.is_some() {
                     memory.opened(
                         &key,
@@ -723,7 +862,13 @@ fn publish(app: &App, raised: Raised) {
             &json!({
                 "device_id": raised.device_id,
                 "by": raised.groups.get("by"),
-                "from": raised.groups.get("from"),
+                "from": origin(&raised.groups),
+                // By what way in (`ssh`, `api`, `winbox`), or which script,
+                // and what was done, in the device's words: RouterOS says.
+                "via": raised.groups.get("via").cloned().or_else(
+                    || Some(format!("script {}", raised.groups.get("script")?))
+                ),
+                "what": raised.groups.get("what"),
                 "entry_id": raised.entry_id,
                 "at": raised.at,
             }),
@@ -843,6 +988,18 @@ pub(crate) fn check(rule: &LogRule, other: &dyn Fn(&str) -> Option<LogRule>) -> 
             )));
         }
     }
+    if let Some(unless) = &rule.clear_unless_pattern {
+        if rule.clear_pattern.is_none() {
+            return Err(AppError::invalid(
+                "a pattern that keeps a line from clearing the alert needs a clearing pattern to keep back",
+            ));
+        }
+        Regex::new(unless).map_err(|err| {
+            AppError::invalid(format!(
+                "the pattern that keeps a line from clearing does not compile: {err}"
+            ))
+        })?;
+    }
     if let Some(clear) = &rule.clear_pattern {
         if !raises_alert {
             return Err(AppError::invalid(
@@ -898,46 +1055,56 @@ pub(crate) fn check(rule: &LogRule, other: &dyn Fn(&str) -> Option<LogRule>) -> 
 
 /// Check a rule against one line, without storing anything.
 pub fn test(app: &App, rule: &LogRule, line: &str) -> AppResult<RuleTest> {
-    let pattern = Regex::new(&rule.pattern)
-        .map_err(|err| AppError::invalid(format!("the pattern does not compile: {err}")))?;
-    let clear = rule
-        .clear_pattern
-        .as_deref()
-        .filter(|pattern| !pattern.is_empty())
-        .map(Regex::new)
-        .transpose()
-        .map_err(|err| {
-            AppError::invalid(format!("the clearing pattern does not compile: {err}"))
-        })?;
-    let (severity, resolved_interface, parsed_view) = if rule.stream == crate::db::TRAP_STREAM {
-        // A trap rule reads the message the receiver wrote for the
-        // notification. There is no syslog header in it to understand: it
-        // has no severity, and its first word — the notification's name —
-        // is what the row is indexed by.
-        let name = line.split_whitespace().next();
-        let view = json!({
-            "severity": Value::Null,
-            "facility": Value::Null,
-            "mnemonic": name,
-            "host": Value::Null,
-            "message": line,
-        });
-        (None, None, view)
-    } else {
-        let source = "0.0.0.0:0".parse().expect("a valid socket address");
-        let parsed = nocturne_netprobe::syslog::parse(line.as_bytes(), source);
-        let state = app.state::<LogsState>();
-        let index = crate::attribute::refresh(app, now_ms(), 30_000)?;
-        let prepared = crate::ingest::prepare(&state, &index, &parsed, now_ms(), "test", None);
-        let view = json!({
-            "severity": prepared.entry.severity,
-            "facility": prepared.facility,
-            "mnemonic": prepared.mnemonic,
-            "host": prepared.host,
-            "message": prepared.entry.message,
-        });
-        (prepared.entry.severity, prepared.interface, view)
-    };
+    for (which, pattern) in [
+        ("the pattern", Some(&rule.pattern)),
+        ("the clearing pattern", rule.clear_pattern.as_ref()),
+        (
+            "the pattern that keeps a line from clearing",
+            rule.clear_unless_pattern.as_ref(),
+        ),
+    ] {
+        if let Some(Err(err)) = pattern.map(|pattern| Regex::new(pattern)) {
+            return Err(AppError::invalid(format!(
+                "{which} does not compile: {err}"
+            )));
+        }
+    }
+    let compiled = Compiled::of(rule.clone())
+        .map_err(|err| AppError::invalid(format!("the rule does not compile: {err}")))?;
+    let (severity, resolved_interface, parsed_view, words) =
+        if rule.stream == crate::db::TRAP_STREAM {
+            // A trap rule reads the message the receiver wrote for the
+            // notification. There is no syslog header in it to understand: it
+            // has no severity, and its first word — the notification's name —
+            // is what the row is indexed by.
+            let name = line.split_whitespace().next();
+            let view = json!({
+                "severity": Value::Null,
+                "facility": Value::Null,
+                "mnemonic": name,
+                "host": Value::Null,
+                "message": line,
+            });
+            (None, None, view, None)
+        } else {
+            let source = "0.0.0.0:0".parse().expect("a valid socket address");
+            let parsed = nocturne_netprobe::syslog::parse(line.as_bytes(), source);
+            let state = app.state::<LogsState>();
+            let index = crate::attribute::refresh(app, now_ms(), 30_000)?;
+            let prepared = crate::ingest::prepare(&state, &index, &parsed, now_ms(), "test", None);
+            let view = json!({
+                "severity": prepared.entry.severity,
+                "facility": prepared.facility,
+                "mnemonic": prepared.mnemonic,
+                "host": prepared.host,
+                "message": prepared.entry.message,
+            });
+            let words = prepared
+                .mnemonic
+                .is_none()
+                .then_some(prepared.entry.message);
+            (prepared.entry.severity, prepared.interface, view, words)
+        };
     let unmatched = |reason: String| RuleTest {
         matched: false,
         reason,
@@ -948,12 +1115,9 @@ pub fn test(app: &App, rule: &LogRule, line: &str) -> AppResult<RuleTest> {
         note: String::new(),
         clears: false,
     };
-    let severe_enough = rule
-        .min_severity
-        .is_none_or(|min| severity.is_some_and(|severity| severity <= min));
-    let matched = severe_enough.then(|| groups_of(&pattern, line)).flatten();
-    let Some(groups) = matched else {
-        if let Some(groups) = clear.as_ref().and_then(|clear| groups_of(clear, line)) {
+    let groups = match compiled.hit(line, None, severity) {
+        Some(Hit::Event(groups)) => groups,
+        Some(Hit::Opposite(groups)) => {
             let interface = interface_of(rule, &groups, resolved_interface.as_ref());
             let instance = instance_of(rule, &groups, interface.as_deref());
             return Ok(RuleTest {
@@ -964,19 +1128,36 @@ pub fn test(app: &App, rule: &LogRule, line: &str) -> AppResult<RuleTest> {
                 ..unmatched(String::new())
             });
         }
-        if !severe_enough {
-            let min = rule.min_severity.unwrap_or_default();
-            return Ok(unmatched(format!(
-                "the rule only looks at lines of severity {min} or worse; this one is {}",
-                severity
-                    .map(|severity| severity.to_string())
-                    .unwrap_or_else(|| "unknown".into())
-            )));
+        None => {
+            let min = rule.min_severity.unwrap_or(7);
+            let reason = if severity.is_none_or(|severity| severity > min)
+                && rule.min_severity.is_some()
+            {
+                format!(
+                    "the rule only looks at lines of severity {min} or worse; this one is {}",
+                    severity
+                        .map(|severity| severity.to_string())
+                        .unwrap_or_else(|| "unknown".into())
+                )
+            } else if compiled
+                .clear
+                .as_ref()
+                .is_some_and(|clear| clear.is_match(line))
+            {
+                "this line is the rule's opposite event, but it says itself that the condition is not over: it raises nothing and clears nothing".into()
+            } else if compiled.hit(line, words.as_deref(), severity).is_some() {
+                format!(
+                    "the words match, but the line does not carry the topics RouterOS writes in front of them (`{}`). Without them (`bsd-syslog=yes`) the rule only counts it for a device whose type is RouterOS",
+                    rule.topics.trim_start_matches(r"(?:^|\s)").trim()
+                )
+            } else {
+                "the pattern does not match this line".into()
+            };
+            return Ok(unmatched(reason));
         }
-        return Ok(unmatched("the pattern does not match this line".into()));
     };
-    let (severity_name, title) = title_of(rule, &groups);
     let interface = interface_of(rule, &groups, resolved_interface.as_ref());
+    let (severity_name, title) = title_of(rule, &groups, interface.as_deref());
     let instance = instance_of(rule, &groups, interface.as_deref());
     // What else has to be true before the signal is raised: a pasted line
     // that matches must not read as "this line raises the alert" when the
@@ -1060,6 +1241,12 @@ pub fn save(app: &App, mut rule: LogRule) -> AppResult<LogRule> {
         rule.clear_pattern = rule
             .clear_pattern
             .filter(|pattern| !pattern.trim().is_empty());
+        rule.clear_unless_pattern = rule
+            .clear_unless_pattern
+            .filter(|pattern| !pattern.trim().is_empty());
+        // Reading a line by its words alone is for the rules written for
+        // one platform; a rule of the user's own sees the line as it came.
+        rule.topics = String::new();
         rule.after = rule.after.filter(|after| !after.trim().is_empty());
         check(&rule, &|id| {
             app.store().get::<LogRule>(COLLECTION, id).ok().flatten()
@@ -1104,6 +1291,7 @@ fn still_watching(before: &LogRule, after: &LogRule) -> bool {
         && before.threshold == after.threshold
         && before.after == after.after
         && before.clear_pattern == after.clear_pattern
+        && before.clear_unless_pattern == after.clear_unless_pattern
         && before.clear_after_s == after.clear_after_s
         && before.emit == after.emit
 }

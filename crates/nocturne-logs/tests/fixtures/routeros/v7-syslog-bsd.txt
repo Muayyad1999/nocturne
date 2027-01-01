@@ -1,0 +1,43 @@
+<30>Jan  1 10:27:12 Core Router user admin logged out from 10.213.7.1 via ssh
+<30>Jan  1 10:27:12 Core Router log action changed by ssh-cmd:admin@10.213.7.1/action:3 (/system logging action set "")
+<30>Jan  1 10:27:12 Core Router user admin logged in from 10.213.7.1 via ssh
+<30>Jan  1 10:27:13 Core Router device changed by ssh-cmd:admin@10.213.7.1/action:4 (/interface set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" disabled=yes; /interface vlan set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" disabled=yes; /queue interface set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1")
+<30>Jan  1 10:27:14 Core Router device changed by ssh-cmd:admin@10.213.7.1/action:5 (/interface set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" disabled=no; /interface vlan set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" disabled=no; /queue interface set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1")
+<30>Jan  1 10:27:17 Core Router device changed by ssh-cmd:admin@10.213.7.1/action:6 (/interface set "qu\"ote\" \\ x" disabled=yes; /interface vlan set "qu\"ote\" \\ x" disabled=yes; /queue interface set "qu\"ote\" \\ x")
+<30>Jan  1 10:27:18 Core Router device changed by ssh-cmd:admin@10.213.7.1/action:7 (/interface set "qu\"ote\" \\ x" disabled=no; /interface vlan set "qu\"ote\" \\ x" disabled=no; /queue interface set "qu\"ote\" \\ x")
+<30>Jan  1 10:27:20 Core Router device changed by ssh-cmd:admin@10.213.7.1/action:8 (/interface set "a link up b" disabled=yes; /interface vlan set "a link up b" disabled=yes; /queue interface set "a link up b")
+<30>Jan  1 10:27:22 Core Router device changed by ssh-cmd:admin@10.213.7.1/action:9 (/interface set "a link up b" disabled=no; /interface vlan set "a link up b" disabled=no; /queue interface set "a link up b")
+<30>Jan  1 10:27:24 Core Router dns changed by ssh-cmd:admin@10.213.7.1 (/ip dns set servers=192.0.2.60)
+<30>Jan  1 10:27:25 مر x system identity changed by ssh-cmd:admin@10.213.7.1 (/system identity set name="\D9\85\D8\B1 x")
+<30>Jan  1 10:27:25 مر x user admin logged out from 10.213.7.1 via ssh
+<30>Jan  1 10:27:26 مر x user admin logged in from 10.213.7.1 via ssh
+<30>Jan  1 10:27:26 مر x dns changed by ssh-cmd:admin@10.213.7.1 (/ip dns set servers=192.0.2.62)
+<30>Jan  1 10:27:27 مر x a
+<30>Jan  1 10:27:27 مر x b
+<30>Jan  1 05:22:34 Core Router vlan test 3 link up
+<30>Jan  1 05:22:34 Core Router device added by ssh-cmd:admin@10.213.7.1 (*A = /interface vlan add interface=ether1 name="vlan test 3" vlan-id=51)
+<30>Jan  1 05:22:36 Core Router ?????????? 1 link up
+<30>Jan  1 05:22:36 Core Router device added by ssh-cmd:admin@10.213.7.1 (*B = /interface vlan add interface=ether1 name="\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" vlan-id=52)
+<30>Jan  1 05:22:37 Core Router qu"ote" \ x link up
+<30>Jan  1 05:22:37 Core Router device added by ssh-cmd:admin@10.213.7.1 (*C = /interface vlan add interface=ether1 name="qu\"ote\" \\ x" vlan-id=53)
+<30>Jan  1 05:22:40 Core Router ether1 backup link up
+<30>Jan  1 05:22:40 Core Router device added by ssh-cmd:admin@10.213.7.1 (*D = /interface vlan add interface=ether1 name="ether1 backup" vlan-id=54)
+<30>Jan  1 05:22:41 Core Router ?????????? 1 link down
+<30>Jan  1 05:22:41 Core Router device removed by ssh-cmd:admin@10.213.7.1/action:1 (/interface vlan remove "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1")
+<30>Jan  1 05:22:42 Core Router ether1 backup link down
+<30>Jan  1 05:22:42 Core Router device removed by ssh-cmd:admin@10.213.7.1/action:1 (/interface vlan remove "ether1 backup")
+<30>Jan  1 05:22:42 Core Router qu"ote" \ x link down
+<30>Jan  1 05:22:42 Core Router device removed by ssh-cmd:admin@10.213.7.1/action:1 (/interface vlan remove *C)
+<30>Jan  1 05:22:42 Core Router vlan test 3 link down
+<30>Jan  1 05:22:42 Core Router device removed by ssh-cmd:admin@10.213.7.1/action:1 (/interface vlan remove "vlan test 3")
+<30>Jan  1 05:22:44 Core Router undo: device removed by ssh-cmd:admin@10.213.7.1 (*A = /interface vlan add arp-timeout=auto interface=ether1 name="vlan test 3" vlan-id=51)
+<30>Jan  1 05:22:45 Core Router user op3 added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full name=op3)
+<30>Jan  1 05:22:46 Core Router user op3 removed by ssh-cmd:admin@10.213.7.1/action:2 (/user remove *2)
+<30>Jan  1 05:50:06 edge-r7 log action changed by ssh-cmd:admin@10.213.8.1/action:67 (/system logging action set "")
+<30>Jan  1 05:50:08 edge-r7 fmt info
+<28>Jan  1 05:50:08 edge-r7 fmt warning
+<27>Jan  1 05:50:08 edge-r7 fmt error
+<30>Jan  1 05:50:08 edge-r7 ICMP-IN input: in:lo out:(unknown 0), connection-state:related proto ICMP (type 3, code 1), 192.0.2.1->192.0.2.1, len 416
+<30>Jan  1 05:50:08 edge-r7 DROP9999  input: in:ether1 out:(unknown 0), connection-state:new src-mac f6:8c:ee:07:45:dc, proto TCP (SYN), 10.213.8.1:56356->10.213.8.2:9999, len 60
+<27>Jan  1 05:50:11 edge-r7 login failure for user fmtuser from 10.213.8.1 via ssh
+<30>Jan  1 05:50:11 edge-r7 address changed by ssh-cmd:admin@10.213.8.1/action:68 (/ip address set *2 comment=fmt)

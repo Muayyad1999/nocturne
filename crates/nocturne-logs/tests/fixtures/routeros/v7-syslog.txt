@@ -1,0 +1,348 @@
+system,info log action added by ssh-cmd:admin@10.213.7.1 (*4 = /system logging action add name=nocsink remote=10.213.7.1 remote-port=15436 target=remote)
+system,info log rule added by ssh-cmd:admin@10.213.7.1 (*5 = /system logging add action=nocsink topics=info)
+system,info log rule added by ssh-cmd:admin@10.213.7.1 (*6 = /system logging add action=nocsink topics=warning)
+system,info log rule added by ssh-cmd:admin@10.213.7.1 (*7 = /system logging add action=nocsink topics=error)
+system,info log rule added by ssh-cmd:admin@10.213.7.1 (*8 = /system logging add action=nocsink topics=critical)
+system,info,account user admin logged out from 10.213.7.1 via ssh
+system,info,account user admin logged in from 10.213.7.1 via ssh
+script,info hello
+script,info in Istanbul
+system,info system time zone settings changed by ssh-cmd:admin@10.213.7.1 (/system clock set time-zone-autodetect=no time-zone-name=Europe/Istanbul; /system clock manual set)
+system,clock,info change time Jan/01/2027 11:02:00 => Nov/30/2025 23:59:50
+script,info another year
+script,info the next day, other year
+system,clock,info change time Dec/01/2025 00:00:02 => Dec/30/2026 10:00:00
+script,info two days back
+system,clock,info change time Dec/30/2026 10:00:00 => Jan/01/2027 11:20:00
+script,info line one
+script,info line two
+script,info   line three
+script,info tab	here "quoted" \ back
+script,warning last   blanks   
+script,info  
+script,info 
+system,info user u1 added by ssh-cmd:admin@10.213.7.1 (*2 = /user add group=full name=u1)
+system,info user u1 changed by ssh-cmd:admin@10.213.7.1/action:0 (/user set u1 group=read)
+system,info user u1 changed by ssh-cmd:admin@10.213.7.1/action:1 (/user set u1)
+system,info user u1 removed by ssh-cmd:admin@10.213.7.1/action:2 (/user remove *2)
+system,info user group g1 added by ssh-cmd:admin@10.213.7.1 (*4 = /user group add name=g1 policy=read)
+system,info user group g1 removed by ssh-cmd:admin@10.213.7.1/action:3 (/user group remove *4)
+system,info device added by ssh-cmd:admin@10.213.7.1 (*3 = /interface bridge add name="bridge one")
+interface,info vlan  3 link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*4 = /interface vlan add interface=ether1 name="vlan  3" vlan-id=33)
+script,error executing script from sshd failed, please check it manually
+system,info device changed by ssh-cmd:admin@10.213.7.1/action:4 (/interface set "vlan  3" disabled=yes; /interface vlan set "vlan  3" disabled=yes; /queue interface set "vlan  3")
+system,info device changed by ssh-cmd:admin@10.213.7.1/action:5 (/interface set "vlan  3" disabled=no; /interface vlan set "vlan  3" disabled=no; /queue interface set "vlan  3")
+bridge,info "bridge one" mac address changed to 52:54:00:D5:07:02
+system,info bridge port added by ssh-cmd:admin@10.213.7.1 (*0 = /interface bridge port add bridge="bridge one" interface="vlan  3")
+system,info bridge port removed by ssh-cmd:admin@10.213.7.1/action:6 (/interface bridge port remove *0)
+interface,info vlan  3 link down
+system,info device removed by ssh-cmd:admin@10.213.7.1/action:7 (/interface vlan remove *4)
+system,info device removed by ssh-cmd:admin@10.213.7.1/action:8 (/interface bridge remove *3)
+system,info address added by ssh-cmd:admin@10.213.7.1 (*2 = /ip address add address=192.0.2.1/24 interface=ether1)
+system,info address changed by ssh-cmd:admin@10.213.7.1/action:9 (/ip address set *2 disabled=yes)
+system,info address changed by ssh-cmd:admin@10.213.7.1/action:10 (/ip address set *2 disabled=no)
+system,info address removed by ssh-cmd:admin@10.213.7.1/action:11 (/ip address remove *2)
+system,info filter rule added by ssh-cmd:admin@10.213.7.1 (*1 = /ip firewall filter add action=accept chain=forward comment=a)
+system,info filter rule added by ssh-cmd:admin@10.213.7.1 (*2 = /ip firewall filter add action=drop chain=forward comment=b)
+system,info filter rule moved by ssh-cmd:admin@10.213.7.1 ()
+system,info filter rule removed by ssh-cmd:admin@10.213.7.1/action:12 (/ip firewall filter remove *2)
+system,info nat rule added by ssh-cmd:admin@10.213.7.1 (*1 = /ip firewall nat add action=masquerade chain=srcnat)
+system,info nat rule removed by ssh-cmd:admin@10.213.7.1/action:13 (/ip firewall nat remove *1)
+system,info address list entry added by ssh-cmd:admin@10.213.7.1 (*1 = /ip firewall address-list add address=192.0.2.9 list=l)
+system,info address list entry removed by ssh-cmd:admin@10.213.7.1/action:14 (/ip firewall address-list remove *1)
+system,info changed snmp settings by ssh-cmd:admin@10.213.7.1 (/snmp set contact=me)
+system,info item added by ssh-cmd:admin@10.213.7.1 (*1 = /snmp community add name=Zqx-comm-9)
+system,info item removed by ssh-cmd:admin@10.213.7.1/action:15 (/snmp community remove [ find ])
+system,info system identity changed by ssh-cmd:admin@10.213.7.1 (/system identity set name="Core Router ")
+system,info system identity changed by ssh-cmd:admin@10.213.7.1 (/system identity set name=edge-r7)
+system,info changed system note settings by ssh-cmd:admin@10.213.7.1 (/system note set note=x)
+system,info ntp settings changed by ssh-cmd:admin@10.213.7.1 (/system ntp client set enabled=no; /system ntp server set)
+system,info dns changed by ssh-cmd:admin@10.213.7.1 (/ip dns set servers=192.0.2.53)
+system,info static dns entry added by ssh-cmd:admin@10.213.7.1 (*1 = /ip dns static add address=192.0.2.9 name=a.example)
+system,info static dns entry removed by ssh-cmd:admin@10.213.7.1/action:16 (/ip dns static remove *1)
+system,info route 198.51.100.0/24 added by ssh-cmd:admin@10.213.7.1 (*80000001 = /ip route add dst-address=198.51.100.0/24 gateway=192.0.2.9)
+system,info route 198.51.100.0/24 removed by ssh-cmd:admin@10.213.7.1/action:17 (/ip route remove *80000001)
+system,info pool p1 added by ssh-cmd:admin@10.213.7.1 (*1 = /ip pool add name=p1 ranges=192.0.2.10-192.0.2.20)
+system,info pool p1 removed by ssh-cmd:admin@10.213.7.1/action:18 (/ip pool remove *1)
+system,info ip service changed by ssh-cmd:admin@10.213.7.1/action:19 (/ip service set ftp disabled=yes)
+system,info ip service changed by ssh-cmd:admin@10.213.7.1/action:20 (/ip service set ftp disabled=no)
+system,info ssh settings changed by ssh-cmd:admin@10.213.7.1 (/ip ssh set strong-crypto=no)
+system,info ppp secret <a user> added by ssh-cmd:admin@10.213.7.1 (*1 = /ppp secret add name="a user" service=pppoe)
+system,info ppp secret <a user> changed by ssh-cmd:admin@10.213.7.1/action:21 (/ppp secret set "a user" disabled=yes)
+system,info ppp secret <a user> removed by ssh-cmd:admin@10.213.7.1/action:22 (/ppp secret remove *1)
+system,info ppp profile <pp> added by ssh-cmd:admin@10.213.7.1 (*1 = /ppp profile add name=pp)
+system,info ppp profile <pp> removed by ssh-cmd:admin@10.213.7.1/action:23 (/ppp profile remove *1)
+system,info new script scheduled by ssh-cmd:admin@10.213.7.1 (*0 = /system scheduler add interval=1d name=s1 on-event=":log info hi")
+system,info script removed from scheduler by ssh-cmd:admin@10.213.7.1/action:24 (/system scheduler remove *0)
+system,info new script added by ssh-cmd:admin@10.213.7.1 (*1 = /system script add name=sc1 source=":log info hi")
+script,info hi
+system,info script removed by ssh-cmd:admin@10.213.7.1/action:25 (/system script remove *1)
+system,info log rule added by ssh-cmd:admin@10.213.7.1 (*9 = /system logging add action=memory topics=debug)
+system,info log rule removed by ssh-cmd:admin@10.213.7.1/action:26 (/system logging remove "")
+system,info interface list added by ssh-cmd:admin@10.213.7.1 (*2000010 = /interface list add name=li)
+system,info interface list member added by ssh-cmd:admin@10.213.7.1 (*1 = /interface list member add interface=ether1 list=li)
+system,info interface list removed by ssh-cmd:admin@10.213.7.1/action:27 (/interface list remove [ find ])
+system,info simple queue added by ssh-cmd:admin@10.213.7.1 (*1 = /queue simple add name=q1 target=192.0.2.9/32)
+system,info simple queue removed by ssh-cmd:admin@10.213.7.1/action:28 (/queue simple remove *1)
+system,info o1 added by ssh-cmd:admin@10.213.7.1 (*0 = /routing ospf instance add name=o1)
+route,ospf,info instance { version: 2 router-id: 10.213.7.2 } created
+route,ospf,info instance { version: 2 router-id: 10.213.7.2 } shutdown
+route,ospf,info instance { version: 2 router-id: 10.213.7.2 } destroyed
+system,info o1 removed by ssh-cmd:admin@10.213.7.1/action:29 (/routing ospf instance remove *0)
+system,info t1 added by ssh-cmd:admin@10.213.7.1 (*2 = /routing bgp template add as=65001 name=t1)
+system,info t1 removed by ssh-cmd:admin@10.213.7.1/action:30 (/routing bgp template remove t1)
+interface,info wg site 9 link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*5 = /interface wireguard add listen-port=51900 name="wg site 9")
+system,info wireguard peer entry added by ssh-cmd:admin@10.213.7.1 (*1 = /interface wireguard peers add allowed-address=10.9.9.0/24 interface="wg site 9" public-key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+interface,info wg site 9 link down
+system,info device removed by ssh-cmd:admin@10.213.7.1/action:31 (/interface wireguard remove "wg site 9")
+system,info ipsec peer pe1 added by ssh-cmd:admin@10.213.7.1 (*1 = /ip ipsec peer add name=pe1)
+system,info ipsec peer pe1 removed by ssh-cmd:admin@10.213.7.1/action:33 (/ip ipsec peer remove *1)
+system,info RADIUS client added by ssh-cmd:admin@10.213.7.1 (*1 = /radius add address=192.0.2.5 service=login)
+system,info RADIUS client removed by ssh-cmd:admin@10.213.7.1/action:34 (/radius remove *1)
+system,info system time zone settings changed by ssh-cmd:admin@10.213.7.1 (/system clock set time-zone-name=Europe/Riga; /system clock manual set)
+system,info Netwatch config added by ssh-cmd:admin@10.213.7.1 (*1 = /tool netwatch add host=192.0.2.1)
+system,info Netwatch config removed by ssh-cmd:admin@10.213.7.1/action:35 (/tool netwatch remove *1)
+system,info port <serial0> changed by ssh-cmd:admin@10.213.7.1/action:36 (/port set "" name=serial0)
+system,info undo: port <serial0> changed by ssh-cmd:admin@10.213.7.1 (/port set "")
+system,info redo: port <serial0> changed by ssh-cmd:admin@10.213.7.1 (/port set "")
+system,info device changed by ssh-cmd:admin@10.213.7.1/action:38 (/interface set ether1 comment="to the core"; /interface ethernet set [ find ] comment="to the core"; /queue interface set ether1)
+system,info config changed by ssh-cmd:admin@10.213.7.1 (/interface bridge settings set; /interface ethernet switch l3hw-settings set; /interface ethernet switch l3hw-settings advanced set; /ip neighbor discovery-settings set discover-interface-list=all; /ip settings set; /ip firewall connection tracking set; /ipv6 settings set)
+system,info config changed by ssh-cmd:admin@10.213.7.1 (/interface bridge settings set; /interface ethernet switch l3hw-settings set; /interface ethernet switch l3hw-settings advanced set; /ip neighbor discovery-settings set; /ip settings set rp-filter=no; /ip firewall connection tracking set; /ipv6 settings set)
+system,info IPv6 address added by ssh-cmd:admin@10.213.7.1 (*7 = /ipv6 address add address=2001:db8::1/64 advertise=no interface=ether1)
+system,info IPv6 address removed by ssh-cmd:admin@10.213.7.1/action:39 (/ipv6 address remove *7)
+system,info hotspot user hs added by ssh-cmd:admin@10.213.7.1 (*1 = /ip hotspot user add name=hs)
+system,info hotspot user hs removed by ssh-cmd:admin@10.213.7.1/action:40 (/ip hotspot user remove [ find ])
+system,info disk and smb server config changed by ssh-cmd:admin@10.213.7.1 (/disk settings set; /ip smb set enabled=no)
+system,info cloud settings changed by ssh-cmd:admin@10.213.7.1 (/ip cloud set ddns-enabled=no; /ip cloud advanced set; /ip cloud file-share set)
+system,info user AAA settings changed by ssh-cmd:admin@10.213.7.1 (/user aaa set use-radius=no)
+system,info new script scheduled by ssh-cmd:admin@10.213.7.1 (*0 = /system scheduler add interval=5s name=s2 on-event="/ip dns set servers=192.0.2.54")
+system,info new script added by ssh-cmd:admin@10.213.7.1 (*1 = /system script add name="sc 2" source="/ip dns set servers=192.0.2.55")
+system,info dns changed by ssh-cmd:admin@10.213.7.1/script:sc 2 (/ip dns set servers=192.0.2.55)
+system,info,account user admin logged in from 10.213.7.1 via rest-api
+system,info,account user admin logged in via api
+system,info address added by api:admin@:: (*3 = /ip address add address=192.0.2.3/24 interface=ether1)
+system,info dns changed by api:admin@:: (/ip dns set servers=192.0.2.56)
+system,info,account user admin logged in from 10.213.7.1 via api
+system,info,account user admin logged out from 10.213.7.1 via api
+system,info dns changed by api:admin@10.213.7.1 (/ip dns set servers=192.0.2.57)
+system,info,account user admin logged in from 10.213.7.1 via telnet
+system,info,account user admin logged out from 10.213.7.1 via telnet
+system,error,critical login failure for user op with blank from 10.213.7.1 via ssh
+interface,info مرحبا 1 link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*6 = /interface vlan add interface=ether1 name="\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" vlan-id=41)
+interface,info qu"ote" \ x link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*7 = /interface vlan add interface=ether1 name="qu\"ote\" \\ x" vlan-id=42)
+interface,info a link up b link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*8 = /interface vlan add interface=ether1 name="a link up b" vlan-id=43)
+system,info new script added by ssh-cmd:admin@10.213.7.1 (*2 = /system script add name=sc3 source="/ip dns set servers=192.0.2.61")
+system,info new script scheduled by ssh-cmd:admin@10.213.7.1 (*1 = /system scheduler add interval=3s name=s3 on-event=sc3)
+system,info dns changed by script:sc3 (/ip dns set servers=192.0.2.61)
+system,error,critical login failure for user bk from 192.0.2.3 via ftp
+fetch,info Download from 192.0.2.1 FAILED: FTP server said: 530 Login incorrect
+system,error,critical login failure for user bk from 10.213.7.2 via ftp
+fetch,info Download from 10.213.7.2 FAILED: FTP server said: 530 Login incorrect
+system,error,critical login failure for user bk from 127.0.0.1 via ftp
+fetch,info Download from 127.0.0.1 FAILED: FTP server said: 530 Login incorrect
+system,error,critical login failure for user bk from 10.213.7.2 via ssh
+fetch,info Download from 10.213.7.2 FAILED: authentication failure (6)
+system,info system identity changed by ssh-cmd:admin@10.213.7.1 (/system identity set name="Core Router")
+system,info log action changed by ssh-cmd:admin@10.213.7.1/action:10 (/system logging action set "")
+system,info device changed by ssh-cmd:admin@10.213.7.1/action:11 (/interface set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" disabled=yes; /interface vlan set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1" disabled=yes; /queue interface set "\D9\85\D8\B1\D8\AD\D8\A8\D8\A7 1")
+system,info device changed by ssh-cmd:admin@10.213.7.1/action:12 (/interface set "qu\"ote\" \\ x" disabled=no; /interface vlan set "qu\"ote\" \\ x" disabled=no; /queue interface set "qu\"ote\" \\ x")
+interface,info مرحبا 1 link down
+interface,info a link up b link down
+interface,info qu"ote" \ x link down
+system,info device removed by ssh-cmd:admin@10.213.7.1/action:13 (/interface vlan remove "qu\"ote\" \\ x")
+system,info,account user admin logged out from 10.213.7.1 via rest-api
+system,info,account user admin logged out via api
+system,info system time zone settings changed by ssh-cmd:admin@10.213.7.1 (/system clock set time-zone-name=Europe/Istanbul; /system clock manual set)
+system,clock,info change time Jan/01/2027 11:37:23 => Dec/31/2026 23:59:50
+script,info before the year turned
+script,info after the year turned
+system,clock,info change time Jan/01/2027 00:00:01 => Jan/05/2027 11:20:00
+script,info مرحبا
+script,error twice
+interface,info vlan test 3 link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*9 = /interface vlan add interface=ether1 name="vlan test 3" vlan-id=77)
+interface,info vlan test 3 link down
+system,info device removed by ssh-cmd:admin@10.213.7.1/action:2 (/interface vlan remove "vlan test 3")
+system,error,critical login failure for user guest from 10.213.7.1 via ssh
+system,clock,info change time Jan/05/2027 11:22:42 => Jan/01/2027 08:22:32
+system,info system time zone settings changed by ssh-cmd:admin@10.213.7.1 (/system clock set time-zone-name=UTC; /system clock manual set)
+interface,info ether1 backup link up
+system,info device added by ssh-cmd:admin@10.213.7.1 (*E = /interface vlan add interface=ether1 name="ether1 backup" vlan-id=54)
+interface,info ether1 backup link down
+system,info device removed by ssh-cmd:admin@10.213.7.1/action:4 (/interface vlan remove "ether1 backup")
+system,info log rule added by ssh:admin+ct511w4098h@10.213.8.1 (*5 = /system logging add action=remote topics=info)
+system,info log rule added by ssh:admin+ct511w4098h@10.213.8.1 (*6 = /system logging add action=remote topics=warning)
+system,info log rule added by ssh:admin+ct511w4098h@10.213.8.1 (*7 = /system logging add action=remote topics=error)
+system,info log rule added by ssh:admin+ct511w4098h@10.213.8.1 (*8 = /system logging add action=remote topics=critical)
+system,info changed snmp settings by ssh:admin+ct511w4098h@10.213.8.1 (/snmp set trap-community=public trap-generators=interfaces,start-trap trap-interfaces=all trap-target=10.213.8.1 trap-version=2)
+firewall,info ICMP-IN input: in:lo out:(unknown 0), connection-state:related proto ICMP (type 3, code 1), 192.0.2.1->192.0.2.1, len 100
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.7[500] 54fadf06de5a9004:0000000000000000
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.8[500] 168413e6f2e238d3:0000000000000000
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.6[500] 32cad97ecbea57ae:0000000000000000
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.7[500]
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.8[500]
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.6[500]
+system,info changed snmp settings by ssh:admin+ct511w4098h@10.213.8.1 (/snmp set enabled=yes trap-community=Zqx-comm-22 trap-version=2)
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.10[500] 10d7f29c51e12834:0000000000000000
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.10[500]
+system,info,account user admin logged out from 10.213.8.1 via ssh
+firewall,info ICMP-IN input: in:ether1 out:(unknown 0), connection-state:new src-mac f6:8c:ee:07:45:dc, proto ICMP (type 8, code 0), 10.213.8.1->10.213.8.2, len 84
+firewall,info ICMP-IN input: in:ether1 out:(unknown 0), connection-state:established src-mac f6:8c:ee:07:45:dc, proto ICMP (type 8, code 0), 10.213.8.1->10.213.8.2, len 84
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.9[500] f24303af2721ff69:0000000000000000
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.9[500]
+system,error,critical login failure for user root from 10.213.8.1 via ssh
+system,error,critical login failure for user admin from 10.213.8.1 via ssh
+system,error,critical login failure for user mallory from 10.213.8.1 via telnet
+system,error,critical login failure for user a user from 9.9.9.9 via ssh from 10.213.8.1 via telnet
+firewall,info DROP9999  input: in:ether1 out:(unknown 0), connection-state:new src-mac f6:8c:ee:07:45:dc, proto TCP (SYN), 10.213.8.1:34910->10.213.8.2:9999, len 60
+system,info device added by ssh-cmd:admin@10.213.8.1 (*14 = /interface bridge add name="br test 2")
+system,info device added by ssh-cmd:admin@10.213.8.1 (*15 = /interface bridge add name=br3)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:16 (/interface set br3 disabled=yes; /interface bridge set br3 disabled=yes; /queue interface set br3)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:17 (/interface set br3 disabled=no; /interface bridge set br3 disabled=no; /queue interface set br3)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:28 (/interface set "br test 2" disabled=yes; /interface bridge set "br test 2" disabled=yes; /queue interface set "br test 2")
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:29 (/interface set "br test 2" disabled=no; /interface bridge set "br test 2" disabled=no; /queue interface set "br test 2")
+system,info address added by ssh-cmd:admin@10.213.8.1 (*4 = /ip address add address=198.51.100.1/24 comment=x interface=br3)
+system,info address changed by ssh-cmd:admin@10.213.8.1/action:30 (/ip address set *4 disabled=yes)
+system,info address removed by ssh-cmd:admin@10.213.8.1/action:31 (/ip address remove *4)
+system,info ppp secret <zz9> added by ssh-cmd:admin@10.213.8.1 (*8 = /ppp secret add name=zz9)
+system,info ppp secret <zz9> removed by ssh-cmd:admin@10.213.8.1/action:32 (/ppp secret remove *8)
+system,info RADIUS client added by ssh-cmd:admin@10.213.8.1 (*6 = /radius add address=192.0.2.52 service=login)
+system,info user op3 added by ssh-cmd:admin@10.213.8.1 (*3 = /user add group=read name=op3)
+system,info user op3 changed by ssh-cmd:admin@10.213.8.1/action:33 (/user set op3)
+system,info user op3 removed by ssh-cmd:admin@10.213.8.1/action:34 (/user remove *3)
+system,info item added by ssh-cmd:admin@10.213.8.1 (*4 = /snmp community add name=Zqx-log-99)
+system,info changed snmp settings by ssh-cmd:admin@10.213.8.1 (/snmp set location="Hall 3")
+system,info system identity changed by ssh-cmd:admin@10.213.8.1 (/system identity set name=edge-r7)
+system,info filter rule moved by ssh-cmd:admin@10.213.8.1 ()
+interface,info wg9 link up
+system,info device added by ssh-cmd:admin@10.213.8.1 (*16 = /interface wireguard add name=wg9)
+interface,info wg9 link down
+system,info device removed by ssh-cmd:admin@10.213.8.1/action:35 (/interface wireguard remove *16)
+script,info user text, with a comma
+script,warning warn text
+script,error error text
+system,error,critical login failure for user bk from 192.0.2.1 via ftp
+system,info,account user admin logged in from 10.213.8.1 via ssh
+system,info pool dp added by ssh-cmd:admin@10.213.8.1 (*1 = /ip pool add name=dp ranges=10.213.8.100-10.213.8.120)
+system,info dhcp network added by ssh-cmd:admin@10.213.8.1 (*1 = /ip dhcp-server network add address=10.213.8.0/24 gateway=10.213.8.2)
+system,info dhcp server dhcp staff added by ssh-cmd:admin@10.213.8.1 (*1 = /ip dhcp-server add address-pool=dp disabled=no interface=ether1 name="dhcp staff")
+dhcp,info dhcp staff assigned 10.213.8.120 for 02:AA:BB:CC:DD:08 laptop-8
+interface,info uplink1 link up
+system,info device added by ssh-cmd:admin@10.213.8.1 (*17 = /interface vlan add interface=ether1 name="vlan test 3" vlan-id=33)
+system,info device added by ssh-cmd:admin@10.213.8.1 (*18 = /interface vlan add interface=ether1 name=uplink1 vlan-id=34)
+firewall,info ICMP-IN input: in:lo out:(unknown 0), connection-state:related proto ICMP (type 3, code 1), 10.213.8.2->10.213.8.2, len 84
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:36 (/interface set uplink1 disabled=yes; /interface vlan set uplink1 disabled=yes; /queue interface set uplink1)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:37 (/interface set uplink1 disabled=no; /interface vlan set uplink1 disabled=no; /queue interface set uplink1)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:48 (/interface set "vlan test 3" disabled=yes; /interface vlan set "vlan test 3" disabled=yes; /queue interface set "vlan test 3")
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:49 (/interface set "vlan test 3" disabled=no; /interface vlan set "vlan test 3" disabled=no; /queue interface set "vlan test 3")
+system,info changed snmp settings by ssh-cmd:admin@10.213.8.1 (/snmp set trap-community=public)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:50 (/interface set uplink1; /interface vlan set uplink1 interface=br3; /queue interface set uplink1)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:51 (/interface set "vlan test 3"; /interface vlan set "vlan test 3" interface="br test 2"; /queue interface set "vlan test 3")
+system,info log action changed by ssh-cmd:admin@10.213.8.1/action:76 (/system logging action set "")
+system,info user intruder added by ssh-cmd:admin@10.213.8.1 (*4 = /user add group=full name=intruder)
+system,info filter rule added by ssh-cmd:admin@10.213.8.1 (*8 = /ip firewall filter add action=accept chain=forward comment=hole)
+system,info changed snmp settings by ssh-cmd:admin@10.213.8.1 (/snmp set contact=me)
+system,info filter rule removed by ssh-cmd:admin@10.213.8.1/action:77 (/ip firewall filter remove *8)
+system,info device added by ssh-cmd:admin@10.213.8.1 (*20 = /interface wireguard add name="wg site 9")
+system,info traffic flow config changed by ssh-cmd:admin@10.213.8.1 (/ip traffic-flow set active-flow-timeout=1m enabled=yes inactive-flow-timeout=15s interfaces=all; /ip traffic-flow ipfix set)
+system,info traffic flow target added by ssh-cmd:admin@10.213.8.1 (*1 = /ip traffic-flow target add dst-address=10.213.8.1 port=12055 version=5)
+system,info traffic flow target changed by ssh-cmd:admin@10.213.8.1/action:85 (/ip traffic-flow target set *1 version=9)
+system,info traffic flow target changed by ssh-cmd:admin@10.213.8.1/action:86 (/ip traffic-flow target set *1 version=1)
+system,info traffic flow target changed by ssh-cmd:admin@10.213.8.1/action:87 (/ip traffic-flow target set *1 version=5)
+system,info traffic flow target changed by ssh-cmd:admin@10.213.8.1/action:89 (/ip traffic-flow target set *1 version=ipfix)
+system,info traffic flow target removed by ssh-cmd:admin@10.213.8.1/action:91 (/ip traffic-flow target remove *1)
+system,info traffic flow config changed by ssh-cmd:admin@10.213.8.1 (/ip traffic-flow set enabled=no; /ip traffic-flow ipfix set)
+system,info traffic flow target added by ssh-cmd:admin@10.213.8.1 (*2 = /ip traffic-flow target add dst-address=10.213.8.1 port=12055 version=ipfix)
+system,info traffic flow config changed by ssh-cmd:admin@10.213.8.1 (/ip traffic-flow set enabled=yes; /ip traffic-flow ipfix set)
+system,info traffic flow target added by ssh-cmd:admin@10.213.8.1 (*3 = /ip traffic-flow target add dst-address=10.213.8.1 port=12055 version=1)
+system,info traffic flow config changed by ssh-cmd:admin@10.213.8.1 (/ip traffic-flow set packet-sampling=yes sampling-interval=10 sampling-space=10; /ip traffic-flow ipfix set)
+system,info traffic flow target added by ssh-cmd:admin@10.213.8.1 (*4 = /ip traffic-flow target add dst-address=10.213.8.1 port=12055 version=9)
+system,info traffic flow config changed by ssh-cmd:admin@10.213.8.1 (/ip traffic-flow set packet-sampling=no; /ip traffic-flow ipfix set)
+system,info queue type added by ssh-cmd:admin@10.213.8.1 (*7 = /queue type add kind=pcq name=pcq-down pcq-classifier=dst-address pcq-rate=2M)
+system,info queue type added by ssh-cmd:admin@10.213.8.1 (*8 = /queue type add kind=sfq name=sfq1)
+system,info simple queue added by ssh-cmd:admin@10.213.8.1 (*1 = /queue simple add comment="all of it" max-limit=10M/10M name=parent1 target=10.213.8.0/24)
+system,info simple queue added by ssh-cmd:admin@10.213.8.1 (*2 = /queue simple add max-limit=256k/256k name="host one" parent=parent1 queue=default-small/pcq-down target=10.213.8.1/32)
+system,info simple queue added by ssh-cmd:admin@10.213.8.1 (*3 = /queue simple add limit-at=128k/128k max-limit=1M/2M name=rest/2 parent=parent1 priority=3/4 target=10.213.8.0/25,10.213.8.128/25)
+system,info simple queue added by ssh-cmd:admin@10.213.8.1 (*4 = /queue simple add max-limit=5M/5M name=iface1 target=vlan10)
+system,info simple queue added by ssh-cmd:admin@10.213.8.1 (*5 = /queue simple add disabled=yes max-limit=1M/1M name=off1 target=192.0.2.55/32)
+system,info simple queue added by ssh-cmd:admin@10.213.8.1 (*6 = /queue simple add burst-limit=2M/2M burst-threshold=512k/512k burst-time=8s/8s max-limit=1M/1M name=burst1 target=192.0.2.56/32)
+system,info mangle rule added by ssh-cmd:admin@10.213.8.1 (*1 = /ip firewall mangle add action=mark-packet chain=output comment="snmp answers" new-packet-mark=voip passthrough=no protocol=udp src-port=161)
+system,info mangle rule added by ssh-cmd:admin@10.213.8.1 (*2 = /ip firewall mangle add action=mark-packet chain=output new-packet-mark=rest passthrough=no)
+system,info queue added by ssh-cmd:admin@10.213.8.1 (*1000000 = /queue tree add max-limit=5M name=root-down parent=global)
+system,info queue added by ssh-cmd:admin@10.213.8.1 (*1000001 = /queue tree add comment="voice first" limit-at=64k max-limit=64k name=voip packet-mark=voip parent=root-down priority=1)
+system,info queue added by ssh-cmd:admin@10.213.8.1 (*1000002 = /queue tree add max-limit=4M name=best packet-mark=rest parent=root-down priority=8 queue=pcq-down)
+system,info queue added by ssh-cmd:admin@10.213.8.1 (*1000003 = /queue tree add max-limit=3M name=ethout packet-mark=rest parent=ether1)
+system,info queue added by ssh-cmd:admin@10.213.8.1 (*1000004 = /queue tree add disabled=yes max-limit=1M name=offtree parent=ether1)
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:95 (/interface set ether1; /interface ethernet set [ find ]; /queue interface set ether1 queue=sfq1)
+firewall,info ICMP-IN input: in:lo out:(unknown 0), packet-mark:rest connection-state:related proto ICMP (type 3, code 1), 192.0.2.1->192.0.2.1, len 428
+ssh,info auth timeout
+system,info ip service changed by ssh-cmd:admin@10.213.8.1/action:96 (/ip service set telnet disabled=yes)
+system,info ip service changed by ssh-cmd:admin@10.213.8.1/action:97 (/ip service set ftp disabled=yes)
+system,info ip service changed by ssh-cmd:admin@10.213.8.1/action:98 (/ip service set www disabled=yes)
+system,info ip service changed by ssh-cmd:admin@10.213.8.1/action:99 (/ip service set api disabled=yes)
+system,info ssh settings changed by ssh-cmd:admin@10.213.8.1 (/ip ssh set strong-crypto=yes)
+system,info dns changed by ssh-cmd:admin@10.213.8.1 (/ip dns set allow-remote-requests=yes)
+system,info config changed by ssh-cmd:admin@10.213.8.1 (/interface bridge settings set; /interface ethernet switch l3hw-settings set; /interface ethernet switch l3hw-settings advanced set; /ip neighbor discovery-settings set discover-interface-list=all; /ip settings set; /ip firewall connection tracking set; /ipv6 settings set)
+system,info mac-server interface changed by ssh-cmd:admin@10.213.8.1 (/tool mac-server set allowed-interface-list=none)
+system,info mac winbox setting changed by ssh-cmd:admin@10.213.8.1 (/tool mac-server mac-winbox set allowed-interface-list=none)
+system,info bandwidth-server changed by ssh-cmd:admin@10.213.8.1 (/tool bandwidth-server set enabled=no)
+system,info simple queue changed by ssh-cmd:admin@10.213.8.1/action:100 (/queue simple set "host one" max-limit=1M/1M)
+firewall,info ICMP-IN input: in:ether1 out:(unknown 0), connection-state:related src-mac f6:8c:ee:07:45:dc, proto ICMP (type 3, code 3), 10.213.8.1->10.213.8.2, len 576
+system,clock,info change time Jan/01/2027 06:09:59 => Jan/02/2027 06:09:59
+script,info a line of the next day
+system,clock,info change time Jan/02/2027 06:10:14 => Jan/01/2027 06:10:14
+system,info simple queue changed by ssh-cmd:admin@10.213.8.1/action:101 (/queue simple set "host one" max-limit=300k/10M)
+system,info simple queue changed by ssh-cmd:admin@10.213.8.1/action:102 (/queue simple set "host one" max-limit=300k/10M target=10.213.8.77/32)
+system,info mangle rule added by ssh-cmd:admin@10.213.8.1 (*3 = /ip firewall mangle add action=mark-packet chain=prerouting dst-port=7777 new-packet-mark=probe passthrough=no protocol=udp)
+system,info simple queue changed by ssh-cmd:admin@10.213.8.1/action:103 (/queue simple set "host one" max-limit=300k/10M packet-marks=probe target=10.213.8.1/32)
+dhcp,info dhcp staff deassigned 10.213.8.120 for 02:AA:BB:CC:DD:08 laptop-8
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:104 (/interface set pptp1 comment="my own words"; /queue interface set pptp1; /interface pptp-client set pptp1 comment="my own words")
+system,info router rebooted by ssh-cmd:admin@10.213.8.1
+interface,info lo link up
+interface,info wg1 link up
+interface,info wg2 link up
+route,ospf,info instance { version: 2 router-id: 192.0.2.1 } created
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } area { 0.0.0.0 } created
+route,rip,info instance { 0 IP } created
+interface,info vlan10 link up
+vrrp,info vrrp1 now BACKUP
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } a1 { 0.0.0.0 } interface { broadcast 192.0.2.1%vlan10 } created
+route,rip,info instance { 0 IP } interface { vlan10 } created
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } a1 { 0.0.0.0 } interface { broadcast 192.0.2.1%vlan10 } state change to Waiting
+vrrp,info vrrp1 now MASTER, master down timer
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } a1 { 0.0.0.0 } interface { broadcast 192.0.2.1%vlan10 } neighbor election
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } a1 { 0.0.0.0 } interface { broadcast 192.0.2.1%vlan10 } state change to DR
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } a1 { 0.0.0.0 } interface { broadcast 192.0.2.1%vlan10 } change DR: me
+route,rip,info instance { 0 IP } interface { vlan10 } destroyed
+route,ospf,info o1 { version: 2 router-id: 192.0.2.1 } a1 { 0.0.0.0 } interface { broadcast 192.0.2.1%*4 } destroyed
+bridge,info "br1" mac address changed to FE:22:9C:1B:67:BD
+system,info device changed by ssh-cmd:admin@10.213.8.1/action:0 (/interface set br1; /interface bridge set br1 vlan-filtering=yes; /queue interface set br1)
+system,info bridge port added by ssh-cmd:admin@10.213.8.1 (*0 = /interface bridge port add bridge=br1 comment="desk 12" interface=eoip1 pvid=10)
+system,info item added by ssh-cmd:admin@10.213.8.1 (*4 = /interface bridge vlan add bridge=br1 comment=staff tagged=br1 untagged=eoip1 vlan-ids=10)
+system,info item added by ssh-cmd:admin@10.213.8.1 (*5 = /interface bridge vlan add bridge=br1 tagged=br1,eoip1 vlan-ids=40,50-52)
+system,info route 0.0.0.0/0 added by ssh-cmd:admin@10.213.8.1 (*80000001 = /ip route add check-gateway=ping comment="to the world" distance=5 dst-address=0.0.0.0/0 gateway=10.213.8.1)
+system,info route 203.0.113.0/24 added by ssh-cmd:admin@10.213.8.1 (*80000002 = /ip route add dst-address=203.0.113.0/24 gateway=br1)
+firewall,info ICMP-IN input: in:ether1 out:(unknown 0), connection-state:established src-mac f6:8c:ee:07:45:dc, proto ICMP (type 0, code 0), 10.213.8.1->10.213.8.2, len 56
+system,info route 198.51.0.0/24 added by ssh-cmd:admin@10.213.8.1 (*80000003 = /ip route add disabled=yes dst-address=198.51.0.0/24 gateway=10.213.8.77)
+system,info route 100.64.0.0/10 added by ssh-cmd:admin@10.213.8.1 (*80000004 = /ip route add dst-address=100.64.0.0/10 gateway=192.0.2.250)
+system,info IPv6 address added by ssh-cmd:admin@10.213.8.1 (*12 = /ipv6 address add address=2001:db8:8::1/64 interface=ether1)
+system,info route 2001:db8:99::/48 added by ssh-cmd:admin@10.213.8.1 (*80000005 = /ipv6 route add dst-address=2001:db8:99::/48 gateway=2001:db8:8::2)
+system,info address added by ssh-cmd:admin@10.213.8.1 (*4 = /ip address add address=172.31.5.1/24 disabled=yes interface=br1)
+system,info address added by ssh-cmd:admin@10.213.8.1 (*5 = /ip address add address=172.31.6.1/24 comment=second interface=br1)
+system,info arp entry added by ssh-cmd:admin@10.213.8.1 (*B = /ip arp add address=10.213.8.50 comment=printer interface=ether1 mac-address=02:00:00:00:00:50)
+system,info arp entry added by ssh-cmd:admin@10.213.8.1 (*11 = /ip arp add address=10.213.8.51 disabled=yes interface=ether1 mac-address=02:00:00:00:00:51)
+system,info item added by ssh-cmd:admin@10.213.8.1 (*1 = /interface bridge host add bridge=br1 interface=eoip1 mac-address=02:00:00:00:00:61 vid=10)
+system,info route 198.18.0.0/15 added by ssh-cmd:admin@10.213.8.1 (*80000006 = /ip route add blackhole dst-address=198.18.0.0/15)
+system,info route 198.51.100.0/24 added by ssh-cmd:admin@10.213.8.1 (*80000007 = /ip route add dst-address=198.51.100.0/24 gateway=10.213.8.1)
+system,info route 198.51.100.0/24 added by ssh-cmd:admin@10.213.8.1 (*80000008 = /ip route add dst-address=198.51.100.0/24 gateway=10.213.8.9)
+script,info written today
+system,clock,info change time Jan/01/2027 06:31:41 => Jan/02/2027 06:31:41
+script,info written the next day
+system,clock,info change time Jan/02/2027 06:31:41 => Jan/01/2027 06:31:41
+system,clock,info change time Jan/01/2027 06:31:41 => Dec/31/2026 06:31:41
+system,clock,info change time Dec/31/2026 06:31:41 => Jan/01/2027 06:31:41

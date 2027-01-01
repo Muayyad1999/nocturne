@@ -12,24 +12,29 @@
 //! * **The timestamp is the device's own.** A buffer is history; stamping it
 //!   all at the moment of the pull would put a week of events in one second
 //!   of the histogram. When the device wrote a date and a time it is used
-//!   (interpreted in this machine's time zone, which is a guess this crate
-//!   makes explicit with `ts_source: device`); when it wrote an uptime, or
-//!   nothing, the time of the pull is used and `ts_source` says `received`.
+//!   (`ts_source: device`); when it wrote an uptime, or nothing, the time of
+//!   the pull is used and `ts_source` says `received`. A RouterOS router is
+//!   asked for its clock in the same session, so its times are read by its
+//!   own day and time zone. An IOS buffer, and a router whose clock could
+//!   not be read, are read in this machine's time zone, which is a guess.
 //! * **Rules do not run over it.** A pulled line is old news, and a signal
 //!   means "act on this now" — backing a switch up because its buffer still
 //!   remembers a change from last Tuesday is not what the configuration
 //!   feature is being told.
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
 
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone};
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, connect, inventory};
 use nocturne_drivers::hier::Syntax;
+use nocturne_netprobe::syslog::{self, SyslogMessage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::db::{self, Prepared};
+use crate::routeros::{self, Clock};
 use crate::state::LogsState;
 
 /// How many of a device's stored lines are checked for duplicates. A buffer
@@ -45,6 +50,9 @@ pub struct Pulled {
     pub stored: usize,
     /// Lines already stored from an earlier pull.
     pub duplicates: usize,
+    /// Lines with something in them that could not be read as log lines.
+    /// When *nothing* could be read the pull is an error instead.
+    pub unread: usize,
     /// Lines whose time came from the device rather than from the pull.
     pub dated_by_device: usize,
     pub oldest_at: Option<i64>,
@@ -52,12 +60,11 @@ pub struct Pulled {
     pub note: String,
 }
 
-/// The command that prints the log buffer of a platform, and whether its
-/// output needs the "everything after the Log Buffer header" treatment.
+/// The command that prints the log buffer of a platform.
 fn command_for(platform: &nocturne_drivers::profile::Platform) -> AppResult<&'static str> {
     match platform.profile.config.syntax {
         Syntax::Ios => Ok("show logging"),
-        Syntax::Routeros => Ok("/log print without-paging"),
+        Syntax::Routeros => Ok(ROUTEROS_LOG),
         _ => Err(AppError::new(
             "unsupported",
             format!(
@@ -69,10 +76,77 @@ fn command_for(platform: &nocturne_drivers::profile::Platform) -> AppResult<&'st
     }
 }
 
-/// The lines of a buffer dump that are log lines.
-///
-/// `show logging` prints a page of counters first, then `Log Buffer (…):`
-/// and the lines; RouterOS prints a column header and an index per line.
+const ROUTEROS_LOG: &str = "/log print without-paging";
+
+/// One line out of a buffer, ready to be stored.
+struct Line {
+    message: SyslogMessage,
+    /// When the device wrote it; `None` when it does not say.
+    at: Option<i64>,
+    /// What tells this line from another one in the next pull as well.
+    fingerprint: i64,
+}
+
+/// The log lines of a buffer dump, and how many lines of it were something
+/// else that nobody expected there.
+fn lines_of(
+    command: &str,
+    output: &str,
+    clock: Option<&Clock>,
+    source: SocketAddr,
+    now: i64,
+) -> (Vec<Line>, usize) {
+    if command == ROUTEROS_LOG {
+        let buffer = routeros::read_buffer(output, clock, now);
+        let lines = buffer
+            .lines
+            .into_iter()
+            .map(|line| {
+                let mut message = syslog::parse(line.content.as_bytes(), source);
+                message.timestamp = Some(line.stamp);
+                message.raw = line.raw;
+                Line {
+                    message,
+                    at: line.at,
+                    fingerprint: db::fingerprint(&line.key),
+                }
+            })
+            .collect();
+        return (lines, buffer.unread);
+    }
+    let found = buffer_lines(output);
+    // `show logging` prints its counters whatever the buffer holds. Output
+    // with no log line in it that does not even look like that page was not
+    // understood, which is another thing than an empty buffer.
+    let known = !found.is_empty() || output.to_ascii_lowercase().contains("logging");
+    let known = known || output.contains("Log Buffer (");
+    let unread = if known {
+        0
+    } else {
+        output
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count()
+    };
+    let lines = found
+        .iter()
+        .map(|line| {
+            let message = syslog::parse(line.as_bytes(), source);
+            Line {
+                at: message
+                    .timestamp
+                    .as_deref()
+                    .and_then(|timestamp| device_time(timestamp, now)),
+                fingerprint: db::fingerprint(&message.raw),
+                message,
+            }
+        })
+        .collect();
+    (lines, unread)
+}
+
+/// The lines of `show logging` that are log lines: it prints a page of
+/// counters first, then `Log Buffer (…):` and the lines.
 pub fn buffer_lines(output: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let mut in_buffer = false;
@@ -85,37 +159,11 @@ pub fn buffer_lines(output: &str) -> Vec<String> {
             in_buffer = true;
             continue;
         }
-        // RouterOS prints "  # TIME  MESSAGE" and then numbered rows.
-        if let Some(rest) = strip_routeros_index(line) {
-            lines.push(rest.to_string());
-            continue;
-        }
-        if line.trim_start().starts_with('#') {
-            continue;
-        }
         if in_buffer || has_mnemonic(line) {
             lines.push(line.trim_start().to_string());
         }
     }
     lines
-}
-
-/// `" 0 nov/13 09:13:01 system,info …"` → the part after the index.
-fn strip_routeros_index(line: &str) -> Option<&str> {
-    let trimmed = line.trim_start();
-    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-    if digits == 0 || digits > 6 {
-        return None;
-    }
-    let rest = trimmed[digits..].trim_start();
-    // Only when what follows looks like RouterOS's own time column, so an
-    // IOS counter ("45: %SYS-5-…") is left for the syslog parser.
-    let looks_like_time = rest.len() > 8
-        && rest
-            .split_whitespace()
-            .next()
-            .is_some_and(|first| first.contains('/') || first.matches(':').count() == 2);
-    (looks_like_time && !trimmed[digits..].starts_with(':')).then_some(rest)
 }
 
 fn has_mnemonic(line: &str) -> bool {
@@ -140,13 +188,11 @@ const MONTHS: [&str; 12] = [
 /// matching date: a line stamped `Dec 31` seen on `Jan 2` belongs to last
 /// year. The time zone is this machine's, because the line does not say and
 /// a NOC's devices and its workstation are normally in the same one.
-/// `bare_time` says whether a lone `09:13:01` is a time of day. It is on
-/// RouterOS, whose `/log print` prints only the time for anything logged
-/// today; it is not on IOS, where `service timestamps log uptime` prints
-/// `00:02:11` meaning two minutes after the device booted. The two cannot be
-/// told apart from the text, so the platform decides, and a timestamp that
-/// cannot be read leaves the entry stamped with the time of the pull.
-pub fn device_time(timestamp: &str, now: i64, bare_time: bool) -> Option<i64> {
+/// A lone `00:02:11` is no date: with `service timestamps log uptime` IOS
+/// means two minutes after the device booted. A timestamp that cannot be
+/// read leaves the entry stamped with the time of the pull. (RouterOS
+/// writes its times differently and has its own reader, `routeros`.)
+pub fn device_time(timestamp: &str, now: i64) -> Option<i64> {
     let text = timestamp.trim().trim_start_matches(['*', '.']).trim();
     if text.is_empty() {
         return None;
@@ -210,7 +256,6 @@ pub fn device_time(timestamp: &str, now: i64, bare_time: bool) -> Option<i64> {
     let reference = Local.timestamp_millis_opt(now).single()?.naive_local();
     let (month, day) = match (month, day) {
         (Some(month), Some(day)) => (month, day),
-        (None, None) if bare_time => (reference.month(), reference.day()),
         _ => return None,
     };
     let build = |year: i32| -> Option<i64> {
@@ -250,6 +295,22 @@ pub async fn pull(app: &App, device_reference: &str) -> AppResult<Pulled> {
         }
     };
     let output = cli.read(command).await;
+    // After the log and not before it: no line can then be younger than the
+    // clock. A router that will not say what time it is has still handed
+    // over its log, so this failing costs the time zone and not the pull.
+    let clock = match &output {
+        Ok(output) if command == ROUTEROS_LOG && output.error.is_none() => {
+            Some(match cli.read(routeros::CLOCK_COMMAND).await {
+                Ok(output) => match output.error {
+                    None => Clock::read(&output.output)
+                        .ok_or_else(|| "its answer was not understood".to_string()),
+                    Some(error) => Err(error),
+                },
+                Err(err) => Err(err.message),
+            })
+        }
+        _ => None,
+    };
     cli.close().await;
     let output = output?;
     if let Some(error) = &output.error {
@@ -258,12 +319,21 @@ pub async fn pull(app: &App, device_reference: &str) -> AppResult<Pulled> {
             format!("`{command}` was refused by {}: {error}", device.name),
         ));
     }
-    store(app, &device.id, command, &output.output)
+    store(app, &device.id, command, &output.output, clock)
 }
 
 /// Store the lines of a buffer dump. Separate from the session so the
 /// parsing and de-duplication can be tested against recorded output.
-pub fn store(app: &App, device_id: &str, command: &str, output: &str) -> AppResult<Pulled> {
+///
+/// `clock` is what the device said the time was, or why it could not be
+/// asked; `None` for a device that is not asked.
+pub fn store(
+    app: &App,
+    device_id: &str,
+    command: &str,
+    output: &str,
+    clock: Option<Result<Clock, String>>,
+) -> AppResult<Pulled> {
     let state = app.state::<LogsState>();
     let now = now_ms();
     let index = crate::attribute::refresh(app, now, 30_000)?;
@@ -275,30 +345,40 @@ pub fn store(app: &App, device_id: &str, command: &str, output: &str) -> AppResu
         .address
         .trim()
         .parse::<std::net::IpAddr>()
-        .map(|ip| std::net::SocketAddr::new(ip, 0))
+        .map(|ip| SocketAddr::new(ip, 0))
         .unwrap_or_else(|_| "0.0.0.0:0".parse().expect("a valid socket address"));
 
-    // RouterOS writes a bare time for today's lines; IOS writes an uptime
-    // that looks the same and means something else (see `device_time`).
-    let bare_time_is_today = command.starts_with("/log");
-    let lines = buffer_lines(output);
+    let (lines, unread) = lines_of(
+        command,
+        output,
+        clock.as_ref().and_then(|clock| clock.as_ref().ok()),
+        source,
+        now,
+    );
+    if lines.is_empty() && unread > 0 {
+        // Never "the buffer is empty": something was in it.
+        return Err(AppError::new(
+            "device_error",
+            format!(
+                "`{command}` on {} printed {unread} lines and none of them could be read as a log line; nothing was stored",
+                device.name
+            ),
+        ));
+    }
+    let read = lines.len();
     let mut batch: Vec<Prepared> = Vec::new();
     let mut duplicates = 0;
     let mut dated_by_device = 0;
     let mut seen = HashSet::new();
-    for line in &lines {
-        let parsed = nocturne_netprobe::syslog::parse(line.as_bytes(), source);
-        let fp = db::fingerprint(&parsed.raw);
-        if known.contains(&fp) || !seen.insert(fp) {
+    for line in lines {
+        if known.contains(&line.fingerprint) || !seen.insert(line.fingerprint) {
             duplicates += 1;
             continue;
         }
         let mut prepared =
-            crate::ingest::prepare(&state, &index, &parsed, now, "pull", Some(device_id));
-        let dated = parsed
-            .timestamp
-            .as_deref()
-            .and_then(|timestamp| device_time(timestamp, now, bare_time_is_today));
+            crate::ingest::prepare(&state, &index, &line.message, now, "pull", Some(device_id));
+        prepared.fp = line.fingerprint;
+        let dated = line.at;
         if let Some(at) = dated {
             prepared.entry.ts = at;
             dated_by_device += 1;
@@ -328,30 +408,75 @@ pub fn store(app: &App, device_id: &str, command: &str, output: &str) -> AppResu
     // Lines a device kept and never sent are lines a log platform has not
     // seen either. They say `via: pull` and carry the device's own time.
     crate::forward::offer(app, &index, batch.iter().map(|item| &item.entry));
-    let note = if lines.is_empty() {
-        format!(
-            "`{command}` returned no log lines: the device's buffer is empty or logging to it is off"
-        )
-    } else {
-        String::new()
-    };
+    let note = notes(command, read, unread, clock.as_ref(), now);
     app.audit(
         "logs.pull",
         Some(device_id),
         format!("Read {stored} log lines from `{}`", device.name),
-        json!({"command": command, "read": lines.len(), "duplicates": duplicates}),
+        json!({"command": command, "read": read, "duplicates": duplicates, "unread": unread}),
     );
     Ok(Pulled {
         device_id: device_id.to_string(),
         command: command.to_string(),
-        read: lines.len(),
+        read,
         stored,
         duplicates,
+        unread,
         dated_by_device,
         oldest_at: batch.first().map(|item| item.entry.ts),
         newest_at: batch.last().map(|item| item.entry.ts),
         note,
     })
+}
+
+/// How far a device's clock may be off before the answer says so.
+const CLOCK_TOLERANCE_MS: i64 = 120_000;
+
+/// What the numbers of a pull do not say by themselves.
+fn notes(
+    command: &str,
+    read: usize,
+    unread: usize,
+    clock: Option<&Result<Clock, String>>,
+    now: i64,
+) -> String {
+    if read == 0 {
+        return format!(
+            "`{command}` returned no log lines: the device's buffer is empty or logging to it is off"
+        );
+    }
+    let mut notes = Vec::new();
+    if unread > 0 {
+        notes.push(format!(
+            "{unread} more lines could not be read as log lines and are not stored."
+        ));
+    }
+    match clock {
+        Some(Err(why)) => notes.push(format!(
+            "The device's own clock could not be read ({why}), so its times are taken to be in this machine's time zone."
+        )),
+        Some(Ok(clock)) if clock.ahead_ms(now).abs() > CLOCK_TOLERANCE_MS => {
+            let ahead = clock.ahead_ms(now);
+            notes.push(format!(
+                "The device's clock is {} {}; the lines carry the times it wrote.",
+                apart(ahead.abs()),
+                if ahead > 0 { "ahead" } else { "behind" }
+            ));
+        }
+        _ => {}
+    }
+    notes.join(" ")
+}
+
+/// A length of time in its two largest units.
+fn apart(ms: i64) -> String {
+    let minutes = ms / 60_000;
+    let (days, hours, minutes) = (minutes / 1_440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} d {hours} h"),
+    }
 }
 
 #[cfg(test)]
@@ -372,12 +497,6 @@ Log Buffer (8192 bytes):
 *Mar  1 00:12:11.002: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet1/0/3, changed state to down
 ";
 
-    const LOG_PRINT: &str = "\
- #   TIME                 MESSAGE
- 0   nov/13/2026 09:13:01 system,info,account user admin logged in from 10.0.0.5 via ssh
- 1   nov/13/2026 09:14:55 interface,info ether3 link down
-";
-
     #[test]
     fn the_counters_at_the_top_of_show_logging_are_not_log_lines() {
         let lines = buffer_lines(SHOW_LOGGING);
@@ -386,18 +505,6 @@ Log Buffer (8192 bytes):
         assert!(
             !lines.iter().any(|line| line.contains("Buffer logging")),
             "the header counted as a log line"
-        );
-    }
-
-    #[test]
-    fn routeros_rows_lose_their_index_column() {
-        let lines = buffer_lines(LOG_PRINT);
-        assert_eq!(
-            lines,
-            [
-                "nov/13/2026 09:13:01 system,info,account user admin logged in from 10.0.0.5 via ssh",
-                "nov/13/2026 09:14:55 interface,info ether3 link down",
-            ]
         );
     }
 
@@ -419,8 +526,8 @@ Log Buffer (8192 bytes):
     #[test]
     fn a_device_timestamp_without_a_year_is_read_as_the_most_recent_one() {
         let now = at("2026-11-13T09:00:00+00:00");
-        let march = device_time("*Mar  1 00:12:02.123", now, false).expect("parsed");
-        let december = device_time("Dec 31 23:59:00", now, false).expect("parsed");
+        let march = device_time("*Mar  1 00:12:02.123", now).expect("parsed");
+        let december = device_time("Dec 31 23:59:00", now).expect("parsed");
         assert!(march < now, "March this year is behind us");
         assert!(
             december < now,
@@ -438,27 +545,21 @@ Log Buffer (8192 bytes):
         for form in [
             "2026-11-13T09:13:01.123+00:00",
             "2026-11-13 09:13:01",
-            "nov/13/2026 09:13:01",
             "Nov 13 09:13:01",
             "Nov 13 2026 09:13:01",
             "2026 Nov 13 09:13:01",
-            "09:13:01",
         ] {
-            let parsed = device_time(form, now, true)
+            let parsed = device_time(form, now)
                 .unwrap_or_else(|| panic!("`{form}` is a time a device writes"));
             assert!(
                 (parsed - at("2026-11-13T09:13:01+00:00")).abs() < 86_400_000,
                 "`{form}` landed at {parsed}"
             );
         }
+        assert_eq!(device_time("1w2d", now), None, "an uptime is not a date");
+        assert_eq!(device_time("", now), None);
         assert_eq!(
-            device_time("1w2d", now, true),
-            None,
-            "an uptime is not a date"
-        );
-        assert_eq!(device_time("", now, true), None);
-        assert_eq!(
-            device_time("00:02:11", now, false),
+            device_time("00:02:11", now),
             None,
             "on IOS a bare time is an uptime, and a line stamped with one \
              keeps the time of the pull rather than a made-up date"

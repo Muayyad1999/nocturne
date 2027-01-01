@@ -1,0 +1,178 @@
+system,info log rule added by admin
+system,info,account user admin logged out from 10.213.6.1 via ssh
+system,info,account user admin logged in from 10.213.6.1 via ssh
+script,info in Istanbul
+system,info system time zone settings changed by admin
+system,info change time Jan/01/2027 11:04:52 => Nov/30/2025 23:59:50
+script,info another year
+script,info the next day, other year
+system,info change time Dec/01/2025 00:00:04 => Dec/30/2026 10:00:00
+script,info two days back
+system,info change time Dec/30/2026 10:00:01 => Jan/01/2027 11:20:00
+script,info line one
+script,info line two
+script,info   line three
+script,info tab	here "quoted" \ back
+script,warning last   blanks   
+script,info  
+script,info 
+system,info user u1 added by admin
+system,info user u1 changed by admin
+system,info user u1 removed by admin
+system,info user group g1 added by admin
+system,info user group g1 removed by admin
+system,info device added by admin
+interface,info vlan  3 link up
+system,info device changed by admin
+bridge,info "bridge one" mac address changed to 52:54:00:D5:06:02
+system,info bridge port added by admin
+system,info bridge port removed by admin
+interface,info vlan  3 link down
+system,info device removed by admin
+system,info address added by admin
+system,info address changed by admin
+system,info address removed by admin
+system,info filter rule added by admin
+system,info filter rule moved by admin
+system,info filter rule removed by admin
+system,info nat rule added by admin
+system,info nat rule removed by admin
+system,info address list entry added by admin
+system,info address list entry removed by admin
+system,info changed snmp settings by admin
+system,info item added by admin
+system,info item removed by admin
+system,info system identity changed by admin
+system,info changed system note settings by admin
+system,info SNTP client configuration changed by admin
+system,info dns changed by admin
+system,info static dns entry added by admin
+system,info static dns entry removed by admin
+system,info route added by admin
+system,info route removed by admin
+system,info pool p1 added by admin
+system,info pool p1 removed by admin
+system,info ip service changed by admin
+system,info ssh settings changed by admin
+system,info ppp secret <a user> added by admin
+system,info ppp secret <a user> changed by admin
+system,info ppp secret <a user> removed by admin
+system,info ppp profile <pp> added by admin
+system,info ppp profile <pp> removed by admin
+system,info new script scheduled by admin
+system,info script removed from scheduler by admin
+system,info new script added by admin
+script,info hi
+system,info script removed by admin
+system,info log rule removed by admin
+system,info interface list added by admin
+system,info interface list member added by admin
+system,info interface list removed by admin
+system,info simple queue added by admin
+system,info simple queue removed by admin
+system,info OSPFv2 instance added by admin
+system,info OSPFv2 instance removed by admin
+system,info ipsec peer pe1 added by admin
+system,info ipsec peer pe1 removed by admin
+system,info RADIUS client added by admin
+system,info RADIUS client removed by admin
+system,info monitoring new host by admin
+system,info monitored host removed by admin
+smb,info created new share: pub
+system,info wireless security profile <default> changed by admin
+script,error script error: failure: action already exists with such a name
+system,info undo: wireless security profile <default> changed by admin
+system,info redo: wireless security profile <default> changed by admin
+system,info config changed by admin
+system,info hotspot user hs added by admin
+system,info hotspot user hs removed by admin
+system,info smb server config changed by admin
+system,info cloud settings changed by admin
+system,info user AAA settings changed by admin
+interface,info مرحبا 1 link up
+interface,info qu"ote" \ x link up
+interface,info a link up b link up
+system,error,critical login failure for user bk from 192.0.2.1 via ftp
+system,error,critical login failure for user bk from 10.213.6.2 via ftp
+system,error,critical login failure for user bk from 127.0.0.1 via ftp
+system,error,critical login failure for user bk from 10.213.6.2 via ssh
+system,info log action changed by admin
+interface,info مرحبا 1 link down
+interface,info a link up b link down
+interface,info qu"ote" \ x link down
+system,info change time Jan/01/2027 11:34:45 => Dec/31/2026 23:59:50
+script,info before the year turned
+script,info after the year turned
+system,info change time Jan/01/2027 00:00:03 => Jan/05/2027 11:20:00
+script,info مرحبا
+script,error twice
+interface,info vlan test 3 link up
+interface,info vlan test 3 link down
+system,error,critical login failure for user guest from 10.213.6.1 via ssh
+system,info change time Jan/05/2027 11:22:24 => Jan/01/2027 08:22:32
+interface,info ether1 backup link up
+interface,info ether1 backup link down
+route,bgp,info Failed to open TCP connection: No route to host
+route,bgp,info     RemoteAddress=192.0.2.2
+firewall,info ICMP-IN input: in:(unknown 1) out:(unknown 0), proto ICMP (type 3, code 1), 192.0.2.1->192.0.2.1, len 100
+system,info,account user admin logged out from 10.213.9.1 via ssh
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.10[500] bec99a156c092b7f:0000000000000000
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.9[500] aca62efd1c25b389:0000000000000000
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.10[500]
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.9[500]
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.7[500] 6f7e4560a2ad7e3e:0000000000000000
+firewall,info ICMP-IN input: in:ether1 out:(unknown 0), src-mac 06:9e:1d:16:eb:fb, proto ICMP (type 8, code 0), 10.213.9.1->10.213.9.2, len 84
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.8[500] 84cb77da505b0571:0000000000000000
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.8[500]
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.7[500]
+ipsec,error phase1 negotiation failed due to time up 192.0.2.1[500]<=>192.0.2.6[500] 3c67e0526df45c02:0000000000000000
+system,error,critical login failure for user root from 10.213.9.1 via ssh
+system,error,critical login failure for user admin from 10.213.9.1 via ssh
+ipsec,info initiate new phase 1 (Identity Protection): 192.0.2.1[500]<=>192.0.2.6[500]
+system,error,critical login failure for user mallory from 10.213.9.1 via telnet
+system,error,critical login failure for user a user from 9.9.9.9 via ssh from 10.213.9.1 via telnet
+firewall,info DROP9999  input: in:ether1 out:(unknown 0), src-mac 06:9e:1d:16:eb:fb, proto TCP (SYN), 10.213.9.1:35490->10.213.9.2:9999, len 60
+system,info ppp secret <zz9> added by admin
+system,info ppp secret <zz9> removed by admin
+system,info user op3 added by admin
+system,info user op3 changed by admin
+system,info user op3 removed by admin
+script,info user text, with a comma
+script,warning warn text
+script,error error text
+ssh,error can't agree on KEX algorithms
+system,info,account user admin logged in from 10.213.9.1 via ssh
+system,info pool dp added by admin
+system,info dhcp network added by admin
+system,info dhcp server dhcp staff added by admin
+dhcp,info dhcp staff assigned 10.213.9.120 to 02:AA:BB:CC:DD:09
+interface,info uplink1 link up
+firewall,info ICMP-IN input: in:(unknown 1) out:(unknown 0), proto ICMP (type 3, code 1), 10.213.9.2->10.213.9.2, len 84
+system,info user intruder added by admin
+ipsec,error phase1 negotiation failed due to send error. 192.0.2.1[500]<=>192.0.2.8[500] dd851befac1198fa:0000000000000000
+ipsec,error phase1 negotiation failed due to send error. 192.0.2.1[500]<=>192.0.2.10[500] 8c0de4be3602ec41:0000000000000000
+ipsec,error phase1 negotiation failed due to send error. 192.0.2.1[500]<=>192.0.2.9[500] ad315ba5f6fe26b8:0000000000000000
+ipsec,error phase1 negotiation failed due to send error. 192.0.2.1[500]<=>192.0.2.7[500] e0ad4662063bfa0e:0000000000000000
+ipsec,error phase1 negotiation failed due to send error. 192.0.2.1[500]<=>192.0.2.6[500] 5a84ebba9586c071:0000000000000000
+route,bgp,info Failed to open TCP connection: Network is unreachable
+system,info traffic flow config changed by admin
+system,info traffic flow target added by admin
+system,info traffic flow target changed by admin
+system,info traffic flow target removed by admin
+dhcp,info dhcp staff deassigned 10.213.9.120 from 02:AA:BB:CC:DD:09
+system,info queue type added by admin
+system,info mangle rule added by admin
+system,info queue added by admin
+ssh,info auth timeout
+system,info simple queue changed by admin
+system,info mac-server interface changed by admin
+system,info mac winbox setting changed by admin
+system,info bandwidth-server changed by admin
+ssh,error disabling '/ip ssh strong-crypto' may help
+firewall,info ICMP-IN input: in:ether1 out:(unknown 0), src-mac 06:9e:1d:16:eb:fb, proto ICMP (type 3, code 3), 10.213.9.1->10.213.9.2, len 576
+system,info change time Jan/01/2027 06:10:00 => Jan/02/2027 06:10:00
+script,info a line of the next day
+system,info change time Jan/02/2027 06:10:15 => Jan/01/2027 06:10:15
+system,info ppp secret <u1> changed by admin
+system,info item changed by admin
+system,info RADIUS client changed by admin
