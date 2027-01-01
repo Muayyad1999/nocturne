@@ -202,11 +202,10 @@ export function isComplete({ stages, real_line_from }: Proof): boolean {
   return stages.frame && (stages.real_line || Boolean(real_line_from));
 }
 
-/** Why an end's revert does not count as tested, or `null` when it does. */
-function revertUntested(detail: LinkDetail, side: Side, names: Names): string | null {
+/** The passed tests of an end's revert, however it was reached when they were made. */
+function passedTests(detail: LinkDetail, side: Side): Proof[] {
   const { device_id, interface: radio } = detail.ends[side].end;
-  const now = detail.reach[side].reach;
-  const good = detail.proofs.filter(
+  return detail.proofs.filter(
     (proof) =>
       proof.kind === 'guard' &&
       proof.valid &&
@@ -214,6 +213,12 @@ function revertUntested(detail: LinkDetail, side: Side, names: Names): string | 
       proof.device_id === device_id &&
       (!radio || proof.interface === radio),
   );
+}
+
+/** Why an end's revert does not count as tested, or `null` when it does. */
+function revertUntested(detail: LinkDetail, side: Side, names: Names): string | null {
+  const now = detail.reach[side].reach;
+  const good = passedTests(detail, side);
   if (good.length === 0) {
     return `The revert has not been shown to work on ${names[side]}. Test it first: nothing is changed on a radio whose way back is unproven.`;
   }
@@ -283,7 +288,8 @@ export function whyNoMove(detail: LinkDetail, names: Names, ledger?: Ledger, hom
   }
 
   const rung = detail.ladder.find((entry) => entry.rung === 2);
-  if (rung?.done) return null;
+  // The rung says that a test passed, and not how the radio was reached then.
+  if (rung?.done) return passedTests(detail, 0).length > 0 ? revertUntested(detail, 0, names) : null;
   if (rung?.missing) return `A move waits for a passed test of the revert: ${ended(rung.missing)}`;
   return revertUntested(detail, 0, names);
 }
@@ -296,13 +302,18 @@ export function whyNoChoice(detail: LinkDetail, names: Names): string | null {
 }
 
 /**
- * The channel a move back would return to: the one the latest move that was
- * approved here left. Such a move asks nothing of the slave, whose list was
- * made ready before the link left that channel.
+ * The channel a move back would return to: the one the latest move forward
+ * that was approved here left. Such a move asks nothing of the slave, whose
+ * list was made ready before the link left that channel. A link that went
+ * home is on that channel and has none to go back to, and neither has one
+ * that anybody else moved since.
  */
 export function homeOf(moves: readonly Move[] | undefined): Channel | null {
-  const [latest] = moves ?? [];
-  return latest?.by === 'person' ? (latest.from ?? null) : null;
+  const all = moves ?? [];
+  const others = all.findIndex(({ by }) => by !== 'person');
+  return all
+    .slice(0, others === -1 ? undefined : others)
+    .reduceRight<Channel | null>((home, { from, to }) => (sameChannel(to, home) ? null : (from ?? null)), null);
 }
 
 /** Why the link cannot be moved to this channel, beside what {@link whyNoMove} says of any. */

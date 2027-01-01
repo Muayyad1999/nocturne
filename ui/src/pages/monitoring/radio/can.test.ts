@@ -224,6 +224,17 @@ describe('why the master is not moved', () => {
     expect(whyNoMove(ready({ ladder: silent, proofs: [] }), NAMES)).toContain('has not been shown to work on HILL-1');
   });
 
+  it('is that its revert was tested while it was reached another way, which the rung does not say', () => {
+    const done = ladder(null, null, null, 'no move has been made through Nocturne');
+    const before = [proof('p1', { device_id: 'd1', reach: 'through_link' })];
+    expect(whyNoMove(ready({ ladder: done, proofs: before }), NAMES)).toContain(
+      'The revert was tested on HILL-1 while it was reached another way',
+    );
+    expect(whyNoMove(ready({ ladder: done, proofs: [...before, proof('p2', { device_id: 'd1' })] }), NAMES)).toBeNull();
+    // Without a proof to look at, the rung is believed.
+    expect(whyNoMove(ready({ ladder: done, proofs: [] }), NAMES)).toBeNull();
+  });
+
   it('is that its width was not read, because a move keeps it', () => {
     const detail = ready({ master: { radio: { width_mhz: null, offset_mhz: null } } });
     expect(whyNoMove(detail, NAMES)).toContain('was not read in full');
@@ -272,6 +283,26 @@ describe('the way home', () => {
     expect(homeOf([{ ...step, by: 'device' }, { ...step, by: 'person' }])).toBeNull();
     expect(homeOf([])).toBeNull();
     expect(homeOf(undefined)).toBeNull();
+  });
+
+  it('ends at home: the channel a move back left is no way back', () => {
+    const there = { ...step, by: 'person' } as const;
+    const back = { at: 2, from: step.to, to: step.from, by: 'person' } as const;
+    // Newest first, as the page reads them.
+    expect(homeOf([back, there])).toBeNull();
+    expect(homeOf([there, back, there])).toEqual(channel(5745));
+    expect(homeOf([{ ...back, to: channel(5765) }, there])).toEqual(channel(5785));
+    // What came before somebody else's move says nothing of what is home now.
+    expect(homeOf([back, { ...there, by: 'outside' }])).toEqual(channel(5785));
+  });
+
+  it('is asked of the slave’s list like any other channel once the link is home', () => {
+    const at = { radio: { scan_numbers: '5745' } };
+    const moves = [
+      { at: 2, from: channel(5785), to: channel(5745), by: 'person' },
+      { at: 1, from: channel(5745), to: channel(5785), by: 'person' },
+    ] as const;
+    expect(whyNotThere(ready({ slave: at }), NAMES, channel(5785), homeOf(moves))).toContain('does not look on 5785');
   });
 });
 

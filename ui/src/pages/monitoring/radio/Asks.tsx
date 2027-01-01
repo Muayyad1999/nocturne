@@ -48,6 +48,8 @@ export interface AskProps {
   surveys: readonly Survey[] | undefined;
   moves: readonly Move[] | undefined;
   ledger: readonly LedgerGuard[] | undefined;
+  /** Whether the link is a lab's, whose reverts run by the lab's own clock. */
+  lab: boolean;
   onClose: () => void;
 }
 
@@ -370,7 +372,7 @@ function MoveAsk({ to, detail, names, moves, ledger, onClose }: Common & { to: C
 
 // ------------------------------------------------------------- a leftover one
 
-function RemoveAsk({ side, entry, detail, names, onClose }: Common & { side: Side; entry: LedgerGuard }) {
+function RemoveAsk({ side, entry, detail, names, lab, onClose }: Common & { side: Side; entry: LedgerGuard }) {
   const ask = useAsk<GuardRemoveProposeParams>('radio.guard.remove.propose');
   // The device that is there now: the entry may name one that was deleted and added again.
   const device_id = detail.ends[side].end.device_id ?? entry.device_id;
@@ -386,8 +388,11 @@ function RemoveAsk({ side, entry, detail, names, onClose }: Common & { side: Sid
         <Link className={shared.deviceLink} to={`/changes/${encodeURIComponent(entry.change_id)}`}>
           A change
         </Link>{' '}
-        armed it on {formatDateTime(entry.armed_at)}, to run at {formatDateTime(entry.due_at)}, and nothing has shown it
-        gone since. If it runs,{' '}
+        armed it{' '}
+        {lab
+          ? `to run ${formatDuration(entry.due_at - entry.armed_at)} later by the lab’s own clock`
+          : `on ${formatDateTime(entry.armed_at)}, to run at ${formatDateTime(entry.due_at)}`}
+        , and nothing has shown it gone since. If it runs,{' '}
         {entry.restores.length === 0
           ? 'it changes nothing on the radio.'
           : `it sets ${entry.restores.map(({ property, value }) => `${property} to ${airText(value)}`).join(' and ')}.`}

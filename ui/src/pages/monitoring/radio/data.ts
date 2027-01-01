@@ -295,7 +295,8 @@ export function useMoves(linkId: string): Moves {
 /** The reverts the change engine armed and has not seen gone. */
 export function useLedger() {
   const enabled = useHasMethod('changes.guards') === true;
-  const ledger = useRpc<LedgerGuard[]>('changes.guards', {}, { enabled });
+  // An entry is closed by the next read of its device, and no event says so.
+  const ledger = useRpc<LedgerGuard[]>('changes.guards', {}, { enabled, refetchInterval: 60_000 });
   useRefetchOn(['changes.changed'], () => enabled, ledger.refetch);
   return ledger;
 }

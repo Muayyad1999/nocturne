@@ -24,7 +24,7 @@ import {
   type RadioWorld,
 } from '../../../../tests/support/radio';
 import { newWorld } from '../../../../tests/support/radioClient';
-import { control, field, fill, mount, press, text, unmount, where } from '../../../../tests/support/radioScreen';
+import { control, field, fill, later, mount, press, text, unmount, where } from '../../../../tests/support/radioScreen';
 import { RadioLinkPage } from '.';
 
 vi.mock('@/api/client', async () => (await import('../../../../tests/support/radioClient')).client);
@@ -249,6 +249,26 @@ describe('a leftover revert', () => {
     await press('Remove the leftover revert…');
     await press('Make the plan');
     expect(world.asked('radio.guard.remove.propose')).toEqual([{ device_id: 'd-tower-b', name: 'nocturne-guard-7' }]);
+  });
+
+  it('of a lab link has no time of day: the lab runs by its own clock', async () => {
+    for (const device of world.devices) device.lab = { lab_id: 'lab-1', node: device.name };
+    world.ledger = [{ ...entry, armed_at: 180_000, due_at: 280_000 }];
+    await open();
+    expect(text(at('Slave'))).toContain('A revert that a change armed has not been seen gone.');
+    await press('Remove the leftover revert…');
+    expect(text(dialog())).toContain('armed it to run 1m 40s later by the lab’s own clock, and nothing has shown it gone since.');
+    expect(text(dialog())).not.toContain('1970');
+  });
+
+  it('that has run frees the page without anybody asking, because no event says that it is gone', async () => {
+    world.ledger = [entry];
+    await open();
+    expect((control('Test the revert…', at('Slave')) as HTMLButtonElement).disabled).toBe(true);
+    world.ledger = [{ ...entry, open: false }];
+    await later(61_000);
+    expect(text(at('Slave'))).not.toContain('A revert that a change armed');
+    expect((control('Test the revert…', at('Slave')) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('is said to change nothing when it is one of a test', async () => {

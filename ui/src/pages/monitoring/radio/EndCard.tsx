@@ -38,10 +38,12 @@ export interface EndCardProps {
   side: Side;
   names: Names;
   ledger: readonly LedgerGuard[] | undefined;
+  /** A lab's reverts are armed and run by the lab's own clock, which is no time of day here. */
+  lab: boolean;
   onAsk: (asked: Asked) => void;
 }
 
-export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
+export function EndCard({ detail, side, names, ledger, lab, onAsk }: EndCardProps) {
   const status = detail.ends[side];
   const other = detail.ends[side === 0 ? 1 : 0];
   const { end, radio } = status;
@@ -176,8 +178,14 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           <div key={entry.name} className={styles.leftover} role="status">
             <Icon icon={TriangleAlert} size={14} className={styles.noticeIcon} />
             <span className={styles.why}>
-              A revert that a change armed <TimeAgo at={entry.armed_at} /> has not been seen gone. It may still run, and
-              nothing else is planned for this link until it is gone.
+              A revert that a change armed
+              {!lab && (
+                <>
+                  {' '}
+                  <TimeAgo at={entry.armed_at} />
+                </>
+              )}{' '}
+              has not been seen gone. It may still run, and nothing else is planned for this link until it is gone.
             </span>
             {canRemove && end.device_id && (
               <Button size="sm" icon={Eraser} onClick={() => onAsk({ kind: 'remove', side, entry })}>

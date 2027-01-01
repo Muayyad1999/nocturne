@@ -251,8 +251,8 @@ function LinkView({
 
         <NotRead what="Whether a revert was left armed on one of these radios" query={ledger} />
         <div className={styles.ends}>
-          <EndCard detail={detail} side={0} names={names} ledger={ledger.data} onAsk={setAsked} />
-          <EndCard detail={detail} side={1} names={names} ledger={ledger.data} onAsk={setAsked} />
+          <EndCard detail={detail} side={0} names={names} ledger={ledger.data} lab={lab} onAsk={setAsked} />
+          <EndCard detail={detail} side={1} names={names} ledger={ledger.data} lab={lab} onAsk={setAsked} />
         </div>
         {!plans && (
           <p className={styles.quiet}>
@@ -283,6 +283,7 @@ function LinkView({
           surveys={surveys.data?.rows}
           moves={moves.rows}
           ledger={ledger.data}
+          lab={lab}
           onClose={() => setAsked(null)}
         />
       )}
