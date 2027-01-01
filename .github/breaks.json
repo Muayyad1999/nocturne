@@ -1,0 +1,114 @@
+[
+ {
+  "name": "an unread log is an empty one",
+  "file": "crates/nocturne-logs/src/pull.rs",
+  "old": "if lines.is_empty() && unread > 0 {",
+  "new": "if lines.is_empty() && unread > usize::MAX - 1 {",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "broken rows are not put together",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "&& (columns - LOST_BLANKS..=columns).contains(&before)",
+  "new": "&& (columns..columns).contains(&before)",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "blanks lost at a row's end stay lost",
+  "file": "crates/nocturne-logs/src/routeros.rs",
+  "old": "entry.extend(std::iter::repeat_n(' ', columns - before));",
+  "new": "",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "the router's clock is not used",
+  "file": "crates/nocturne-logs/src/pull.rs",
+  "old": "clock.as_ref().and_then(|clock| clock.as_ref().ok()),",
+  "new": "None,",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "the router's own sign-in counts as a stranger's",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": "rule.platform == builtin::ROUTEROS\n",
+  "new": "rule.platform == builtin::IOS\n",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "a linkUp that is down clears",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": "(!kept_open).then_some(Hit::Opposite(groups))",
+  "new": "Some(Hit::Opposite(groups)).filter(|_| kept_open || !kept_open)",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "sixteen bytes are not an address",
+  "file": "crates/nocturne-logs/src/traps/render.rs",
+  "old": "    if let Some(address) = address_of(bind) {\n        return address.to_string();\n    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "a name in hexadecimal is nobody's",
+  "file": "crates/nocturne-logs/src/attribute.rs",
+  "old": "format!(\"{byte:02X}\"), format!",
+  "new": "\"?\".into(), format!",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "words without topics mean it for any maker",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": ".is_some_and(|device| device.routeros))",
+  "new": ".is_some_and(|_| true))",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "versions at once are added up",
+  "file": "crates/nocturne-logs/src/flows/once.rs",
+  "old": "} else if followed.heard.same_moment(&batch.sent) {",
+  "new": "} else if false && followed.heard.same_moment(&batch.sent) {",
+  "test": "cargo test -p nocturne-logs --test flows"
+ },
+ {
+  "name": "a changed version is taken for a repeat",
+  "file": "crates/nocturne-logs/src/flows/once.rs",
+  "old": "} else if !several {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-logs --test flows"
+ },
+ {
+  "name": "the reversed rate is believed",
+  "file": "crates/nocturne-netprobe/src/flow/decode.rs",
+  "old": "if written >= NOBODY_USES && meant < NOBODY_USES {",
+  "new": "if written == 0 && meant < NOBODY_USES {",
+  "test": "cargo test -p nocturne-netprobe --lib flow"
+ },
+ {
+  "name": "version 1 has only Cisco's record",
+  "file": "crates/nocturne-netprobe/src/flow/decode.rs",
+  "old": ".find(|length| count > 0 && records.len() == count * length)",
+  "new": ".find(|length| count > 0 && *length == 52 && records.len() == count * length)",
+  "test": "cargo test -p nocturne-netprobe --lib flow"
+ },
+ {
+  "name": "what the router did is left out of the event",
+  "file": "crates/nocturne-logs/src/rules/mod.rs",
+  "old": "\"what\": raised.groups.get(\"what\"),",
+  "new": "\"what\": None::<String>,",
+  "test": "cargo test -p nocturne-logs --test routeros"
+ },
+ {
+  "name": "notes of an exporter are not shown",
+  "file": "ui/src/pages/logs/flows.ts",
+  "old": "exporter.notes.length > 0",
+  "new": "exporter.notes.length > 99",
+  "test": "pnpm --dir ui exec vitest run src/pages/logs"
+ },
+ {
+  "name": "the note stands in place of the numbers",
+  "file": "ui/src/pages/logs/receivers.ts",
+  "old": "if (pulled.read === 0 && pulled.note !== '')",
+  "new": "if (pulled.note !== '')",
+  "test": "pnpm --dir ui exec vitest run src/pages/logs"
+ }
+]
