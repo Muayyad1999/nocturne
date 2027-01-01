@@ -50,14 +50,14 @@ const toast = (page: Page, text: string | RegExp) => page.getByRole('region', { 
 const pick = async (page: Page, text: string) => {
   const field = page.getByRole('combobox', { name: 'Place' });
   await field.fill(text);
-  await expect(page.getByRole('option').first()).toBeVisible();
+  await expect(page.getByRole('option').filter({ visible: true }).first()).toBeVisible();
   await field.press('Enter');
 };
 /** Whatever can be read or pressed and stands out of the page on the right. */
 const outside = (page: Page) =>
   page.evaluate(() => {
     const edge = document.documentElement.clientWidth;
-    return [...document.querySelectorAll<HTMLElement>('button, input, a, h1, h2, h3, p')]
+    return [...(document.querySelector('main') ?? document).querySelectorAll<HTMLElement>('button, input, a, h1, h2, h3, p')]
       .filter((one) => one.offsetParent !== null && !one.closest('table'))
       .filter((one) => one.getBoundingClientRect().right > edge + 1)
       .map((one) => one.outerHTML.slice(0, 120));
@@ -110,7 +110,8 @@ test('what is left open waits for its hour, and the same list can be gone on wit
   expect(await named('POE-19')).toBeUndefined();
 
   await openApp(page, '/places', { backend });
-  await page.getByRole('link', { name: /^Paste/ }).first().click();
+  await expect(page.getByRole('status').filter({ hasText: '4 rows with a question' })).toBeVisible();
+  await page.getByRole('button', { name: 'Paste a list' }).first().click();
   const waits = page.getByRole('list', { name: 'Lists that wait' });
   await expect(waits).toContainText('4 rows with a question');
   await waits.getByRole('button', { name: 'Go on' }).click();
@@ -143,9 +144,9 @@ test('a column with passwords is held back: not on the page, not in the record',
 test('Devices says where each one is, and puts a selection into a place', async ({ page }) => {
   await rpc('places.apply', { title: 'Uplink', ops: [{ op: 'cable.connect', a: 'SW-15 Gi1/0/48', b: 'SW-01 Gi1/0/7' }] });
   await openApp(page, '/devices', { backend });
-  const row = (name: string) => page.getByRole('table', { name: 'Devices' }).locator('tbody tr').filter({ hasText: name });
+  const row = (name: string) => page.getByRole('table', { name: 'Devices' }).locator('tbody tr').filter({ has: page.getByText(name, { exact: true }) });
   await expect(row('SW-01')).toContainText('Building B / … / Closet 2A');
-  await expect(row('SW-15')).toContainText('SW-01');
+  await expect(row('SW-15')).toContainText('SW-01 ');
   for (const name of ['SW-15', 'SW-16']) await row(name).getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Place…' }).click();
   await pick(page, 'Closet 2B');

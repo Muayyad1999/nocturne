@@ -48,7 +48,7 @@ export function usePlaceField({ device, hint }: { device?: Located | null; hint?
         value={value}
         onChange={(choice, name) => setTouched({ choice, name })}
         // Until it is read nobody knows what would be replaced.
-        disabled={Boolean(device) && where.rows === undefined}
+        disabled={device != null && !where.rows?.has(device.id)}
         hint={where.error && device ? `What is written could not be read: ${where.error.message}` : hint}
       />
     ) : null,

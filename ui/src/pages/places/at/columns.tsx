@@ -45,10 +45,11 @@ export function usePlaceColumns<T extends Row>(devices: readonly T[]): TableColu
         width: 190,
         compare: (a, b) => byText(whereText(rows?.get(a.id)), whereText(rows?.get(b.id))),
         cell: (device) => {
-          if (!rows) return unread;
-          const row = rows.get(device.id);
-          if (row?.nowhere) return <span className={styles.muted}>{NOWHERE_WORDS[row.nowhere]}</span>;
-          if (!row?.place) return EMPTY;
+          const row = rows?.get(device.id);
+          // Also of a device that has just come, while the rows are those of before.
+          if (!row) return unread;
+          if (row.nowhere) return <span className={styles.muted}>{NOWHERE_WORDS[row.nowhere]}</span>;
+          if (!row.place) return EMPTY;
           const whole = [row.place.path.map((part) => part.name).join(GAP), row.at].filter(Boolean).join(', ');
           return (
             <Tooltip content={`${whole}. ${knownText(row.place.basis)}`}>
@@ -70,8 +71,9 @@ export function usePlaceColumns<T extends Row>(devices: readonly T[]): TableColu
           return byText(one ? onText(one) : '', other ? onText(other) : '');
         },
         cell: (device) => {
-          if (!rows) return unread;
-          const on = rows.get(device.id)?.on;
+          const row = rows?.get(device.id);
+          if (!row) return unread;
+          const { on } = row;
           return on ? (
             <span className={styles.cell}>
               <OnWhat on={on} />

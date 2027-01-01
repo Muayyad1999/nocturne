@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
@@ -167,6 +167,24 @@ describe('the columns Place and Hangs on', () => {
     });
     await show(<Columns devices={devices} />);
     expect(cells()[0]).toEqual(['SW-1', 'not read', 'not read']);
+  });
+
+  it('say of a device that has just come that it is being read, not that it has no place', async () => {
+    of = [inCloset('1')];
+    let more = () => {};
+    function Growing() {
+      const [count, setCount] = useState(1);
+      more = () => setCount(2);
+      return <Columns devices={devices.slice(0, count)} />;
+    }
+    await show(<Growing />);
+    backend.rpc.mockImplementation(() => new Promise(() => {}));
+    act(() => more());
+    await settle();
+    expect(cells()).toEqual([
+      ['SW-1', 'Building B / Closet 2A', '—'],
+      ['SW-2', '…', '…'],
+    ]);
   });
 
   it('are not there in a build without places', async () => {
