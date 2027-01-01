@@ -76,12 +76,12 @@ export function FoundPlace({ query, port, isLab = false, pathOf = placePath }: F
             </>
           )}{' '}
           <Known basis={row.place.basis} />
-          {port.macs_on_port > 1 && (
-            <span className={styles.muted}>
-              {' '}
-              {port.macs_on_port} addresses are on this port: with a small switch behind it, this one can be somewhere else.
-            </span>
-          )}
+          <span className={styles.muted}>
+            {' '}
+            {port.macs_on_port > 1
+              ? `${port.macs_on_port} addresses are on this port: with a small switch behind it, this one can be somewhere else.`
+              : 'It is on this port or behind it: a switch without management in between is not seen, and can be somewhere else.'}
+          </span>
         </span>
       ) : (
         <span className={styles.text}>

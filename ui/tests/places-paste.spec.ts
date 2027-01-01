@@ -144,6 +144,38 @@ test('a column with passwords is held back: not on the page, not in the record',
   expect(console.messages).toEqual([]);
 });
 
+test('what a spreadsheet puts on the clipboard, and the files it saves, are read', async ({ page }) => {
+  await openApp(page, '/places/paste', { backend });
+  const rows = page.getByRole('grid').locator('tbody tr');
+  const all = () => page.getByRole('button', { name: /^Show all/ }).click();
+  // Tabs and CRLF, a cell with a line break and a quotation mark in it, and an empty line at the end.
+  await page.getByRole('textbox', { name: 'The list' }).evaluate((field) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'Name\tType\tBuilding\tNotes\r\nPOE-61\tunmanaged switch\tBuilding B\t"above the door,\nbehind the ""blue"" panel"\r\nPOE-62\tunmanaged switch\tBuilding C\t\r\n\r\n');
+    data.setData('text/html', '<table><tr><td>Name</td></tr></table>');
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByRole('button', { name: 'Write 2' })).toBeVisible();
+  await all();
+  await expect(rows.filter({ hasText: 'POE-61' })).toContainText('behind the "blue" panel');
+
+  const list = 'Name;Type;Building\r\nPOE-63;unmanaged switch;Gebäude Süd\r\n';
+  const files = [
+    { name: 'list.csv', mimeType: 'text/csv', buffer: Buffer.from('\ufeff' + list, 'utf8') },
+    { name: 'list.txt', mimeType: 'text/plain', buffer: Buffer.from('\ufeff' + list.replaceAll(';', '\t'), 'utf16le') },
+    { name: 'old.csv', mimeType: 'text/csv', buffer: Buffer.from(list, 'latin1') },
+  ];
+  for (const file of files) {
+    await page.getByRole('button', { name: 'Another list' }).click();
+    await page.locator('input[type=file]').setInputFiles(file);
+    await expect(page.getByText(file.name, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Write 1' })).toBeVisible();
+    await all();
+    await expect(rows.filter({ hasText: 'POE-63' })).toContainText('Gebäude Süd');
+  }
+  expect(console.messages).toEqual([]);
+});
+
 test('a list with codes waits for the master password, which the page itself asks for', async ({ page }) => {
   await rpc('vault.set_password', { new: 'a long enough one' });
   await openApp(page, '/places/paste', { backend });

@@ -373,7 +373,7 @@ describe('the building of what was found on a port', () => {
     of = [inCloset('1')];
     await show(<FoundPlace query="00:11:22:33:44:55" port={port} />);
     expect(text()).toContain('SW-B2 is in Building B / Closet 2A');
-    expect(text()).not.toContain('somewhere else');
+    expect(text()).toContain('on this port or behind it: a switch without management in between is not seen');
     unmount();
     await show(<FoundPlace query="00:11:22:33:44:55" port={{ ...port, macs_on_port: 5 }} />);
     expect(text()).toContain('5 addresses are on this port');

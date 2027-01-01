@@ -293,8 +293,8 @@ at all in a build without `places.of`):
   *Where*.
 * The found card of Topology says the building: from `places.where` in the build
   that answers it, until then the written place of the switch it was found on, with
-  a warning where more than one address is on that port, for then a switch nobody can
-  read may stand between them, in another building.
+  the warning that a switch nobody can read may stand between them, in another
+  building: so it is "on this port or behind it", with one address too.
 * A simulated device gets none of this: it stands in no building. *Place…* leaves
   it out of a selection and says so, an import does not hand it back.
 

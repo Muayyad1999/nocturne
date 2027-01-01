@@ -130,6 +130,16 @@ describe('Nocturne in one hand', () => {
     expect(text()).toContain('of Building B');
   });
 
+  it('claims no more of an address on an access port than that it is there or behind it', async () => {
+    const answer = backend.rpc.getMockImplementation();
+    const best = { device_id: '1', device: 'SW-B2', interface: 'Gi1/0/12', kind: 'access', macs_on_port: 1, why: 'The only access port with it.' };
+    backend.rpc.mockImplementation(async (method, params) =>
+      method === 'locate.host' ? { network: null, also_in: [], mac: '00:11:22:33:44:77', locations: [best], best: 0, how: [] } : answer?.(method, params),
+    );
+    await open('/go/find?q=00:11:22:33:44:77');
+    expect(text()).toContain('SW-B2 Gi1/0/12, or behind it');
+  });
+
   it('marks in a list only what somebody has to see to, and says the rest in words on the page of the place', async () => {
     const answer = backend.rpc.getMockImplementation();
     const state = (word: string, n: number) => ({ ref: `gear:${word}${n}`, name: `${word}-${n}`, kind: 'switch', place: closet, state: { word }, keep_off: false, basis });

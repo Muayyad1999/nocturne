@@ -321,8 +321,8 @@ function OnTheNetwork({ address }: { address: string }) {
           <p className={parts.name}>
             <Name>{best.device}</Name> <bdi className="mono">{best.interface}</bdi>
             {isLab && ' (of a lab)'}
-            {/* Only an access port is where something is plugged in. */}
-            {best.kind !== 'access' && ' (or behind it)'}
+            {/* Of an access port too: a switch without management in between is seen by nobody. */}
+            {!isLab && ', or behind it'}
           </p>
           <FoundPlace query={address} port={best} isLab={isLab} pathOf={goPlace} />
           <p className={parts.quiet}>{best.why}</p>
