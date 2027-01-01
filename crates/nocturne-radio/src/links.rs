@@ -397,6 +397,9 @@ pub struct Removed {
     /// The id the link had.
     pub id: String,
     pub master: Spot,
+    /// The address of the master, where it was known.
+    #[serde(default)]
+    pub master_mac: Option<Mac>,
     pub slave: Mac,
     pub at: i64,
 }
@@ -408,13 +411,20 @@ impl Removed {
         Some(Removed {
             id: link.id.clone(),
             master: link.ends[MASTER].spot()?,
+            master_mac: link.ends[MASTER].mac,
             slave: link.ends[SLAVE].mac?,
             at,
         })
     }
 
-    pub fn is(&self, master: &Spot, slave: Mac) -> bool {
-        self.master == *master && self.slave == slave
+    /// Whether these are the same two radios. The master is by its place or,
+    /// where its interface goes by another name now, by its address; on the
+    /// same device, because a digital twin has the addresses of the real one.
+    pub fn is(&self, master: &Spot, master_mac: Option<Mac>, slave: Mac) -> bool {
+        let same_address = self.master_mac.is_some() && self.master_mac == master_mac;
+        self.slave == slave
+            && self.master.device_id == master.device_id
+            && (self.master.interface == master.interface || same_address)
     }
 }
 

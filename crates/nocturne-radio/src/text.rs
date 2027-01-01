@@ -1,0 +1,63 @@
+//! Text that somebody else chose, made fit for a sentence.
+//!
+//! The name a radio goes by at its other end was typed by whoever runs that
+//! radio, and it came over the air: it may be a stranger's. It becomes the
+//! name of a link and a part of sentences, announcements and the audit
+//! trail, which all keep it. So it is one line there and of a length that
+//! fits a list, whatever was sent. The row itself is answered as it was read.
+
+/// Longer than any name a person gives, and short enough for a list.
+pub const LONGEST: usize = 120;
+
+/// One line of it, no longer than [`LONGEST`]. `None` when nothing is left.
+pub fn one_line(text: &str) -> Option<String> {
+    let plain = |ch: char| match ch {
+        _ if ch.is_control() || reorders_a_line(ch) => ' ',
+        _ => ch,
+    };
+    let mut line: String = text.trim().chars().take(LONGEST + 1).map(plain).collect();
+    if line.chars().count() > LONGEST {
+        line = line.chars().take(LONGEST - 1).chain(['…']).collect();
+    }
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// What ends a line without being a control character, or makes the rest of
+/// it read in another order than it was written.
+fn reorders_a_line(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_from_the_air_is_one_line_of_a_length_that_fits_a_list() {
+        for (sent, kept) in [
+            (" House 7 ", Some("House 7")),
+            ("Haus Müller 家", Some("Haus Müller 家")),
+            (
+                "house\r\nDeleted device `CORE`",
+                Some("house  Deleted device `CORE`"),
+            ),
+            ("\u{1b}[2Jhouse\u{0}", Some("[2Jhouse")),
+            ("house \u{202e}7-REWOT", Some("house  7-REWOT")),
+            ("", None),
+            ("\n\t\u{0} \u{2028}", None),
+        ] {
+            assert_eq!(one_line(sent).as_deref(), kept, "{sent:?}");
+        }
+        let fits = "é".repeat(LONGEST);
+        assert_eq!(one_line(&fits).as_deref(), Some(fits.as_str()));
+        let long = one_line(&"é".repeat(100_000)).expect("a name");
+        assert_eq!(long.chars().count(), LONGEST);
+        assert!(long.ends_with("é…"), "and it says that there was more");
+    }
+}

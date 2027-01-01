@@ -28,7 +28,7 @@ alerts, `radio.status`).
 | `state.rs` | the one lock, what is due, the pass that makes and checks links, the announcements |
 | `list.rs`, `detail.rs`, `edit.rs`, `refresh.rs` | the methods; `api.rs` registers them |
 | `reach.rs`, `coverage.rs`, `ladder.rs`, `ends.rs` | what a row or a page says that is not the link's own |
-| `mac.rs`, `order.rs`, `settings.rs` | addresses, the order of the list and its cursors, the settings |
+| `mac.rs`, `text.rs`, `order.rs`, `settings.rs` | addresses, names that came over the air, the order of the list and its cursors, the settings |
 
 ## Decisions
 
@@ -51,8 +51,13 @@ alerts, `radio.status`).
   a link is held and not until when. A sector with one station awake is what
   the rule is there for, so only a person ends it, by saving the link
   (`accepted_at`).
+* **One station nobody knows is a link only on a master that takes no second
+  one** (`pairing::serves_one`). Everywhere else a phone that is alone at
+  night would become a link of its own. `single_peer` is unverified on every
+  device type so far, so for now such a link is always saved by hand.
 * **A deleted pair stays deleted** (`radio.links.removed`), or the next
-  three reads would make it again. A person who names the pair brings it
+  three reads would make it again. It is known by its device and the name or
+  the address of the master's interface. A person who names the pair brings it
   back; another station on the same master is another pair.
 * **Three reads running are counted here**, from the two generations the
   core keeps. A gap starts the count again: at two for a master and its
@@ -64,8 +69,15 @@ alerts, `radio.status`).
 * **A failure is dated from when the read began**, and one device's failures
   are kept for each of the two kinds, so that a good read of the one does
   not hide the failure of the other.
+* **The slave is heard after its master** (`history::seen`), because only the
+  master's row says whether it was set to where it went. A master that is not
+  read any more is given three reads of its slave, which is one more than can
+  fall between two of its own.
 * **A move is written before it is explained.** The explanation asks the
   change engine; a stop in between leaves a row that says so.
+* **What came over the air is not text of ours** (`text::one_line`): a name
+  goes into titles, the audit trail and announcements, and its sender may be
+  anybody.
 
 ## For whoever goes on
 
@@ -79,6 +91,10 @@ alerts, `radio.status`).
   will want both.
 * The stored rows do not say that rows were left out of them (the core's
   `Stored` has no such mark). A count of stations can therefore be too low
-  when a row of `radio_peers` did not parse and the radio prints no figure
-  of its own. The refresh reports such reads (`incomplete`); a mark on the
-  stored rows belongs to D2.
+  when a row of `radio_peers` was left out and the radio prints no figure of
+  its own. The refresh reports such reads (`incomplete`); a mark on the
+  stored rows belongs to D2. A radio whose own row was left out is noticed
+  only while somebody is registered on it (`Reads::astray`).
+* An empty table of peers is read as "connected to nobody" on a slave that
+  prints no `bssid`. If R1 finds that a station's table never lists its
+  access point, `Reads::says` must not conclude anything from an empty one.

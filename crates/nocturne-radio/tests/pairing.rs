@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{A, B, C, D, Net, change, master, peer, rows, slave, with};
+use common::{A, B, C, D, Net, access_point, change, master, peer, rows, slave, with};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -229,8 +229,16 @@ async fn a_far_end_that_is_not_in_the_inventory_is_a_link_with_one_end_of_ours()
     let link = net.link().await;
     assert_eq!(link["name"], "TOWER-A – House 7");
     assert_eq!(
-        sentences(&link["pairing"]["evidence"])[2],
-        "seen from one end only: House 7 is known by its address alone"
+        sentences(&link["pairing"]["evidence"]),
+        [
+            "paired after 3 reads running with the same one station on the master".to_string(),
+            format!(
+                "House 7 ({}) is the one station registered on TOWER-A wlan1",
+                B.to_lowercase()
+            ),
+            "TOWER-A wlan1 takes one station only".to_string(),
+            "seen from one end only: House 7 is known by its address alone".to_string(),
+        ]
     );
     assert_eq!(link["control"], "master_only");
     assert_eq!(
@@ -249,6 +257,148 @@ async fn a_far_end_that_is_not_in_the_inventory_is_a_link_with_one_end_of_ours()
     assert_eq!(known["name"], "TOWER-A – HOUSE-7");
     assert_eq!(known["control"], "both");
     assert_eq!(known["pairing"]["confidence"], "confirmed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_is_alone_on_an_access_point_at_night_makes_no_link() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let why = format!(
+        "one station, and nothing says that this access point serves only one: save the link by \
+         hand if phone ({}) is its other end",
+        B.to_lowercase()
+    );
+    // Whether it can serve more is not known, or is known: one is as good
+    // as the other.
+    for single_peer in [json!(null), json!(false)] {
+        let radio = with(
+            access_point("wlan1", A),
+            json!({"single_peer": single_peer}),
+        );
+        for _ in 0..4 {
+            net.read(
+                &tower,
+                std::slice::from_ref(&radio),
+                &[peer("wlan1", B, "phone")],
+            )
+            .await;
+            assert_eq!(net.links().await, Vec::<Value>::new());
+            assert_eq!(net.unpaired("TOWER-A", "wlan1").await, why);
+        }
+    }
+    assert_eq!(net.audited("radio.link.pair").await, Vec::<Value>::new());
+
+    // Nor does what the radio below it can do say anything of an access
+    // point on top of it.
+    let radios = [
+        with(master("wlan1", A), json!({"virtual_of": "none"})),
+        with(access_point("guests", D), json!({"virtual_of": "wlan1"})),
+    ];
+    for _ in 0..4 {
+        net.read(&tower, &radios, &[peer("guests", B, "phone")])
+            .await;
+    }
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    assert_eq!(net.unpaired("TOWER-A", "wlan1").await, why);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_station_nobody_knows_is_a_link_on_a_master_that_takes_no_second_one() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let read = async |radio: Value| {
+        net.read(&tower, &[radio], &[peer("wlan1", B, "house")])
+            .await;
+    };
+    for _ in 0..3 {
+        read(access_point("wlan1", A)).await;
+    }
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    // Put into the mode that serves one, it has had it on enough reads.
+    read(master("wlan1", A)).await;
+    let link = net.link().await;
+    assert_eq!(
+        (&link["name"], &link["pairing"]["confidence"]),
+        (&json!("TOWER-A – house"), &json!("one_sided"))
+    );
+    assert!(
+        sentences(&link["pairing"]["evidence"]).contains(&"TOWER-A wlan1 takes one station only"),
+        "{link:#}"
+    );
+    // Set back, it is still the same two radios.
+    read(access_point("wlan1", A)).await;
+    let after = net.link().await;
+    assert_eq!(
+        (&after["id"], &after["state"]),
+        (&link["id"], &json!("observing"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_station_nobody_knows_is_a_link_when_a_person_says_so() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let read = async || {
+        let station = [peer("wlan1", B, "house")];
+        net.read(&tower, &[access_point("wlan1", A)], &station)
+            .await;
+    };
+    for _ in 0..3 {
+        read().await;
+    }
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    let ends = json!([{"device_id": tower, "interface": "wlan1"}, {"mac": B}]);
+    let made = net.call("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(
+        (&made["name"], &made["state"], &made["held_by"]),
+        (&json!("TOWER-A – house"), &json!("observing"), &json!([]))
+    );
+    assert_eq!(made["pairing"]["confidence"], "manual");
+    read().await;
+    let page = net.list().await;
+    assert_eq!((rows(&page).len(), &page["unpaired"]), (1, &json!([])));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_access_point_is_a_link_with_a_station_nocturne_knows() {
+    // Both ends say so.
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    let on_tower = async |net: &Net, tower: &str| {
+        let station = [peer("wlan1", B, "house")];
+        net.read(tower, &[access_point("wlan1", A)], &station).await;
+    };
+    for _ in 0..3 {
+        on_tower(&net, &tower).await;
+        net.read_radios(&house, &[slave("wlan1", B, A)]).await;
+    }
+    let link = net.link().await;
+    assert_eq!(link["pairing"]["confidence"], "confirmed");
+    assert_eq!(
+        sentences(&link["pairing"]["evidence"])[1..],
+        [
+            "HOUSE-7 wlan1 is the one station registered on TOWER-A wlan1",
+            "HOUSE-7 wlan1 says it is connected to TOWER-A wlan1",
+        ]
+    );
+
+    // One says so, and the other could not be read: that is said.
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let of_a_type = json!({"address": "house.example.net", "profile": "cisco_ios"});
+    let house = net.add("HOUSE-7", of_a_type).await;
+    net.read_interfaces(&house, &[json!({"name": "wlan1", "mac": B})])
+        .await;
+    for _ in 0..3 {
+        on_tower(&net, &tower).await;
+    }
+    let link = net.link().await;
+    assert_eq!(link["pairing"]["confidence"], "one_sided");
+    assert_eq!(
+        sentences(&link["pairing"]["evidence"])[2],
+        "seen from one end only: HOUSE-7: its radios cannot be read"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1146,6 +1296,151 @@ async fn why_only_one_end_of_a_link_speaks_for_it_is_said() {
     assert_eq!(net.link().await["state"], "observing");
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_address_that_cannot_be_read_is_not_said_to_be_nobody() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    // Printed without its leading zeros, which nobody fills in by guessing.
+    let unread = "4c:5e:c:0:0:a";
+    net.read(
+        &pair.slave,
+        &[slave("wlan1", B, unread)],
+        &[peer("wlan1", unread, "TOWER")],
+    )
+    .await;
+    let row = net.links().await.remove(0);
+    assert_eq!(
+        (&row["state"], &row["problems"]),
+        (&json!("observing"), &json!([]))
+    );
+    assert_eq!(
+        sentences(&net.link().await["pairing"]["evidence"])[1..],
+        [
+            "HOUSE-7 wlan1 is the one station registered on TOWER-A wlan1",
+            "seen from one end only: HOUSE-7 does not say who it is connected to",
+        ]
+    );
+    let lone = net.device("LONE").await;
+    net.read(&lone, &[slave("wlan1", C, unread)], &[]).await;
+    assert_eq!(
+        net.unpaired("LONE", "wlan1").await,
+        "it does not say which master it is connected to"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_station_on_an_interface_that_was_not_read_may_share_the_radio() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    // The row of `guests` was left out of the read: it did not say what the
+    // interface is. That somebody is on it came through.
+    let both = [peer("wlan1", B, "house"), peer("guests", C, "phone")];
+    for _ in 0..4 {
+        net.read(&tower, &[master("wlan1", A)], &both).await;
+    }
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    assert_eq!(
+        net.unpaired("TOWER-A", "wlan1").await,
+        "a station is registered on guests, which is not among the radios that were read and may \
+         share this one"
+    );
+
+    // Nor is a link held or called down for it: who is on its radio is not
+    // known, and the other end still speaks for it.
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.read(&pair.master, &[master("wlan1", A)], &both[1..])
+        .await;
+    let row = net.links().await.remove(0);
+    assert_eq!(
+        (&row["state"], &row["problems"]),
+        (&json!("observing"), &json!([]))
+    );
+    assert_eq!(
+        sentences(&net.link().await["pairing"]["evidence"])[1..],
+        [
+            "HOUSE-7 wlan1 says it is connected to TOWER-A wlan1",
+            "seen from one end only: TOWER-A: what is registered on it is not known",
+        ]
+    );
+    // Two that are on it for certain are two, whoever else there is.
+    let many = [both.as_slice(), &[peer("wlan1", D, "barn")]].concat();
+    net.read(&pair.master, &[master("wlan1", A)], &many).await;
+    assert_eq!(
+        sentences(&net.link().await["held_by"]),
+        ["TOWER-A wlan1 serves 2 stations, and a channel change would move them all"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_radio_whose_row_was_left_out_is_there_as_long_as_somebody_is_on_it() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.read(&pair.master, &[], &[peer("wlan1", B, "HOUSE")])
+        .await;
+    let row = net.links().await.remove(0);
+    assert_eq!(
+        (&row["state"], sentences(&row["problems"])),
+        (
+            &json!("observing"),
+            vec!["wlan1 is not among the radios TOWER-A reports, and somebody is registered on it"]
+        )
+    );
+    // Who was on it before that says nothing of whether it is still there.
+    net.read_radios(&pair.master, &[]).await;
+    assert_eq!(
+        sentences(&net.link().await["held_by"]),
+        ["wlan1 is not among the radios TOWER-A reports"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_name_that_came_over_the_air_is_one_short_line_wherever_it_is_told() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let mut heard = net.listen();
+    // Whoever runs the other radio chose it, and may be anybody.
+    let name = format!(
+        "house\nDeleted device `CORE`\u{1b}[31m{}",
+        "x".repeat(100_000)
+    );
+    for _ in 0..3 {
+        net.read(&tower, &[master("wlan1", A)], &[peer("wlan1", B, &name)])
+            .await;
+    }
+    let link = net.link().await;
+    let told = net.audited("radio.link.pair").await;
+    net.read(&tower, &[master("wlan1", A)], &[peer("wlan1", C, &name)])
+        .await;
+    let held = heard.of("radio.state");
+    assert_eq!(held.len(), 1, "{held:?}");
+    fn texts<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+        match value {
+            Value::String(text) => found.push(text),
+            Value::Array(items) => items.iter().for_each(|item| texts(item, found)),
+            Value::Object(fields) => fields.values().for_each(|field| texts(field, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for value in [&link, &told[0], &held[0]] {
+        texts(value, &mut found);
+    }
+    let of_it: Vec<&&str> = found.iter().filter(|text| text.contains("house")).collect();
+    assert!(of_it.len() > 5, "the name is in all of them: {found:#?}");
+    for text in found {
+        // The longest of them is a sentence with two such names in it.
+        assert!(text.chars().count() < 400, "{text}");
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+    assert!(
+        link["ends"][1]["seen_as"].as_str().is_some_and(|name| name
+            .starts_with("house Deleted device `CORE` [31mxxx")
+            && name.ends_with("x…")),
+        "{link:#}"
+    );
+}
+
 // -------------------------------------------------------- what is no link, and why
 
 #[tokio::test(start_paused = true)]
@@ -1185,6 +1480,39 @@ async fn a_pair_a_person_took_apart_does_not_come_back_by_itself() {
         .await;
     }
     assert_eq!(net.link().await["name"], "TOWER-A – barn");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pair_a_person_took_apart_stays_apart_when_its_interface_is_renamed() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    net.call("radio.link.delete", json!({"id": link["id"]}))
+        .await;
+    let renamed = async |device: &str| {
+        let station = [peer("to-house-7", B, "HOUSE")];
+        for _ in 0..4 {
+            net.read(device, &[master("to-house-7", A)], &station).await;
+        }
+    };
+    renamed(&pair.master).await;
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    assert!(
+        net.unpaired("TOWER-A", "to-house-7")
+            .await
+            .starts_with("a person removed its link with HOUSE-7 wlan1")
+    );
+
+    // Its twin in a lab has the same two addresses, and nobody took that
+    // one apart.
+    let twin = net.lab_device("twin of TOWER-A", "lab-1").await;
+    let house = net.lab_device("twin of HOUSE-7", "lab-1").await;
+    net.read_radios(&house, &[slave("wlan1", B, A)]).await;
+    renamed(&twin).await;
+    assert_eq!(
+        net.link().await["name"],
+        "twin of TOWER-A – twin of HOUSE-7"
+    );
 }
 
 #[tokio::test(start_paused = true)]

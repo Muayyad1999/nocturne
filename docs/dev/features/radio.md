@@ -92,7 +92,20 @@ pair is made when all of this holds:
 * if that device's radio has been read: it is a slave, and it does not say
   that it is connected to another master;
 * no other master has the same station;
-* a person has not deleted this very pair before.
+* a person has not deleted this very pair before;
+* the other end is a radio Nocturne knows, or the master takes one station
+  only.
+
+**One station nobody knows is not yet a link.** A phone that is alone on an
+access point at night looks exactly like the far end of a link, on three
+reads and on thirty. So a station whose address no device is known to have
+makes a link only on a master whose own row says that it serves one
+(`single_peer: true`, which is its mode or a limit of one; where a device
+type cannot tell, it is taken to serve many). Otherwise the master is listed
+in `unpaired` with that reason, and a person who knows better saves the link
+by hand. "Knows" is that a device of the inventory has the address, also one
+whose radios cannot be read: the link then says that it was seen from one
+end only, and why.
 
 What another read says against a pair is overtaken once the master has had
 its one station on `pair_after_reads` reads running since. A radio that said
@@ -103,9 +116,14 @@ of a radio (`virtual_of`) moves with it, so its stations count as the
 radio's. Of the two figures for how many there are (the rows of
 `radio_peers`, and the radio's own `peers`) the later read is believed, and
 the number is as old as that read. Of two that were read together the larger
-is: a station whose row was not understood is still a station. When rows of
-the peers do not fit the model the count is not known, and nothing is paired
-from it.
+is: a station whose row was not understood is still a station.
+
+**Somebody who cannot be placed leaves one and nobody open.** When a row of
+the peers does not fit the model, or a station is registered on an interface
+that is not among the radios (its own row was left out of the read), that
+somebody may be on any radio of the device. One station may then be one of
+two, and nobody may be somebody: the count is not known, and nothing is
+paired from it or held against a link. Several are several all the same.
 
 **Reads running.** The core keeps two generations of a kind. A read this
 feature did not see (it was closed, or far behind) cannot be counted any
@@ -119,7 +137,15 @@ A link made by hand is `manual`, whatever is read.
 
 **Addresses** are compared as twelve hex digits, whatever separates them and
 in whatever case. Twelve zeros and the broadcast address are nobody: the
-first is what a radio prints when it is connected to nobody.
+first is what a radio prints when it is connected to nobody. Anything else
+that is no address is not guessed at: a slave that prints one is connected to
+somebody, and who it is was not understood.
+
+**Names that came over the air** (`seen_as`, and the name of a link whose far
+end has no other) are somebody else's choice and may be a stranger's. They
+are kept as one line of at most 120 characters, without control characters
+and without those that turn the order of a line around. `peer` on the page of
+a link has the name as it was read.
 
 **Where an address is.** On a radio before any other interface, because a
 bridge commonly carries the address of one of its ports. The interface
@@ -148,7 +174,9 @@ not vanish and nobody rewrites it. It is held as long as one of these is so:
 * one of its radios has another address than the link was made with (one that
   was not read is not another), reads in the other role, or is not among the
   radios its device reports. The other end may go on naming the old address
-  or name the new one: neither is somebody else;
+  or name the new one: neither is somebody else. A radio that is not among
+  them while somebody is registered on it is there, and only its row was left
+  out: that is a problem and holds nothing;
 * one of its devices has left the inventory, or its world.
 
 The two ends are read at different moments, and a radio can go or come back
@@ -179,14 +207,22 @@ walks over other people's channels. What one end said before the link was
 last seen from the other is not where it is now: it is no move back, and the
 list shows no channel until that end has been read again.
 
-`by` says who moved it, `note` from what that was concluded:
+While both are read the slave is heard after its master, because a move that
+was seen from the slave first could not be put down to anybody. A master that
+is not read any more must not hide where the link is, though: once its slave
+has been read three times since, naming it each time and on another channel,
+the slave is believed. (Where both are read in the same rounds, a slave is
+read twice at most between two reads of its master.)
+
+`by` says who moved it, `note` from what that was concluded. The configured
+channel is the master's: what a slave is set to moves nothing.
 
 | `by` | When |
 |---|---|
-| `device` | the radio's configured channel is what it was before: it went by itself, as it does for radar or on `auto` |
-| `person` | one of Nocturne's own channel changes explains it (`change_id`): it names the new channel and ran since the link came to the old one, or it did not stay and was at work between the two reads |
+| `device` | the master's configured channel is what it was before: it went by itself, as it does for radar or on `auto` |
+| `person` | one of Nocturne's own channel changes of the master explains it (`change_id`): it names the new channel and ran since the link came to the old one, or it did not stay and was at work between the two reads. That holds for a move only the slave has shown as well |
 | `outside` | the configured channel changed, and no change of Nocturne's was at work on the device |
-| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, more of them ran at the time than are looked at (the last twenty), the change engine did not answer, or the link is only seen from its slave |
+| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, more of them ran at the time than are looked at (the last twenty), the change engine did not answer, or only the slave has shown the move |
 
 A move is written down before it is explained, so none is lost when Nocturne
 stops in between; it then stays `unknown` and says why.
@@ -248,11 +284,11 @@ and the later of the two counts; `held` is the monitor's.
 
 `not_point_to_point` has every master with several stations, also one that
 is an end of a link. `unpaired` has every other radio that is no end of one,
-with the reason: how many of the reads that make a pair there have been, a
-station that is on two devices, a pair a person took apart, a radio that is
-switched off, what keeps the master a slave is connected to from being its
-other end. An access point on top of a radio is left out while nobody is on
-it.
+with the reason: how many of the reads that make a pair there have been, one
+station that nobody knows on an access point that may serve many, a station
+that is on two devices, a pair a person took apart, a radio that is switched
+off, what keeps the master a slave is connected to from being its other end.
+An access point on top of a radio is left out while nobody is on it.
 
 The reach in the list is as old as a minute; on the page of a link it is
 asked for each time.
@@ -289,13 +325,14 @@ hold). `seen_as` is what a person calls an address; it holds until the ends
 are named without one, and then the end goes by the name the other end
 reports. Naming other radios makes the link `manual` and keeps its id and
 its history. Any save accepts the link: what had been seen of its master
-until then has been answered.
+until then has been answered, whatever the clock has done since.
 
 `policy` can only narrow what will be recommended; nothing in it is a
 permission. Nothing reads it yet.
 
-A pair that is deleted is remembered and does not come back by itself; saved
-by hand, it does.
+A pair that is deleted is remembered and does not come back by itself, also
+when the interface of its master goes by another name now; saved by hand, it
+does.
 
 ### `radio.links.refresh`
 

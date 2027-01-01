@@ -927,10 +927,22 @@ that carries them:
   B's read failed, B's device type has no radio read).
 * **far end not in the inventory**: A's peer matches no radio Nocturne knows.
   The link has one end with a `device_id` and one with a MAC and the name A
-  reports for it. This is a link, and it is the "one of them" case.
+  reports for it. This is the "one of them" case, and it is made by itself
+  only when A's own radio says that it serves one peer (`single_peer` is
+  `true`: a mode such as `bridge`, `ptp` or `nstreme-dual`, or a cap of one).
+  An ordinary access point with one client nobody knows is **not** a link,
+  however many reads running it has had it: a phone at night looks exactly
+  like that. It is listed among what could not be paired with the reason
+  ("one station, and nothing says that this access point serves only one"),
+  and a person can save it as a link by hand. Where `single_peer` cannot be
+  told, or the profile lists it unverified, a far end that is not in the
+  inventory is therefore always a person's word.
 
-A link is made only from a master that has had **exactly one** registered peer
-on three reads running, with roles master and slave. A master with several
+In each of the three a link is made only from a master that has had
+**exactly one** registered peer on three reads running, with roles master and
+slave. A peer that could not be read whole, or that is registered on an
+interface which is not among the radios that were read, leaves open whether
+it is one: nothing is made from such a read. A master with several
 peers is a sector, which this feature does not manage; it is listed under
 "not point-to-point" with the count, so nothing is silently missing. A link
 whose master is later seen with more than one peer records when

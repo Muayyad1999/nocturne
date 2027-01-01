@@ -606,7 +606,7 @@ impl Hub {
             let back: Vec<String> = self
                 .removed
                 .iter()
-                .filter(|removed| removed.is(&pair.master, pair.slave))
+                .filter(|removed| removed.is(&pair.master, pair.master_mac, pair.slave))
                 .map(|removed| removed.id.clone())
                 .collect();
             for id in back {
