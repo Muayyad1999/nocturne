@@ -14,6 +14,7 @@ use rustls::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -182,6 +183,9 @@ pub(crate) enum Mode {
     Verify,
     /// Complete the handshake whatever the certificate, then evaluate trust.
     Inspect,
+    /// Complete the handshake whatever the certificate and say nothing about trust: for asking a
+    /// device what it is, where its certificate is a trace and no promise.
+    Look,
 }
 
 /// Why a handshake did not complete.
@@ -214,9 +218,16 @@ pub(crate) struct Session {
     trust_error: Option<String>,
     hostname_matches: bool,
     handshake_ms: f64,
+    /// The certificate of the server itself, as it came.
+    leaf: Option<CertificateDer<'static>>,
 }
 
 impl Session {
+    /// The protocol that was agreed on, and the server's certificate.
+    pub(crate) fn into_trace(self) -> (String, Option<CertificateDer<'static>>) {
+        (self.protocol, self.leaf)
+    }
+
     /// The report for a connection to `address` that was requested for `host`.
     pub(crate) fn into_report(self, host: &str, address: SocketAddr) -> TlsReport {
         TlsReport {
@@ -242,14 +253,14 @@ impl Session {
 /// handshake completes regardless of the certificate and the returned session says whether
 /// the certificate would have been trusted — the caller must not send anything confidential
 /// over such a connection.
-pub(crate) async fn handshake(
-    tcp: TcpStream,
+pub(crate) async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    tcp: S,
     name: &str,
     alpn: &[&str],
     mode: Mode,
     now_unix: i64,
     trust: &Trust,
-) -> Result<(TlsStream<TcpStream>, Session), Failure> {
+) -> Result<(TlsStream<S>, Session), Failure> {
     let server_name = ServerName::try_from(name.to_owned()).map_err(|_| {
         Failure::Other(ProbeError::invalid(format!(
             "'{name}' cannot be used as a TLS server name; give a DNS name or an IP address"
@@ -263,7 +274,7 @@ pub(crate) async fn handshake(
         signature_problem: Mutex::new(None),
     });
     let verifier: Arc<dyn ServerCertVerifier> = match mode {
-        Mode::Inspect => recorder.clone(),
+        Mode::Inspect | Mode::Look => recorder.clone(),
         Mode::Verify => Arc::new(ValidityFirst {
             inner: trust_verifier(trust).map_err(|reason| {
                 Failure::Other(ProbeError::unsupported(format!(
@@ -319,6 +330,7 @@ pub(crate) async fn handshake(
         trust_error: None,
         hostname_matches: true,
         handshake_ms,
+        leaf: certificates.first().cloned(),
     };
     if mode == Mode::Inspect {
         let signature_problem = recorder

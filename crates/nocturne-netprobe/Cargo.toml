@@ -8,6 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# What a search sends (`Packet`, `WebQuestion`) and what a trace gives back
+# (`Observation`) are the words of the identification.
+nocturne-identify.workspace = true
+# Reads XML of strangers without entities and with a limit for everything, and
+# writes the one question every ONVIF device answers without a login.
+nocturne-onvif.workspace = true
+async-trait.workspace = true
+futures.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,6 +33,14 @@ bytes.workspace = true
 # Certificate fingerprints (SHA-256) and random ICMP identifiers / nonces.
 sha2.workspace = true
 getrandom.workspace = true
+# The networks a search is allowed to ask, and the two forms in which the lists
+# of known page icons are written down.
+ipnet.workspace = true
+md-5.workspace = true
+base64.workspace = true
+hex.workspace = true
+# The time of an ONVIF device.
+chrono.workspace = true
 
 # Safe wrappers for the two Linux-only socket features the probes need: the IP_RECVERR error
 # queue (unprivileged traceroute, ICMP errors on ping sockets) and the TTL of received packets.

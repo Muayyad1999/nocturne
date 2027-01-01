@@ -375,17 +375,17 @@ impl AsyncWrite for Stream {
 
 /// An absolute `http` / `https` URL, reduced to what a request needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Url {
-    https: bool,
+pub(crate) struct Url {
+    pub https: bool,
     /// Host name (ASCII) or address, without brackets.
-    host: String,
-    port: u16,
+    pub host: String,
+    pub port: u16,
     /// Path and query as sent in the request line; always starts with `/`.
-    target: String,
+    pub target: String,
 }
 
 impl Url {
-    fn parse(text: &str) -> Result<Url, ProbeError> {
+    pub(crate) fn parse(text: &str) -> Result<Url, ProbeError> {
         let text = text.trim();
         if text.is_empty() {
             return Err(ProbeError::invalid(
@@ -446,7 +446,7 @@ impl Url {
     }
 
     /// The `Host` header / URL authority: brackets around IPv6, port only when not the default.
-    fn authority(&self) -> String {
+    pub(crate) fn authority(&self) -> String {
         let host = if self.host.contains(':') {
             format!("[{}]", self.host)
         } else {
@@ -461,7 +461,7 @@ impl Url {
     }
 
     /// Resolves a `Location` header against this URL (RFC 3986 section 5).
-    fn join(&self, location: &str) -> Result<Url, ProbeError> {
+    pub(crate) fn join(&self, location: &str) -> Result<Url, ProbeError> {
         let location = location.trim();
         let has_scheme = location.split_once("://").is_some_and(|(scheme, _)| {
             !scheme.is_empty()
@@ -554,29 +554,38 @@ fn remove_dot_segments(path: &str) -> String {
 
 /// A response's status line and headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Head {
-    version: String,
-    status: u16,
-    reason: String,
-    headers: Vec<(String, String)>,
+pub(crate) struct Head {
+    pub version: String,
+    pub status: u16,
+    pub reason: String,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Head {
     /// Parses the bytes up to and including the blank line.
     fn parse(bytes: &[u8]) -> Result<Head, ProbeError> {
+        Head::parse_as(bytes, "HTTP")
+    }
+
+    /// The same for a protocol that took its form from HTTP, such as RTSP.
+    pub(crate) fn parse_as(bytes: &[u8], protocol: &str) -> Result<Head, ProbeError> {
         let text = String::from_utf8_lossy(bytes);
         let mut lines = text.split('\n').map(|line| line.trim_end_matches('\r'));
         let status_line = lines.next().unwrap_or_default();
         let not_http = || {
             ProbeError::protocol(format!(
-                "the server did not answer with HTTP; it sent: {}",
+                "the server did not answer with {protocol}; it sent: {}",
                 util::printable(status_line, 60)
             ))
         };
         let mut parts = status_line.splitn(3, ' ');
         let version = parts
             .next()
-            .filter(|version| version.starts_with("HTTP/"))
+            .filter(|version| {
+                version
+                    .strip_prefix(protocol)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
             .ok_or_else(not_http)?;
         let status = parts
             .next()
@@ -611,7 +620,7 @@ impl Head {
     }
 
     /// The first header called `name` (case-insensitive).
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(header, _)| header.eq_ignore_ascii_case(name))
@@ -652,17 +661,33 @@ impl Head {
 }
 
 /// What was read of a response body.
-#[derive(Debug, Default)]
-struct Body {
-    bytes: u64,
-    /// The first bytes, kept for the preview.
-    start: Vec<u8>,
+#[derive(Debug)]
+pub(crate) struct Body {
+    pub bytes: u64,
+    /// The first bytes, as many as were asked for.
+    pub start: Vec<u8>,
+    keep: usize,
+}
+
+impl Default for Body {
+    /// Keeps what the preview shows.
+    fn default() -> Self {
+        Body::keeping(PREVIEW_BYTES)
+    }
 }
 
 impl Body {
+    pub(crate) fn keeping(keep: usize) -> Body {
+        Body {
+            bytes: 0,
+            start: Vec::new(),
+            keep,
+        }
+    }
+
     fn push(&mut self, data: &[u8]) {
         self.bytes += data.len() as u64;
-        let room = PREVIEW_BYTES.saturating_sub(self.start.len());
+        let room = self.keep.saturating_sub(self.start.len());
         self.start.extend_from_slice(&data[..data.len().min(room)]);
     }
 
@@ -687,13 +712,13 @@ impl Body {
 }
 
 /// Reads a response off a stream, keeping what was read ahead.
-struct Reader {
-    stream: Stream,
+pub(crate) struct Reader<S> {
+    stream: S,
     buffer: Vec<u8>,
 }
 
-impl Reader {
-    fn new(stream: Stream) -> Self {
+impl<S: AsyncRead + Unpin> Reader<S> {
+    pub(crate) fn new(stream: S) -> Self {
         Reader {
             stream,
             buffer: Vec::with_capacity(8192),
@@ -717,7 +742,7 @@ impl Reader {
 
     /// Reads up to and including the blank line that ends a header block. Also returns when
     /// the first byte of it arrived.
-    async fn read_head(&mut self) -> Result<(Vec<u8>, Instant), ProbeError> {
+    pub(crate) async fn read_head(&mut self) -> Result<(Vec<u8>, Instant), ProbeError> {
         let mut first_byte = (!self.buffer.is_empty()).then(Instant::now);
         loop {
             if let Some(end) = find(&self.buffer, b"\r\n\r\n")
@@ -749,10 +774,27 @@ impl Reader {
 
     async fn read_body(&mut self, head: &Head, limit: u64) -> Result<Body, ProbeError> {
         let mut body = Body::default();
+        self.read_into(&mut body, head, limit).await?;
+        Ok(body)
+    }
+
+    /// The stream again, for the next question on it.
+    pub(crate) fn stream(&mut self) -> &mut S {
+        &mut self.stream
+    }
+
+    /// Reads the body, at most `limit` bytes of it, into `body`, which holds what came so far even
+    /// when this fails or is given up halfway.
+    pub(crate) async fn read_into(
+        &mut self,
+        body: &mut Body,
+        head: &Head,
+        limit: u64,
+    ) -> Result<(), ProbeError> {
         if head.is_chunked() {
-            self.read_chunked(&mut body, limit).await?;
+            self.read_chunked(body, limit).await?;
         } else if let Some(length) = head.content_length()? {
-            self.read_exactly(&mut body, length, limit).await?;
+            self.read_exactly(body, length, limit).await?;
         } else {
             // Delimited by the end of the connection.
             loop {
@@ -763,7 +805,7 @@ impl Reader {
                 }
             }
         }
-        Ok(body)
+        Ok(())
     }
 
     /// Removes up to `wanted` buffered bytes, but no more than `room`.

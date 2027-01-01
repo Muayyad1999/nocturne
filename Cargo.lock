@@ -4043,11 +4043,20 @@ dependencies = [
 name = "nocturne-netprobe"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
  "bytes",
+ "chrono",
+ "futures",
  "getrandom 0.3.4",
+ "hex",
  "hickory-resolver",
  "if-addrs",
+ "ipnet",
+ "md-5",
  "nix 0.31.3",
+ "nocturne-identify",
+ "nocturne-onvif",
  "pretty_assertions",
  "rcgen",
  "regex",
