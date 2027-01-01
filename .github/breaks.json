@@ -1,0 +1,65 @@
+[
+ {
+  "name": "the alert about a changed key outlives the decision",
+  "file": "crates/nocturne-detect/src/watch.rs",
+  "old": "\"hostkeys.changed\" => checks::host_key::decided(app, payload).await,",
+  "new": "\"hostkeys.changed\" => {}",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "a key refused after a decision is no news",
+  "file": "crates/nocturne-detect/src/checks/host_key.rs",
+  "old": "        .forget_sightings(&beginning(host, port));",
+  "new": "        .forget_sightings(\"nothing\");",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "the right key shown again ends the alert",
+  "file": "crates/nocturne-detect/src/checks/host_key.rs",
+  "old": "        payload[\"decided\"].as_bool(),",
+  "new": "        Some(true),",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "a key met just before it was trusted is an alert for ever",
+  "file": "crates/nocturne-detect/src/checks/host_key.rs",
+  "old": "    if trusted_since(app, payload).await {",
+  "new": "    if false && trusted_since(app, payload).await {",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "a decision ends the alerts of every host",
+  "file": "crates/nocturne-detect/src/checks/host_key.rs",
+  "old": "(evidence[\"host\"] == host && evidence[\"port\"] == port)",
+  "new": "(evidence[\"port\"] == port)",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "the alert is filed under the device's key",
+  "file": "crates/nocturne-detect/src/hits.rs",
+  "old": "        Some(_) => None,",
+  "new": "        Some(_) => finding.device_id.as_deref(),",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "a decision is announced as none",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "changed(app, &record.host, record.port, true);",
+  "new": "changed(app, &record.host, record.port, false);",
+  "test": "cargo test -p nocturne-app --lib -- connect::hostkeys"
+ },
+ {
+  "name": "forgetting is announced as no decision",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "params.port, true);",
+  "new": "params.port, false);",
+  "test": "cargo test -p nocturne-detect --lib -- host_key"
+ },
+ {
+  "name": "an alert about a shared address has no way to the key",
+  "file": "ui/src/pages/monitoring/RefusedKeyNote.tsx",
+  "old": "`${host}:${port}` === where || ",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ }
+]
