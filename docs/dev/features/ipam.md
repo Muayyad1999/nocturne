@@ -29,7 +29,8 @@ port of a MAC), `labs.list` (what a lab is called), `insights.list`,
 ```rust
 struct Prefix { id, cidr /* canonical: network address/len, v4 or v6 */, name, description,
     site?, vlan_id?: u16, role?: lan|wan|loopback|management|p2p|dmz|guest|voice|other,
-    gateway?, dhcp?: {start, end}, tags, source: manual|discovered,
+    gateway?, dhcp?: {start, end}, dns: [addr], served_by, dhcp_alert_pct?: u8, // the last three only where somebody wrote them
+    tags, source: manual|discovered,
     discovered_from: [Sighting], created_at, updated_at }
 struct PrefixRow { ..Prefix, parent_id?, depth, children: u32,
     usable: u64, usable_text, used: u32, reserved: u32,
@@ -37,6 +38,7 @@ struct PrefixRow { ..Prefix, parent_id?, depth, children: u32,
     free: u64,                                     // usable - used - reserved - taken
     util_pct: f32, util_known, documented, observed, child_coverage_pct,
     devices: [{device_id, device, interface, ip, prefix_len?, collected_at, lab}],
+    fill?: {pct, over, says},                      // of its DHCP range, where somebody has looked
     lab: LabName? }
 struct LabName { id, name?, gone }                 // `gone`: deleted, and what a person documented for it is still here
 struct Address { ip, scope, prefix_id?, status: active|reserved|dhcp|taken|free|conflict,
@@ -58,12 +60,25 @@ struct Holder { mac?, vendor?, private_mac, shared_by?, name?, name_from?: inven
     until?,                                        // the first reading that no longer showed it
     current, seen_by: [{device_id, device, interface, kind, first_seen, last_seen, until?, current}],
     port?: {device_id, device, interface, vlan?, kind, seen_at}, port_unknown? }
-struct Taken { why: hsrp|vrrp|glbp|anycast|dhcp_gateway|configured|shut_interface|nat_pool|static_nat|planned_gateway,
+struct Taken { why: hsrp|vrrp|glbp|anycast|dhcp_gateway|dhcp_reserved|configured|shut_interface|nat_pool|static_nat|planned_gateway,
     first, last, device_id?, device?, interface?, group?, pool?, read_at?, says }
 struct NotRead { device_id, device, reason, can_be_stored } // whose configuration could not be asked
-struct DhcpServed { device_id, device, pool?, cidr, read_at } // a network with DHCP: its leases are not read
-struct Conflict { id, kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch|entered_twice, subject, detail,
-    involved: [{kind: record|observation, device_id?, device?, interface?, ip?, cidr?, prefix_id?, mac?,
+struct DhcpServed { device_id, device, pool?, cidr,  // a network a device hands out addresses in
+    ranges?: [{start, end}],                       // null: not known from where to where; empty: only to clients it knows
+    gateways: [addr], dns: [addr], lease: {seconds?, from: stated|usual|endless|not_read},
+    interface?, vrf?, not_understood: [words], read_at }
+struct Facts { range?: Filled<[{start, end}]>, gateway?: Filled<[addr]>, vlan?: Filled<{vid, name?}>,
+    dns?: Filled<[addr]>, served_by?: Filled<text>, // null: not known
+    servers: [DhcpServed], relays: [{device_id, device, interface, to, to_device?, read_at}], fill?: Fill }
+struct Filled<T> { value: T, from: plan|configuration,
+    read_from: [ReadFrom],                         // who says this; of a typed value, who agrees
+    differs: [{value: T, read_from: [ReadFrom]}] }
+struct ReadFrom { device_id, device, place /* the pool or the interface */, read_at }
+struct Fill { size: u64, seen?: u32, kept: u32, pct?: f32, basis: arp, window_s?, lease, // seen, pct null: nobody has looked
+    as_of?, tables_of: [device], unknown?, says, estimate, limit_pct?: u8 }
+struct Conflict { id, kind: duplicate_ip|overlap|outside_any_prefix|gateway_mismatch|entered_twice
+        |dhcp_gives_gateway|dhcp_overlap|helper_nowhere|pool_nowhere, subject, detail,
+    involved: [{kind: record|observation|configuration, pool?, device_id?, device?, interface?, ip?, cidr?, prefix_id?, mac?,
         collected_at?, holder?: Holder}],
     scope, lab?: LabName, prefix_id?, changes?, last_change_at?,
     dismissed?: {at, until?, by?, note} }
@@ -81,13 +96,13 @@ simulated device that names no lab is a network of its own.
 | Method | Params → Result |
 |---|---|
 | `ipam.prefixes` | `{site?, query?, parent_id?, flat?: false}` → `[PrefixRow]` as a containment tree in address order |
-| `ipam.prefix.get` | `{id, addresses?: true}` → `{prefix: PrefixRow, addresses: [Address], free_ranges: [{start, end, count, count_text}], free_child_prefixes: [cidr], grid, note, taken: [Taken], not_read: [NotRead], dhcp_not_read: [DhcpServed], one_for_many: [{who: Holder, addresses, here}] (at most 8), coverage: [DeviceCoverage]}` — for a /24 or smaller (`grid_max_addresses`) the list is the whole block with unused ones as `free` (the classic grid, `grid: true`); larger prefixes list only known addresses |
-| `ipam.prefix.save` | `{id?, cidr?, name?, description?, site?, vlan_id?, role?, gateway?, dhcp?, tags?}` → `{prefix, warnings, created, adopted}`. Validates the CIDR (host bits set → `invalid` with the network in `details.corrected`), refuses exact duplicates within a site, warns (not refuses) on overlap that is not containment. Saving a discovered block adopts it |
+| `ipam.prefix.get` | `{id, addresses?: true}` → `{prefix: PrefixRow, addresses: [Address], free_ranges: [{start, end, count, count_text}], free_child_prefixes: [cidr], grid, note, facts: Facts, taken: [Taken], not_read: [NotRead], dhcp_not_read: [DhcpServed] (those whose range is not known), one_for_many: [{who: Holder, addresses, here}] (at most 8), coverage: [DeviceCoverage]}` — for a /24 or smaller (`grid_max_addresses`) the list is the whole block with unused ones as `free` (the classic grid, `grid: true`); larger prefixes list only known addresses |
+| `ipam.prefix.save` | `{id?, cidr?, name?, description?, site?, vlan_id?, role?, gateway?, dhcp?, dns?, served_by?, dhcp_alert_pct?, tags?}` → `{prefix, warnings, created, adopted}`. A field left out keeps its value; `gateway: ""`, `vlan_id: 0`, `dhcp: {start: "", end: ""}`, `dns: []`, `served_by: ""` and `dhcp_alert_pct: null` take it back. What is refused names its `details.field`. Validates the CIDR (host bits set → `invalid` with the network in `details.corrected`), refuses exact duplicates within a site, warns (not refuses) on overlap that is not containment. Saving a discovered block adopts it |
 | `ipam.prefix.delete` | `{id}` → `{deleted, cidr, children_reparented, addresses_repointed}` |
 | `ipam.prefix.split` | `{id, new_len}` or `{id, sizes: [hosts..], p2p31?}` (VLSM), `dry_run?: false` → child prefixes created |
 | `ipam.next_prefix` | `{parent_id, len}` → the first free child subnet of that size (does not create it) |
-| `ipam.next_address` | `{prefix_id, count?: 1, skip_first?: n, together?: false}` → `{addresses, exhausted, skipped: {network, broadcast, anycast, gateway, dhcp_range, documented, seen_on_an_interface, seen_in_arp, taken, too_few_together, asked_to_skip}, taken: [Taken], widest?: FreeRange, not_read: [NotRead], dhcp_not_read: [DhcpServed], basis, seen_until?}`. Skips the network, the broadcast, the gateway, the DHCP range, anything documented, anything seen in ARP within the last 30 days (setting) and **everything taken**. `together`: all of them side by side or none, and `widest` is then the widest gap there is. `basis` says in words what the answer rests on; the time is `seen_until`, not a number in a sentence |
-| `ipam.address.get` | `{ip, scope?: ""}` → `{address: Address, prefix?: PrefixRow, conflicts: [Conflict]}`; `not_found` for an address nothing is known about and no block holds |
+| `ipam.next_address` | `{prefix_id, count?: 1, skip_first?: n, together?: false}` → `{addresses, exhausted, skipped: {network, broadcast, anycast, gateway, dhcp_range, documented, seen_on_an_interface, seen_in_arp, taken, too_few_together, asked_to_skip}, taken: [Taken], widest?: FreeRange, not_read: [NotRead], handed_out: [{start, end}], dhcp_not_read: [DhcpServed], basis, seen_until?}`. Skips the network, the broadcast, the gateway, everything that DHCP hands out by the plan or by a server (`handed_out`), anything documented, anything seen in ARP within the last 30 days (setting) and **everything taken**. `together`: all of them side by side or none, and `widest` is then the widest gap there is. `basis` says in words what the answer rests on; the time is `seen_until`, not a number in a sentence |
+| `ipam.address.get` | `{ip, scope?: ""}` → `{address: Address, prefix?: PrefixRow, conflicts: [Conflict], handed_out_by: [text]}` ("the DHCP pool STAFF on DS1"); `not_found` for an address nothing is known about and no block holds |
 | `ipam.address.history` | `{address, scope?: "", at?: ms, limit?: 50 (≤ 500)}` → `{ip, scope, lab?, prefix_id?, cidr?, holders: [Holder] (newest first), total, before?: {from, to, device_id, device}, kept_since?, keep_days, private_kept_since?, keep_private_days, read_by: [{device_id, device, first, last, readings}], at?: Moment}`; see "Who had it" |
 | `ipam.address.save` / `.delete` | `{ip, prefix_id?, status?, hostname?, description?, device_id?, interface?, mac?, tags?, scope?}` → `{address, created, warnings}` / `{ip, scope?}`. A status that is a finding (`taken`, `free`, `conflict`), a device the inventory does not have and a MAC that is none are refused with `details.field` |
 | `ipam.address.reserve` | `{prefix_id, ip?, count?: 1, hostname?, description?}` → `{address, addresses, created, warnings}`. Several are side by side, all of them or none, from `ip` on or in the first gap wide enough, and are called `<hostname>-1`, `<hostname>-2`, …. An address that is recorded or in use is a `conflict` naming who has it (`details.kind: duplicate_ip`), one that is taken a `conflict` saying by what (`details.kind: taken`), too narrow a block a `conflict` with `details: {field: "count", widest}` |
@@ -125,6 +140,7 @@ Settings (section `ipam`):
 | `keep_holders_days` | 400 | how long it is kept who had an address |
 | `keep_private_days` | 2 | the same for a made-up MAC that was there for less than a day |
 | `alert_on_duplicates` | true | raise an alert for an address with two holders |
+| `dhcp_full_pct` | 90 | one alert when so many percent of a DHCP range are in use; 0 never. A block's `dhcp_alert_pct` goes before it |
 | `alert_delay_ms` | 20000 | how long that waits for Insights to say it first |
 
 ## Reading the devices again
@@ -211,8 +227,8 @@ An empty battery sends a computer to an old year, a mistyped date to a coming
 one. What is kept for some time is measured with that clock.
 
 * **Surely wrong** is a clock that says a time before this version was made
-  (`clock::MADE`, moved on with every release; a test holds it to the version
-  number), or more than a day before the newest reading on record. Until it is
+  (`clock::MADE`, moved on with every release, as `docs/dev/spec-desktop.md`
+  says; a test holds it to the version number), or more than a day before the newest reading on record. Until it is
   right nothing is added to the history, moved in it or struck off, no stay
   ends, no sighting grows old, no conflict that was put aside comes back and no
   alert is raised or cleared. Tables read meanwhile say who is there and not
@@ -236,6 +252,11 @@ one. What is kept for some time is measured with that clock.
   A table of that year that nobody has read again since counts as its moved
   reading: nobody is "seen in a year".
   Both are audited and neither is for the assistant.
+* **A hard stop in the middle** leaves a way back. What is about to move, and
+  the note of it, are on record before anything moves; the note goes last when
+  it is taken back, and every step of either can be done twice. So a power cut
+  while times are moved is undone by *Take it back*, and confirming once more
+  undoes the half first.
 
 ## One address, two holders
 
@@ -299,7 +320,8 @@ lab `ipam:duplicate_ip:lab:<id>:<ip>`; whatever else hears of the same trouble
 — a router's own `%IP-4-DUPADDR` — uses the same key, so that nobody hears it
 twice. The ids of the other kinds: `ipam:overlap:<id>:<id>`,
 `ipam:outside:<scope>:<ip>`, `ipam:gateway:<prefix id>`,
-`ipam:entered_twice:<scope>:<serial>:<base MAC or host name>`.
+`ipam:entered_twice:<scope>:<serial>:<base MAC or host name>`, and those of
+DHCP, below.
 
 **Put aside.** A conflict can be dismissed until a day or for good, with a name
 and a reason. It stays in the list that asks for everything and in the
@@ -317,6 +339,7 @@ read. They stand in the stored configurations, and `ipam.next_address` and
   `vrrp` blocks, RouterOS `/interface vrrp` with its address), and anycast
   gateways;
 * the gateway a DHCP pool hands out, right or wrong;
+* an address a server keeps for one client (`host`, a static lease);
 * the address of an interface that is shut down;
 * any address the configuration gives an interface, while the interface table
   that was read does not show it: a poll over another protocol can list the
@@ -330,14 +353,6 @@ read. They stand in the stored configurations, and `ipam.next_address` and
 `read_at` the age of the configuration it comes from. The grammar is what is
 read, never the maker: the platform's profile says which one its configurations
 have.
-
-**DHCP is not read.** Who has a lease, and which addresses a server keeps for
-somebody, stand in no table that is read here. The networks a stored
-configuration serves (`ip dhcp pool` with its `network`, `dhcp server subnet`,
-`set … dhcp …`, RouterOS `/ip dhcp-server network`) are in `dhcp_not_read` of
-`ipam.prefix.get` and `ipam.next_address`, with the router and the pool, and
-the screen says so beside the free addresses. A reservation inside one of them
-is made, with a warning.
 
 A device of the block whose configuration is not stored, or cannot be
 read, is in `not_read`: a free address may be one of its. The claims follow
@@ -355,6 +370,85 @@ would be, a MAC of zeros, or the one that means everybody (broadcast) — is no
 sighting and no holder, and neither is an entry for the address of a group
 (`224.0.0.5`, `ff02::1`). One an older version kept is dropped when its
 database is taken over.
+
+## What hands out addresses
+
+Nobody types an address plan in full, and nobody has to: the stored
+configurations of the routers say what is handed out, by whom, which VLAN it is
+and who the gateway and the name servers are. They are read when they are
+stored (`handed.rs`); no device is asked for anything more.
+
+**What is read**, by grammar and never by maker:
+
+| | IOS-like | RouterOS | the other grammars |
+|---|---|---|---|
+| network, gateway, DNS | `ip dhcp pool` with `network` (also `secondary`), `default-router`, `dns-server`; `dhcp server` / `subnet`; `ip pool` | `/ip dhcp-server network` | `set … dhcp …`, `set access address-assignment` |
+| range | the network without `ip dhcp excluded-address`, without the router's own addresses, without its edges | the `/ip pool` of each `/ip dhcp-server`, through `next-pool` | not known |
+| lease | `lease`, else a day | `lease-time`, else half an hour | not known |
+| kept for one client | `host`, `address … client-id` | `/ip dhcp-server lease` | |
+| sent on | `ip helper-address`, `ip dhcp relay address` | `/ip dhcp-relay` | |
+| VLAN of the network | the interface: `Vlan10`, `encapsulation dot1Q 10`; its name from `vlan 10` | `/interface vlan` | the unit or `vif` |
+
+* A line that is not understood is **named by its first words**
+  (`not_understood`) and never guessed. Where it narrows what is handed out (a
+  `class`, an `address range`) the range is *not known* rather than the whole
+  network. Values are not repeated: only the words of the grammar.
+* A server that is switched off hands out nothing (`no service dhcp`,
+  `disabled=yes`). RouterOS 6 prints `disabled=no` for one that runs and 7 says
+  nothing; without a version and without such a word the range is shown, and
+  "whether the server is switched on" is among what was not understood.
+* The size of a range is the network **without** what is excluded and without
+  the router itself. IOS's own "Total addresses: 254" counts both.
+
+**What a person typed wins**, and nothing that was read is ever written into a
+record. `Facts` keeps the two apart: `from: plan` or `from: configuration`, the
+devices that say so with the time their configuration was read, and in
+`differs` whoever says something else. A fact nobody says is null: "not known",
+never "none". What is no difference: the order of name servers; a range that
+differs in nothing but a router's own addresses; two servers that hand out a
+part of it each. A served network belongs to the smallest block that holds all
+of it; a block inside it shows its part of the range.
+
+**How full it is** is an estimate until leases are read, and says so
+(`basis: arp`, `estimate`). It counts the addresses of the range that were seen
+within the time of a lease, counted back from the newest ARP table of the
+routers in front of the block — a table of last week says who was there last
+week — and those kept for a client that is not there. A lease of unknown length
+counts as a day and says that it is not known; one that never ends counts
+whoever is still on record. Who has an address without a lease is counted too;
+who was switched off for longer than the router keeps an ARP entry between two
+readings is not. Without any table `seen` and `pct` are null, and `unknown`
+says whose was never read. When leases are read one day their number takes the
+estimate's place, `basis` gets a second word, and the page says which of the
+two it shows.
+
+**One alert**: at `dhcp_alert_pct` of the block, else at `dhcp_full_pct`
+(90 %), `medium`; once more, `high`, when nothing is left. It is cleared when
+the range falls five points below the limit, when the limit or the range is
+gone, and says which. One that somebody closed by hand is not raised again
+until the range had room in between. A part of a network leaves it to the
+network's own block. Nothing is raised or cleared while nobody has looked or
+the clock is wrong. Its key is part of the contract, so that whoever learns of
+it in another way (the router's own log line) raises the same alert:
+`ipam:dhcp_full:<cidr>`, in a lab `ipam:dhcp_full:lab:<lab id>:<cidr>`.
+
+**A fixed address** is given from outside everything that is handed out.
+`handed_out` of `ipam.next_address` says what was passed over for that; whoever
+reserves one inside a range by name gets it, with the warning that the server
+has to leave it out.
+
+**What contradicts itself** is a conflict like the others: listed, never
+resolved, put aside by whoever knows better.
+
+| Kind | Id | |
+|---|---|---|
+| `dhcp_gives_gateway` | `ipam:dhcp_gives_gateway:<device id>:<cidr>:<ip>` | a pool hands out the gateway: the one it tells its clients, one that routers share, or the one of the plan. A router never gives away its own address, so that is none |
+| `dhcp_overlap` | `ipam:dhcp_overlap:<device id>:<device id>:<cidr>` | two servers hand out the same addresses. Not one device entered twice, and not two routers with the same address, which are two networks numbered alike |
+| `helper_nowhere` | `ipam:helper_nowhere:<device id>:<interface>:<ip>` | questions are sent on to a device whose configuration hands out nothing for that network, or to an address that nobody has in a network whose router was asked. An address nobody knows anything about is no conflict: it may be any server |
+| `pool_nowhere` | `ipam:pool_nowhere:<device id>:<cidr>` | a pool for a network no known interface is in |
+
+Pools in a VRF are shown and take no part in these. A lab is told from the real
+network and from every other lab in all of it.
 
 ## Labs
 
@@ -415,12 +509,24 @@ The cases that are easily told wrongly have a test each: a phone whose MAC was
 struck off is *not kept* and never *nobody*; a serial alone does not make two
 devices one; a firewall that answers for a whole network is no second holder; a
 router's own address stays its own although its interface was never read; a
-block that a router serves by DHCP says that nobody read the leases; two
+block whose DHCP server is configured in words nobody taught it says that the
+range is not known; two
 reservations at the same moment get two addresses, and none asked for is
-refused. The export that is read for claims was recorded from a RouterOS 7.16.2.
+refused. The exports that are read were recorded from RouterOS 7.16.2 and
+6.49.17.
 `tests/performance.rs` keeps 5,000 addresses that change hands every day.
 
 With a clock that is wrong (`tests/clock.rs`): three syncs in the year 2000 and
 then the right year again, an hour back, a year ahead and confirmed, confirmed
 by mistake and taken back to the letter, a router read for the first time
-meanwhile, and an alert that waits its moment and is not hurried by it.
+meanwhile, and an alert that waits its moment and is not hurried by it.; and the power going
+while the times are moved and while they are moved back.
+
+What hands out addresses (`tests/ranges.rs`, `handed.rs`): the demo campus, whose
+DS1 hands out 155 addresses and not 254; the same server from both versions of a
+RouterOS; a typed value beside a configured one; who was there in the last lease
+time; a range nobody has looked at; one alert, a second when nothing is left,
+and its end; each of the four contradictions, and the same network without it.
+In the browser (`ui/tests/ipam.spec.ts`, `ipam.clock.spec.ts`): the facts with
+whose word they are, typing one in, a reservation that says what it passed
+over, and the strip of a wrong clock with both its buttons.

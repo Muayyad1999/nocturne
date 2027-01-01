@@ -76,8 +76,14 @@ console) and `ui/tests/ipam.shots.ts` (both themes, at 1440×900, 1280×720 and
 * **Never say "nobody" of somebody who was struck off.** A phone with a made-up
   MAC is kept for two days; an answer about an earlier day is "That is not
   kept", with the button that changes for how long beside it.
-* **Never offer an address of a network with DHCP as if the leases were known.**
-  "DHCP was not read" stands beside the free addresses, with the router.
+* **Never offer an address that is handed out.** The ranges that were passed over
+  stand beside the free addresses; where a server's range is not known, "DHCP
+  range not known" does, with the router.
+* **Never let a value that was read look like one that was typed.** Under every
+  fact of a block stands whose word it is, and under that whoever says
+  something else. "Not known" is a button, and never a dash.
+* **Never draw an empty bar for a range nobody has looked at.** How full a range
+  is comes with its sentence and with what it is an estimate from.
 * **Never show the id of a lab.** A lab whose name nobody knows is "a lab".
 
 ## Deliberately not called

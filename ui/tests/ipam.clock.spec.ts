@@ -9,10 +9,13 @@
  * month of a wrong date. What happens then is the engine's and the screen's.
  */
 
+import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import type { AddressHistory, Summary } from '../src/api/types/ipam';
 import { openApp, watchConsole } from './support/app';
@@ -20,11 +23,15 @@ import { startBackend, type Backend } from './support/backend';
 
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
+const run = promisify(execFile);
+const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FORTY_DAYS = 40 * 24 * 60 * 60 * 1000;
 /** The address of the router that is read. */
 const ADDRESS = '10.10.10.2';
 
 let backend: Backend;
+/** The interface that is served, and the data that outlives a restart. */
+let uiDir = '';
 let dataDir = '';
 let scope = '';
 
@@ -47,8 +54,13 @@ const since = async () =>
 
 test.beforeAll(async () => {
   test.setTimeout(900_000);
+  uiDir = await mkdtemp(join(tmpdir(), 'nocturne-ui-'));
+  await run('pnpm', ['exec', 'vite', 'build', '--outDir', uiDir, '--emptyOutDir'], {
+    cwd: UI_DIR,
+    timeout: 300_000,
+  });
   dataDir = await mkdtemp(join(tmpdir(), 'nocturne-clock-'));
-  backend = await startBackend({ uiDir: 'dist', dataDir });
+  backend = await startBackend({ uiDir, dataDir });
   const lab = await rpc<{ id: string }>('labs.create', { name: 'Campus', example: 'demo' });
   scope = `lab:${lab.id}`;
   await rpc('labs.start', { id: lab.id });
@@ -67,12 +79,14 @@ test.beforeAll(async () => {
     database.exec(`UPDATE ${table} SET ${later}`);
   }
   database.close();
-  backend = await startBackend({ uiDir: 'dist', dataDir });
+  backend = await startBackend({ uiDir, dataDir });
 });
 
 test.afterAll(async () => {
   await backend?.stop();
-  if (dataDir !== '') await rm(dataDir, { recursive: true, force: true });
+  for (const made of [uiDir, dataDir]) {
+    if (made !== '') await rm(made, { recursive: true, force: true });
+  }
 });
 
 test('times from after today are moved when somebody says so, and back again', async ({ page }) => {

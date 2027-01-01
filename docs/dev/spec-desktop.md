@@ -470,6 +470,13 @@ uploaded. What that cannot see is whether an installer *installs* and the
 program then *runs* on a clean machine of each platform; a person trying
 the release is the check for that.
 
+Before the tag, whoever makes the release moves the version number on and with
+it `MADE` in `crates/nocturne-ipam/src/clock.rs`, the day the version is made:
+a computer whose clock says an earlier time is surely wrong, and the history of
+addresses is kept from it (`docs/dev/features/ipam.md`, "A clock that is
+wrong"). `the_day_this_was_made_moves_on_with_the_version` fails until both are
+moved.
+
 The ISP edition is the same crate built with `--features isp` and packaged
 with `--config tauri.isp.conf.json` laid over `tauri.conf.json`
 (`docs/dev/spec-editions.md`). The two install side by side, which holds

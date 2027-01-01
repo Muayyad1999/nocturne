@@ -850,22 +850,63 @@ test.describe('the devices, read again', () => {
     expect(console_.messages).toEqual([]);
   });
 
-  test('a block that a router serves by DHCP says that nobody read its leases', async ({ page }) => {
+  test('a block says what hands out its addresses, whose word that is, and how full it is', async ({
+    page,
+  }) => {
     const console_ = watchConsole(page);
     await openIpam(page);
+    // Nobody typed anything about the guests' network.
+    await selectBlock(page, '10.10.20.0/24');
+    const fact = (label: string) =>
+      page.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('xpath=following-sibling::dd[1]');
+    await expect(fact('DHCP range')).toContainText('10.10.20.100 – 10.10.20.254');
+    await expect(fact('DHCP range')).toContainText(/read from Campus\/DS1’s configuration of \d\d:\d\d/);
+    await expect(fact('Gateway')).toContainText('10.10.20.1');
+    await expect(fact('VLAN')).toContainText('20');
+    await expect(fact('DNS servers')).toContainText('8.8.8.8');
+    await expect(fact('Handed out by')).toContainText('GUEST');
+    const full = page.getByRole('region', { name: 'How full the DHCP range is' });
+    await expect(full).toContainText(/\d+ of 155 seen in use/);
+    await expect(full).toContainText('An estimate from the ARP table');
+    await expect(full).toContainText('8 hours');
+    await expect(page.getByText('sends DHCP questions on to', { exact: false })).toBeVisible();
+
+    // What the plan says instead goes before it, and the router stands beside it.
     await selectBlock(page, '10.10.10.0/24');
-    const note = page.getByRole('note').filter({ hasText: 'DHCP was not read' });
-    await expect(note).toBeVisible({ timeout: 15_000 });
-    await expect(note.getByRole('link', { name: 'Campus/DS1' }).first()).toBeVisible();
-    await page.getByRole('button', { name: 'Free space' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Free space in 10.10.10.0/24' });
-    await expect(dialog.getByText('DHCP was not read', { exact: false })).toBeVisible({
-      timeout: 15_000,
-    });
-    await page.keyboard.press('Escape');
-    // A block nobody serves says nothing of the kind.
+    await expect(fact('Gateway')).toContainText('10.10.10.254written down');
+    await expect(fact('Gateway')).toContainText(/differs10\.10\.10\.1in Campus\/DS1/);
+
+    // A block no router is known for: what nobody knows can be typed in.
     await selectBlock(page, '10.20.1.0/24');
-    await expect(note).toHaveCount(0);
+    await expect(fact('DNS servers')).toContainText('not known');
+    await page.getByRole('button', { name: 'Type in: DNS servers' }).click();
+    const form = page.getByRole('dialog', { name: 'Edit 10.20.1.0/24' });
+    await expect(form.getByLabel('DNS servers')).toBeFocused();
+    await form.getByLabel('DNS servers').fill('dns1');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form.getByText('dns1', { exact: false })).toBeVisible();
+    await form.getByLabel('DNS servers').fill('10.20.0.53, 1.1.1.1');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toBeHidden();
+    await expect(fact('DNS servers')).toContainText('10.20.0.53, 1.1.1.1');
+    await expect(fact('DNS servers')).toContainText('written down');
+
+    expect(console_.messages).toEqual([]);
+  });
+
+  test('a fixed address is taken from outside what DHCP hands out, and says why', async ({ page }) => {
+    const console_ = watchConsole(page);
+    await openIpam(page);
+    await selectBlock(page, '10.10.30.0/24');
+    await page.getByRole('button', { name: 'Reserve…' }).click();
+    const form = page.getByRole('dialog', { name: 'Reserve addresses in 10.10.30.0/24' });
+    const preview = form.getByRole('region', { name: 'What will be reserved' });
+    await expect(preview).toContainText('It will be 10.10.30.4.');
+    await expect(preview).toContainText('Not 10.10.30.100 – 10.10.30.254: DHCP hands those out');
+    // One of the range by name is theirs to take, and the server has to hear of it.
+    await form.getByLabel('Address', { exact: true }).fill('10.10.30.120');
+    await expect(form.getByRole('note')).toContainText('the server has to leave it out');
+    await page.keyboard.press('Escape');
 
     expect(console_.messages).toEqual([]);
   });
