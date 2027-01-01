@@ -10,6 +10,7 @@ import {
   FlaskConical,
   GitPullRequestArrow,
   LayoutDashboard,
+  MapPinned,
   Network,
   Receipt,
   Server,
@@ -66,6 +67,14 @@ export const DESTINATIONS: readonly Destination[] = [
     icon: Server,
     group: 'operate',
     keywords: ['inventory', 'routers', 'switches', 'firewalls', 'hosts'],
+  },
+  {
+    id: 'places',
+    path: '/places',
+    label: 'Places',
+    icon: MapPinned,
+    group: 'operate',
+    keywords: ['buildings', 'floors', 'rooms', 'closets', 'racks', 'sites', 'where', 'location'],
   },
   {
     id: 'terminal',

@@ -39,6 +39,8 @@ export function createAppRouter() {
       children: [
         { index: true, element: element(() => import('@/pages/overview')), ErrorBoundary: RouteError },
         screen('devices/:id?', () => import('@/pages/devices')),
+        // Places finds its own pages and what stands on them (`pages/places/pages.ts`).
+        screen('places/*', () => import('@/pages/places')),
         screen('terminal', () => import('@/pages/terminal')),
         screen('topology', () => import('@/pages/topology')),
         screen('monitoring/:tab?', () => import('@/pages/monitoring')),
