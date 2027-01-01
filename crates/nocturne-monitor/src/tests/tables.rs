@@ -69,7 +69,10 @@ fn stored(harness: &Harness, device_id: &str) -> Option<Vec<String>> {
 }
 
 async fn harness() -> Harness {
-    let harness = Harness::new().await;
+    prepared(Harness::new().await).await
+}
+
+async fn prepared(harness: Harness) -> Harness {
     harness.silence_rules().await;
     harness.with_snmp_credential("public").await;
     harness
@@ -389,7 +392,8 @@ async fn switched_off_there_are_polls_and_no_tables() {
 
 #[tokio::test(start_paused = true)]
 async fn a_locked_vault_is_not_the_devices_failure_and_opening_it_is_enough() {
-    let harness = harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    let harness = prepared(Harness::in_dir(dir.path()).await).await;
     let id = harness
         .snmp_device("SW1", "10.0.0.1", switch(&[CAMERA]))
         .await;
@@ -509,8 +513,40 @@ async fn nobody_waits_for_a_building_that_went_down_while_it_was_waiting() {
     run_for(60).await;
     let read = how_many_read(&harness, &ids);
     assert_eq!(read, crate::tables::AT_ONCE as usize, "those under way");
+    // Well before the next round, which is at 300.
     all_down(false);
-    run_for(60).await;
+    run_for(100).await;
     assert_eq!(how_many_read(&harness, &ids), 20, "and then at once");
+    harness.app.shutdown();
+}
+
+/// A wall of switches of which every third has an agent that never answers,
+/// although it can be pinged, so that nothing calls it down.
+#[tokio::test(start_paused = true)]
+async fn the_dead_agents_of_a_wall_keep_neither_a_table_nor_a_poll_waiting() {
+    let harness = harness().await;
+    let mut ids = Vec::new();
+    for index in 0..90 {
+        let mut agent = switch(&[CAMERA]);
+        let dead = index % 3 == 0;
+        // Two attempts of two seconds, or a slow answer to each question.
+        agent.delay = Duration::from_millis(if dead { 4_000 } else { 200 });
+        agent.fail = dead.then(|| "request timed out".to_string());
+        let address = format!("10.0.1.{index}");
+        let id = harness
+            .snmp_device(&format!("SW{index}"), &address, agent)
+            .await;
+        ids.push((id, address, dead));
+    }
+    crate::scheduler::spawn(&harness.app);
+    // The first round, with the slow reads in it.
+    run_for(300).await;
+    for (id, address, dead) in &ids {
+        assert_eq!(stored(&harness, id).is_some(), !dead, "{address}");
+        let polls = harness.probe.count(address);
+        assert!((4..=6).contains(&polls), "{address}: polled {polls} times");
+    }
+    let most = 32 + crate::tables::AT_ONCE as usize;
+    assert!(harness.snmp.peak_in_flight() <= most);
     harness.app.shutdown();
 }
