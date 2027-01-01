@@ -16,6 +16,7 @@ test.describe.configure({ timeout: 120_000 });
 interface ThingRow {
   name: string;
   kind: string;
+  device_id?: string;
   place?: { ref: string; name: string };
 }
 const contents = async (rpc: Rpc): Promise<ThingRow[]> =>
@@ -82,6 +83,46 @@ test.describe('the first evening', () => {
     }
   });
 
+  test('a switch that comes or goes while the sheet is open is on it, or off it', async ({ page }) => {
+    await openApp(page, '/places/set', { backend });
+    await expect(page.getByRole('combobox', { name: /SW-01/ })).toBeFocused();
+    await page.keyboard.type('Building B');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Save 2' })).toBeVisible();
+    await seedSwitches(rpc, 1, {}, 41);
+    await page.getByRole('button', { name: /^1 new/ }).click();
+    await expect(page.getByText('SW-41')).toBeAttached();
+    await rpc('devices.delete', { ids: [(await contents(rpc)).find((row) => row.name === 'SW-02')?.device_id] });
+    await expect(page.getByText(/1 thing that waited here is not in the list any more/)).toBeVisible();
+    await page.getByRole('button', { name: 'Save 1' }).click();
+    await expect(toast(page, 'SW-01: Building B')).toBeVisible();
+    expect(console.messages).toEqual([]);
+  });
+
+  test('an answer that got lost is asked for again, and nothing is written twice', async ({ page }) => {
+    await openApp(page, '/places/set', { backend });
+    await page.getByRole('textbox', { name: 'Name of the switch' }).fill('ATTIC-B');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    // The engine writes it, and its answer does not arrive.
+    let lost = 0;
+    await page.route('**/api/rpc', async (route) => {
+      const asked = route.request().postData() ?? '';
+      if (lost > 0 || !asked.includes('places.apply') || asked.includes('dry_run')) return route.continue();
+      lost += 1;
+      await route.fetch();
+      return route.abort();
+    });
+    await page.getByRole('button', { name: 'Save 1' }).click();
+    await expect(toast(page, /^Not saved/)).toBeVisible();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(toast(page, 'ATTIC-B is written down')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    expect(lost).toBe(1);
+    expect((await contents(rpc)).filter((row) => row.name === 'ATTIC-B')).toHaveLength(1);
+    expect(await steps(rpc)).toHaveLength(1);
+  });
+
   test('forty switches get their buildings in under a minute with the mouse', async ({ page }) => {
     await openApp(page, '/places/set', { backend });
     await expect(page.getByRole('combobox', { name: /SW-01/ })).toBeVisible();
@@ -138,6 +179,39 @@ test.describe('the first evening', () => {
     expect((cables.changes ?? []).some((change) => change.ref.startsWith('cable:'))).toBe(true);
     expect(console.messages).toEqual([]);
   });
+});
+
+test('the first day with nothing but switches nobody can read, without touching the mouse', async ({ page, request }) => {
+  const backend = await startBackend({ uiDir: 'dist' });
+  try {
+    const rpc = rpcFor(request, backend);
+    await openApp(page, '/places', { backend });
+    await page.getByRole('button', { name: 'Write switches down' }).press('Enter');
+    const name = page.getByRole('textbox', { name: 'Name of the switch' });
+    const on = page.getByRole('combobox', { name: 'Hangs on' });
+    for (const [box, building] of [['BOX-1', 'Library'], ['BOX-2', ''], ['BOX-3', 'Science block']]) {
+      await expect(name).toBeFocused();
+      await page.keyboard.type(box ?? '');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('8');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type(building ?? '');
+      await page.keyboard.press('Enter');
+      await expect(on).toBeFocused();
+      if (box !== 'BOX-1') await page.keyboard.type('BOX-1');
+      await page.keyboard.press('Enter');
+    }
+    await expect(name).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(toast(page, '3 things have their place')).toBeVisible();
+    expect((await contents(rpc)).map((row) => `${row.name} ${row.place?.name}`).sort()).toEqual([
+      'BOX-1 Library',
+      'BOX-2 Library',
+      'BOX-3 Science block',
+    ]);
+  } finally {
+    await backend.stop();
+  }
 });
 
 test.describe('a campus', () => {
@@ -228,6 +302,24 @@ test.describe('a campus', () => {
     const nameOf = (tmp: string) => places.find((one) => one.ref === campus.places[tmp])?.name;
     expect([nameOf('b2a'), nameOf('c')]).toEqual(['Closet 2A', 'House C']);
     expect(console.messages).toEqual([]);
+  });
+
+  test('a form says that somebody was faster, and keeps what was typed', async ({ page }) => {
+    await openApp(page, pageOf('b2a', '?tab=about&edit=yes'), { backend });
+    const number = dialog(page).getByRole('textbox', { name: 'Number' });
+    await expect(number).toHaveValue('2.14');
+    await rpc('places.apply', { ops: [{ op: 'place.save', ref: campus.places.b2a, number: '2.15' }] });
+    await expect(page.getByRole('main').getByText('2.15').first()).toBeAttached();
+    await expect(number).toHaveValue('2.14');
+    await dialog(page).getByLabel('Short').fill('2A');
+    await dialog(page).getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('heading', { name: /somebody was faster/i })).toBeVisible();
+  });
+
+  test('a list marks what nobody is to touch', async ({ page }) => {
+    await openApp(page, pageOf('b2a', '?tab=things'), { backend });
+    await expect(page.getByRole('row', { name: /SW-02/ }).getByTitle('Do not touch')).toBeVisible();
+    await expect(page.getByRole('row', { name: /SW-01/ }).getByTitle('Do not touch')).toHaveCount(0);
   });
 
   test('a place is made, renamed and removed in the tree with the keyboard', async ({ page }) => {
