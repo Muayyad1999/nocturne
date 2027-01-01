@@ -38,6 +38,8 @@ pub struct Wires {
     /// other routers list there.
     pub routers: BTreeMap<String, (i64, Vec<(String, i64)>)>,
     pub links: Vec<Value>,
+    /// Topology does not come to an end: a table as long as a phone book.
+    pub stuck: bool,
     /// Every address the network was asked for, in order.
     pub asked: Vec<String>,
 }
@@ -62,6 +64,10 @@ pub fn net_in(config: AppConfig) -> Net {
         .add("locate.hosts", move |app: App, params: Value| {
             let asked = asked.clone();
             async move {
+                if asked.lock().stuck {
+                    asked.lock().asked.push("stuck".into());
+                    std::future::pending::<()>().await;
+                }
                 let mut wires = asked.lock();
                 let lab = params["lab_id"].as_str().map(str::to_string);
                 let rows: Vec<Value> = params["queries"]

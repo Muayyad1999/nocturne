@@ -216,7 +216,12 @@ impl<'a> Looked<'a> {
                     .or_default();
                 let camera = known.is_some_and(|device| Kind::of(device).is_some())
                     || cameras.is_one(&network, neighbour);
-                if camera || ends::says(neighbour).is_some() {
+                // What is kept here as a switch is one, whatever it says.
+                let kept = known.is_some_and(|device| {
+                    let mut switches = tables.switches.iter();
+                    switches.any(|one| one.device_id == device.id)
+                });
+                if camera || (!kept && ends::says(neighbour).is_some()) {
                     continue;
                 }
                 if let Some(other) = known {

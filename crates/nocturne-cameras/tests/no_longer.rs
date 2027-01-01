@@ -273,6 +273,15 @@ async fn a_camera_or_a_telephone_that_speaks_lldp_is_no_switch() {
         assert_eq!(net.line(&camera).await, alone_there, "{known_by}");
     }
 
+    // One that is kept here as a switch is a switch, whatever it says it is.
+    net.unread_switch("SW-ODD", "Building C").await;
+    speaks(vec![json!({"local_interface": "7", "device": "SW-ODD",
+                       "capabilities": "S", "protocol": "lldp"})]);
+    assert_eq!(
+        net.line(&camera).await,
+        "On SW-ODD or behind it; SW-ODD was never read · ~Building C"
+    );
+
     // A telephone with the camera in its second socket.
     let phone = json!({"local_interface": "7", "device": "TEL-12", "protocol": "lldp",
                        "capabilities": "B, T"});

@@ -129,7 +129,7 @@ pub fn coverage<'a>(
             Group::Alone => {
                 format!("{n} {hang} on a port directly or through something nobody can read")
             }
-            Group::Box => format!("{n} {are} on a box whose port is not known"),
+            Group::Box => format!("{n} {are} on a box, the port not known or in doubt"),
             Group::NoBuilding => {
                 fix.push(Offer::go("Write the buildings", "/cameras/first"));
                 format!("{n} {hang} on a switch whose building nobody has written")

@@ -122,6 +122,31 @@ async fn an_undo_that_was_cut_off_is_carried_to_its_end() {
     assert!(db::unfinished(&net.app).unwrap().is_empty());
 }
 
+/// The tables of a large network take longer than anybody waits. Ten screens
+/// that ask meanwhile wait for one reading, and a program that is closed does
+/// not wait for it at all.
+#[tokio::test]
+async fn a_long_reading_runs_once_and_ends_with_the_program() {
+    let folder = tempfile::tempdir().unwrap();
+    let net = net_in(AppConfig::at(folder.path()));
+    net.switch("SW-B2", "Building B").await;
+    net.camera(json!({"name": "Gate", "address": "192.0.2.14"}))
+        .await;
+    nocturne_cameras::place::throw_away(&net.app);
+    net.wires.lock().stuck = true;
+    net.wires.lock().asked.clear();
+    let ask = || net.rpc("cameras.list", json!({}));
+    let (one, two, three) = tokio::join!(ask(), ask(), ask());
+    for list in [one, two, three] {
+        assert_eq!(list["reading"]["asking"], true, "{list:#}");
+        assert_eq!(list["total"], 1);
+    }
+    assert_eq!(net.wires.lock().asked, ["stuck"]);
+
+    let net = started_again(net, folder.path()).await;
+    assert_eq!(net.names(json!({})).await, ["Gate"]);
+}
+
 /// Nothing is left lying there by a step that was done or refused.
 #[tokio::test]
 async fn a_step_that_ended_leaves_nothing_to_put_back() {

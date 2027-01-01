@@ -1023,8 +1023,8 @@ what it hangs on is `topology.manual.save`; its *Site* is its building; the port
 of a camera on it is `on_box` in the camera's record. When Places lands, one
 pass hands `on_box` over through `places.apply` and empties it. From then on it
 is refused with "write it in Places". Nothing is kept twice. Where a camera was
-last seen is remembered in `camera_last`: port, when, and how many others were
-there.
+last seen is remembered in `camera_last`: port, when, how many others were
+there, and the address it was found by.
 
 ### What is still not known
 
@@ -1032,8 +1032,8 @@ The line on top of the list and on the Overview, from `places.coverage`, or
 from the same rules here:
 
 > **40 cameras: 31 have switch and building, 12 of them the exact port as well.
-> 6 hang on a port directly or through something nobody can read, 13 on a box
-> whose port is not known. 9 are behind SW-CORE Gi1/0/8, which nobody has named
+> 6 hang on a port directly or through something nobody can read, 13 on a box,
+> the port not known or in doubt. 9 are behind SW-CORE Gi1/0/8, which nobody has named
 > yet.**
 
 Every camera is in one of these numbers and in one only, every number is a
