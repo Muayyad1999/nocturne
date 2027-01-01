@@ -879,6 +879,12 @@ fn a_dangerous_command_is_dangerous_in_every_form_it_can_be_written_in() {
             ],
         ),
         ("cisco_nxos", &["action 1.0 cli reload"]),
+        (
+            "juniper_junos",
+            &[
+                "set event-options policy p then execute-commands commands \"request system reboot\"",
+            ],
+        ),
     ] {
         for line in lines {
             let class = judge(&registry, id, line).class;
