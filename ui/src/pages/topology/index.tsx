@@ -62,6 +62,7 @@ import { DEFAULT_VIEW } from '@/api/types/topology';
 import { registerCommand } from '@/app/CommandPalette/commands';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
+import { sayNotConnected } from '@/app/wayBackIn';
 import { Button, IconButton } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
 import { DropdownMenu, type MenuEntry } from '@/design/DropdownMenu';
@@ -298,7 +299,7 @@ export default function TopologyPage() {
   // `terminal.list`. The map opens one; it does not keep one.
   const openSession = useRpcMutation<SessionInfo, TerminalOpenParams>('terminal.open', {
     invalidates: ['terminal.list'],
-    errorToast: 'Could not open a terminal',
+    errorToast: (error) => sayNotConnected('Could not open a terminal', error),
   });
   const closeSession = useRpcMutation<unknown, { session_id: string }>('terminal.close', {
     invalidates: ['terminal.list'],

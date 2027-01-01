@@ -31,6 +31,7 @@ import { AlertStateCell, useAlertActions } from './Alerts';
 import { useChannels } from './data';
 import { MetricChart } from './MetricChart';
 import styles from './Monitoring.module.css';
+import { RefusedKeyNote } from './RefusedKeyNote';
 import { stepFor } from './series';
 import { ALERT_KEPT_DAYS, conditionMetric, conditionText, metricFormat, metricLabel, severityLabel, severityTone } from './vocab';
 
@@ -218,6 +219,7 @@ function Facts({ alert }: { alert: Alert }) {
   return (
     <>
       <p className={styles.hint}>{alert.detail}</p>
+      <RefusedKeyNote deviceId={alert.device_id} where={alert.instance} />
 
       <KeyValue items={facts} />
 

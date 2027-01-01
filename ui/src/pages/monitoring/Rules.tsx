@@ -47,6 +47,7 @@ import {
   severityLabel,
   severityRank,
   severityTone,
+  waitsForVault,
 } from './vocab';
 
 export function RulesTab() {
@@ -374,6 +375,11 @@ function Channels() {
           {channel.refused && (
             <Badge tone="crit" title={`Nothing is sent to this channel: ${channel.refused}`}>
               Sends nothing
+            </Badge>
+          )}
+          {channel.enabled && channel.locked && (
+            <Badge tone="warn" title={waitsForVault(channel)}>
+              Waits for the vault
             </Badge>
           )}
         </span>

@@ -70,8 +70,8 @@ export function useMaintenance() {
 
 export function useChannels() {
   return useRpc<ChannelRow[]>('notify.channels.list', undefined, {
-    // `refused` can be the vault's word — locked, until the master password is
-    // given — and no channel has changed when that is over.
+    // What `locked` and `held` say is over when the vault is opened, and no
+    // channel has changed then.
     invalidateOn: ['monitor.status_changed', 'vault.changed'],
   });
 }
