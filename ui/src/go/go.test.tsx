@@ -123,6 +123,7 @@ describe('Nocturne in one hand', () => {
   it('leads one layer up from a place, and has one large button to call whom it says', async () => {
     await open('/go/p/b2a');
     expect(byName('h1', 'Closet 2A')).toBeTruthy();
+    expect(document.title).toBe('Closet 2A · Nocturne');
     expect(byName('a', 'Back to Floor 2').getAttribute('href')).toBe('/go/p/b2');
     expect(byName('a', 'Call Sara').getAttribute('href')).toBe('tel:+491515550100');
     expect(text()).toContain('K 114');

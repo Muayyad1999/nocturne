@@ -281,7 +281,8 @@ pages this build can do (`*/page.ts`, `bar`), one main button above it, back lea
 one layer up, letters of 16 px, nothing one presses lower than 48 px. *Find* looks
 through places and things as they are written, by name, model, address and the words
 of the way, and answers in the row: where it is, what it hangs on, [Set] where nobody
-wrote it. What is an address is looked for on the network too (`locate.host`). A
+wrote it. A MAC address in any way of writing it finds the thing somebody wrote it down
+for, and is looked for on the network too (`locate.host`), as is an IP address. A
 place shows notices, key, hours, rules, breaker, whom to call as the main button,
 what does not answer, what is in it and its things. Without a connection a strip says
 that what stands there is from before. At a width of a phone the pages of Places

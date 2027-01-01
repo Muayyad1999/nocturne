@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useConnection } from '@/api/connection';
 import { useRpc } from '@/api/hooks';
+import { usePageHeader } from '@/app/Header';
 import { ConfirmHost } from '@/design/Dialog';
 import { Icon } from '@/design/Icon';
 import { Toaster } from '@/design/Toast';
@@ -35,6 +36,8 @@ export interface GoFrameProps {
 }
 
 export function GoFrame({ title, back, main, children }: GoFrameProps) {
+  // The name of the tab, as of every other page.
+  usePageHeader({ title });
   const methods = useRpc<string[]>('app.methods');
   const isOffline = useConnection((connection) => connection.state) === 'offline';
   const { pathname } = useLocation();
