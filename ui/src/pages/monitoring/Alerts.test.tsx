@@ -201,7 +201,7 @@ describe('on a screen that rings, with the event stream cut, what is done here s
     await ringing();
     engine.answers['alerts.snooze'] = () => (alerts = [{ ...alerts[0]!, snoozed_until: Date.now() + 3_600_000 }])[0];
     await press(button('Snooze'));
-    await press(named('[role="menuitem"]', 'Snooze for 1 hour'));
+    await press(named('[role="menuitem"]', 'For 1 hour'));
     const before = audio.notes.length;
     await act(() => vi.advanceTimersByTimeAsync(3 * 60_000));
     expect(engine.asked('alerts.snooze')).toEqual([{ id: 'a1', minutes: 60 }]);
