@@ -440,8 +440,8 @@ prints in front.
   the match stays as it is. Keep what tells a person something out of the
   group: the type digit of `password 7 …`, the quotes round a value, a privilege.
 * **A pattern is read one line at a time.** `^` and `$` are the ends of a line,
-  LF or CRLF; write `[ \t]` for a blank, because `\s` is a line end too. A RouterOS line that goes on
-  after a `\` is read as the one line it is.
+  LF or CRLF; write `[ \t]` for a blank, because `\s` is a line end too. A
+  RouterOS line that goes on after a `\` is read as the one line it is.
 * **A line may stand behind something**: a prompt, the `+` of a difference, a
   log message that quotes the command, the path of its sections. Anchor to
   the words (`\bset\s+…`), not to the start of the line, unless the line

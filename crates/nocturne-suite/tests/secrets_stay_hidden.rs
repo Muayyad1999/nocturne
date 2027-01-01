@@ -144,7 +144,7 @@ impl Judge {
                     continue;
                 }
                 if let Some(piece) = survivor(value, &text) {
-                    let at = text.lines().find(|line| line.contains(&piece));
+                    let at = text.lines().find(|line| line.contains(piece));
                     self.wrong
                         .push(format!("{what}: `{piece}` of {:?} in {at:?}", entry.text));
                 }

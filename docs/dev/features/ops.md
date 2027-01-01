@@ -223,7 +223,8 @@ for each incident whose timeline moved.
   no rule recognises where it stands, under the word "redacted". Every
   pattern reads one line at a time, a `Password:` prompt never takes the word
   of the line after it, and a placeholder already in the text is left whole:
-  the engine sees to all three (`docs/profiles.md`, `secrets`). An unknown parameter such as `redact: false` changes nothing.
+  the engine sees to all three (`docs/profiles.md`, `secrets`). An unknown
+  parameter such as `redact: false` changes nothing.
   * **A private key** is replaced whole when both its markers are there, in
     a transcript, in a string of a chart and in the text of a drawing. One
     that the edge of a capture cut off — the last lines of a session, a
