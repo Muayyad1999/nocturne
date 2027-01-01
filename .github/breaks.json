@@ -1,0 +1,30 @@
+[
+ {
+  "name": "a maker's own attribute is lost",
+  "file": "crates/nocturne-onvif/src/xml/read.rs",
+  "old": "            self.lean(&mut element, &value);\n            element.attributes.push",
+  "new": "            self.lean(&mut element, &value);\n            if space.starts_with(\"urn:\") { continue; }\n            element.attributes.push",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "a name that is none is written back",
+  "file": "crates/nocturne-onvif/src/xml/read.rs",
+  "old": "} else if is_name(&key) {",
+  "new": "} else {",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "a broken line writes a header",
+  "file": "crates/nocturne-onvif/src/http.rs",
+  "old": "matches!(b, b'\\r' | b'\\n' | 0)",
+  "new": "matches!(b, 0)",
+  "test": "cargo test -p nocturne-onvif --test http"
+ },
+ {
+  "name": "the gaps of the sound count as film",
+  "file": "crates/nocturne-onvif/src/film.rs",
+  "old": "pictures.is_empty() || track.is_empty() || pictures.contains(&track)",
+  "new": "!pictures.is_empty() || track.is_empty() || pictures.contains(&track)",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ }
+]
