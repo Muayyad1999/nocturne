@@ -1,13 +1,16 @@
 //! `captures/<case>/`: recorded command output and the model data it must produce.
 //!
 //! Each `<command slug>.txt` is the raw output of one command the profile's
-//! collectors run (see [`slug`]); `expect.yml` lists, per kind, the exact row
+//! collectors run (see [`slug`]), and `<command slug>@<interface>.txt` that of
+//! a command run for one radio; `expect.yml` lists, per kind, the exact row
 //! count and the rows and fields that must come out; `SOURCE.md` says where
 //! the output was recorded.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nocturne_drivers::collect::{Collector, Recorded, Snapshot, command_slug as slug};
+use nocturne_drivers::collect::{
+    Collector, Recorded, Snapshot, command_slug as slug, recorded_command,
+};
 use nocturne_drivers::model::Kind;
 use nocturne_drivers::profile::InterfaceNames;
 use serde_json::Value;
@@ -31,29 +34,35 @@ pub struct Coverage {
 pub async fn run(subject: &mut Subject<'_>) -> Coverage {
     let platform = subject.platform.clone();
     let mut coverage = Coverage::default();
-    let steps: Vec<(Kind, usize, String)> = platform
+    // Each step with its command as the profile writes it and the name (without
+    // `.txt`) its output is recorded under; one run for each radio has a file
+    // for each, with that radio's name for `<interface>`.
+    let steps: Vec<(Kind, usize, String, String)> = platform
         .profile
         .collect
         .iter()
         .flat_map(|(kind, steps)| {
-            steps
-                .iter()
-                .enumerate()
-                .map(|(index, step)| (*kind, index, step.command.trim().to_string()))
+            steps.iter().enumerate().map(|(index, step)| {
+                let command = step.command.trim();
+                let mut name = slug(command);
+                if step.per.is_some() {
+                    name.push_str("@<interface>");
+                }
+                (*kind, index, command.to_string(), name)
+            })
         })
         .collect();
 
     // File name → command, over every command the profile's collectors run.
     let mut commands: HashMap<String, String> = HashMap::new();
-    for (kind, index, command) in &steps {
-        if let Some(other) = commands.insert(slug(command), command.clone())
+    for (kind, index, command, name) in &steps {
+        if let Some(other) = commands.insert(name.clone(), command.clone())
             && other != *command
         {
             subject.fail(
                 "captures/",
                 format!(
-                    "collect.{kind}[{index}]: `{command}` and `{other}` would both be recorded as `{}.txt`; the harness cannot tell their captures apart",
-                    slug(command)
+                    "collect.{kind}[{index}]: `{command}` and `{other}` would both be recorded as `{name}.txt`; the harness cannot tell their captures apart",
                 ),
             );
         }
@@ -115,30 +124,35 @@ pub async fn run(subject: &mut Subject<'_>) -> Coverage {
         }
 
         let mut device = Recorded::new();
-        let mut recorded: Vec<(String, String)> = Vec::new(); // (file, command)
+        // (file, the name its step's output is recorded under, the command sent)
+        let mut recorded: Vec<(String, String, String)> = Vec::new();
         for path in entries(&case_dir) {
             let name = name_of(&path);
             let Some(stem) = name.strip_suffix(".txt") else {
                 continue;
             };
             let file = format!("{case}/{name}");
-            let Some(command) = commands.get(stem) else {
-                let mut known: Vec<String> =
-                    commands.keys().map(|slug| format!("{slug}.txt")).collect();
-                known.sort();
-                subject.fail(
-                    &file,
-                    format!(
-                        "no collector of this profile runs a command with this file name; the names are {}",
-                        known.join(", ")
-                    ),
-                );
-                continue;
+            let command = match recorded_command(&platform, stem) {
+                Ok(command) => command,
+                Err(problem) => {
+                    let mut known: Vec<String> =
+                        commands.keys().map(|name| format!("{name}.txt")).collect();
+                    known.sort();
+                    subject.fail(
+                        &file,
+                        format!("{problem}; the names are {}", known.join(", ")),
+                    );
+                    continue;
+                }
+            };
+            let name = match stem.split_once('@') {
+                Some((slug, _)) => format!("{slug}@<interface>"),
+                None => stem.to_string(),
             };
             match std::fs::read_to_string(&path) {
                 Ok(output) => {
-                    device = device.with(command, &output);
-                    recorded.push((file, command.clone()));
+                    device = device.with(&command, &output);
+                    recorded.push((file, name, command));
                 }
                 Err(err) => subject.fail(&file, format!("cannot be read as text: {err}")),
             }
@@ -150,8 +164,8 @@ pub async fn run(subject: &mut Subject<'_>) -> Coverage {
             // case must hold some: one that only shows a device refusing
             // the command is a recording too, and has shown the parser nothing.
             let has_output = |kind: &Kind| {
-                steps.iter().any(|(of, _, command)| {
-                    of == kind && recorded.iter().any(|(_, recorded)| recorded == command)
+                steps.iter().any(|(of, _, _, name)| {
+                    of == kind && recorded.iter().any(|(_, recorded, _)| recorded == name)
                 })
             };
             for kind in kinds.iter().filter(|kind| has_output(kind)) {
@@ -164,7 +178,7 @@ pub async fn run(subject: &mut Subject<'_>) -> Coverage {
         }
         let snapshot = collector.collect(&mut device, &platform, &kinds).await;
 
-        for (file, command) in &recorded {
+        for (file, _, command) in &recorded {
             if !device.commands_run().iter().any(|run| run == command) {
                 subject.fail(
                     file,
@@ -175,8 +189,8 @@ pub async fn run(subject: &mut Subject<'_>) -> Coverage {
                 );
             }
         }
-        for (kind, index, command) in &steps {
-            if kinds.contains(kind) && recorded.iter().any(|(_, recorded)| recorded == command) {
+        for (kind, index, _, name) in &steps {
+            if kinds.contains(kind) && recorded.iter().any(|(_, recorded, _)| recorded == name) {
                 exercised.insert((*kind, *index));
             }
         }
@@ -199,13 +213,12 @@ pub async fn run(subject: &mut Subject<'_>) -> Coverage {
         subject.tally.captures += 1;
     }
 
-    for (kind, index, command) in &steps {
+    for (kind, index, command, name) in &steps {
         if !exercised.contains(&(*kind, *index)) {
             subject.fail(
                 "captures/",
                 format!(
-                    "collect.{kind}[{index}] (`{command}`) is not exercised by any capture: record its output as `{}.txt` in a capture directory whose expect.yml lists {kind}",
-                    slug(command)
+                    "collect.{kind}[{index}] (`{command}`) is not exercised by any capture: record its output as `{name}.txt` in a capture directory whose expect.yml lists {kind}",
                 ),
             );
         }
