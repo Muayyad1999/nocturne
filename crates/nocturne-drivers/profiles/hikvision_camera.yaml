@@ -1,0 +1,173 @@
+id: hikvision_camera
+name: Hikvision camera
+vendor: Hikvision
+kind: camera
+extends: _onvif_device
+description: >-
+  Hikvision cameras and the many labels on the same firmware. Read and set over the interface the maker describes for its
+  partners (ISAPI). ONVIF is off from the factory since version 5.5 and has a list of accounts of its own, so here it only
+  stands behind. Not checked against a real device yet.
+maturity: community
+
+detect: {identity: {builder: hikvision, kind: [camera, encoder, intercom]}}
+
+new:
+  first_login: none                # "activation": nothing works until somebody sets a password
+  first_password:
+    way: page
+    watch: {finder: hikvision_search, field: maker.state, becomes: set_up}
+    by_itself: "A recorder of this maker can activate the cameras on its own ports."
+  password: {min: 8, max: 16, kinds: 2}
+
+forgot:
+  - "Export the request file from the camera with the maker's own search tool."
+  - "Send it to the maker or the seller and load the answer into the camera. Old programs that promise a code are not used here."
+
+page: {path: "/"}                 # what it needs in a browser is not known here
+
+says:
+  video.light: [Sub Stream]
+  video.main.key_every: [I Frame Interval]
+  covered: [Video Tampering]
+
+values:
+  user:   {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
+  doc:    {is: '^/[A-Za-z0-9/_-]{1,120}$', like: /System/time}
+  num:    {is: '^-?\d{1,4}$', like: "25"}
+  code:   {is: '^0[1-3]$', like: "01"}
+  uuid:   {is: '^[0-9A-Fa-f-]{36}$', like: 6f1c2d3e-0000-4000-8000-000000000001}
+  utc:    {is: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$', like: "2026-12-25T09:30:00Z"}
+
+policy:
+  read_only: ['^GET /ISAPI(/[A-Za-z0-9_-]+)+$', '^POST /ISAPI/ContentMgmt/search$']
+  use:
+    - '^GET /ISAPI/Streaming/channels/\d{3,5}/picture$'
+    - '^PUT /ISAPI/Streaming/channels/\d{3,5}/requestKeyFrame$'
+    - '^PUT /ISAPI/PTZCtrl/channels/\d{1,3}/continuous$'
+    - '^PUT /ISAPI/PTZCtrl/channels/\d{1,3}/presets/\d{1,4}/goto$'
+
+api:
+  schemes: [https, http]
+  ports: {http: 80, https: 443, rtsp: 554}
+  login:
+    ways: [digest]
+    onvif_accounts: own
+    refused: [401]
+    tells_tries_left: {request: login_state, tries: retryLoginTime, unlock_s: unlockTime, locked: {at: lockStatus, as: {"true": lock, "false": unlock}}}
+    lock: {tries: 5, minutes: 30, locks: [account], assumed: true}
+  pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 2048}
+  channel: {asks_from: 1, tells_from: 1}
+  dialect:
+    answers: xml                   # local names only: the name space differs between the guide and the devices
+    done: {ResponseStatus.statusCode: [0, 1, 7]}
+    restart_needed: {ResponseStatus.statusCode: 7}
+    absent: {status: [404], codes: {ResponseStatus.subStatusCode: [notSupport, methodNotAllowed]}}
+  secrets: ['(?i)(password|secret|token)$']
+  store: {read: get_thing, write: put_thing, whole: true}          # what is not known goes back as it came
+  read_only_docs: [/System/Network/Integrate]                      # the ONVIF switch: known by name only
+  requests:
+    get_thing:   {get: "/ISAPI{doc}", class: read, may_hold_secrets: true, from: doc}
+    put_thing:   {put: "/ISAPI{doc}", xml: "{thing}", class: change, may_hold_secrets: true, from: doc}
+    login_state: {get: "/ISAPI/Security/userCheck", class: read, login: none, from: doc}
+    accounts:    {get: "/ISAPI/Security/users", class: read, from: doc}
+    sessions:    {get: "/ISAPI/Security/onlineUser", class: read, from: doc}
+    limits:      {get: "/ISAPI/Streaming/channels/{channel}01/capabilities", class: read, from: doc}
+    disks:       {get: "/ISAPI/ContentMgmt/Storage/hdd", class: read, from: doc}
+    listen:      {get: "/ISAPI/Event/notification/alertStream", class: read, from: doc}
+    presets:     {get: "/ISAPI/PTZCtrl/channels/{channel}/presets", class: read, from: seen}
+    find:        {post: "/ISAPI/ContentMgmt/search", xml: "<CMSearchDescription><searchID>{uuid}</searchID><trackIDList><trackID>{channel}01</trackID></trackIDList><timeSpanList><timeSpan><startTime>{utc:from}</startTime><endTime>{utc:to}</endTime></timeSpan></timeSpanList><maxResults>50</maxResults><searchResultPostion>{num:offset}</searchResultPostion></CMSearchDescription>", class: read, from: doc}
+    still:       {get: "/ISAPI/Streaming/channels/{channel}01/picture", class: use, answer: jpeg, from: doc}
+    key_picture: {put: "/ISAPI/Streaming/channels/{channel}{code}/requestKeyFrame", class: use, from: doc}
+    ptz:         {put: "/ISAPI/PTZCtrl/channels/{channel}/continuous", xml: "<PTZData><pan>{num:pan}</pan><tilt>{num:tilt}</tilt><zoom>{num:zoom}</zoom></PTZData>", class: use, from: seen}
+    goto:        {put: "/ISAPI/PTZCtrl/channels/{channel}/presets/{num:preset}/goto", class: use, from: seen}
+    reboot:      {put: "/ISAPI/System/reboot", class: disruptive, from: doc}
+    reset_soft:  {put: "/ISAPI/System/factoryReset?mode=basic", class: dangerous, from: doc}
+    reset_hard:  {put: "/ISAPI/System/factoryReset?mode=full", class: dangerous, from: doc}      # the mode is always sent: without it the device takes `full`
+    upgrade:     {put: "/ISAPI/System/updateFirmware", file: body, class: dangerous, from: doc}
+    upgrade_state: {get: "/ISAPI/System/upgradeStatus", class: read, from: doc}
+
+reads:
+  facts:        [{request: get_thing, with: {doc: /System/deviceInfo}, map: {hostname: deviceName, model: model, serial: serialNumber, mac: {at: macAddress, form: mac}, os_version: firmwareVersion, built: firmwareReleasedDate, hardware: hardwareVersion}}]
+  clock:        [{request: get_thing, with: {doc: /System/time}, map: {now: {at: localTime, form: iso}}}]
+  video_limits: [{request: limits, set: {stream: main}, map: {codecs: {at: Video.videoCodecType.opt, form: list, as: {h264: H.264, h265: H.265, mjpeg: MJPEG}},
+                    sizes: {at: [Video.videoResolutionWidth.opt, Video.videoResolutionHeight.opt], form: sizes}, fps_max: {at: Video.maxFrameRate.opt, form: range, scale: 100}}}]
+  storage:      [{request: disks, rows: "hdd[*]", map: {name: hddName, state: {at: status, as: {good: ok, unformatted: unformatted, bad: error, asleep: idle}}, total_mb: capacity, free_mb: freeSpace}, optional: true}]
+  accounts:     [{request: accounts, rows: "User[*]", map: {name: userName, group: userLevel}, optional: true}]
+  sessions:     [{request: sessions, rows: "User[*]", map: {name: userName, from: clientAddress}, optional: true}]
+
+settings:
+  name.device:  [{doc: /System/deviceInfo, keys: {text: deviceName}}]
+  network.ipv4:
+    - doc: /System/Network/interfaces/1/ipAddress
+      keys: {dhcp: {at: addressingType, as: {"true": dynamic, "false": static}}, address: ipAddress, prefix: {at: subnetMask, form: mask},
+             gateway: DefaultGateway.ipAddress, dns1: PrimaryDNS.ipAddress, dns2: SecondaryDNS.ipAddress}
+      then: {cuts_off: true, may_restart: true, answer_may_be_lost: true}
+  network.ports:                   # steps on one thing are read and sent as one
+    - steps:
+        - {doc: /Security/adminAccesses, pick: {list: AdminAccessProtocol, where: {protocol: HTTP}},  keys: {http: portNo}}
+        - {doc: /Security/adminAccesses, pick: {list: AdminAccessProtocol, where: {protocol: HTTPS}}, keys: {https: portNo}}
+        - {doc: /Security/adminAccesses, pick: {list: AdminAccessProtocol, where: {protocol: RTSP}},  keys: {rtsp: portNo}, then: {cuts_off: true}}
+  login.lock:   [{doc: /Security/illegalLoginLock, keys: {enabled: enabled}}]
+  time.source:
+    - steps:
+        - {doc: /System/time/ntpServers/1, keys: {server: {at: {address: ipAddress, name: hostName}, which: {at: addressingFormatType, as: {address: ipaddress, name: hostname}}}, port: portNo, every_min: synchronizeInterval}}
+        - {doc: /System/time, keys: {kind: {at: timeMode, as: {manual: manual, ntp: NTP}}}}
+  time.zone:    [{doc: /System/time, keys: {all: {at: timeZone, form: posix_zone}}}]     # one text holds the zone and the summer rule:
+  time.summer:  [{doc: /System/time, keys: {all: {at: timeZone, form: posix_summer}}}]   # each form changes its half and keeps the other
+  time.now:     [{doc: /System/time, with: {timeMode: manual}, keys: {now: {at: localTime, form: iso}}, check: {within_s: 3}}]
+  video.main:
+    - doc: "/Streaming/channels/{channel}01"
+      keys: &stream
+        enabled: enabled
+        codec: {at: Video.videoCodecType, as: {h264: H.264, h265: H.265, mjpeg: MJPEG}}
+        width: Video.videoResolutionWidth
+        height: Video.videoResolutionHeight
+        fps: {at: Video.maxFrameRate, scale: 100}
+        rate: {at: Video.videoQualityControlType, as: {cbr: CBR, vbr: VBR}}
+        kbps: {at: {cbr: Video.constantBitRate, vbr: Video.vbrUpperCap}, by: rate}     # two fields of theirs; ours chooses
+        key_every: Video.GovLength
+      limits: video_limits
+      then: {may_restart: true, breaks_streams: true}
+  video.light:  [{doc: "/Streaming/channels/{channel}02", keys: *stream, limits: video_limits, then: {breaks_streams: true}}]
+  video.third:  [{doc: "/Streaming/channels/{channel}03", keys: *stream, limits: video_limits, then: {breaks_streams: true}}]
+  picture.daynight: [{doc: "/Image/channels/{channel}/IrcutFilter", keys: {mode: {at: IrcutFilterType, as: {auto: auto, colour: day, bw: night}}}, from: seen}]
+  motion:       [{doc: "/System/Video/inputs/channels/{channel}/motionDetection", keys: {enabled: enabled, sensitivity: MotionDetectionLayout.sensitivityLevel, area: {at: MotionDetectionLayout.layout.gridMap, form: hex_18x22}}, from: seen}]
+  covered:      [{doc: "/System/Video/inputs/channels/{channel}/tamperDetection", keys: {enabled: enabled}, from: seen}]
+
+operations:
+  restart:   {ways: [{request: reboot}], back_within_s: 180, assumed: true, way_back: none_needed}
+  defaults:  {ways: [{request: reset_soft}], keeps: [address, accounts], assumed: true, way_back: settings_copy}
+  factory:   {ways: [{request: reset_hard}], keeps: [], way_back: none, becomes: new}
+  password:                        # the maker's guide encrypts it in some firmware and not in others: nothing is sent until one is recorded
+    ways: []
+    way_back: old_password
+    by_hand: "Open the camera's page, Configuration, User management, change the password of {user}."
+  firmware:  {ways: [{request: upgrade}], watch: {request: upgrade_state, state: upgrading, percent: percent, good: ["false"], bad: []}, takes_min: 10, way_back: none}
+
+streams:
+  main:     [{rtsp: "/ISAPI/Streaming/channels/{channel}01"}, {rtsp: "/Streaming/Channels/{channel}01"}]
+  light:    [{rtsp: "/ISAPI/Streaming/channels/{channel}02"}, {rtsp: "/Streaming/Channels/{channel}02"}]
+  third:    [{rtsp: "/ISAPI/Streaming/channels/{channel}03"}]
+  still:    [{request: still}]
+  playback: [{rtsp: "/ISAPI/Streaming/tracks/{channel}01?starttime={from}&endtime={to}", clock: utc, format: "%Y%m%dT%H%M%SZ", speed: reopen}]
+
+use:
+  move:    [{request: ptz, args: [pan, tilt, zoom], range: [-100, 100], stops_itself: false}]
+  stop:    [{request: ptz, with: {pan: 0, tilt: 0, zoom: 0}}]
+  goto:    [{request: goto}]
+  presets: [{request: presets, rows: "PTZPreset[*]", map: {number: id, name: presetName}, from: seen}]
+  key_picture: [{request: key_picture, codes: {main: "01", light: "02", third: "03"}}]
+
+events:
+  - request: listen
+    read: multipart_xml            # EventNotificationAlert, one part an event
+    map: {what: eventType, state: {at: eventState, as: {start: active, stop: inactive}}, channel: channelID, at: dateTime}
+    beat: {videoloss: inactive}    # sent every few seconds to say "still here"; no event
+    names: {VMD: motion, tamperdetection: covered, shelteralarm: covered, videoloss: no_signal, linedetection: line, fielddetection: zone,
+            regionEntrance: zone, regionExiting: zone, IO: input, diskfull: disk_full, diskerror: disk_failed, illaccess: login_refused,
+            nicbroken: link_lost, ipconflict: address_twice}
+
+recordings:
+  - {find: find, rows: "matchList.searchMatchItem[*]", clock: utc, map: {from: timeSpan.startTime, to: timeSpan.endTime, path: mediaSegmentDescriptor.playbackURI}, read_until: {at: responseStatusStrg, not: MORE}}
+
+limits: {streams: 6, films: 1, users: 32, assumed: true}

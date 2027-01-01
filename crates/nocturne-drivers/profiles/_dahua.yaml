@@ -1,0 +1,224 @@
+id: _dahua                         # abstract: what cameras and recorders with this maker's firmware share
+name: Dahua firmware
+vendor: Dahua
+extends: _onvif_device             # the standard's ways stay as the second choice behind the maker's
+maturity: community
+proven: []                         # recordings of real devices, by name; only the fixture test may fill it
+
+new:                               # a device fresh out of the box
+  address: 192.168.1.108
+  dhcp: false
+  first_login: none                # there is no password until somebody sets one
+  first_password:
+    way: page                      # the maker publishes no request for it: its page or its recorder does it
+    watch: {finder: dahua_search, field: maker.state, becomes: set_up}       # the finder stands in the identification packs
+    by_itself: "A recorder of this maker with Plug and Play on sets one by itself, on its PoE ports and in its network."
+  password: {min: 8, max: 32, kinds: 2, never: "'\";:& "}
+
+forgot:
+  - "Open the camera's own page and choose Forgot password. It shows a code to scan."
+  - "A number comes by e-mail to the address given at the first setup. It is good for 24 hours."
+  - "No address was given, or the function is off: hold the button inside the camera. It is new afterwards."
+
+page: {path: "/", needs: "Old firmware (web page 3.0): a plug-in and an old browser. New (5.0): a current Chrome or Edge."}
+
+says:                              # the maker's words for ours, from its manuals: for the search box, the filter and the hints
+  video.light: [Sub Stream, Extra Stream]
+  video.smart: [Smart Codec]
+  video.main.key_every: [I Frame Interval]
+  video.main.rate: [Bit Rate Type, CBR, VBR]
+  text.name: [Channel Title]
+  text.clock: [Time Title]
+  text.own: [Text Overlay]
+  picture.masks: [Privacy Masking]
+  picture.hz: [Anti-flicker]
+  picture.lamps: [Illuminator]
+  picture.backlight: [WDR, BLC, HLC, SSA]
+  motion.smart: [SMD]
+  covered: [Video Tampering]
+  network.allow: [IP Filter, Firewall]
+  network.cloud: [P2P]
+  network.safe_login: [Private Protocol]
+  record.fill_in: [ANR]
+  upkeep.weekly_restart: [Auto Reboot]
+  patrol: [Tour]
+
+values:                            # what may be put into a request, with an example; anything else is refused before it is sent
+  doc:   {is: '^[A-Za-z0-9_]{1,40}$', like: Network}
+  time:  {is: '^\d{4}-\d{1,2}-\d{1,2} \d{1,2}:\d{1,2}:\d{1,2}$', like: "2026-12-25 9:05:00"}
+  user:  {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
+  group: {is: '^(admin|user)$', like: user}
+  path:  {is: '^/[A-Za-z0-9_/.\[\]@-]{1,200}$', like: "/mnt/sd/2026-12-25/001/dav/19/19.57.12-19.58.25[M][0@0][0].dav"}
+  token: {is: '^\d{1,12}$', like: "08137"}
+  sub:   {is: '^[012]$', like: "0"}                        # 0 the full picture, 1 the light one, 2 the third
+
+policy:                            # said a second time, on purpose: a request must match here as well as carry its class
+  read_only:
+    - '^GET /cgi-bin/[A-Za-z]+\.cgi\?action=get\w+(&[A-Za-z0-9_.\[\]]+=[A-Za-z0-9_.~%\[\]-]*)*$'
+    - '^GET /cgi-bin/eventManager\.cgi\?action=attach&codes=\[All\]&heartbeat=\d{1,2}$'
+    - '^GET /cgi-bin/mediaFileFind\.cgi\?action=(factory\.create|findFile|findNextFile|close)(&[A-Za-z.]+=[A-Za-z0-9.~%-]*)*$'
+    - '^GET /cgi-bin/log\.cgi\?action=(startFind|doFind|stopFind)(&[A-Za-z.]+=[A-Za-z0-9.~%-]*)*$'
+    - '^POST /cgi-bin/api/\w+/get[A-Z]\w*$'
+  use:
+    - '^GET /cgi-bin/snapshot\.cgi\?channel=\d{1,4}$'
+    - '^GET /cgi-bin/RPC_Loadfile/[A-Za-z0-9_/.%\[\]-]{1,400}$'
+    - '^GET /cgi-bin/loadfile\.cgi\?action=startLoad&channel=\d{1,4}&startTime=[0-9%A-]+&endTime=[0-9%A-]+&subtype=[012]&Types=dav$'
+
+api:
+  schemes: [https, http]
+  ports: {http: 80, https: 443, rtsp: 554, maker: 37777}
+  login:
+    ways: [digest]                 # SHA-256 or MD5, as the device offers
+    basic: ask                     # very old firmware only: the password would travel readable; a person decides
+    onvif_accounts: own            # a second list on many versions
+    refused: [401]
+    not_allowed: [403]
+    lock: {tries: 5, minutes: 5, locks: [account, address], ask: login.lock, assumed: true}   # the device tells its own numbers there
+  pace: {at_once: 2, gap_ms: 100, answer_s: 10, answer_kib: 2048}
+  channel: {asks_from: 1, tells_from: 0}             # {channel} counts from 1, {index} from 0
+  dialect:
+    answers: keys                  # table.General.MachineName=Gate 3
+    strip: "table."
+    done: '^OK\s*$'                # nothing else is success
+    refused: '^\s*Error'           # comes with status 200
+    absent: {status: [404, 501], empty: true}        # "not on this device", never "device down"
+    plain: "[]."                   # must not be percent-encoded
+  secrets: ['(?i)(pass(word|wd)?|pwd|token|secret|authkey)$', '(?i)\bkeys?(\[\d+\])?$']
+  store: {read: config, write: set_config, whole: false}      # only the changed fields are sent
+  read_only_docs: [LLDPGlobal, DeviceDiscovery, VSP_ONVIF, Https, Web, DVRIP, PwdReset, LoginRestriction,
+                   DigestAlgorithm, Multicast, IPv6]          # known by name only: may be recorded, never written
+  requests:
+    model:       {get: "/cgi-bin/magicBox.cgi?action=getDeviceType",      class: read, from: doc}
+    serial:      {get: "/cgi-bin/magicBox.cgi?action=getSerialNo",        class: read, from: doc}
+    version:     {get: "/cgi-bin/magicBox.cgi?action=getSoftwareVersion", class: read, from: doc}
+    hardware:    {get: "/cgi-bin/magicBox.cgi?action=getHardwareVersion", class: read, from: doc}
+    clock:       {get: "/cgi-bin/global.cgi?action=getCurrentTime",       class: read, from: doc}
+    config:      {get: "/cgi-bin/configManager.cgi?action=getConfig&name={doc}", class: read, from: doc, may_hold_secrets: true}
+    link:        {get: "/cgi-bin/netApp.cgi?action=getInterfaces",        class: read, from: doc}
+    disks:       {get: "/cgi-bin/storageDevice.cgi?action=getDeviceAllInfo", class: read, from: doc}
+    accounts:    {get: "/cgi-bin/userManager.cgi?action=getUserInfoAll",  class: read, from: doc, may_hold_secrets: true}
+    sessions:    {get: "/cgi-bin/userManager.cgi?action=getActiveUserInfoAll", class: read, from: doc}
+    recording:   {post: "/cgi-bin/api/recordManager/getStateAll", json: {}, class: read, from: doc}
+    listen:      {get: "/cgi-bin/eventManager.cgi?action=attach&codes=[All]&heartbeat=5", class: read, from: doc}
+    find_open:   {get: "/cgi-bin/mediaFileFind.cgi?action=factory.create", class: read, from: doc}
+    find_start:  {get: "/cgi-bin/mediaFileFind.cgi?action=findFile&object={token}&condition.Channel={channel}&condition.StartTime={time:from}&condition.EndTime={time:to}", class: read, from: doc}
+    find_next:   {get: "/cgi-bin/mediaFileFind.cgi?action=findNextFile&object={token}&count=100", class: read, from: doc}
+    find_close:  {get: "/cgi-bin/mediaFileFind.cgi?action=close&object={token}", class: read, from: doc}
+    log_start:   {get: "/cgi-bin/log.cgi?action=startFind&condition.StartTime={time:from}&condition.EndTime={time:to}", class: read, from: doc}
+    log_next:    {get: "/cgi-bin/log.cgi?action=doFind&token={token}&count=100", class: read, from: doc}
+    log_close:   {get: "/cgi-bin/log.cgi?action=stopFind&token={token}",  class: read, from: doc}
+    upgrade_state: {get: "/cgi-bin/upgrader.cgi?action=getState",         class: read, from: doc}
+    still:       {get: "/cgi-bin/snapshot.cgi?channel={channel}", class: use, answer: jpeg, from: doc}
+    fetch:       {get: "/cgi-bin/RPC_Loadfile{path}", class: use, answer: file, from: doc}
+    fetch_span:  {get: "/cgi-bin/loadfile.cgi?action=startLoad&channel={channel}&startTime={time:from}&endTime={time:to}&subtype={sub:stream}&Types=dav", class: use, answer: file, from: doc}
+    set_config:  {get: "/cgi-bin/configManager.cgi?action=setConfig&{pairs}", class: change, hide: [pairs], from: doc}
+    set_clock:   {get: "/cgi-bin/global.cgi?action=setCurrentTime&time={time}", class: change, from: doc}
+    set_normal:  {get: "/cgi-bin/configManager.cgi?action=restore&names[0]={doc}", class: change, from: doc}
+    password:    {get: "/cgi-bin/userManager.cgi?action=modifyPassword&name={user}&pwd={secret:new}&pwdOld={secret:old}", class: change, hide: [secret:new, secret:old], from: doc}
+    onvif_password: {get: "/cgi-bin/userManager.cgi?action=modifyPasswordByManager&userName={user}&pwd={secret:new}&managerName={user:manager}&managerPwd={secret:manager}&accountType=1", class: change, hide: [secret:new, secret:manager], from: doc}
+    account_add: {get: "/cgi-bin/userManager.cgi?action=addUser&user.Name={user}&user.Password={secret:new}&user.Group={group}&user.Sharable=true&user.Reserved=false", class: change, hide: [secret:new], from: doc}
+    account_del: {get: "/cgi-bin/userManager.cgi?action=deleteUser&name={user}", class: change, from: doc}
+    reboot:      {get: "/cgi-bin/magicBox.cgi?action=reboot", class: disruptive, from: doc}
+    reset_soft:  {get: "/cgi-bin/magicBox.cgi?action=resetSystemEx&type=1", class: dangerous, from: doc}
+    reset_hard:  {get: "/cgi-bin/magicBox.cgi?action=resetSystemEx&type=0", class: dangerous, from: doc}   # `type` is always sent: without it the device takes 0
+    upgrade:     {post: "/cgi-bin/upgrader.cgi?action=uploadFirmware", file: upgrade, class: dangerous, from: doc}
+    format:      {get: "/cgi-bin/storageDevice.cgi?action=setDevice&type=FormatPatition&path={path}", class: dangerous, from: doc}   # the document's own spelling
+
+reads:
+  facts:
+    - {request: model,    map: {model: type}}
+    - {request: serial,   map: {serial: sn}}
+    - {request: version,  map: {os_version: {at: version, upto: ","}, built: {at: version, after: "build:"}}, optional: true}
+    - {request: hardware, map: {hardware: version}, optional: true}
+    - {request: config, with: {doc: Network}, map: {mac: {at: Network.eth0.PhysicalAddress, form: mac}}, optional: true}
+  clock:     [{request: clock, map: {now: {at: result, form: device_local}}}]
+  network:   [{request: link, map: {mbps: "netInterface[0].Speed", up: {at: "netInterface[0].ConnStatus", as: {"true": Connected, "false": Disconnected}}}, optional: true}]
+  storage:   [{request: disks, rows: "list.info[*]", map: {name: Name, state: {at: State, as: {good: Success, bad: Error, starting: Initializing}}, total_mb: {at: "Detail[0].TotalBytes", scale: 1048576}, used_mb: {at: "Detail[0].UsedBytes", scale: 1048576}, failed: "Detail[0].IsError"}, optional: true}]
+  accounts:  [{request: accounts, rows: ["user[*]", "users[*]"], map: {name: Name, group: Group}, optional: true}]
+  sessions:  [{request: sessions, rows: "users[*]", map: {name: name, from: ip, with: clienttype, since: {at: logintime, form: device_local}}, clock: device_local, optional: true}]
+  recording: [{request: recording, rows: "state[*]", map: {index: "{*}", recording: {at: Main.State, form: bit}}, optional: true}]
+  log:       [{open: log_start, next: log_next, close: log_close, token: token, rows: "items[*]", map: {at: {at: Time, form: device_local}, what: Type, who: User, text: Detail.Data}, clock: device_local, optional: true}]
+
+settings:
+  name.device:  [{doc: General, keys: {text: General.MachineName}}]
+  name.channel: [{doc: ChannelTitle, keys: {text: {at: "ChannelTitle[{index}].Name", line_break: "|"}}}]
+  network.ipv4:
+    - doc: Network
+      base: Network.eth0
+      keys: {dhcp: DhcpEnable, address: IPAddress, prefix: {at: SubnetMask, form: mask}, gateway: DefaultGateway,
+             dns1: "DnsServers[0]", dns2: "DnsServers[1]"}
+      together: all                # one request, or the camera moves half set
+      then: {cuts_off: true, answer_may_be_lost: true}
+  network.ports:      [{doc: RTSP, keys: {rtsp: RTSP.Port}, then: {cuts_off: rtsp, needs_restart: true}}]
+  network.onvif:      [{doc: UserGlobal, keys: {login: UserGlobal.OnvifLoginCheck}}]
+  network.ssh:        [{doc: SSHD, keys: {enabled: SSHD.Enable}}]
+  network.upnp:       [{doc: UPnP, keys: {enabled: UPnP.Enable}}]
+  network.cloud:      [{doc: T2UServer, keys: {enabled: T2UServer.Enable}, from: seen}]
+  network.phone_app:  [{doc: VSP_PaaS, keys: {enabled: VSP_PaaS.Enable}, from: seen}]
+  network.safe_login: [{doc: LoginAuthCtrl, keys: {enabled: {at: LoginAuthCtrl.PriSvrPolicy, as: {"true": 1, "false": 2}}}}]
+  network.allow:
+    - doc: AccessFilter
+      keys: {enabled: AccessFilter.Enable, kind: {at: AccessFilter.Type, as: {only: TrustList, never: BannedList}}, only: "AccessFilter.TrustList[*]", never: "AccessFilter.BannedList[*]"}
+      then: {cuts_off: true}       # the plan refuses a list that shuts this computer or a recorder out
+  login.lock:   [{doc: General, keys: {enabled: General.LockLoginEnable, tries: General.LockLoginTimes, minutes: {at: General.LoginFailLockTime, scale: 60}, forgets_s: General.CheckDuration}}]
+  time.source:  [{doc: NTP, keys: {kind: {at: NTP.Enable, as: {ntp: true, manual: false}}, server: NTP.Address, port: NTP.Port, every_min: NTP.UpdatePeriod}}]
+  time.zone:
+    - doc: NTP
+      keys:
+        offset_min:                # the maker counts zones; 33 and above are missing on old firmware
+          at: NTP.TimeZone
+          as: {"0": 0, "60": 1, "120": 2, "180": 3, "210": 4, "240": 5, "270": 6, "300": 7, "330": 8, "345": 9, "360": 10,
+               "390": 11, "420": 12, "480": 13, "540": 14, "570": 15, "600": 16, "660": 17, "720": 18, "780": 19, "-60": 20,
+               "-120": 21, "-180": 22, "-210": 23, "-240": 24, "-300": 25, "-360": 26, "-420": 27, "-480": 28, "-540": 29,
+               "-600": 30, "-660": 31, "-720": 32, "-270": 33, "630": 34, "840": 35, "-570": 36, "510": 37, "525": 38, "765": 39}
+  time.summer:
+    - doc: Locales
+      base: Locales
+      keys: {enabled: DSTEnable, from_month: DSTStart.Month, from_week: {at: DSTStart.Week, as: {first: 1, second: 2, third: 3, fourth: 4, last: -1}},
+             from_day: {at: DSTStart.Day, as: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}}, from_hour: DSTStart.Hour,
+             to_month: DSTEnd.Month, to_week: {at: DSTEnd.Week, as: {first: 1, second: 2, third: 3, fourth: 4, last: -1}},
+             to_day: {at: DSTEnd.Day, as: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}}, to_hour: DSTEnd.Hour}
+  time.now:     [{request: set_clock, read: clock, keys: {now: {at: time, form: device_local}}, check: {within_s: 3}}]
+  record.week:
+    - doc: Record
+      keys: {week: {at: "Record[{index}].TimeSection", form: week_lines, line: "{kinds} {from}-{to}", days: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}, kinds: {always: 1, motion: 2, alarm: 4}}, before_s: "Record[{index}].PreRecord"}
+  record.mode:  [{doc: RecordMode, keys: {mode: {at: "RecordMode[{index}].Mode", as: {by_plan: 0, always: 1, never: 2}}}}]
+  upkeep.weekly_restart: [{doc: AutoMaintain, base: AutoMaintain, keys: {day: {at: AutoRebootDay, as: {never: -1, sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, daily: 7}}, hour: AutoRebootHour, minute: AutoRebootMinute}}]
+
+operations:
+  restart:   {ways: [{request: reboot}], back_within_s: 180, assumed: true, way_back: none_needed}
+  defaults:  {ways: [{request: reset_soft}], keeps: [address, accounts], way_back: settings_copy}
+  factory:   {ways: [{request: reset_hard}], keeps: [], way_back: none, becomes: new}
+  password:  {ways: [{request: password}], way_back: old_password, then_try: [web, rtsp]}     # the list for ONVIF is another one
+  onvif_password: {ways: [{request: onvif_password}], way_back: old_password, then_try: [onvif]}
+  account_add:    {ways: [{request: account_add}], way_back: account_remove}
+  account_remove: {ways: [{request: account_del}], way_back: none}        # its password is not known to us
+  picture_normal: {ways: [{request: set_normal, with: {doc: [VideoColor, VideoInSharpness, VideoInBacklight, VideoInDayNight, VideoInWhiteBalance]}}], way_back: settings_copy}
+  format:    {ways: [{request: format}], way_back: none}
+  firmware:
+    ways: [{request: upgrade}]
+    watch: {request: upgrade_state, state: state.State, percent: state.Progress, good: [Succeeded], bad: [DownloadFailed, Failed, Invalid, NotEnoughMemory, Cancelled]}
+    takes_min: 10
+    way_back: none
+
+streams:                           # the login never stands in an address; the sound comes with the picture
+  main:     [{rtsp: "/cam/realmonitor?channel={channel}&subtype=0"}]
+  light:    [{rtsp: "/cam/realmonitor?channel={channel}&subtype=1"}]
+  still:    [{request: still}]
+  playback: [{rtsp: "/cam/playback?channel={channel}&starttime={from}&endtime={to}", clock: device_local, format: "%Y_%m_%d_%H_%M_%S", speed: reopen}]
+
+events:
+  - request: listen
+    read: multipart_lines          # Code=VideoMotion;action=Start;index=0;data={…}
+    beat_s: 5
+    names: {VideoMotion: motion, SmartMotionHuman: person, SmartMotionVehicle: vehicle, VideoBlind: covered, VideoLoss: no_signal,
+            VideoAbnormalDetection: turned, CrossLineDetection: line, CrossRegionDetection: zone, AlarmLocal: input,
+            StorageNotExist: no_disk, StorageFailure: disk_failed, StorageLowSpace: disk_full, LoginFailure: login_refused,
+            NetAbort: link_lost, IPConflict: address_twice}
+    # `index` is the channel, counted from 0; a code that is not in the list is kept under the maker's own name
+
+recordings:                        # not sorted, pages shorter than asked: read until nothing is found, sorted here, always closed
+  - {open: find_open, start: find_start, next: find_next, close: find_close, token: result, rows: "items[*]", clock: device_local, sorted: false,
+     read_until: found_none, map: {from: StartTime, to: EndTime, kinds: "Events[*]", path: FilePath, bytes: Length}, fetch: fetch, fetch_span: fetch_span, container: dav}
+
+limits: {streams: 6, films: 1, users: 10, assumed: true}         # the manual says ten people at once; the rest is learned from a refusal
