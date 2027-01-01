@@ -5,7 +5,8 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Refusal, type RadioWorld } from '../../../../tests/support/radio';
 import { newWorld } from '../../../../tests/support/radioClient';
-import { control, fill, later, mount, press, text, unmount, where } from '../../../../tests/support/radioScreen';
+import { control, controls, field, fill, later, mount, press, text, unmount, where } from '../../../../tests/support/radioScreen';
+import type { PairFrom } from './linkForm';
 import { PairDrawer } from './PairDrawer';
 
 vi.mock('@/api/client', async () => (await import('../../../../tests/support/radioClient')).client);
@@ -19,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(unmount);
 
-const open = () => mount(<PairDrawer onClose={close} />, '/monitoring/radio?state=held');
+const open = (from?: PairFrom) => mount(<PairDrawer from={from} onClose={close} />, '/monitoring/radio?state=held');
 
 /** Chooses a device of the inventory in the list of one end. */
 async function device(end: 0 | 1, name: string): Promise<void> {
@@ -65,6 +66,47 @@ describe('a pair made by hand', () => {
     expect(text()).toContain('This device had no radio when it was last read.');
     await device(0, 'FAR-HILL');
     expect(text()).toContain('No radio has been read on this device yet. Type its interface as the device names it.');
+  });
+
+  it('takes the one radio that the first is connected to, without anybody typing its address', async () => {
+    await open({ device_id: 'd-depot', interface: 'wlan2', role: 'master' });
+    expect(text()).toContain('The other end is connected to guard-hut, 4C:5E:0C:00:07:01, and to nothing else');
+    await press('Use this radio');
+    // It stands in the form, where it can still be changed, and is not offered again.
+    expect(controls('Use this radio')).toEqual([]);
+    await press('Pair them');
+    expect(world.asked('radio.link.save')).toEqual([
+      { ends: [{ device_id: 'd-depot', interface: 'wlan2' }, { mac: '4C:5E:0C:00:07:01', seen_as: 'guard-hut' }] },
+    ]);
+  });
+
+  it('puts a slave in its own place, and the master it is connected to in the other', async () => {
+    world.lone = world.lone.map((radio) => ({ ...radio, role: 'slave' }));
+    await open({ device_id: 'd-depot', interface: 'wlan2', role: 'slave' });
+    await press('Use this radio');
+    await press('Pair them');
+    expect(world.asked('radio.link.save')).toEqual([
+      { ends: [{ mac: '4C:5E:0C:00:07:01', seen_as: 'guard-hut' }, { device_id: 'd-depot', interface: 'wlan2' }] },
+    ]);
+  });
+
+  it('offers no other end where there are several, none, or one somebody has given already', async () => {
+    const [radio] = world.lone;
+    const [peer] = radio?.peers ?? [];
+    if (!radio || !peer) throw new Error('the lone radio has a peer');
+    const at = { device_id: 'd-depot', interface: 'wlan2', role: 'master' };
+    for (const peers of [[peer, { ...peer, peer_mac: '4C:5E:0C:00:07:02' }], []]) {
+      world.lone = [{ ...radio, peers }];
+      await open(at);
+      expect(field('Radio interface').value).toBe('wlan2');
+      expect(controls('Use this radio')).toEqual([]);
+      unmount();
+    }
+    world.lone = [radio];
+    await open(at);
+    expect(controls('Use this radio')).toHaveLength(1);
+    await device(1, 'TOWER-A');
+    expect(controls('Use this radio')).toEqual([]);
   });
 
   it('stays open, with the reason, when it is refused', async () => {

@@ -56,6 +56,7 @@ import {
   useRadioStatus,
   useReadAgain,
 } from './data';
+import type { PairFrom } from './linkForm';
 import { PairDrawer } from './PairDrawer';
 import { Notices, ReadButton, Two, Unverified } from './parts';
 import styles from './Radio.module.css';
@@ -102,7 +103,7 @@ function oneOf<T extends string>(value: string | null, choices: readonly T[]): T
 export function LinksTab() {
   const [search, setSearch] = useSearchParams();
   const [text, setText] = useState('');
-  const [pairing, setPairing] = useState(false);
+  const [pairing, setPairing] = useState<{ from: PairFrom | null } | null>(null);
   const canPair = useHasMethod('radio.link.save') === true;
   const canRead = useHasMethod('radio.links.refresh') === true;
   const readAgain = useReadAgain();
@@ -233,7 +234,7 @@ export function LinksTab() {
         )}
         <ToolbarSpacer />
         {canPair && (
-          <Button size="sm" icon={Link2} onClick={() => setPairing(true)}>
+          <Button size="sm" icon={Link2} onClick={() => setPairing({ from: null })}>
             Pair by hand…
           </Button>
         )}
@@ -258,7 +259,7 @@ export function LinksTab() {
             coverage={coverage}
             readsRunning={settings.data?.pair_after_reads}
             onRead={canRead && !readAgain.pending ? () => void readAgain.run('every device') : undefined}
-            onPair={canPair ? () => setPairing(true) : undefined}
+            onPair={canPair ? () => setPairing({ from: null }) : undefined}
           />
         </Card>
       ) : rows.length === 0 && !links.isPending ? (
@@ -291,12 +292,18 @@ export function LinksTab() {
       {links.page && (
         <>
           <Sectors rows={links.page.not_point_to_point} names={names} />
-          <Unpaired rows={links.page.unpaired ?? []} names={names} />
+          <Unpaired
+            rows={links.page.unpaired ?? []}
+            names={names}
+            // With no link to look at, the reasons are what the page has to say.
+            open={nothing}
+            onPair={canPair ? (from) => setPairing({ from }) : undefined}
+          />
           <Coverage devices={coverage} gaps={links.page.gaps ?? []} names={names} />
         </>
       )}
 
-      {pairing && <PairDrawer onClose={() => setPairing(false)} />}
+      {pairing && <PairDrawer from={pairing.from} onClose={() => setPairing(null)} />}
     </>
   );
 }
@@ -775,14 +782,24 @@ function Sectors({ rows, names }: { rows: readonly NotPointToPoint[]; names: Rea
   );
 }
 
-function Unpaired({ rows, names }: { rows: readonly UnpairedRadio[]; names: ReadonlyMap<string, string> }) {
+function Unpaired({
+  rows,
+  names,
+  open,
+  onPair,
+}: {
+  rows: readonly UnpairedRadio[];
+  names: ReadonlyMap<string, string>;
+  open: boolean;
+  onPair?: (from: PairFrom) => void;
+}) {
   if (rows.length === 0) return null;
   return (
     <Panel
       title="Radios that are no end of a link"
       padding="none"
       collapsible
-      defaultCollapsed
+      defaultCollapsed={!open}
       storageId="monitoring.radio.unpaired"
       actions={<span className={shared.count}>{formatCount(rows.length)}</span>}
     >
@@ -801,6 +818,13 @@ function Unpaired({ rows, names }: { rows: readonly UnpairedRadio[]; names: Read
           { id: 'role', header: 'Role', width: 90, sortValue: (row) => row.role, cell: (row) => row.role },
           { id: 'why', header: 'Why', cell: (row) => <span title={sentence(row.why)}>{sentence(row.why)}</span> },
         ]}
+        rowActions={
+          onPair &&
+          ((row) =>
+            row.role === 'master' || row.role === 'slave'
+              ? [{ label: 'Pair by hand…', onSelect: () => onPair(row) }]
+              : [])
+        }
         rows={rows}
         rowKey={(row) => `${row.device_id}:${row.interface}`}
         maxHeight={260}

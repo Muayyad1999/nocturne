@@ -68,6 +68,12 @@ loses the button or the panel and says so; it is never asked for what
   so a link whose master was ever seen with more is held until a person says
   that it is one. The feature takes any save for that. The page has a button
   that saves nothing but the id, and none while the master serves several.
+* **What is not paired by itself is offered to a person.** An access point
+  with one unknown station is a link or a phone at night, and nobody but a
+  person knows which. It stands below the list with its reason, and its row
+  opens the form with the radio in its place; the one peer it reports is
+  offered for the other end, with what it was read from, and never filled in
+  unasked. The panel is folded away only while there are links to look at.
 * **A name is sent only when it was changed.** A link nobody named is called
   by its two ends and follows them when a device is renamed; sending back the
   name the form was opened with would end that.

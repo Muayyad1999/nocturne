@@ -91,9 +91,9 @@ export function whyNoLinks(devices: readonly RadioDeviceCoverage[], readsRunning
   if (counts.ok > 0) {
     return {
       title: 'No point-to-point link was found',
-      description: `Radios were read on ${plural(counts.ok, 'device')}. A link is listed when a master has had the same single peer ${
+      description: `Radios were read on ${plural(counts.ok, 'device')}. A link is listed by itself when a master has had the same single peer ${
         readsRunning === undefined ? 'on several reads' : `on ${plural(readsRunning, 'read')}`
-      } running. You can also pair two radios by hand.`,
+      } running, and that peer is a radio Nocturne knows or the only one the master can serve. Any other two radios can be paired by hand.`,
       next: 'pair',
     };
   }

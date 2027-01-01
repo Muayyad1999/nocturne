@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
-import type { RadioStatusPage } from '@/api/types/monitor';
+import type { RadioStatus, RadioStatusPage } from '@/api/types/monitor';
 import type { LinkSaveParams, RadioLink } from '@/api/types/radio';
 import { Button } from '@/design/Button';
 import { Combobox } from '@/design/Combobox';
@@ -14,24 +14,36 @@ import { Drawer } from '@/design/Drawer';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
+import { TimeAgo } from '@/design/TimeAgo';
 import shared from '../Monitoring.module.css';
 import { useDevices } from '../data';
 import { whyNoneToChoose } from './coverage';
-import { EMPTY_END, endInput, endProblem, pairProblem, type EndForm } from './linkForm';
+import {
+  endInput,
+  endProblem,
+  onlyPeer,
+  pairProblem,
+  startingEnds,
+  type EndForm,
+  type KnownPeer,
+  type PairFrom,
+} from './linkForm';
 import styles from './Radio.module.css';
 
-export function PairDrawer({ onClose }: { onClose: () => void }) {
+/** `from`: the radio the form is opened for, already in its place. */
+export function PairDrawer({ from = null, onClose }: { from?: PairFrom | null; onClose: () => void }) {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const [name, setName] = useState('');
-  const [master, setMaster] = useState<EndForm>(EMPTY_END);
-  const [slave, setSlave] = useState<EndForm>(EMPTY_END);
+  const [master, setMaster] = useState<EndForm>(() => startingEnds(from)[0]);
+  const [slave, setSlave] = useState<EndForm>(() => startingEnds(from)[1]);
   const [tried, setTried] = useState(false);
   const save = useRpcMutation<RadioLink, LinkSaveParams>('radio.link.save', {
     invalidates: ['radio.'],
     errorToast: false,
   });
 
+  const heardBy = { master: useRadiosOf(master).data?.rows, slave: useRadiosOf(slave).data?.rows };
   const problems = [endProblem(master), endProblem(slave)] as const;
   const together = pairProblem(master, slave);
 
@@ -73,6 +85,7 @@ export function PairDrawer({ onClose }: { onClose: () => void }) {
           value={master}
           onChange={setMaster}
           problem={tried ? problems[0] : null}
+          peer={offered(master, slave, heardBy.slave)}
         />
         <End
           legend="Slave"
@@ -80,6 +93,7 @@ export function PairDrawer({ onClose }: { onClose: () => void }) {
           value={slave}
           onChange={setSlave}
           problem={tried ? problems[1] : null}
+          peer={offered(slave, master, heardBy.master)}
         />
         <Field label="Name" hint="Left empty, the link is called by the names of its two ends.">
           <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={120} />
@@ -99,26 +113,37 @@ export function PairDrawer({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** The radios of the device an end is on, as last read. */
+function useRadiosOf({ known, device_id }: EndForm) {
+  const canList = useHasMethod('monitor.radio') === true;
+  return useRpc<RadioStatusPage>('monitor.radio', { device_id }, { enabled: canList && known && device_id !== null });
+}
+
+/** What can be put into `end` from what the other end last heard, until something else stands there. */
+function offered(end: EndForm, other: EndForm, radios: readonly RadioStatus[] | undefined): KnownPeer | null {
+  const empty = end.known ? end.device_id === null : end.mac.trim() === '';
+  return empty && radios ? onlyPeer(other, radios) : null;
+}
+
 function End({
   legend,
   hint,
   value,
   onChange,
   problem,
+  peer,
 }: {
   legend: string;
   hint: string;
   value: EndForm;
   onChange: (next: EndForm) => void;
   problem: string | null;
+  /** The one radio the other end is connected to. */
+  peer: KnownPeer | null;
 }) {
   const { data: devices } = useDevices();
   const canList = useHasMethod('monitor.radio') === true;
-  const radios = useRpc<RadioStatusPage>(
-    'monitor.radio',
-    { device_id: value.device_id },
-    { enabled: canList && value.known && value.device_id !== null },
-  );
+  const radios = useRadiosOf(value);
   const found = radios.data?.rows ?? [];
   const read = radios.data?.coverage.devices.find((device) => device.device_id === value.device_id);
   const set = (patch: Partial<EndForm>) => onChange({ ...value, ...patch });
@@ -127,6 +152,20 @@ function End({
     <fieldset className={styles.end}>
       <legend>{legend}</legend>
       <p className={shared.hint}>{hint}</p>
+      {peer && (
+        <div className={styles.offer}>
+          <span>
+            The other end is connected to {peer.seen_as ? `${peer.seen_as}, ` : ''}
+            <span className={styles.mac}>{peer.mac}</span>, and to nothing else (<TimeAgo at={peer.at} />).
+          </span>
+          <Button
+            size="sm"
+            onClick={() => onChange({ ...value, known: false, mac: peer.mac, seen_as: peer.seen_as })}
+          >
+            Use this radio
+          </Button>
+        </div>
+      )}
       <Select
         size="sm"
         aria-label={`Where the ${legend.toLowerCase()} is`}

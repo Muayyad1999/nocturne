@@ -248,6 +248,44 @@ describe('what stands beside the links', () => {
   });
 });
 
+describe('a radio that is no end of a link', () => {
+  const lone = '[aria-label="Radios that are no end of a link"]';
+  const offers = (interfaceName: string) => {
+    const row = [...document.querySelectorAll(`${lone} tbody tr`)].find((entry) => text(entry).includes(interfaceName));
+    if (!row) throw new Error(`no row of ${interfaceName}`);
+    return controls('Row actions', row);
+  };
+
+  it('is there with its reason, and can be paired from its own row', async () => {
+    await open();
+    expect(rowsOf('Radios that are no end of a link').map((cells) => cells[3])).toContain(
+      'One station, and nothing says that this access point serves only one.',
+    );
+    await act(async () => offers('DEPOT')[0]?.click());
+    await later();
+    await press('Pair by hand…', document.querySelector('[role="menu"]')!);
+    expect(text()).toContain('The other end is connected to guard-hut');
+    // One that is neither a master nor a slave is no end of anything.
+    expect(offers('HQ-ROOF')).toEqual([]);
+  });
+
+  it('is in sight from the start when there is no link to look at, and folded away below links', async () => {
+    const shown = () => !document.querySelector(lone)?.closest('[hidden]');
+    await open();
+    expect(shown()).toBe(false);
+    unmount();
+    world.links = [];
+    await open();
+    expect(shown()).toBe(true);
+  });
+
+  it('offers nothing in a build that cannot save a pair', async () => {
+    world.methods.delete('radio.link.save');
+    await open();
+    expect(offers('DEPOT')).toEqual([]);
+  });
+});
+
 describe('a list with nothing in it', () => {
   beforeEach(() => {
     world.links = [];
@@ -403,7 +441,7 @@ describe('an evaluation of a link that proposes nothing', () => {
     world.links = manyLinks(1);
     world.overrides['radio.evaluate'] = () => evaluation('rl-0', { ok: false, error: 'no traffic was read' });
     await open();
-    await press('Row actions');
+    await press('Row actions', document.querySelector('[data-row="rl-0"]')!);
     await press('Evaluate now');
     expect(world.asked('radio.evaluate')).toEqual([{ link_id: 'rl-0' }]);
     expect(useToasts.getState().history.map(({ tone, title, description }) => [tone, title, description])).toEqual([

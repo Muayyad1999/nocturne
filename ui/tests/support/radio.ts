@@ -796,6 +796,38 @@ const PER_PEER: Partial<Record<MetricName, (hour: number, side: number) => numbe
   'radio.rx_rate_bps': (hour, side) => (evening(hour) > 0.6 ? 153_000_000 : 243_000_000) + side * 27_000_000,
 };
 
+/** An access point with one station that Nocturne does not know. */
+function loneMaster(): RadioStatus {
+  return {
+    device_id: 'd-depot',
+    interface: 'wlan2',
+    stack: 'wireless',
+    role: 'master',
+    state: 'running-ap',
+    frequency_mhz: 2437,
+    width_mhz: 20,
+    noise_dbm: -103,
+    peers: [
+      {
+        peer_mac: '4C:5E:0C:00:07:01',
+        peer_name: 'guard-hut',
+        signal_dbm: -66,
+        remote_signal_dbm: null,
+        snr_db: 37,
+        quality_tx_pct: 88,
+        quality_rx_pct: 85,
+        tx_rate_bps: 72_000_000,
+        rx_rate_bps: 65_000_000,
+        retry_pct: null,
+        uptime_s: 86_400,
+      },
+    ],
+    not_available: ['remote_signal_dbm'],
+    at: NOW - 2 * MINUTE,
+    unverified: true,
+  };
+}
+
 export class RadioWorld {
   links: StoredLink[] = smallWorld();
   devices: DeviceRow[] = inventory();
@@ -806,8 +838,10 @@ export class RadioWorld {
   ];
   unpaired: UnpairedRadio[] = [
     { device_id: 'd-hq', device_name: 'HQ-ROOF', interface: 'wlan2', role: 'other', why: 'wlan2 is in a mode that is neither a master nor a slave (sniffer).' },
-    { device_id: 'd-depot', device_name: 'DEPOT', interface: 'wlan2', role: 'master', why: 'wlan2 has had one peer on 1 read, and a pair is made after 3 running.' },
+    { device_id: 'd-depot', device_name: 'DEPOT', interface: 'wlan2', role: 'master', why: 'one station, and nothing says that this access point serves only one' },
   ];
+  /** Radios that were read and are no end of a link, for `monitor.radio`. */
+  lone: RadioStatus[] = [loneMaster()];
   gaps: string[] = [];
   status: Partial<RadioStatusSummary> = {
     unverified: ['the reads of a wireless master', 'the reads of a wireless slave', 'the revert of a wireless radio'],
@@ -1049,7 +1083,7 @@ export class RadioWorld {
   }
 
   private monitorRadio(params: Record<string, unknown>): RadioStatusPage {
-    const rows = this.links
+    const ofLinks = this.links
       .flatMap((entry) => entry.detail.ends)
       .filter(({ end, radio }) => radio && end.device_id === params['device_id'])
       .map(({ end, radio, read_at }): RadioStatus => ({
@@ -1066,6 +1100,7 @@ export class RadioWorld {
         at: read_at ?? NOW,
         unverified: true,
       }));
+    const rows = [...ofLinks, ...this.lone.filter((radio) => radio.device_id === params['device_id'])];
     return { rows, next_cursor: null, coverage: { devices: this.coverage } };
   }
 

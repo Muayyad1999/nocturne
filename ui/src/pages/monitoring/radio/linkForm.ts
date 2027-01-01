@@ -3,8 +3,9 @@
  * or into the sentence that says what is wrong with it.
  */
 
+import type { RadioStatus } from '@/api/types/monitor';
 import type { LinkEndInput, LinkPolicy } from '@/api/types/radio';
-import { plainMac } from './words';
+import { airText, plainMac } from './words';
 
 /** `40`, `2.5`: megabits a second. Empty means that nothing was committed, which is not a rate of zero. */
 export function parseRate(text: string): { bps: number | null } | { error: string } {
@@ -74,6 +75,39 @@ export interface EndForm {
 }
 
 export const EMPTY_END: EndForm = { known: true, device_id: null, interface: '', mac: '', seen_as: '' };
+
+/** A radio the list shows as no end of a link, to be paired from there. */
+export interface PairFrom {
+  device_id: string;
+  interface: string;
+  role: string;
+}
+
+/** The two ends the form opens with. A radio that is neither kind is put nowhere. */
+export function startingEnds(from: PairFrom | null): [EndForm, EndForm] {
+  if (!from) return [EMPTY_END, EMPTY_END];
+  const end: EndForm = { ...EMPTY_END, device_id: from.device_id, interface: from.interface };
+  return from.role === 'master' ? [end, EMPTY_END] : from.role === 'slave' ? [EMPTY_END, end] : [EMPTY_END, EMPTY_END];
+}
+
+export interface KnownPeer {
+  mac: string;
+  seen_as: string;
+  /** When the radio said so. */
+  at: number;
+}
+
+/**
+ * The one radio an end is connected to, by its latest read: most likely the
+ * other end of the link. `null` also for a sector, where no peer is *the* one.
+ */
+export function onlyPeer(end: EndForm, radios: readonly RadioStatus[]): KnownPeer | null {
+  if (!end.known) return null;
+  const radio = radios.find((row) => row.device_id === end.device_id && row.interface === end.interface.trim());
+  const [peer, another] = radio?.peers ?? [];
+  if (!radio || !peer || another) return null;
+  return { mac: peer.peer_mac, seen_as: airText(peer.peer_name ?? '').trim(), at: radio.at };
+}
 
 export function isMac(text: string): boolean {
   return /^[0-9a-f]{2}([:-]?)[0-9a-f]{2}(\1[0-9a-f]{2}){4}$/i.test(text.trim()) || /^[0-9a-f]{4}(\.[0-9a-f]{4}){2}$/i.test(text.trim());

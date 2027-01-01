@@ -143,6 +143,14 @@ test('the questions behind the buttons', async ({ page }) => {
   await page.getByRole('button', { name: 'Pair by hand…' }).click();
   await page.getByRole('button', { name: 'Pair them' }).click();
   await shoot(page, 'light', 'pair-drawer', 1000);
+
+  world.links = [];
+  await openApp(page, '/monitoring/radio', { backend, theme: 'light' });
+  await shoot(page, 'light', 'no-link-and-a-radio', 1000);
+  await page.getByRole('row', { name: /DEPOT/ }).getByRole('button', { name: 'Row actions' }).click();
+  await page.getByRole('menuitem', { name: 'Pair by hand…' }).click();
+  await page.getByRole('button', { name: 'Use this radio' }).waitFor();
+  await shoot(page, 'light', 'pair-offer', 1000);
 });
 
 test('empty, failing and very full', async ({ page }) => {
