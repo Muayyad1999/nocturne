@@ -1,0 +1,111 @@
+[
+ {
+  "name": "alerts: the floor is held against the severity of the sighting before",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "edits": [
+   [
+    "crates/nocturne-monitor/src/alerts.rs",
+    "                alert.severity = spec.severity;\n",
+    ""
+   ],
+   [
+    "crates/nocturne-monitor/src/alerts.rs",
+    "announce_if_due(&mut alert, &look, &rule_channels);\n        write(tx, &alert)?;",
+    "announce_if_due(&mut alert, &look, &rule_channels);\n        alert.severity = spec.severity;\n        write(tx, &alert)?;"
+   ]
+  ]
+ },
+ {
+  "name": "alerts: a raise about no device pays the notice of a device's alert",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "|alert: &Alert| about(alert) && (alert.rule_id.is_none() || alert.rule_id == rule);",
+  "new": "|alert: &Alert| (alert.rule_id.is_none() || alert.rule_id == rule);"
+ },
+ {
+  "name": "notify: an edit without a floor puts it back to high",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .or(existing.as_ref().map(|channel| channel.min_severity))\n",
+  "new": "            .or(existing.as_ref().filter(|channel| channel.kind != ChannelKind::Screen).map(|channel| channel.min_severity))\n"
+ },
+ {
+  "name": "notify: an edit that does not say so switches the channel on",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "            .or(existing.as_ref().map(|channel| channel.enabled))\n",
+  "new": ""
+ },
+ {
+  "name": "rules: switched-off monitoring is blamed on the rule",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "edits": [
+   [
+    "crates/nocturne-monitor/src/rules.rs",
+    "    } else if !device.monitor.enabled {\n        Some(",
+    "    } else if !device.monitor.enabled && rule.enabled && false {\n        Some("
+   ],
+   [
+    "crates/nocturne-monitor/src/rules.rs",
+    "    } else if !rule.enabled {\n",
+    "    } else if !rule.enabled || !device.monitor.enabled {\n"
+   ]
+  ]
+ },
+ {
+  "name": "scheduler: a deleted device's alerts end in 1970",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "alerts::forget_device(app, id, now)",
+  "new": "alerts::forget_device(app, id, now * 0)"
+ },
+ {
+  "name": "scheduler: what a deletion leaves is ended and the next device forgotten about",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "        let Some(id) = id.as_str() else { continue };\n        state.forget(id);",
+  "new": "        let Some(id) = id.as_str() else { continue };\n        if payload[\"ids\"][0] != id { continue }\n        state.forget(id);"
+ },
+ {
+  "name": "rules: a narrowed threshold keeps what it no longer matches",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "&& !glob(wanted, instance.unwrap_or_default())",
+  "new": "&& !glob(wanted, instance.unwrap_or_default()) && false",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching"
+ },
+ {
+  "name": "rules: a rule made into another kind keeps what it found before",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "looked_at.then_some(",
+  "new": "(looked_at && false).then_some(",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching"
+ },
+ {
+  "name": "rules: a configuration change ends with what the rule found before",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "looked_at.then_some(",
+  "new": "(looked_at || true).then_some(",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching"
+ },
+ {
+  "name": "rules: the pattern is matched letter by letter",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "&& !glob(wanted, instance.unwrap_or_default())",
+  "new": "&& wanted != instance.unwrap_or_default()",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching"
+ },
+ {
+  "name": "rules: a poll's evaluation ends without a second look at the device",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "inventory::get(app, &device.id).and_then(|device| stand_down(app, &device, state.now()));",
+  "new": "stand_down(app, &device, state.now());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching"
+ },
+ {
+  "name": "rules: a check's evaluation ends without a second look at the device",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "stand_down(app, &inventory::get(app, device_id)?, state.now())",
+  "new": "stand_down(app, &device, state.now())",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::an_edit tests::screens::an_alert_held tests::screens::deleting_a_device tests::routing::nothing_that_ends tests::check_watching"
+ }
+]
