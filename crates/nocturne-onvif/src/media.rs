@@ -1,6 +1,8 @@
 //! Lenses, streams and stills, by the older media service and by the newer
 //! one, in one set of words.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::address::Address;
@@ -245,17 +247,16 @@ impl Streams {
 /// Two profiles with the same encoder are one stream. JPEG counts only where
 /// there is nothing else: it is there for stills and old browsers.
 pub fn streams(profiles: &[Profile], lens: &str) -> Streams {
-    let mut own: Vec<&Profile> = Vec::new();
-    for profile in profiles {
+    let mut encoders: HashSet<&str> = HashSet::new();
+    let mut own: Vec<&Profile> = profiles
+        .iter()
         // Without a word about the lens it can only be the one there is.
-        let is_own = profile.lens.as_deref().is_none_or(|known| known == lens);
-        let twice = own.iter().any(|known| {
-            matches!((&known.encoder, &profile.encoder), (Some(a), Some(b)) if a.token == b.token)
-        });
-        if is_own && !twice {
-            own.push(profile);
-        }
-    }
+        .filter(|profile| profile.lens.as_deref().is_none_or(|known| known == lens))
+        .filter(|profile| match &profile.encoder {
+            Some(encoder) => encoders.insert(&encoder.token),
+            None => true,
+        })
+        .collect();
     let is_jpeg = |profile: &&Profile| {
         profile
             .encoder

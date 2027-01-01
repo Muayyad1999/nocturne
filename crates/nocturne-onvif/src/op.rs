@@ -139,6 +139,10 @@ impl Service {
         }
         let rest = asked.strip_prefix("http://www.onvif.org/")?;
         let (_, rest) = rest.split_once('/')?;
+        // `ptz/wsdl`, and not `wsdl` alone, in which all of them end.
+        if !rest.contains('/') {
+            return None;
+        }
         Service::ALL
             .into_iter()
             .filter(|s| !matches!(s, Service::Media | Service::Media2))

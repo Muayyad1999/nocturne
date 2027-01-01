@@ -113,8 +113,23 @@ impl Property for Ports {
                     .into());
             }
         }
-        Ok(Done::default())
+        Ok(match sheet.things.get(&Key::Ports) {
+            Some(thing) if door_moves(thing) => Done::note(
+                "From then on it is reached at the new port only, by this program, by the \
+                 recorder and by everybody else.",
+            ),
+            _ => Done::default(),
+        })
     }
+}
+
+/// Whether the port at which questions like ours arrive becomes another one.
+pub(super) fn door_moves(thing: &Thing) -> bool {
+    let door = |all: &Option<Element>| {
+        let found = all.as_ref().map(ports).unwrap_or_default();
+        ["http", "https"].map(|name| found.values.get(name).cloned())
+    };
+    door(&thing.was) != door(&thing.is)
 }
 
 pub(super) fn ports_request(thing: &Thing) -> Result<Request, Unasked> {

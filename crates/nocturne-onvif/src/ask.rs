@@ -21,6 +21,17 @@ use crate::secrets::Secrets;
 use crate::token::Token;
 use crate::xml::{self, Element, Late};
 
+/// The arguments that name a part of the device: a lens, a stream, a recording.
+/// An account may be allowed one of them and not the other.
+const PARTS: [&str; 6] = [
+    "profile",
+    "source",
+    "configuration",
+    "recording",
+    "recordings",
+    "relay",
+];
+
 /// The longest text that is sent in one place. The standard's own limits are
 /// 64 signs for names and tokens; devices have been seen handing out longer
 /// tokens, which go back as they came.
@@ -596,6 +607,7 @@ pub fn question(
     };
     let mut body = Element::new(space, op.element());
     let mut secrets = Vec::new();
+    let mut about = Vec::new();
     for part in parts {
         if let Takes::Is(text) = part.takes {
             put(
@@ -615,6 +627,13 @@ pub fn question(
                     Filled::Late(Late::Secret { name, at_most }) => Some((name.clone(), *at_most)),
                     _ => None,
                 }));
+                if PARTS.contains(&part.arg) {
+                    about.extend(filled.iter().filter_map(|filled| match filled {
+                        Filled::Text(mark) => Some(mark.clone()),
+                        Filled::Object(object) => object.attribute("token").map(str::to_owned),
+                        Filled::Late(_) => None,
+                    }));
+                }
                 put(&mut body, space, part.at, filled);
             }
         }
@@ -639,6 +658,7 @@ pub fn question(
         op,
         body,
         to: None,
+        about,
         secrets,
         sign: login.map_or(Sign::Nothing, |token| Sign::Token(token.clone())),
     })
@@ -862,6 +882,8 @@ pub struct Request {
     op: Op,
     body: Element,
     to: Option<Reference>,
+    /// The marks of the parts of the device it is about.
+    about: Vec<String>,
     /// Each with the most signs the device takes, where it says so.
     secrets: Vec<(Arc<str>, Option<u32>)>,
     sign: Sign,
@@ -904,6 +926,11 @@ impl Request {
     pub fn signed(mut self, sign: Sign) -> Request {
         self.sign = sign;
         self
+    }
+
+    /// Which parts of the device it is about, by the device's own marks.
+    pub(crate) fn about(&self) -> &[String] {
+        &self.about
     }
 
     /// What stands in the header beside the login: the address a message of
@@ -955,7 +982,11 @@ impl Request {
             if let Some(to) = &self.to {
                 header.push(part("To", to.address.clone()));
                 for parameter in &to.parameters {
-                    header.push(parameter.clone().with_attribute_in(
+                    // A device that marked it itself must not get the mark
+                    // twice: that is no XML any more.
+                    let mut parameter = parameter.clone();
+                    parameter.remove_attribute("IsReferenceParameter");
+                    header.push(parameter.with_attribute_in(
                         ns::WSA,
                         "IsReferenceParameter",
                         "true",

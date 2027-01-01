@@ -4,7 +4,7 @@
 //! The standard answers such questions in pieces: a search is begun, asked for
 //! what it has found so far until it says that it is done, and ended.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -36,6 +36,9 @@ const MOST: usize = 20_000;
 /// How often in a row a search may come back with nothing and say that it goes
 /// on. Each time it may have looked for five seconds.
 const PATIENCE: u32 = 12;
+/// How long a search goes on in all. A device that gives one result at a time
+/// would be asked 20,000 times otherwise, with somebody waiting for the answer.
+const LONGEST: Duration = Duration::from_secs(120);
 
 /// Where the gaps in a recording are kept, among its events.
 const TRACKS: &str = "tns1:RecordingHistory/Track/State";
@@ -245,11 +248,7 @@ impl Device {
         to: DateTime<Utc>,
     ) -> Result<Option<Search<Stretch>>, Failure> {
         let found = self.look(recording, from, to, TRACKS, turned).await?;
-        // One that has a state to tell tells it for the beginning as well.
-        if found.found.is_empty() {
-            return Ok(None);
-        }
-        let pictures: Vec<&str> = recording
+        let pictures: HashSet<&str> = recording
             .tracks
             .iter()
             .filter(|track| track.kind == "video")
@@ -257,13 +256,18 @@ impl Device {
             .collect();
         let is_picture = |track: &str| {
             // Without a word about which track it is, it is the only one.
-            pictures.is_empty() || track.is_empty() || pictures.contains(&track)
+            pictures.is_empty() || track.is_empty() || pictures.contains(track)
         };
-        let turns = found
+        let turns: Vec<Turned> = found
             .found
             .into_iter()
             .filter(|turn| is_picture(&turn.track))
             .collect();
+        // One that has a state to tell tells it for the beginning as well. A
+        // word about the sound alone is none about the picture.
+        if turns.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(Search {
             found: stretches(turns, from, to),
             whole: found.whole,
@@ -366,7 +370,9 @@ impl Device {
         };
         let mut seen = 0;
         let mut nothing = 0;
-        while seen < MOST && nothing < PATIENCE {
+        let begun = self.call().now().steady;
+        let goes_on = || self.call().now().steady.saturating_sub(begun) < LONGEST;
+        while seen < MOST && nothing < PATIENCE && goes_on() {
             let args = Args::none()
                 .with("search", token)
                 .with("least", 1)

@@ -193,21 +193,14 @@ pub(crate) fn plain(element: &Element) -> Value {
     for (name, value) in element.attributes() {
         fields.insert(format!("@{name}"), value.into());
     }
+    // Once through: an answer may hold 200,000 children, each of another name.
     for child in element.elements() {
-        if fields.contains_key(child.name()) {
-            continue;
+        match fields.get_mut(child.name()) {
+            None => drop(fields.insert(child.name().to_owned(), plain(child))),
+            // One child alone is a text or an object, so a list is ours.
+            Some(Value::Array(same)) => same.push(plain(child)),
+            Some(first) => *first = json!([first.take(), plain(child)]),
         }
-        let mut same: Vec<Value> = element
-            .elements()
-            .filter(|other| other.name() == child.name())
-            .map(plain)
-            .collect();
-        let one = if same.len() == 1 {
-            same.remove(0)
-        } else {
-            same.into()
-        };
-        fields.insert(child.name().to_owned(), one);
     }
     if fields.is_empty() {
         return text();

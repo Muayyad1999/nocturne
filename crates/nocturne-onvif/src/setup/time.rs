@@ -15,7 +15,7 @@ use super::{
     Done, Fields, Found, Key, Property, Sheet, Target, Thing, Want, change, choices, number, span,
 };
 use crate::ask::{Args, Request, Unasked};
-use crate::clock::{Clock, Summer, Turn, Zone, read_moment, truth};
+use crate::clock::{Clock, Summer, Turn, Zone, moved_by, read_moment, truth};
 use crate::failure::Failure;
 use crate::ns;
 use crate::op::Op;
@@ -37,6 +37,10 @@ async fn load(sheet: &mut Sheet<'_>) -> Result<Element, Failure> {
     if !sheet.things.contains_key(&Key::Clock) {
         let told = answer.1.find("SystemDateAndTime").cloned();
         let mut told = told.unwrap_or_else(|| Element::new(ns::TT, "SystemDateAndTime"));
+        // Our notes, and nobody else's: a device that wrote `set` here would
+        // have its clock set when a person asked for a zone.
+        told.remove_attribute(OFF);
+        told.remove_attribute(SET);
         if let Some(clock) = Clock::read(&told, asked, came) {
             told.set_attribute(OFF, clock.off_ms.to_string());
         }
@@ -114,7 +118,9 @@ pub(super) fn clock_request(thing: &Thing) -> Result<Request, Unasked> {
         let off = is.attribute(OFF).and_then(|off| off.parse().ok());
         args = match (is.attribute(SET), off) {
             (Some(_), _) => args.clock("now", 0),
-            (None, Some(off)) => args.clock("now", off),
+            // 0 is the word for our own clock, and this is the camera's: the
+            // text a person approves must not change with a lucky reading.
+            (None, Some(off)) => args.clock("now", if off == 0 { 1 } else { off }),
             (None, None) => {
                 return Err(Unasked::refused("the clock", "does not tell its time"));
             }
@@ -522,7 +528,7 @@ impl Property for Moment {
         let now = sheet.device.call().now().utc;
         match told.attribute(OFF).and_then(|off| off.parse::<i64>().ok()) {
             Some(off) if told.attribute(SET).is_none() => {
-                let its = now + chrono::TimeDelta::milliseconds(off);
+                let its = moved_by(now, off);
                 found.tell("now", its.to_rfc3339_opts(SecondsFormat::Secs, true));
             }
             Some(_) => found.tell("now", "now"),

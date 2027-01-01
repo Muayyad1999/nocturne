@@ -126,6 +126,8 @@ const TOPICS: &[(&str, What, &str)] = &[
 ];
 /// What was recognised stands in a list and not in the topic.
 const OBJECTS: &str = "RuleEngine/ObjectDetection/Object";
+/// The words of the standard for what is neither a person nor a vehicle.
+const OTHERS: [&str; 3] = ["Animal", "LicensePlate", "Barcode"];
 const RELAY: &str = "Device/Trigger/Relay";
 
 /// A maker's own topics in our words: what a device type's file says on top of
@@ -276,17 +278,24 @@ pub(crate) fn event(message: &Element, names: &Names) -> Vec<Event> {
     };
     let person = sees(&["Human", "Person", "HumanFace", "Face"]);
     let vehicle = sees(&["Vehicle", "Vehical", "Car", "Truck", "Bus", "Bike"]);
-    if !person && !vehicle && !gone && !classes.trim().is_empty() {
+    let others = || {
+        classes
+            .split([' ', ','])
+            .all(|class| class.is_empty() || OTHERS.iter().any(|o| class.eq_ignore_ascii_case(o)))
+    };
+    // A word nobody knows may be this maker's word for a person.
+    if !person && !vehicle && !gone && !others() {
         return vec![base];
     }
-    [(What::Person, person), (What::Vehicle, vehicle)]
-        .into_iter()
-        .map(|(what, seen)| Event {
-            what: Some(what),
-            state: Some(seen && !gone),
-            ..base.clone()
-        })
-        .collect()
+    // Something else is in sight, and it took the place of who was there.
+    let other = (!person && !vehicle && !gone && !classes.trim().is_empty()).then(|| base.clone());
+    let both = [(What::Person, person), (What::Vehicle, vehicle)];
+    let both = both.into_iter().map(|(what, seen)| Event {
+        what: Some(what),
+        state: Some(seen && !gone),
+        ..base.clone()
+    });
+    other.into_iter().chain(both).collect()
 }
 
 /// The yes or the no in a message: the value the standard names for this

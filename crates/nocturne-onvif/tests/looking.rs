@@ -275,6 +275,20 @@ async fn a_track_whose_first_word_is_an_end_had_film_before_it() {
     assert_eq!(found.found, stretches(&[(10, 20), (50, 60)]));
 }
 
+/// A track of sound that stops says nothing about the picture, and "no film"
+/// would send nobody looking for it.
+#[tokio::test]
+async fn a_word_about_the_sound_alone_is_no_word_about_the_film() {
+    let (_, device) = recorder(vec![
+        Ok((200, recorded("recordings"))),
+        piece("Completed", &[film(5, "audiotracktoken_1", false)]),
+    ])
+    .await;
+    let recording = the_recording(&device).await;
+    let found = device.film_of(&recording, at(0), at(60)).await.unwrap();
+    assert_eq!(found, None);
+}
+
 /// "It does not tell" and "there is none" are two answers.
 #[tokio::test]
 async fn a_device_that_tells_nothing_about_gaps_shows_no_solid_bar() {
@@ -331,6 +345,21 @@ async fn a_search_that_never_ends_is_ended_by_us_and_says_it_is_not_all() {
         .unwrap();
     assert!(!found.whole);
     assert_eq!(camera.got(Op::GetEventSearchResults).len(), 200);
+
+    // It hands them out one by one, half a second each: that would be a wait
+    // of three hours for whoever opened the page.
+    let mut all = vec![Ok((200, recorded("recordings")))];
+    all.extend((0..5000).map(|n| {
+        let one = film(n % 60, "videotracktoken_1", n % 2 == 0);
+        piece("Searching", &[one])
+    }));
+    let (camera, device) = recorder(all).await;
+    let recording = the_recording(&device).await;
+    camera.with(|state| state.takes = std::time::Duration::from_millis(500));
+    let found = device.film_of(&recording, at(0), at(60)).await.unwrap();
+    assert!(!found.unwrap().whole);
+    assert_eq!(camera.got(Op::GetEventSearchResults).len(), 240);
+    assert_eq!(camera.ops().last(), Some(&Op::EndSearch));
 
     // It breaks off in the middle: what was found is there, and not called all.
     let (camera, device) = recorder(vec![

@@ -32,30 +32,61 @@ const CLOCK_GOOD_FOR: Duration = Duration::from_secs(300);
 /// Once that login is refused nothing more is signed until
 /// [`Device::try_again`] says so: a device counts wrong tries and then locks
 /// the account for everybody.
+///
+/// It remembers that refusal for as long as it lives, and no longer: a new
+/// `Device` knows nothing of it. Whoever makes one for every question has to
+/// keep the refusal itself, by device and login, and look there first.
 pub struct Device {
     call: Arc<dyn Call>,
     contact: Contact,
     state: Mutex<State>,
-    /// Held by whoever signs before a login has worked: three questions that
-    /// start together with a wrong password are three wrong tries.
-    first: tokio::sync::Mutex<()>,
+    /// Held by whoever signs while nobody knows whether the login is good:
+    /// three questions that start together with a wrong password are three
+    /// wrong tries.
+    one_by_one: tokio::sync::Mutex<()>,
+}
+
+/// An operation, where it goes, and the parts of the device it is about. An
+/// account may look at the gate and not at the office, and a pull point that
+/// was refused says nothing about the next one.
+type About = (Op, String, Vec<String>);
+
+fn about(to: &Address, request: &Request) -> About {
+    (request.op(), to.path().to_owned(), request.about().to_vec())
 }
 
 struct State {
     clock: Running,
     /// By the stopwatch.
     clock_read: Option<Duration>,
+    /// How often the camera's clock was found somewhere else, and how far off
+    /// it was the last time. Of two questions signed by the old time only the
+    /// first finds out itself.
+    moves: u32,
+    moved_ms: i64,
     wants: Option<Wants>,
     /// It was asked whether it wants a login at all.
     learned: bool,
     /// Questions it should answer to strangers and does not.
     closed: BTreeSet<Op>,
-    accepted: BTreeSet<Op>,
+    accepted: BTreeSet<About>,
     /// The first signed question it answered. Asked again, it tells a login
     /// that is no longer good from one that may not do something.
     proof: Option<Request>,
-    barred: BTreeMap<Op, Fault>,
+    barred: BTreeMap<About, Fault>,
+    /// A login that had worked was refused, and why is not known yet.
+    doubt: bool,
+    /// The question that was to clear such a doubt got no answer.
+    unproven: bool,
     stopped: Option<Fault>,
+}
+
+/// What asking once more for something it was let in for says about a login.
+enum Login {
+    Good,
+    Bad,
+    /// No answer, or one that says nothing about logins.
+    Unknown,
 }
 
 impl Device {
@@ -75,19 +106,23 @@ impl Device {
         let state = State {
             clock: Running::new(contact.clock.value.as_ref(), now),
             clock_read: None,
+            moves: 0,
+            moved_ms: 0,
             wants: contact.wants,
             learned: contact.wants.is_some() || contact.open.contains(&Op::GetUsers),
             closed: BTreeSet::new(),
             accepted: BTreeSet::new(),
             proof: None,
             barred: BTreeMap::new(),
+            doubt: false,
+            unproven: false,
             stopped: None,
         };
         Device {
             call,
             contact,
             state: Mutex::new(state),
-            first: tokio::sync::Mutex::new(()),
+            one_by_one: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -111,6 +146,8 @@ impl Device {
         state.barred.clear();
         state.accepted.clear();
         state.proof = None;
+        state.doubt = false;
+        state.unproven = false;
         state.clock_read = None;
     }
 
@@ -189,9 +226,7 @@ impl Device {
     /// point was given.
     pub(crate) async fn send_to(&self, to: &Address, request: &Request) -> Result<Answer, Failure> {
         let op = request.op();
-        if let Some(said) = self.state().barred.get(&op) {
-            return Err(Failure::NotAllowed { said: said.clone() });
-        }
+        self.not_barred(&about(to, request))?;
         if self.is_open(op) || !self.wants_a_login(op).await? {
             match self.once(to, request, Sign::Nothing).await {
                 Err(Failure::Fault(fault)) if fault.kind == Kind::NeedsLogin => {
@@ -206,6 +241,13 @@ impl Device {
             }
         }
         self.signed(to, request).await
+    }
+
+    fn not_barred(&self, about: &About) -> Result<(), Failure> {
+        match self.state().barred.get(about) {
+            Some(said) => Err(Failure::NotAllowed { said: said.clone() }),
+            None => Ok(()),
+        }
     }
 
     fn is_open(&self, op: Op) -> bool {
@@ -242,27 +284,57 @@ impl Device {
     }
 
     async fn signed(&self, to: &Address, request: &Request) -> Result<Answer, Failure> {
-        let waiting = if self.state().accepted.is_empty() {
-            Some(self.first.lock().await)
+        let about = about(to, request);
+        let unsure = {
+            let state = self.state();
+            state.accepted.is_empty() || state.doubt
+        };
+        let waiting = if unsure {
+            let waiting = self.one_by_one.lock().await;
+            // Whoever was first may have found out what this would ask.
+            self.not_barred(&about)?;
+            Some(waiting)
         } else {
             None
         };
-        if let Some(said) = self.state().stopped.clone() {
-            return Err(Failure::Stopped { said });
-        }
+        self.not_stopped()?;
         let sign = self.sign().await?;
         let by_token = matches!(sign, Sign::Token(_));
+        let moves = self.state().moves;
         match self.once(to, request, sign).await {
             Err(Failure::Fault(said)) if said.kind == Kind::NeedsLogin => {
-                Err(self.refused(request, said, by_token).await)
+                // From here on nothing new is signed until it is known why.
+                // Those that are on their way cannot be called back, but they
+                // ask the question that tells only once.
+                self.state().doubt = true;
+                let _waiting = match waiting {
+                    Some(waiting) => waiting,
+                    None => self.one_by_one.lock().await,
+                };
+                self.not_stopped()?;
+                let moved = {
+                    let state = self.state();
+                    (by_token && state.moves != moves).then_some(state.moved_ms)
+                };
+                Err(match moved {
+                    Some(moved_ms) => Failure::ClockMoved { moved_ms },
+                    None => self.refused(about, said, by_token).await,
+                })
             }
             answered => {
                 if answered.is_ok() {
-                    self.worked(request);
+                    self.worked(about, request);
                 }
                 drop(waiting);
                 answered
             }
+        }
+    }
+
+    fn not_stopped(&self) -> Result<(), Failure> {
+        match self.state().stopped.clone() {
+            Some(said) => Err(Failure::Stopped { said }),
+            None => Ok(()),
         }
     }
 
@@ -307,21 +379,26 @@ impl Device {
             .told
             .then(|| state.clock.moved(&clock, came))
             .flatten();
+        if let Some(moved_ms) = moved {
+            state.moves += 1;
+            state.moved_ms = moved_ms;
+        }
         state.clock = Running::new(Some(&clock), came);
         moved
     }
 
-    fn worked(&self, request: &Request) {
+    fn worked(&self, about: About, request: &Request) {
         let mut state = self.state();
-        state.accepted.insert(request.op());
+        state.accepted.insert(about);
+        state.doubt = false;
+        state.unproven = false;
         if state.proof.is_none() && request.class() == Class::Read {
             state.proof = Some(request.clone());
         }
     }
 
     /// Somebody was refused. Is it the login, the clock, or only this account?
-    async fn refused(&self, request: &Request, said: Fault, by_token: bool) -> Failure {
-        let op = request.op();
+    async fn refused(&self, about: About, said: Fault, by_token: bool) -> Failure {
         let (worked_before, proof, told) = {
             let state = self.state();
             (
@@ -330,25 +407,41 @@ impl Device {
                     .proof
                     .clone()
                     // What was just refused proves nothing about itself.
-                    .filter(|_| !state.accepted.contains(&op)),
+                    .filter(|_| !state.accepted.contains(&about)),
                 state.clock.told,
             )
         };
         if by_token && let Some(moved_ms) = self.read_clock().await {
             return Failure::ClockMoved { moved_ms };
         }
-        if let Some(proof) = proof
-            && self.still_accepted(&proof).await
-        {
-            // Not asked again: some devices count a "not allowed" as a wrong
-            // password.
-            self.state().barred.insert(op, said.clone());
-            return Failure::NotAllowed { said };
+        let login = match proof {
+            Some(proof) => self.still_accepted(&proof).await,
+            None => Login::Bad,
+        };
+        let mut state = self.state();
+        match login {
+            Login::Good => {
+                state.doubt = false;
+                state.unproven = false;
+                // Not asked again: some devices count a "not allowed" as a
+                // wrong password.
+                state.barred.insert(about, said.clone());
+                return Failure::NotAllowed { said };
+            }
+            // A line that broke just now is no wrong password. Once: a second
+            // refusal without a word about why would be a guess, and the next
+            // may lock the account.
+            Login::Unknown if !state.unproven => {
+                state.unproven = true;
+                return Failure::Fault(said);
+            }
+            Login::Unknown | Login::Bad => {}
         }
-        self.state().stopped = Some(said.clone());
+        state.stopped = Some(said.clone());
         Failure::Login {
             said,
-            sure: !by_token || told || self.state().clock.told,
+            // The time that went into it, not the one that was read since.
+            sure: !by_token || told,
             worked_before,
         }
     }
@@ -357,11 +450,15 @@ impl Device {
     /// the last one if it fails: without it a changed password would look like
     /// one small thing after the other that the account may not do, and every
     /// one of them would count as a wrong try.
-    async fn still_accepted(&self, proof: &Request) -> bool {
+    async fn still_accepted(&self, proof: &Request) -> Login {
         let (Ok(to), Ok(sign)) = (self.place(proof.op().service()), self.sign().await) else {
-            return false;
+            return Login::Unknown;
         };
-        self.once(&to, proof, sign).await.is_ok()
+        match self.once(&to, proof, sign).await {
+            Ok(_) => Login::Good,
+            Err(Failure::Fault(fault)) if fault.kind == Kind::NeedsLogin => Login::Bad,
+            Err(_) => Login::Unknown,
+        }
     }
 
     /// One request, one answer, and what that means.

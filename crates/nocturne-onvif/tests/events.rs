@@ -473,9 +473,11 @@ async fn persons_and_vehicles_come_from_the_list_of_what_is_in_sight() {
             (Some(Vehicle), Some(true)),
             (Some(Person), Some(false)),
             (Some(Vehicle), Some(false)),
-            // Something else in sight is neither of the two, and is no
-            // statement about them.
+            // An animal alone: whoever was there before is not any more.
             (None, None),
+            (Some(Person), Some(false)),
+            (Some(Vehicle), Some(false)),
+            // A word nobody knows is no statement about the two.
             (None, None),
         ]
     );

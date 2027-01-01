@@ -260,7 +260,8 @@ impl Property for Ipv4 {
         {
             return Err(want.refuse("gateway", format!("{why}")).into());
         }
-        if !dhcp {
+        // What was wrong before is no reason to refuse another name server.
+        if !dhcp && (touches_address || want.get("gateway").is_some()) {
             let gateway = if want.is_null("gateway") {
                 None
             } else if let Some(gateway) = self::address(want, "gateway")? {
@@ -304,7 +305,44 @@ impl Property for Ipv4 {
                         Element::new(ns::TT, "IPv4Address").with_text(gateway.to_string()),
                     );
                 }
+            } else if main.dhcp == Some(true) && gateway.is_some() {
+                // It may have been the DHCP server's until now, and gone with it.
+                sheet.thing(&Key::Gateway)?.again = true;
             }
+            if gateway.is_none() && want.get("gateway").is_some() {
+                let from = sheet.device.call().reached().from;
+                match (from, now, main.prefix) {
+                    (Some(IpAddr::V4(from)), Some(now), Some(prefix))
+                        if !same_network(from, now, prefix) =>
+                    {
+                        return Err(want
+                            .refuse(
+                                "gateway",
+                                format!(
+                                    "is the way to this computer, which is not in the network \
+                                     of {now}/{prefix}: without it the device answers nobody \
+                                     here any more"
+                                ),
+                            )
+                            .into());
+                    }
+                    (Some(_), ..) => {}
+                    (None, ..) => notes.push(
+                        "Without a gateway it is reached only from its own network.".to_owned(),
+                    ),
+                }
+            }
+        }
+        if touches_address
+            && !dhcp
+            && main.dhcp == Some(true)
+            && want.get("dns1").is_none()
+            && told.names.as_ref().is_ok_and(|names| name_servers(names).1)
+        {
+            notes.push(
+                "Its name servers came from the DHCP server. Name them too, or it may have none."
+                    .to_owned(),
+            );
         }
 
         // -------------------------------------------------- the name servers

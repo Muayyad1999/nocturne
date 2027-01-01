@@ -69,9 +69,16 @@ impl Clock {
 
     /// The camera's time at `now`.
     pub fn time(&self, now: DateTime<Utc>) -> DateTime<Utc> {
-        now.checked_add_signed(TimeDelta::milliseconds(self.off_ms))
-            .unwrap_or(now)
+        moved_by(now, self.off_ms)
     }
+}
+
+/// `at` with some milliseconds more or less. Where that is no moment any more
+/// (the number may come from a device, or from a store) it stays as it was.
+pub(crate) fn moved_by(at: DateTime<Utc>, ms: i64) -> DateTime<Utc> {
+    TimeDelta::try_milliseconds(ms)
+        .and_then(|by| at.checked_add_signed(by))
+        .unwrap_or(at)
 }
 
 /// The time a device told, and whether it told it in UTC: from the local time

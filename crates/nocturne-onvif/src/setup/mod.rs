@@ -189,8 +189,10 @@ enum Key {
     /// After the name servers: setting those has been seen to change it.
     Hostname,
     Search,
-    Ports,
     Filter,
+    /// After the list of who may talk to it, which would have to be sent to
+    /// the new port. Never beside an address: see [`Sheet::change`].
+    Ports,
     Gateway,
     Interface(String),
 }
@@ -237,6 +239,9 @@ struct Thing {
     was: Option<Element>,
     /// `None` for one that is to go.
     is: Option<Element>,
+    /// To be written although it is the same: it has to be there on its own
+    /// when what gave it is switched off.
+    again: bool,
 }
 
 impl Thing {
@@ -246,7 +251,7 @@ impl Thing {
     }
 
     fn is_changed(&self) -> bool {
-        self.was != self.is
+        self.again || self.was != self.is
     }
 }
 
@@ -436,7 +441,12 @@ impl Sheet<'_> {
         let (way, property) = property(name)?;
         let want = Want::new(way, fields)?;
         let before = self.things.clone();
-        match property.change(self, to, &want).await {
+        let done = property.change(self, to, &want).await;
+        match done.and_then(|done| {
+            self.one_way_out(&want)
+                .map(|()| done)
+                .map_err(Failure::from)
+        }) {
             Ok(done) => {
                 self.changes.push(Change {
                     way,
@@ -449,15 +459,37 @@ impl Sheet<'_> {
             Err(failure) => {
                 // What was read meanwhile stays; what was changed does not.
                 for (key, thing) in &mut self.things {
-                    thing.is = match before.get(key) {
-                        Some(before) => before.is.clone(),
-                        None => thing.was.clone(),
+                    (thing.is, thing.again) = match before.get(key) {
+                        Some(before) => (before.is.clone(), before.again),
+                        None => (thing.was.clone(), false),
                     };
                 }
                 self.things
                     .retain(|key, thing| thing.was.is_some() || before.contains_key(key));
                 Err(failure)
             }
+        }
+    }
+
+    /// Refuses two changes of which either moves the device away from where the
+    /// other one would have to be sent: its port, and its address or gateway.
+    fn one_way_out(&self, want: &Want<'_>) -> Result<(), Unasked> {
+        let changed = |is: fn(&Key) -> bool| {
+            let mut things = self.things.iter();
+            things.any(|(key, thing)| is(key) && thing.is_changed())
+        };
+        let moves = changed(|key| matches!(key, Key::Gateway | Key::Interface(_)));
+        let door = self
+            .things
+            .get(&Key::Ports)
+            .is_some_and(network::door_moves);
+        match want.names().next() {
+            Some(field) if moves && door => Err(want.refuse(
+                field,
+                "cannot be changed together with the rest: after a new port the device is \
+                 reached somewhere else, and so it is after a new address. One after the other",
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -495,12 +527,17 @@ impl Sheet<'_> {
     }
 
     /// Reads everything anew that was changed on this sheet and gives what is
-    /// not so. `device` is the same device, at its new address if it got one.
+    /// not so. `device` is the same device, at its new address or port if it got
+    /// one. Of what was wanted twice the last word counts.
     pub async fn off(&self, device: &Device) -> Result<Vec<Off>, Failure> {
         let mut now = device.sheet();
         now.names.clone_from(&self.names);
         let mut off = Vec::new();
-        for change in &self.changes {
+        for (place, change) in self.changes.iter().enumerate() {
+            let fields = self.last_word(place);
+            if fields.is_empty() {
+                continue;
+            }
             let (_, property) = property(change.way.property)?;
             let mut to = change.to.clone();
             match change.entry.as_ref().and_then(Key::entry) {
@@ -519,12 +556,39 @@ impl Sheet<'_> {
                 property,
                 change.way.property,
                 &change.to,
-                &change.fields,
+                &fields,
                 &found,
                 device,
             ));
         }
         Ok(off)
+    }
+
+    /// What of the change in this place still stands: every field that no later
+    /// one names for the same thing, and none at all of an entry that was taken
+    /// away in the end.
+    fn last_word(&self, place: usize) -> Fields {
+        let Some((change, later)) = self.changes[place..].split_first() else {
+            return Fields::new();
+        };
+        // What belongs to the whole device is one thing whatever the channel.
+        let of_device = |way: &Way| way.reads.iter().all(|op| op.service() == Service::Device);
+        let same = |other: &&Change| {
+            other.way == change.way
+                && other.entry == change.entry
+                && (other.entry.is_some()
+                    || other.to.channel == change.to.channel
+                    || of_device(change.way))
+        };
+        let later: Vec<&Change> = later.iter().filter(same).collect();
+        let thing = change.entry.as_ref().map(|entry| self.things.get(entry));
+        let gone = thing.is_some_and(|thing| thing.is_none_or(|thing| thing.is.is_none()));
+        if gone && !later.is_empty() {
+            return Fields::new();
+        }
+        let mut fields = change.fields.clone();
+        fields.retain(|field, _| !later.iter().any(|other| other.fields.contains_key(field)));
+        fields
     }
 
     /// The mark of the entry `before` wanted made at `place`: the first new
@@ -542,13 +606,14 @@ impl Sheet<'_> {
                 .collect()
         };
         let known = entries(before);
+        let marks: HashSet<&str> = known.iter().map(|(_, mark)| mark.as_str()).collect();
         let nth = known
             .iter()
             .filter(|(other, _)| *other >= NEW && *other < place)
             .count();
         entries(self)
             .into_iter()
-            .filter(|(_, mark)| !known.iter().any(|(_, old)| old == mark))
+            .filter(|(_, mark)| !marks.contains(mark.as_str()))
             .nth(nth)
             .map(|(_, mark)| mark)
     }
@@ -617,6 +682,7 @@ impl Sheet<'_> {
             told_by,
             is: was.clone(),
             was,
+            again: false,
         })
     }
 
@@ -643,6 +709,7 @@ impl Sheet<'_> {
             told_by,
             was: None,
             is: Some(is),
+            again: false,
         };
         self.things.insert(key, thing);
     }
@@ -659,7 +726,7 @@ impl Sheet<'_> {
         let all = self.ask(Op::GetVideoSources, Args::none()).await?;
         let all = lenses(&all.1);
         let lens = lens(&all, number)?;
-        let pictures: Vec<String> = self
+        let pictures: HashSet<String> = self
             .profiles()
             .await?
             .into_iter()
@@ -669,7 +736,7 @@ impl Sheet<'_> {
         // belongs. With one lens there is only one it can mean.
         let is_on = |entry: &Element| match entry.said(by) {
             Some(said) if said == picture || said == lens.name => true,
-            Some(said) => all.len() == 1 && !pictures.iter().any(|known| known == said),
+            Some(said) => all.len() == 1 && !pictures.contains(said),
             None => all.len() == 1,
         };
         let is_text = by == "VideoSourceConfigurationToken";

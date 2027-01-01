@@ -243,6 +243,16 @@ impl Property for Stream {
         } else if let Some(fps) = is.fps.filter(|_| other_codec) {
             fits("fps", fps, limits.fps.as_ref())?;
         }
+        // A codec that does not take what the old one had: said here, where a
+        // number can still be given, and not by the camera.
+        if other_codec {
+            if let Some(kbps) = is.kbps.flatten().filter(|_| !want.has("kbps")) {
+                fits("kbps", kbps.into(), limits.kbps.as_ref())?;
+            }
+            if let Some(every) = is.key_every.filter(|_| !want.has("key_every")) {
+                fits("key_every", every.into(), limits.key_every.as_ref())?;
+            }
+        }
         if want.has("kbps") {
             let kbps = match want.is_null("kbps") {
                 false => want

@@ -30,7 +30,10 @@ pub enum Unreadable {
     TooLong,
     #[error("the answer is nested deeper than {MAX_DEPTH} levels")]
     TooDeep,
-    #[error("the answer has more than {MAX_ELEMENTS} elements")]
+    #[error(
+        "the answer has more than {MAX_ELEMENTS} elements, or {MAX_ATTRIBUTES} attributes on one \
+         of them"
+    )]
     TooMany,
     #[error("the answer holds one text of more than {} KB", MAX_TEXT / 1024)]
     TextTooLong,

@@ -231,7 +231,9 @@ pub(crate) fn entry(reached: &Reached) -> Result<Address, Failure> {
 pub(crate) fn place(reached: &Reached, path: &str, door: Option<Door>) -> Result<Address, Failure> {
     let (tls, port) = door.map_or((reached.tls, reached.port), |door| (door.tls, door.port));
     let scheme = if tls { "https" } else { "http" };
-    Address::read(&format!("{scheme}://device{path}"))
+    // A number and not a name in the place of the host: an `@` in the path
+    // would make a login of what stands before it.
+    Address::read(&format!("{scheme}://127.0.0.1{path}"))
         .map(|address| address.on(scheme, &reached.host, port))
         .ok_or_else(|| {
             Failure::Unasked(crate::ask::Unasked::refused(

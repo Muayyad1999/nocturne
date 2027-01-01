@@ -155,14 +155,68 @@ fn broken(good: &[u8], dice: &mut Dice) -> Vec<u8> {
 
 /// Nothing an honest device sends takes longer, and nobody waits for one.
 fn soon<T>(what: &str, run: impl FnOnce() -> T) -> T {
+    within(5, what, run)
+}
+
+fn within<T>(seconds: u64, what: &str, run: impl FnOnce() -> T) -> T {
     let begun = Instant::now();
     let done = run();
     assert!(
-        begun.elapsed() < Duration::from_secs(5),
+        begun.elapsed() < Duration::from_secs(seconds),
         "{what}: {:?}",
         begun.elapsed()
     );
     done
+}
+
+/// As much as an answer may hold, and every one of it another: what looks at
+/// all of them for each of them would still be at it tomorrow.
+#[test]
+fn a_flood_of_different_names_costs_no_more_than_one_of_the_same() {
+    let children: String = (0..190_000).map(|n| format!("<n{n}/>")).collect();
+    let names = message(&format!(
+        "<tev:GetEventPropertiesResponse>{children}</tev:GetEventPropertiesResponse>"
+    ));
+    within(20, "names", || {
+        let told = answer(Op::GetEventProperties, &names).unwrap();
+        assert_eq!(told.as_object().unwrap().len(), 190_000);
+    });
+
+    let all: String = (0..50_000)
+        .map(|n| {
+            format!("<Profiles token=\"{n}\"><VideoEncoderConfiguration token=\"{n}\"/></Profiles>")
+        })
+        .collect();
+    let profiles = message(&format!(
+        "<trt:GetProfilesResponse>{all}</trt:GetProfilesResponse>"
+    ));
+    within(20, "profiles", || {
+        let told = answer(Op::GetProfiles, &profiles).unwrap();
+        let all: Vec<Profile> = serde_json::from_value(told).unwrap();
+        assert_eq!(all.len(), 50_000);
+        assert!(all[1].encoder.is_some());
+        assert!(soon("streams", || streams(&all, "0")).main.is_some());
+    });
+
+    // And it can go back: an object of a setting, or the marks of a pull point.
+    let spaces: String = (0..60_000)
+        .map(|n| format!("<a xmlns=\"u{n}\"/><b xmlns=\"u{n}\" c=\"1\"/>"))
+        .collect();
+    let hundred: String = (0..250)
+        .map(|n| format!(" xmlns:p{n}=\"s{n}\" a{n}=\"p{n}:x\""))
+        .collect();
+    let deep = (0..30).fold(String::from("<e/>").repeat(50_000), |inside, level| {
+        let hundred = hundred.replace("=\"s", &format!("=\"{}", ["s", "t"][level % 2]));
+        format!("<d{hundred}>{inside}</d>")
+    });
+    for (what, text) in [("namespaces", spaces), ("prefixes", deep)] {
+        let element = xml::read(format!("<x>{text}</x>").as_bytes()).unwrap();
+        let written = within(20, what, || xml::write(&element));
+        // All of them stand on the outermost one, and that is more than we read
+        // ourselves: such a device is refused when its object is to go back.
+        let again = xml::read(written.as_bytes());
+        assert_eq!(again.is_ok(), what == "prefixes", "{what}");
+    }
 }
 
 #[test]

@@ -108,6 +108,8 @@ pub struct State {
     pub answers: HashMap<Op, Said>,
     /// A question for news is held as long as it may be.
     pub holds: bool,
+    /// How long every answer takes.
+    pub takes: Duration,
     script: Option<Script>,
     pub secrets: HashMap<String, String>,
     pub asked: Vec<Asked>,
@@ -136,6 +138,7 @@ impl Camera {
                 gone: Duration::ZERO,
                 answers: HashMap::new(),
                 holds: false,
+                takes: Duration::ZERO,
                 script: None,
                 secrets: HashMap::new(),
                 asked: Vec::new(),
@@ -270,6 +273,7 @@ impl Call for Camera {
             now: camera_now,
         };
         state.asked.push(asked.clone());
+        state.gone += state.takes;
 
         // What whoever carries the questions has to do with such a device.
         if signed == "digest" && state.login == Login::Basic {
