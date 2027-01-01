@@ -1,0 +1,121 @@
+[
+ {
+  "name": "reads are in clear unless hiding is asked for",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "pub(crate) fn hidden_by_default() -> bool {\n    true",
+  "new": "pub(crate) fn hidden_by_default() -> bool {\n    false",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "runner.get in clear leaves no trace",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "                redact::audit_unredacted(&app, &run_id, method, holding);\n",
+  "new": "                let _ = (holding, method);\n",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "the search reads the clear text",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "return compare::search(&shown.results, &params.query, params.regex);",
+  "new": "return compare::search(\n                        &Stored::load(&app, &params.run_id)?.results,\n                        &params.query,\n                        params.regex,\n                    );",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "an export claims to be hidden and is not",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "let Stored { run, results } = clear.as_ref().unwrap_or(&shown);",
+  "new": "let stored = Stored::load(&app, &params.run_id)?;\n                let Stored { run, results } = clear.as_ref().unwrap_or(&stored);",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "the event carries the commands as they are",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "    redact::Hidden::everywhere(app).run(&mut run);\n    app.publish",
+  "new": "    let _ = &mut run;\n    app.publish",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "the job's log quotes the device",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "let told = redact::outcome(&app, &result).await;",
+  "new": "let _ = &app;\n                        let told = result.clone();",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "the comparison does not say that a password differs",
+  "file": "crates/nocturne-automation/src/compare.rs",
+  "old": "hidden_differs: hidden_differs(&diff),",
+  "new": "hidden_differs: false,",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "jobs of older versions are shown as stored",
+  "file": "crates/nocturne-app/src/jobs.rs",
+  "old": "        Some(show) => show(app, job),",
+  "new": "        Some(_) => job,",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "a command with a placeholder is sent",
+  "file": "crates/nocturne-automation/src/runner.rs",
+  "old": "    redact::refuse_placeholders(&commands)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "ansible's lines are written down as they come",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "let line = spoken.next(&line);",
+  "new": "let _ = &spoken;",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "a value is only hidden where a rule names it",
+  "file": "crates/nocturne-automation/src/redact.rs",
+  "old": "            known.in_printed(&mut output.output);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-automation --test secrets"
+ },
+ {
+  "name": "a new database is made as the umask says",
+  "file": "crates/nocturne-app/src/store/private.rs",
+  "old": "options.mode(0o600);",
+  "new": "options.mode(0o644);",
+  "test": "cargo test -p nocturne-app --lib store"
+ },
+ {
+  "name": "an older database stays readable for everybody",
+  "file": "crates/nocturne-app/src/store/private.rs",
+  "old": "    restrict_all(path);\n    // Through",
+  "new": "    // Through",
+  "test": "cargo test -p nocturne-app --lib store"
+ },
+ {
+  "name": "the copy of an upgrade is anybody's to read",
+  "file": "crates/nocturne-app/src/store.rs",
+  "old": "private::create(&partial)",
+  "new": "std::fs::File::create(&partial)",
+  "test": "cargo test -p nocturne-app --lib store"
+ },
+ {
+  "name": "the screen reads in clear again at every event",
+  "file": "ui/src/pages/automation/data.ts",
+  "old": "    staleTime: 'static',",
+  "new": "    staleTime: 0,",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ },
+ {
+  "name": "the clear text stays in memory",
+  "file": "ui/src/pages/automation/data.ts",
+  "old": "    gcTime: 0,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ },
+ {
+  "name": "a run with a marker in its command can be sent again",
+  "file": "ui/src/pages/automation/RunView.tsx",
+  "old": "const sendable = canBeSent(run.commands);",
+  "new": "const sendable = true;",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ }
+]
