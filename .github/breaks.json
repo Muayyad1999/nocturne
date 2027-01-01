@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the hour does not begin anew",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "kept.until = now_ms() + KEPT_MS;",
+  "new": "kept.until = kept.until.min(now_ms() + KEPT_MS);",
+  "test": "cargo test -p nocturne-places --lib -- shelf"
+ },
+ {
+  "name": "a name written small in the list is not found",
+  "file": "crates/nocturne-places/src/door/forget.rs",
+  "old": "let text = text.to_lowercase();\n                texts.iter()",
+  "new": "let text = text.to_owned();\n                texts.iter()",
+  "test": "cargo test -p nocturne-places --test places -- read"
+ }
+]
