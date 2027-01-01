@@ -497,31 +497,32 @@ menus:
 - menu: /queue type
   kind: queue-type
   key: [name]
+  numbered: [default, ethernet-default, wireless-default, synchronous-default, hotspot-default, pcq-upload-default, pcq-download-default, only-hardware-queue, multi-queue-ethernet-default, default-small]
   unfindable: [pcq-limit, pcq-total-limit]
   defaults: {pcq-burst-rate: '0', pcq-burst-threshold: '0', pcq-burst-time: 10s, pcq-classifier: '',
     pcq-dst-address-mask: '32', pcq-dst-address6-mask: '128', pcq-limit: 50KiB, pcq-rate: '0',
     pcq-src-address-mask: '32', pcq-src-address6-mask: '128', pcq-total-limit: 2000KiB}
   fixed:
-    - item: '0'
+    - item: default
       is: {kind: pfifo, name: default, pfifo-limit: '50'}
-    - item: '1'
+    - item: ethernet-default
       is: {kind: pfifo, name: ethernet-default, pfifo-limit: '50'}
-    - item: '2'
+    - item: wireless-default
       is: {kind: sfq, name: wireless-default, sfq-allot: '1514', sfq-perturb: '5'}
-    - item: '3'
+    - item: synchronous-default
       is: {kind: red, name: synchronous-default, red-avg-packet: '1000', red-burst: '20', red-limit: '60',
         red-max-threshold: '50', red-min-threshold: '10'}
-    - item: '4'
+    - item: hotspot-default
       is: {kind: sfq, name: hotspot-default, sfq-allot: '1514', sfq-perturb: '5'}
-    - item: '6'
+    - item: pcq-upload-default
       is: {kind: pcq, name: pcq-upload-default, pcq-classifier: src-address}
-    - item: '7'
+    - item: pcq-download-default
       is: {kind: pcq, name: pcq-download-default, pcq-classifier: dst-address}
-    - item: '8'
+    - item: only-hardware-queue
       is: {kind: none, name: only-hardware-queue}
-    - item: '9'
+    - item: multi-queue-ethernet-default
       is: {kind: mq-pfifo, mq-pfifo-limit: '50', name: multi-queue-ethernet-default}
-    - item: '10'
+    - item: default-small
       is: {kind: pfifo, name: default-small, pfifo-limit: '10'}
 - menu: /queue simple
   kind: queue
@@ -601,17 +602,18 @@ menus:
 - menu: /system logging action
   kind: log-action
   key: [name]
+  numbered: [memory, disk, echo, remote]
   defaults: {bsd-syslog: 'no', remote-port: '514', src-address: '0.0.0.0', syslog-facility: daemon,
     syslog-severity: auto, syslog-time-format: bsd-syslog}
   fixed:
-    - item: '0'
+    - item: memory
       is: {memory-lines: '1000', memory-stop-on-full: 'no', name: memory, target: memory}
-    - item: '1'
+    - item: disk
       is: {disk-file-count: '2', disk-file-name: log, disk-lines-per-file: '1000', disk-stop-on-full: 'no',
         name: disk, target: disk}
-    - item: '2'
+    - item: echo
       is: {name: echo, remember: 'yes', target: echo}
-    - item: '3'
+    - item: remote
       is: {name: remote, remote: '0.0.0.0', target: remote}
 - menu: /user group
   kind: user-group
@@ -1363,7 +1365,8 @@ menus:
 - menu: /snmp
   only: true
   defaults: {contact: '', location: '', src-address: '::', trap-community: public,
-    trap-generators: temp-exception, trap-target: '', trap-version: '1', vrf: main, engine-id: ''}
+    trap-generators: temp-exception, trap-target: '', trap-version: '1', vrf: main, engine-id: '',
+    enabled: 'no'}
 - menu: /system clock
   only: true
   defaults: {time-zone-autodetect: 'yes', time-zone-name: manual}
@@ -1427,8 +1430,8 @@ menus:
   defaults: {note: '', show-at-cli-login: 'no', show-at-login: 'yes'}
 - menu: /system ntp client
   only: true
-  defaults: {enabled: 'no', mode: unicast, servers: '192.0.2.123', vrf: main, primary-ntp: '0.0.0.0',
-    secondary-ntp: '0.0.0.0', server-dns-names: ''}
+  defaults: {enabled: 'no', mode: unicast, vrf: main, primary-ntp: '0.0.0.0', secondary-ntp: '0.0.0.0',
+    server-dns-names: ''}
 - menu: /system ntp server
   seen_on: '7'
   only: true

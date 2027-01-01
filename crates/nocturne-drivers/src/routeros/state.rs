@@ -225,8 +225,9 @@ impl Config {
                     }
                 }
                 Said::Set { item, properties } => {
-                    // `set` of something this text made itself belongs to it.
                     let data = known().menu(&menu);
+                    let item = &config.by_name(&data, item);
+                    // `set` of something this text made itself belongs to it.
                     if let [only] = config.found(&data, item).as_slice()
                         && let What::Item(known) = &mut config.entries[*only].what
                     {
@@ -244,6 +245,24 @@ impl Config {
             config.entries.push(Entry { id: 0, menu, what });
         }
         config
+    }
+
+    /// The number an export gives a built-in item is its place among all of
+    /// them at that moment, and another one as soon as something is added. Its
+    /// name stays.
+    fn by_name(&self, menu: &Menu, handle: &Handle) -> Handle {
+        let Handle::Word(word) = handle else {
+            return handle.clone();
+        };
+        let added = self
+            .of(&menu.menu)
+            .into_iter()
+            .filter(|at| self.item(*at).is_some_and(|item| item.handle.is_none()))
+            .count();
+        word.parse::<usize>()
+            .ok()
+            .and_then(|place| menu.numbered.get(place.checked_sub(added)?))
+            .map_or_else(|| handle.clone(), |name| Handle::Word(name.clone()))
     }
 
     /// Every entry on a line of its own.

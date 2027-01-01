@@ -4200,9 +4200,8 @@ end
         assert_eq!(
             result,
             Remediation {
-                commands: vec![],
-                warnings: vec![],
-                supported: true
+                supported: true,
+                ..Remediation::default()
             }
         );
     }
