@@ -283,6 +283,56 @@ async fn an_address_nothing_can_be_reached_at_is_not_given_for_a_neighbours() {
 }
 
 #[tokio::test]
+async fn of_several_addresses_the_one_a_neighbour_is_best_reached_at_is_given() {
+    const IPV4: &[u32] = &[1, 4];
+    const IPV6: &[u32] = &[2, 16];
+    let routed = [0x2001, 0xdb8, 0, 0, 0, 0, 0, 7];
+    let on_the_cable = [0xfe80, 0, 0, 0, 0, 0, 0, 7];
+    let octets = |words: [u32; 8]| words.map(|word| [word >> 8, word & 0xff]).concat();
+    let mut mib = switch();
+    for (port, addresses) in [
+        // Wherever in the table the best one is.
+        (
+            1,
+            vec![(IPV4, vec![10, 0, 30, 7]), (IPV4, vec![169, 254, 1, 1])],
+        ),
+        (2, vec![(IPV4, vec![10, 0, 30, 8]), (IPV6, octets(routed))]),
+        (
+            3,
+            vec![(IPV4, vec![169, 254, 1, 1]), (IPV6, octets(routed))],
+        ),
+        // One that is good on the cable alone is better than none.
+        (4, vec![(IPV6, octets(on_the_cable))]),
+    ] {
+        mib.neighbour(
+            &[0, port, 1],
+            &Announces {
+                address: "",
+                ..A_CAMERA
+            },
+        );
+        for (kind, address) in addresses {
+            let at = [&[0, port, 1], kind, &address].concat();
+            mib.cell(oids::LLDP_REM_MAN_ADDR_IF_SUBTYPE, &at, 2);
+        }
+    }
+    let setup = known_by_snmp(&mib).await;
+    setup.neighbors().await;
+    let rows = setup.stored("neighbors").await["rows"].clone();
+    let mut addresses: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["address"].as_str().unwrap())
+        .collect();
+    addresses.sort_unstable();
+    assert_eq!(
+        addresses,
+        ["10.0.30.7", "10.0.30.8", "2001:db8::7", "fe80::7"]
+    );
+}
+
+#[tokio::test]
 async fn a_neighbour_under_a_number_the_mib_does_not_have_is_counted_and_spoils_no_other() {
     let says = |name: &'static str, address: &'static str| Announces {
         mac: CAMERA,
