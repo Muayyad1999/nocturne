@@ -753,6 +753,17 @@ fn the_listings_two_real_versions_printed_are_read() {
         assert_eq!(entry.run_count, Some(0));
         assert_eq!(guard.due_in(&entry, &now, 51), Ok(due_in));
     }
+    // A long entry is wrapped, and may be in the middle of its date. What
+    // stands on the next line is no part of a date that is not there.
+    let now = at("2020-03-04 04:07:20");
+    for (printed, is) in [
+        ("2020-03-04 \n     04:08:02 \n", "2020-03-04 04:08:02"),
+        ("04:08:02 \n\n 10   name=\"nightly\"", "2020-03-04 04:08:02"),
+    ] {
+        let entry = format!(" 0   name=\"{NAME}\" run-count=0 next-run={printed}");
+        let entry = guard.read_entry(NAME, &entry, &now).unwrap().unwrap();
+        assert_eq!(entry.next_run.unwrap().seconds, seconds(is), "{printed:?}");
+    }
     for (answer, says) in [
         ("expected end of command (line 1 column 9)", "it answered"),
         ("time: 05:11:12\n", "has no date"),

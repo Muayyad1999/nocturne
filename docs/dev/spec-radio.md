@@ -2993,7 +2993,7 @@ radio:
     check: '/system scheduler print detail without-paging where name="{name}"'      # read-only
     armed:
       run_count: 'run-count=(\d+)'
-      next_run: 'next-run=(\S+( \d\S+)?)'
+      next_run: 'next-run=(\S+(?:\s+\d+:\S+)?)'   # a long entry may be wrapped between the two
       # version 7; version 6 in another year, on another day, today
       formats: ['%Y-%m-%d %H:%M:%S', '%b/%d/%Y %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']
     tolerance_s: 10

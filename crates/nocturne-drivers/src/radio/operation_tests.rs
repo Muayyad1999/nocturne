@@ -7,7 +7,6 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::render::Values;
 use super::section_tests::{BRIDGE, ROUTER, load, with};
 use super::*;
 use crate::model::{Radio, RadioRole};

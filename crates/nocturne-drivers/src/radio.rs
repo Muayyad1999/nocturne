@@ -54,7 +54,7 @@ pub(crate) use check::{check_section, warnings};
 pub use operation::{AllowedRow, DeviceInstant, GuardEntry, Heard, ScanEntry};
 pub use read::{OperationRows, Rows, read_operation, refused};
 pub(crate) use render::filled_in;
-pub use render::{render, values};
+pub use render::{Values, render, values};
 pub(crate) use rows::{capped, complete, listed, strip};
 pub use schema::*;
 

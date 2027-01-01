@@ -131,7 +131,7 @@ radio:
     check: '/system scheduler print detail without-paging where name="{name}"'
     armed:
       run_count: 'run-count=(\d+)'
-      next_run: 'next-run=(\S+( \S+)?)'
+      next_run: 'next-run=(\S+(?:\s+\d+:\S+)?)'
       formats: ['%Y-%m-%d %H:%M:%S', '%b/%d/%Y %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']
     tolerance_s: 10
     mark_read:
