@@ -4,7 +4,9 @@
 mod support;
 
 use nocturne_app::jobs::{self, JobState};
-use serde_json::json;
+use nocturne_app::testing::Lab;
+use nocturne_drivers::policy::DISRUPTIVE_REFUSAL;
+use serde_json::{Value, json};
 use support::{Events, audits, backup, backup_device, lab, load};
 
 #[tokio::test]
@@ -649,4 +651,137 @@ async fn a_backup_never_sends_a_command_the_device_type_does_not_call_read_only(
         );
     }
     assert!(seen.contains(&"show running-config".to_string()));
+}
+
+/// Give `AP1` a device type of its own: the lab's, with `config` as its
+/// `config:` keys. What starts with `radio` displays something, except that a
+/// scan takes the radio off the air: the scan is on both lists on purpose.
+/// The device would answer any of it; only the type's policy tells a read
+/// from the rest.
+async fn a_radio_that_reads_with(config: &str) -> Lab {
+    let lab = lab(&["AP1"]).await;
+    let yaml = format!(
+        "id: test_radio\nname: Test radio\nextends: test_ios\nconfig:\n  {config}\npolicy:\n  \
+         read_only_extra: ['^radio ']\n  disruptive: ['^radio scan\\b']\n"
+    );
+    nocturne_app::profiles::save(&lab.app, &yaml).expect("the radio's type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("AP1"), "profile": "test_radio"}),
+        )
+        .await
+        .expect("AP1 is a radio");
+    lab.fake("AP1").with(|state| {
+        for command in ["radio scan wlan1", "reload", "export compact"] {
+            state
+                .outputs
+                .insert(command.into(), "hostname AP1\n".into());
+        }
+    });
+    lab
+}
+
+/// Why the one device of `lab` could not be backed up.
+async fn why_it_failed(lab: &Lab) -> String {
+    let result = backup_device(lab, "AP1").await;
+    assert_eq!(result["backed_up"], 0, "{result}");
+    let failed = result["failed"].as_array().expect("failed");
+    assert_eq!(failed.len(), 1, "{result}");
+    failed[0]["error"].as_str().expect("why").to_string()
+}
+
+/// The coverage row of the one device of `lab`.
+async fn coverage(lab: &Lab) -> Value {
+    let rows = lab
+        .app
+        .rpc("config.devices", json!({}))
+        .await
+        .expect("coverage");
+    rows[0].clone()
+}
+
+#[tokio::test]
+async fn a_backup_whose_read_takes_the_radio_off_the_air_is_not_sent_to_the_read_only_list() {
+    let lab = a_radio_that_reads_with("running: radio scan wlan1").await;
+    let said = why_it_failed(&lab).await;
+    assert!(
+        said.contains(&format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}")),
+        "{said}"
+    );
+    assert!(
+        said.contains("Test radio")
+            && said.contains("policy.disruptive")
+            && said.contains("`config.running` needs another command"),
+        "it says what is wrong with the device type: {said}"
+    );
+    assert!(
+        !said.contains("read_only") && !said.contains("Add the command"),
+        "the disruptive list is tested first, so adding it there would not help: {said}"
+    );
+
+    let seen = lab.fake("AP1").seen();
+    assert!(
+        !seen.iter().any(|line| line.contains("scan")),
+        "the radio was sent it: {seen:?}"
+    );
+    // The screen that lists the devices says the same, and nothing was stored.
+    let row = coverage(&lab).await;
+    assert_eq!(row["last_error"], json!(said), "{row}");
+    assert!(row["running"].is_null() && row["versions"] == 0, "{row}");
+}
+
+#[tokio::test]
+async fn a_survey_named_as_the_startup_read_costs_the_startup_and_not_the_backup() {
+    let lab = a_radio_that_reads_with("startup: radio scan wlan1").await;
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    let result = job.result.clone().expect("a result");
+    assert_eq!(result["backed_up"], 1, "{result}");
+    let row = coverage(&lab).await;
+    assert!(
+        row["running"].is_object() && row["startup"].is_null(),
+        "{row}"
+    );
+    let said = job
+        .log
+        .iter()
+        .map(|line| line.message.clone())
+        .find(|message| message.contains(DISRUPTIVE_REFUSAL))
+        .expect("the log says why the startup-config is missing");
+    assert!(
+        said.contains("startup-config") && said.contains("`config.startup` needs another command"),
+        "{said}"
+    );
+    assert!(!said.contains("read_only"), "{said}");
+    let seen = lab.fake("AP1").seen();
+    assert!(
+        !seen.iter().any(|line| line.contains("scan")),
+        "the radio was sent it: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_backup_is_told_to_widen_the_read_only_list_only_where_that_helps() {
+    // Nobody has listed this one: adding it to the read-only list is the cure.
+    let lab = a_radio_that_reads_with("running: export compact").await;
+    let said = why_it_failed(&lab).await;
+    assert!(
+        said.contains("`export compact`")
+            && said.contains("Add the command to `policy.read_only` in the device type"),
+        "{said}"
+    );
+    assert!(!said.contains(DISRUPTIVE_REFUSAL), "{said}");
+
+    // This one is on the dangerous list, which is tested first as well.
+    let lab = a_radio_that_reads_with("running: reload").await;
+    let said = why_it_failed(&lab).await;
+    assert!(
+        said.contains("`reload` can take the device")
+            && said.contains("policy.dangerous")
+            && said.contains("`config.running` needs another command"),
+        "{said}"
+    );
+    assert!(!said.contains("read_only"), "{said}");
+    let seen = lab.fake("AP1").seen();
+    assert!(!seen.contains(&"reload".to_string()), "{seen:?}");
 }

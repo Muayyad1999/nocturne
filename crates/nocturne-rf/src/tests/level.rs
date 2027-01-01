@@ -13,6 +13,7 @@ const LIN: &[(f64, u64, f64)] = &[
     (-20.0, 0x3f84_7ae1_47ae_147b, 0.01),
     (3.0, 0x3fff_ec98_2d5b_b8af, 1.995_262_314_968_879_5),
     (-3.0, 0x3fe0_09b9_cf33_4252, 0.501_187_233_627_272_2),
+    (0.3, 0x3ff1_24f1_6d50_7359, 1.071_519_305_237_606_4),
     (0.5, 0x3ff1_f3c9_9f6b_c436, 1.122_018_454_301_963_3),
     (2.5, 0x3ffc_73d5_1c54_470d, 1.778_279_410_038_922_8),
     (6.020_599_913_279_624, 0x4010_0000_0000_0000, 4.0),
@@ -33,6 +34,9 @@ const LIN: &[(f64, u64, f64)] = &[
     (1e-9, 0x3ff0_0000_000f_d2c0, 1.000_000_000_230_258_5),
     (300.0, 0x4629_3e59_39a0_8cea, 1e30),
     (-300.0, 0x39b4_484b_feeb_c2a0, 1e-30),
+    // Two whose last bit rests on the last term of the series.
+    (0.898_927, 0x3ff3_adef_9f20_2d41, 1.229_964_849_076_012_4),
+    (0.920_23, 0x3ff3_c6b5_73d3_3127, 1.236_012_890_282_902),
 ];
 
 /// `db`, the same way.
@@ -52,6 +56,16 @@ const DB: &[(f64, u64, f64)] = &[
     (0.5, 0xc008_1518_24c7_587f, -3.010_299_956_639_812),
     (5e6, 0x4050_bf57_3ed9_c53c, 66.989_700_043_360_19),
     (1.5, 0x3ffc_2cb2_ae38_e5fa, 1.760_912_590_556_812_4),
+    (1.76, 0x4003_a419_74b1_3d24, 2.455_126_678_141_498_4),
+    (66.0, 0x4032_3208_5047_dfe4, 18.195_439_355_418_685),
+    (111.0, 0x4034_7406_de0c_75c0, 20.453_229_787_866_576),
+    (0.17, 0xc01e_c833_fac3_4605, -7.695_510_786_217_261),
+    (0.794_328_234_724_281_5, 0xbff0_0000_0000_0000, -1.0),
+    // Whole decibels are whole.
+    (1.258_925_411_794_167_3, 0x3ff0_0000_0000_0000, 1.0),
+    (1.584_893_192_461_113_4, 0x4000_0000_0000_0000, 2.0),
+    (1.995_262_314_968_879_5, 0x4008_0000_0000_0000, 3.0),
+    (5.011_872_336_272_723, 0x401c_0000_0000_0000, 7.0),
     (7.943_282_347_242_815e-11, 0xc059_4000_0000_0000, -101.0),
     (3.162_277_660_168_379_5, 0x4014_0000_0000_0000, 5.0),
     (12_345.678, 0x4044_7523_9e0a_4945, 40.915_149_455_092_01),
@@ -66,6 +80,8 @@ const DB: &[(f64, u64, f64)] = &[
     (1e-300, 0xc0a7_7000_0000_0000, -3000.0),
     (1e300, 0x40a7_7000_0000_0000, 3000.0),
     (5e-324, 0xc0a9_421f_d293_1451, -3_233.062_153_431_158),
+    // One whose last bit rests on the last term of the series.
+    (1.257_33, 0x3fef_d2e2_85ab_61a2, 0.994_492_779_801_522_4),
 ];
 
 /// How many doubles apart two finite figures of one sign are.
@@ -101,11 +117,15 @@ fn lin_and_db_give_the_same_bits_on_every_platform() {
     }
 
     // Whole decades are exact both ways, as far as a double holds a power of
-    // ten exactly, and to the nearest double beyond.
-    for k in -22..=22 {
+    // ten exactly. Beyond, over the whole range of a double in full
+    // precision, `db` still is, and `lin` is within three units in the last
+    // place.
+    for k in -307..=308 {
         let decade: f64 = format!("1e{k}").parse().unwrap();
-        assert_eq!(lin(f64::from(10 * k)), decade, "lin({})", 10 * k);
         assert_eq!(db(decade), f64::from(10 * k), "db(1e{k})");
+        let apart = ulps_apart(lin(f64::from(10 * k)), decade);
+        let most = if (-22..=22).contains(&k) { 0 } else { 3 };
+        assert!(apart <= most, "lin({}) is {apart} away", 10 * k);
     }
 
     // The edges.
