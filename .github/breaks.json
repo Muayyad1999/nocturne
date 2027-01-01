@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a letter a device drops goes into a command",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "        && value.is_ascii()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a part in brackets is not looked at",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "HirKind::Capture(group) => may_hold(&group.sub, ch),",
+  "new": "HirKind::Capture(_) => false,",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a class is taken for its first range",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "class\n            .iter()\n            .any(|range| (range.start()",
+  "new": "class\n            .iter()\n            .take(1)\n            .any(|range| (range.start()",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a star outside quotes means nothing",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "#=?*!~\";",
+  "new": "#=?\";",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a body that only names itself counts as removed",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": " && disarm.any(|disarm| disarm == line.trim())",
+  "new": " && disarm.next().is_some()",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "any entry may be taken for a leftover",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "            (\"leftover.name\", &guard.leftover.name),\n            (\"line\", &guard.line),",
+  "new": "            (\"line\", &guard.line),",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "any line may be taken for a revert",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "            (\"leftover.name\", &guard.leftover.name),\n            (\"line\", &guard.line),",
+  "new": "            (\"leftover.name\", &guard.leftover.name),",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a clock without a time loads",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if guard.clock.fields.is_empty() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "the escape character needs no rule",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "(!said).then_some((from, to, put))",
+  "new": "(!said && from.is_empty()).then_some((from, to, put))",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a survey may be named twice",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "                    .any(|before| before.id == survey.id)",
+  "new": "                    .any(|before| before.id == survey.id && false)",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a guard nobody described counts as checked",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": ".is_none_or(|guard| role == RadioRole::Other || guard.unverified.contains(&role))",
+  "new": ".is_some_and(|guard| role == RadioRole::Other || guard.unverified.contains(&role))",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ },
+ {
+  "name": "a mode read later gives no role",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "        // A step after the listing may have read the mode.\n        set_role(stack, row);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib radio::"
+ }
+]
