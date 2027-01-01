@@ -55,7 +55,16 @@ clock; this crate gives it a life: real-time ticking, consoles as
   changed each of the four times it had been loaded is not started
   (`conflict`, saying to start it again once the changes are done), and keeps
   every change. If the lab was deleted meanwhile, the start ends in
-  `not_found` and leaves neither a running lab nor a device.
+  `not_found` and leaves neither a running lab nor a device. A node that is
+  renamed takes its inventory device along under the same lock, so a start
+  never finds the one without the other and replaces the device.
+* **Stopping a lab that is being started** (`starting: true` in `labs.get` and
+  `labs.list`) ends the start: what it had loaded is thrown away, and it, and
+  every other start of the lab that waited for it, answers `cancelled`, "the
+  lab `X` was stopped while it was being started". A start nobody waits for
+  any more (the client went away) ends as well. `labs.changed` says
+  `starting` when the loading begins and `not_started` when it ended without
+  a running lab. On the page the button is Stop from the first to the last.
 * **Who starts a stopped lab.** Whoever asks one of its devices for a
   console, and the monitor does so once a minute for every device it
   watches. A lab with a switch or a router in it therefore does not stay
@@ -144,14 +153,14 @@ clock; this crate gives it a life: real-time ticking, consoles as
 
 | Method | Params → Result |
 |---|---|
-| `labs.list` | → `[{id, name, description, nodes, devices, links, running, updated_at, example?}]`: `devices` is how many of the nodes are inventory devices, `example` the id of the example it was made from |
+| `labs.list` | → `[{id, name, description, nodes, devices, links, running, starting, updated_at, example?}]`: `devices` is how many of the nodes are inventory devices, `example` the id of the example it was made from |
 | `labs.create` | `{name, example?: id, first_read?: false}` → `LabView` (examples from `nocturne_netsim::examples()`; `demo` = `demo_campus()`). With `first_read` its devices are read and backed up once, when it runs for the first time |
-| `labs.get` | `{id}` → `LabView {id, name, description, running, speed, sim_time, snapshot: LabSnapshot, ports: {node_name: {free: [interface], total, console}}, devices: {node_name: device_id}, unsaved_nodes: [..], capture: bool, copies: {node_name: CopyOf}, login: {credential_id, credential, username} \| null}`; `sim_time` in microseconds since the start; `CopyOf` = `{device_id, device, made_at, config_lines, accepted, missing: [words], opened: [line]}` |
+| `labs.get` | `{id}` → `LabView {id, name, description, running, starting, speed, sim_time, snapshot: LabSnapshot, ports: {node_name: {free: [interface], total, console}}, devices: {node_name: device_id}, unsaved_nodes: [..], capture: bool, copies: {node_name: CopyOf}, login: {credential_id, credential, username} \| null}`; `sim_time` in microseconds since the start; `CopyOf` = `{device_id, device, made_at, config_lines, accepted, missing: [words], opened: [line]}` |
 | `labs.update` | `{id, name?, description?, notes?}` |
 | `labs.delete {id}` / `labs.duplicate {id, name}` | `{deleted, devices_removed, credential_removed}` / `LabView`. The login made for a designed lab goes from the vault with the last lab that uses it |
 | `labs.import` | `{name?, spec: LabSpec | text (JSON or YAML)}` → `LabView`; validation errors name the node/link; a file whose configurations hold redaction placeholders (`<secret:…>`) is refused, naming the nodes and lines — see *Secrets* |
 | `labs.export` | `{id, format: json|yaml, redact?: true}` → `{text, redacted}` (a `LabSpec`, shareable, with `source_profiles: [..]` beside it when the lab is a twin or a copy of one; every node's `startup_config` redacted unless `redact: false`, which is audited — see *Secrets*) |
-| `labs.start` / `labs.stop` / `labs.speed {id, speed}` / `labs.reset {id}` (reboot every node from its startup-config) | `labs.start` and `labs.reset` → `LabView`; `labs.stop` → `{id, running, unsaved_nodes}`; `labs.speed` → `{id, speed}`. While a reset runs, see *While a lab is being reset* above |
+| `labs.start` / `labs.stop` / `labs.speed {id, speed}` / `labs.reset {id}` (reboot every node from its startup-config) | `labs.start` and `labs.reset` → `LabView`; `labs.stop` → `{id, running, unsaved_nodes}`, also for a lab that is still being started; `labs.speed` → `{id, speed}`. While a reset runs, see *While a lab is being reset* above |
 | `labs.catalog` | → `[ModelInfo]` |
 | `labs.examples` | → `[{id, name, description, nodes, devices, not_devices: [node], teaches}]`: how many of its nodes become devices, and which do not |
 | `labs.node.add` | `{lab_id, model, name?, x, y}` → `NodeView` |
@@ -179,7 +188,7 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.twin.preview` | `{device_ids}` → `[{device_id, device, os, copy, signs_in, reason}]` — what `labs.twin` would do with each, and what would come of it; reads no device; see *Before the press* |
 
 Events (contract): `labs.changed {lab_id, reason: created|updated|deleted|
-started|stopped|topology|node|config}`, `labs.tick {lab_id, sim_time,
+starting|not_started|started|stopped|topology|node|config}`, `labs.tick {lab_id, sim_time,
 links?: [{id, up, a_light, b_light, bps_ab, bps_ba}]}` (≤ 4 per second per
 running lab while a light or a rate changes, with every cable in `links`;
 otherwise about once a second for the clock alone, without `links`; none
@@ -442,8 +451,11 @@ for it; two starts of one lab make one running lab; a lab being loaded
 counts against the limit; what is drawn while a lab is being started is in
 the lab that runs and in its record; a lab that is only tidied meanwhile is
 loaded once; a start ends although somebody goes on drawing; a lab deleted
-while it is being started does not run and leaves no device; a start gives up
-when the application closes; the campus reset twice, side by side, ends in
+while it is being started does not run and leaves no device; a lab stopped
+while it is being started does not run, neither for who started it nor for who
+waited, and the next start is not stopped by it; a start gives up when nobody
+waits for it and when the application closes; a node renamed while a start
+ends keeps its device; the campus reset twice, side by side, ends in
 the same state (clock, canvas, every device's tables). The sliced settle
 against one long settle, from six phases of a slice, loaded and rebooted
 with a console on every device. Capture across the sequence-number wrap

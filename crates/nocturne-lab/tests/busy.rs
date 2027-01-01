@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use nocturne_app::connect::{self, CliOptions, OpenOptions};
-use nocturne_app::{App, AppResult, inventory};
+use nocturne_app::{App, AppResult, Event, inventory};
 use nocturne_transport::{Connection, Output};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -641,6 +641,113 @@ async fn a_lab_deleted_while_it_is_being_started_neither_runs_nor_leaves_a_devic
     assert_eq!(err.code, "not_found", "{err:?}");
     let left = app.rpc("devices.list", json!({})).await.unwrap();
     assert!(!left.to_string().contains("Ring/"), "{left}");
+}
+
+/// Wait until the lab says that it is being started.
+async fn until_being_started(app: &App, lab: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let view = app.rpc("labs.get", json!({ "id": lab })).await.unwrap();
+        assert_eq!(view["running"], false, "it ran before anybody saw it start");
+        if view["starting"] == true {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the lab never began to start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The reasons of the `labs.changed` that were published for a lab.
+fn reasons(events: &mut tokio::sync::broadcast::Receiver<Event>, lab: &str) -> Vec<String> {
+    let mut reasons = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if event.topic == "labs.changed" && event.payload["lab_id"] == lab {
+            reasons.push(event.payload["reason"].as_str().unwrap().to_string());
+        }
+    }
+    reasons
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lab_stopped_while_it_is_being_started_does_not_run() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let devices = app.rpc("devices.list", json!({})).await.unwrap();
+    let mut events = app.subscribe();
+
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    until_being_started(&app, &ring).await;
+    let list = app.rpc("labs.list", Value::Null).await.unwrap();
+    assert_eq!(list[0]["starting"], true, "{list}");
+    // Somebody else wants it too (the monitor, a console), and waits.
+    let waiting = ask(&app, "labs.start", json!({ "id": ring }));
+    std::thread::sleep(HEAD_START);
+    let stop = ask(&app, "labs.stop", json!({ "id": ring })).await.unwrap();
+    assert_eq!(
+        stop.result.as_ref().expect("it is stopped")["running"],
+        false
+    );
+
+    let start = start.await.unwrap();
+    for start in [&start, &waiting.await.unwrap()] {
+        let err = start.result.as_ref().expect_err("a stopped lab runs");
+        assert_eq!(err.code, "cancelled", "{err:?}");
+        assert_eq!(
+            err.message,
+            "the lab `Ring` was stopped while it was being started"
+        );
+    }
+    let view = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(view["running"], false);
+    assert_eq!(view["starting"], false);
+    assert_eq!(reasons(&mut events, &ring), ["starting", "not_started"]);
+    let left = app.rpc("devices.list", json!({})).await.unwrap();
+    assert_eq!(
+        left.as_array().unwrap().len(),
+        devices.as_array().unwrap().len()
+    );
+    let audit = app.rpc("audit.list", json!({ "limit": 20 })).await.unwrap();
+    assert!(
+        audit
+            .to_string()
+            .contains("Stopped lab `Ring` while it was being started"),
+        "{audit}"
+    );
+
+    // A stop is for the start there was, not for the next one.
+    let again = ask(&app, "labs.start", json!({ "id": ring }))
+        .await
+        .unwrap();
+    let view = again.result.as_ref().expect("it starts when asked again");
+    assert_eq!(
+        (&view["running"], &view["starting"]),
+        (&json!(true), &json!(false))
+    );
+    // And it gave up rather than loading on for nobody.
+    assert!(
+        (start.at - stop.at) * 2 < again.took(),
+        "the start answered {:?} after the stop; a whole one takes {:?}",
+        start.at - stop.at,
+        again.took()
+    );
+}
+
+/// A client that closes its window ends its request, and nobody is left whom
+/// the start could answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_nobody_waits_for_any_more_is_over_and_says_so() {
+    let app = app();
+    fast_ticks(&app).await;
+    let ring = id_of(&import_ring(&app, "Ring", RING).await);
+    let mut events = app.subscribe();
+    let start = ask(&app, "labs.start", json!({ "id": ring }));
+    until_being_started(&app, &ring).await;
+    start.abort();
+    assert!(start.await.is_err_and(|err| err.is_cancelled()));
+    let view = app.rpc("labs.get", json!({ "id": ring })).await.unwrap();
+    assert_eq!(view["starting"], false);
+    assert_eq!(reasons(&mut events, &ring), ["starting", "not_started"]);
 }
 
 /// A start that has to load the lab again each time somebody moves a device
