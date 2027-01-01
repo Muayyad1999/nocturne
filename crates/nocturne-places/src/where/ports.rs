@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nocturne_cabling::ident::{Names, Ref, RefKind, Side, fold, port_key};
+use nocturne_cabling::ident::{Names, Ref, RefKind, Side, fold, in_order, port_key};
 use nocturne_cabling::model::{GearKind, GearState};
 use nocturne_cabling::rules::{Heard, leads_on};
 use nocturne_drivers::ifname;
@@ -266,6 +266,8 @@ impl<'a> Basis<'a> {
                 None => all.push(held),
             }
         }
+        // The map has them in no order, and the same question has one answer.
+        all.sort_by_cached_key(|held| (in_order(&held.device.name), in_order(&held.key)));
         all
     }
 

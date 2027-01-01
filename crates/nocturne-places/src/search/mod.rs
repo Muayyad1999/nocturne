@@ -383,7 +383,12 @@ fn written(view: &View<'_>, of: Ref, matched: Matched) -> Hit {
     let line = match of.kind() {
         RefKind::Place => {
             let path: Vec<String> = view.path(&of).iter().map(|at| view.name(at)).collect();
-            path.join(" / ")
+            if path.is_empty() {
+                // Nothing is above it, so that is all there is to say.
+                view.place(&of).map_or("", |place| place.kind.a()).into()
+            } else {
+                path.join(" / ")
+            }
         }
         RefKind::Cable => view
             .cable(&of)

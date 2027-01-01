@@ -65,6 +65,7 @@ async fn every_method_in_the_specification_is_registered() {
         "ipam.address.reserve",
         "ipam.address.get",
         "ipam.search",
+        "ipam.names",
         "ipam.sync",
         "ipam.reconcile",
         "ipam.learn",

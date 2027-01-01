@@ -18,6 +18,8 @@ const LATEST: Duration = Duration::from_secs(5);
 /// What was put off comes back by itself.
 const LOOK_AGAIN: Duration = Duration::from_secs(600);
 
+const NOT_KNOWN: &str = "what there is to review could not be worked out";
+
 /// What is open, with the places it is about.
 type Open = BTreeMap<String, Vec<String>>;
 
@@ -26,7 +28,12 @@ pub(super) fn init(builder: &mut AppBuilder) {
         // Subscribed here and not in the task: what happens until it first
         // runs is waited for, not missed.
         let events = app.subscribe();
-        app.spawn("places.review", follow(app.clone(), events));
+        // And from what was so then: a difference that comes before the first
+        // look would else be taken for one that had always been there.
+        let before = open(app)
+            .inspect_err(|err| tracing::warn!("{NOT_KNOWN}: {err}"))
+            .ok();
+        app.spawn("places.review", follow(app.clone(), events, before));
     });
 }
 
@@ -45,15 +52,12 @@ fn open(app: &App) -> AppResult<Open> {
         .collect())
 }
 
-async fn follow(app: App, mut events: tokio::sync::broadcast::Receiver<nocturne_app::Event>) {
+async fn follow(
+    app: App,
+    mut events: tokio::sync::broadcast::Receiver<nocturne_app::Event>,
+    mut before: Option<Open>,
+) {
     let shutdown = app.shutdown_token();
-    let mut before = match open(&app) {
-        Ok(open) => Some(open),
-        Err(err) => {
-            tracing::warn!("what there is to review could not be worked out: {err}");
-            None
-        }
-    };
     loop {
         tokio::select! {
             () = shutdown.cancelled() => return,
@@ -80,7 +84,7 @@ async fn follow(app: App, mut events: tokio::sync::broadcast::Receiver<nocturne_
         let now = match open(&app) {
             Ok(open) => open,
             Err(err) => {
-                tracing::warn!("what there is to review could not be worked out: {err}");
+                tracing::warn!("{NOT_KNOWN}: {err}");
                 continue;
             }
         };

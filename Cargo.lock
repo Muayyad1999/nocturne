@@ -4162,7 +4162,6 @@ dependencies = [
  "nocturne-app",
  "nocturne-cabling",
  "nocturne-drivers",
- "nocturne-tools",
  "parking_lot",
  "pretty_assertions",
  "rusqlite",

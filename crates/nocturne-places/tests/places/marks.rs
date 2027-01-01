@@ -27,7 +27,7 @@ async fn every_method_has_a_mark_and_every_mark_a_method() {
     for mark in &marks {
         let writes = matches!(
             mark.method,
-            "places.set" | "places.undo" | "places.forget" | "places.secret.set"
+            "places.set" | "places.undo" | "places.forget" | "places.secret.set" | "review.settle"
         );
         if writes {
             assert!(
@@ -46,7 +46,7 @@ async fn every_method_has_a_mark_and_every_mark_a_method() {
     for mark in &marks {
         if matches!(
             mark.method,
-            "places.undo" | "places.forget" | "places.contacts" | "places.mine"
+            "places.undo" | "places.forget" | "places.contacts" | "places.mine" | "review.settle"
         ) || mark.method.starts_with("places.secret")
         {
             assert!(

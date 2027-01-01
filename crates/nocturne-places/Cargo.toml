@@ -11,8 +11,6 @@ publish.workspace = true
 nocturne-app.workspace = true
 nocturne-cabling.workspace = true
 nocturne-drivers.workspace = true
-# Who made a network card, where nobody has a name for what it is in.
-nocturne-tools.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
