@@ -158,6 +158,9 @@ pub struct CliSession {
     last_sent: String,
     /// What the device showed before its first prompt (banner, message of the day).
     login_screen: String,
+    /// What Enter is on this device, when that is known before its type is:
+    /// it goes before the `cli.newline` of the profile in use.
+    enter: Option<String>,
 }
 
 impl CliSession {
@@ -168,6 +171,19 @@ impl CliSession {
         credentials: &Credentials,
         options: &SessionOptions,
         tap: Option<UnboundedSender<Transcript>>,
+    ) -> Result<CliSession, DriverError> {
+        CliSession::start_with(channel, platform, credentials, options, tap, None).await
+    }
+
+    /// [`CliSession::start`] on a device whose Enter is known to be `enter`
+    /// although its type is not settled yet.
+    pub(crate) async fn start_with(
+        channel: Box<dyn Channel>,
+        platform: Arc<Platform>,
+        credentials: &Credentials,
+        options: &SessionOptions,
+        tap: Option<UnboundedSender<Transcript>>,
+        enter: Option<String>,
     ) -> Result<CliSession, DriverError> {
         let mut session = CliSession {
             channel,
@@ -180,6 +196,7 @@ impl CliSession {
             warnings: Vec::new(),
             last_sent: String::new(),
             login_screen: String::new(),
+            enter,
         };
         session.login(credentials, options.login_timeout).await?;
         session.prepare(credentials, options).await?;
@@ -233,6 +250,7 @@ impl CliSession {
     ) -> Result<(), DriverError> {
         let previous = std::mem::replace(&mut self.platform, platform);
         let previous_host = std::mem::take(&mut self.host);
+        let previous_enter = self.enter.take();
         let wait = self.default_timeout().min(options.login_timeout);
         match self.sync_within(wait).await {
             Ok(()) => {}
@@ -249,6 +267,7 @@ impl CliSession {
                 };
                 let wanted = std::mem::replace(&mut self.platform, previous);
                 self.host = previous_host;
+                self.enter = previous_enter;
                 return Err(match err {
                     DriverError::Timeout { seconds, .. } => DriverError::Timeout {
                         waiting_for: format!(
@@ -274,7 +293,7 @@ impl CliSession {
     async fn sync_within(&mut self, wait: Duration) -> Result<(), DriverError> {
         self.drain().await;
         self.screen.clear_current_line();
-        let newline = self.platform.profile.cli.newline.clone();
+        let newline = self.newline();
         self.send_raw(newline.as_bytes()).await?;
         let seen = self
             .expect(
@@ -484,6 +503,17 @@ impl CliSession {
         }
     }
 
+    /// From now on Enter is `enter`, until the session is bound to another profile.
+    pub(crate) fn set_enter(&mut self, enter: Option<String>) {
+        self.enter = enter;
+    }
+
+    fn newline(&self) -> String {
+        self.enter
+            .clone()
+            .unwrap_or_else(|| self.platform.profile.cli.newline.clone())
+    }
+
     fn default_timeout(&self) -> Duration {
         Duration::from_secs(self.platform.profile.cli.timeout_s.clamp(1, 3600))
     }
@@ -617,7 +647,7 @@ impl CliSession {
                     }
                     // Consoles and some Telnet servers wait for a keypress before showing anything.
                     nudges += 1;
-                    let newline = platform.profile.cli.newline.clone();
+                    let newline = self.newline();
                     self.send_raw(newline.as_bytes()).await?;
                 }
                 Err(DriverError::Closed { partial, .. }) => {
@@ -731,7 +761,7 @@ impl CliSession {
             // prompt that comes before the command's echo is complete counts
             // only once the device has nothing to add; a session that breaks
             // just then is for the next command to report.
-            if echo_unfinished(&lines, command, &prompt)
+            if echo_unfinished(&lines, command, &prompt, &self.platform)
                 && matches!(
                     self.more_arrives(SETTLE, "running a command").await,
                     Ok(true)
@@ -740,7 +770,7 @@ impl CliSession {
                 continue;
             }
             self.adopt_prompt(&seen.line, false);
-            return Ok(strip_echo(lines, command, &prompt));
+            return Ok(strip_echo(lines, command, &prompt, &self.platform));
         }
     }
 
@@ -947,7 +977,7 @@ impl CliSession {
         if !secret {
             self.last_sent = text.to_string();
         }
-        let newline = self.platform.profile.cli.newline.clone();
+        let newline = self.newline();
         // A multi-line command (a banner) is sent with the platform's own line ending.
         let mut payload = text.replace("\r\n", "\n").replace('\n', &newline);
         payload.push_str(&newline);
@@ -998,12 +1028,17 @@ enum Echo {
 /// editor that shows all of it over several rows and another that shows only
 /// what is around the cursor, which after the last character is the end.
 /// White space is left out of the comparison because a space at the margin is
-/// lost when the row is trimmed.
-fn find_echo(lines: &[String], sent: &str, prompt: &str) -> Echo {
+/// lost when the row is trimmed. A log message that broke into the typing
+/// (`platform` knows them) is passed over: on a console it can come at any
+/// character, and the device then goes on with the command or draws it anew.
+fn find_echo(lines: &[String], sent: &str, prompt: &str, platform: &Platform) -> Echo {
     let squeeze = |text: &str| text.split_whitespace().collect::<String>();
     let (wanted, prompt) = (squeeze(sent), squeeze(prompt));
     let mut drawn = String::new();
     for (index, line) in lines.iter().enumerate() {
+        if platform.is_unsolicited(line) {
+            continue;
+        }
         let row = squeeze(line);
         // The prompt in front means the device began to draw the line anew.
         let after_prompt = Some(prompt.as_str())
@@ -1013,19 +1048,23 @@ fn find_echo(lines: &[String], sent: &str, prompt: &str) -> Echo {
         if (index == 0 || after_prompt.is_some()) && line.contains(sent) {
             return Echo::Complete(index + 1);
         }
-        if let Some(rest) = after_prompt {
-            drawn.clear();
-            let tail = rest
-                .chars()
-                .rev()
-                .zip(wanted.chars().rev())
-                .take_while(|(shown, typed)| shown == typed)
-                .count();
-            if tail >= ECHO_TAIL {
-                return Echo::Complete(index + 1);
-            }
+        let shown = after_prompt.unwrap_or(&row);
+        let tail = shown
+            .chars()
+            .rev()
+            .zip(wanted.chars().rev())
+            .take_while(|(shown, typed)| shown == typed)
+            .count();
+        // IOS goes back with backspaces and leaves its prompt alone, so there
+        // it is the first line, and all of it but the `$` for what is cut off.
+        let cut = after_prompt.is_some() || (index == 0 && shown.chars().count() <= tail + 1);
+        if cut && tail >= ECHO_TAIL {
+            return Echo::Complete(index + 1);
         }
-        drawn.push_str(after_prompt.unwrap_or(&row));
+        if after_prompt.is_some() {
+            drawn.clear();
+        }
+        drawn.push_str(shown);
         if drawn == wanted {
             return Echo::Complete(index + 1);
         }
@@ -1037,10 +1076,10 @@ fn find_echo(lines: &[String], sent: &str, prompt: &str) -> Echo {
 }
 
 /// Whether the device may still be drawing the command it was sent.
-fn echo_unfinished(lines: &[String], command: &str, prompt: &str) -> bool {
+fn echo_unfinished(lines: &[String], command: &str, prompt: &str, platform: &Platform) -> bool {
     let mut at = 0;
     for sent in command.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        match find_echo(&lines[at..], sent, prompt) {
+        match find_echo(&lines[at..], sent, prompt, platform) {
             Echo::Complete(rows) => at += rows,
             Echo::Unfinished => return true,
             Echo::Absent => return false,
@@ -1051,7 +1090,7 @@ fn echo_unfinished(lines: &[String], command: &str, prompt: &str) -> bool {
 
 /// Remove the device's echo of the command from the head of the output.
 /// `prompt` is the one the command was typed at.
-fn strip_echo(mut lines: Vec<String>, command: &str, prompt: &str) -> String {
+fn strip_echo(mut lines: Vec<String>, command: &str, prompt: &str, platform: &Platform) -> String {
     let sent: Vec<&str> = command
         .lines()
         .map(str::trim)
@@ -1059,7 +1098,7 @@ fn strip_echo(mut lines: Vec<String>, command: &str, prompt: &str) -> String {
         .collect();
     let mut drop = 0;
     for expected in &sent {
-        match find_echo(&lines[drop..], expected, prompt) {
+        match find_echo(&lines[drop..], expected, prompt, platform) {
             Echo::Complete(rows) => drop += rows,
             Echo::Unfinished | Echo::Absent => break,
         }
@@ -1973,6 +2012,205 @@ mod tests {
         }
     }
 
+    /// A device that shows its prompt and then answers each line by the script.
+    struct Canned {
+        answers: Vec<(String, Vec<String>)>,
+        typed: String,
+        outbox: std::collections::VecDeque<String>,
+    }
+
+    impl Canned {
+        /// `answers` holds, per text typed, what arrives one packet after the other.
+        async fn session(
+            platform: Arc<Platform>,
+            prompt: &str,
+            answers: &[(&str, &[&str])],
+        ) -> CliSession {
+            let device = Canned {
+                answers: answers
+                    .iter()
+                    .map(|(typed, packets)| {
+                        (
+                            typed.to_string(),
+                            packets.iter().map(|text| text.to_string()).collect(),
+                        )
+                    })
+                    .collect(),
+                typed: String::new(),
+                outbox: [prompt.to_string()].into(),
+            };
+            let options = SessionOptions {
+                enable: false,
+                init: false,
+                ..SessionOptions::default()
+            };
+            CliSession::start(Box::new(device), platform, &credentials(), &options, None)
+                .await
+                .unwrap()
+        }
+    }
+
+    #[async_trait]
+    impl Channel for Canned {
+        async fn send(&mut self, data: &[u8]) -> Result<(), String> {
+            self.typed
+                .push_str(&String::from_utf8_lossy(data).replace('\r', "\n"));
+            if let Some((_, packets)) = self
+                .answers
+                .iter()
+                .find(|(typed, _)| self.typed == format!("{typed}\n"))
+            {
+                self.outbox.extend(packets.iter().cloned());
+                self.typed.clear();
+            }
+            Ok(())
+        }
+
+        async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            // Packets come apart, so that the driver sees each state on its own.
+            let wait = if self.outbox.is_empty() {
+                Duration::from_secs(3600)
+            } else {
+                Duration::from_millis(5)
+            };
+            tokio::time::sleep(wait).await;
+            Ok(self.outbox.pop_front().map(String::into_bytes))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_echo_that_is_disturbed_keeps_the_session_in_step() {
+        // All written by hand from how these consoles behave, not recorded.
+        let long = "description uplink to the distribution switch in building 7, rack 12, unit 31, port 48 (do not touch)";
+        let (head, tail) = (&long[..74], &long[30..]);
+        // IOS at the margin: back with backspaces, `$` for what no longer fits,
+        // and blanks over what is left of the longer row.
+        let scrolled = format!("{}${tail}   ", "\u{8}".repeat(head.len()));
+        let log = "*Mar  1 00:07:20.001: %LINK-3-UPDOWN: Interface Gi0/3, changed state to up";
+        let banner = "banner motd ^C\nAuthorised access only\nCall the NOC\n^C";
+        let cases: [(&str, &str, Vec<String>, &str); 7] = [
+            (
+                "a line scrolled with backspaces",
+                long,
+                vec![head.into(), scrolled, "\r\nSW1#".into()],
+                "",
+            ),
+            (
+                "characters drawn twice with backspaces",
+                "show clock",
+                vec!["show cl".into(), "\u{8}\u{8}clock\r\n12:00\r\nSW1#".into()],
+                "12:00",
+            ),
+            (
+                "a log line in the echo, which then goes on",
+                "show clock",
+                vec![
+                    "show cl".into(),
+                    format!("\r\n{log}\r\n"),
+                    "ock\r\n12:00\r\nSW1#".into(),
+                ],
+                "12:00",
+            ),
+            (
+                "a log line in the echo, which is then drawn anew",
+                "show clock",
+                vec![
+                    "show cl".into(),
+                    format!("\r\n{log}\r\nSW1#"),
+                    "show clock\r\n12:00\r\nSW1#".into(),
+                ],
+                "12:00",
+            ),
+            (
+                "a password typed at a question",
+                "test login\nhunter2",
+                vec!["test login\r\nPassword: ".into(), "\r\nSW1#".into()],
+                "Password:",
+            ),
+            (
+                "a banner of several lines",
+                banner,
+                vec![banner.replace('\n', "\r\n"), "\r\nSW1#".into()],
+                "",
+            ),
+            (
+                "a banner the device comments on",
+                banner,
+                vec![
+                    "banner motd ^C\r\nEnter TEXT message.  End with the character '^'.\r\n".into(),
+                    "Authorised access only\r\nCall the NOC\r\n^C\r\nSW1#".into(),
+                ],
+                "Enter TEXT message.  End with the character '^'.\nAuthorised access only\nCall the NOC\n^C",
+            ),
+        ];
+        for (what, command, packets, output) in &cases {
+            let packets: Vec<&str> = packets.iter().map(String::as_str).collect();
+            let mut session = Canned::session(
+                platform(),
+                "SW1#",
+                &[
+                    (*command, &packets[..]),
+                    ("show users", &["show users\r\nnobody\r\nSW1#"][..]),
+                ],
+            )
+            .await;
+            assert_eq!(
+                session.exec(command).await.unwrap().output,
+                *output,
+                "{what}"
+            );
+            let next = session.exec("show users").await.unwrap();
+            assert_eq!(next.output, "nobody", "after {what}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_that_prints_nothing_ends_at_the_prompt_on_every_device_type() {
+        let prompts = [
+            ("arista_eos", "eos1#"),
+            ("cisco_ios", "SW1#"),
+            ("cisco_nxos", "nx1# "),
+            ("cisco_xr", "RP/0/RSP0/CPU0:xr1#"),
+            ("generic", "<CORE-SW1>"),
+            ("hp_procurve", "HP-2920-24G# "),
+            ("juniper_junos", "noc@mx1> "),
+            ("linux", "noc@srv1:~$ "),
+            ("mikrotik_routeros", "[admin@core-rtr] > "),
+        ];
+        let (registry, _) = crate::profile::Registry::builtin();
+        let known: std::collections::BTreeSet<&str> = registry
+            .platforms()
+            .filter(|platform| !platform.is_abstract())
+            .map(|platform| platform.id())
+            .collect();
+        assert_eq!(
+            known,
+            prompts.iter().map(|(id, _)| *id).collect(),
+            "a type without a prompt here"
+        );
+
+        for (id, prompt) in prompts {
+            let echoed = format!("do nothing\r\n{prompt}");
+            let silent = format!("\r\n{prompt}");
+            // Only a device that does not echo costs the pause, once a command.
+            for (answer, least, most) in [
+                (&echoed, Duration::ZERO, SETTLE / 2),
+                (&silent, SETTLE, SETTLE * 3 / 2),
+            ] {
+                let answers = [("do nothing", &[answer.as_str()][..])];
+                let mut session =
+                    Canned::session(registry.get(id).unwrap(), prompt, &answers).await;
+                for _ in 0..3 {
+                    let started = tokio::time::Instant::now();
+                    let result = session.exec("do nothing").await.unwrap();
+                    let took = started.elapsed();
+                    assert_eq!((result.output.as_str(), result.error), ("", None), "{id}");
+                    assert!(least <= took && took < most, "{id}: {took:?}");
+                }
+            }
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_device_that_echoes_on_one_line_is_not_waited_for() {
         let mut session = open(FakeDevice::ssh("SW1")).await;
@@ -2002,7 +2240,7 @@ mod tests {
             "SW1# is the prompt",
         ] {
             assert_eq!(
-                strip_echo(lines(output), "show clock", "SW1#"),
+                strip_echo(lines(output), "show clock", "SW1#", &platform()),
                 output.trim_start_matches('\n'),
             );
         }
@@ -2011,7 +2249,8 @@ mod tests {
             strip_echo(
                 lines("ntp server 192.0.2.1\nSW1#ntp server 192.0.2.2\n% Ambiguous"),
                 "ntp server 192.0.2.1\nntp server 192.0.2.2",
-                "SW1#"
+                "SW1#",
+                &platform()
             ),
             "% Ambiguous"
         );
@@ -2020,11 +2259,17 @@ mod tests {
     #[test]
     fn echo_stripping_and_host_matching() {
         let lines = ["show clock", "*12:00", ""].map(String::from).to_vec();
-        assert_eq!(strip_echo(lines, "show clock", "SW1#"), "*12:00");
-        let wrapped = ["SW1#show clock", "", "12:00"].map(String::from).to_vec();
-        assert_eq!(strip_echo(wrapped, "show clock", "SW1#"), "12:00");
         assert_eq!(
-            strip_echo(vec!["unrelated".into()], "show clock", "SW1#"),
+            strip_echo(lines, "show clock", "SW1#", &platform()),
+            "*12:00"
+        );
+        let wrapped = ["SW1#show clock", "", "12:00"].map(String::from).to_vec();
+        assert_eq!(
+            strip_echo(wrapped, "show clock", "SW1#", &platform()),
+            "12:00"
+        );
+        assert_eq!(
+            strip_echo(vec!["unrelated".into()], "show clock", "SW1#", &platform()),
             "unrelated"
         );
         assert!(same_host("SW1", "SW1"));

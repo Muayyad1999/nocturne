@@ -91,9 +91,9 @@ impl SessionHandler for Router {
                     _ => continue,
                 };
                 for byte in bytes.iter().copied() {
-                    // A line feed too: the `generic` profile, which asks an
-                    // unidentified device what it is, ends its lines with one.
-                    if !matches!(byte, b'\r' | b'\n') {
+                    // Only a carriage return is Enter. A line feed stays in
+                    // the line, which is then no command the router knows.
+                    if byte != b'\r' {
                         line.push(byte as char);
                         continue;
                     }

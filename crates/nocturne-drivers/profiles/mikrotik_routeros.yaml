@@ -86,9 +86,11 @@ detect:
 cli:
   # [admin@MikroTik] >            [admin@Core Router 1] /ip address>
   # [admin@MikroTik] <SAFE> >     [user@rb3011] /interface bridge port>
-  # The identity may hold spaces and most punctuation; `[`, `]` and `@` are
-  # the only characters the prompt itself uses.
-  prompt: '^\[[^\[\]@\s]{1,64}@(?P<host>[^\[\]]{1,64})\](?:\s*<SAFE>)?(?:\s*/[\w\-/ ]{0,120})?\s*>\s?$'
+  # The identity may hold spaces and most punctuation, and a user name may hold
+  # an `@` (MikroTik's manual, "User"): [noc@corp@core-rtr] >. So the user is
+  # everything up to the last `@` that has no space before it, and the identity
+  # is what follows. Lines without `[…@…] …>` are no prompt either way.
+  prompt: '^\[[^\[\]\s]{1,64}@(?P<host>[^\[\]]{1,64})\](?:\s*<SAFE>)?(?:\s*/[\w\-/ ]{0,120})?\s*>\s?$'
   login:
     username_prompt: '(?i)^\s*login:\s*$'
     password_prompt: '(?i)^\s*password:\s*$'

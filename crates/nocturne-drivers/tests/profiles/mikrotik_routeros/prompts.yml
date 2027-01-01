@@ -14,6 +14,9 @@ exec:
   - "[admin@MikroTik] <SAFE> > "                # Safe Mode (Ctrl-X), nothing else differs
   - "[admin@MikroTik] <SAFE> /ip firewall filter> "
   - "[nocturne-ro@hex-poe-lite] > "             # a read-only service account
+  - "[noc@corp@core-rtr] > "                    # a user name may hold an `@`
+  - "[noc@corp@core-rtr] <SAFE> /ip address> "
+  - "[admin@Core @ Site 2] > "                  # and so may an identity
 not_prompts:
   # Everything below is ordinary output of the commands this profile runs.
   - "Flags: X - disabled, I - invalid, D - dynamic"
@@ -33,6 +36,10 @@ not_prompts:
   - "[admin@MikroTik]"                          # the prompt is not finished
   - "[admin@MikroTik] /interface"
   - "> "
+  - "[noc@corp@core-rtr]"                       # not finished, with an `@` in the user name
+  - "[noc@corp@core-rtr] > /system identity print"    # the echo of a command
+  - " 0   ;;; ask noc@corp@example.com >"       # a comment that holds the same characters
+  - "[noc corp@core-rtr] > "                    # a user name holds no space
   - ""
 hosts:
   "[admin@MikroTik] > ": MikroTik
@@ -40,3 +47,6 @@ hosts:
   "[monitoring@Core Router 1] > ": Core Router 1
   "[admin@MikroTik] <SAFE> > ": MikroTik
   "[admin@rb3011.branch.example.com] > ": rb3011.branch.example.com
+  "[noc@corp@core-rtr] > ": core-rtr
+  "[noc@corp@core-rtr] <SAFE> /ip address> ": core-rtr
+  "[admin@Core @ Site 2] > ": Core @ Site 2
