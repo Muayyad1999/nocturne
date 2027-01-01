@@ -119,10 +119,16 @@ mod unix {
         }
         let link = dir.path().join("nocturne.db");
         symlink(&itself, &link).unwrap();
+        // The copy of an upgrade lies beside the link, not beside the file.
+        let copy = dir.path().join("nocturne.db.schema-1");
+        std::fs::write(&copy, b"x").unwrap();
+        open_to_all(&copy);
         let store = Store::open(&link).unwrap();
         store.kv_set("a", &1).unwrap();
         let all = ["data.db", "data.db-shm", "data.db-wal"];
         assert_eq!(modes(disk.path()), private(&all));
+        let beside_the_link = ["nocturne.db", "nocturne.db.schema-1"];
+        assert_eq!(modes(dir.path()), private(&beside_the_link));
     }
 
     #[test]

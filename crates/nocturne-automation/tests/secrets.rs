@@ -614,6 +614,7 @@ mod process {
         )
         .await;
         let id = core["id"].as_str().or(core["device"]["id"].as_str());
+        let mut events = lab.app.subscribe();
         let started = ask(
             &lab,
             "ansible.run",
@@ -632,6 +633,23 @@ mod process {
             text.contains("CORE : ok=1"),
             "what is no secret is there: {text}"
         );
+        // Reading hides as well. What was said while it ran, and what lies in
+        // the store, went past that.
+        let kept: Value = lab
+            .app
+            .store()
+            .require("jobs", &job.id, "job")
+            .expect("kept");
+        let mut said = kept.to_string();
+        let mut lines = 0;
+        while let Ok(event) = events.try_recv() {
+            lines += usize::from(event.topic == "jobs.log");
+            said.push_str(&event.payload.to_string());
+        }
+        assert!(lines > 0, "the log was followed while it ran");
+        for value in [COMMUNITY, KEY, "MIIEpAIB"] {
+            assert!(!said.contains(value), "{said}");
+        }
         let run = job.result.expect("the run")["run_id"].clone();
         let run = results(&lab.app, run.as_str().expect("its id")).await;
         assert_eq!(state_of(&run, "CORE"), "ok");
