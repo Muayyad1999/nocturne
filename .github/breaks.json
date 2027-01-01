@@ -1,0 +1,72 @@
+[
+ {
+  "name": "a notice under the channel's severity is let go for good",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "    if !channel.enabled || alert.severity < channel.min_severity {\n        return Ok(Fate::Unsaid);",
+  "new": "    if alert.severity < channel.min_severity {\n        return Ok(Fate::Moot);\n    }\n    if !channel.enabled {\n        return Ok(Fate::Unsaid);",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a key that returns after its host was forgotten is no news",
+  "file": "crates/nocturne-app/src/connect/hostkeys.rs",
+  "old": "        .settle(&id, |refusal| refusal.mismatch.known.is_some());\n    connect.refusals.decided(&id);",
+  "new": "        .settle(&id, |refusal| refusal.mismatch.known.is_some());",
+  "test": "cargo test -p nocturne-app --lib -- connect::hostkeys"
+ },
+ {
+  "name": "the key file of another vault is taken at the start",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "                if !vault.fits(&key)? {",
+  "new": "                if false {",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "the key file of another vault is taken when unlocking",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "let key = self.fitting(plain_key(file)?)?;",
+  "new": "let key = plain_key(file)?;",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "the password of another vault's key file opens this one",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "let key = self.fitting(unwrap_key(&file, password)?)?;",
+  "new": "let key = unwrap_key(&file, password)?;",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "a password is changed in another vault's key file",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "self.fitting(unwrap_key(&self.require_key_file()?, current)?)?",
+  "new": "unwrap_key(&self.require_key_file()?, current)?",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "a vault made anew is locked at the start after",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "                    vault.put_with(&key, MADE_ANEW, \"\")?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "one damaged secret condemns the key",
+  "file": "crates/nocturne-app/src/vault.rs",
+  "old": "            {\n                return Ok(true);\n            }\n        }\n        Ok(ids.iter().all(|id| id == MADE_ANEW))",
+  "new": "            {\n                return Ok(true);\n            }\n            return Ok(false);\n        }\n        Ok(ids.iter().all(|id| id == MADE_ANEW))",
+  "test": "cargo test -p nocturne-app --lib -- vault"
+ },
+ {
+  "name": "the question does not say that the file is the wrong one",
+  "file": "ui/src/app/VaultGate/VaultGate.tsx",
+  "old": "?.problem === 'foreign_key'",
+  "new": "?.problem === undefined && false",
+  "test": "pnpm --dir ui exec vitest run src/app/VaultGate/VaultGate.test.tsx"
+ },
+ {
+  "name": "an alert has no way to the refused key",
+  "file": "ui/src/pages/monitoring/AlertDrawer.tsx",
+  "old": "        <RefusedKeyNote deviceId={alert.device_id} />\n",
+  "new": "        {false && <RefusedKeyNote deviceId={alert.device_id} />}\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/AlertDrawer.test.tsx"
+ }
+]
