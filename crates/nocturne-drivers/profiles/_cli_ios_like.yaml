@@ -52,6 +52,8 @@ cli:
   prompt: '^(?P<host>[A-Za-z0-9][\w.\-]{0,62})(?:\([\w.\-:+/]{1,40}\))?[>#]\s?$'
   user_prompt: '>\s?$'
   config_prompt: '\([^()\s]+\)#\s?$'
+  # hostname CORE-SW        `no hostname` goes back to the name it was made with (Switch, Router, ios, …)
+  renames: '^(?:(?:no|default) (?:hostname|switchname)\b|(?:hostname|switchname) "?(?P<name>[^"\s]+))'
   enable:
     command: enable
     password_prompt: '(?i)password:\s*$'

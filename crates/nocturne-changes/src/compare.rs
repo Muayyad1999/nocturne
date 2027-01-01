@@ -397,6 +397,8 @@ pub(crate) struct Ask {
     pub(crate) section: String,
     /// The line itself.
     pub(crate) line: String,
+    /// Every section it sits in, the outermost first.
+    within: Vec<String>,
     /// What it is known by.
     key: String,
 }
@@ -406,6 +408,7 @@ impl Ask {
         Ask {
             section: line.within.first().cloned().unwrap_or_default(),
             line: line.text.clone(),
+            within: line.within.clone(),
             key: key.to_string(),
         }
     }
@@ -446,6 +449,104 @@ pub(crate) fn may_be_default(tree: &ConfigTree, commands: &[String], syntax: Syn
         })
         .map(|(key, line)| Ask::of(&key, &line))
         .collect()
+}
+
+/// The configuration of a device that has these lines although it prints none of
+/// them: with them in it.
+pub(crate) fn with_defaults(tree: &ConfigTree, has: &[Ask], syntax: Syntax) -> ConfigTree {
+    let mut tree = tree.clone();
+    for ask in has {
+        let mut commands = ask.within.clone();
+        commands.push(ask.line.clone());
+        tree.apply(&commands, syntax);
+    }
+    tree
+}
+
+/// A prediction in the words of a device that has all of `has` and prints none
+/// of it, and that holds some of the passwords sent to it already, encoded.
+pub(crate) fn as_it_prints(predicted: &mut ConfigTree, base: &ConfigTree, has: &[Ask]) {
+    fn walk(
+        nodes: &mut Vec<Node>,
+        open: &str,
+        section: &str,
+        change: &mut dyn FnMut(&str, &mut Node) -> bool,
+    ) {
+        nodes.retain_mut(|node| {
+            let known = known(section, &key(open, node.text.trim()));
+            let header = node.text.trim().to_string();
+            let stays = change(&known, node);
+            walk(&mut node.children, &header, &known, change);
+            stays
+        });
+    }
+    let (there, wanted) = (lines_of(base), lines_of(predicted));
+    let mut encoded: BTreeMap<&str, &str> = BTreeMap::new();
+    for (key, line) in only_in(&wanted, &there) {
+        let held = there.iter().find(|(key, held)| {
+            held.section == line.section
+                && !wanted.contains_key(*key)
+                && is_encoded(&line.text, &held.text, true)
+        });
+        if let Some((_, held)) = held {
+            encoded.insert(key, &held.text);
+        }
+    }
+    walk(&mut predicted.roots, "", "", &mut |known, node| {
+        if let Some(held) = encoded.get(known) {
+            node.text = held.to_string();
+        }
+        !has.iter().any(|ask| ask.key == known)
+    });
+}
+
+/// Whether a device that has the configuration `base`, and `has` without
+/// printing it, already is what every single one of these commands makes of it.
+/// That the configuration is the same after all of them is not enough: a port
+/// that is switched off and on again is what somebody wanted.
+pub(crate) fn nothing_new(
+    base: &ConfigTree,
+    has: &[Ask],
+    commands: &[String],
+    syntax: Syntax,
+) -> bool {
+    let there = lines_of(base);
+    let mut place = Place::default();
+    commands.iter().all(|command| {
+        let text = command.trim();
+        place.end_by_itself(text, syntax);
+        let mut within = place.open().to_vec();
+        place.follow(text, syntax);
+        if matches!(text, "exit" | "end" | "!") {
+            return true;
+        }
+        if hier::opens_section(text, syntax) {
+            within = place.open().to_vec();
+            within.pop();
+        }
+        let (mut section, mut open) = (String::new(), "");
+        for header in &within {
+            section = known(&section, &key(open, header));
+            open = header;
+        }
+        let own = known(&section, &key(open, text));
+        if there.contains_key(&own) || has.iter().any(|ask| ask.key == own) {
+            return true;
+        }
+        if let Some(positive) = text.strip_prefix("no ") {
+            let takes = known(&section, &key(open, positive));
+            return !there
+                .range(takes.clone()..)
+                .take_while(|(key, _)| key.starts_with(&takes))
+                .any(|(_, line)| line.section == section);
+        }
+        // A port that prints nothing is there.
+        ifname::header(text).is_some_and(|header| {
+            header.verb.is_empty() && !ifname::is_made(&header.name) && within.is_empty()
+        }) || there
+            .values()
+            .any(|held| held.section == section && is_encoded(text, &held.text, true))
+    })
 }
 
 /// The lines a change sends, each with the section it is typed in. Those that

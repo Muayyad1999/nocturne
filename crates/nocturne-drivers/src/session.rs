@@ -170,6 +170,12 @@ pub struct CliSession {
     warnings: Vec<String>,
     /// The line most recently sent, to recognise a prompt it renamed.
     last_sent: String,
+    /// Names this session has given the device (`cli.renames`). On some it
+    /// takes the name when the line is typed, on others with the commit, and
+    /// the prompt can follow later than that.
+    names: Vec<String>,
+    /// It was told to go back to the name it came with, which nobody knows.
+    unnamed: bool,
     /// The keys it was typed with, which is what some consoles echo.
     last_keys: String,
     /// What the device showed before its first prompt (banner, message of the day).
@@ -195,6 +201,8 @@ impl CliSession {
             tap,
             warnings: Vec::new(),
             last_sent: String::new(),
+            names: Vec::new(),
+            unnamed: false,
             last_keys: String::new(),
             login_screen: String::new(),
         };
@@ -940,6 +948,10 @@ impl CliSession {
             (Some(host), false) => {
                 same_host(host.as_str(), &self.host)
                     || (host.as_str().len() >= 2 && self.last_sent.contains(host.as_str()))
+                    || self.names.iter().any(|name| is_named(host.as_str(), name))
+                    // Only while it is being configured: in what a command
+                    // shows, any line could be the prompt then.
+                    || (self.unnamed && self.mode == Mode::Config)
             }
             _ => true,
         }
@@ -956,6 +968,7 @@ impl CliSession {
         {
             // The hostname may legitimately change mid-session (`hostname NEW`).
             if learn_host || self.host.is_empty() || !same_host(host.as_str(), &self.host) {
+                self.unnamed = false;
                 self.host = host.as_str().to_string();
             }
         }
@@ -980,6 +993,18 @@ impl CliSession {
                     problem,
                 })?;
         self.note_sent(text);
+        if let Some(caps) = self
+            .platform
+            .renames
+            .as_ref()
+            .filter(|_| self.mode == Mode::Config)
+            .and_then(|renames| renames.captures(text.trim()))
+        {
+            match caps.name("name") {
+                Some(name) => self.names.push(name.as_str().to_string()),
+                None => self.unnamed = true,
+            }
+        }
         self.last_sent = text.to_string();
         self.last_keys.clone_from(&keys);
         self.send_keys(&keys).await
@@ -1046,6 +1071,16 @@ fn same_host(seen: &str, known: &str) -> bool {
     let prefix = known_lower.chars().take(10).collect::<String>();
     seen_lower.starts_with(&prefix)
         || (seen_lower.len() >= 4 && known_lower.starts_with(&seen_lower))
+}
+
+/// Whether a prompt that shows `seen` is the one of a device that was named
+/// `given`. A long name is cut short in a prompt, by IOS after 20 characters.
+fn is_named(seen: &str, given: &str) -> bool {
+    seen.eq_ignore_ascii_case(given)
+        || seen.len() >= 10
+            && given
+                .to_ascii_lowercase()
+                .starts_with(&seen.to_ascii_lowercase())
 }
 
 fn first_line(text: &str) -> &str {
@@ -1129,6 +1164,10 @@ pub(crate) mod testing {
         pub dribble: bool,
         /// Behave like a console line: log leaving configuration mode right after the prompt.
         pub console_logging: bool,
+        /// It takes another name with the commit, and not when it is typed.
+        pub commits: bool,
+        /// The name it was given and has not taken yet.
+        new_name: Option<String>,
     }
 
     #[derive(PartialEq)]
@@ -1174,6 +1213,8 @@ pub(crate) mod testing {
                 closed: false,
                 dribble: false,
                 console_logging: false,
+                commits: false,
+                new_name: None,
             }
         }
 
@@ -1306,9 +1347,19 @@ pub(crate) mod testing {
                             "                ^\r\n% Invalid input detected at '^' marker.\r\n\r\n",
                         );
                     }
-                    line if line.starts_with("hostname ") => {
-                        self.hostname = line["hostname ".len()..].to_string();
+                    line if line.starts_with("hostname ") || line == "no hostname" => {
+                        let name = line.strip_prefix("hostname ").unwrap_or("Switch");
+                        if self.commits {
+                            self.new_name = Some(name.to_string());
+                        } else {
+                            self.hostname = name.to_string();
+                        }
                         self.applied.push(line.to_string());
+                    }
+                    "commit" => {
+                        if let Some(name) = self.new_name.take() {
+                            self.hostname = name;
+                        }
                     }
                     "" => {}
                     line => self.applied.push(line.to_string()),
@@ -1677,6 +1728,83 @@ mod tests {
         assert_eq!(saved.len(), 1);
         assert!(saved[0].output.contains("[OK]"), "{:?}", saved[0].output);
         assert_eq!(saved[0].error, None);
+    }
+
+    /// A prompt with another name in it is not waited for in vain, or the
+    /// change is taken for a session that died. That holds for the way back,
+    /// and for a name that comes with the commit, when the last thing typed
+    /// does not say it.
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_is_given_another_name_is_still_the_device() {
+        for commits in [false, true] {
+            let commit = if commits { "  commit: [commit]\n" } else { "" };
+            let profile = IOS_PROFILE.replace(
+                "  enable: {}\n",
+                "  enable: {}\n  renames: '^(?:no hostname\\b|hostname (?P<name>\\S+))'\n",
+            ) + commit;
+            let mut registry = crate::profile::Registry::empty();
+            let platform = registry
+                .add(&profile, crate::profile::Origin::Builtin)
+                .unwrap();
+            let mut device = FakeDevice::ssh("SW1");
+            device.commits = commits;
+            let mut session = CliSession::start(
+                Box::new(device),
+                platform,
+                &credentials(),
+                &SessionOptions::default(),
+                None,
+            )
+            .await
+            .unwrap();
+            for (line, name) in [
+                ("hostname CORE-SW", "CORE-SW"),
+                ("hostname SW1", "SW1"),
+                // One letter, and a name nobody has typed.
+                ("hostname R", "R"),
+                ("no hostname", "Switch"),
+                ("hostname SW1", "SW1"),
+            ] {
+                let result = session.configure(&[line.to_string()]).await;
+                assert!(
+                    result.as_ref().is_ok_and(|result| result.ok()),
+                    "{line}, commits: {commits}: {result:?}"
+                );
+                assert_eq!(session.hostname(), name, "{line}, commits: {commits}");
+                session.exec("show clock").await.expect("still there");
+            }
+        }
+    }
+
+    #[test]
+    fn the_device_types_know_which_command_gives_a_device_another_name() {
+        let (registry, _) = crate::profile::Registry::builtin();
+        for (profile, line, name) in [
+            ("cisco_ios", "hostname CORE-SW", Some("CORE-SW")),
+            ("cisco_ios", "no hostname", None),
+            ("cisco_xr", "hostname PE1", Some("PE1")),
+            ("cisco_nxos", "switchname N9K-1", Some("N9K-1")),
+            ("arista_eos", "hostname leaf1", Some("leaf1")),
+            ("juniper_junos", "set system host-name PE1", Some("PE1")),
+            ("juniper_junos", "delete system host-name", None),
+            (
+                "hp_procurve",
+                "hostname \"Access Switch 3\"",
+                Some("Access Switch 3"),
+            ),
+        ] {
+            let platform = registry.get(profile).unwrap();
+            let renames = platform.renames.as_ref().expect(profile);
+            let found = renames.captures(line).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(found.name("name").map(|name| name.as_str()), name, "{line}");
+        }
+        let ios = registry.get("cisco_ios").unwrap();
+        assert!(
+            !ios.renames
+                .as_ref()
+                .unwrap()
+                .is_match("description hostname X")
+        );
     }
 
     #[tokio::test(start_paused = true)]

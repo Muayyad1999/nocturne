@@ -35,6 +35,7 @@ use crate::risk;
 use crate::rollback::named;
 use crate::settings::Settings;
 use crate::typed;
+use crate::verify;
 
 /// Apply `commands` to `running` and give back the predicted configuration, in
 /// the words this platform prints it in.
@@ -104,6 +105,36 @@ pub fn in_its_words(platform: &Platform, mut tree: ConfigTree) -> ConfigTree {
         each(&mut tree.roots, "", platform);
     }
     tree
+}
+
+/// An intended configuration in the words of the device, by the equal words of
+/// its profile: where the device prints a line in the other way, that is how it
+/// is meant.
+fn in_the_words_of(platform: &Platform, config: String, running: &ConfigTree) -> String {
+    fn each(nodes: &mut [Node], path: &mut Vec<String>, running: &ConfigTree, platform: &Platform) {
+        for node in nodes {
+            let section = path.last().cloned().unwrap_or_default();
+            let has = |path: &[String], line: &str| {
+                let path: Vec<&str> = path.iter().map(String::as_str).chain([line]).collect();
+                running.find(&path).is_some()
+            };
+            if let Some(printed) = platform.prints_for(&section, &node.text)
+                && !has(path, &node.text)
+                && has(path, &printed)
+            {
+                node.text = printed;
+            }
+            path.push(node.text.clone());
+            each(&mut node.children, path, running, platform);
+            path.pop();
+        }
+    }
+    if platform.profile.config.equal_words.is_empty() {
+        return config;
+    }
+    let mut tree = ConfigTree::parse(&config, platform.profile.config.syntax);
+    each(&mut tree.roots, &mut Vec::new(), running, platform);
+    tree.render()
 }
 
 /// Drop the commands that remove configuration, keeping the sections that
@@ -344,7 +375,15 @@ pub async fn plan_on(
             if *exact && !platform.profile.config.lists_every_port {
                 config = names::with_the_ports_of(&tree, &config);
             }
-            let remediation = hier::remediate(&running, &config, syntax);
+            let config = in_the_words_of(&platform, config, &tree);
+            let mut remediation = hier::remediate(&running, &config, syntax);
+            // What it says may be what the device has without printing it.
+            let asks = compare::may_be_default(&tree, &remediation.commands, syntax);
+            let has = verify::has_anyway(cli, asks, syntax).await;
+            if !has.is_empty() {
+                let all = compare::with_defaults(&tree, &has, syntax).render();
+                remediation = hier::remediate(&all, &config, syntax);
+            }
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
                     "Nocturne cannot work out the difference between two configurations on `{}` ({}). {} Give the exact commands to send instead.",
@@ -552,7 +591,25 @@ pub async fn plan_on(
     // What the device will look like afterwards.
     let base = ConfigTree::parse(&running, syntax);
     let base_render = in_its_words(&platform, base.clone()).render();
-    let (predicted_tree, report) = predict_but(&running, &commands, &sent_as_typed, &platform);
+    let (mut predicted_tree, report) = predict_but(&running, &commands, &sent_as_typed, &platform);
+    if report.supported {
+        // What an intended configuration says was asked about when its commands
+        // were worked out.
+        let asks = match intent {
+            Intent::Lines { .. } => compare::may_be_default(&base, &commands, syntax),
+            Intent::Intended { .. } => Vec::new(),
+        };
+        let has = verify::has_anyway(cli, asks, syntax).await;
+        compare::as_it_prints(&mut predicted_tree, &base, &has);
+        if sent_as_typed.is_empty()
+            && report.unmodelled.is_empty()
+            && report.unseen.is_empty()
+            && compare::nothing_new(&base, &has, &commands, syntax)
+            && predicted_tree.render() == base_render
+        {
+            commands.clear();
+        }
+    }
     let predicted = predicted_tree.render();
     warnings.extend(report.warnings.clone());
     for line in &sent_as_typed {
@@ -567,6 +624,11 @@ pub async fn plan_on(
     {
         warnings.push(format!(
             "Nocturne cannot predict what `{line}` changes, so the configuration after this change cannot be fully checked."
+        ));
+    }
+    for line in &report.unseen {
+        warnings.push(format!(
+            "No configuration of this device shows `{line}`, whether it took it or not: that is neither checked after this change, nor undone if the change has to be."
         ));
     }
     // What a share in kbit/s has to fit in is the rate of the place it applies
@@ -648,6 +710,7 @@ pub async fn plan_on(
                 ));
             }
         }
+        rollback_ok &= report.unseen.is_empty();
         for warning in back.warnings {
             warnings.push(format!("Undoing this change: {warning}"));
         }

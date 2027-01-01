@@ -190,6 +190,16 @@ struct Reader<'r, 'a> {
 }
 
 impl<'a> Device<'a> {
+    /// A header that is no port's and has one in it, `track 1 interface gi0/1
+    /// line-protocol`, with the port in the words of the device.
+    fn with_its_port(&self, header: String) -> Result<String, String> {
+        if header.starts_with("track ") {
+            self.names.line(&header)
+        } else {
+            Ok(header)
+        }
+    }
+
     pub(crate) fn of(running: &'a ConfigTree, platform: &'a Platform, name: &str) -> Device<'a> {
         fn walk<'a>(nodes: &'a [Node], own: &mut HashSet<&'a str>) {
             for node in nodes {
@@ -813,7 +823,8 @@ impl Reader<'_, '_> {
         } else if let Some(own) = self.device.names.header(line)? {
             vec![own]
         } else {
-            self.device.sections.header(path, &ifname::tidy(line))?
+            let tidy = self.device.with_its_port(ifname::tidy(line))?;
+            self.device.sections.header(path, &tidy)?
         };
         for header in &headers {
             if let Some(doubt) = self.device.nearly(path, header) {
@@ -1139,7 +1150,10 @@ fn headers(
     } else if let Some(own) = device.names.header(&tidy)? {
         vec![own]
     } else if device.syntax() == Syntax::Ios && hier::opens_section(&tidy, Syntax::Ios) {
-        match device.sections.header(path, &tidy) {
+        match device
+            .sections
+            .header(path, &device.with_its_port(tidy.clone())?)
+        {
             Ok(own) => own,
             // What a device had once is no slip, and it is put back even
             // where it has become something else since.
@@ -1396,16 +1410,63 @@ mod tests {
     #[test]
     fn a_line_that_is_written_out_is_never_taken_for_one_cut_short() {
         let hide = Hider::for_patterns(&[]);
-        let tree = ConfigTree::parse(include_str!("../tests/fixtures/ios-lines.txt"), Syntax::Ios);
-        let printed = sent(&tree.roots);
-        assert!(printed.len() > 800);
-        let mut device = Device {
-            syntax: Some(Syntax::Ios),
-            ..Device::default()
-        };
-        if let Err(refused) = super::lines(&printed, &[], &Typing::default(), &mut device, &hide) {
-            panic!("{:#}", refused.details.unwrap()["lines"]);
+        let mut all = 0;
+        let mut refusals = Vec::new();
+        for (from, text) in [
+            ("ios-lines", include_str!("../tests/fixtures/ios-lines.txt")),
+            (
+                "more-lines",
+                include_str!("../tests/fixtures/more-lines.txt"),
+            ),
+            (
+                "an IOS XR router",
+                include_str!("../../nocturne-drivers/tests/profiles/cisco_xr/config/edge-rtr.txt"),
+            ),
+            (
+                "an NX-OS switch",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/cisco_nxos/config/leaf-switch.txt"
+                ),
+            ),
+            (
+                "an EOS switch",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/arista_eos/config/leaf-switch.txt"
+                ),
+            ),
+            (
+                "an IOS switch",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/cisco_ios/config/access-switch.txt"
+                ),
+            ),
+            (
+                "an IOS XE router",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/cisco_ios/config/asr-subinterfaces.txt"
+                ),
+            ),
+        ] {
+            let printed = sent(&ConfigTree::parse(text, Syntax::Ios).roots);
+            all += printed.iter().filter(|line| *line != "exit").count();
+            let mut device = Device {
+                syntax: Some(Syntax::Ios),
+                ..Device::default()
+            };
+            let read = super::lines(&printed, &[], &Typing::default(), &mut device, &hide);
+            if let Err(refused) = read {
+                for line in refused.details.unwrap()["lines"].as_array().unwrap() {
+                    refusals.push(format!("{from}: {} ({})", line["given"], line["why"]));
+                }
+            }
         }
+        assert!(all > 3500, "{all}");
+        assert!(
+            refusals.is_empty(),
+            "{} of {all}:\n{}",
+            refusals.len(),
+            refusals.join("\n")
+        );
     }
 
     /// Half a change put into force, or thrown away, in the middle of it: on
@@ -1556,6 +1617,7 @@ mod tests {
                     {"at": 0, "given": "en", "full": "enable"},
                     {"at": 1, "given": "sec", "full": "secret"},
                 ],
+                "may_be_sent": false,
             }])
         );
         assert!(

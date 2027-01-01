@@ -5,6 +5,7 @@
 
 pub mod answering;
 pub mod simulator;
+pub mod worded;
 
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_app::testing::{self, Lab};

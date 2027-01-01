@@ -530,6 +530,7 @@ async fn a_protected_line_cannot_hide_behind_a_section_change_or_a_negation() {
         (
             vec![
                 "interface GigabitEthernet0/1",
+                "switchport trunk allowed vlan 10",
                 "no switchport trunk allowed vlan",
                 "exit",
             ],

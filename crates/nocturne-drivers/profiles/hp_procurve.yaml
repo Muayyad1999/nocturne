@@ -100,6 +100,8 @@ cli:
   prompt: '^(?P<host>[A-Za-z0-9][\w.\-]{0,31}(?: [\w.\-]{1,31}){0,3})(?:\([\w.\-/:]{1,40}\))?[>#]\s?$'
   user_prompt: '>\s?$'
   config_prompt: '\([^()\s]+\)#\s?$'
+  # hostname "Access Switch 3"     `no hostname` goes back to the model's name
+  renames: '^(?:no hostname\b|hostname "?(?P<name>[^"]+))'
   enable:
     command: enable
     password_prompt: '(?i)password:\s*$'

@@ -98,6 +98,8 @@ cli:
   prompt: '^(?P<user>[\w.\-]{1,32})@(?P<host>[A-Za-z0-9][\w.\-]{0,62})[>#]\s?$'
   # `#` is configuration mode on Junos, not a privileged exec prompt.
   config_prompt: '#\s?$'
+  # The prompt has the new name after the commit, not after the line.
+  renames: '^(?:delete system host-name\b|set system host-name "?(?P<name>[^"\s]+))'
   # There is no unprivileged mode to escape from and no `enable`: a login
   # class decides what an account may run.
   user_prompt: null

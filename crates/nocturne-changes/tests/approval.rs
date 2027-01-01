@@ -500,14 +500,12 @@ async fn whatever_the_autonomy_an_approved_change_that_needs_a_person_is_not_sta
         .unwrap();
 
     // High risk, with nothing protected in it: a line Nocturne can derive no
-    // undo for (the port is a trunk already, so there is nothing to put back).
+    // undo for (no device shows its SNMP users in its configuration).
     let risky = planned(
         app,
         &device,
         json!({"type": "lines", "lines": [
-            "interface GigabitEthernet0/1",
-            "switchport mode trunk",
-            "exit",
+            "snmp-server user watcher STAFF v3",
         ]}),
         json!({}),
     )

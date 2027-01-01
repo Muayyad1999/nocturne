@@ -354,7 +354,7 @@ async fn vlans_changed_since_the_plan_stop_the_change_before_anything_is_sent() 
 #[tokio::test]
 async fn a_plan_from_before_vlans_were_read_is_not_applied() {
     let lab = office_switch().await;
-    let change = planned_lines(&lab, &["vlan 30", "name printers"], doomed()).await;
+    let change = planned_lines(&lab, &["vlan 30", "name scanners"], doomed()).await;
     let id = change["id"].as_str().expect("id");
     approve(lab.app(), &change).await.expect("approve");
     let mut stored = nocturne_changes::db::get(lab.app(), id).expect("the change");

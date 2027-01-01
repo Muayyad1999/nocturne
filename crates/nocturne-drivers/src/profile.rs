@@ -190,6 +190,10 @@ pub struct Cli {
     pub user_prompt: Option<String>,
     /// Matches the prompt inside configuration mode.
     pub config_prompt: Option<String>,
+    /// Matches a command that gives the device another name, which its prompt
+    /// then begins with. A named group `name` holds the new one; a command
+    /// without it (`no hostname`) puts back a name nobody has typed.
+    pub renames: Option<String>,
     pub enable: Option<Enable>,
     pub login: Login,
     /// Sent once after login (turn paging off, widen the terminal).
@@ -218,6 +222,7 @@ impl Default for Cli {
             prompt: r"^(?P<host>[\w.\-:/@~\[\]]{1,64})\s?[>#$%]\s?$".into(),
             user_prompt: None,
             config_prompt: None,
+            renames: None,
             enable: None,
             login: Login::default(),
             init: Vec::new(),
@@ -1172,6 +1177,7 @@ pub struct Platform {
     pub(crate) prompt: Regex,
     pub(crate) user_prompt: Option<Regex>,
     pub(crate) config_prompt: Option<Regex>,
+    pub(crate) renames: Option<Regex>,
     pub(crate) enable_password: Option<Regex>,
     pub(crate) username_prompt: Regex,
     pub(crate) password_prompt: Regex,
@@ -1471,6 +1477,10 @@ impl Platform {
             .config_prompt
             .as_deref()
             .and_then(|pattern| compile_one(&mut problems, "cli.config_prompt", pattern));
+        let renames = cli
+            .renames
+            .as_deref()
+            .and_then(|pattern| compile_one(&mut problems, "cli.renames", pattern));
         let enable_password = cli.enable.as_ref().and_then(|enable| {
             compile_one(
                 &mut problems,
@@ -1711,6 +1721,7 @@ impl Platform {
             prompt: prompt.unwrap_or_else(fallback),
             user_prompt,
             config_prompt,
+            renames,
             enable_password,
             username_prompt: username_prompt.unwrap_or_else(fallback),
             password_prompt: password_prompt.unwrap_or_else(fallback),

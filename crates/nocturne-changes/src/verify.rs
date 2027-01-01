@@ -197,6 +197,8 @@ struct Against {
     differences: Vec<compare::Difference>,
     /// Lines whose effect the plan could not tell.
     unpredicted: Vec<String>,
+    /// Lines no configuration of the device shows.
+    unseen: Vec<String>,
 }
 
 /// `None` where nothing was predicted: on a grammar the engine cannot apply
@@ -219,6 +221,7 @@ fn against_the_plan(
                 syntax,
             ),
             unpredicted: report.unmodelled,
+            unseen: report.unseen,
         },
     )
 }
@@ -235,6 +238,7 @@ fn config_check(
     let Some(Against {
         differences,
         unpredicted,
+        unseen,
     }) = against
     else {
         // On a grammar the engine cannot apply commands to (RouterOS, Junos
@@ -274,7 +278,14 @@ fn config_check(
         };
     };
     let notes = compare::notes(&differences, hide);
-    let said = compare::said(&notes, 6).join("; ");
+    let mut said = compare::said(&notes, 6);
+    if !unseen.is_empty() {
+        said.push(format!(
+            "no configuration of this device shows {}, so nothing here says whether it took it",
+            compare::quoted(&unseen, 4, hide)
+        ));
+    }
+    let said = said.join("; ");
     // One line of which nobody knows what it does may have taken anything away
     // or changed it. What was sent besides it has to be there all the same.
     if !unpredicted.is_empty() {
@@ -425,6 +436,19 @@ pub(crate) async fn ask(cli: &mut Cli, asks: &[Ask], syntax: Syntax) -> Vec<Answ
         });
     }
     out
+}
+
+/// Those of these lines the device says it has when it is asked for its
+/// defaults too.
+pub(crate) async fn has_anyway(cli: &mut Cli, asks: Vec<Ask>, syntax: Syntax) -> Vec<Ask> {
+    if asks.is_empty() {
+        return asks;
+    }
+    let answers = ask(cli, &asks, syntax).await;
+    asks.into_iter()
+        .zip(answers)
+        .filter_map(|(ask, answer)| (answer == Answer::Has).then_some(ask))
+        .collect()
 }
 
 /// The answer to such a question, `None` where there is none.

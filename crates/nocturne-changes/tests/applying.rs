@@ -4,10 +4,10 @@
 mod common;
 
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// A low-risk change to a port, which needs no guard and no confirmation.
-fn desk_change() -> serde_json::Value {
+fn desk_change() -> Value {
     json!({"type": "lines", "lines": [
         "interface GigabitEthernet0/2",
         "description desk 14",
@@ -43,6 +43,7 @@ async fn a_clean_apply_backs_up_verifies_saves_and_is_audited() {
             "apply",
             "verify",
             "save",
+            "saved backup",
             "final backup"
         ]
     );
@@ -322,6 +323,7 @@ async fn the_guard_is_armed_before_the_change_and_disarmed_before_the_save() {
             "verify",
             "disarm guard",
             "save",
+            "saved backup",
             "final backup"
         ]
     );
@@ -487,41 +489,73 @@ async fn a_session_cut_without_a_guard_is_rolled_back_once_the_device_answers_ag
     assert!(!lab.fake("SW1").seen().contains(&"write memory".to_string()));
 }
 
-#[tokio::test]
-async fn an_unexpected_configuration_afterwards_is_a_failed_check() {
-    let lab = lab(&["SW1"]).await;
+/// Plans and applies the change of a description while somebody else loads
+/// `theirs` on the device, and gives back the change and its configuration
+/// check.
+async fn with_somebody_else(lab: &nocturne_app::testing::Lab, theirs: impl Fn(&str) -> String) -> (Value, Value) {
     let app = &lab.app;
-    let before = lab.fake("SW1").running_config();
     let fake = lab.fake("SW1").clone();
-    // Somebody types something else on the device in the middle of the change.
+    let running = theirs(&BASE_CONFIG.replace("description desk 12", "description desk 14"));
     when_step(app, "apply", move || {
-        fake.with(|state| {
-            let config = format!("{BASE_CONFIG}ntp server 192.0.2.99\n");
-            let running = config.replace("description desk 12", "description desk 14");
-            state.load(&running);
-        });
+        fake.with(|state| state.load(&running));
     });
-
     let change = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
     let applied = apply(app, &change).await;
-
-    assert_eq!(target_state(&applied), "rolled_back");
-    let checks = applied["targets"][0]["result"]["verification"]
+    let check = applied["targets"][0]["result"]["verification"]
         .as_array()
         .unwrap()
-        .clone();
-    let configuration = checks
         .iter()
         .find(|check| check["name"] == "configuration")
-        .unwrap();
-    assert_eq!(configuration["ok"], false);
-    let detail = configuration["detail"].as_str().unwrap();
+        .unwrap()
+        .clone();
+    (applied, check)
+}
+
+#[tokio::test]
+async fn a_line_that_goes_while_the_change_is_made_is_a_failed_check() {
+    let lab = lab(&["SW1"]).await;
+    let before = lab.fake("SW1").running_config();
+    let (applied, check) =
+        with_somebody_else(&lab, |config| config.replace("vlan 20\n name voice\n", "")).await;
+
+    assert_eq!(target_state(&applied), "rolled_back");
+    assert_eq!(check["ok"], false);
+    let detail = check["detail"].as_str().unwrap();
     assert!(detail.contains("not what the plan predicted"), "{detail}");
-    assert!(detail.contains("ntp server 192.0.2.99"), "{detail}");
+    assert!(
+        detail
+            .contains("gone from the device, and not because of a line of this change: `vlan 20`"),
+        "{detail}"
+    );
+    assert_eq!(check["notes"][0]["said"], "lost", "{check:#}");
     assert_eq!(
         canonical(&lab.fake("SW1").running_config()),
         canonical(&before),
         "and the device is put back"
+    );
+}
+
+#[tokio::test]
+async fn a_line_a_colleague_types_elsewhere_is_named_and_undoes_nothing() {
+    let lab = lab(&["SW1"]).await;
+    let (applied, check) =
+        with_somebody_else(&lab, |config| format!("{config}ntp server 192.0.2.99\n")).await;
+
+    assert_eq!(target_state(&applied), "applied", "{check:#}");
+    assert_eq!(check["ok"], true);
+    assert_eq!(
+        check["notes"],
+        json!([{"said": "added", "line": "ntp server 192.0.2.99", "elsewhere": true}])
+    );
+    let detail = check["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("new elsewhere, in what this change is not about: `ntp server 192.0.2.99`"),
+        "{detail}"
+    );
+    let after = lab.fake("SW1").running_config();
+    assert!(
+        after.contains("description desk 14") && after.contains("ntp server 192.0.2.99"),
+        "both stay: {after}"
     );
 }
 

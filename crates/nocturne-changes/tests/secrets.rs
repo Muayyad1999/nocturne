@@ -1258,6 +1258,7 @@ async fn a_record_written_before_values_were_hidden_is_read_without_them() {
             device_id: lab.id("SW1"),
             intent: Intent::Lines {
                 lines: vec![command.clone()],
+                as_typed: Vec::new(),
             },
             plan: Some(Plan {
                 commands: vec![command.clone()],

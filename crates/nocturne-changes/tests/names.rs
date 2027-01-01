@@ -1635,7 +1635,7 @@ async fn a_line_that_cannot_be_typed_does_not_keep_the_others_from_going_back() 
     let fake = lab.fake("SW1").clone();
     when_step(app, "apply", move || {
         // Not what was planned, so that the way back is worked out here.
-        fake.with(|state| state.apply(&["ntp server 192.0.2.7"]).unwrap());
+        fake.with(|state| state.apply(&["no vlan 20"]).unwrap());
     });
     let change = apply(app, &change).await;
     assert_eq!(
@@ -1645,7 +1645,10 @@ async fn a_line_that_cannot_be_typed_does_not_keep_the_others_from_going_back() 
         story(&change)
     );
     let now = lab.fake("SW1").running_config();
-    assert!(!now.contains("ntp server"), "{now}");
+    assert!(
+        !now.contains("ntp server") && now.contains("vlan 20"),
+        "{now}"
+    );
     says(
         &story(&change),
         &["cannot put this back on `SW1`", "description caf\u{e9}"],

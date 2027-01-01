@@ -404,6 +404,7 @@ identifies it just as well. If nothing matches, the session stays on
 |---|---|
 | `prompt` | Matches a whole prompt line. A `(?P<host>…)` group pins it to this device's hostname. |
 | `user_prompt`, `config_prompt` | Which prompts mean unprivileged and configuration mode. |
+| `renames` | Matches a command that gives the device another name, with the new name in a `(?P<name>…)` group; a command it matches without that group (`no hostname`) puts back a name nobody knows. Without it a change of the name takes the session away in the middle of the change on a platform whose prompt follows with the commit. |
 | `enable` | `command` and `password_prompt`, where the platform has a privileged mode. |
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
 | `init` | Commands sent once after login. |

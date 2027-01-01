@@ -1039,7 +1039,7 @@ async fn a_router_with_nothing_saved_gets_no_reload_timer_because_it_would_come_
     // finish, which is when an armed timer is left to fire.
     let vty = lines(&texts(&["line vty 5 15", " exec-timeout 30 0"]));
     let pings = json!({"verify": {"pings": ["192.0.2.250"]}});
-    let change = planned(app, &r.id("R1"), vty.clone(), pings.clone()).await;
+    let change = planned(app, &r.id("R1"), vty, pings.clone()).await;
     assert!(plan(&change)["guard"].is_null(), "{}", plan(&change));
     let said = warnings(&change);
     assert!(said.contains(why), "{said}");
@@ -1079,6 +1079,7 @@ async fn a_router_with_nothing_saved_gets_no_reload_timer_because_it_would_come_
 
     // Saved, it has something to come back with.
     r.exec("R1", "write memory");
+    let vty = lines(&texts(&["line vty 5 15", " exec-timeout 20 0"]));
     let again = planned(app, &r.id("R1"), vty, pings).await;
     assert_eq!(plan(&again)["guard"]["name"], "reload timer");
     assert!(
