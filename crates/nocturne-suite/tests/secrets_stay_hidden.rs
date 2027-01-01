@@ -28,6 +28,7 @@ use secrets::{
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::TryRecvError;
+use tokio::task::JoinSet;
 
 /// One device for every platform of the corpus, with everything the corpus
 /// has of it stored as its configuration: the startup one, the running one,
@@ -419,31 +420,41 @@ async fn no_method_answers_with_a_secret_of_any_maker() {
     // is its newest configuration from then on. Only commands of one line
     // are held here: a change shows its lines one by one, each read by
     // itself, and a line out of the middle of a key says nothing of itself.
+    // All devices at once, because most of the time goes by waiting for them.
+    let mut asked = JoinSet::new();
     for device in &network.devices {
-        let (platform, id) = (device.platform, &device.id);
-        let entries: Vec<Entry> = corpus()
-            .into_iter()
-            .filter(|entry| entry.platform == platform && entry.is_one_line())
-            .collect();
-        let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
-        // What a change says about lines a planner may well refuse: the
-        // refusal quotes them.
-        for answer in [
-            app.rpc(
-                "changes.create",
-                json!({"title": "t", "targets": [{"device_id": id, "intent": {"type": "lines", "lines": lines}}]}),
-            )
-            .await,
-            app.rpc(
-                "changes.preview",
-                json!({"device_id": id, "intent": {"type": "lines", "lines": lines}}),
-            )
-            .await,
-        ] {
-            let said = match answer {
-                Ok(view) => view,
-                Err(err) => json!({"message": err.message, "details": err.details}),
-            };
+        let (app, platform, id) = (app.clone(), device.platform, device.id.clone());
+        asked.spawn(async move {
+            let entries: Vec<Entry> = corpus()
+                .into_iter()
+                .filter(|entry| entry.platform == platform && entry.is_one_line())
+                .collect();
+            let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
+            let intent = json!({"type": "lines", "lines": lines});
+            // What a change says about lines a planner may well refuse: the
+            // refusal quotes them.
+            let mut said = Vec::new();
+            for (method, params) in [
+                (
+                    "changes.create",
+                    json!({"title": "t", "targets": [{"device_id": id, "intent": intent}]}),
+                ),
+                (
+                    "changes.preview",
+                    json!({"device_id": id, "intent": intent}),
+                ),
+            ] {
+                said.push(match app.rpc(method, params).await {
+                    Ok(view) => view,
+                    Err(err) => json!({"message": err.message, "details": err.details}),
+                });
+            }
+            (platform, entries, said)
+        });
+    }
+    while let Some(answered) = asked.join_next().await {
+        let (platform, entries, said) = answered.expect("a change is planned or refused");
+        for said in said {
             judge.shows_none(&format!("a change on {platform}"), &said, &entries);
         }
     }

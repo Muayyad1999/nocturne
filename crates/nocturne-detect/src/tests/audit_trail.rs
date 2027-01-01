@@ -98,36 +98,24 @@ async fn the_fifth_unredacted_view_in_ten_minutes_is_a_hit_naming_the_five_audit
 }
 
 /// What `nocturne-automation` audits when a run is shown with its secrets: an
-/// entry for each device, and again when the page asks for the comparison.
+/// entry for each device, and again when the page asks for the comparison. As
+/// `App::audit` writes and announces them, at a time of its own.
 fn run_viewed(app: &App, run_id: &str, ago: i64) {
     for method in ["runner.get", "runner.compare"] {
         for device in ["a", "b", "c"] {
-            app.store()
-                .log_append(&LogEntry {
-                    id: 0,
-                    ts: now() - ago,
-                    stream: "audit".into(),
-                    device_id: Some(device.into()),
-                    severity: Some(6),
-                    source: "config.view_unredacted".into(),
-                    message: "Viewed unredacted output".into(),
-                    body: Some(json!({"run_id": run_id, "method": method})),
-                })
-                .map(|_| ())
-                .unwrap();
+            let mut entry = LogEntry {
+                id: 0,
+                ts: now() - ago,
+                stream: "audit".into(),
+                device_id: Some(device.into()),
+                severity: Some(6),
+                source: "config.view_unredacted".into(),
+                message: "Viewed unredacted output".into(),
+                body: Some(json!({"run_id": run_id, "method": method})),
+            };
+            entry.id = app.store().log_append(&entry).unwrap();
+            app.publish("audit.appended", &entry);
         }
-    }
-}
-
-/// The last entry of a look, said aloud as every entry is.
-fn run_viewed_now(app: &App, run_id: &str) {
-    for device in ["a", "b", "c"] {
-        app.audit(
-            "config.view_unredacted",
-            Some(device),
-            "Viewed unredacted output",
-            json!({"run_id": run_id, "method": "runner.get"}),
-        );
     }
 }
 
@@ -135,38 +123,73 @@ fn run_viewed_now(app: &App, run_id: &str) {
 async fn one_look_at_a_run_is_one_view_however_many_devices_it_covers() {
     let world = world(Build::FULL).await;
     let app = &world.app;
-    // The same run twice, minutes apart, is two looks; with two other runs
-    // that is four, in twenty-one entries.
-    run_viewed(app, "r1", 5 * MINUTE);
-    run_viewed(app, "r1", 3 * MINUTE);
-    run_viewed(app, "r2", 2 * MINUTE);
-    run_viewed_now(app, "r3");
+    // Four looks, in twenty-four entries.
+    for (run, minutes) in [("r1", 6), ("r2", 5), ("r3", 4), ("r4", 3)] {
+        run_viewed(app, run, minutes * MINUTE);
+    }
     settle(app).await;
     assert_eq!(
         hits_of(app, UNREDACTED_CONFIG_VIEWS).await,
         Vec::<Value>::new()
     );
 
-    run_viewed_now(app, "r4");
+    // The last of them again, minutes later, is a look of its own.
+    run_viewed(app, "r4", 0);
     settle(app).await;
     let hits = hits_of(app, UNREDACTED_CONFIG_VIEWS).await;
     assert_eq!(hits.len(), 1, "{hits:#?}");
+    let hit = &hits[0];
     assert_eq!(
-        hits[0]["title"],
+        hit["title"],
         "5 unredacted configuration views in 10 minutes"
     );
-    assert_eq!(hits[0]["evidence"]["count"], 5);
+    assert_eq!(hit["evidence"]["count"], 5);
+    assert_eq!(hit["evidence"]["device_ids"], json!(["a", "b", "c"]));
+    let named = hit["evidence"]["audit_entry_ids"].as_array().unwrap();
+    assert_eq!(named.len(), 5, "an entry for each view: {named:?}");
 
-    // What is left of the look that made it five, and four more, are four.
-    run_viewed_now(app, "r4");
+    // What was left of that look, and four more, are four.
+    run_viewed(app, "r4", 0);
     for run in ["r5", "r6", "r7", "r8"] {
-        run_viewed_now(app, run);
+        run_viewed(app, run, 0);
     }
     settle(app).await;
     assert_eq!(hits_of(app, UNREDACTED_CONFIG_VIEWS).await.len(), 1);
-    run_viewed_now(app, "r9");
+    run_viewed(app, "r9", 0);
     settle(app).await;
     assert_eq!(hits_of(app, UNREDACTED_CONFIG_VIEWS).await.len(), 2);
+}
+
+/// A run over the whole network: more entries than are read at once.
+#[tokio::test]
+async fn a_look_at_a_run_over_thousands_of_devices_hides_none_of_the_others() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    let sw1 = world.device("SW1", "10.0.0.1").await;
+    for _ in 0..4 {
+        viewed(app, &sw1);
+    }
+    let ts = now();
+    app.store()
+        .transaction(|conn| {
+            let mut insert = conn.prepare(
+                "INSERT INTO logs (ts, stream, device_id, severity, source, message, body)
+                 VALUES (?1, 'audit', ?2, 6, 'config.view_unredacted', 'Viewed', ?3)",
+            )?;
+            for device in 0..6_000 {
+                let body = r#"{"run_id":"all","method":"runner.get"}"#;
+                insert.execute((ts, format!("d{device}"), body))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    run_viewed(app, "all", 0);
+    settle(app).await;
+    let hits = hits_of(app, UNREDACTED_CONFIG_VIEWS).await;
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    let evidence = &hits[0]["evidence"];
+    assert_eq!(evidence["count"], 5);
+    assert_eq!(evidence["device_ids"].as_array().unwrap().len(), 50);
 }
 
 #[tokio::test]

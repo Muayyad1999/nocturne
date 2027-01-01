@@ -220,14 +220,17 @@ pub fn unredacted_views(
     if (count as u64) < u64::from(threshold.count) {
         return Ok(None);
     }
-    let mut fresh: Vec<&LogEntry> = fresh.into_iter().flatten().collect();
-    fresh.sort_by_key(|view| view.id);
+    // One entry says what was looked at; the others of a look only on which
+    // device.
+    let firsts: Vec<&LogEntry> = fresh.iter().map(|look| look[0]).collect();
     let mut devices: Vec<&str> = fresh
         .iter()
+        .flatten()
         .filter_map(|view| view.device_id.as_deref())
         .collect();
     devices.sort_unstable();
     devices.dedup();
+    devices.truncate(NAMED);
     Ok(Some(Finding {
         place: None,
         detection,
@@ -244,8 +247,8 @@ pub fn unredacted_views(
             "action": action,
             "count": count,
             "window_min": threshold.window_min,
-            "audit_entry_ids": ids(&fresh),
-            "through_audit_id": fresh.last().map(|view| view.id),
+            "audit_entry_ids": ids(&firsts),
+            "through_audit_id": fresh.iter().flatten().map(|view| view.id).max(),
             "device_ids": devices,
             "who": NO_USERS,
         }),
