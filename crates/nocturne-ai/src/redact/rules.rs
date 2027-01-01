@@ -174,7 +174,29 @@ const RULES: &[(Sure, &str)] = &[
     (Anything, r"\bsnmpv3 community index \S+ name {V}"),
     (
         Anything,
-        r"(?:^|[^/\w-])snmp community (?:(?:read-only|read-write|ro|rw) )?{V}",
+        r"(?:^|[^/\w-])snmp community (?:(?:read-only|read-write|ro|rw|create|delete|accessmode (?:ro|rw)|mode (?:enable|disable)|ipaddr \S+ \S+) )?{V}",
+    ),
+    // --- ExtremeXOS and FastIron -----------------------------------------------------------------------------
+    (
+        Number,
+        r"\bcreate account (?:admin|user) \S+ (?:encrypted )?{V}",
+    ),
+    (
+        Number,
+        r"\benable (?:super-user|port-config|read-only)-password {T}{V}",
+    ),
+    // --- a wireless controller's own commands (AireOS) -----------------------------------------------------
+    (
+        Number,
+        r"\b(?:radius|tacacs) (?:auth|acct|athr|mgmt) add \d+ \S+ \d+ (?:ascii|hex) {V}",
+    ),
+    (Number, r"\b(?:mgmtuser|netuser) (?:add|password) \S+ {V}"),
+    (Number, r"\bsnmp v3user create \S+ r[ow] \S+ \S+ {V}"),
+    (Number, r"\bsnmp v3user create \S+ r[ow] \S+ \S+ \S+ {V}"),
+    (Number, r"\benablesecret {V}"),
+    (
+        Number,
+        r"\bstatic-wep-key encryption \d+ \d+ (?:ascii|hex) {V}",
     ),
     (Anything, r"\btrap-group {V}"),
     (
@@ -195,7 +217,10 @@ const RULES: &[(Sure, &str)] = &[
     (Anything, r"\busm-user v(?:1|2c) {V}"),
     (Number, r"\b(?:authpwd|privpwd|auth-pwd|priv-pwd) {T}{V}"),
     (Anything, r"/snmp[\x20\t/]+community\b[^\n]*?\bname={V}"),
-    (Word, r"\bcommunity(?: name| string)?[ \t]*[:=][ \t]*{V}"),
+    (
+        Word,
+        r"(?:\b|_)community(?: name| string)?[ \t]*[:=][ \t]*{V}",
+    ),
     // --- RADIUS, TACACS+, LDAP ----------------------------------------------------
     (
         Number,
@@ -368,11 +393,11 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (
         Word,
-        r#""[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|private.?key|pwd|webhook)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\.)*"?)"#,
+        r#""[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|(?:private|shared).?key|pwd|webhook)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\.)*"?)"#,
     ),
     (
         Word,
-        r#"\\"[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|private.?key|pwd)\\"[ \t]*:[ \t]*(?P<secret>\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?)"#,
+        r#"\\"[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|(?:private|shared).?key|pwd)\\"[ \t]*:[ \t]*(?P<secret>\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?)"#,
     ),
     (
         Word,
@@ -451,6 +476,9 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (Word, r"\b(?:mysql|mariadb)\S* [^\n]*?[ \t](?-i:-p){V}"),
     (Word, r"\bipmitool [^\n]*?(?-i:-P) {V}"),
+    (Word, r"\bnet-snmp-[\w-]+ [^\n]*?(?-i:-A) ?{V}"),
+    (Word, r"\bnet-snmp-[\w-]+ [^\n]*?(?-i:-X) ?{V}"),
+    (Number, r"\b(?:enrollment|proxy) password {T}{V}"),
     (Word, r"\bredis-cli [^\n]*?(?-i:-a) {V}"),
     (Word, r"\brequirepass {V}"),
     (Word, r"\b(?:useradd|usermod) [^\n]*?(?-i:-p) {V}"),
@@ -538,6 +566,7 @@ const WORDS: &str = concat!(
     r"|\bbot\d|hooks\.slack|webhook|curl |wget |ldap|radtest|aead |\benc |ipsec|sap |pkcs12|\bpem\b",
     r"|aaa-server|identity=|mail server|unsupported-transceiver|syscon|mobility-manager",
     r"|security model|event manager env|mail-server|mysql|mariadb|ipmitool|redis-cli|smbclient|useradd|usermod",
+    r"|create account|net-snmp-c|mgmtuser|netuser|v3user|enablesecret",
     r"|common-pw|\bpw\b|md5keys|private|shared|\beap\b|md5 |privacy-mode|session-key|community|xauth|[ \t]\*[ \t]",
 );
 
@@ -909,6 +938,7 @@ const TRAILERS: &[&str] = &[
     "accept-lifetime",
     "send-lifetime",
     "fallback",
+    "enablesecret",
 ];
 
 /// The small words of a sentence: what follows a password in one.
@@ -923,7 +953,8 @@ const PROSE: &[&str] = &[
 /// What stands before a word that is being talked about, not set.
 static TALKED_ABOUT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:or|and|the|an?|your|his|her|their|its|this|that|wrong|invalid|bad|correct|incorrect|shared|failed|accepted|any|each|every|of|for|with|without|by|via|using|check)[ \t]+(?:[\w-]+[ \t]+)?[\w-]+[ \t]+$",
+        // `-A` is an option and no article.
+        r"(?i)(?:^|[^\w-])(?:or|and|the|an?|your|his|her|their|its|this|that|wrong|invalid|bad|correct|incorrect|shared|failed|accepted|any|each|every|of|for|with|without|by|via|using|check)[ \t]+(?:[\w-]+[ \t]+)?[\w-]+[ \t]+$",
     )
     .expect("the words compile")
 });
@@ -941,6 +972,15 @@ static SET_FOR: LazyLock<Regex> = LazyLock::new(|| {
 static TYPED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(?:enable|username[ \t]+\S+(?:[ \t]+privilege[ \t]+\d+)?)[ \t]+(?:password|secret)[ \t]+[05-9][ \t]+$",
+    )
+    .expect("the words compile")
+});
+
+/// A wireless controller says what is done with a community, and for whom a
+/// password is, before it says which.
+static CONTROLLER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:config[ \t]+(?:snmp[ \t]+community|(?:mgmtuser|netuser)[ \t]+password)|mgmtuser[ \t]+add[ \t]+username)[ \t]+$",
     )
     .expect("the words compile")
 });
@@ -998,11 +1038,19 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
     if (before.ends_with("key=") || before.ends_with("key=\"")) && after.contains(" value=") {
         return false;
     }
+    if CONTROLLER.is_match(before) && after.starts_with([' ', '\t']) {
+        return false;
+    }
     // `private_key="/etc/cert/host.key"`: where it lies, not what it is.
     if name.to_ascii_lowercase().ends_with("key") && is_a_path(value) {
         return false;
     }
-    if in_own_words(before) && !looks_like_a_credential(value) {
+    // Nobody's words have a `://user:` in them; an address has.
+    let in_an_address = before
+        .rsplit([' ', '\t'])
+        .next()
+        .is_some_and(|word| word.contains("://"));
+    if in_own_words(before) && !in_an_address && !looks_like_a_credential(value) {
         return false;
     }
     if sure == Anything {

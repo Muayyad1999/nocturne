@@ -176,6 +176,59 @@ fn no_window_onto_a_private_key_shows_a_line_of_it() {
     }
 }
 
+/// People choose words for passwords, and the corpus has few: much of what
+/// keeps prose readable asks whether a value looks like a word.
+#[test]
+fn a_password_that_is_a_plain_word_is_hidden_wherever_a_command_takes_one() {
+    let mut asked = 0;
+    for (number, entry) in corpus().iter().enumerate() {
+        // A hash is never a word, and of a word in a note nothing tells.
+        let of_a_note = entry.text.contains("comment=\"password is")
+            || entry.text.contains(";;; password is")
+            || entry.text.contains(", pw ");
+        let could_be = entry.values.iter().all(|value| {
+            (4..=24).contains(&value.len())
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && !b"$\"\\'<>".contains(&b))
+                && !value.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+        if of_a_note || !could_be {
+            continue;
+        }
+        let words: Vec<String> = (0..entry.values.len())
+            .map(|at| word(number * 7 + at))
+            .collect();
+        let mut text = entry.text.clone();
+        for (value, word) in entry.values.iter().zip(&words) {
+            text = text.replacen(value, word, 1);
+        }
+        asked += 1;
+        let shown = Redactor::new().redact(&text);
+        for word in &words {
+            assert!(
+                !shown.contains(word),
+                "`{word}` is shown\n in {text:?}\nout {shown:?}"
+            );
+        }
+    }
+    assert!(asked > 500, "only {asked} lines were tried");
+}
+
+/// Something one can say, and no word of any language or command.
+fn word(number: usize) -> String {
+    let (firsts, seconds) = (b"bdfgkmnprtvz", b"aeiou");
+    let mut rest = number * 7_919 + 1_299_709;
+    let mut out = String::new();
+    for _ in 0..4 {
+        out.push(firsts[rest % firsts.len()] as char);
+        rest /= firsts.len();
+        out.push(seconds[rest % seconds.len()] as char);
+        rest = rest / seconds.len() + number * 31;
+    }
+    out
+}
+
 /// What a person sees of a short number must be right both ways: the one that
 /// is a password is hidden, the one that says which kind of password is not.
 #[test]

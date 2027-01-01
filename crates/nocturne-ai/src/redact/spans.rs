@@ -36,10 +36,7 @@ pub(super) fn find(text: &str, extra: &[&Regex]) -> Vec<Range<usize>> {
 }
 
 pub(super) fn is_worth_a_look(text: &str) -> bool {
-    WORTH_A_LOOK.is_match(text)
-        || blocks::may_be_in(text)
-        || printed::may_be_in(text)
-        || shown::may_be_in(text)
+    WORTH_A_LOOK.is_match(text) || printed::may_be_in(text) || shown::may_be_in(text)
 }
 
 /// One list out of everything that was found: in order, what overlaps made
@@ -527,10 +524,6 @@ mod blocks {
 
     pub(in crate::redact) fn ends_key(line: &str) -> bool {
         line.contains("-----END ") && KEY_ENDS.is_match(line)
-    }
-
-    pub(super) fn may_be_in(text: &str) -> bool {
-        text.contains("-----BEGIN ") || text.contains("Private-")
     }
 
     pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
