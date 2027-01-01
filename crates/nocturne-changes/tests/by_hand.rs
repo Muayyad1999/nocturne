@@ -82,11 +82,11 @@ fn different(change: &Value, tag: &str) -> Vec<String> {
         .collect()
 }
 
-async fn refused_plan(app: &App, device: &str, intent: Value) -> String {
+async fn refused_plan(app: &App, device: &str, intent: Value, options: Value) -> String {
     let created = app
         .rpc(
             "changes.create",
-            json!({"title": "refused", "targets": [{"device_id": device, "intent": intent}]}),
+            json!({"title": "refused", "targets": [{"device_id": device, "intent": intent}], "options": options}),
         )
         .await
         .expect("create");
@@ -109,7 +109,7 @@ async fn nothing_that_would_have_to_be_worked_out_is_planned_and_the_person_is_t
     for exact in [true, false] {
         let intent =
             json!({"type": "intended", "config": format!("{CONFIG}{DNS}\n"), "exact": exact});
-        let said = refused_plan(app, &id, intent.clone()).await;
+        let said = refused_plan(app, &id, intent.clone(), json!({})).await;
         assert!(said.ends_with(WHY), "{said}");
         let err = app
             .rpc(
@@ -184,6 +184,19 @@ async fn before_approval_the_plan_says_that_nothing_takes_a_line_back_and_the_na
     .await;
     assert!(hit_kinds(&other).is_empty(), "{:?}", hit_kinds(&other));
     assert_eq!(plan(&other)["no_way_back"], "");
+}
+
+#[tokio::test]
+async fn a_dead_man_switch_that_was_asked_for_and_does_not_exist_is_not_passed_over() {
+    let lab = routers(&["R1"], CONFIG).await;
+    let app = &lab.app;
+    let id = lab.id("R1");
+    let said = refused_plan(app, &id, lines(&[DNS]), json!({"guard_minutes": 10})).await;
+    assert!(said.contains("asks for a dead-man switch"), "{said}");
+    assert!(said.contains("cannot be taken back from here"), "{said}");
+    // Saying that none is wanted is an answer, and the change is planned.
+    planned(app, &id, lines(&[DNS]), json!({"guard_minutes": 0})).await;
+    assert!(sent(&lab).is_empty(), "{:?}", sent(&lab));
 }
 
 #[tokio::test]

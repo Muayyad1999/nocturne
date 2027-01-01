@@ -359,6 +359,17 @@ pub async fn plan_on(
     let (predicted_tree, report) = predict(&running, &commands, syntax);
     let predicted = predicted_tree.render();
     let guard_spec = platform.profile.config.guard.clone();
+    // Whoever asks for one counts on it. A plan without it would be the
+    // change they did not ask for.
+    if guard_spec.is_none() && options.guard_minutes.is_some_and(|minutes| minutes > 0) {
+        return Err(AppError::new(
+            "unsupported",
+            format!(
+                "This change asks for a dead-man switch, and there is none on this device type ({}): a line that cuts Nocturne off from `{}` cannot be taken back from here. Plan it without one if that is acceptable.",
+                platform.profile.name, device.name
+            ),
+        ));
+    }
     if guard_spec.is_none() && !commands.is_empty() {
         // Before everything else there is to say about this plan.
         warnings.insert(

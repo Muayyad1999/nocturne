@@ -348,6 +348,9 @@ Per device (in `options.parallel` lanes, in target order):
    device reloads into its saved configuration by itself. Never save while a
    guard is armed. If the platform has no guard and the plan has a
    management-path hit, say so as a warning at planning time.
+   Where somebody asked for one (`options.guard_minutes` > 0) and the
+   platform has none, the change is not planned (`unsupported`): whoever asks
+   for a dead-man switch counts on it.
 5. Send the commands (`CliSession::configure`). A rejected line stops the
    device immediately → rollback.
 6. Wait `settle_s`, then verify: re-read the running-config and compare with
