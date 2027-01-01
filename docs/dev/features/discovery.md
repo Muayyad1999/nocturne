@@ -155,7 +155,12 @@ showed none of the tables asked for was not read, though a login worked.
 * **Crawl**: for each seed device, `collect::run` neighbours, its ARP cache
   (`use_arp`, on unless switched off; the first 256 entries) and on request
   its routes' next hops (`use_routes`; the first 128); the job log says when a
-  table was longer. Each address not yet in the inventory becomes a
+  table was longer. The addresses of the device's own interfaces are read with
+  them when nothing has read them yet: its ARP cache lists them beside the
+  hosts, and its neighbours name the one that faces them, and none of them is
+  a new device. (A device that does not show them is said in the log: it may
+  be listed as new at another of its addresses.) Each address not yet in the
+  inventory becomes a
   candidate, probed like a scan host (up to `concurrency` at the same time,
   reported in the order of the tables). A crawl probes at most as many as a
   scan may cover, the settings' `max_hosts`: past that a candidate is sent
@@ -261,7 +266,8 @@ collected neighbours point at each other (depth limits, no loops, path
 recording, `add: false` vs `true`) — give the fakes canned `show cdp
 neighbors detail` / `show lldp neighbors detail` outputs and a test profile
 that parses them; a device that shows one of its tables or none; what is
-ignored, and tables longer than a crawl follows; a crawl from devices on the
+ignored, and tables longer than a crawl follows; a device met again at another
+of its addresses, and one that does not show them; a crawl from devices on the
 real network (fakes served over SSH on loopback) and from lab devices (fakes
 behind the simulator), the latter sending no packet at all, also when a lab
 console is reached over SSH like any device; the leash on crawl candidates;

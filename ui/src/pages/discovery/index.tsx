@@ -17,8 +17,9 @@
  *    in a lab, ignored) is re-read on every read, and the screen keeps the
  *    two apart.
  * 3. **Nothing is sent or added without a person asking.** Scans start from
- *    the drawer, adds go through the preview, and the SNMP credentials a
- *    scan offers are chosen by name — no secret is ever on this screen.
+ *    the drawer, adds go through the preview (but for a crawl that was asked
+ *    to add what it identifies), and the SNMP credentials a scan offers are
+ *    chosen by name — no secret is ever on this screen.
  *
  * Discovery is a feature crate, so a build may not have it; the screen then
  * says so in a sentence, and the Devices toolbar and the first-run Overview
@@ -289,8 +290,9 @@ function Welcome({ onSweep, onCrawl }: { onSweep: (targets: string) => void; onC
       <p className={styles.lead}>
         A sweep probes a range of addresses and identifies what answers — by SNMP, with the
         credentials you choose, and by what its ports say before any login. A crawl asks devices
-        you already manage who their neighbours are. Nothing joins the inventory until you choose
-        it, and nothing is logged into.
+        you already manage who their neighbours are, and can go on through what it identifies.
+        Unless you ask it to do that, nothing joins the inventory until you choose it, and nothing
+        that is found is logged into.
       </p>
 
       {suggestions.error ? (

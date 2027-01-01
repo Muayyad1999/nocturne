@@ -4,7 +4,7 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-124 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+126 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
@@ -85,6 +85,14 @@ Written in full at the top of `lib.rs`; in short:
   `device_id` set) and becomes a seed for the next level. "That is SW2, which
   you already have" is what makes a crawl's coverage readable, and nothing is
   sent to it.
+* **A crawl reads the interface addresses of the devices it goes through**
+  (`crawl::read_tables`, when nothing has collected them yet). IOS lists its
+  own interfaces in its ARP table, and a neighbour over a routed link names the
+  address on that link, so a core switch with thirty VLANs was thirty new finds
+  of a device that was managed already, and a crawl with `add` made thirty
+  devices of it. What is left is a *new* device met at several addresses within
+  one level: nothing has read its interfaces, so it is one find per address,
+  as in a sweep, and `add` adds each.
 * **With `add: false` a crawl can only read devices already in the
   inventory**, so that is as deep as it goes; `depth` beyond that needs
   `add: true`. Reading a device Nocturne has not been allowed to add would

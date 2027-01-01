@@ -368,7 +368,11 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
       onClose={onClose}
       size="lg"
       title="New scan"
-      description="Nothing is scanned until you start it, and nothing it finds joins the inventory until you add it."
+      description={
+        kind === 'crawl' && crawl.add
+          ? 'Nothing is scanned until you start it. What this crawl identifies joins the inventory as it goes.'
+          : 'Nothing is scanned until you start it, and nothing it finds joins the inventory until you add it.'
+      }
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -541,7 +545,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
           <>
             <Group
               label="Start from"
-              hint="Their neighbour tables (CDP, LLDP), and the tables ticked below, are read through the read-only command gate with each device's own credential."
+              hint="Their neighbour tables (CDP, LLDP), the tables ticked below, and their own addresses where those are not known yet are read through the read-only command gate with each device's own credential."
               error={errors.seeds}
             >
               <div className={styles.seeds}>

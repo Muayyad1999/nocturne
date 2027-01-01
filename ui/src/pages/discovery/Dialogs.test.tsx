@@ -18,13 +18,18 @@ import { PREVIEW_ALL } from './recorded.fixture';
 
 const engine = vi.hoisted(() => ({
   preview: undefined as unknown,
+  /** What the engine was asked to preview, in order. */
+  previewed: [] as unknown[],
   add: (): Promise<unknown> => new Promise(() => {}),
   ignore: (): Promise<unknown> => new Promise(() => {}),
 }));
 
 vi.mock('@/api/client', () => ({
-  rpc: (method: string) => {
-    if (method === 'discovery.preview') return Promise.resolve(engine.preview);
+  rpc: (method: string, params?: unknown) => {
+    if (method === 'discovery.preview') {
+      engine.previewed.push(params);
+      return Promise.resolve(engine.preview);
+    }
     if (method === 'discovery.add') return engine.add();
     if (method === 'discovery.ignore') return engine.ignore();
     if (method === 'devices.list' || method === 'credentials.list') return Promise.resolve([]);
@@ -39,6 +44,7 @@ let host: HTMLElement | null = null;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   engine.preview = PREVIEW_ALL;
+  engine.previewed = [];
   engine.add = () => new Promise(() => {});
   engine.ignore = () => new Promise(() => {});
   host = document.createElement('div');
@@ -79,6 +85,30 @@ async function open(dialog: ReactNode, does: RegExp): Promise<HTMLElement> {
 
 const ADD = /^Add \d+ devices?$/;
 const openAdd = () => open(<AddDialog open scanId={PREVIEW_ALL.scan_id} what="all" onClose={() => undefined} />, ADD);
+
+describe('the preview', () => {
+  it('asks for the finds that were chosen and never first for none, which the engine refuses', async () => {
+    // The page keeps the dialog and opens it when finds are chosen.
+    const queries = createQueryClient();
+    const show = (what: readonly string[]) =>
+      act(() => {
+        root?.render(
+          <QueryClientProvider client={queries}>
+            <AddDialog open={what.length > 0} scanId={PREVIEW_ALL.scan_id} what={what} onClose={() => undefined} />
+          </QueryClientProvider>,
+        );
+      });
+    show([]);
+    show(['127.77.0.2']);
+    await until(() => button(ADD) !== undefined);
+    show([]);
+    show(['127.77.0.3']);
+    await until(() => engine.previewed.length > 1 && button(ADD) !== undefined);
+    expect(engine.previewed).toEqual(
+      [['127.77.0.2'], ['127.77.0.3']].map((addresses) => ({ scan_id: PREVIEW_ALL.scan_id, addresses, defaults: {} })),
+    );
+  });
+});
 
 describe('the devices the preview lists', () => {
   it('can each be read whole, and say why they are called that', async () => {

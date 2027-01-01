@@ -224,11 +224,13 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
     add.reset();
   }, [key]);
 
-  const params = useMemo(() => addParams(scanId, what, defaults), [scanId, what, defaults]);
-  const settled = useSettled(params);
+  // Only what is typed waits. The finds are asked about as they are chosen: the
+  // ones before them, or none, would be previewed first, and none is refused.
+  const settled = useSettled(defaults);
+  const params = useMemo(() => addParams(scanId, what, settled), [scanId, what, settled]);
   const asking = open && (what === 'all' || what.length > 0) && result === null;
-  const preview = usePreview(asking ? settled : null);
-  const stale = settled !== params;
+  const preview = usePreview(asking ? params : null);
+  const stale = settled !== defaults;
 
   const credentialOptions: ComboboxOption[] = (credentials.data ?? []).map((credential) => ({
     value: credential.id,
