@@ -50,9 +50,8 @@ rather than lasting for the size of the step.)
   computed from counter
   deltas over `sysUpTime` deltas, with counter wrap and device reboot
   (uptime went backwards → discard the interval, never a spike) handled.
-  Also feeds `collect::store(.., Kind::Interfaces, .., "snmp")` so topology
-  and IPAM see interface state on SNMP-only devices — only from a reading
-  SNMP itself produced, never a copy of what the CLI read.
+  A poll stores no document: what topology and IPAM see of the interfaces
+  of a device without a command line comes round with its tables (below).
 * **Health over SNMP** reads the profile's `snmp:` block as
   `docs/profiles.md` (section `snmp`) defines it, the same way for every
   vendor: which object, which rows and which unit are the profile's to
@@ -94,10 +93,13 @@ rather than lasting for the size of the step.)
   `tables_interval_s` — 300 s, the time after which a bridge forgets an
   address (`dot1dTpAgingTime` in IEEE 802.1D), so that none comes and goes
   between two reads unseen — and with them which ports give power
-  (`poe`, `poe_budget`): whether a dark camera still has any is the next
-  question after which port it is on. What changes only when somebody
-  configures the device or moves a cable, its neighbours, is read every
-  `tables_slow_interval_s`. Each device has its turn at its own place in
+  (`poe`, `poe_budget`), since whether a dark camera still has any is the
+  next question after which port it is on, and the interfaces, by whose
+  state every map draws its links. What changes when somebody configures
+  the device, moves a cable or puts another part in (`neighbors`, `vlans`,
+  `facts`, `inventory`) is read every `tables_slow_interval_s`, and so are
+  the routes: nobody looks for a host by them, and a long table is a
+  minute's work for a small agent. Each device has its turn at its own place in
   the first third of a round, which leaves whatever draws the network from
   the tables a quiet stretch in every round; it is never read twice at once,
   and no more than eight devices are read together, at a gate of their own

@@ -4,7 +4,7 @@
 //! written by hand. Everything goes the way it goes in the application:
 //! `collect.run` asks the agents, and `locate.host` reads what that stored.
 
-use nocturne_app::testing::snmp::{self, Announces, Host, Mib, Network, oids};
+use nocturne_app::testing::snmp::{self, Announces, Host, Mib, Network};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -247,9 +247,11 @@ async fn hosts_learnt_on_an_aggregate_are_behind_the_switch_at_the_end_of_its_po
     let on_core = port(&found, "SW-CORE", "Trk1");
     assert_eq!(on_core["kind"], "uplink", "{on_core}");
 
-    // An aggregate nobody is heard on is still no port of a camera's.
+    // An aggregate nobody is heard on is still no port of a camera's. In a
+    // new site, or what was heard here before would still be known.
+    let site = Site::new().await;
     let quiet = |mut mib: Mib| {
-        mib.without(oids::LLDP_REM_CHASSIS_ID);
+        mib.without("1.0.8802.1.1.2");
         mib
     };
     site.core.1.show(&quiet(core));

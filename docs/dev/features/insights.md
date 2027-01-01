@@ -103,9 +103,13 @@ see.
 Physical / interface
 * `duplex_mismatch` — a link (topology) whose ends report different duplex,
   or one end half-duplex at ≥ 100 Mb/s; also late collisions > 0.
-* `speed_mismatch`, `mtu_mismatch` — the two ends of a link disagree.
+* `speed_mismatch`, `mtu_mismatch` — the two ends of a link disagree. An MTU
+  read over SNMP is not compared: `ifMtu` is on many switches the longest
+  frame a port lets through.
 * `interface_errors` — input errors/CRC growing between the last two
   collections (not merely non-zero since boot); rate over the threshold.
+  Skipped when one was read over SNMP and the other over the command line,
+  which need not count from the same moment.
 * `interface_flapping` — ≥ N up/down transitions in an hour (from
   `if.oper` samples or `logs.signal` link events), default 4. Samples count
   only where monitoring took some in that hour; otherwise the device's link
@@ -124,7 +128,8 @@ Layer 2
 * `vlan_without_ports` / `vlan_not_on_trunk` — a VLAN with access ports on
   a switch whose uplink trunks do not carry it (hosts black-holed).
 * `unused_vlan` (info), `vlan_name_inconsistent` — the same VLAN id named
-  differently across switches.
+  differently across switches. `unused_vlan` is skipped where it is not
+  known of any port which VLAN it is in.
 * `mac_flapping` — the same MAC learned on different ports between
   collections on the same switch (possible loop).
 * `stp_root_unexpected` — root bridge for a VLAN is an access-role device.
@@ -135,6 +140,8 @@ Layer 3
 * `subnet_mask_mismatch` — interfaces in the same L2 segment (link) with
   overlapping but different prefixes.
 * `no_default_route` — a routed device with no default route (info on core).
+  Skipped when an SNMP agent lists only the device's own networks: a switch
+  that does not route has a gateway the table does not know.
 * `overlapping_subnets` on one device.
 
 Configuration (from the latest stored running-config)
@@ -153,7 +160,8 @@ Configuration (from the latest stored running-config)
 
 Fleet
 * `software_inconsistent` — devices of one model running different OS
-  versions (lists the outliers against the majority).
+  versions (lists the outliers against the majority). Versions read over SNMP
+  are only compared with each other: one release is spelled two ways.
 * `uptime_reset` — uptime went backwards since the last collection
   (unexpected reboot), with the reboot reason when collected.
 * `high_cpu`, `high_memory`, `high_temperature` sustained (samples).

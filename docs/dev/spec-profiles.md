@@ -264,7 +264,8 @@ Every non-abstract profile fills, as far as the platform allows:
   `peer_mac`, is dropped and counted as `Partial`), `poe` and `poe_budget`
   (one row per port that can give power and per supply: `model::PoePort` and
   `model::PoeBudget`; watts set aside and watts drawn are two fields, and a
-  profile maps a command's column to the one it is). Four optional fields of
+  profile maps a command's column to the one it is; `PoePort.row`, the row of
+  `pethPsePortTable`, is filled over SNMP alone). Four optional fields of
   the common kinds serve the reach walk of `spec-radio.md`:
   `Interface.parent` (the interface a VLAN rides on), `Interface.members` (a
   bond's), `MacEntry.bridge` and `Route.active`; absent means not read, and

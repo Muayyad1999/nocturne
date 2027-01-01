@@ -234,3 +234,42 @@ impl Agent {
 * tokio UDP only; no extra network crates. `indexmap` may be added to the
   crate's `Cargo.toml` (`indexmap.workspace = true`).
 * Keep the public surface as specified; add helpers freely.
+
+## The tables of a device
+
+The engine knows objects; what they say of a device is read by the core
+(`nocturne-app/src/snmp/`) into the documents the command line fills, with
+`source: "snmp"`. Any managed device serves these, so nothing here depends on
+its type beyond what a profile's `snmp:` block says (`docs/profiles.md`).
+
+| Kind | Read from | What no agent says, or is left out |
+|---|---|---|
+| `mac_table` | `dot1qTpFdbTable`, its database tied to a VLAN by `dot1qVlanCurrentTable`; else `dot1dTpFdbTable`, once per VLAN where the profile says so | The switch's own addresses |
+| `arp` | `ipNetToPhysicalTable`; else, or where that has IPv6 alone, `ipNetToMediaTable` | Entries that are not valid |
+| `interfaces` | `ifTable`, `ifXTable`, EtherLike-MIB (duplex, checksum errors), the addresses, the VLANs, `dot3adAggPortTable` and `ifStackTable` (members) | `parent`; why a port was shut down |
+| `neighbors` | `lldpRemTable`, `lldpRemManAddrTable`, LLDP-EXT-MED, `cdpCacheTable` | |
+| `vlans` | `dot1qVlanStaticTable`; else `dot1qVlanCurrentTable`; `dot1qPvid` | |
+| `routes` | `inetCidrRouteTable`; where that has no IPv4 `ipCidrRouteTable`, and then `ipRouteTable` | The administrative distance, VRFs, whether a route is active; loopback, link-local and multicast destinations |
+| `facts` | SNMPv2-MIB, `entPhysicalTable`, `hrSystemUptime`, `snmpEngineTime` | Vendor and system come from the device's type, or the maker ENTITY-MIB names |
+| `inventory` | `entPhysicalTable` | Parts with neither a model nor a serial number |
+| `poe`, `poe_budget` | `pethPsePortTable`, `pethMainPseTable`, the makers' tables of the profile | Watts per port, where only the standard tables are |
+
+Rules they share:
+
+* **Whole or not at all.** A walk that the agent, a limit or the clock cut
+  short is a failed read with its reason, and what was stored before stays
+  with its age. The number of routes is asked first: above 10,000 the table is
+  not asked for.
+* **Three answers.** A table with nothing in it is a document without rows; an
+  agent without the table is `unsupported`; a read that broke off is `failed`.
+  Rows that could not be read into a document are counted in its `missing`.
+* **By the names of today.** Every read takes the interface table with it and
+  is thrown away if the device restarted meanwhile, because an ifIndex means
+  nothing after that. A port number that could mean two interfaces is tied to
+  neither.
+* **What is not said is empty.** net-snmp calls every route `local`, so a
+  route with a next hop and that word has no `protocol`. A box without a model
+  or a serial number is an agent kit's own row, and its maker and version are
+  not taken for the device's.
+* **One session per agent,** shared with the monitor's polls and given back
+  after every page.

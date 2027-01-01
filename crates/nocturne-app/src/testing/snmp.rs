@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-/// The names of the objects, for what a test serves beside the tables below.
-pub use nocturne_snmp::oids;
-use nocturne_snmp::{Agent, Auth, Oid, Value};
+use nocturne_snmp::{Agent, Auth, Oid, Value, oids};
 use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
 use tokio::net::UdpSocket;

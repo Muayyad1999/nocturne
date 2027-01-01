@@ -85,13 +85,16 @@ return Ok(jobs::started(&job));                                                 
 // collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers, poe, poe_budget)
 collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over the device's command line, its SNMP agent, or both; stores what it read, publishes `collect.updated`
                                                                    // each kind keeps one source: the command line for what the profile reads where the device has a login,
-                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp, neighbors, poe, poe_budget). The agent stands
-                                                                   // in for a command line that does not answer only while that has never brought the kind. `poe` and `poe_budget`
+                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp, interfaces, neighbors, vlans, facts, inventory,
+                                                                   // routes, poe, poe_budget; objects: spec-snmp.md, "The tables of a device"). The agent stands in for a command
+                                                                   // line that does not answer only while that has never brought the kind, or not for 15 minutes (3 hours for
+                                                                   // facts, neighbors, vlans, inventory and routes): collect::good_for. `poe` and `poe_budget`
                                                                    // are the agent's first, which measures where a command only says what is set aside; the line says them for a
                                                                    // device without an agent, and until the agent has once.
-collect::run_within(app, device_id, &[Kind], Reach{cli: Option<Duration>, unattended: bool}) -> AppResult<Collected{snapshot, line, agent}>
-                                                                   // the same, saying how long to wait for a session (None = not at all) and what came of each of the
-                                                                   // two ways (None = not asked). `unattended`: nobody is waiting for this, so an unknown device is not
+collect::run_within(app, device_id, &[Kind], Reach{line: Line, unattended: bool}) -> AppResult<Collected{snapshot, line, agent}>
+                                                                   // the same, saying whether a session may be opened and what came of each of the two ways (None = not
+                                                                   // asked). Line::Within(wait) for another session to finish; Line::NotNow leaves the command line's own
+                                                                   // kinds to another read; Line::Never lets the agent bring those too. `unattended`: nobody is waiting for this, so an unknown device is not
                                                                    // probed and no command line is asked for its routes
 collect::run_on(app, &mut cli, &[Kind]) -> AppResult<Snapshot>     // over a session you already hold
 collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind, collected_at, source, rows: Vec<Value>, unverified: bool, missing: Vec<String>}>>

@@ -673,6 +673,10 @@ failed read like any other, not an empty table.
 | `group` | The supply it is fed from, as `poe_budget` names it. |
 | `fault` | Why it gives no power to something that wants some: `budget` (the supply has none left), `overload`, `short_circuit`, or `fault` for anything else. Nothing when nothing is wrong. |
 
+A row read over SNMP may also have `row: {group, port}`, the row of the
+standard table (`pethPsePortTable`) it was read from. It is there for whoever
+writes that table and is not a field a profile can map.
+
 | Field of `poe_budget` | Meaning |
 |---|---|
 | `group` | How the ports name it; nothing for a device with one supply that gives it no name. |
@@ -698,8 +702,10 @@ agent, and until the agent has told once.
 ### `snmp`
 
 What is this platform's own about reading it without a login. Everything an
-agent says in a standard way (interfaces, addresses, the MAC table, ARP,
-which ports give power) is read from any vendor without a word here.
+agent says in a standard way is read from any vendor without a word here:
+interfaces and addresses, the MAC table, ARP, neighbours, VLANs, routes, the
+model and serial numbers, which ports give power. A device with an agent and
+no login is therefore useful with no type at all, or with `generic`.
 
 ```yaml
 snmp:
