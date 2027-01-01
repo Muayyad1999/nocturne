@@ -154,8 +154,11 @@ fn software_of(
 ///   backwards from a value near that is not a reboot.
 /// * **Uptime that went backwards by more than the time that passed.** After
 ///   a restart the new uptime cannot be longer than the gap between the two
-///   collections. Anything else is a parsing or source change (the CLI and
-///   SNMP disagreeing, a stack member answering), and is not evaluated.
+///   collections. Anything else is a parsing change or a stack member
+///   answering, and is not evaluated.
+/// * **The command line first and SNMP after it**, or the other way round. An
+///   agent that does not know how long the device has been up says how long it
+///   has been up itself, and it starts anew when somebody sets up SNMP.
 pub fn uptime_reset(world: &World, _settings: &Settings, report: &mut CheckReport) {
     /// 2^32 hundredths of a second, the point at which `sysUpTime` wraps.
     const WRAP_S: u64 = 497 * 86_400;
@@ -168,6 +171,13 @@ pub fn uptime_reset(world: &World, _settings: &Settings, report: &mut CheckRepor
             report.skip(data.id(), "no facts in one of the collections");
             continue;
         };
+        if now.source != before.source {
+            report.skip(
+                data.id(),
+                "the two collections were read in two ways, which need not count from the same start",
+            );
+            continue;
+        }
         let (Some(uptime), Some(was)) = (now_facts.uptime_s, before_facts.uptime_s) else {
             report.skip(
                 data.id(),
@@ -231,6 +241,14 @@ pub fn uptime_reset(world: &World, _settings: &Settings, report: &mut CheckRepor
             "Between collections",
             format!("{} elapsed", duration(elapsed_s)),
         );
+        if now.source == "snmp" {
+            finding = finding.evidence(
+                "Read over SNMP",
+                "many a switch says there how long its SNMP agent has been running, which also \
+                 starts anew when only the agent does"
+                    .to_string(),
+            );
+        }
         if let Some(reason) = reason {
             finding = finding.evidence("Reported reason", reason);
         }

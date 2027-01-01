@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use nocturne_drivers::ifname;
+use crate::data;
 
 use super::{clip, labs_apart, node_ids};
 use crate::model::{Confidence, Graph, NodeKind, Status};
@@ -112,14 +112,14 @@ pub fn render(graph: &Graph) -> String {
             let _ = write!(
                 attributes,
                 ", taillabel={}",
-                quoted(&ifname::short(interface))
+                quoted(&data::short(interface))
             );
         }
         if let Some(interface) = &link.b.interface {
             let _ = write!(
                 attributes,
                 ", headlabel={}",
-                quoted(&ifname::short(interface))
+                quoted(&data::short(interface))
             );
         }
         let _ = writeln!(out, "  {a} -- {b} [{attributes}];");

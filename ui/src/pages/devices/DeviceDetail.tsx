@@ -26,6 +26,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
+  CollectFailure,
   ConnectionTest,
   CountResult,
   Credential,
@@ -69,13 +70,15 @@ import {
   KIND_DESCRIPTION,
   KIND_LABEL,
   KIND_PLURAL,
+  SOURCE_LABEL,
   TRANSPORT_LABEL,
 } from './device';
 import { DeviceDrawer } from './DeviceDrawer';
 import { InterfaceDrawer } from './InterfaceDrawer';
+import { oneReason, ReadTrouble, useFailures } from './ReadTrouble';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
-import { useBackup, useCollect } from './useCollect';
+import { lackingIn, useBackup, useCollect } from './useCollect';
 import styles from './DeviceDetail.module.css';
 
 const { label: areaLabel, path: areaPath } = destination('devices');
@@ -115,6 +118,8 @@ export default function DeviceDetail({ id }: { id: string }) {
   const credentials = useRpc<Credential[]>('credentials.list', undefined, {
     invalidateOn: ['credentials.changed'],
   });
+
+  const failures = useFailures(id);
 
   const collect = useCollect();
   const backup = useBackup();
@@ -210,6 +215,12 @@ export default function DeviceDetail({ id }: { id: string }) {
       </Page>
     );
   }
+
+  /** Of a kind that can be read no more, an old failure is nothing to repair. */
+  const failureOf = (kind: Kind) =>
+    knownType && !collectable.has(kind) ? undefined : failures.get(kind);
+  const unread = KINDS.filter((kind) => failureOf(kind) !== undefined);
+  const reason = oneReason(unread.flatMap((kind) => failureOf(kind) ?? []));
 
   const state = deviceStatus(data);
   const facts = data.state.facts;
@@ -342,6 +353,25 @@ export default function DeviceDetail({ id }: { id: string }) {
 
       <CollectBanner collection={collect} />
 
+      {unread.length > 0 && tab === 'summary' && (
+        <p className={styles.unread}>
+          <span>
+            <strong>The last read failed for:</strong>{' '}
+            {unread.map((kind) => KIND_LABEL[kind]).join(', ')}.
+            {reason && (
+              <>
+                {' '}
+                Tried <TimeAgo at={reason.at} /> over{' '}
+                {SOURCE_LABEL[reason.source] ?? reason.source}: {reason.message}.
+              </>
+            )}
+          </span>
+          <Button size="sm" onClick={() => setTab('data')}>
+            See why
+          </Button>
+        </p>
+      )}
+
       <Tabs
         id="device"
         aria-label="Device"
@@ -388,6 +418,7 @@ export default function DeviceDetail({ id }: { id: string }) {
               ) : (
                 <NeverCollected
                   kind="facts"
+                  failure={failureOf('facts')}
                   collectable={collectable.has('facts')}
                   knownType={knownType}
                   onCollect={() => collect.start([data.id], ['facts'])}
@@ -399,6 +430,7 @@ export default function DeviceDetail({ id }: { id: string }) {
               <NeighboursPanel
                 deviceId={data.id}
                 kind="neighbors"
+                failure={failureOf('neighbors')}
                 collectable={collectable.has('neighbors')}
                 knownType={knownType}
                 onCollect={() => collect.start([data.id], ['neighbors'])}
@@ -413,6 +445,7 @@ export default function DeviceDetail({ id }: { id: string }) {
           <CollectedKind
             deviceId={data.id}
             kind="interfaces"
+            failure={failureOf('interfaces')}
             collectable={collectable.has('interfaces')}
             knownType={knownType}
             onCollect={() => collect.start([data.id], ['interfaces'])}
@@ -463,6 +496,8 @@ export default function DeviceDetail({ id }: { id: string }) {
                 key={kind}
                 kind={kind}
                 status={collected.get(kind)}
+                failure={failureOf(kind)}
+                lacking={lackingIn(collect.job, data.id, kind)}
                 collectable={collectable.has(kind)}
                 knownType={knownType}
                 busy={collect.running}
@@ -494,6 +529,7 @@ export default function DeviceDetail({ id }: { id: string }) {
           <CollectedKind
             deviceId={data.id}
             kind={openKind}
+            failure={failureOf(openKind)}
             collectable={collectable.has(openKind)}
             knownType={knownType}
             onCollect={() => collect.start([data.id], [openKind])}
@@ -528,6 +564,8 @@ interface MissingProps {
   kind: Kind;
   /** `page` centres it in a whole tab; `compact` fits inside a panel. */
   size?: 'page' | 'compact';
+  /** The last attempt to read it, when that failed. */
+  failure?: CollectFailure;
   /** The device's type defines steps for this kind. */
   collectable: boolean;
   /** The device's type is known at all. */
@@ -539,7 +577,14 @@ interface MissingProps {
  * Why there is nothing here: never collected, or a device type that has no
  * way to read this at all. The two are different and the user is told which.
  */
-function NeverCollected({ kind, collectable, knownType, onCollect, size = 'compact' }: MissingProps) {
+function NeverCollected({
+  kind,
+  failure,
+  collectable,
+  knownType,
+  onCollect,
+  size = 'compact',
+}: MissingProps) {
   if (knownType && !collectable) {
     return (
       <EmptyState
@@ -548,6 +593,18 @@ function NeverCollected({ kind, collectable, knownType, onCollect, size = 'compa
         title={`${KIND_LABEL[kind]} cannot be read from this device`}
         description={`Its device type has no command for ${KIND_LABEL[kind].toLowerCase()} that Nocturne could log in to run, and it is not read over SNMP. Settings → Device types says what each type can read.`}
       />
+    );
+  }
+  if (failure) {
+    return (
+      <div className={styles.failed}>
+        <ReadTrouble failure={failure} />
+        {onCollect && (
+          <Button size="sm" variant="primary" icon={RefreshCw} onClick={onCollect}>
+            Try again
+          </Button>
+        )}
+      </div>
     );
   }
   return (
@@ -577,6 +634,7 @@ interface CollectedKindProps extends MissingProps {
 function CollectedKind({
   deviceId,
   kind,
+  failure,
   collectable,
   knownType,
   onCollect,
@@ -604,6 +662,7 @@ function CollectedKind({
     return (
       <NeverCollected
         kind={kind}
+        failure={failure}
         size={fill ? 'page' : 'compact'}
         collectable={collectable}
         knownType={knownType}
@@ -619,7 +678,7 @@ function CollectedKind({
         <span>
           Read <TimeAgo at={stored.data.collected_at} />
         </span>
-        <span className={styles.source}>over {stored.data.source}</span>
+        <span>over {SOURCE_LABEL[stored.data.source] ?? stored.data.source}</span>
         <span>
           {formatCount(rows.length)} row{rows.length === 1 ? '' : 's'}
         </span>
@@ -630,6 +689,7 @@ function CollectedKind({
           </Button>
         )}
       </div>
+      <ReadTrouble failure={failure} missing={stored.data.missing} />
       <div className={fill ? styles.fill : undefined}>
         <KindTable
           kind={kind}
@@ -655,6 +715,8 @@ function CollectedKind({
 function KindCard({
   kind,
   status,
+  failure,
+  lacking,
   collectable,
   knownType,
   busy,
@@ -663,6 +725,9 @@ function KindCard({
 }: {
   kind: Kind;
   status: KindStatus | undefined;
+  failure: CollectFailure | undefined;
+  /** What the device said when it was asked just now and has no such thing. */
+  lacking: string | undefined;
   collectable: boolean;
   knownType: boolean;
   busy: boolean;
@@ -685,13 +750,21 @@ function KindCard({
 
       {status ? (
         <p className={styles.kindText}>
-          Read <TimeAgo at={status.collected_at} /> over {status.source}.
+          Read <TimeAgo at={status.collected_at} /> over{' '}
+          {SOURCE_LABEL[status.source] ?? status.source}.
         </p>
       ) : unsupported ? (
         <p className={styles.kindText}>It cannot be read from this device.</p>
       ) : (
-        <p className={styles.kindText}>Never collected. {KIND_DESCRIPTION[kind]}</p>
+        <p className={styles.kindText}>
+          {failure
+            ? KIND_DESCRIPTION[kind]
+            : lacking
+              ? `The device was asked, and has none to give: ${lacking}.`
+              : `Never collected. ${KIND_DESCRIPTION[kind]}`}
+        </p>
       )}
+      <ReadTrouble failure={failure} missing={status?.missing} />
 
       <div className={styles.kindFoot}>
         {status && (
@@ -803,7 +876,13 @@ function Gauge({
 }
 
 /** What this device sees on its ports. */
-function NeighboursPanel({ deviceId, collectable, knownType, onCollect }: MissingProps & { deviceId: string }) {
+function NeighboursPanel({
+  deviceId,
+  failure,
+  collectable,
+  knownType,
+  onCollect,
+}: MissingProps & { deviceId: string }) {
   const stored = useRpc<Stored | null>(
     'collect.get',
     { id: deviceId, kind: 'neighbors' },
@@ -825,27 +904,37 @@ function NeighboursPanel({ deviceId, collectable, knownType, onCollect }: Missin
       {stored.isPending ? (
         <Skeleton height={120} shape="block" />
       ) : !stored.data ? (
-        <NeverCollected
-          kind="neighbors"
-          collectable={collectable}
-          knownType={knownType}
-          onCollect={onCollect}
-        />
+        <div className={failure ? styles.inPanel : undefined}>
+          <NeverCollected
+            kind="neighbors"
+            failure={failure}
+            collectable={collectable}
+            knownType={knownType}
+            onCollect={onCollect}
+          />
+        </div>
       ) : (
-        <KindTable
-          kind="neighbors"
-          rows={stored.data.rows}
-          id="device-neighbors"
-          maxHeight={280}
-          empty={
-            <EmptyState
-              size="compact"
-              icon={Network}
-              title="No neighbours were reported"
-              description="The device answered, but it sees nothing on its ports over CDP or LLDP."
-            />
-          }
-        />
+        <>
+          {(failure || stored.data.missing) && (
+            <div className={styles.inPanel}>
+              <ReadTrouble failure={failure} missing={stored.data.missing} />
+            </div>
+          )}
+          <KindTable
+            kind="neighbors"
+            rows={stored.data.rows}
+            id="device-neighbors"
+            maxHeight={280}
+            empty={
+              <EmptyState
+                size="compact"
+                icon={Network}
+                title="No neighbours were reported"
+                description="The device answered, but it sees nothing on its ports over CDP or LLDP."
+              />
+            }
+          />
+        </>
       )}
     </Panel>
   );

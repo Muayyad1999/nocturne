@@ -11,7 +11,7 @@ import {
   searchText,
 } from './device';
 import { powerState } from './collected';
-import { describeOutcome } from './useCollect';
+import { describeOutcome, lackingIn } from './useCollect';
 
 function device(over: Partial<DeviceRow> = {}): DeviceRow {
   return {
@@ -156,6 +156,46 @@ describe('what a finished collection says', () => {
     expect(outcome.detail, 'an unsupported kind is not reported as a failure').not.toContain(
       'Routes',
     );
+  });
+
+  it('calls a kind that was read in part incomplete, not unread', () => {
+    const outcome = describeOutcome(
+      job({
+        failed: 0,
+        devices: [
+          {
+            device_id: 'a',
+            name: 'gate-sw1',
+            collected: ['interfaces'],
+            problems: [
+              { kind: 'interfaces', code: 'partial', message: 'they are here without their VLANs' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(outcome.detail).toBe('read, but not complete: Interfaces');
+  });
+
+  it('keeps why a device has nothing to give for a kind', () => {
+    const asked = job({
+      failed: 0,
+      devices: [
+        {
+          device_id: 'a',
+          name: 'gate-sw1',
+          collected: [],
+          problems: [
+            { kind: 'poe', code: 'unsupported', message: 'the agent says of no port that it can.' },
+            { kind: 'arp', code: 'failed', message: 'no answer' },
+          ],
+        },
+      ],
+    });
+    expect(lackingIn(asked, 'a', 'poe')).toBe('the agent says of no port that it can');
+    expect(lackingIn(asked, 'a', 'arp'), 'a failure is told elsewhere').toBeUndefined();
+    expect(lackingIn(asked, 'b', 'poe'), 'another device').toBeUndefined();
+    expect(lackingIn(undefined, 'a', 'poe')).toBeUndefined();
   });
 
   it('says so when nothing could be reached', () => {

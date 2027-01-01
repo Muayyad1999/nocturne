@@ -108,7 +108,7 @@ export type Algorithm =
 /** One end of a link. */
 export interface End {
   node: string;
-  /** Canonical interface name (`GigabitEthernet1/0/1`), when it is known. */
+  /** The port as its device's list of interfaces spells it, when it is known. */
   interface?: string;
   ip?: string;
 }
@@ -417,9 +417,9 @@ export interface PortRate {
 
 /**
  * `topology.rates` result: one entry for each port asked about that
- * monitoring has a row for. The backend joins the names (a link end is
- * canonical, monitoring keeps some devices' own spelling), so nothing here
- * needs comparing as text.
+ * monitoring has a row for. The backend joins the names (the map and
+ * monitoring may spell one port differently), so nothing here needs comparing
+ * as text.
  */
 export interface Rates {
   /**
@@ -497,12 +497,17 @@ export interface Location {
   device: string;
   interface: string;
   vlan?: number;
-  /** What kind of port it is; only `access` is where something is plugged in. */
+  /** What kind of port it is; only `access` is where something is plugged in, or a port with {@link together_with}. */
   kind: 'access' | 'trunk' | 'uplink';
   /** When the MAC table it came from was collected. */
   seen_at: number;
   /** How many MACs that port has learnt. */
   macs_on_port: number;
+  /**
+   * How many others are on the port with it, where the port is not known to
+   * lead to another network device: something that is not read stands between.
+   */
+  together_with?: number;
   /** `dynamic`, `static`, … as the device labelled the entry. */
   entry_kind: string;
   why: string;

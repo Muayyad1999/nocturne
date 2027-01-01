@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use nocturne_drivers::ifname;
+use crate::data;
 
 use super::{clip, labs_apart, node_ids};
 use crate::model::{Confidence, Graph, NodeKind};
@@ -79,10 +79,10 @@ pub fn render(graph: &Graph) -> String {
             text.push(aggregate.clone());
         } else {
             if let Some(interface) = &link.a.interface {
-                text.push(ifname::short(interface));
+                text.push(data::short(interface));
             }
             if let Some(interface) = &link.b.interface {
-                text.push(ifname::short(interface));
+                text.push(data::short(interface));
             }
         }
         // One link form only (`---`, optionally with a label); the confidence

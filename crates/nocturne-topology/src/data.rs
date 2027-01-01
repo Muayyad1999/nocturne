@@ -334,13 +334,31 @@ impl Collected {
             })
     }
 
-    /// The interface of a device by any spelling of its name.
+    /// The interface of a device by any spelling of its name: the one that is
+    /// called exactly that, or the only one it can be another spelling of.
+    /// SONiC has an `eth0` and an `Ethernet0`, and they are two ports.
     pub fn interface(&self, device_id: &str, name: &str) -> Option<&Interface> {
-        self.interfaces
-            .get(device_id)?
-            .rows
-            .iter()
-            .find(|interface| ifname::same(&interface.name, name))
+        let rows = &self.interfaces.get(device_id)?.rows;
+        let wanted = name.trim();
+        rows.iter()
+            .find(|interface| interface.name.trim() == wanted)
+            .or_else(|| {
+                let mut alike = rows
+                    .iter()
+                    .filter(|interface| ifname::same(&interface.name, wanted));
+                alike.next().filter(|_| alike.next().is_none())
+            })
+    }
+
+    /// What a port is called, whoever names it: as the device's own list of
+    /// interfaces spells it, which is what its command line prints and what is
+    /// written beside the socket. Two reports of one port are compared by it
+    /// too.
+    pub fn port(&self, device_id: &str, name: &str) -> String {
+        match self.interface(device_id, name) {
+            Some(interface) => interface.name.trim().to_string(),
+            None => unlisted(name),
+        }
     }
 
     /// The device that has an IP address, by its collected interfaces or its
@@ -378,6 +396,31 @@ impl Collected {
             addresses.push(row.device.address.clone());
         }
         addresses
+    }
+}
+
+/// The name of a port that is in no list Nocturne has: `Gi1/0/1` written out,
+/// as the lists of those platforms have it, and a `gi0/1` that somebody typed.
+/// A name in small letters without a slot stays as it was said. `ifname` takes
+/// the `eth0` of a camera or a Linux box for a Cisco `Ethernet0`, and nobody
+/// finds a port of that name there.
+pub fn unlisted(name: &str) -> String {
+    let name = name.trim();
+    if name.starts_with(|first: char| first.is_ascii_lowercase()) && !name.contains('/') {
+        name.to_string()
+    } else {
+        ifname::long(name)
+    }
+}
+
+/// The name of a port where there is little room: `Gi1/0/1`. Only a name
+/// written out the way `ifname` does it has a short form everybody knows; any
+/// other is the device's own and is left alone.
+pub fn short(name: &str) -> String {
+    if ifname::long(name) == name {
+        ifname::short(name)
+    } else {
+        name.to_string()
     }
 }
 
@@ -499,6 +542,13 @@ impl Index {
         if label != full {
             self.by_label.entry(label).or_default().add(device_id);
         }
+    }
+
+    /// The device whose box a neighbour said it is: the chassis id is one of
+    /// its own addresses. It proves more than the name, which is the same on
+    /// every switch nobody has given one.
+    pub fn with_chassis(&self, chassis: &str) -> Option<&str> {
+        self.by_mac.get(&bare_mac(chassis)?)?.one()
     }
 
     /// Match what a neighbour protocol reported to a device in the inventory,
@@ -655,6 +705,23 @@ mod tests {
         assert_eq!(normalise_name("SW1."), "sw1");
         assert_eq!(first_label("core1.lab.example"), "core1");
         assert_eq!(first_label("core1"), "core1");
+    }
+
+    #[test]
+    fn a_port_in_no_list_keeps_a_name_that_is_not_an_abbreviation() {
+        for (said, name, label) in [
+            ("Gi1/0/1", "GigabitEthernet1/0/1", "Gi1/0/1"),
+            (" Po1 ", "Port-channel1", "Po1"),
+            ("gi 0/24", "GigabitEthernet0/24", "Gi0/24"),
+            ("eth0", "eth0", "eth0"),
+            ("lo", "lo", "lo"),
+            ("port7", "port7", "port7"),
+            ("ge-0/0/1", "ge-0/0/1", "ge-0/0/1"),
+        ] {
+            assert_eq!(unlisted(said), name);
+            assert_eq!(short(name), label);
+        }
+        assert_eq!(short("Port 1"), "Port 1");
     }
 
     #[test]

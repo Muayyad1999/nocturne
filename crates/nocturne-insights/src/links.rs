@@ -347,10 +347,11 @@ pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
             ))
         })
         .collect();
-    let network: HashMap<&str, Option<String>> = devices
+    let known: HashMap<&str, &DeviceData> = devices
         .iter()
-        .map(|data| (data.device.id.as_str(), data.device.network()))
+        .map(|data| (data.device.id.as_str(), data))
         .collect();
+    let network = |id: &str| known.get(id).and_then(|data| data.device.network());
 
     let mut links = Vec::new();
     for link in graph["links"]
@@ -366,17 +367,21 @@ pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
             let node = link[side]["node"].as_str()?;
             let interface = link[side]["interface"].as_str()?;
             let (device_id, name) = by_node.get(node)?;
-            network.contains_key(device_id).then(|| End {
+            let data = known.get(device_id)?;
+            Some(End {
                 device_id: (*device_id).to_string(),
                 device: (*name).to_string(),
-                interface: ifname::long(interface),
+                // As the device spells it, which is what a finding says.
+                interface: data
+                    .interface(interface)
+                    .map_or_else(|| interface.to_string(), |own| own.name.clone()),
             })
         };
         let (Some(a), Some(b)) = (end("a"), end("b")) else {
             continue;
         };
         if a.device_id == b.device_id
-            || network.get(a.device_id.as_str()) != network.get(b.device_id.as_str())
+            || network(&a.device_id) != network(&b.device_id)
         {
             continue;
         }
@@ -503,6 +508,30 @@ mod tests {
     }
 
     #[test]
+    fn a_link_of_the_map_has_the_names_its_devices_have() {
+        let devices = vec![
+            device("a", "SW1").interfaces(vec![iface("eth0"), iface("Ethernet0")]),
+            device("b", "SW2").interfaces(vec![iface("Port 24")]),
+        ];
+        let graph = |near: &str| {
+            serde_json::json!({
+                "nodes": [{"id": "d:a", "device_id": "a", "name": "SW1"},
+                          {"id": "d:b", "device_id": "b", "name": "SW2"}],
+                "links": [{"kind": "lldp", "confidence": "confirmed",
+                           "a": {"node": "d:a", "interface": near},
+                           "b": {"node": "d:b", "interface": "Port24"}}]
+            })
+        };
+        for near in ["eth0", "Ethernet0"] {
+            let links = from_topology(&graph(near), &devices);
+            assert_eq!(links[0].a.interface, near);
+            assert_eq!(links[0].b.interface, "Port 24");
+            // And the finding is about that port, not the one written alike.
+            assert_eq!(devices[0].interface(near).unwrap().name, near);
+        }
+    }
+
+    #[test]
     fn one_sided_reports_still_make_a_link() {
         let devices = vec![
             device("a", "SW1")
@@ -615,7 +644,10 @@ mod tests {
                 {"a": {"node": "n1"}, "b": {"node": "n2"}, "kind": "subnet", "confidence": "inferred"}
             ]
         });
-        let devices = vec![device("a", "SW1"), device("b", "SW2")];
+        let devices = vec![
+            device("a", "SW1").interfaces(vec![iface("GigabitEthernet0/1")]),
+            device("b", "SW2").interfaces(vec![iface("GigabitEthernet0/2")]),
+        ];
         let links = from_topology(&graph, &devices);
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].a.interface, "GigabitEthernet0/1");

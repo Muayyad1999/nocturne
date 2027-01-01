@@ -128,19 +128,25 @@ pub fn neighbor_full(
     })
 }
 
+/// How a Cisco device's list of interfaces has the name of a port, whatever
+/// short form a test writes it in: its profile stores the names written out.
+fn listed(name: &str) -> String {
+    nocturne_drivers::ifname::long(name)
+}
+
 /// An interface row for a trunk or uplink port.
 pub fn trunk(name: &str, speed_bps: u64) -> Value {
-    json!({"name": name, "mode": "trunk", "admin_up": true, "oper_up": true, "speed_bps": speed_bps})
+    json!({"name": listed(name), "mode": "trunk", "admin_up": true, "oper_up": true, "speed_bps": speed_bps})
 }
 
 /// An interface row for an access port.
 pub fn access_port(name: &str, vlan: u64) -> Value {
-    json!({"name": name, "mode": "access", "vlan": vlan, "admin_up": true, "oper_up": true, "speed_bps": 1_000_000_000u64})
+    json!({"name": listed(name), "mode": "access", "vlan": vlan, "admin_up": true, "oper_up": true, "speed_bps": 1_000_000_000u64})
 }
 
 /// A routed interface row.
 pub fn routed(name: &str, cidr: &str) -> Value {
-    json!({"name": name, "mode": "routed", "admin_up": true, "oper_up": true, "ipv4": [cidr], "speed_bps": 10_000_000_000u64})
+    json!({"name": listed(name), "mode": "routed", "admin_up": true, "oper_up": true, "ipv4": [cidr], "speed_bps": 10_000_000_000u64})
 }
 
 pub fn mac_entry(mac: &str, interface: &str, vlan: u64) -> Value {

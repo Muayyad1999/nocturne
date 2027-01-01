@@ -7,10 +7,9 @@ use nocturne_app::App;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::model::Device;
 use nocturne_app::util::{new_id, now_ms};
-use nocturne_drivers::ifname;
 use serde::{Deserialize, Serialize};
 
-use crate::data::{Collected, Networks, find_device};
+use crate::data::{Collected, Networks, find_device, unlisted};
 use crate::model::{Confidence, End, Link, LinkKind, Node, NodeKind, Status};
 use crate::warning::Warning;
 
@@ -73,7 +72,7 @@ pub fn save(app: &App, mut link: ManualLink) -> AppResult<ManualLink> {
             .as_ref()
             .map(|name| name.trim())
             .filter(|name| !name.is_empty())
-            .map(ifname::long);
+            .map(unlisted);
     }
     if link.a.device.is_some()
         && link.a.device == link.b.device
@@ -151,9 +150,10 @@ pub fn links(
                         in_scope = false;
                         break;
                     }
+                    let port = end.interface.as_deref();
                     ends.push(End::with_interface(
                         device_id.clone(),
-                        end.interface.clone(),
+                        port.map(|name| collected.port(device_id, name)),
                     ));
                 }
                 None => {

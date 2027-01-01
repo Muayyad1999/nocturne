@@ -482,6 +482,11 @@ fn unused_vlan_table() {
     assert_eq!(report.skips().count(), 1);
 }
 
+fn lines_of(report: &crate::report::CheckReport) -> Option<Vec<String>> {
+    let suggestion = report.findings[0].suggestion.as_ref().unwrap();
+    suggestion.config_lines.clone()
+}
+
 #[test]
 fn vlan_name_inconsistent_table() {
     let named = |names: &[(&str, u64, &str)]| {
@@ -508,6 +513,14 @@ fn vlan_name_inconsistent_table() {
     assert_eq!(subjects(&found), ["c:VLAN 20"]);
     assert!(found.findings[0].title.contains("printers"));
     assert_eq!(found.findings[0].related.len(), 2);
+
+    // Lines of IOS are not for a switch that only its SNMP agent is known of.
+    assert!(lines_of(&found).is_some());
+    let mut agents = named(&[("a", 20, "voice"), ("b", 20, "voice"), ("c", 20, "x")]);
+    agents.devices[2].vlans.as_mut().unwrap().source = "snmp".into();
+    let agents = run("vlan_name_inconsistent", &agents);
+    assert_eq!(subjects(&agents), ["c:VLAN 20"]);
+    assert_eq!(lines_of(&agents), None);
 
     // Negative: everybody agrees.
     assert!(
@@ -696,6 +709,30 @@ fn mac_flapping_table() {
             ),
     ]);
     assert!(run("mac_flapping", &via_neighbour).findings.is_empty());
+
+    // Not enough data: an agent that lists its addresses and says neither what
+    // its ports carry nor what is behind them. They may be two uplinks.
+    let moved_on = |to: &str, neighbors: Option<Vec<_>>| {
+        let table = |port: &str| {
+            (0..4)
+                .map(|index| mac(10, &format!("0011.2233.44{index:02}"), port))
+                .collect::<Vec<_>>()
+        };
+        let mut switch = device("a", "SW1")
+            .interfaces(vec![iface("Port 3"), iface("Port 4")])
+            .mac_table(table(to))
+            .previous_mac_table(table("Port 3"));
+        if let Some(neighbors) = neighbors {
+            switch = switch.neighbors(neighbors);
+        }
+        run("mac_flapping", &world(vec![switch]))
+    };
+    let unknown = moved_on("Port 4", None);
+    assert!(unknown.findings.is_empty());
+    assert_eq!(unknown.undecided_ids().len(), 1);
+    // That nothing announces itself there is known once they were read.
+    let known = moved_on("Port 4", Some(Vec::new()));
+    assert_eq!(subjects(&known), ["a:VLAN 10 Port 3 ↔ Port 4"]);
 
     // Not enough data: only one collection.
     let once = run(

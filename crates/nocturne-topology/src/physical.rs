@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nocturne_drivers::ifname;
+use nocturne_drivers::model::Neighbor;
 
-use crate::data::{Collected, Matched};
+use crate::data::{Collected, Matched, bare_mac, pretty, unlisted};
 use crate::model::{Confidence, End, Link, LinkKind, NodeKind};
 use crate::warning::Warning;
 
@@ -21,6 +21,8 @@ pub struct Unmanaged {
     pub address: Option<String>,
     pub capabilities: String,
     pub platform: String,
+    /// What it tells its box by, as 12 hex digits, when that is a MAC address.
+    pub chassis: Option<String>,
     pub kind: NodeKind,
 }
 
@@ -31,6 +33,10 @@ struct Observation {
     from_if: Option<String>,
     to: String,
     to_if: Option<String>,
+    /// What the far end calls its port, when its own list of interfaces has no
+    /// port of that name: a number of its own, the address of the port's card.
+    /// It is worth showing, and says nothing about which port it is.
+    to_said: Option<String>,
     protocols: Vec<LinkKind>,
     at: i64,
 }
@@ -69,12 +75,51 @@ pub struct Reported {
     pub network_ports: BTreeMap<String, BTreeSet<String>>,
 }
 
-fn canonical(name: &str) -> Option<String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return None;
+/// The name of a port somebody gave, unless it is none.
+fn named(name: &str) -> Option<&str> {
+    Some(name.trim()).filter(|name| !name.is_empty())
+}
+
+/// The names that more than one neighbour nobody manages has. Every camera of
+/// one make may call itself `IPC`, and every new switch `Switch`: where they
+/// say that their boxes differ, and do not all give one address, they are not
+/// one thing with many cables.
+fn shared_names(collected: &Collected, scope: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut boxes: BTreeMap<String, (BTreeSet<String>, BTreeSet<&str>)> = BTreeMap::new();
+    for neighbor in scope
+        .iter()
+        .filter_map(|device_id| collected.neighbors.get(device_id))
+        .flat_map(|aged| &aged.rows)
+    {
+        if let (Some(chassis), Matched::Unmanaged { key, .. }) =
+            (bare_mac(&neighbor.chassis), matched(collected, neighbor))
+        {
+            let (chassises, addresses) = boxes.entry(key).or_default();
+            chassises.insert(chassis);
+            addresses.insert(neighbor.address.trim());
+        }
     }
-    Some(ifname::long(trimmed))
+    boxes
+        .into_iter()
+        .filter(|(_, (chassises, addresses))| {
+            let at_one_address = addresses.len() == 1 && !addresses.contains("");
+            chassises.len() > 1 && !at_one_address
+        })
+        .map(|(key, _)| key)
+        .collect()
+}
+
+/// Who a neighbour is.
+fn matched(collected: &Collected, neighbor: &Neighbor) -> Matched {
+    match collected.index().with_chassis(&neighbor.chassis) {
+        Some(device_id) => Matched::Device {
+            device_id: device_id.to_string(),
+            how: format!("its chassis id {} is this device's", neighbor.chassis),
+        },
+        None => collected
+            .index()
+            .resolve(&neighbor.device, &neighbor.address),
+    }
 }
 
 /// Read every device's neighbour table and work out the cables of one network.
@@ -86,6 +131,7 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
     let mut unmanaged: BTreeMap<String, Unmanaged> = BTreeMap::new();
     let mut capabilities: BTreeMap<String, String> = BTreeMap::new();
     let mut warnings: BTreeSet<Warning> = BTreeSet::new();
+    let shared = shared_names(collected, scope);
 
     for device_id in scope {
         let Some(aged) = collected.neighbors.get(device_id) else {
@@ -93,13 +139,35 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
         };
         for neighbor in &aged.rows {
             let protocol = LinkKind::from_protocol(&neighbor.protocol).unwrap_or(LinkKind::Unknown);
-            let from_if = canonical(&neighbor.local_interface);
-            let to_if = canonical(&neighbor.remote_interface);
-            let (to, remote_name) = match collected
-                .index()
-                .resolve(&neighbor.device, &neighbor.address)
-            {
+            let from_if =
+                named(&neighbor.local_interface).map(|name| collected.port(device_id, name));
+            let (to, remote_name) = match matched(collected, neighbor) {
                 Matched::Device { device_id, .. } => (device_id, None),
+                Matched::Unmanaged { key, name } if shared.contains(&key) => {
+                    // One that came without a chassis id (CDP) is what LLDP
+                    // names on the same port.
+                    let chassis = bare_mac(&neighbor.chassis).or_else(|| {
+                        let here = |other: &&Neighbor| {
+                            other.local_interface == neighbor.local_interface
+                                && other.device == neighbor.device
+                        };
+                        aged.rows
+                            .iter()
+                            .filter(here)
+                            .find_map(|other| bare_mac(&other.chassis))
+                    });
+                    match chassis {
+                        Some(chassis) => {
+                            let name = format!("{name} {}", &pretty(&chassis)[9..]);
+                            let id = collected.own_id(&format!("u:{chassis}"));
+                            (id.clone(), Some((id, name)))
+                        }
+                        None => {
+                            let id = collected.own_id(&key);
+                            (id.clone(), Some((id, name)))
+                        }
+                    }
+                }
                 Matched::Unmanaged { key, name } => {
                     let id = collected.own_id(&key);
                     (id.clone(), Some((id, name)))
@@ -132,6 +200,16 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                 }
             };
             let managed = remote_name.is_none();
+            let far = named(&neighbor.remote_interface);
+            let (to_if, to_said) = match far {
+                Some(name)
+                    if collected.interfaces.contains_key(&to)
+                        && collected.interface(&to, name).is_none() =>
+                {
+                    (None, Some(unlisted(name)))
+                }
+                _ => (far.map(|name| collected.port(&to, name)), None),
+            };
             if let Some((key, name)) = remote_name {
                 let entry = unmanaged.entry(key.clone()).or_insert_with(|| Unmanaged {
                     id: key,
@@ -140,6 +218,9 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                 });
                 if entry.address.is_none() && !neighbor.address.trim().is_empty() {
                     entry.address = Some(neighbor.address.trim().to_string());
+                }
+                if entry.chassis.is_none() {
+                    entry.chassis = bare_mac(&neighbor.chassis);
                 }
                 if entry.platform.is_empty() {
                     entry.platform = neighbor.platform.trim().to_string();
@@ -163,6 +244,7 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                     from_if,
                     to,
                     to_if,
+                    to_said,
                     protocols: if protocol == LinkKind::Unknown {
                         Vec::new()
                     } else {
@@ -218,9 +300,9 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
                     .members
                     .iter()
                     .flatten()
-                    .any(|member| ports.contains(&ifname::long(member)))
+                    .any(|member| ports.contains(&collected.port(device_id, member)))
             })
-            .map(|interface| ifname::long(&interface.name))
+            .map(|interface| interface.name.trim().to_string())
             .collect();
         ports.extend(above);
     }
@@ -304,13 +386,43 @@ fn pair(observations: &[Observation]) -> Vec<Link> {
         used[other] = true;
         links.push(link_of(one, Some(&observations[other])));
     }
+    // Then those that agree about one end at least: how a switch whose
+    // neighbour only gives a number of its own is matched with that neighbour.
     for index in 0..observations.len() {
         if used[index] {
             continue;
         }
         let one = &observations[index];
+        let meets = |other: &Observation| {
+            one.loosely_mirrors(other)
+                && (one.to_if.is_some() && one.to_if == other.from_if
+                    || one.from_if.is_some() && one.from_if == other.to_if)
+        };
+        if let Some(other) =
+            (index + 1..observations.len()).find(|&at| !used[at] && meets(&observations[at]))
+        {
+            used[index] = true;
+            used[other] = true;
+            links.push(link_of(one, Some(&observations[other])));
+        }
+    }
+    for index in 0..observations.len() {
+        if used[index] {
+            continue;
+        }
+        let one = &observations[index];
+        // With nothing but the two devices to go by, two reports are one cable
+        // only while there is one cable they can be about.
+        let same_way = |from: &str, to: &str| {
+            let left = |&at: &usize| !used[at];
+            (0..observations.len())
+                .filter(left)
+                .filter(|&at| observations[at].from == from && observations[at].to == to)
+                .count()
+        };
+        let one_cable = same_way(&one.from, &one.to) == 1 && same_way(&one.to, &one.from) == 1;
         match (index + 1..observations.len())
-            .find(|&other| !used[other] && one.loosely_mirrors(&observations[other]))
+            .find(|&other| one_cable && !used[other] && one.loosely_mirrors(&observations[other]))
         {
             Some(other) => {
                 used[index] = true;
@@ -342,11 +454,12 @@ fn link_of(one: &Observation, other: Option<&Observation>) -> Link {
     let one_to_if = one
         .to_if
         .clone()
-        .or_else(|| other.and_then(|other| other.from_if.clone()));
+        .or_else(|| other.and_then(|other| other.from_if.clone()))
+        .or_else(|| one.to_said.clone());
     let one_from_if = one
         .from_if
         .clone()
-        .or_else(|| other.and_then(|other| other.to_if.clone()));
+        .or_else(|| other.and_then(|other| other.to_if.clone().or_else(|| other.to_said.clone())));
     let mut ends = [
         End::with_interface(one.from.clone(), one_from_if),
         End::with_interface(one.to.clone(), one_to_if),

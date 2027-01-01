@@ -57,6 +57,18 @@ Owned paths: `ui/src/pages/devices/`, `ui/src/pages/settings/`,
   and one path for every engine is what lets the Chromium test
   ("takes a dropped file through its file input") stand for it.
 
+## What could not be read
+
+`ReadTrouble` is the one place that says it, on the cards of the Data tab, over
+an opened table and in the panels of the summary: the read that failed
+(`collect.failures`: when, over what, why, how often, how old what is shown
+is), and the sentences of `missing`. The first is a warning. The second is a
+note, because most small switches have no list of parts and never will, and a
+page that always warns is not read. When every kind failed for one reason the
+summary gives it once. What a device was asked for and does not have is told
+from the job that asked (`lackingIn`): nothing stores it, so it is gone after
+the page is left.
+
 ## Things the foundation might want to look at
 
 - `design/RadioGroup`: the real `<input>` is under `.dot`, which is

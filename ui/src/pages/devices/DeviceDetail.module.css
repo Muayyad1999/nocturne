@@ -92,11 +92,6 @@
   font-size: var(--fs-12);
 }
 
-.source {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
 .spacer {
   flex: 1;
 }
@@ -198,4 +193,29 @@
 
 .testSlot {
   max-width: 760px;
+}
+
+.unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-8);
+}
+
+.inPanel {
+  padding: var(--sp-8) var(--sp-12);
 }

@@ -58,7 +58,8 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
   (`Collected::own_id`). Link ids are a
   64-bit FNV of the link's signature, so they survive a rebuild.
 * **Identity matching** (neighbour → inventory) is exact, never fuzzy, in this
-  order: chassis MAC (any notation) against collected interface MACs → full
+  order: `chassis`, then a name that is a MAC (any notation), against collected
+  interface MACs → full
   name against device name / `facts.hostname` → first DNS label against the
   same → management address against `device.address` or any collected
   interface IP. A name two devices answer to is refused (and warned about)
@@ -84,7 +85,9 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
   SNMP, one member in some CLI output), so it is only the fallback, and then
   the smaller end, once.
 * **The join to monitoring is made here** (`rates.rs`), not by the screen. A
-  link end is always `ifname::long`; monitoring keeps a device's own spelling
+  link end has the spelling of the device's interfaces document
+  (`Collected::port`), or `ifname::long` of what was heard where there is no
+  document (`data::unlisted`); monitoring keeps a device's own spelling
   for `interface_names: verbatim` profiles. Both names go through
   `ifname::long` (lower-cased, which is `ifname::same` as a map key) and the
   answer is keyed by the spelling that was asked with. The screen had its own
@@ -94,8 +97,19 @@ plus `inventory`; **no device access at all**. A "Refresh" in the UI is a
   and joined on that alone the uplink got the management port's rates. So the
   lookup is by monitoring's own name first, and by canonical form only when
   one port of the device has it; an ambiguous spelling is left unanswered.
-  (`Collected::interface` still takes the first `ifname::same` match — the
-  collected side of the same ambiguity is not handled.)
+  `Collected::interface` follows the same rule on the collected side.
+* **Names of ports are compared in the normal form and said as the device has
+  them.** `Collected::port` is the one place: whatever a MAC table, a route, a
+  neighbour or a person calls a port becomes the name in the device's own list
+  of interfaces, so an `eth0` is never an `Ethernet0`. Everything after that
+  compares strings. `Link::signature`, and with it every link id and snapshot,
+  stays in the normal form: a spelling learnt later is not another cable.
+  `data::short` abbreviates only what `ifname` wrote out.
+* **The far end's word for its port is believed only where its own list has
+  it.** Many a switch announces a number or a MAC address as its port. Against
+  the list of a device that was read, such a word is a blank that
+  `pair` may fill from the other side's report, and it is shown only when there
+  is no such report.
 * **Another feature's list is read to its end** (`paged.rs`). One call of
   `monitor.interfaces` is at most 5 000 rows and of `alerts.list` 2 000; what
   is past that looked like "not measured" and "no alerts". The page size asked
@@ -165,8 +179,8 @@ fix it and is a bigger piece of work than it is worth here.
 
 * `Interface` has no aggregate membership, so port-channel folding has to be
   inferred from parallel links plus an unused `Port-channel` interface.
-* `Neighbor` has no remote chassis MAC separate from `device`, and no TTL or
-  age, so staleness is per collection rather than per neighbour.
+* `Neighbor` has no TTL or age, so staleness is per collection rather than per
+  neighbour. Its `chassis` is there from SNMP and not from every command line.
 * `collect::Stored` has no per-row timestamp, so `locate.host` reports the
   collection time of the whole MAC table as `seen_at`.
 * Nothing in the core says which interfaces are members of a VRF or an MST

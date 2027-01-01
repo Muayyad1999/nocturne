@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use nocturne_drivers::ifname;
+use crate::data;
 
 use super::{Margins, clip, labs_apart, outlines, timestamp, xml_text};
 use crate::layout::Y_GAP;
@@ -476,7 +476,7 @@ pub fn render(graph: &Graph) -> String {
             let Some(name) = &end.interface.as_ref().filter(|_| roomy(&end.node)) else {
                 continue;
             };
-            let short = ifname::short(name);
+            let short = data::short(name);
             let (lx, ly) = (px + (qx - px) * 0.18, py + (qy - py) * 0.18);
             let _ = writeln!(
                 link_labels,

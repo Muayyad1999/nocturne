@@ -194,6 +194,24 @@ fn uptime_reset_table() {
     assert!(impossible.findings.is_empty());
     assert_eq!(impossible.skips().count(), 1);
 
+    // Look-alike 3: the command line said how long the switch has been up, and
+    // now its SNMP agent says how long that has: it was set up an hour ago.
+    let mut two_ways = uptimes(40 * 86_400, 300, 60);
+    two_ways.devices[0].facts.as_mut().unwrap().source = "snmp".into();
+    let agent = run("uptime_reset", &two_ways);
+    assert!(agent.findings.is_empty());
+    assert_eq!(agent.skips().count(), 1);
+    // The agent both times: what it says is reported for what it is.
+    two_ways.devices[0].previous_facts.as_mut().unwrap().source = "snmp".into();
+    let agent = run("uptime_reset", &two_ways);
+    assert_eq!(subjects(&agent), ["a:uptime"]);
+    assert!(
+        agent.findings[0]
+            .evidence
+            .iter()
+            .any(|item| item.value.contains("SNMP agent has been running"))
+    );
+
     // Not enough data: one collection only.
     let once = run(
         "uptime_reset",

@@ -1,5 +1,6 @@
 //! The graph as the UI and the assistant see it, and this feature's settings.
 
+use nocturne_drivers::ifname;
 use serde::{Deserialize, Serialize};
 
 /// A lab, as an answer names it.
@@ -271,7 +272,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// A stable identity for the link, independent of which end came first.
+    /// A stable identity for the link, independent of which end came first,
+    /// and of how the names of its ports are spelled: reading a device's list
+    /// of interfaces can teach us another spelling, and the cable stays the one
+    /// it was in every snapshot.
     pub fn signature(&self) -> String {
         signature_of(
             self.kind.as_str(),
@@ -284,6 +288,7 @@ impl Link {
 /// See [`Link::signature`]; a stored snapshot has the same parts as text.
 pub fn signature_of(kind: &str, a: (&str, Option<&str>), b: (&str, Option<&str>)) -> String {
     let end = |(node, interface): (&str, Option<&str>)| {
+        let interface = interface.map(ifname::long);
         format!("{node}|{}", interface.unwrap_or_default())
     };
     let (one, two) = (end(a), end(b));
