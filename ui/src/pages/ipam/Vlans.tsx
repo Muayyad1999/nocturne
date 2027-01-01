@@ -18,7 +18,7 @@ import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount } from '@/lib/format';
-import { siteLabel } from './tree';
+import { siteLabel, type LabNames } from './tree';
 import styles from './Vlans.module.css';
 import {
   hasLabDevice,
@@ -31,7 +31,7 @@ import {
 
 export interface VlansProps {
   rows: readonly VlanRow[];
-  labNames: ReadonlyMap<string, string>;
+  labNames: LabNames;
   loading: boolean;
   onEdit: (row: VlanRow | null) => void;
   onDelete: (row: VlanRow) => void;
@@ -41,7 +41,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
   const columns: readonly TableColumn<VlanRow>[] = [
     {
       id: 'vid',
-      header: 'VLAN id',
+      header: 'VLAN',
       width: 96,
       align: 'right',
       mono: true,
@@ -63,7 +63,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'state',
       header: 'Record and network',
-      width: 170,
+      width: 150,
       sortValue: (row) => vlanState(row),
       cell: (row) => {
         const words = VLAN_STATE_WORDS[vlanState(row)];
@@ -91,6 +91,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'where',
       header: 'Where it exists',
+      width: 170,
       sortValue: (row) => row.devices.length,
       cell: (row) => (
         <Tooltip
@@ -109,7 +110,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'names',
       header: 'Name mismatch',
-      width: 230,
+      width: 205,
       cell: (row) => {
         const found = nameDisagreements(row);
         if (!found) return <span className={styles.quiet}>none</span>;
@@ -142,7 +143,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
     {
       id: 'prefixes',
       header: 'Blocks',
-      width: 160,
+      width: 130,
       mono: true,
       cell: (row) =>
         row.prefixes.length === 0 ? (

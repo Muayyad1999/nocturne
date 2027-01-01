@@ -26,7 +26,9 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  max-height: 44vh;
+  /* What comes of the choice stands under the list and has to be seen without
+     scrolling, on a low window too. */
+  max-height: max(160px, min(44vh, 100vh - 450px));
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -53,6 +55,29 @@
   font-size: 11px;
 }
 
+/* Under the name, not under the box it stands beside. */
+.prospect {
+  margin: 0 0 2px 24px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.prospect:is([data-copy='empty'], [data-copy='nothing']) {
+  color: var(--warn);
+}
+
+.before {
+  margin: 10px 0 0;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.before[data-warn] {
+  color: var(--warn);
+}
+
 /* ---------------------------------------------------------------- progress */
 
 .progress {
@@ -61,10 +86,46 @@
   gap: 10px;
 }
 
-.message {
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   margin: 0;
+  padding: 0;
+  font-size: 13px;
+  list-style: none;
+}
+
+.steps li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   color: var(--text-2);
-  font-size: 12px;
+}
+
+.steps li > svg {
+  flex: none;
+}
+
+.steps li[data-state='now'] {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.steps li[data-state='done'] > svg {
+  color: var(--ok);
+}
+
+.steps li[data-state='waiting'] {
+  color: var(--text-3);
+}
+
+.steps li[data-state='stopped'] {
+  color: var(--text-1);
+}
+
+.steps li[data-state='stopped'] > svg {
+  color: var(--crit);
 }
 
 .log {
@@ -141,11 +202,70 @@
   font-weight: 600;
 }
 
-.unmapped {
+.lines,
+.ready {
   margin: 6px 0 0;
-  color: var(--warn);
-  font-size: 11px;
+  color: var(--text-2);
+  font-size: 12px;
   line-height: 1.5;
+}
+
+.ready {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ready svg {
+  flex: none;
+  color: var(--ok);
+}
+
+.missing {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.missing li::marker {
+  color: var(--warn);
+}
+
+.tables {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 8px 0;
+  padding: 0;
+  font-size: 11px;
+  list-style: none;
+}
+
+.tables li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.tables code {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+}
+
+.beside {
+  margin-top: 10px;
+}
+
+.nothing {
+  margin: 12px 0;
+  color: var(--text-2);
+  font-size: 12px;
 }
 
 .rejected {
