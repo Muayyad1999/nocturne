@@ -1,0 +1,37 @@
+[
+ {
+  "name": "filtered away: a topic filter swallows the heartbeat / heartbeats only for an unfiltered stream",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "    let pulse = heartbeat.then(|| state.pulse.clone());",
+  "new": "    let pulse = (heartbeat && filter == TopicFilter { patterns: None }).then(|| state.pulse.clone());",
+  "test": "cargo test -p nocturne-server --test it -- events"
+ },
+ {
+  "name": "everybody gets heartbeats, scripts too",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "    let pulse = heartbeat.then(|| state.pulse.clone());",
+  "new": "    let pulse = Some(state.pulse.clone()).filter(|_| heartbeat || !heartbeat);",
+  "test": "cargo test -p nocturne-server --test it -- events"
+ },
+ {
+  "name": "a stuck engine looks alive",
+  "file": "crates/nocturne-server/src/pulse.rs",
+  "old": "        self.answered.borrow().elapsed() < self.patience",
+  "new": "        self.answered.borrow().elapsed() < self.patience * 1000",
+  "test": "cargo test -p nocturne-server --test it -- events"
+ },
+ {
+  "name": "the question is not answered",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "                asked.notify_one();",
+  "new": "                let _ = asked;",
+  "test": "cargo test -p nocturne-server -- events"
+ },
+ {
+  "name": "a large event is not announced",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "const ANNOUNCED_BYTES: usize = 64 * 1024;",
+  "new": "const ANNOUNCED_BYTES: usize = 64 * 1024 * 1024;",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ }
+]
