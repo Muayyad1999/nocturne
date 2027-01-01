@@ -667,6 +667,8 @@ pub struct Deleted {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
     /// Everything, the newest version included: the history starts over.
+    /// Where a pinned version stays it does not start over, and the newest
+    /// one stays as well.
     Everything,
     /// What had been replaced by the given time. What was in force after it
     /// can still be looked up.
@@ -722,18 +724,21 @@ fn named(versions: &[&Gone]) -> String {
         .join(" and ")
 }
 
-/// Remove `rows`, except pinned ones and, unless `newest_too`, the newest of
-/// each history. With `dry_run` only say what would go.
-fn remove(
-    app: &App,
-    rows: Vec<db::VersionRow>,
-    newest_too: bool,
-    dry_run: bool,
-) -> AppResult<Deleted> {
+/// Remove `rows`, except pinned ones and the newest of each history. With
+/// `whole`, `rows` are all there is of it, and the newest goes along unless
+/// an older one stays. With `dry_run` only say what would go.
+fn remove(app: &App, rows: Vec<db::VersionRow>, whole: bool, dry_run: bool) -> AppResult<Deleted> {
     let mut result = Deleted {
         dry_run,
         ..Deleted::default()
     };
+    // A pinned version of last spring that is left alone would be taken for
+    // what the device has now, by the search, by the rules and by the drift.
+    let kept: HashSet<String> = rows
+        .iter()
+        .filter(|row| !row.pins.is_empty())
+        .map(|row| row.kind.clone())
+        .collect();
     let mut newest: HashMap<(String, String), Option<i64>> = HashMap::new();
     let mut by_device: BTreeMap<String, Vec<Gone>> = BTreeMap::new();
     let mut seen: HashSet<i64> = HashSet::new();
@@ -745,7 +750,7 @@ fn remove(
             result.kept_pinned.push(row.id);
             continue;
         }
-        if !newest_too {
+        if !whole || kept.contains(&row.kind) {
             let history = (row.device_id.clone(), row.kind.clone());
             let newest = match newest.get(&history) {
                 Some(id) => *id,

@@ -95,6 +95,7 @@ export function DevicePane({
           redact: !revealed,
         }
       : null,
+    other === null ? [deviceId] : [deviceId, other],
   );
   const data = compared.data;
 

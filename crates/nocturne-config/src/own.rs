@@ -229,14 +229,15 @@ fn masked(line: &str, own: &Identity, other: &Identity) -> String {
         let rest = &line[at..];
         if !previous.is_some_and(is_word) {
             // Private-use characters, so that no configuration can contain a stand-in.
-            if let Some(length) = own.name_at(rest) {
-                out.push_str("\u{E000}name\u{E001}");
-                at += length;
-                previous = Some('\u{E001}');
-                continue;
-            }
-            if let Some(length) = other.name_at(rest) {
-                out.push_str("\u{E000}other name\u{E001}");
+            // The longer name is the one that stands here: on "core", a line that
+            // says "core-2" names the other device and not this one.
+            let (mine, theirs) = (own.name_at(rest), other.name_at(rest));
+            if let Some(length) = mine.max(theirs) {
+                out.push_str(if mine >= theirs {
+                    "\u{E000}name\u{E001}"
+                } else {
+                    "\u{E000}other name\u{E001}"
+                });
                 at += length;
                 previous = Some('\u{E001}');
                 continue;
@@ -547,6 +548,17 @@ mod tests {
             identity(&["SW1"], &[]),
             identity(&["SW2"], &[]),
         );
+        assert_eq!((left.len(), own.len()), (0, 1));
+    }
+
+    #[test]
+    fn a_name_that_begins_like_the_other_is_told_apart_from_it() {
+        let pair = || (identity(&["core"], &[]), identity(&["core-2"], &[]));
+        let (a, b) = pair();
+        let (left, own) = compared("description to core-2\n", "description to core\n", a, b);
+        assert_eq!((left.len(), own.len()), (0, 1));
+        let (a, b) = pair();
+        let (left, own) = compared("hostname core\n", "hostname core-2\n", a, b);
         assert_eq!((left.len(), own.len()), (0, 1));
     }
 

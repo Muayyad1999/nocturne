@@ -96,7 +96,9 @@ count: a change that saves is one new version in each.
   reason?}` takes one off, or all of them, and the version stays as long as one is left.
 * **Deleting.** `config.delete` never takes a pinned version, not even one that
   was pinned while the deletion was under way, and takes the newest one only
-  when a whole history is deleted: the next backup is compared with it. With
+  when a whole history is deleted: the next backup is compared with it. Where a
+  pinned version stays of a history, the newest stays as well: left alone, the
+  old one would be searched, judged and compared as what the device has now. With
   `dry_run: true` it answers the same and deletes nothing, so that what goes is
   named before it goes. A deletion is audited by numbers ("Deleted versions 1,
   3, 4 of the running-config of `SW1`") and publishes `config.deleted

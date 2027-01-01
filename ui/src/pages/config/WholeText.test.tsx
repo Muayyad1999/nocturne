@@ -77,7 +77,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function show(place: Partial<HistoryPlace> = {}): Promise<void> {
+async function show(place: Partial<HistoryPlace> = {}, revealed = false): Promise<void> {
   await act(async () => {
     root.render(
       <WholeText
@@ -85,7 +85,7 @@ async function show(place: Partial<HistoryPlace> = {}): Promise<void> {
         kind="running"
         place={{ ...NOWHERE, device: 'd1', ...place }}
         go={go}
-        revealed={false}
+        revealed={revealed}
         onSecrets={() => undefined}
       />,
     );
@@ -109,7 +109,7 @@ const type = (value: string) =>
 /** The text of the match that is marked as the current one. */
 const at = () => {
   const range = shown?.matches?.[shown.current ?? -1];
-  return range ? { line: TEXT.slice(0, range.from).split('\n').length, text: TEXT.slice(range.from, range.to) } : null;
+  return range ? { line: shown!.text.slice(0, range.from).split('\n').length, text: shown!.text.slice(range.from, range.to) } : null;
 };
 
 describe('a hit of the search across all devices', () => {
@@ -187,6 +187,15 @@ describe('searching in the text', () => {
     expect(go).not.toHaveBeenCalled();
     act(() => void vi.advanceTimersByTime(400));
     expect(go).toHaveBeenCalledExactlyOnceWith({ find: 'hostname SW', line: null }, 'refine');
+  });
+
+  it('stays out of the address while secrets are shown, since it may be one', async () => {
+    answer.current = { data: { version, text: `${TEXT}enable secret Hunter22\n`, redacted: false } };
+    await show({ find: 'interface' }, true);
+    type('Hunter22');
+    act(() => void vi.advanceTimersByTime(400));
+    expect(at()).toEqual({ line: 7, text: 'Hunter22' });
+    expect(go).toHaveBeenCalledExactlyOnceWith({ line: null }, 'refine');
   });
 
   it('tells a version that has been deleted from one that could not be read', async () => {

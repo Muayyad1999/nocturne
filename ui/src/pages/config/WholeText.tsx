@@ -48,7 +48,9 @@ export function WholeText({ version, kind, place, go, revealed, onSecrets }: Who
     settle,
   } = useAddressedText(place.find, {
     delay: ADDRESS_MS,
-    publish: (find) => go({ find, line: null }, 'refine'),
+    // With the secrets in view, what is looked for may be one of them, and an address
+    // is kept by the browser and handed to others.
+    publish: (find) => go(revealed ? { line: null } : { find, line: null }, 'refine'),
   });
   /** The match the reader is at; null while they are at the line they were sent to. */
   const [hit, setHit] = useState<number | null>(null);

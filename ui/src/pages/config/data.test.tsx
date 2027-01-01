@@ -3,11 +3,21 @@
  * What is on screen follows the engine: a backup that lands anywhere refreshes
  * the history and the comparison somebody is reading, once per burst.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCompare, useCoverage, useHistory, useRefreshAfterBackups, useVersion } from './data';
+import {
+  useCompare,
+  useConfigText,
+  useCoverage,
+  useDiff,
+  useHistory,
+  usePin,
+  useRefreshAfterBackups,
+  useUnsavedLines,
+  useVersion,
+} from './data';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,8 +61,8 @@ const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const happens = (topic: string, payload: unknown = {}) =>
   engine.listeners.get(topic)?.forEach((handler) => handler({ topic, payload, at: 1 }));
 
-async function show(what: () => unknown): Promise<void> {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+async function show(what: () => unknown, staleTime = Infinity): Promise<void> {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
   const Shown = () => {
     what();
     return null;
@@ -69,7 +79,7 @@ async function show(what: () => unknown): Promise<void> {
 
 describe('a comparison of two devices', () => {
   it('is made again when a backup of either lands, once for a burst of them', async () => {
-    await show(() => useCompare({ a: { device_id: 'd1' }, b: { device_id: 'd2' }, hide_own: true }));
+    await show(() => useCompare({ a: { device_id: 'd1' }, b: { device_id: 'd2' }, hide_own: true }, ['d1', 'd2']));
     expect(engine.calls).toHaveLength(1);
     expect(engine.calls[0]).toEqual([
       'config.compare',
@@ -83,10 +93,78 @@ describe('a comparison of two devices', () => {
   });
 
   it('is not asked for before there is another device', async () => {
-    await show(() => useCompare(null));
+    await show(() => useCompare(null, ['d1']));
     happens('config.changed');
     await wait(500);
     expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('secrets in clear', () => {
+  const texts = () => {
+    useRefreshAfterBackups();
+    useConfigText(7, false);
+    useDiff(6, 7, false);
+    useUnsavedLines('d1', false);
+    useCompare({ a: { device_id: 'd1' }, b: { device_id: 'd2' }, redact: false }, ['d1', 'd2']);
+  };
+
+  it('are not read again, and recorded again as looked at, because of a backup', async () => {
+    await show(texts);
+    expect(engine.calls).toHaveLength(4);
+    for (const device_id of ['d3', 'd4']) happens('config.changed', { device_id });
+    happens('config.deleted', { device_ids: ['d3'], version_ids: [1] });
+    happens('config.pinned', { device_id: 'd1', version_id: 7, pinned: true });
+    happens('jobs.changed', { kind: 'config.backup', state: 'succeeded' });
+    await wait(500);
+    expect(engine.calls).toHaveLength(4);
+  });
+
+  it('are not read again because somebody comes back to the window', async () => {
+    const back = async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await wait(500);
+      focusManager.setFocused(undefined);
+    };
+    await show(texts, 0);
+    await back();
+    expect(engine.calls).toHaveLength(4);
+
+    // Hidden ones are brought up to date like everything else.
+    await show(() => useConfigText(7, true), 0);
+    await back();
+    expect(engine.calls.slice(4).length).toBeGreaterThan(1);
+  });
+
+  it('are followed when the device they are of has another configuration', async () => {
+    await show(texts);
+    happens('config.changed', { device_id: 'd1' });
+    await wait(500);
+    // A stored version is what it is; what the device runs now is another text.
+    expect(engine.calls.slice(4).map(([method, params]) => [method, params.unsaved])).toEqual([
+      ['config.diff', true],
+      ['config.compare', undefined],
+    ]);
+  });
+
+  it('are not read again because the version was pinned', async () => {
+    engine.answer = () => [];
+    let pin: () => void = () => undefined;
+    await show(() => {
+      useConfigText(7, false);
+      useHistory('d1', 'running');
+      const mutation = usePin();
+      pin = () => mutation.mutate({ version_id: 7, reason: 'before the core swap' });
+    });
+    act(() => pin());
+    await wait(500);
+    expect(engine.calls.map(([method]) => method)).toEqual([
+      'config.get',
+      'config.versions',
+      'config.pin',
+      'config.versions',
+    ]);
   });
 });
 
