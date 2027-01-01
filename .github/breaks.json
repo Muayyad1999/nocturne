@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a storm leaves the alert no room in a middling window",
+  "file": "ui/src/app/LocalAlerts/Strip.module.css",
+  "old": "(max-width: 1100px)",
+  "new": "(max-width: 700px)",
+  "test": "pnpm --dir ui exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"
+ },
+ {
+  "name": "a late failure of an acknowledgement is told nobody",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "alert?.id !== id) toast.error",
+  "new": "alert?.id === '') toast.error",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a late conflict is told as an error",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "          runtime.readAgain();\n          return;\n",
+  "new": "          runtime.readAgain();\n",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "the reason a sound was held back is gone",
+  "file": "ui/src/app/LocalAlerts/Strip.tsx",
+  "old": "const reason = ': too many at once';",
+  "new": "const reason = '';",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a failure is told in a toast though the dialog shows it",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "if (useAckTarget.getState().alert?.id !== id) toast.error",
+  "new": "if (useAckTarget.getState().alert?.id !== '') toast.error",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a channel that always notifies has its count held back",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "always: more.always || setting === 'always'",
+  "new": "always: more.always",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the count of critical alerts closes by itself",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "critical: more.critical || critical,",
+  "new": "critical: more.critical,",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "coming back is never said",
+  "file": "ui/src/app/LocalAlerts/LiveRegions.tsx",
+  "old": "said === NOT_CONNECTED ? 'Connected again: alerts arrive' : null",
+  "new": "said === NOT_CONNECTED ? null : null",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "a silence in another tab leaves the siren going here",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "if (key === SILENCED_KEY) for (const id of Object.keys(readSilenced(memory))) hush(id);",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "an own sound waited for for ever",
+  "file": "ui/src/app/LocalAlerts/player.ts",
+  "old": "setTimeout(() => resolve(null), OWN_SOUND_WAIT_MS)",
+  "new": "setTimeout(() => resolve(null), 1_000 * OWN_SOUND_WAIT_MS)",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/player.test.ts"
+ },
+ {
+  "name": "a muted screen hears the resolved chime that was gathering",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "return screenSilent() === null ? item : null;",
+  "new": "return item;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a list asked for before an answer brings the alert back",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "for (const alert of list) if (!answered.has(alert.id)) next.set",
+  "new": "for (const alert of list) next.set",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts"
+ }
+]
