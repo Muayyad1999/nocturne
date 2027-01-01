@@ -1,0 +1,44 @@
+[
+ {
+  "name": "names: the header of a port is sent as it was typed",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": "} else if let Some(own) = self.device.names.header(line)? {",
+  "new": "} else if let Some(own) = ifname::header(line).map(|_| line.to_string()) {",
+  "test": "cargo test -p nocturne-changes --test names -- a_port_named_the_short_way the_management_interface"
+ },
+ {
+  "name": "words: a name in capitals is a keyword in the wrong letters",
+  "file": "crates/nocturne-changes/src/abbrev.rs",
+  "old": "if at > 0 && is_capitals(token) {",
+  "new": "if false && is_capitals(token) {",
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "words: `seq` is cut short",
+  "file": "crates/nocturne-changes/src/abbrev.rs",
+  "old": "    \"seq\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "words: what EOS calls a peer group is cut short",
+  "file": "crates/nocturne-changes/src/phrases.rs",
+  "old": "    \"neighbor * peer group *\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-changes --lib -- what_a_device_prints"
+ },
+ {
+  "name": "sections: a VLAN's cost on a port is a line for the whole switch",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "(IOS_GLOBAL.is_match(line) && !IOS_OF_A_PORT.is_match(line))",
+  "new": "IOS_GLOBAL.is_match(line)",
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ },
+ {
+  "name": "sections: a default for all ports is a line of one",
+  "file": "crates/nocturne-changes/src/typed.rs",
+  "old": ".filter(|_| !hier::is_global(line, self.device.syntax()));",
+  "new": ".filter(|_| true);",
+  "test": "cargo test -p nocturne-changes --lib -- a_line_that_is_written_out"
+ }
+]
