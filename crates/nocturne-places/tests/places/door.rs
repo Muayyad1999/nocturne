@@ -1,6 +1,7 @@
 //! `places.apply`: one door for every write.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -290,14 +291,29 @@ async fn two_people_and_one_socket_one_of_them_is_told() {
 
 #[tokio::test]
 async fn many_at_once_all_get_in_and_nothing_is_lost() {
-    let world = World::new();
+    // While a step is made, others are asked who selects by a Site. That takes
+    // them a moment, and in it somebody else writes.
+    let world = World::with(|builder| {
+        builder
+            .router
+            .add("alerts.rules.list", |_, _: Value| async move {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                Ok(json!([]))
+            });
+    });
+    for n in 0..24 {
+        world.device(&format!("SW-{n}")).await;
+    }
     let mut sent = tokio::task::JoinSet::new();
     for n in 0..24 {
         let app = world.app.clone();
         sent.spawn(async move {
             app.rpc(
                 "places.apply",
-                json!({"ops": [{"op": "place.save", "name": format!("Building {n}"), "kind": "building"}]}),
+                json!({"ops": [
+                    {"op": "place.save", "tmp": "b", "name": format!("Building {n}"), "kind": "building"},
+                    {"op": "gear.put", "ref": format!("SW-{n}"), "place": "tmp:b"},
+                ]}),
             )
             .await
         });
@@ -309,7 +325,43 @@ async fn many_at_once_all_get_in_and_nothing_is_lost() {
     }
     assert_eq!(steps.len(), 24, "each is a step of its own");
     let list = world.ask("places.list", json!({})).await;
-    assert_eq!(list["places"].as_array().unwrap().len(), 24);
+    let list = list["places"].as_array().unwrap();
+    assert_eq!(list.len(), 24);
+    assert!(list.iter().all(|place| place["devices"] == 1));
+}
+
+#[tokio::test]
+async fn a_row_written_from_outside_is_never_written_over() {
+    let world = World::new();
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    // Another program, or a newer version, on the same file.
+    let theirs = json!({"kind": "switch", "from": "elsewhere"}).to_string();
+    let store = world.app.store();
+    store
+        .with(|conn| {
+            conn.execute(
+                "INSERT INTO places_record (kind, id, rev, slot, body)
+                 VALUES ('gear', ?1, 1, NULL, ?2)",
+                [&format!("dev:{id}"), &theirs],
+            )
+        })
+        .unwrap();
+    let put = json!({"ops": [{"op": "gear.put", "ref": "SW-1", "place": "Closet 2A"}]});
+    let err = world.refused("places.apply", put).await;
+    assert_eq!(err.code, "conflict", "{err}");
+    let there: String = store
+        .with(|conn| {
+            conn.query_row(
+                "SELECT body FROM places_record WHERE kind = 'gear'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(there, theirs);
+    assert_eq!(world.site(&id).await, "", "what went before is taken back");
+    assert_eq!(world.history(json!({})).await.len(), 1);
 }
 
 #[tokio::test]
@@ -422,6 +474,21 @@ async fn what_needs_a_reason_passes_with_one_and_keeps_it() {
     assert_eq!(asked.1, "other_voltage");
     let err = world.refused("places.apply", json!({"ops": ops})).await;
     assert_eq!(err.code, "invalid");
+    // Left out, it is left out whole.
+    world
+        .ask("places.apply", json!({"ops": ops, "skip_stopped": true}))
+        .await;
+    let injector = world.get("Injector 1").await["ref"].clone();
+    assert!(world.history(json!({"kinds": ["cable"]})).await.is_empty());
+    world
+        .write(json!([{"op": "gear.remove", "ref": injector}]))
+        .await;
+    world
+        .ask(
+            "places.undo",
+            json!({"step": world.history(json!({"limit": 1})).await[0]["step"]}),
+        )
+        .await;
 
     let written = world
         .ask(
