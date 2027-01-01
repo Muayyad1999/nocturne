@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use indexmap::IndexMap;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value as Yaml;
 
@@ -30,6 +30,7 @@ use crate::hier::Syntax;
 use crate::model::Kind;
 use crate::parse;
 use crate::policy::Policy;
+use crate::radio::{self, RadioSpec};
 use crate::typed::{Typing, Untypable};
 
 static BUILTIN: include_dir::Dir<'static> =
@@ -64,6 +65,9 @@ pub struct Profile {
     pub config: ConfigSpec,
     pub policy: PolicySpec,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
+    /// What is particular to the platform's radios, per radio stack.
+    #[serde(skip_serializing_if = "RadioSpec::is_empty")]
+    pub radio: RadioSpec,
     pub snmp: SnmpSpec,
 }
 
@@ -338,6 +342,28 @@ pub struct CollectStep {
     pub optional: bool,
     /// Merge this step's rows into earlier rows that have the same value in this model field.
     pub merge_on: Option<String>,
+    /// The radio stack the step reads, one of `radio.stacks`. Every step of
+    /// `radio` and `radio_peers` says it, and no other step has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
+    /// Answers that mean the device does not have the stack this step lists:
+    /// it was read, and there is nothing. Any other refusal is a failure.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub absent: Vec<String>,
+    /// Run the command once for each radio of the stack that is listed already.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub per: Option<Per>,
+    /// Of those, only the ones this expression over the row so far is truthy for.
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    pub only_for: Option<String>,
+}
+
+/// What a step runs its command once for, when that is not the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Per {
+    /// Each row the kind has; `{interface}` in the command is that row's.
+    Row,
 }
 
 /// Written in YAML as a bare word (`kv`, `colon`, `raw`) or a one-key map
@@ -994,6 +1020,16 @@ pub struct ProfileError {
     pub problems: Vec<String>,
 }
 
+/// A secret in a device's text ([`Platform::secrets_in`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoundSecret<'a> {
+    /// The text from the start of the match to the end of the value, with
+    /// what gives it away in front: `passphrase="correct horse`.
+    pub said: &'a str,
+    /// The value alone, without the quotes around it: `correct horse`.
+    pub value: &'a str,
+}
+
 /// A profile with everything compiled and checked.
 #[allow(dead_code)] // some compiled fields are only read by the session driver
 pub struct Platform {
@@ -1020,6 +1056,7 @@ pub struct Platform {
     pub(crate) sysdescr: Vec<Regex>,
     /// One pattern per entry of `detect.probes`, in the same order.
     pub(crate) probes: Vec<Regex>,
+    pub(crate) secrets: Vec<Regex>,
 }
 
 impl std::fmt::Debug for Platform {
@@ -1103,6 +1140,40 @@ impl Platform {
             .map(str::trim)
     }
 
+    /// The secrets `config.secrets` finds in a device's text, in order. Of a
+    /// match the secret is its `secret` group, or all of it where the pattern
+    /// has none. `^` and `$` are the ends of a line.
+    ///
+    /// Where two patterns find more and less of one secret, both are given:
+    /// which of them is the value, and which took a quote or a word too many,
+    /// nobody here can tell, and hiding the one may leave the other to read.
+    pub fn secrets_in<'a>(&self, text: &'a str) -> Vec<FoundSecret<'a>> {
+        // (where the match begins, where the value begins, where it ends)
+        let mut places: Vec<(usize, usize, usize)> = self
+            .secrets
+            .iter()
+            .flat_map(|pattern| pattern.captures_iter(text))
+            .filter_map(|caps| {
+                let all = caps.get(0)?;
+                let found = caps.name("secret").unwrap_or(all);
+                let value = found.as_str().trim_start_matches('"');
+                let begins = found.end() - value.len();
+                let ends = begins + value.trim_end_matches('"').len();
+                (begins < ends).then_some((all.start(), begins, ends))
+            })
+            .collect();
+        places.sort_by_key(|(said, begins, ends)| (*begins, *ends, *said));
+        // Found by two patterns; the one that saw more in front tells more.
+        places.dedup_by_key(|(_, begins, ends)| (*begins, *ends));
+        places
+            .into_iter()
+            .map(|(said, begins, ends)| FoundSecret {
+                said: &text[said..ends],
+                value: &text[begins..ends],
+            })
+            .collect()
+    }
+
     /// Drop volatile lines from a fetched configuration.
     pub fn clean_config(&self, text: &str) -> String {
         let mut cleaned = String::with_capacity(text.len());
@@ -1184,9 +1255,19 @@ impl Platform {
                 )
             })
             .collect();
-        for (index, pattern) in profile.config.secrets.iter().enumerate() {
-            compile_one(&mut problems, &format!("config.secrets[{index}]"), pattern);
-        }
+        // Each is written for one line, and says so with `^` or `$` where that
+        // matters. It is asked about whole outputs (`Platform::secrets_in`), in
+        // which every line has a beginning and an end.
+        let secrets = compile_list(&mut problems, "config.secrets", &profile.config.secrets)
+            .into_iter()
+            .map(|pattern| {
+                RegexBuilder::new(pattern.as_str())
+                    .multi_line(true)
+                    .crlf(true)
+                    .build()
+                    .unwrap_or(pattern)
+            })
+            .collect();
 
         let (policy, policy_usable) =
             match Policy::new(&profile.policy.read_only, &profile.policy.dangerous)
@@ -1277,8 +1358,18 @@ impl Platform {
                     policy_usable.then_some(&policy),
                     expressions,
                 );
+                radio::check_step(
+                    &mut problems,
+                    &at,
+                    *kind,
+                    step,
+                    steps,
+                    &profile,
+                    expressions,
+                );
             }
         }
+        radio::check_section(&mut problems, &profile.radio);
         check_snmp(&mut problems, &profile.snmp);
 
         if !problems.is_empty() {
@@ -1308,6 +1399,7 @@ impl Platform {
             banner,
             sysdescr,
             probes,
+            secrets,
             profile,
             origin,
             source,
@@ -1388,9 +1480,8 @@ fn check_step(
     let command = step.command.trim();
     if command.is_empty() {
         problems.push(format!("{at}.command: must not be empty"));
-    } else if let Some(policy) = policy {
+    } else if let Some(verdict) = policy.and_then(|policy| radio::judge(policy, profile, step)) {
         // The collector refuses anything that is not read-only, so say it now.
-        let verdict = policy.classify(command);
         let listed_on = |list: &str| {
             // These lists are tested before `read_only`, so no read-only
             // pattern can let the command through: do not suggest one.
@@ -1454,7 +1545,8 @@ fn check_step(
     {
         problems.push(format!("{at}.when: {err}"));
     }
-    if let Some(key) = &step.merge_on {
+    // What a `per: row` step reads is matched by the row it was run for.
+    if let Some(key) = step.merge_on.as_ref().filter(|_| step.per.is_none()) {
         if !step.map.is_empty() && !step.map.contains_key(key) {
             problems.push(format!(
                 "{at}.merge_on: `{key}` is not one of this step's mapped fields"
@@ -1496,7 +1588,7 @@ fn check_field(
     }
 }
 
-fn field_list(model: &serde_json::Map<String, serde_json::Value>) -> String {
+pub(crate) fn field_list(model: &serde_json::Map<String, serde_json::Value>) -> String {
     model
         .keys()
         .map(|key| format!("`{key}`"))
@@ -1544,7 +1636,7 @@ fn compile_answers(
         .collect()
 }
 
-fn first_line(text: &str) -> &str {
+pub(crate) fn first_line(text: &str) -> &str {
     text.lines()
         .map(str::trim)
         .rfind(|line| !line.is_empty())
@@ -2036,6 +2128,40 @@ cli:
         assert_eq!(
             profile.cli.init,
             vec!["terminal length 0", "terminal width 511"]
+        );
+    }
+
+    /// A platform prints a value with quotes or without, and its profile has a
+    /// pattern for each.
+    #[test]
+    fn a_secret_that_two_patterns_find_is_given_once_as_each_of_them_has_it() {
+        const SECRETIVE: &str = r#"
+id: acme_secretive
+name: Acme, with secrets
+config:
+  secrets:
+    - '\bpassphrase="(?P<secret>[^"]*)"'
+    - '\b(?:passphrase|key)=(?P<secret>\S+)'
+    - 'WPA-\w+'
+    - 'key=(?P<secret>bat\w+)'
+"#;
+        let platform = Registry::empty().add(SECRETIVE, Origin::Builtin).unwrap();
+        let text = "WPA-staple key=5180 passphrase=\"correct horse\"\nkey=\"\" key=battery\n";
+        let found: Vec<_> = platform
+            .secrets_in(text)
+            .iter()
+            .map(|secret| (secret.said, secret.value))
+            .collect();
+        // In the order they stand in, without their quotes; no value is none.
+        assert_eq!(
+            found,
+            vec![
+                ("WPA-staple", "WPA-staple"),
+                ("key=5180", "5180"),
+                ("passphrase=\"correct", "correct"),
+                ("passphrase=\"correct horse", "correct horse"),
+                ("key=battery", "battery"),
+            ]
         );
     }
 

@@ -195,7 +195,9 @@ export function indexDevices(devices: readonly Device[], includeLab: boolean): D
   for (const device of devices) {
     byId.set(device.id, device);
     if (device.site !== '') sites.add(device.site);
-    if (device.lab && !includeLab) labExcluded += 1;
+    // As the engine counts them: a device of a lab, or a simulated one of none.
+    const simulated = Boolean(device.lab) || device.transport === 'sim';
+    if (simulated && !includeLab) labExcluded += 1;
     else scannable += 1;
   }
   return { byId, sites: [...sites].sort((a, b) => a.localeCompare(b)), scannable, labExcluded };
