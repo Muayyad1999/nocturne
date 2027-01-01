@@ -25,20 +25,31 @@
  * controls that fail. The navigation does the same thing, in
  * `app/destinations.ts`.
  *
- * Two deliberate shapes:
+ * Three deliberate shapes:
  *
  * * **A billing run has two hooks, not one.** `isp.invoice.run` previews
  *   unless it is told `dry_run: false`, and the preview writes nothing, so it
  *   invalidates nothing either — {@link usePreviewRun} leaves the caches
  *   alone and {@link useRunBilling} refetches everything. One hook with a
  *   flag would quietly refetch the whole screen to show a preview.
+ * * **What one bill would say is a reading** ({@link useDraftPreview},
+ *   {@link useIssuePreview}). It is shown while the choice is being made, it
+ *   is worked out by the engine and by nobody else, and it is out of date
+ *   the moment the ledger changes: a query, then, and not a mutation.
  * * **Reports are read on demand.** Revenue, usage, capacity and margin are
  *   readings of a moment and take a window; they are keyed by the window they
  *   were asked for, which is also why changing the window is a new query
  *   rather than a refetch.
+ *
+ * `errorToast: false` is a promise that the screen shows the refusal itself,
+ * beside the button that got it. "Draft last month's invoice" once had the
+ * one without the other, and every refusal of the engine — already billed,
+ * nothing to bill, no calendar — looked like a button that does nothing. So
+ * a mutation here has either a dialog that renders its `error`, or the toast.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import {
   invalidateMethods,
   useEvent,
@@ -66,13 +77,16 @@ import type {
   DeletedCustomer,
   DraftedInvoice,
   DraftParams,
+  EndedSubscription,
   EndSubscriptionParams,
   Invoice,
   InvoicesParams,
   InvoiceView,
   IspSettings,
   IssuedCredit,
+  IssueManyParams,
   IssueParams,
+  IssueResult,
   Link,
   LinkCapacity,
   LinkInput,
@@ -94,7 +108,6 @@ import type {
   SavedSubscription,
   SavedTariff,
   StateChange,
-  Subscription,
   SubscriptionInput,
   SubscriptionRow,
   Summary,
@@ -225,6 +238,7 @@ export function useSaveCustomer() {
 export function useSetCustomerState() {
   return useRpcMutation<StateChange, CustomerStateParams>('isp.customer.state', {
     invalidates: INVALIDATES,
+    errorToast: false,
   });
 }
 
@@ -274,8 +288,9 @@ export function useAmendSubscription() {
 }
 
 export function useEndSubscription() {
-  return useRpcMutation<Subscription, EndSubscriptionParams>('isp.subscription.end', {
+  return useRpcMutation<EndedSubscription, EndSubscriptionParams>('isp.subscription.end', {
     invalidates: INVALIDATES,
+    errorToast: false,
   });
 }
 
@@ -317,6 +332,22 @@ export function useDraftInvoice() {
 }
 
 /**
+ * What a draft would say, before there is one. `null` asks nothing: the
+ * choice is not complete yet.
+ *
+ * `reading: false` keeps what was read on screen and asks nothing more. It is
+ * for the moment the draft itself is being written: a preview read again then
+ * would be refused as already billed, by the very draft that was asked for.
+ */
+export function useDraftPreview(params: DraftParams | null, reading = true) {
+  return useRpc<DraftedInvoice>(
+    'isp.invoice.draft',
+    params ? { ...params, dry_run: true } : undefined,
+    { ...live, enabled: params !== null && reading },
+  );
+}
+
+/**
  * A preview. `dry_run` defaults to true in the backend and is passed
  * explicitly here so that the request itself says what it is; nothing is
  * written, so nothing is invalidated.
@@ -343,11 +374,36 @@ export function useAddLine() {
 export function useRemoveLine() {
   return useRpcMutation<Invoice, LineRemoveParams>('isp.invoice.line.remove', {
     invalidates: INVALIDATES,
+    errorToast: false,
   });
 }
 
 export function useIssueInvoice() {
   return useRpcMutation<Invoice, IssueParams>('isp.invoice.issue', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+/**
+ * What issuing these drafts would come to. Writes nothing; `null` asks
+ * nothing, and `reading: false` stops reading while they are being issued
+ * (see {@link useDraftPreview}).
+ */
+export function useIssuePreview(
+  params: Omit<IssueManyParams, 'dry_run'> | null,
+  reading = true,
+) {
+  return useRpc<IssueResult>(
+    'isp.invoice.issue',
+    params ? { ...params, dry_run: true } : undefined,
+    { ...live, enabled: params !== null && reading },
+  );
+}
+
+/** Issues several drafts in one go. The caller passes `dry_run: false` and means it. */
+export function useIssueInvoices() {
+  return useRpcMutation<IssueResult, IssueManyParams>('isp.invoice.issue', {
     invalidates: INVALIDATES,
     errorToast: false,
   });
@@ -441,14 +497,47 @@ export function useMargin(params: MarginParams) {
 }
 
 /**
- * The devices a customer's service or a link can be joined to.
+ * The devices a customer's service or a link can be joined to, or `null` when
+ * they could not be read: that there are none is something else.
  *
  * `devices.list` is another feature's method, so it is asked for only when
- * the build answers it, and its absence is not an error here: the screen then
- * takes the device id as text, which is what the backend stores anyway.
+ * the build answers it.
  */
-export function useDeviceNames(): DeviceRow[] {
+export function useDevices(): { devices: DeviceRow[] | null; reading: boolean } {
+  const list = useDeviceList();
+  return { devices: list.data ?? null, reading: list.isFetching && !list.data };
+}
+
+function useDeviceList() {
   const present = useHasMethod('devices.list') === true;
-  const devices = useRpc<DeviceRow[]>('devices.list', undefined, { enabled: present });
-  return devices.data ?? [];
+  return useRpc<DeviceRow[]>('devices.list', undefined, { enabled: present });
+}
+
+/**
+ * A device's name by its id, for the places that link to it. Never the id: it
+ * is nothing anybody can read, and it says "no such device" and "not looked
+ * yet" in the same way. Those two are different words here.
+ */
+export function useDeviceNamer(): (id: string) => string {
+  const devices = useDeviceList().data;
+  return (id) =>
+    devices?.find((device) => device.id === id)?.name ??
+    (devices ? 'a device that is not in the inventory any more' : 'the device on record');
+}
+
+/** How many customers are read to put names on rows that carry only an id. */
+const NAMES = 2_000;
+
+/**
+ * A customer's name by its id, for the lists whose rows carry only that. One
+ * who is not among the customers read is `a customer`, which is still the
+ * link to their page; the id is never written out.
+ */
+export function useCustomerNamer(): (id: string) => string {
+  const customers = useCustomers({ limit: NAMES }).data?.customers;
+  const names = useMemo(
+    () => new Map((customers ?? []).map((customer) => [customer.id, customer.name])),
+    [customers],
+  );
+  return (id) => names.get(id) ?? 'a customer';
 }

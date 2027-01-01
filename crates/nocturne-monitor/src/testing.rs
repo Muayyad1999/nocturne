@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
 
 use crate::clock::{Clock, VirtualClock};
-use crate::probe::{Echoes, Reachability};
+use crate::probe::{Echoes, NotSent, Reachability};
 use crate::snmp::{SnmpSession, SnmpTransport, TableRow};
 use crate::state::MonitorState;
 
@@ -112,6 +112,8 @@ pub struct HostState {
     pub delay: Duration,
     /// When set, the probe itself could not be attempted.
     pub error: Option<String>,
+    /// Whether that is for a reason of this machine, such as its firewall.
+    pub refused_here: bool,
 }
 
 impl Default for HostState {
@@ -123,6 +125,7 @@ impl Default for HostState {
             tcp_up: true,
             delay: Duration::ZERO,
             error: None,
+            refused_here: false,
         }
     }
 }
@@ -131,7 +134,8 @@ impl Default for HostState {
 pub struct FakeProbe {
     hosts: Mutex<HashMap<String, HostState>>,
     default: Mutex<HostState>,
-    method: String,
+    /// What it says of how echoes are sent.
+    pub method: Mutex<String>,
     /// Probes in flight now, and the most there have ever been at once.
     in_flight: Mutex<(usize, usize)>,
     pub pinged: Mutex<Vec<String>>,
@@ -142,7 +146,7 @@ impl Default for FakeProbe {
         FakeProbe {
             hosts: Mutex::new(HashMap::new()),
             default: Mutex::new(HostState::default()),
-            method: "icmp_datagram".into(),
+            method: Mutex::new("icmp_datagram".into()),
             in_flight: Mutex::new((0, 0)),
             pinged: Mutex::new(Vec::new()),
         }
@@ -208,13 +212,16 @@ impl FakeProbe {
 
 #[async_trait]
 impl Reachability for FakeProbe {
-    async fn ping(&self, address: &str, count: u32, _timeout: Duration) -> Result<Echoes, String> {
+    async fn ping(&self, address: &str, count: u32, _timeout: Duration) -> Result<Echoes, NotSent> {
         self.pinged.lock().push(address.to_string());
         let state = self.state(address);
         self.enter(state.delay).await;
         self.leave();
-        if let Some(error) = state.error {
-            return Err(error);
+        if let Some(reason) = state.error {
+            return Err(NotSent {
+                reason,
+                by_this_machine: state.refused_here,
+            });
         }
         let received = if state.up {
             count.saturating_sub(state.lost)
@@ -240,7 +247,7 @@ impl Reachability for FakeProbe {
     }
 
     fn method(&self) -> String {
-        self.method.clone()
+        self.method.lock().clone()
     }
 }
 

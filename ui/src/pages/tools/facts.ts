@@ -824,6 +824,7 @@ export function pingSections(result: PingResult): Section[] {
 export const METHOD_WORDS: Record<string, string> = {
   icmp_datagram: 'unprivileged ICMP sockets',
   icmp_raw: 'raw ICMP sockets',
+  icmp_helper: 'the echo call of Windows',
   system_command: 'the system’s own ping program',
 };
 

@@ -139,6 +139,10 @@ impl IfId {
         self.sub != 0
     }
 
+    pub(crate) fn with_sub(self, sub: u32) -> IfId {
+        IfId { sub, ..self }
+    }
+
     /// The main interface a sub-interface belongs to (identity otherwise).
     pub(crate) fn parent(self) -> IfId {
         IfId { sub: 0, ..self }

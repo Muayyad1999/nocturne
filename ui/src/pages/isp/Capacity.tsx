@@ -38,6 +38,7 @@ import {
   ratioTone,
   readingTime,
 } from './coverage';
+import { sentence } from './closing';
 import { useCalendar, useCapacity } from './data';
 import { Words } from './Figures';
 import styles from './isp.module.css';
@@ -212,7 +213,7 @@ export function Capacity() {
             {report.data.length > 0 && (
               <p className={styles.quiet}>
                 {formatCount(report.data.length)} link
-                {report.data.length === 1 ? '' : 's'}. {report.data[0]?.note}
+                {report.data.length === 1 ? '' : 's'}. {sentence(report.data[0]?.note ?? '')}
               </p>
             )}
           </>

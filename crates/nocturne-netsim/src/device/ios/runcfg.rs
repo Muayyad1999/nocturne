@@ -383,7 +383,11 @@ pub(crate) fn render(node: &Node) -> String {
     for (port, settings) in &cfg.radios {
         line(&settings.export(*port));
     }
-    if !cfg.radios.is_empty() {
+    // And what it runs by the clock.
+    for (name, entry) in &cfg.schedules {
+        line(&entry.export(name));
+    }
+    if !cfg.radios.is_empty() || !cfg.schedules.is_empty() {
         line("!");
     }
     for (id, iface) in &cfg.interfaces {
