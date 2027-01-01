@@ -60,6 +60,13 @@ describe('what is said of a finished twin', () => {
     expect(shown).toContain('% Login invalid');
   });
 
+  it('does not call a copy ready that understood nothing of its configuration', () => {
+    const shown = text({ nodes: [{ ...NODE, config_lines: 4, accepted: 0 }] });
+    expect(shown).toContain('It took 0 of 4 lines');
+    expect(shown).not.toContain('Ready to work with');
+    expect(shown).toContain('an empty device of this name');
+  });
+
   it('says that a lab is there and does not run, and that its copies are read later', () => {
     const shown = text({ nodes: [{ ...NODE, copy: null }], not_started: '8 labs run already' });
     expect(shown).toContain('it does not run: 8 labs run already');

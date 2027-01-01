@@ -431,7 +431,7 @@ function Copied({ node, labId }: { node: TwinNode; labId: string }) {
 
       {node.copy && (
         <>
-          <CopyState copy={node.copy} />
+          <CopyState copy={node.copy} empty={node.accepted === 0} />
           <ul className={styles.tables}>
             {node.copy.tables.map((table) => (
               <li key={table.kind}>
@@ -454,8 +454,12 @@ function Copied({ node, labId }: { node: TwinNode; labId: string }) {
   );
 }
 
-/** Whether the copy can be worked with, and if not, why. */
-function CopyState({ copy }: { copy: TwinCopy }) {
+/**
+ * Whether the copy can be worked with, and if not, why. One that took no line
+ * of its device's configuration is `empty`: it asks for no login and has
+ * nothing to work with, however well it was read.
+ */
+function CopyState({ copy, empty }: { copy: TwinCopy; empty: boolean }) {
   const wrong: string[] = [];
   if (copy.opened) {
     wrong.push(
@@ -466,6 +470,9 @@ function CopyState({ copy }: { copy: TwinCopy }) {
   wrong.push(...copy.problems.map((problem) => `Could not be read from the copy: ${problem}`));
   if (copy.not_backed_up) wrong.push(`The copy has no backup yet: ${copy.not_backed_up}`);
 
+  if (wrong.length === 0 && empty) {
+    return <p>It was read and backed up as it is: an empty device of this name.</p>;
+  }
   if (wrong.length === 0) {
     return (
       <p className={styles.ready}>
