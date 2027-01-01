@@ -1,0 +1,177 @@
+[
+ {
+  "name": "the second of two acknowledgements takes the first one's place",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "&& seen.map(|seen| seen.at) != alert.acked_at",
+  "new": "&& seen.is_some_and(|seen| Some(seen.at) != alert.acked_at)",
+  "test": "cargo test -p nocturne-monitor --lib -- acknowledging"
+ },
+ {
+  "name": "who is not looking is refused like somebody who is",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "if let Some(seen) = params.seen\n",
+  "new": "if let seen = params.seen.flatten()\n",
+  "test": "cargo test -p nocturne-monitor --lib -- acknowledging::a_script"
+ },
+ {
+  "name": "two in one millisecond cannot be told apart",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "now.max(before + 1)",
+  "new": "now.max(before)",
+  "test": "cargo test -p nocturne-monitor --lib -- acknowledging::whoever"
+ },
+ {
+  "name": "the refusal is not audited",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "\"alert.ack_refused\"",
+  "new": "\"alert.ack_late\"",
+  "test": "cargo test -p nocturne-monitor --lib -- acknowledging"
+ },
+ {
+  "name": "the trail loses what was replaced",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "detail[\"instead_of\"] = standing(first);",
+  "new": "let _ = standing(first);",
+  "test": "cargo test -p nocturne-monitor --lib -- acknowledging::whoever"
+ },
+ {
+  "name": "the summary never says that monitoring is off",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "if MonitorSettings::load(app).enabled {\n        return Ok(None);",
+  "new": "if MonitorSettings::load(app).enabled | true {\n        return Ok(None);",
+  "test": "cargo test -p nocturne-monitor --lib -- nobody_looks"
+ },
+ {
+  "name": "a later service check is not a look",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "                 UNION ALL\n                 SELECT last_run_at FROM monitor_checks)",
+  "new": "                 UNION ALL\n                 SELECT NULL FROM monitor_checks)",
+  "test": "cargo test -p nocturne-monitor --lib -- nobody_looks::the_last_look"
+ },
+ {
+  "name": "switched off, devices are polled all the same",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "if !settings.enabled {",
+  "new": "if settings.concurrency == 0 {",
+  "test": "cargo test -p nocturne-monitor --lib -- nobody_looks::nobody_looks"
+ },
+ {
+  "name": "a rule's alert repeats while nobody looks",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "!monitored && alert.rule_id !== null && slot > 0",
+  "new": "!monitored && alert.rule_id === '' && slot > 0",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "switched off silences what a detection raised",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "!monitored && alert.rule_id !== null && slot > 0",
+  "new": "!monitored && slot > 0",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "a notice that waited for a click is lost when monitoring goes off",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "if (!heldBack.has(alert.id)) passed.push({ id: alert.id, slot });",
+  "new": "heldBack.delete(alert.id);\n        passed.push({ id: alert.id, slot });",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "every alert of a storm is a look at all of them",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "export const LOOKED_AT_ONCE = 50;",
+  "new": "export const LOOKED_AT_ONCE = 50_000;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "the siren waits for the next look",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    hush(alertId);\n    apis.notifier?.over(alertId);",
+  "new": "    setTimeout(() => hush(alertId), GATHER_MS);\n    apis.notifier?.over(alertId);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/runtime.test.ts"
+ },
+ {
+  "name": "the notification of an answered alert stays",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "    hush(alertId);\n    apis.notifier?.over(alertId);",
+  "new": "    hush(alertId);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "one found answered only in the list keeps its notification",
+  "file": "ui/src/app/LocalAlerts/runtime.ts",
+  "old": "      hush(id);\n      apis.notifier?.over(id);",
+  "new": "      hush(id);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the count outlives all it counted",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "if (count.ids.size === 0) {",
+  "new": "if (count.ids.size < 0) {",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "a count somebody closed comes back",
+  "file": "ui/src/app/LocalAlerts/browserNotify.ts",
+  "old": "if (count?.notification === notification) count = null;",
+  "new": "if (count === null) count = null;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/browserNotify.test.ts"
+ },
+ {
+  "name": "the dialog puts mine on top without what was read",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "acknowledge({ at: first.at });",
+  "new": "acknowledge(null);",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a double click answers what nobody has read",
+  "file": "ui/src/app/LocalAlerts/AckDialog.tsx",
+  "old": "export const ON_TOP_GUARD_MS = 500;",
+  "new": "export const ON_TOP_GUARD_MS = 0;",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/Strip.test.tsx"
+ },
+ {
+  "name": "a page overwrites a colleague without asking",
+  "file": "ui/src/app/LocalAlerts/answered.tsx",
+  "old": "      if (!onTop) return null;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx src/pages/overview/data.test.tsx"
+ },
+ {
+  "name": "a page does not say what it showed",
+  "file": "ui/src/app/LocalAlerts/answered.tsx",
+  "old": "...(author ? { author } : {}), seen });",
+  "new": "...(author ? { author } : {}) });",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/Alerts.test.tsx src/pages/overview/data.test.tsx"
+ },
+ {
+  "name": "the strip and the sound item do not hear of the switch",
+  "file": "ui/src/app/LocalAlerts/monitoringOff.ts",
+  "old": "invalidateOn: ['settings.changed'],",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/LocalAlerts.test.tsx"
+ },
+ {
+  "name": "the bell says nothing",
+  "file": "ui/src/app/Header/Notifications.tsx",
+  "old": "{monitoringOff && (",
+  "new": "{monitoringOff === '' && (",
+  "test": "pnpm --dir ui exec vitest run src/app/Header/Notifications.test.tsx"
+ },
+ {
+  "name": "Monitoring says no time",
+  "file": "ui/src/pages/monitoring/StatusStrip.tsx",
+  "old": "{off ? monitoringOffWords(off) : 'Monitoring is switched off'}",
+  "new": "{'Monitoring is switched off'}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/StatusStrip.test.tsx"
+ },
+ {
+  "name": "the desktop speaks of a browser",
+  "file": "ui/src/app/LocalAlerts/ownSound.ts",
+  "old": "transport === 'tauri' ? 'window'",
+  "new": "transport === 'mock' ? 'window'",
+  "test": "pnpm --dir ui exec vitest run src/app/LocalAlerts/ownSound.test.ts"
+ }
+]
