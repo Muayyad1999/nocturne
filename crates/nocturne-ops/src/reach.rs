@@ -5,7 +5,7 @@
 //! how much of the period was observed at all, in what share of the
 //! observations the device answered, and when it did not.
 
-use nocturne_app::model::Device;
+use nocturne_app::model::{Device, Transport};
 use nocturne_app::store::{Point, Store};
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, settings};
@@ -238,7 +238,8 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     }
 }
 
-/// How often a device is asked whether it answers.
+/// How often a device was asked whether it answers, going by what it is set to
+/// and by `points`, what was written down of it.
 ///
 /// Echoes and SNMP go out at every poll, and a simulated device is asked of
 /// the simulator at every poll. A device with neither is only ever logged in
@@ -247,21 +248,52 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
 /// and nothing was missed: measured against its poll interval, a switch that
 /// was up all day would be "observed for 20 % of the period" and given no
 /// figure.
-fn asked_every_ms(app: &App, device: &Device) -> i64 {
-    let poll_ms = i64::from(device.monitor.interval_s) * 1000;
-    if device.monitor.icmp || device.monitor.snmp || device.lab.is_some() {
+///
+/// So is a device whose SNMP is switched on and silent, which nobody has
+/// written down anywhere: the distance between its observations tells.
+fn asked_every_ms(app: &App, device: &Device, points: &[Point]) -> i64 {
+    let poll_ms = (i64::from(device.monitor.interval_s) * 1000).max(1);
+    if device.monitor.icmp || device.lab.is_some() || device.transport == Transport::None {
         return poll_ms;
     }
     // The section is the monitor's. Without one there is no monitor in this
-    // build, and nobody logs in to anything.
-    let login_ms = settings::get_value(app, "monitoring")
+    // build, and nobody logs in to anything. Brought into the range the
+    // monitor brings it into, whatever is stored.
+    let Some(login_ms) = settings::get_value(app, "monitoring")
         .ok()
         .and_then(|monitoring| monitoring["cli_interval_s"].as_i64())
-        .map_or(0, |seconds| seconds.saturating_mul(1000));
+        .map(|seconds| seconds.clamp(30, 86_400) * 1000)
+    else {
+        return poll_ms;
+    };
     // A login is made by a poll, so it comes with the first one that is not
     // too early: polled every 290 s and due every 300, every 580.
-    let poll_ms = poll_ms.max(1);
-    poll_ms * ((login_ms + poll_ms - 1) / poll_ms).max(1)
+    let login_ms = poll_ms * ((login_ms + poll_ms - 1) / poll_ms).max(1);
+    if device.monitor.snmp && !came_with_the_logins(points, poll_ms, login_ms) {
+        return poll_ms;
+    }
+    login_ms
+}
+
+/// Whether these observations are mostly those of logins every `login_ms`, and
+/// not of polls every `poll_ms`: whether more of the time between them lies in
+/// steps nearer to the one than to the other. By time and not by number,
+/// because an hour of polls is as many observations as five hours of logins.
+fn came_with_the_logins(points: &[Point], poll_ms: i64, login_ms: i64) -> bool {
+    let (mut polls, mut logins) = (0, 0);
+    for pair in points.windows(2) {
+        let step = pair[1].ts - pair[0].ts;
+        if step > login_ms * 5 / 2 {
+            // Nobody was looking, which says nothing of how they look.
+            continue;
+        }
+        if step > (poll_ms + login_ms) / 2 {
+            logins += step;
+        } else {
+            polls += step;
+        }
+    }
+    logins > polls
 }
 
 /// A device's reachability in `[since, until)`; `None` when the device has no
@@ -279,7 +311,12 @@ pub fn of_device(
     };
     let since = since.max(device.created_at).min(until);
     let samples = read(store, series, since, until)?;
-    let analysis = analyse(&samples, since, until, asked_every_ms(app, device));
+    let analysis = analyse(
+        &samples,
+        since,
+        until,
+        asked_every_ms(app, device, &samples.points),
+    );
     Ok(Some((samples, analysis)))
 }
 

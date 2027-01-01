@@ -240,6 +240,60 @@ async fn a_device_that_is_only_logged_in_to_is_measured_against_its_logins() {
     assert_eq!(thin[0]["device"], "ACCESS2");
 }
 
+/// "SNMP" is ticked. On one switch nobody has enabled the agent, so that the
+/// monitor only learns something of it at a login, every five minutes. The
+/// other's answers every minute, and missed the last one before the monitor
+/// was switched off for twenty.
+#[tokio::test]
+async fn a_device_whose_agent_is_silent_is_measured_against_its_logins_too() {
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 100 * 60_000;
+    for (name, seen) in [
+        ("SILENT", "1....".repeat(18) + "0....1...."),
+        (
+            "WATCHED",
+            "1".repeat(59) + "0" + &".".repeat(20) + &"1".repeat(20),
+        ),
+    ] {
+        let device = rpc(
+            app,
+            "devices.create",
+            json!({"name": name, "address": "10.0.0.1", "transport": "ssh",
+                   "monitor": {"enabled": true, "icmp": false, "snmp": true, "interval_s": 60}}),
+        )
+        .await;
+        let id = device["id"].as_str().unwrap();
+        backdate(app, id, since - 60_000);
+        reachability(app, id, since, &seen);
+    }
+
+    let report = generate(
+        app,
+        "availability",
+        "json",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let content = report["content"].as_str().unwrap();
+    let measured = rows(content, "Measured devices");
+    assert_eq!(measured.len(), 2, "{measured:#?}");
+    let of = |name: &str| {
+        let row = measured.iter().find(|row| row["device"] == name);
+        row.expect("it is measured").clone()
+    };
+    assert_eq!(of("SILENT")["coverage_pct"], 100.0);
+    assert_eq!(of("SILENT")["availability_pct"], 95.0);
+    assert_eq!(of("SILENT")["longest_outage"], 5 * 60_000);
+    assert_eq!(of("WATCHED")["coverage_pct"], 80.0);
+    assert_eq!(
+        of("WATCHED")["longest_outage"],
+        60_000,
+        "a minute is what was seen of it, not the five between two logins"
+    );
+}
+
 /// Logged in to by the first poll that finds the login due: every 300 s is
 /// every 480 for a switch that is polled every 240.
 #[tokio::test]

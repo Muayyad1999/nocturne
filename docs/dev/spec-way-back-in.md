@@ -353,7 +353,8 @@ try. Reports measure such a device against its logins, not against its polls
 
 The same holds for a device whose SNMP is switched on and silent (nobody enabled
 the agent, or no credential is named) while the logins find it well. The agent's
-silence is how it always is, so it says nothing in between either.
+silence is how it always is, so it says nothing in between either. Reports measure it
+against its logins too.
 
 ## Tests
 
@@ -364,7 +365,7 @@ silence is how it always is, so it says nothing in between either.
 | `a_misspelled_parameter_does_not_take_the_password_away`, `the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`, `a_password_is_not_repeated_even_to_say_that_it_cannot_be_one`, `wrong_passwords_slow_the_next_one_down_whichever_method_they_came_through`, `a_key_file_from_before_the_master_password_opens_the_locked_vault`, `a_vault_locked_while_its_password_is_changed_is_not_opened_unrecorded` | `crates/nocturne-app/src/vault/{rpc,attempts}.rs` |
 | `a_change_of_the_password_that_was_cut_short_leaves_no_key_lying_about` | `crates/nocturne-app/src/vault.rs` |
 | `a_changed_key_is_refused_until_it_is_trusted`, `under_strict_a_new_device_can_be_accepted`, `trusting_one_key_does_not_trust_another_shown_since_it_was_judged`, `a_wrong_key_that_comes_and_goes_is_one_finding_and_keeps_its_first_hour`, `a_key_is_known_however_its_ipv6_address_is_written` | `crates/nocturne-app/src/connect/hostkeys.rs` |
-| `a_change_is_finished_in_the_session_it_has_when_the_vault_is_locked_meanwhile`, `a_change_that_fails_its_checks_is_undone_although_the_vault_was_locked_meanwhile`, `a_session_lost_behind_a_locked_vault_leaves_the_guard_armed_and_the_record_says_why` | `crates/nocturne-changes/tests/locked.rs`, over a real SSH server |
+| `a_change_is_finished_in_the_session_it_has_when_the_vault_is_locked_meanwhile`, `a_change_that_fails_its_checks_is_undone_although_the_vault_was_locked_meanwhile`, `a_session_lost_behind_a_locked_vault_leaves_the_guard_armed_and_the_record_says_why`, `a_device_whose_turn_comes_behind_the_lock_is_left_alone_and_the_record_says_why` | `crates/nocturne-changes/tests/locked.rs`, over a real SSH server |
 | What waits goes on | `crates/nocturne-monitor/src/tests/locked.rs`, `crates/nocturne-logs/tests/forwarding.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-automation/tests/{schedules,triggers}.rs`, `crates/nocturne-assistant/tests/secrets.rs` |
 | What a screen says of a channel, a forwarder, a schedule or a login that waits, and its way to the password | `ui/src/pages/{monitoring,logs,automation,devices}/*.test.ts(x)`; a channel in the browser test too |
 | "keeps what was typed and what the test came back with when the device is read again" | `ui/src/pages/devices/rereadDevice.test.tsx` |

@@ -259,6 +259,20 @@ async fn what_died_behind_the_lock_is_not_up_until_it_is_called_down() {
     }
 }
 
+/// Put into the inventory with a mistyped address, or before it was mounted.
+/// It has never answered anybody, whatever the vault is.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_never_answered_is_not_up_until_it_is_called_down() {
+    let harness = Harness::new().await;
+    let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    harness.probe.down("10.0.0.1");
+    for expected in [None, Some(false)] {
+        harness.poll(&id).await;
+        assert_eq!(reachable(&harness, &id), expected);
+        tokio::time::sleep(MINUTES).await;
+    }
+}
+
 /// Echoes prove it while the vault is locked, and its agent is not asked. That
 /// is not the agent having nothing to say, which is what a device is known by
 /// that only a login can prove: silence between two logins says nothing of
