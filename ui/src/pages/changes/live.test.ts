@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeView, TargetResult } from '@/api/types/changes';
 import type { Job, JobLine } from '@/api/types/core';
+import { stepper } from './change';
 import { missingSteps, underway, underwayOn, withSteps } from './live';
 
 const R1 = 'tgkc5hqovhfg67ld';
@@ -97,6 +98,30 @@ describe('a device that is being worked on', () => {
     }
     // Under its own name the engine's word is taken as it is, known here or not.
     expect(resultOf(withSteps(change(), job(log), NAMES), R2)?.steps.at(-1)?.name).toBe('something new');
+  });
+
+  it('has the word that nothing was sent to undo it, and nothing said to come after that', () => {
+    const left: JobLine[] = [
+      ...RECORDED.slice(0, 4),
+      { ts: 1_010, level: 'error', message: 'Live/R1: apply — line 2 was refused', device_id: R1 },
+      {
+        ts: 1_011,
+        level: 'error',
+        message: 'Live/R1: way back — nothing was sent to undo the change. Line 1 is on the device.',
+        device_id: R1,
+      },
+    ];
+    // Under the device's name, and where only the step itself tells it from one.
+    for (const names of [NAMES, new Map<string, string>()]) {
+      const rows = stepper(resultOf(withSteps(change(), job(left), names)), { noWayBack: true });
+      expect(rows.at(-1)).toMatchObject({
+        name: 'way back',
+        label: 'Not undone',
+        status: 'failed',
+        detail: 'nothing was sent to undo the change. Line 1 is on the device.',
+      });
+      expect(rows).toHaveLength(6);
+    }
   });
 
   it('goes on from the steps the engine wrote down before it changed the device', () => {

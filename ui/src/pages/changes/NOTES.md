@@ -62,9 +62,8 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   come from the engine and are shown as it gives them: the
   `no_dead_man_switch` hit (the callout above the commands, and the reason
   the name has to be typed), `plan.no_way_back` (there is no undo to show, and
-  why), and the state `left_as_is` with `result.difference`. A check with
-  `not_run` is neither ticked green nor crossed: it has its own mark, and
-  every sentence that used to say "checked" says what was not. `stateSentence`
+  why), and the state `left_as_is` with `result.difference`. Where a check has
+  `not_run`, every sentence that used to say "checked" says what was not. `stateSentence`
   and `ifItFails` in `change.ts` choose the words (unit tested); no component
   makes up its own.
 
@@ -183,7 +182,7 @@ what they answer.
   gap in it.
 * **A check with `not_run` is looked at before `ok`** (`Checks`), for ordinary
   changes too: the engine leaves `ok` true so that nothing is rolled back for
-  a check it could not make.
+  a check it could not make. It has its own mark and the words "not run".
 * **The typed name goes with the plan it was typed for.** When a plan is
   replaced on screen the box is emptied, for every kind of change: the name
   stands for what that plan found.
@@ -192,6 +191,11 @@ what they answer.
   radio links page all open this page while the engine is still planning. A
   refusal stays on the page with its reason (`planRefusal`); the toast only
   counts devices.
+* **A planning that was stopped is not a failure** (`describePlanning`). The
+  engine keeps no old plan for a device it had not finished with, so the toast
+  says how many have none now. Plans that outlive a failed planning are from
+  before: the toast then gives the reason, since the page has no other place
+  for it.
 * **The list of armed reverts is asked again with every change event and once
   a minute.** The contract has no event for an entry that a read closes. When
   it cannot be read again, the last one stays on the page and is called old,

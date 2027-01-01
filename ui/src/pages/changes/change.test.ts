@@ -78,6 +78,23 @@ describe('stepper', () => {
     expect(added(['drift check', true], ['snapshot', false])[0]).toBe('backup');
   });
 
+  it('announces nothing more of a device that is left as it is, while it is looked at once more', () => {
+    const before: [string, boolean][] = [['connect', true], ['drift check', true], ['backup', true]];
+    for (const after of [
+      [['apply', false]],
+      [['apply', true], ['verify', false]],
+      [['apply', false], ['way back', false]],
+      [['apply', false], ['way back', false], ['guard', true]],
+    ] as [string, boolean][][]) {
+      const steps = [...before, ...after];
+      const rows = stepper(result('applying', ...steps), { guard: true, noWayBack: true });
+      expect(rows.map((row) => row.name)).toEqual(steps.map(([name]) => name));
+    }
+    // As long as nothing has failed it goes on like any other.
+    const rows = stepper(result('applying', ...before), { noWayBack: true });
+    expect(rows.find((row) => row.status === 'running')?.name).toBe('apply');
+  });
+
   it('does not promise to save a change that does not save itself', () => {
     const rows = stepper(result('applying', ['apply', true]), { save: false });
     expect(rows.map((row) => row.name)).toEqual(['apply', 'verify', 'final backup']);
@@ -187,6 +204,11 @@ describe('sendingWords', () => {
     expect(sendingWords(result('pending')).title).toBe('What will be sent');
     // The engine writes the lines and their answers down when it is done with the device.
     expect(sendingWords(result('applying', ['apply', true])).title).toBe('What is sent');
+    expect(sendingWords(result('applying', ['apply', true]), true).title).toBe('What is sent');
+    // Nor does either promise a roll back where nothing is worked out for the device.
+    for (const state of ['pending', 'applying'] as const) {
+      expect(sendingWords(result(state), true).caption).not.toMatch(/configuration mode|rolled back/);
+    }
     expect(sendingWords({ ...result('applied', ['apply', true]), sent }).title).toBe(
       'What was sent',
     );

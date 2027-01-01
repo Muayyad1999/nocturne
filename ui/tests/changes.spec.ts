@@ -17,6 +17,7 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { openApp, pageLoaded, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
-import { rpcFor, type Rpc } from './support/seed';
+import { rpcFor, seedCredential, type Rpc } from './support/seed';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -577,6 +578,52 @@ test.describe('applying', () => {
     expect(after).toContain('description eight');
 
     expect(console.messages).toEqual([]);
+  });
+});
+
+test.describe('a planning that is stopped', () => {
+  test('leaves the change without a plan, and is not told as a failure', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    // Something takes the call and then says nothing: the engine waits for it
+    // to begin, for as long as it takes to stop the planning.
+    const silent: Server = createServer(() => undefined);
+    const calls = new Set<Socket>();
+    silent.on('connection', (socket) => {
+      calls.add(socket);
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>((ready) => silent.listen(0, '127.0.0.1', ready));
+    try {
+      const device = await rpc<{ id: string }>('devices.create', {
+        name: 'silent-sw-1',
+        address: '127.0.0.1',
+        port: (silent.address() as AddressInfo).port,
+        profile: 'cisco_ios',
+        credential_id: await seedCredential(rpc, 'For the silent switch'),
+      });
+      const { id } = await rpc<{ id: string }>('changes.create', {
+        title: 'Nobody answers',
+        targets: [{ device_id: device.id, intent: { type: 'lines', lines: ['ntp server 192.0.2.1'] } }],
+      });
+      await openApp(page, `/changes/${id}`, { backend });
+      await page.getByRole('button', { name: 'Plan', exact: true }).click();
+      const planning = page.getByRole('region', { name: 'Planning', exact: true });
+      await expect(planning).toBeVisible();
+      await expect.poll(() => calls.size, { timeout: 30_000 }).toBeGreaterThan(0);
+      await planning.getByRole('button', { name: 'Cancel' }).click();
+
+      const toasts = page.getByRole('region', { name: /Notifications/ });
+      await expect(toasts).toContainText('Planning was stopped');
+      await expect(toasts).toContainText('1 device has no plan now.');
+      await expect(toasts).not.toContainText('could not be planned');
+      await expect(planning).toHaveCount(0);
+      await expect(page.getByText('Nothing has been worked out yet.')).toBeVisible();
+      expect(console.messages).toEqual([]);
+    } finally {
+      for (const socket of calls) socket.destroy();
+      await new Promise((closed) => silent.close(closed));
+    }
   });
 });
 
