@@ -85,7 +85,7 @@ pub fn compose(
         .any(|observation| !observation.is_silent());
     let best = strongest(observations);
     // The two times are those of the holder this row shows. An address that
-    // was somebody else's until this morning has not been *his* since March.
+    // was somebody else's until this morning has not been *theirs* since March.
     let of_the_holder = |observation: &&Observation| {
         best.is_some_and(|best| match (&best.mac, &observation.mac) {
             (Some(shown), Some(other)) => db::same_mac(shown, other),
@@ -1264,7 +1264,7 @@ mod tests {
             composed(&address, None, std::slice::from_ref(&shut)).status,
             Status::Taken
         );
-        // Somebody else answers for it meanwhile: he is the one it shows.
+        // Somebody else answers for it meanwhile: they are the one it shows.
         let host = Observation {
             mac: Some("00:11:22:33:44:55".into()),
             ..observation("10.1.10.12", ObservationKind::Arp, "DS1", "Vlan10")

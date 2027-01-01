@@ -4,8 +4,8 @@
  * Tables are read now and then, and a sentence that forgets it lies:
  *
  * 1. **A holder is gone at some time between two readings.** `last_seen` is
- *    the last reading that had him and `until` the first that did not. The
- *    list gives both, because "until 04:32" would claim that he left then.
+ *    the last reading that had them and `until` the first that did not. The
+ *    list gives both, because "until 04:32" would claim that they left then.
  * 2. **"Gone" and "nobody has looked since" are different.** Both have a last
  *    reading; only the first has an `until`.
  * 3. **"Nobody had it" and "nobody was looking" are different**, and the

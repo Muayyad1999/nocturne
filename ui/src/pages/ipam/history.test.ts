@@ -85,7 +85,7 @@ describe('from when until when', () => {
     expect(endText(there, NOON + 3 * MINUTE)).toBe('there at the last reading, 3m ago');
   });
 
-  it('somebody who is gone left between the last reading with him and the first without', () => {
+  it('somebody who is gone left between the last reading with them and the first without', () => {
     const gone = holder({
       first_seen: NOON - DAY,
       last_seen: NOON - 8 * HOUR,

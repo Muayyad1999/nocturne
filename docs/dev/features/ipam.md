@@ -153,8 +153,8 @@ nothing at all can be read the call itself is refused (`invalid`, with
 An ARP table says who has an address now, and the next one overwrites it. So
 every reading of a table is worked into the **stays**: one row a stay — scope,
 address, MAC, router, interface, first and last reading that had it, and the
-first that no longer did. A new holder is a new row, and *his* "first seen" is
-when he was first seen. A MAC that comes back within four hours to an address
+first that no longer did. A new holder is a new row, and *its* "first seen" is
+when it was first seen. A MAC that comes back within four hours to an address
 nobody else had in between was there all the time (a sleeping phone); after
 that, or after somebody else, it is a second stay.
 
@@ -187,7 +187,7 @@ moment in the future is `invalid` with `details.field: "at"`.
 **What was stored before this.** An older version kept one "first seen" for an
 address, whoever held it. The migration keeps that time as what it is — "in use
 since then, and it was not kept by whom" (`before`) — and starts the newest
-holder at the last reading that showed him. Nothing is lost, and nobody is
+holder at the last reading that showed it. Nothing is lost, and nobody is
 given a past.
 
 ## One address, two holders
@@ -310,7 +310,7 @@ preview/commit and export round trip, 50,000 addresses stay fast (list and
 search under 100 ms).
 
 Through the methods, with tables written at a chosen time (`tests/holders.rs`):
-the next MAC gets his own first-seen and the one before keeps his; back and
+the next MAC gets its own first-seen and the one before keeps its own; back and
 forth is a conflict and one hand-over is not, behind one router; two routers
 that disagree; the five answers about a moment; what an older version stored;
 one alert, cleared when it is over, and none when Insights has said it; a

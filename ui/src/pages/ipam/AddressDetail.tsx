@@ -3,9 +3,9 @@
  * the devices said — beside each other, never merged.
  *
  * It opens on any address, whether or not a block holds it or anything is
- * known about it: what somebody has in his hand is an address out of a log
+ * known about it: what somebody has in their hand is an address out of a log
  * line. The order is that of the questions asked at the door of a cupboard.
- * Is something wrong with it? Who is it, and where is he plugged in? Is it
+ * Is something wrong with it? Who is it, and where are they plugged in? Is it
  * promised to somebody who never answers? What did we write down? Who had it
  * before? The tables it all rests on come last.
  *
@@ -264,7 +264,7 @@ function Body({
   );
 }
 
-/** Who answers for it, plugged in where, and whether he answers right now. */
+/** Who answers for it, plugged in where, and whether they answer right now. */
 function Now({
   target,
   address,
