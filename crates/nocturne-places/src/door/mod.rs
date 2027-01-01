@@ -209,7 +209,10 @@ pub(crate) async fn through<M: Make>(
             prepared.also = before.also;
             return Ok((before.applied, prepared));
         }
-        if picture::now(app)?.records.step != prepared.base.records.step {
+        let now = picture::now(app)?;
+        if now.records.step != prepared.base.records.step
+            || !sites::read_as_before(&now, &prepared.sites.writes)
+        {
             tries += 1;
             if tries < AGAIN {
                 drop(writing);

@@ -299,7 +299,7 @@ fn show(app: &App, params: &ShowParams) -> AppResult<Shown> {
             view.name(&at)
         ))
     })?;
-    // Written down first: what cannot be written down is not shown.
+    // Written down before the text leaves, so nobody who got it is missing.
     app.audit(
         "places.secret.show",
         at.device_id(),
