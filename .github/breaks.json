@@ -1,0 +1,352 @@
+[
+ {
+  "name": "the login goes out with a redirect to another device",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "if there.place().eq_ignore_ascii_case(&self.asked.place())\n            && there.tls() == self.asked.tls()\n        {",
+  "new": "if true {",
+  "test": "cargo test -p nocturne-video --lib -- a_camera_that_cannot_serve_says_why"
+ },
+ {
+  "name": "a realm that repeats a login is told",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "(!self.asked.repeated_in(realm)).then(|| realm.clone())",
+  "new": "Some(realm.clone())",
+  "test": "cargo test -p nocturne-video --lib -- an_address_is_asked_for_as_it_is_and_its_login_told_to_nobody"
+ },
+ {
+  "name": "an answer with another number counts",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "answer.number().is_none_or(|answered| answered == number)",
+  "new": "answer.number().is_none_or(|answered| answered <= number)",
+  "test": "cargo test -p nocturne-video --lib -- a_second_answer_is_not_taken_for_the_first"
+ },
+ {
+  "name": "a refused sign of life is not tried another way",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "self.alive.way = self.alive.other.take();",
+  "new": "self.alive.way = None;",
+  "test": "cargo test -p nocturne-video --lib -- a_keep_alive_refused_is_tried_another_way"
+ },
+ {
+  "name": "every track is set up",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "if asked && !taken {",
+  "new": "if !taken {",
+  "test": "cargo test -p nocturne-video --lib -- sound_nobody_asked_for_is_not_set_up"
+ },
+ {
+  "name": "the whole picture is waited for without end",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "waits.then(|| self.waiting + WHOLE)",
+  "new": "(waits && false).then(|| self.waiting + WHOLE)",
+  "test": "cargo test -p nocturne-video --lib -- nothing_is_shown_before_a_whole_picture_and_nobody_waits_for_ever"
+ },
+ {
+  "name": "a silent camera is waited for without end",
+  "file": "crates/nocturne-video/src/rtsp/link.rs",
+  "old": "if enough.is_some_and(|enough| enough <= now) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- a_camera_that_cannot_serve_says_why"
+ },
+ {
+  "name": "no goodbye",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "            if self.write(Verb::Teardown, &uri, &lines).is_ok() {\n                self.link.write_now();\n            }",
+  "new": "            let _ = (uri, lines);",
+  "test": "cargo test -p nocturne-video --lib -- whoever_goes_gives_his_place_back"
+ },
+ {
+  "name": "pictures of the old place come after a jump",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "            if self.over == Some(replay.asked_by) {\n                return Ok(());\n            }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- a_jump_leaves_behind_what_was_under_way_and_a_pause_keeps_the_place"
+ },
+ {
+  "name": "speaking sends everything at once",
+  "file": "crates/nocturne-video/src/rtsp/talk.rs",
+  "old": "self.next = Some(due + STEP);",
+  "new": "self.next = Some(due);",
+  "test": "cargo test -p nocturne-video --lib -- what_is_said_arrives_at_its_own_pace_and_only_where_one_can_speak"
+ },
+ {
+  "name": "speaking without asking the camera",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "            None => Err(no_talk()),\n        }\n    }",
+  "new": "            None => Ok(()),\n        }\n    }",
+  "test": "cargo test -p nocturne-video --lib -- what_is_said_arrives_at_its_own_pace_and_only_where_one_can_speak"
+ },
+ {
+  "name": "rubbish without end is read",
+  "file": "crates/nocturne-video/src/rtsp/wire.rs",
+  "old": "if self.rubbish > MAX_RUBBISH {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- a_megabyte_that_is_no_rtsp_closes_the_connection"
+ },
+ {
+  "name": "any body is waited for",
+  "file": "crates/nocturne-video/src/rtsp/wire.rs",
+  "old": "Read::Whole(message, taken, body) if body <= MAX_BODY =>",
+  "new": "Read::Whole(message, taken, body) if body < usize::MAX =>",
+  "test": "cargo test -p nocturne-video --lib -- each_limit_is_met_by_a_camera_that_breaks_it"
+ },
+ {
+  "name": "after rubbish every dollar sign is a packet",
+  "file": "crates/nocturne-video/src/rtsp/wire.rs",
+  "old": "if known && !self.astray {",
+  "new": "if known {",
+  "test": "cargo test -p nocturne-video --lib -- rubbish_between_messages_is_skipped"
+ },
+ {
+  "name": "a lost packet costs nothing",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "        self.open.broken |= self.open.slices > 0;\n        self.waiting = true;",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- a_lost_packet_waits_for_the_next_whole_picture_and_is_counted"
+ },
+ {
+  "name": "a loss is not told",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "gap_before: self.missing.take(),",
+  "new": "gap_before: None,",
+  "test": "cargo test -p nocturne-video --lib -- a_lost_packet_waits_for_the_next_whole_picture_and_is_counted"
+ },
+ {
+  "name": "pictures of any size are handed on",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "if new.too_large() {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- a_picture_above_the_limit_is_refused_before_anything_opens_it"
+ },
+ {
+  "name": "the clip gets the changed set",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "record: clear.map_or_else(|| own_record.clone(), Bytes::from),\n                    own_record,",
+  "new": "record: own_record.clone(),\n                    own_record: clear.map_or_else(|| own_record.clone(), Bytes::from),",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "a set changed between pictures is forgotten",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "} else if !open.changed.is_empty() {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-video --lib -- what_cameras_make_of_the_standard_is_read_all_the_same"
+ },
+ {
+  "name": "one reference in the changed set",
+  "file": "crates/nocturne-video/src/h264.rs",
+  "old": "set.ue(sps.references.max(1));",
+  "new": "set.ue(0);",
+  "test": "cargo test -p nocturne-video --lib -- a_real_parameter_set_stops_telling_decoders_to_wait"
+ },
+ {
+  "name": "B slices are not noticed",
+  "file": "crates/nocturne-video/src/h264.rs",
+  "old": "between: slice == Some(1),",
+  "new": "between: false,",
+  "test": "cargo test -p nocturne-video --lib -- pictures_of_another_program_come_out_as_they_went_in"
+ },
+ {
+  "name": "one report of the clock is believed",
+  "file": "crates/nocturne-video/src/clock.rs",
+  "old": "const AGREE: u8 = 3;",
+  "new": "const AGREE: u8 = 1;",
+  "test": "cargo test -p nocturne-video --lib -- the_moment_of_filming_is_known_after_three_reports_that_agree"
+ },
+ {
+  "name": "the clock of the stream follows every jump",
+  "file": "crates/nocturne-video/src/clock.rs",
+  "old": "const JUMP_US: i64 = 10_000_000;",
+  "new": "const JUMP_US: i64 = 10_000_000_000_000;",
+  "test": "cargo test -p nocturne-video --lib -- the_time_of_a_stream_runs_on_whatever_the_cameras_clock_does"
+ },
+ {
+  "name": "nothing ever falls behind",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "behind: line.live.then(|| self.lag.behind(at, place)),",
+  "new": "behind: line.live.then_some(Duration::ZERO),",
+  "test": "cargo test -p nocturne-video --lib -- a_picture_that_falls_behind_says_by_how_much"
+ },
+ {
+  "name": "the time of a camera without a clock is believed",
+  "file": "crates/nocturne-video/src/rtp.rs",
+  "old": "if seconds < 1 << 31 {",
+  "new": "if seconds < 0 {",
+  "test": "cargo test -p nocturne-video --lib -- a_camera_without_a_clock_says_no_time"
+ },
+ {
+  "name": "A-law is read as its neighbour",
+  "file": "crates/nocturne-video/src/sound.rs",
+  "old": "pub fn from_alaw(byte: u8) -> i16 {",
+  "new": "pub fn from_alaw(byte: u8) -> i16 {\n    let byte = byte ^ 1;",
+  "test": "cargo test -p nocturne-video --lib -- every_byte_of_g711_is_the_sample_the_tables_say"
+ },
+ {
+  "name": "a hole makes no new clip",
+  "file": "crates/nocturne-video/src/mp4/pieces.rs",
+  "old": "if at - self.last > longest || too_long {",
+  "new": "if too_long {",
+  "test": "cargo test -p nocturne-video --lib -- a_hole_shows_the_last_picture_and_a_long_one_begins_another_film"
+ },
+ {
+  "name": "a hole in a recording is played through",
+  "file": "crates/nocturne-video/src/mp4/pieces.rs",
+  "old": "if at - self.last > longest || too_long {",
+  "new": "if at - self.last > longest {",
+  "test": "cargo test -p nocturne-video --lib -- a_dav_file_is_saved_as_films_without_its_holes"
+ },
+ {
+  "name": "another size goes into the same clip",
+  "file": "crates/nocturne-video/src/mp4/pieces.rs",
+  "old": "                if another(&self.description) {\n                    return Pushed::Another;\n                }\n                self.picture(unit)",
+  "new": "                let _ = another;\n                self.picture(unit)",
+  "test": "cargo test -p nocturne-video --lib -- another_size_begins_another_film_and_documents_are_left_out"
+ },
+ {
+  "name": "the large box is written before the index",
+  "file": "crates/nocturne-video/src/mp4/clip.rs",
+  "old": "    file.seek(SeekFrom::Start(end))?;\n    file.write_all(&moov)?;\n    file.sync()?;\n",
+  "new": "    file.seek(SeekFrom::Start(mark))?;\n    file.write_all(&[&1_u32.to_be_bytes()[..], b\"mdat\", &(end - mark).to_be_bytes()].concat())?;\n    file.seek(SeekFrom::Start(end))?;\n    file.write_all(&moov)?;\n    file.sync()?;\n",
+  "test": "cargo test -p nocturne-video --lib -- a_power_cut_while_it_is_finished_leaves_a_good_film"
+ },
+ {
+  "name": "zeros at the end are taken for pictures",
+  "file": "crates/nocturne-video/src/mp4/clip.rs",
+  "old": "        if reads(file, &index, start)? {",
+  "new": "        if reads(file, &index, start)? || true {",
+  "test": "cargo test -p nocturne-video --lib -- a_disk_that_kept_the_length_and_not_the_bytes_loses_only_those"
+ },
+ {
+  "name": "half a piece is kept",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "let behind = offset.checked_add(size).filter(|&behind| behind <= end)?;",
+  "new": "let behind = offset.checked_add(size)?;",
+  "test": "cargo test -p nocturne-video --lib -- mp4 fuzz"
+ },
+ {
+  "name": "the index forgets how long the last picture stands",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "lengths.add(1, sample.length.saturating_add(hole));",
+  "new": "lengths.add(1, sample.length);",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "the index forgets in which order pictures are shown",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "if self.samples.iter().any(|sample| sample.shift != 0) {\n            full(out, *b\"ctts\"",
+  "new": "if false {\n            full(out, *b\"ctts\"",
+  "test": "cargo test -p nocturne-video --lib -- mp4 judges"
+ },
+ {
+  "name": "every picture is one to begin with",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "if self.samples.iter().any(|sample| !sample.key) {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "the film forgets its first hole of sound",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "late: film(begins.max(0) as u64),",
+  "new": "late: 0,",
+  "test": "cargo test -p nocturne-video --lib -- mp4"
+ },
+ {
+  "name": "the film is read from the picture after",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "if sample.key && (at <= moment_us || first) {",
+  "new": "if sample.key && (at >= moment_us || first) {",
+  "test": "cargo test -p nocturne-video --lib -- a_film_goes_on_from_the_whole_picture_before_any_moment"
+ },
+ {
+  "name": "a spoilt head is finished all the same",
+  "file": "crates/nocturne-video/src/mp4/clip.rs",
+  "old": "    index.readable()?;\n    file.cut(end)?;",
+  "new": "    file.cut(end)?;",
+  "test": "cargo test -p nocturne-video --lib -- fuzz"
+ },
+ {
+  "name": "dav: the tail is not looked at",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "if !whole.is_some_and(ends_well) {",
+  "new": "if whole.is_none() {",
+  "test": "cargo test -p nocturne-video --lib -- what_stands_between_the_frames_is_passed_over_and_said"
+ },
+ {
+  "name": "dav: the count does not run over",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "let counted = counted + (dates - counted + 32_768).div_euclid(65_536) * 65_536;",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- a_count_that_runs_over_places_pictures_inside_their_second"
+ },
+ {
+  "name": "dav: the zone is forgotten",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "moment.checked_sub_signed(self.zone)",
+  "new": "Some(moment)",
+  "test": "cargo test -p nocturne-video --lib -- a_dav_file_gives_the_pictures_it_holds_and_their_times"
+ },
+ {
+  "name": "dav: a hole is waited through",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "self.place += if hole { USUAL_MS } else { step };",
+  "new": "self.place += step;",
+  "test": "cargo test -p nocturne-video --lib -- a_dav_file_gives_the_pictures_it_holds_and_their_times"
+ },
+ {
+  "name": "dav: what was passed over is not said",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "std::mem::take(&mut self.astray) | hole;",
+  "new": "hole;",
+  "test": "cargo test -p nocturne-video --lib -- what_stands_between_the_frames_is_passed_over_and_said"
+ },
+ {
+  "name": "dav: an encrypted film is an empty one",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "if self.unreadable <= MAX_UNREADABLE {",
+  "new": "if true {",
+  "test": "cargo test -p nocturne-video --lib -- an_encrypted_film_is_said_to_be_one"
+ },
+ {
+  "name": "dav: a length is believed without end",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "(SHORTEST..=LONGEST).contains(&length)",
+  "new": "(0..=usize::MAX).contains(&length)",
+  "test": "cargo test -p nocturne-video --lib -- fuzz dav"
+ },
+ {
+  "name": "the camera's lock opens by itself",
+  "file": "crates/nocturne-video/src/camera/door.rs",
+  "old": "wrong.until = Some(now + lock.lasts);",
+  "new": "wrong.until = None;",
+  "test": "cargo test -p nocturne-video --lib -- a_wrong_password_is_tried_once_and_locks_nobody"
+ },
+ {
+  "name": "a silent viewer stays",
+  "file": "crates/nocturne-video/src/camera/server.rs",
+  "old": "if self.heard.elapsed() >= TIMEOUT {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-video --lib -- a_viewer_that_says_anything_at_all_does_not_break_the_camera"
+ },
+ {
+  "name": "the writer writes one bit otherwise",
+  "file": "crates/nocturne-video/src/camera/h264.rs",
+  "old": "pub fn key(&mut self, moment: &Moment) -> Vec<Bytes> {",
+  "new": "pub fn key(&mut self, moment: &Moment) -> Vec<Bytes> {\n        self.says = Says::Nothing;",
+  "test": "cargo test -p nocturne-video --lib -- judged"
+ },
+ {
+  "name": "H.265 blocks with another start value",
+  "file": "crates/nocturne-video/src/camera/h265.rs",
+  "old": "((slope * 26) >> 4) + offset",
+  "new": "((slope * 25) >> 4) + offset",
+  "test": "cargo test -p nocturne-video --lib -- our_streams_are_legal_h264_and_h265"
+ },
+ {
+  "name": "the still has other tables",
+  "file": "crates/nocturne-video/src/camera/jpeg.rs",
+  "old": "file.extend_from_slice(&[0xff, 0xd9]);",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- what_was_judged_once_has_not_changed_by_a_byte"
+ }
+]
