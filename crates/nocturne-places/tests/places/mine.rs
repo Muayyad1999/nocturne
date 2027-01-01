@@ -125,6 +125,15 @@ async fn a_number_changed_once_is_changed_on_every_door() {
     let closet = world.get("Closet 2A").await;
     assert_eq!(closet["access"]["key"]["text"], "K-12");
     assert_eq!(closet["access"]["key"]["of"]["name"], "Building B");
+    // A closet that says it itself is believed before its building.
+    world
+        .write(
+            json!([{"op": "place.save", "name": "Closet 2B", "kind": "closet",
+            "parent": "Building B", "access": {"key": "K-99"}}]),
+        )
+        .await;
+    let own = world.get("Closet 2B").await;
+    assert_eq!(own["access"]["key"], json!({"text": "K-99"}));
     let holder = &rows(&json!({"rows": closet["contacts"]}))[0];
     assert_eq!(
         (&holder["name"], &holder["phone"], &holder["role"]),

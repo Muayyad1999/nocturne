@@ -255,6 +255,34 @@ async fn a_number_on_a_sticker_is_never_given_twice() {
     world.get("101").await;
 }
 
+/// A measurement carries the name of whoever wrote it down, and a list cannot
+/// say that it was somebody else.
+#[tokio::test]
+async fn nobody_can_sign_a_measurement_for_somebody_else() {
+    let world = World::new();
+    closet(&world).await;
+    let somebody = json!({"kind": "person", "id": "p-7", "name": "Ann Miller"});
+    world
+        .write(json!([{"op": "cable.connect", "a": "SW-1 1", "b": "Panel A 1", "cable": {"number": "101"}}]))
+        .await;
+    world
+        .write(json!([{"op": "cable.save", "ref": "101",
+            "tests": [{"at": 1_700_000_000_000_i64, "by": somebody, "pass": true}]}]))
+        .await;
+    let first = world.get("101").await["record"]["tests"][0].clone();
+    assert_eq!(first["by"]["kind"], "here", "{first}");
+    assert_eq!(first["at"], 1_700_000_000_000_i64);
+    // What stands there already is sent back with the next one.
+    world
+        .write(json!([{"op": "cable.save", "ref": "101",
+            "tests": [first, {"at": 1_710_000_000_000_i64, "by": somebody, "pass": false}]}]))
+        .await;
+    let tests = world.get("101").await["record"]["tests"].clone();
+    assert_eq!(tests[0], first);
+    assert_eq!(tests[1]["by"]["kind"], "here", "{tests}");
+    assert_eq!(tests[1]["pass"], false);
+}
+
 /// Nobody knows which ports it has, so a name is taken as it is typed; but
 /// the same one typed twice is one socket, whoever holds the shift key.
 #[tokio::test]
