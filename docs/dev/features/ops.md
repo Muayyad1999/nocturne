@@ -54,12 +54,61 @@ Cheap enough to call every 30 s; cache internally for 5 s.
 
 ```rust
 struct Incident { id, title, severity: sev1|sev2|sev3|sev4, state: open|mitigated|resolved,
-    started_at, mitigated_at?, resolved_at?, device_ids, alert_ids, change_ids,
+    started_at, mitigated_at?, resolved_at?, times: {started?, mitigated?, resolved?: TimeSet},
+    acked_at?, acked_by, assignee, device_ids, alert_ids, change_ids,
     summary, impact, root_cause, follow_ups: [{text, done}],
     timeline: [Entry { id, ts, kind: note|alert|change|command|status|log|gap|evidence, text, ref?: {type, id}, author,
                        source: {from, evidence, gathered_at} }],
-    created_at, updated_at }
+    written: {<field>: {at, by}},                 // who last changed a field, and when
+    opened_by, created_at, updated_at }
+struct TimeSet { from: clock|typed|record, set_at, by, ref?, what? }
+    // clock: the moment it was written down; typed: somebody said so; record: what `ref` holds, in the words of `what`
 ```
+
+`incidents.get` and every method that answers with an incident add `devices:
+[DeviceRef]`, `alerts: [{id, title}]`, `changes: [{id, title}]` (the titles as
+they were when the record was last read, so that a page never has to print an
+id) and `gaps`.
+
+**A severity says what it is for, never what happened.** Sev 1: many people
+cannot work. Sev 2: one site or one service does not work. Sev 3: a few people
+or one device. Sev 4: nobody is waiting for it. What is proposed fits what is
+known (`propose.rs`): an alert about one device is Sev 3 and a low one Sev 4,
+however loud its rule is; Sev 2 when other devices went down with it; Sev 1 is
+only ever chosen by a person.
+
+**Times are when it happened, not when somebody clicked** (`times.rs`).
+Beginning, mitigation and end can be given as the state changes and corrected
+afterwards, in the order beginning, mitigation, end, now; anything else is
+`invalid` with `details: {limit: "order"|"future", …}`. A time without seconds
+that falls into the same minute as the one before it is that one. Without a
+time it is now. A mitigation that was only the moment of a click moves with an
+end that lies before it; one that somebody gave does not. The line on the
+timeline stands at the time it happened and keeps in `gathered_at` when it was
+written; a correction moves it and is a line of its own. The review names where
+each time came from: "typed by Hasan", "when “Device down: B-AGG” ended",
+"when it was marked so".
+
+**The open page knows when it is over.** `incidents.times` says what the
+records suggest and how the things the incident names are now.
+
+**Two people, one record.** `update`, `resolve`, `reopen` and `assign` take
+`seen_at`, the `updated_at` of what the person was looking at. When a field
+that is being changed was changed by somebody else since, to something else,
+the answer is `conflict`, nothing is stored, and `details` is `{incident,
+fields: [..]}`: the record as it is, with `written` saying who. Fields nobody
+touched, a note, a link or a re-read of the sources are no conflict. Without
+`seen_at` (a script) the last one stands. One follow-up is added or ticked by
+its words (`follow_up`), so two lists never overwrite each other.
+
+**One line for one act.** An alert that was taken is one line, with who and
+what they wrote, and every time it was taken is there, also one that was
+overwritten since (read from the trail of `alert.ack`). What the audit trail
+says about an alert or a change that is linked is left out where the record
+says it itself (taken, resolved, cleared; created, approved, applied, taken
+back), and so is the trail of the shift log and of attached evidence. An
+incident stored by an earlier version is read the same way. No sentence holds
+an id: the record is in `ref`, and its id in `source.evidence`.
 
 `gap` is a source that could not be read, at the time of the attempt.
 
@@ -82,11 +131,20 @@ without a `ref` is a tombstone: the item was deleted, and `text` says when
 
 | Method | Params → Result |
 |---|---|
-| `incidents.list` | `{state?, limit?}` |
-| `incidents.get` / `.create` / `.update` / `.delete` | CRUD; state changes stamp the times and add a `status` timeline entry |
+| `incidents.list` | `{state?, severity?, device_id?, query?, limit?: 50, cursor?}` |
+| `incidents.get` / `.delete` | `{id}` |
+| `incidents.propose` | `{alert_id}` → `{title, started_at, severity, why, device?, together: [DeviceRef], unavailable}`: what an incident opened from this alert would be, before it is opened. `together` are the devices that stopped answering in the same minutes at the same site or behind the same device; they are offered, never added silently |
+| `incidents.create` | `{title?, severity?, started_at?, from_alert?, device_ids?, alert_ids?, change_ids?, summary?, impact?, assignee?, author?}`. From an alert it takes what `propose` says, unless the caller says otherwise, and links the alert and its device |
+| `incidents.update` | `{id, seen_at?, author?, title?, severity?, state?, note?, summary?, impact?, root_cause?, follow_up?: {text, done}, follow_ups?, assignee?, device_ids?, started_at?, mitigated_at?, resolved_at?}`; only what is sent changes. A state change adds a `status` entry. `mitigated_at` and `resolved_at` belong to a state: they are `invalid` for one the incident has not reached |
+| `incidents.acknowledge` | `{id, author?, note?}`; `conflict` once somebody has, and on an incident that is resolved |
+| `incidents.assign` | `{id, to, author?, seen_at?}`. Giving it to oneself is *I'll take it*: it is acknowledged with it, in one entry |
+| `incidents.resolve` | `{id, root_cause, at?, mitigated_at?, follow_ups?, author?, seen_at?}`. `at` is when it was over |
+| `incidents.reopen` | `{id, why, author?, seen_at?}`; neither end holds any more |
+| `incidents.times` | `{id}` → `{moments: [{at, means: began\|ended, text, ref?, device?}], over?: {since, devices, alerts}, going_on: {devices: [DeviceRef + {at}], alerts: [{id, title}]}, not_known: [DeviceRef], unwatched: [DeviceRef], unavailable}`. `moments` are what the linked alerts and changes and the samples of its devices say, oldest first. `over` is there when something had stopped, every device that is watched answers and every linked alert has ended: `since` is the last of those moments. A device nobody has asked lately is `not_known`, and then nothing is over; one nobody ever asks is `unwatched` and is named beside it |
 | `incidents.note` | `{id, text, ts?}` → adds a timeline note. At most 64 KiB (see "Free text is capped") |
-| `incidents.link` | `{id, alert_ids?, change_ids?, device_ids?}` → links and pulls the linked items' own events into the timeline (alert fired/acked/resolved, change applied/rolled back) at their real timestamps |
-| `incidents.suggest_links` | `{id}` → alerts, changes and config changes on the incident's devices inside its time window that are not linked yet — "this switch's config changed 4 minutes before the outage" is the single most useful thing an incident tool can say. A config change carries whose doing it was, decided as the handover decides it (`made_by?`, `why?`, `who?`, and `explained_by_change`, which is `made_by` being there) |
+| `incidents.link` | `{id, alert_ids?, change_ids?, device_ids?}` → links and pulls the linked items' own events into the timeline (alert fired/taken/resolved, change applied/rolled back) at their real timestamps |
+| `incidents.sync` | `{id}` → reads every source again |
+| `incidents.suggest_links` | `{id}` → alerts, changes and config changes on the incident's devices inside its time window that are not linked yet — "this switch's config changed 4 minutes before the outage" is the single most useful thing an incident tool can say. A config change carries whose doing it was, decided as the handover decides it (`made_by?`, `why?`, `who?`, and `explained_by_change`, which is `made_by` being there). `devices` are those that stopped answering together with one of its own and are not on it |
 | `incidents.export` | `{id, format: markdown\|csv\|html\|json, utc_offset_minutes?}` → a post-incident review document, its times on the reader's clock as in a handover (summary, impact, timeline table, root cause, follow-ups) ending in **Appendix: evidence**: every attached item with its id, kind, capture time, source, session, device, lab label, line count, size and SHA-256, and its content — text preformatted and escaped for the format, a drawing as an `<img>` with a `data:` address in HTML (described, not embedded, elsewhere), a chart as one row per series under the period it was asked for, whose longest gap counts an empty start or end of the period (the end no later than the capture: what came after it could not have been recorded yet). In CSV a title, a fact or a paragraph that a spreadsheet would take for a formula is quoted out, like a line of output. At most 4 MiB of evidence goes into one document; an item past that is listed with its facts and a statement that its content was left out |
 
 Event: `incidents.changed`.

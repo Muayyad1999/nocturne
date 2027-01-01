@@ -1,6 +1,8 @@
 //! The records this feature owns: incidents with their timelines, notes, and
 //! the saved copies of handovers and reports.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::refs::{Period, Ref};
@@ -8,8 +10,10 @@ use crate::sources::Unavailable;
 
 // ---------------------------------------------------------------- incidents
 
-/// How much of the network an incident is about. `sev1` is "the campus is
-/// down", `sev4` "somebody should look at this eventually".
+/// How much hangs on it. Each says what it is for, never what happened:
+/// `sev1` is for trouble in which many people cannot work, `sev2` for one
+/// site or one service that does not work, `sev3` for a few people or one
+/// device, `sev4` for what nobody is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
@@ -33,6 +37,16 @@ impl Severity {
             Severity::Sev2 => "sev2",
             Severity::Sev3 => "sev3",
             Severity::Sev4 => "sev4",
+        }
+    }
+
+    /// As a sentence and a document say it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Severity::Sev1 => "Sev 1",
+            Severity::Sev2 => "Sev 2",
+            Severity::Sev3 => "Sev 3",
+            Severity::Sev4 => "Sev 4",
         }
     }
 }
@@ -173,6 +187,55 @@ pub struct FollowUp {
     pub done: bool,
 }
 
+/// Where a time of an incident came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeFrom {
+    /// The moment it was written down: nobody said when it happened.
+    Clock,
+    /// Somebody said when it happened.
+    Typed,
+    /// What a record holds: when an alert ended, when a device answered.
+    Record,
+}
+
+/// How one time of an incident was set, so that a review can say so.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimeSet {
+    pub from: TimeFrom,
+    /// When somebody set it, which is not when it happened.
+    pub set_at: i64,
+    #[serde(default)]
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "ref")]
+    pub reference: Option<Ref>,
+    /// What happened then, in the words of the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
+}
+
+/// How each time of an incident was set; absent where an earlier version set
+/// it, which did not keep that.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Times {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started: Option<TimeSet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mitigated: Option<TimeSet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<TimeSet>,
+}
+
+/// Who changed a field last, and when: what tells two people who wrote into
+/// the same one from two who did not.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Written {
+    pub at: i64,
+    #[serde(default)]
+    pub by: String,
+}
+
 /// Something that went wrong, and what is known about it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -186,6 +249,7 @@ pub struct Incident {
     pub started_at: i64,
     pub mitigated_at: Option<i64>,
     pub resolved_at: Option<i64>,
+    pub times: Times,
     /// When somebody said they were looking at it.
     pub acked_at: Option<i64>,
     pub acked_by: String,
@@ -199,6 +263,12 @@ pub struct Incident {
     pub root_cause: String,
     pub follow_ups: Vec<FollowUp>,
     pub timeline: Vec<Entry>,
+    /// What the linked alerts and changes are called (`alert:a1`), as they
+    /// were when they were last read: a page shows the name, also when the
+    /// record is gone.
+    pub titles: BTreeMap<String, String>,
+    /// Who last changed a field (`root_cause`), by the field's name.
+    pub written: BTreeMap<String, Written>,
     /// Who opened it.
     pub opened_by: String,
     pub created_at: i64,
@@ -215,6 +285,7 @@ impl Default for Incident {
             started_at: 0,
             mitigated_at: None,
             resolved_at: None,
+            times: Times::default(),
             acked_at: None,
             acked_by: String::new(),
             assignee: String::new(),
@@ -226,6 +297,8 @@ impl Default for Incident {
             root_cause: String::new(),
             follow_ups: Vec::new(),
             timeline: Vec::new(),
+            titles: BTreeMap::new(),
+            written: BTreeMap::new(),
             opened_by: String::new(),
             created_at: 0,
             updated_at: 0,
@@ -247,23 +320,45 @@ impl Incident {
     pub fn sort_timeline(&mut self) {
         self.timeline
             .sort_by(|a, b| a.order().cmp(&b.order()).then_with(|| a.ts.cmp(&b.ts)));
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         self.timeline.retain(|entry| seen.insert(entry.id.clone()));
     }
 
-    /// Add entries that are not in the timeline yet; returns how many were new.
+    /// Add what was gathered; returns how many entries were new.
+    ///
+    /// What an alert says about itself is taken as it is now: the note of
+    /// whoever took it can be written after the incident was opened. Every
+    /// other line stays as it was first read, and so does one whose record
+    /// has gone.
     pub fn absorb(&mut self, entries: Vec<Entry>) -> usize {
-        let known: std::collections::HashSet<String> =
-            self.timeline.iter().map(|entry| entry.id.clone()).collect();
-        let mut added = 0;
+        let mut known: HashMap<String, usize> = self
+            .timeline
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.clone(), index))
+            .collect();
+        let mut added: Vec<String> = Vec::new();
         for entry in entries {
-            if !known.contains(&entry.id) {
-                self.timeline.push(entry);
-                added += 1;
+            match known.get(&entry.id) {
+                None => {
+                    known.insert(entry.id.clone(), self.timeline.len());
+                    added.push(entry.id.clone());
+                    self.timeline.push(entry);
+                }
+                Some(index) if entry.kind == EntryKind::Alert => {
+                    let stored = &mut self.timeline[*index];
+                    let says = |entry: &Entry| (entry.ts, entry.text.clone(), entry.author.clone());
+                    if says(stored) != says(&entry) {
+                        *stored = entry;
+                    }
+                }
+                Some(_) => {}
             }
         }
+        crate::timeline::tell_once(self);
         self.sort_timeline();
-        added
+        let left: HashSet<&str> = self.timeline.iter().map(|entry| entry.id.as_str()).collect();
+        added.iter().filter(|id| left.contains(id.as_str())).count()
     }
 
     /// What a list shows, without its timeline or its prose.
@@ -276,6 +371,7 @@ impl Incident {
             started_at: self.started_at,
             mitigated_at: self.mitigated_at,
             resolved_at: self.resolved_at,
+            resolved_said_at: self.times.resolved.as_ref().map(|set| set.set_at),
             acked_at: self.acked_at,
             assignee: self.assignee.clone(),
             device_ids: self.device_ids.clone(),
@@ -302,13 +398,14 @@ impl Incident {
     /// The text a search matches against.
     pub fn search_text(&self) -> String {
         let mut text = format!(
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}",
             self.title,
             self.summary,
             self.impact,
             self.root_cause,
             self.assignee,
-            self.severity.as_str()
+            self.severity.as_str(),
+            self.severity.label()
         );
         for entry in &self.timeline {
             text.push(' ');
@@ -348,6 +445,9 @@ pub struct IncidentHead {
     pub mitigated_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
+    /// When somebody said that it was over, which can be after it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_said_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acked_at: Option<i64>,
     #[serde(default)]
@@ -369,6 +469,22 @@ pub struct IncidentHead {
     #[serde(default)]
     pub gaps: usize,
     pub updated_at: i64,
+}
+
+impl IncidentHead {
+    /// Whether it came to its end in the period, or the news of it did: an
+    /// incident that was over at ten to seven and was written down as over at
+    /// ten past belongs to the shift that began at seven as well, because the
+    /// one before it told it as open.
+    pub fn ended_in(&self, period: Period) -> bool {
+        let said = self
+            .resolved_said_at
+            .filter(|_| self.resolved_at.is_some_and(|at| at < period.until));
+        [self.resolved_at, said]
+            .into_iter()
+            .flatten()
+            .any(|at| period.contains(at))
+    }
 }
 
 // -------------------------------------------------------------------- notes

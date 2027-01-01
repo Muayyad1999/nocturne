@@ -146,7 +146,7 @@ pub struct PlannedRef {
 }
 
 impl Event {
-    fn has(&self, device_id: &str) -> bool {
+    pub fn has(&self, device_id: &str) -> bool {
         self.devices.iter().any(|part| part.device.id == device_id)
     }
 }

@@ -969,12 +969,7 @@ impl Composer {
 
     fn incident(&self, incident: &HandedIncident) -> Line {
         let head = &incident.head;
-        let severity = match head.severity {
-            crate::model::Severity::Sev1 => "Sev 1",
-            crate::model::Severity::Sev2 => "Sev 2",
-            crate::model::Severity::Sev3 => "Sev 3",
-            crate::model::Severity::Sev4 => "Sev 4",
-        };
+        let severity = head.severity.label();
         let state = match head.state {
             State::Open => "open",
             State::Mitigated => "mitigated",

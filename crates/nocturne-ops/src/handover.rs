@@ -377,7 +377,7 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
         "incidents",
         Incidents {
             opened: pick(&|head| period.contains(head.started_at)),
-            resolved: pick(&|head| head.resolved_at.is_some_and(|at| period.contains(at))),
+            resolved: pick(&|head| head.ended_in(period)),
             open: pick(&|head| head.state.is_open()),
         },
     )?;
@@ -621,7 +621,7 @@ fn acknowledged(
 
 /// The outages put together into events, by time, site and what is plugged
 /// into what.
-async fn events_of(app: &App, went_down: &[WentDown], slowest: i64) -> Vec<Event> {
+pub(crate) async fn events_of(app: &App, went_down: &[WentDown], slowest: i64) -> Vec<Event> {
     // One device is one event without a map. A build without a topology, or
     // one that does not answer, loses nothing but the wiring: time and site
     // still say what belongs together.

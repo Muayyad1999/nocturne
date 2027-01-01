@@ -1132,9 +1132,7 @@ pub fn in_period(app: &App, since: i64, until: i64) -> AppResult<Vec<IncidentHea
         .collect::<AppResult<_>>()?;
     all.retain(|head| {
         let started = (since..until).contains(&head.started_at);
-        let resolved = head
-            .resolved_at
-            .is_some_and(|at| (since..until).contains(&at));
+        let resolved = head.ended_in(Period { since, until });
         let spans = head.started_at < until && head.state.is_open();
         started || resolved || spans
     });
