@@ -1,0 +1,12 @@
+# Read from ip_arp_print_terse_without-paging.txt, RouterOS 7.16.2. Entry 1 is
+# disabled (X) and 2 is an address the router answers for itself (P).
+kinds:
+  arp:
+    count: 2
+    rows:
+      - ip: 192.0.2.7                   # 0, with a comma and spaces in the comment
+        mac: 02:00:5e:00:53:07
+        interface: bridge-lan
+      - ip: 10.213.3.1                  # 3
+        mac: a2:7d:c4:36:25:27
+        interface: ether1

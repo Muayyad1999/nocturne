@@ -241,9 +241,9 @@ Every non-abstract profile fills, as far as the platform allows:
   and jump hosts use the plain name. So does the session that asks a device of
   unknown type what it is; over SSH and Telnet `connect::cli` then ends that
   session and hands out a second one, signed in with the suffix, because what
-  the first would list is wrapped at 80 columns (RouterOS 6.49.17, recorded in
-  `captures/chr-v6/`). A refused SSH login is not tried again with the plain
-  name (it could lock the account); its error says which name was sent and why.
+  the first would list is wrapped at 80 columns (seen on RouterOS 6.49.17 and
+  7.16.2). A refused SSH login is not tried again with the plain name (it
+  could lock the account); its error says which name was sent and why.
 * `config`: syntax, enter/exit, commit/abort where the platform has a
   candidate config, save, running/startup commands, `ignore` patterns so two
   fetches of an unchanged device compare equal (timestamps, "Last configuration

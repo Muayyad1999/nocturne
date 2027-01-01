@@ -24,8 +24,9 @@
 # `+` is not among the characters a RouterOS user name may hold (same manual,
 # "User"), so a credential whose name has one carries options already and is
 # sent as it stands. The manual does not say how large `w` and `h` may be, nor
-# what a RADIUS server is asked for; a real router does (CHR, 6.49.17): the
-# values above are taken, and the server gets the name without the options.
+# what a RADIUS server is asked for; real routers showed it (CHR, 6.49.17 and
+# 7.16.2): the values above are taken, and the server gets the name without the
+# options.
 #
 # Without the options a real router (6.49.17 and 7.16.2) asks the terminal for
 # its size, waits ten seconds for the answer, and then breaks every row at 80
@@ -324,9 +325,12 @@ collect:
     - command: /ip arp print terse without-paging
       parser: kv
       # An entry without a MAC address is an address that never answered,
-      # an invalid one is stale, and one of all zeros is an address the
-      # router answers for itself (`published=yes`), not a station.
-      when: "mac_address and mac_address != '00:00:00:00:00:00' and 'I' not in flags"
+      # an invalid or disabled one is not in use (RouterOS 6 marks a disabled
+      # entry `XI`, RouterOS 7 only `X`), and one of all zeros is an address
+      # the router answers for itself (`published=yes`), not a station.
+      when: >-
+        mac_address and mac_address != '00:00:00:00:00:00'
+        and 'I' not in flags and 'X' not in flags
       map:
         ip: address
         mac: mac_address | mac
