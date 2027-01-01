@@ -1,0 +1,416 @@
+GetSystemDateAndTime
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetSystemDateAndTime"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetSystemDateAndTime/></s:Body></s:Envelope>
+
+GetServices
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetServices"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetServices><tds:IncludeCapability>true</tds:IncludeCapability></tds:GetServices></s:Body></s:Envelope>
+
+GetCapabilities
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetCapabilities"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetCapabilities><tds:Category>All</tds:Category></tds:GetCapabilities></s:Body></s:Envelope>
+
+GetServiceCapabilities
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetServiceCapabilities"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetServiceCapabilities/></s:Body></s:Envelope>
+
+GetEndpointReference
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetEndpointReference"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetEndpointReference/></s:Body></s:Envelope>
+
+GetHostname
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetHostname"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetHostname/></s:Body></s:Envelope>
+
+GetDeviceInformation
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetDeviceInformation"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetDeviceInformation/></s:Body></s:Envelope>
+
+GetScopes
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetScopes"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetScopes/></s:Body></s:Envelope>
+
+GetNetworkInterfaces
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetNetworkInterfaces"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetNetworkInterfaces/></s:Body></s:Envelope>
+
+GetNetworkDefaultGateway
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetNetworkDefaultGateway"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetNetworkDefaultGateway/></s:Body></s:Envelope>
+
+GetDNS
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetDNS"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetDNS/></s:Body></s:Envelope>
+
+GetNetworkProtocols
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetNetworkProtocols"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetNetworkProtocols/></s:Body></s:Envelope>
+
+GetIPAddressFilter
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetIPAddressFilter"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetIPAddressFilter/></s:Body></s:Envelope>
+
+GetDiscoveryMode
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetDiscoveryMode"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetDiscoveryMode/></s:Body></s:Envelope>
+
+GetNTP
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetNTP"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetNTP/></s:Body></s:Envelope>
+
+GetUsers
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetUsers"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetUsers/></s:Body></s:Envelope>
+
+GetRelayOutputs
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/GetRelayOutputs"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetRelayOutputs/></s:Body></s:Envelope>
+
+SetHostname
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetHostname"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:SetHostname><tds:Name>cam-3</tds:Name></tds:SetHostname></s:Body></s:Envelope>
+
+SetDNS
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetDNS"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetDNS><tds:FromDHCP>true</tds:FromDHCP><tds:SearchDomain>campus.example</tds:SearchDomain><tds:DNSManual><tt:Type>IPv4</tt:Type><tt:IPv4Address>192.0.2.53</tt:IPv4Address></tds:DNSManual></tds:SetDNS></s:Body></s:Envelope>
+
+SetNetworkDefaultGateway
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetNetworkDefaultGateway"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:SetNetworkDefaultGateway><tds:IPv4Address>192.0.2.1</tds:IPv4Address><tds:IPv6Address>2001:db8::1</tds:IPv6Address></tds:SetNetworkDefaultGateway></s:Body></s:Envelope>
+
+SetNetworkInterfaces
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetNetworkInterfaces"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetNetworkInterfaces><tds:InterfaceToken>interface_1</tds:InterfaceToken><tds:NetworkInterface><tt:IPv4><tt:Enabled>true</tt:Enabled><tt:Manual><tt:Address>192.0.2.15</tt:Address><tt:PrefixLength>24</tt:PrefixLength></tt:Manual><tt:DHCP>false</tt:DHCP></tt:IPv4></tds:NetworkInterface></tds:SetNetworkInterfaces></s:Body></s:Envelope>
+
+SetNetworkProtocols
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetNetworkProtocols"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetNetworkProtocols><tds:NetworkProtocols><tt:Name>RTSP</tt:Name><tt:Enabled>true</tt:Enabled><tt:Port>554</tt:Port></tds:NetworkProtocols></tds:SetNetworkProtocols></s:Body></s:Envelope>
+
+SetIPAddressFilter
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetIPAddressFilter"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetIPAddressFilter><tds:IPAddressFilter><tt:Type>Allow</tt:Type><tt:IPv4Address><tt:Address>192.0.2.0</tt:Address><tt:PrefixLength>24</tt:PrefixLength></tt:IPv4Address></tds:IPAddressFilter></tds:SetIPAddressFilter></s:Body></s:Envelope>
+
+SetDiscoveryMode
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetDiscoveryMode"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:SetDiscoveryMode><tds:DiscoveryMode>Discoverable</tds:DiscoveryMode></tds:SetDiscoveryMode></s:Body></s:Envelope>
+
+SetNTP
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetNTP"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetNTP><tds:FromDHCP>true</tds:FromDHCP><tds:NTPManual><tt:Type>DNS</tt:Type><tt:DNSname>time.campus.example</tt:DNSname></tds:NTPManual></tds:SetNTP></s:Body></s:Envelope>
+
+SetSystemDateAndTime
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetSystemDateAndTime"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetSystemDateAndTime><tds:DateTimeType>Manual</tds:DateTimeType><tds:DaylightSavings>true</tds:DaylightSavings><tds:TimeZone><tt:TZ>CET-1CEST,M3.5.0,M10.5.0/3</tt:TZ></tds:TimeZone><tds:UTCDateTime><tt:Time><tt:Hour>9</tt:Hour><tt:Minute>30</tt:Minute><tt:Second>5</tt:Second></tt:Time><tt:Date><tt:Year>2026</tt:Year><tt:Month>12</tt:Month><tt:Day>25</tt:Day></tt:Date></tds:UTCDateTime></tds:SetSystemDateAndTime></s:Body></s:Envelope>
+
+SetUser
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetUser"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:SetUser><tds:User><tt:Username>guard</tt:Username><tt:Password>a&lt;b&amp;c"d</tt:Password><tt:UserLevel>Administrator</tt:UserLevel></tds:User></tds:SetUser></s:Body></s:Envelope>
+
+CreateUsers
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/CreateUsers"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tds:CreateUsers><tds:User><tt:Username>guard</tt:Username><tt:Password>a&lt;b&amp;c"d</tt:Password><tt:UserLevel>Administrator</tt:UserLevel></tds:User></tds:CreateUsers></s:Body></s:Envelope>
+
+DeleteUsers
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/DeleteUsers"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:DeleteUsers><tds:Username>guard</tds:Username></tds:DeleteUsers></s:Body></s:Envelope>
+
+SetRelayOutputState
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetRelayOutputState"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:SetRelayOutputState><tds:RelayOutputToken>relay_1</tds:RelayOutputToken><tds:LogicalState>active</tds:LogicalState></tds:SetRelayOutputState></s:Body></s:Envelope>
+
+SystemReboot
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SystemReboot"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:SystemReboot/></s:Body></s:Envelope>
+
+SetSystemFactoryDefault
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/SetSystemFactoryDefault"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:SetSystemFactoryDefault><tds:FactoryDefault>Soft</tds:FactoryDefault></tds:SetSystemFactoryDefault></s:Body></s:Envelope>
+
+StartFirmwareUpgrade
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/device/wsdl/StartFirmwareUpgrade"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:StartFirmwareUpgrade/></s:Body></s:Envelope>
+
+GetVideoSources
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetVideoSources"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetVideoSources/></s:Body></s:Envelope>
+
+GetProfiles
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetProfiles"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetProfiles/></s:Body></s:Envelope>
+
+GetVideoSourceConfigurations
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetVideoSourceConfigurations"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetVideoSourceConfigurations/></s:Body></s:Envelope>
+
+GetVideoSourceConfigurationOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetVideoSourceConfigurationOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetVideoSourceConfigurationOptions><trt:ConfigurationToken>configuration_1</trt:ConfigurationToken><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetVideoSourceConfigurationOptions></s:Body></s:Envelope>
+
+SetVideoSourceConfiguration
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/SetVideoSourceConfiguration"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trt:SetVideoSourceConfiguration><trt:Configuration token="pic_1"><tt:Name>picture</tt:Name><tt:UseCount>2</tt:UseCount><tt:SourceToken>lens_1</tt:SourceToken><tt:Bounds x="0" y="0" width="1920" height="1080"/></trt:Configuration><trt:ForcePersistence>true</trt:ForcePersistence></trt:SetVideoSourceConfiguration></s:Body></s:Envelope>
+
+GetVideoEncoderConfigurations
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetVideoEncoderConfigurations"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetVideoEncoderConfigurations/></s:Body></s:Envelope>
+
+GetVideoEncoderConfigurationOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetVideoEncoderConfigurationOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetVideoEncoderConfigurationOptions><trt:ConfigurationToken>configuration_1</trt:ConfigurationToken><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetVideoEncoderConfigurationOptions></s:Body></s:Envelope>
+
+SetVideoEncoderConfiguration
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/SetVideoEncoderConfiguration"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trt:SetVideoEncoderConfiguration><trt:Configuration token="enc_1"><tt:Name>main</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>JPEG</tt:Encoding><tt:Resolution><tt:Width>640</tt:Width><tt:Height>480</tt:Height></tt:Resolution><tt:Quality>5</tt:Quality><tt:Multicast><tt:Address><tt:Type>IPv4</tt:Type></tt:Address><tt:Port>0</tt:Port><tt:TTL>1</tt:TTL><tt:AutoStart>false</tt:AutoStart></tt:Multicast><tt:SessionTimeout>PT60S</tt:SessionTimeout></trt:Configuration><trt:ForcePersistence>true</trt:ForcePersistence></trt:SetVideoEncoderConfiguration></s:Body></s:Envelope>
+
+GetStreamUri
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetStreamUri"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trt:GetStreamUri><trt:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trt:StreamSetup><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetStreamUri></s:Body></s:Envelope>
+
+GetSnapshotUri
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetSnapshotUri"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetSnapshotUri><trt:ProfileToken>profile_1</trt:ProfileToken></trt:GetSnapshotUri></s:Body></s:Envelope>
+
+GetOSDs
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetOSDs"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetOSDs><trt:ConfigurationToken>configuration_1</trt:ConfigurationToken></trt:GetOSDs></s:Body></s:Envelope>
+
+GetOSDOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/GetOSDOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:GetOSDOptions><trt:ConfigurationToken>configuration_1</trt:ConfigurationToken></trt:GetOSDOptions></s:Body></s:Envelope>
+
+SetOSD
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/SetOSD"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trt:SetOSD><trt:OSD token="osd_1"><tt:VideoSourceConfigurationToken>pic_1</tt:VideoSourceConfigurationToken><tt:Type>Text</tt:Type><tt:Position><tt:Type>UpperLeft</tt:Type></tt:Position><tt:TextString><tt:Type>Plain</tt:Type><tt:PlainText>Gate 3</tt:PlainText></tt:TextString></trt:OSD></trt:SetOSD></s:Body></s:Envelope>
+
+CreateOSD
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/CreateOSD"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trt:CreateOSD><trt:OSD token="osd_1"><tt:VideoSourceConfigurationToken>pic_1</tt:VideoSourceConfigurationToken><tt:Type>Text</tt:Type><tt:Position><tt:Type>UpperLeft</tt:Type></tt:Position><tt:TextString><tt:Type>Plain</tt:Type><tt:PlainText>Gate 3</tt:PlainText></tt:TextString></trt:OSD></trt:CreateOSD></s:Body></s:Envelope>
+
+DeleteOSD
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/DeleteOSD"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:DeleteOSD><trt:OSDToken>osd_1</trt:OSDToken></trt:DeleteOSD></s:Body></s:Envelope>
+
+SetSynchronizationPoint
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/media/wsdl/SetSynchronizationPoint"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trt="http://www.onvif.org/ver10/media/wsdl"><s:Body><trt:SetSynchronizationPoint><trt:ProfileToken>profile_1</trt:ProfileToken></trt:SetSynchronizationPoint></s:Body></s:Envelope>
+
+GetServiceCapabilities2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetServiceCapabilities"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetServiceCapabilities/></s:Body></s:Envelope>
+
+GetProfiles2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetProfiles"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetProfiles><tr2:Token>profile_1</tr2:Token><tr2:Type>All</tr2:Type></tr2:GetProfiles></s:Body></s:Envelope>
+
+GetVideoSourceConfigurations2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetVideoSourceConfigurations"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetVideoSourceConfigurations><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:GetVideoSourceConfigurations></s:Body></s:Envelope>
+
+GetVideoSourceConfigurationOptions2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetVideoSourceConfigurationOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetVideoSourceConfigurationOptions><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:GetVideoSourceConfigurationOptions></s:Body></s:Envelope>
+
+SetVideoSourceConfiguration2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/SetVideoSourceConfiguration"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:SetVideoSourceConfiguration><tr2:Configuration token="pic_1"><tt:Name>picture</tt:Name><tt:UseCount>2</tt:UseCount><tt:SourceToken>lens_1</tt:SourceToken><tt:Bounds x="0" y="0" width="1920" height="1080"/></tr2:Configuration></tr2:SetVideoSourceConfiguration></s:Body></s:Envelope>
+
+GetVideoEncoderConfigurations2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetVideoEncoderConfigurations"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetVideoEncoderConfigurations><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:GetVideoEncoderConfigurations></s:Body></s:Envelope>
+
+GetVideoEncoderConfigurationOptions2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetVideoEncoderConfigurationOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetVideoEncoderConfigurationOptions><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:GetVideoEncoderConfigurationOptions></s:Body></s:Envelope>
+
+SetVideoEncoderConfiguration2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/SetVideoEncoderConfiguration"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:SetVideoEncoderConfiguration><tr2:Configuration token="enc_1" GovLength="50"><tt:Name>main</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>H265</tt:Encoding><tt:Resolution><tt:Width>1920</tt:Width><tt:Height>1080</tt:Height></tt:Resolution><tt:Quality>5</tt:Quality></tr2:Configuration></tr2:SetVideoEncoderConfiguration></s:Body></s:Envelope>
+
+GetStreamUri2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetStreamUri"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetStreamUri><tr2:Protocol>RTSP</tr2:Protocol><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:GetStreamUri></s:Body></s:Envelope>
+
+GetSnapshotUri2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetSnapshotUri"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetSnapshotUri><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:GetSnapshotUri></s:Body></s:Envelope>
+
+GetOSDs2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetOSDs"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetOSDs><tr2:OSDToken>osd_1</tr2:OSDToken><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken></tr2:GetOSDs></s:Body></s:Envelope>
+
+GetOSDOptions2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetOSDOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetOSDOptions><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken></tr2:GetOSDOptions></s:Body></s:Envelope>
+
+SetOSD2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/SetOSD"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:SetOSD><tr2:OSD token="osd_1"><tt:VideoSourceConfigurationToken>pic_1</tt:VideoSourceConfigurationToken><tt:Type>Text</tt:Type><tt:Position><tt:Type>UpperLeft</tt:Type></tt:Position><tt:TextString><tt:Type>Plain</tt:Type><tt:PlainText>Gate 3</tt:PlainText></tt:TextString></tr2:OSD></tr2:SetOSD></s:Body></s:Envelope>
+
+CreateOSD2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/CreateOSD"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:CreateOSD><tr2:OSD token="osd_1"><tt:VideoSourceConfigurationToken>pic_1</tt:VideoSourceConfigurationToken><tt:Type>Text</tt:Type><tt:Position><tt:Type>UpperLeft</tt:Type></tt:Position><tt:TextString><tt:Type>Plain</tt:Type><tt:PlainText>Gate 3</tt:PlainText></tt:TextString></tr2:OSD></tr2:CreateOSD></s:Body></s:Envelope>
+
+DeleteOSD2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/DeleteOSD"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:DeleteOSD><tr2:OSDToken>osd_1</tr2:OSDToken></tr2:DeleteOSD></s:Body></s:Envelope>
+
+GetMasks
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetMasks"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetMasks><tr2:Token>mask_1</tr2:Token><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken></tr2:GetMasks></s:Body></s:Envelope>
+
+GetMaskOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/GetMaskOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:GetMaskOptions><tr2:ConfigurationToken>configuration_1</tr2:ConfigurationToken></tr2:GetMaskOptions></s:Body></s:Envelope>
+
+SetMask
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/SetMask"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:SetMask><tr2:Mask token="mask_1"><tr2:ConfigurationToken>pic_1</tr2:ConfigurationToken><tr2:Polygon><tt:Point x="-1" y="1"/><tt:Point x="0" y="1"/><tt:Point x="0" y="0"/></tr2:Polygon><tr2:Type>Color</tr2:Type><tr2:Enabled>true</tr2:Enabled></tr2:Mask></tr2:SetMask></s:Body></s:Envelope>
+
+CreateMask
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/CreateMask"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tr2:CreateMask><tr2:Mask token="mask_1"><tr2:ConfigurationToken>pic_1</tr2:ConfigurationToken><tr2:Polygon><tt:Point x="-1" y="1"/><tt:Point x="0" y="1"/><tt:Point x="0" y="0"/></tr2:Polygon><tr2:Type>Color</tr2:Type><tr2:Enabled>true</tr2:Enabled></tr2:Mask></tr2:CreateMask></s:Body></s:Envelope>
+
+DeleteMask
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/DeleteMask"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:DeleteMask><tr2:Token>mask_1</tr2:Token></tr2:DeleteMask></s:Body></s:Envelope>
+
+SetSynchronizationPoint2
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/media/wsdl/SetSynchronizationPoint"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl"><s:Body><tr2:SetSynchronizationPoint><tr2:ProfileToken>profile_1</tr2:ProfileToken></tr2:SetSynchronizationPoint></s:Body></s:Envelope>
+
+GetImagingSettings
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/GetImagingSettings"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl"><s:Body><timg:GetImagingSettings><timg:VideoSourceToken>source_1</timg:VideoSourceToken></timg:GetImagingSettings></s:Body></s:Envelope>
+
+GetImagingOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/GetOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl"><s:Body><timg:GetOptions><timg:VideoSourceToken>source_1</timg:VideoSourceToken></timg:GetOptions></s:Body></s:Envelope>
+
+SetImagingSettings
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/SetImagingSettings"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><timg:SetImagingSettings><timg:VideoSourceToken>source_1</timg:VideoSourceToken><timg:ImagingSettings><tt:Brightness>50</tt:Brightness></timg:ImagingSettings><timg:ForcePersistence>true</timg:ForcePersistence></timg:SetImagingSettings></s:Body></s:Envelope>
+
+GetMoveOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/GetMoveOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl"><s:Body><timg:GetMoveOptions><timg:VideoSourceToken>source_1</timg:VideoSourceToken></timg:GetMoveOptions></s:Body></s:Envelope>
+
+GetFocusStatus
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/GetStatus"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl"><s:Body><timg:GetStatus><timg:VideoSourceToken>source_1</timg:VideoSourceToken></timg:GetStatus></s:Body></s:Envelope>
+
+Move
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/Move"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><timg:Move><timg:VideoSourceToken>source_1</timg:VideoSourceToken><timg:Focus><tt:Continuous><tt:Speed>0.5</tt:Speed></tt:Continuous></timg:Focus></timg:Move></s:Body></s:Envelope>
+
+StopFocus
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/imaging/wsdl/Stop"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl"><s:Body><timg:Stop><timg:VideoSourceToken>source_1</timg:VideoSourceToken></timg:Stop></s:Body></s:Envelope>
+
+GetNodes
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/GetNodes"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GetNodes/></s:Body></s:Envelope>
+
+GetPtzOptions
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/GetConfigurationOptions"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GetConfigurationOptions><tptz:ConfigurationToken>configuration_1</tptz:ConfigurationToken></tptz:GetConfigurationOptions></s:Body></s:Envelope>
+
+GetPtzStatus
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/GetStatus"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GetStatus><tptz:ProfileToken>profile_1</tptz:ProfileToken></tptz:GetStatus></s:Body></s:Envelope>
+
+GetPresets
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/GetPresets"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GetPresets><tptz:ProfileToken>profile_1</tptz:ProfileToken></tptz:GetPresets></s:Body></s:Envelope>
+
+ContinuousMove
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/ContinuousMove"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tptz:ContinuousMove><tptz:ProfileToken>profile_1</tptz:ProfileToken><tptz:Velocity><tt:PanTilt x="0.5" y="-0.25"/><tt:Zoom x="1"/></tptz:Velocity><tptz:Timeout>PT2S</tptz:Timeout></tptz:ContinuousMove></s:Body></s:Envelope>
+
+AbsoluteMove
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/AbsoluteMove"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tptz:AbsoluteMove><tptz:ProfileToken>profile_1</tptz:ProfileToken><tptz:Position><tt:PanTilt x="0.5" y="-0.25" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"/><tt:Zoom x="1" space="http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace"/></tptz:Position></tptz:AbsoluteMove></s:Body></s:Envelope>
+
+Stop
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/Stop"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:Stop><tptz:ProfileToken>profile_1</tptz:ProfileToken><tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop></s:Body></s:Envelope>
+
+GotoPreset
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/GotoPreset"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:GotoPreset><tptz:ProfileToken>profile_1</tptz:ProfileToken><tptz:PresetToken>preset_1</tptz:PresetToken></tptz:GotoPreset></s:Body></s:Envelope>
+
+SetPreset
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/SetPreset"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:SetPreset><tptz:ProfileToken>profile_1</tptz:ProfileToken><tptz:PresetName>Gate</tptz:PresetName><tptz:PresetToken>preset_1</tptz:PresetToken></tptz:SetPreset></s:Body></s:Envelope>
+
+RemovePreset
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/ptz/wsdl/RemovePreset"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><s:Body><tptz:RemovePreset><tptz:ProfileToken>profile_1</tptz:ProfileToken><tptz:PresetToken>preset_1</tptz:PresetToken></tptz:RemovePreset></s:Body></s:Envelope>
+
+PullPoint
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/events/wsdl/EventPortType/CreatePullPointSubscriptionRequest"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:tev="http://www.onvif.org/ver10/events/wsdl" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><s:Header><wsa:Action>http://www.onvif.org/ver10/events/wsdl/EventPortType/CreatePullPointSubscriptionRequest</wsa:Action><wsa:MessageID>urn:uuid:11111111-1111-4111-9111-111111111111</wsa:MessageID></s:Header><s:Body><tev:CreatePullPointSubscription><tev:Filter><wsnt:TopicExpression xmlns:tns1="http://www.onvif.org/ver10/topics" Dialect="http://www.onvif.org/ver10/tev/topicExpression/ConcreteSet">tns1:VideoSource//.|tns1:RuleEngine//.</wsnt:TopicExpression></tev:Filter><tev:InitialTerminationTime>PT120S</tev:InitialTerminationTime></tev:CreatePullPointSubscription></s:Body></s:Envelope>
+
+GetEventProperties
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/events/wsdl/EventPortType/GetEventPropertiesRequest"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:tev="http://www.onvif.org/ver10/events/wsdl"><s:Header><wsa:Action>http://www.onvif.org/ver10/events/wsdl/EventPortType/GetEventPropertiesRequest</wsa:Action><wsa:MessageID>urn:uuid:11111111-1111-4111-9111-111111111111</wsa:MessageID></s:Header><s:Body><tev:GetEventProperties/></s:Body></s:Envelope>
+
+PullMessages
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/PullMessagesRequest"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:tev="http://www.onvif.org/ver10/events/wsdl"><s:Header><wsa:Action>http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/PullMessagesRequest</wsa:Action><wsa:MessageID>urn:uuid:11111111-1111-4111-9111-111111111111</wsa:MessageID></s:Header><s:Body><tev:PullMessages><tev:Timeout>PT10S</tev:Timeout><tev:MessageLimit>100</tev:MessageLimit></tev:PullMessages></s:Body></s:Envelope>
+
+SyncPullPoint
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/SetSynchronizationPointRequest"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:tev="http://www.onvif.org/ver10/events/wsdl"><s:Header><wsa:Action>http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/SetSynchronizationPointRequest</wsa:Action><wsa:MessageID>urn:uuid:11111111-1111-4111-9111-111111111111</wsa:MessageID></s:Header><s:Body><tev:SetSynchronizationPoint/></s:Body></s:Envelope>
+
+Renew
+application/soap+xml; charset=utf-8; action="http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><s:Header><wsa:Action>http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest</wsa:Action><wsa:MessageID>urn:uuid:11111111-1111-4111-9111-111111111111</wsa:MessageID></s:Header><s:Body><wsnt:Renew><wsnt:TerminationTime>PT120S</wsnt:TerminationTime></wsnt:Renew></s:Body></s:Envelope>
+
+Unsubscribe
+application/soap+xml; charset=utf-8; action="http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/UnsubscribeRequest"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><s:Header><wsa:Action>http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/UnsubscribeRequest</wsa:Action><wsa:MessageID>urn:uuid:11111111-1111-4111-9111-111111111111</wsa:MessageID></s:Header><s:Body><wsnt:Unsubscribe/></s:Body></s:Envelope>
+
+GetRecordingSummary
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/search/wsdl/GetRecordingSummary"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tse="http://www.onvif.org/ver10/search/wsdl"><s:Body><tse:GetRecordingSummary/></s:Body></s:Envelope>
+
+FindRecordings
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/search/wsdl/FindRecordings"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tse="http://www.onvif.org/ver10/search/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><tse:FindRecordings><tse:Scope><tt:IncludedRecordings>SD_DISK_1</tt:IncludedRecordings></tse:Scope><tse:MaxMatches>100</tse:MaxMatches><tse:KeepAliveTime>PT10S</tse:KeepAliveTime></tse:FindRecordings></s:Body></s:Envelope>
+
+GetRecordingSearchResults
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/search/wsdl/GetRecordingSearchResults"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tse="http://www.onvif.org/ver10/search/wsdl"><s:Body><tse:GetRecordingSearchResults><tse:SearchToken>search_1</tse:SearchToken><tse:MinResults>1</tse:MinResults><tse:MaxResults>100</tse:MaxResults><tse:WaitTime>PT10S</tse:WaitTime></tse:GetRecordingSearchResults></s:Body></s:Envelope>
+
+FindEvents
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/search/wsdl/FindEvents"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tse="http://www.onvif.org/ver10/search/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"><s:Body><tse:FindEvents><tse:StartPoint>2026-12-25T09:30:00Z</tse:StartPoint><tse:EndPoint>2026-12-25T10:30:00Z</tse:EndPoint><tse:Scope><tt:IncludedRecordings>SD_DISK_1</tt:IncludedRecordings></tse:Scope><tse:SearchFilter><wsnt:TopicExpression xmlns:tns1="http://www.onvif.org/ver10/topics" Dialect="http://www.onvif.org/ver10/tev/topicExpression/ConcreteSet">tns1:VideoSource//.|tns1:RuleEngine//.</wsnt:TopicExpression></tse:SearchFilter><tse:IncludeStartState>true</tse:IncludeStartState><tse:MaxMatches>100</tse:MaxMatches><tse:KeepAliveTime>PT10S</tse:KeepAliveTime></tse:FindEvents></s:Body></s:Envelope>
+
+GetEventSearchResults
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/search/wsdl/GetEventSearchResults"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tse="http://www.onvif.org/ver10/search/wsdl"><s:Body><tse:GetEventSearchResults><tse:SearchToken>search_1</tse:SearchToken><tse:MinResults>1</tse:MinResults><tse:MaxResults>100</tse:MaxResults><tse:WaitTime>PT10S</tse:WaitTime></tse:GetEventSearchResults></s:Body></s:Envelope>
+
+EndSearch
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/search/wsdl/EndSearch"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tse="http://www.onvif.org/ver10/search/wsdl"><s:Body><tse:EndSearch><tse:SearchToken>search_1</tse:SearchToken></tse:EndSearch></s:Body></s:Envelope>
+
+GetReplayCapabilities
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/replay/wsdl/GetServiceCapabilities"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trp="http://www.onvif.org/ver10/replay/wsdl"><s:Body><trp:GetServiceCapabilities/></s:Body></s:Envelope>
+
+GetReplayUri
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/replay/wsdl/GetReplayUri"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:trp="http://www.onvif.org/ver10/replay/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><trp:GetReplayUri><trp:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></trp:StreamSetup><trp:RecordingToken>recording_1</trp:RecordingToken></trp:GetReplayUri></s:Body></s:Envelope>
+
+GetDigitalInputs
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver10/deviceio/wsdl/GetDigitalInputs"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tmd="http://www.onvif.org/ver10/deviceIO/wsdl"><s:Body><tmd:GetDigitalInputs/></s:Body></s:Envelope>
+
+GetRules
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/analytics/wsdl/GetRules"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl"><s:Body><tan:GetRules><tan:ConfigurationToken>configuration_1</tan:ConfigurationToken></tan:GetRules></s:Body></s:Envelope>
+
+GetAnalyticsModules
+application/soap+xml; charset=utf-8; action="http://www.onvif.org/ver20/analytics/wsdl/GetAnalyticsModules"
+<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tan="http://www.onvif.org/ver20/analytics/wsdl"><s:Body><tan:GetAnalyticsModules><tan:ConfigurationToken>configuration_1</tan:ConfigurationToken></tan:GetAnalyticsModules></s:Body></s:Envelope>
+

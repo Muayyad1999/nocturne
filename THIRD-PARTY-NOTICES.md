@@ -8,6 +8,7 @@ dependencies are listed in `Cargo.lock`; their licences can be listed with
 |---|---|---|
 | ntc-templates (TextFSM templates and index, by Network to Code and contributors) | `crates/nocturne-textfsm/templates/` | Apache-2.0 (copy in that directory) |
 | Recorded device output used as test fixtures (from the ntc-templates test corpus) | `crates/nocturne-textfsm/tests/fixtures/`, `crates/nocturne-drivers/tests/profiles/` | Apache-2.0 |
+| Answers of cameras, recorded by four projects and used as test fixtures (`SOURCES.md` in that directory names each) | `crates/nocturne-onvif/tests/recorded/` | MIT and BSD 3-Clause (texts in `LICENSES.txt` there) |
 | Inter and JetBrains Mono fonts | bundled by the UI build (`@fontsource-variable/*`) | SIL Open Font License 1.1 |
 | Lucide icons | UI | ISC |
 

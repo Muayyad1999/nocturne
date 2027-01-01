@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?><Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl">
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetPresetsResponse xmlns="http://www.onvif.org/ver20/ptz/wsdl">
+      <Preset xmlns="http://www.onvif.org/ver20/ptz/wsdl" token="1">
+        <Name xmlns="http://www.onvif.org/ver10/schema">tabletop</Name>
+        <PTZPosition xmlns="http://www.onvif.org/ver10/schema">
+          <PanTilt xmlns="http://www.onvif.org/ver10/schema" x="-0.311" y="0.822" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"></PanTilt>
+          <Zoom xmlns="http://www.onvif.org/ver10/schema" x="0.179" space="http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace"></Zoom>
+        </PTZPosition>
+      </Preset>
+      <Preset xmlns="http://www.onvif.org/ver20/ptz/wsdl" token="2">
+        <Name xmlns="http://www.onvif.org/ver10/schema">tabletopzoom54</Name>
+        <PTZPosition xmlns="http://www.onvif.org/ver10/schema">
+          <PanTilt xmlns="http://www.onvif.org/ver10/schema" x="-0.311" y="0.822" space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"></PanTilt>
+          <Zoom xmlns="http://www.onvif.org/ver10/schema" x="0.226" space="http://www.onvif.org/ver10/tptz/ZoomSpaces/PositionGenericSpace"></Zoom>
+        </PTZPosition>
+      </Preset>
+    </GetPresetsResponse>
+  </Body>
+</Envelope>
