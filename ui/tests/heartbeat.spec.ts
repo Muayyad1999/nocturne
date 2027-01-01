@@ -1,0 +1,141 @@
+/**
+ * A page whose connection died without a word, against a real engine.
+ *
+ * The browser reaches the engine through a relay (`support/relay.ts`) that
+ * stops passing bytes and keeps every connection open. Nobody closes anything,
+ * so only the missing sign of life tells the page that it hears nothing.
+ */
+
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, test, type Page } from '@playwright/test';
+import { openApp } from './support/app';
+import { startBackend, type Backend } from './support/backend';
+import { startRelay, type Relay } from './support/relay';
+
+const run = promisify(execFile);
+const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+test.describe.configure({ mode: 'serial', timeout: 150_000 });
+
+let backend: Backend;
+let relay: Relay;
+let uiDir: string;
+
+/** Calls the engine directly, past the relay. */
+async function rpc<T = unknown>(method: string, params?: unknown): Promise<T> {
+  const response = await fetch(`${backend.url}/api/rpc`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${backend.token}` },
+    body: JSON.stringify({ method, params: params ?? null }),
+  });
+  const body = (await response.json()) as
+    | { ok: true; result: T }
+    | { ok: false; error: { code: string; message: string } };
+  if (!body.ok) throw new Error(`${method} failed: ${body.error.code}: ${body.error.message}`);
+  return body.result;
+}
+
+const raise = (title: string) =>
+  rpc('alerts.raise', { rule: 'Night watch', severity: 'critical', title, dedup_key: title });
+
+const statusBar = (page: Page) => page.getByRole('contentinfo', { name: 'Status bar' });
+const online = (page: Page) => statusBar(page).getByText('Engine online', { exact: true });
+const offline = (page: Page) => statusBar(page).getByText('Engine offline', { exact: true });
+
+/** Notes every word the status bar says of the engine from now on, however briefly. */
+async function listenToStatusBar(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const said: string[] = [];
+    Object.defineProperty(window, '__said', { value: said, configurable: true });
+    const bar = document.querySelector('footer[aria-label="Status bar"]');
+    if (!bar) throw new Error('there is no status bar');
+    const note = () => {
+      const word = /Engine (?:online|offline)|Connecting to engine/.exec(bar.textContent ?? '')?.[0];
+      if (word && word !== said.at(-1)) said.push(word);
+    };
+    note();
+    new MutationObserver(note).observe(bar, { childList: true, subtree: true, characterData: true });
+  });
+  return () => page.evaluate(() => [...(window as unknown as { __said: string[] }).__said]);
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(420_000);
+  // Built outside `ui/dist`: the server crate embeds that directory, so
+  // writing to it would make cargo rebuild the whole binary first.
+  uiDir = await mkdtemp(join(tmpdir(), 'nocturne-ui-'));
+  await run('pnpm', ['exec', 'vite', 'build', '--outDir', uiDir, '--emptyOutDir'], {
+    cwd: UI_DIR,
+    timeout: 240_000,
+  });
+  backend = await startBackend({ uiDir });
+});
+
+test.beforeEach(async () => {
+  relay = await startRelay(backend.url);
+});
+
+test.afterEach(async () => {
+  await relay?.stop();
+});
+
+test.afterAll(async () => {
+  await backend?.stop();
+  if (uiDir) await rm(uiDir, { recursive: true, force: true });
+});
+
+test('a dead connection is noticed within seconds, and what was missed is on the screen afterwards', async ({ page }) => {
+  await openApp(page, '/monitoring/alerts', { backend: { ...backend, url: relay.url } });
+  await expect(online(page)).toBeVisible();
+  const said = await listenToStatusBar(page);
+
+  // Longer than the silence that is the end of a stream: an engine with
+  // nothing to tell is not taken for a dead one.
+  await page.waitForTimeout(16_000);
+  await raise('Uplink of AS1 is down');
+  await expect(page.getByText('Uplink of AS1 is down').first()).toBeVisible();
+  expect(await said()).toEqual(['Engine online']);
+
+  relay.freeze();
+  const cut = Date.now();
+  await raise('Uplink of AS2 is down');
+  await expect(offline(page)).toBeVisible({ timeout: 20_000 });
+  const noticed = Date.now() - cut;
+  // 12.5 s of silence; the rest is this machine's to spend.
+  expect(noticed).toBeGreaterThan(5_000);
+  expect(noticed).toBeLessThan(17_000);
+  await expect(statusBar(page).locator('[title^="Nothing has arrived since"]')).toBeVisible();
+  await expect(page.getByText('Uplink of AS2 is down')).toHaveCount(0);
+
+  // It stays away for as long as the wire is cut, whatever is tried meanwhile.
+  await page.waitForTimeout(12_000);
+  await expect(offline(page)).toBeVisible();
+
+  relay.thaw();
+  await expect(online(page)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Uplink of AS2 is down').first()).toBeVisible();
+  expect(await said()).toEqual(['Engine online', 'Engine offline', 'Engine online']);
+
+  // And the stream that replaced the dead one brings what happens next.
+  await raise('Uplink of AS3 is down');
+  await expect(page.getByText('Uplink of AS3 is down').first()).toBeVisible();
+});
+
+test('a wire that is cut for a moment goes unmentioned', async ({ page }) => {
+  await openApp(page, '/monitoring/alerts', { backend: { ...backend, url: relay.url } });
+  await expect(online(page)).toBeVisible();
+  const said = await listenToStatusBar(page);
+
+  relay.freeze();
+  await page.waitForTimeout(6_000);
+  await raise('Uplink of DS1 is down');
+  relay.thaw();
+  await expect(page.getByText('Uplink of DS1 is down').first()).toBeVisible();
+  await page.waitForTimeout(8_000);
+  expect(await said()).toEqual(['Engine online']);
+});

@@ -88,7 +88,8 @@ export function useBuiltinCommands(): void {
 const UNWATCHED =
   'This server is older than this page and sends no signs of life: a connection that dies without a word is noticed late.';
 
-function engineStatus(
+/** What the status bar says of the connection to the engine. */
+export function engineStatus(
   state: ConnectionState,
   transport: TransportKind | null,
   since: number | null,

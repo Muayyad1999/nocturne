@@ -224,6 +224,50 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
   with automatic reconnect (back-off 0.5 s → 10 s) and re-subscription. The
   token comes from the `#token=…` URL fragment on first load and is kept in
   `sessionStorage`.
+* **A connection that dies without a word** (`streamWatch.ts`,
+  `requestLimits.ts`; the frame is described in `docs/dev/spec-server.md`,
+  "The heartbeat"). Browser only.
+  * The page asks for the server's heartbeat and gives the stream up after two
+    and a half intervals without any frame: 12.5 s, and never more than 15 s
+    on a page in front of somebody. It says offline, turns away from the socket
+    without waiting for its closing handshake, connects again at once and then
+    with the back-off. In a hidden page, whose timers a browser may run only
+    once a minute, it takes at most about a minute and a quarter.
+  * Silence counts only while the page was there to hear it. A timer that comes
+    late (a sleep, a machine that was too busy) is no proof: the stream is
+    asked, and has 5 s to answer. The same question is put when the browser says
+    the network came back or went, when the page is looked at again after more
+    than an interval of silence, and when a call could not reach the server. If
+    the page is offline already, the first two make it connect at once.
+    Time is taken from `performance.now()`, not from the clock on the wall. An
+    event announced as large gets the time a line of 64 kbit/s needs for it.
+  * **No heartbeat heard on a connection means no limit on it**: a server from
+    before it existed sends none, and its silence says nothing. The tooltip of
+    "Engine online" then says that a dead connection is noticed late. An older
+    page does not ask for heartbeats and gets none.
+  * Connecting has a limit of 10 s, then 20 s for each further attempt.
+  * **Calls** are told apart by the last word of the method's name, from a list
+    of those that only read; a name that is not on it is taken for a change. A
+    read is given up (`unavailable`) as soon as the connection is found dead;
+    one that only reads what the engine has stored also when its answer has not
+    begun after 60 s (`timeout`). A change is waited for as long as the
+    connection stands, because some take minutes. Once the connection was lost
+    it has two minutes from the loss, and again from the return, and then the
+    person is told that it may have been done or not. Calls made while the
+    connection is known to be dead have 15 s (reads) and 30 s (changes).
+    Nothing that may change something is ever sent again by itself, and giving
+    up ends the waiting, not the work: the server finishes what it was asked.
+  * **After a gap** (`queryClient.ts`) everything read with `useRpc` is read
+    again: after a break, after `events.lagged`, and when the first connection
+    took more than one attempt. A first answer that is still on its way is let
+    go and asked for anew, since it may be older than the gap. While the server
+    keeps saying that events were dropped, one refetch is let finish and one
+    follows it. A component that keeps what events told it in a state of its own
+    uses `useEventsMissed`.
+  * The connection store says `since` when the state holds (for a connection
+    that died silently, since the last frame) and whether it is `watched`.
+  * **Desktop**: none of this applies. There is no network between the page and
+    the engine, and no limit on a call.
 * Responses are `{ok: true, result}` or `{ok: false, error: {code, message, details?}}`.
   `RpcError.code` is a stable machine string (`not_found`, `invalid`,
   `conflict`, `unauthorized`, `unavailable`, `timeout`, `internal`, …).
@@ -239,6 +283,8 @@ export function connectionState(): 'connecting' | 'online' | 'offline';         
 export function useRpc<T>(method: string, params?: unknown, options?: { enabled?: boolean; refetchInterval?: number; invalidateOn?: string[] }): UseQueryResult<T, RpcError>;
 export function useRpcMutation<T, P = unknown>(method: string, options?: { invalidates?: string[]; successToast?: string }): UseMutationResult<T, RpcError, P>;
 export function useEvent<P>(topic: string, handler: (payload: P, event: AppEvent<P>) => void): void;
+/** After a break of the event stream, and after the server dropped events. */
+export function useEventsMissed(handler: () => void): void;
 ```
 
 `invalidateOn` lists event topics that refetch the query (`['devices.*']`);

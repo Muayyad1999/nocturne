@@ -1,7 +1,7 @@
+import { QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { useConnection } from './connection';
 import type { AppEvent } from './events';
-import { QueryObserver } from '@tanstack/react-query';
 import { LAG_REFETCH_MS, bindQueryClient, createQueryClient } from './queryClient';
 
 const backend = vi.hoisted(() => ({

@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useToasts } from '@/design/Toast';
 import { RpcError } from './errors';
 import { topicMatches, type AppEvent } from './events';
-import { INVALIDATION_WINDOW_MS, useEvent, useHasMethod, useRpc, useRpcMutation } from './hooks';
+import { useConnection } from './connection';
+import { INVALIDATION_WINDOW_MS, useEvent, useEventsMissed, useHasMethod, useRpc, useRpcMutation } from './hooks';
 import { createQueryClient } from './queryClient';
 
 // The hooks talk to the client module; here it is replaced by a controllable
@@ -261,6 +262,34 @@ describe('useEvent', () => {
 
     view.unmount();
     expect(backend.subscriptions.size).toBe(0);
+  });
+});
+
+describe('useEventsMissed', () => {
+  function Keeper({ onMissed }: { onMissed: () => void }) {
+    useEventsMissed(onMissed);
+    return null;
+  }
+
+  it('speaks up after a break and after dropped events, and at no other time', () => {
+    useConnection.setState({ state: 'online' });
+    const missed = vi.fn();
+    const view = mount(<Keeper onMissed={missed} />);
+    act(() => publish('jobs.changed'));
+    act(() => useConnection.setState({ watched: true }));
+    act(() => useConnection.setState({ state: 'offline' }));
+    expect(missed).not.toHaveBeenCalled();
+
+    act(() => useConnection.setState({ state: 'online' }));
+    expect(missed).toHaveBeenCalledTimes(1);
+    act(() => publish('events.lagged', { missed: 3 }));
+    expect(missed).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+    expect(backend.subscriptions.size).toBe(0);
+    useConnection.setState({ state: 'offline' });
+    useConnection.setState({ state: 'online' });
+    expect(missed).toHaveBeenCalledTimes(2);
   });
 });
 

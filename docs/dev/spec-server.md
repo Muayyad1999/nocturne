@@ -38,10 +38,67 @@ fixed.
 | Route | Behaviour |
 |---|---|
 | `POST /api/rpc` | Body `{"method": "...", "params": <any JSON, optional>}`. Auth required. Always `200` with `{"ok": true, "result": …}` or `{"ok": false, "error": {"code", "message", "details"?}}` when the request reached the app. Transport-level failures use HTTP status **and** the same error envelope: `400` malformed JSON / missing method (`code: "invalid"`), `401` missing or wrong token (`"unauthorized"`), `403` origin/host check failed (`"forbidden"`), `413` body too large (`"invalid"`), `404` unknown path. |
-| `GET /api/events` | WebSocket. Auth by `?token=…` query (browsers cannot set headers on WebSocket) **or** `Authorization: Bearer`. Optional `?topics=a.*,b.c` filter (comma list; a trailing `*` matches a prefix; absent = everything). Each text frame is one event `{"topic","payload","at"}`. If the client falls behind and events are dropped, send `{"topic":"events.lagged","payload":{"missed":N},"at":…}` so the UI can refetch. Server pings every 20 s; a client silent for 60 s is dropped. Close cleanly on shutdown. |
+| `GET /api/events` | WebSocket. Auth by `?token=…` query (browsers cannot set headers on WebSocket) **or** `Authorization: Bearer`. Optional `?topics=a.*,b.c` filter (comma list; a trailing `*` matches a prefix; absent = everything). Each text frame is one event `{"topic","payload","at"}`. If the client falls behind and events are dropped, send `{"topic":"events.lagged","payload":{"missed":N},"at":…}` so the UI can refetch. With `?heartbeat=1` the client is also sent a sign of life when nothing else happens ("The heartbeat", below). Server pings every 20 s; a client silent for 60 s is dropped. `503` while the engine does not answer. Close cleanly on shutdown. |
 | `GET /api/health` | No auth. `{"status":"ok","version":"…"}` only — nothing about the data. |
 | `GET /api/info` | Auth required. `{"version","methods": […]}`. |
 | `GET /*` | The embedded UI (`ui/dist`). `index.html` is served for `/` with `Cache-Control: no-cache`; hashed files under `/assets/` get `public, max-age=31536000, immutable`; correct `Content-Type` for every file; an unknown top-level path returns `index.html` (the UI uses a hash router, but a typed link must not 404), a deeper one redirects to `/` because the page's asset URLs are relative, and a path that names a file (an extension, or under `/assets/`) is a plain `404` — a browser that asked for a script cannot use HTML. Never serve files from disk in release builds. |
+
+### The heartbeat
+
+A network path can end without a word: a VPN that went, an uplink that fell, a
+laptop that changed its Wi-Fi, a firewall that forgot the connection, a server
+machine that froze. No `close` comes for minutes, and a page cannot see
+WebSocket pings, so it would go on saying "online" while no alert can arrive.
+
+A client that opens the stream with `?heartbeat=1` is sent
+
+```json
+{"topic": "events.heartbeat", "payload": {"interval_ms": 5000}, "at": 1798772400000}
+```
+
+once at the start, and then whenever no other text frame was sent to it for
+`interval_ms` (5 s). It carries the interval so that no client needs a number
+of its own. It is part of the transport and not an event of the application:
+it never crosses the event bus, `topics=` does not filter it away, and the
+interface hands it to no subscriber.
+
+* **Only whoever asks gets it.** A script that reads one frame and takes it
+  for the event it waited for must not be handed something else, so without
+  the parameter the stream is exactly what it was. `heartbeat` takes `1`,
+  `true`, `0` and `false`; anything else is refused with `400`. A script that
+  wants to notice a dead connection is welcome to ask, and then skips the
+  topic `events.heartbeat`.
+* **A client that doubts the stream can ask.** The text message `heartbeat`,
+  sent by the client, is answered with one at once. Any number of questions
+  that are waiting get one answer. Everything else a client sends is ignored,
+  as before.
+* **A large event is announced.** A page sees a frame only when all of it has
+  arrived, and over a slow line a large one would pass for silence. An event of
+  more than 64 KiB is preceded by a heartbeat that says how many bytes follow:
+  `{"interval_ms": 5000, "next_bytes": 812345}`.
+
+**What it proves.** That the path carries bytes to the client; that the
+server's process is scheduled; that the very task that would hand over the next
+event is at its post, because the heartbeat is sent from the loop that takes
+events off the bus and not from one beside it; and that the engine's store has
+answered within the last 30 s. The last is asked once per interval for the
+whole server (an empty query behind the lock every feature goes through), not
+once per stream. If the store does not answer for 30 s the heartbeats stop, the
+log says so, and new streams are refused with `503 unavailable`: a page then
+says that the engine is offline, and goes on saying it until the engine
+answers, instead of connecting again to something that will tell it nothing.
+
+**What it does not prove.** That any one feature does its work. A monitor whose
+own task has died, or a rule that never fires, looks the same as a quiet
+network from here; `monitor.status` and the feature's own page are where that
+shows. And it says nothing of the way from the client to the server, except
+when the client asked and was answered.
+
+The cost for forty open pages is eight frames of a hundred bytes and a fifth of
+an empty query in a second.
+
+What the interface does with it is in `docs/dev/spec-ui.md`, "A connection that
+dies without a word".
 
 Auth: a bearer token, compared in constant time. Missing/wrong → `401`
 with `WWW-Authenticate: Bearer`. The token is: `--token`, else
@@ -80,7 +137,8 @@ refused before the database is opened.
   `127.0.0.1`, `[::1]`, with the right port) → `403`. On `/api/*`, when an
   `Origin` header is present it must match the request's own scheme+host+port
   → otherwise `403`. No CORS headers at all (the UI is same-origin).
-* Request body limit 16 MiB; RPC call timeout none (long calls are legitimate)
+* Request body limit 16 MiB; RPC call timeout none (long calls are legitimate;
+  a client that stops waiting does not stop the call)
   but the connection must not be held by a slow-loris: header read timeout 15 s.
 * Security headers on every response: `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,

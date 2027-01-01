@@ -17,6 +17,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { rpc } from '@/api/client';
+import { useConnection } from '@/api/connection';
 import { useEvent } from '@/api/hooks';
 import type { Follow, LogFilter, LogPage, LogsAppended, LogsTail } from '@/api/types/logs';
 import { PAGE, useLogPage } from './data';
@@ -87,6 +88,8 @@ export function useLogStream(filter: LogFilter, tail: boolean, enabled: boolean)
   /** The follow the engine is streaming to us, for matching its events. */
   const followRef = useRef<string | null>(null);
 
+  const readPage = useEffectEvent(() => void page.refetch());
+
   // ---------------------------------------------------------------- the tail
 
   useEffect(() => {
@@ -123,9 +126,19 @@ export function useLogStream(filter: LogFilter, tail: boolean, enabled: boolean)
 
     void open();
     const timer = setInterval(() => void open(), RENEW_MS);
+    // After a break the follow may have run out, and until the next renewal
+    // nobody would say that lines are missing. So it is opened again at once,
+    // and the page is read after that: whatever came before is in the page.
+    const stopListening = useConnection.subscribe((connection, previous) => {
+      if (connection.state !== 'online' || previous.state === 'online') return;
+      void open().then(() => {
+        if (live) readPage();
+      });
+    });
     return () => {
       live = false;
       clearInterval(timer);
+      stopListening();
       setFollowing(false);
       followRef.current = null;
       if (id !== null) void rpc('logs.unfollow', { id }).catch(() => undefined);

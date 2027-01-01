@@ -16,6 +16,7 @@ import {
 import { useEffect, useEffectEvent } from 'react';
 import { toast } from '@/design/Toast';
 import { rpc, subscribe, type AppEvent } from './client';
+import { useConnection } from './connection';
 import type { RpcError } from './errors';
 
 /** The cache key of an RPC query: `[method, params]`. */
@@ -144,6 +145,27 @@ export function useEvent<P>(topic: string, handler: (payload: P, event: AppEvent
     () => subscribe<P>(topic, (event) => onEvent(event.payload, event)),
     [topic],
   );
+}
+
+/**
+ * Runs `handler` whenever events may have been missed: the event stream came
+ * back after a break, or the server says that it dropped some. Everything read
+ * with `useRpc` is read again by itself; this is for a component that keeps
+ * what events told it in a state of its own.
+ */
+export function useEventsMissed(handler: () => void): void {
+  const onMissed = useEffectEvent(handler);
+  useEffect(() => {
+    const stops = [
+      subscribe('events.lagged', () => onMissed()),
+      useConnection.subscribe((connection, previous) => {
+        if (connection.state === 'online' && previous.state !== 'online') onMissed();
+      }),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, []);
 }
 
 /**

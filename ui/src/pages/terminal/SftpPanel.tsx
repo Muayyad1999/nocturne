@@ -9,7 +9,8 @@
 
 import { ChevronUp, File, Folder, RefreshCw, Upload, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useEvent, useRpc, useRpcMutation } from '@/api/hooks';
+import { rpc } from '@/api/client';
+import { useEvent, useEventsMissed, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   JobStarted,
   SftpClosedEvent,
@@ -99,7 +100,7 @@ export function SftpPanel({ deviceId, deviceName, onClose }: SftpPanelProps) {
     if (payload.sftp_id === session?.sftp_id) setSession(null);
   });
 
-  useEvent<JobEvent>('jobs.changed', (job) => {
+  const follow = (job: JobEvent) => {
     if (job.kind !== 'sftp.download' && job.kind !== 'sftp.upload') return;
     setTransfers((current) => {
       const next: Transfer = {
@@ -116,6 +117,13 @@ export function SftpPanel({ deviceId, deviceName, onClose }: SftpPanelProps) {
       copy[index] = next;
       return copy;
     });
+  };
+  useEvent<JobEvent>('jobs.changed', follow);
+  // A transfer that ended while nobody was told would stand at 40 % for ever.
+  useEventsMissed(() => {
+    for (const { id, state } of transfers) {
+      if (state === 'running') void rpc<JobEvent>('jobs.get', { id }).then(follow, () => undefined);
+    }
   });
 
   const listing = useRpc<SftpListing>(
