@@ -51,6 +51,8 @@ fn router() -> Mib {
         // Looked up by its next hop, so it has no interface of its own.
         .route("0.0.0.0/0", "10.0.30.254", 0, 4, 3)
         .route("10.9.0.0/16", "10.0.40.2", 40, 4, 13)
+        // By way of a router, as a cloud's machines have it.
+        .route("169.254.169.254/32", "10.0.30.254", 30, 4, 3)
         .route("2001:db8:9::/48", "fe80::1", 40, 4, 14)
         .route("127.0.0.0/8", "127.0.0.1", 30, 3, 2)
         .route("224.0.0.0/4", "0.0.0.0", 30, 3, 2)
@@ -70,6 +72,7 @@ async fn the_routes_of_a_router_are_read_without_the_ones_every_device_has() {
             "10.0.30.0/24 connected - Vlan30",
             "10.0.40.0/24 connected - Vlan40",
             "10.9.0.0/16 ospf 10.0.40.2 Vlan40",
+            "169.254.169.254/32 static 10.0.30.254 Vlan30",
             "2001:db8:9::/48 bgp fe80::1 Vlan40",
         ]
     );

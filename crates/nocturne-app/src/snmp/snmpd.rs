@@ -522,7 +522,7 @@ fn kernel_routes() -> BTreeSet<(String, String, String)> {
             let next_hop = address(cells.get(2)?);
             let length = u32::from(mask).count_ones();
             // Every device has these, and they lead nowhere.
-            if to.is_link_local() || to.is_loopback() || to.is_multicast() {
+            if to.is_loopback() || to.is_multicast() {
                 return None;
             }
             let next_hop = if next_hop.is_unspecified() {

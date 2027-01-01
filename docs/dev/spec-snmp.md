@@ -249,7 +249,7 @@ its type beyond what a profile's `snmp:` block says (`docs/profiles.md`).
 | `interfaces` | `ifTable`, `ifXTable`, EtherLike-MIB (duplex, checksum errors), the addresses, the VLANs, `dot3adAggPortTable` and `ifStackTable` (members) | `parent`; why a port was shut down |
 | `neighbors` | `lldpRemTable`, `lldpRemManAddrTable`, LLDP-EXT-MED, `cdpCacheTable` | |
 | `vlans` | `dot1qVlanStaticTable`; else `dot1qVlanCurrentTable`; `dot1qPvid` | |
-| `routes` | `inetCidrRouteTable`; where that has no IPv4 `ipCidrRouteTable`, and then `ipRouteTable` | The administrative distance, VRFs, whether a route is active; loopback, link-local and multicast destinations |
+| `routes` | `inetCidrRouteTable`; where that has no IPv4 `ipCidrRouteTable`, and then `ipRouteTable` | The administrative distance, VRFs, whether a route is active; loopback, multicast and IPv6 link-local destinations |
 | `facts` | SNMPv2-MIB, `entPhysicalTable`, `hrSystemUptime`, `snmpEngineTime` | Vendor and system come from the device's type, or the maker ENTITY-MIB names |
 | `inventory` | `entPhysicalTable` | Parts with neither a model nor a serial number |
 | `poe`, `poe_budget` | `pethPsePortTable`, `pethMainPseTable`, the makers' tables of the profile | Watts per port, where only the standard tables are |

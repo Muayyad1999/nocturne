@@ -326,7 +326,9 @@ async fn several_ports_that_are_one_say_which_they_are() {
     mib.interface(5001, "Po1", "Port-channel1", 161)
         .interface(5002, "Po2", "Port-channel2", 161)
         .interface(5003, "Po3", "Port-channel3", 161)
-        // Which aggregate a port has joined: the first, none, itself.
+        // Which aggregate a port has joined: the first, none, itself. Some
+        // agents list the aggregates among the ports as well.
+        .cell(oids::DOT3AD_AGG_PORT_ATTACHED_AGG_ID, &[5003], 5003)
         .cell(oids::DOT3AD_AGG_PORT_ATTACHED_AGG_ID, &[10101], 5001)
         .cell(oids::DOT3AD_AGG_PORT_ATTACHED_AGG_ID, &[10102], 0)
         .cell(oids::DOT3AD_AGG_PORT_ATTACHED_AGG_ID, &[10103], 10103);
