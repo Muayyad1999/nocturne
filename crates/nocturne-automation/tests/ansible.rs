@@ -396,6 +396,46 @@ exit 4
         assert_eq!(job.result.expect("the tally is kept")["unreached"], 1);
     }
 
+    /// Ansible ends badly as soon as one host failed. What it reported on shows
+    /// that it ran, so a host it does not mention was left out of the play and
+    /// did not fail.
+    #[tokio::test]
+    async fn a_host_the_recap_does_not_name_was_left_out_also_when_another_failed() {
+        let lab = lab(&["SW1"]).await;
+        let credential = credential(&lab, "s3cret-ansible-pw").await;
+        real_device(&lab, "SW-A", &credential).await;
+        real_device(&lab, "SW-B", &credential).await;
+        let home = tempfile::tempdir().expect("a temporary directory");
+        let playbook = home.path().join("site.yml");
+        std::fs::write(&playbook, "- hosts: SW-A\n  tasks: []\n").expect("a playbook file");
+        let script = script(
+            home.path(),
+            r#"#!/bin/sh
+echo 'PLAY RECAP *********'
+echo 'SW-A                       : ok=2    changed=0    unreachable=0    failed=1    skipped=0'
+exit 2
+"#,
+        );
+        use_script(&lab, &script).await;
+        let started = lab
+            .app
+            .rpc(
+                "ansible.run",
+                json!({"playbook_path": playbook, "filter": {"site": "DC"}}),
+            )
+            .await
+            .expect("ansible.run");
+        let job = common::finished(&lab.app, &started).await;
+        assert_eq!(
+            job.error.as_deref(),
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        );
+        let result = job.result.expect("the tally is kept");
+        let results = common::results(&lab.app, result["run_id"].as_str().unwrap()).await;
+        assert_eq!(common::state_of(&results, "SW-A"), "failed");
+        assert_eq!(common::state_of(&results, "SW-B"), "skipped");
+    }
+
     /// A playbook Ansible cannot read touches nothing, and says so by its exit
     /// code only.
     #[tokio::test]
