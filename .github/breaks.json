@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a kind of banner may stand after a line break",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "^ *banner +(",
+  "new": "^\\s*banner\\s+(",
+  "test": "cargo test -p nocturne-drivers --lib typed"
+ },
+ {
+  "name": "a kind nobody names is typed when one reading of it ends",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": ".take(if may_be_kind { 2 } else { 1 })",
+  "new": ".take(if may_be_kind { 1 } else { 1 })",
+  "test": "cargo test -p nocturne-drivers --lib typed"
+ },
+ {
+  "name": "an unknown kind over several lines is typed",
+  "file": "crates/nocturne-drivers/src/typed.rs",
+  "old": "!text.contains('\\n') && ends",
+  "new": "(ends || text.contains('\\n'))",
+  "test": "cargo test -p nocturne-drivers --test typed"
+ }
+]
