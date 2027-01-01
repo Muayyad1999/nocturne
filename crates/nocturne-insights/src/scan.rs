@@ -1000,9 +1000,9 @@ async fn watcher(app: App) {
     }
 }
 
-/// What the scans have covered, with the findings there are now: one that was
-/// ended with its check or left with its device since the
-/// last scan would otherwise still be counted beside a list without it.
+/// What the scans have covered, with the findings there are now: one that
+/// ended with its check or left with its device since the last scan would
+/// otherwise still be counted beside a list without it.
 pub fn coverage(app: &App) -> AppResult<Option<Coverage>> {
     let Some(mut coverage) = last_coverage(app)? else {
         return Ok(None);
