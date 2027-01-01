@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::field::fits;
-use super::fill::{self, Piece, pieces};
+use super::fill::{self, Piece, Rendered, Sent, pieces};
 use super::read::Problems;
 use super::spec::{
     Answers, Arg, Asks, At, Body, By, Chosen, Done, EventsBy, Field, Form, Language, Make, Pattern,
@@ -168,6 +168,15 @@ impl Check<'_> {
             }
             None => {}
         }
+        // A person opens it with a click, believing it to be the device.
+        if let Some(page) = &make.page
+            && (!page.path.starts_with('/') || page.path.starts_with("//") || !is_plain(&page.path))
+        {
+            self.say(
+                "page.path",
+                "must be a path on the device itself, from one `/` on",
+            );
+        }
         if let Some(watch) = make
             .new
             .first_password
@@ -276,7 +285,7 @@ impl Check<'_> {
             if request.line.starts_with("//") {
                 self.say(&place, "begins with two slashes: that is another computer");
             }
-            if request.line.contains(['@', '#', ' ', '\\']) {
+            if !is_plain(&request.line) {
                 self.say(&place, "holds a sign that no line of a request may hold");
             }
             if fill::name_twice(&request.line) {
@@ -306,6 +315,12 @@ impl Check<'_> {
                 self.say(
                     &place,
                     "fetches a picture or a file and is not called a use",
+                );
+            }
+            if request.done.as_ref().is_some_and(Vec::is_empty) {
+                self.say(
+                    &place,
+                    "done: is empty, and then every answer would be a good one",
                 );
             }
             for (path, _) in request.done.iter().flatten() {
@@ -821,6 +836,9 @@ impl Check<'_> {
             );
             return;
         }
+        if request.class >= Class::Change {
+            self.writes_known_by_name(place, &rendered);
+        }
         if self.make.may_go(request.class, &rendered) {
             return;
         }
@@ -867,6 +885,9 @@ impl Check<'_> {
                 place,
                 "must be the part of the address that begins with one `/`",
             );
+        }
+        if !is_plain(address) {
+            self.say(place, "holds a sign that no address may hold");
         }
         if holds_login(address) {
             self.say(place, "a login never stands in an address");
@@ -1215,8 +1236,13 @@ impl Check<'_> {
     fn rows_differ(&self, place: &str, table: &[(String, Vec<Value>)]) {
         for (n, (ours, row)) in table.iter().enumerate() {
             let same = |other: &[Value]| {
-                other.iter().map(said).collect::<Vec<_>>()
-                    == row.iter().map(said).collect::<Vec<_>>()
+                // As they are compared when an answer is read.
+                let words = |row: &[Value]| -> Vec<Option<String>> {
+                    row.iter()
+                        .map(|value| said(value).map(|text| text.to_ascii_lowercase()))
+                        .collect()
+                };
+                words(other) == words(row)
             };
             if let Some((other, _)) = table[..n].iter().find(|(_, other)| same(other)) {
                 self.say(
@@ -1323,6 +1349,33 @@ impl Check<'_> {
                     );
                 }
             }
+        }
+    }
+
+    /// A document known by name only may also stand in the line or the body of
+    /// a request of its own, where no `doc` names it.
+    fn writes_known_by_name(&self, place: &str, rendered: &Rendered) {
+        let line = fill::decoded(&rendered.line);
+        let (path, query) = line.split_once('?').unwrap_or((&line, ""));
+        let mut words: Vec<String> = query
+            .split('&')
+            .flat_map(|pair| pair.split('='))
+            .map(str::to_string)
+            .collect();
+        // A document that is a way through folders is the end of the line.
+        words.extend(
+            path.match_indices('/')
+                .map(|(at, _)| path[at..].to_string()),
+        );
+        if let Sent::Text { text, .. } = &rendered.body
+            && let Ok(body) = serde_json::from_str::<Value>(text)
+        {
+            super::spec::walk_texts(&body, &mut |text| words.push(text.to_string()));
+        }
+        words.sort_unstable();
+        words.dedup();
+        for word in words {
+            self.known_by_name(place, &word);
         }
     }
 
@@ -1494,6 +1547,13 @@ fn is_of_digits(pattern: &str) -> bool {
 }
 
 /// A name before an `@`, or a field that is called for a login.
+/// Only signs that a line of a request can hold. A line end in it would begin
+/// a second request.
+fn is_plain(line: &str) -> bool {
+    line.chars()
+        .all(|sign| sign.is_ascii_graphic() && !matches!(sign, '@' | '#' | '\\'))
+}
+
 fn holds_login(address: &str) -> bool {
     let (path, query) = address.split_once('?').unwrap_or((address, ""));
     if address.contains('@') || path.contains("{secret") || path.contains("{user") {

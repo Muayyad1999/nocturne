@@ -357,6 +357,12 @@ fn rule_6_a_table_that_cannot_be_read_back() {
         "is both `h264` and `h265`",
     );
     refused(
+        "mirror: [1, 0], flip: [0, 1]",
+        "mirror: [On, off], flip: [on, OFF]",
+        "settings.picture.turn[0].keys.turn",
+        "`mirror` and `flip` are one row",
+    );
+    refused(
         "half: [1, 1]",
         "half: [1, 0]",
         "settings.picture.turn[0].keys.turn",
@@ -581,6 +587,115 @@ fn rule_12_a_pattern_open_at_one_end_and_an_order_in_a_question() {
         "api.dialect.absent.empty",
         "must be true or false",
     );
+}
+
+#[test]
+fn rule_2_a_request_that_takes_every_answer_for_success() {
+    refused(
+        "restart: {get: \"/v1/restart\",",
+        "restart: {get: \"/v1/restart\", done: {},",
+        "api.requests.restart",
+        "every answer would be a good one",
+    );
+}
+
+#[test]
+fn rule_7_reaches_a_document_that_no_doc_names() {
+    for (old, new) in [
+        // In the line of a request of its own, in its body, and put in by the
+        // way that names it.
+        (
+            "restart: {get: \"/v1/restart\"",
+            "restart: {get: \"/v1/renew?what=clock\"",
+        ),
+        (
+            "restart: {get: \"/v1/restart\"",
+            "restart: {get: \"/v1/renew?clock.zone=1\"",
+        ),
+        (
+            "restart: {get: \"/v1/restart\"",
+            "restart: {post: \"/v1/renew\", json: {what: [{of: clock}]}",
+        ),
+    ] {
+        let file =
+            eye(old, new).replace("  requests:\n", "  read_only_docs: [clock]\n  requests:\n");
+        let told = mistakes(&file);
+        assert!(
+            told.iter().any(|line| line.contains("known by name only")),
+            "{new}: {told:#?}"
+        );
+    }
+}
+
+#[test]
+fn rule_12_an_order_by_any_of_its_names() {
+    // A wide pattern and a class called read: the words that say what is done
+    // differ from make to make.
+    for (ask, pattern) in [
+        ("{get: \"/v1/ask?cmd={doc}\"", r"\?cmd="),
+        ("{get: \"/v1/ask?what=x;action={doc}\"", r"\?what=x;action="),
+    ] {
+        let file = eye("{get: \"/v1/ask?what={doc}\"", ask)
+            .replace(r"(ask|list)\?what=", &format!("(ask|list){pattern}"))
+            .replace(
+                "is: '^[a-z]{1,20}$', like: about",
+                "is: '^[A-Za-z]{1,20}$', like: about",
+            );
+        assert_eq!(mistakes(&file), Vec::<String>::new(), "as a question");
+        let told = mistakes(&file.replace("with: {doc: clock}", "with: {doc: SetClock}"));
+        assert!(
+            told.iter().any(|line| line.contains("gives an order")),
+            "{ask}: {told:#?}"
+        );
+    }
+    refused(
+        "{get: \"/v1/ask?what={doc}\"",
+        "{post: \"/v1/ask?what={doc}\", xml: \"<e:Body><e:SetClock>1</e:SetClock></e:Body>\"",
+        "",
+        "gives an order",
+    );
+}
+
+#[test]
+fn rule_12_a_line_that_would_be_two_requests() {
+    for sign in ["\\r\\nGET /v1/restart", "\\t", "\\u00e9", " ", "@192.0.2.9"] {
+        refused(
+            "lens={channel}\"",
+            &format!("lens={{channel}}{sign}\""),
+            "api.requests.picture",
+            "no line of a request may hold",
+        );
+        refused(
+            "/lens{channel}/full",
+            &format!("/lens{{channel}}/full{sign}"),
+            "streams.main[0]",
+            "a sign that no address may hold",
+        );
+    }
+    refused(
+        "answers: json",
+        "answers: json\n    plain: ';'",
+        "api.dialect",
+        "always encoded",
+    );
+}
+
+#[test]
+fn the_page_of_a_device_is_on_the_device() {
+    for path in [
+        "https://192.0.2.9/",
+        "//192.0.2.9/",
+        "@192.0.2.9/",
+        "/a b",
+        "",
+    ] {
+        refused(
+            "vendor: Acme",
+            &format!("vendor: Acme\npage: {{path: \"{path}\"}}"),
+            "page.path",
+            "on the device itself",
+        );
+    }
 }
 
 #[test]

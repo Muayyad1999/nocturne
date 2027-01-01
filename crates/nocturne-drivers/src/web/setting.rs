@@ -624,6 +624,29 @@ impl<D: Device> Visit<'_, D> {
         want: &Map<String, Value>,
         way: usize,
     ) -> Written {
+        let mut written = self.send(name, target, want, way).await;
+        // "Nothing was sent" and "it does not have it" are said of a device
+        // that is as it was. After the first of two requests it is not.
+        if written.sent > 0
+            && matches!(
+                written.outcome,
+                Outcome::NotAsked | Outcome::Absent | Outcome::Empty
+            )
+        {
+            let why = written.why.take().unwrap_or_default();
+            written.outcome = Outcome::Failed;
+            written.why = Some(format!("a part of it is written, and then: {why}"));
+        }
+        written
+    }
+
+    async fn send(
+        &mut self,
+        name: &str,
+        target: Target,
+        want: &Map<String, Value>,
+        way: usize,
+    ) -> Written {
         let make = self.make;
         let mut written = Written {
             outcome: Outcome::Empty,
@@ -718,8 +741,7 @@ impl<D: Device> Visit<'_, D> {
 
     pub(super) async fn order(&mut self, ask: Ask) -> Heard {
         self.forget();
-        self.device
-            .ask(super::ask::Question::Ours(ask), Purpose::Change)
+        self.ask(super::ask::Question::Ours(ask), Purpose::Change)
             .await
     }
 

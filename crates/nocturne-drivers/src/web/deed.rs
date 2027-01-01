@@ -227,7 +227,7 @@ impl<D: Device> Visit<'_, D> {
         if let Some(task) = task {
             ask.values.insert("task".into(), task.clone());
         }
-        let heard = self.device.ask(Question::Ours(ask), Purpose::Read).await;
+        let heard = self.ask(Question::Ours(ask), Purpose::Read).await;
         if heard.outcome != Outcome::Done {
             return Some(Progress::Unheard(heard));
         }
@@ -581,7 +581,7 @@ impl<D: Device> Visit<'_, D> {
             };
             acted.heard = match ready.start {
                 Question::Standard(standard) => self.standard(standard, Purpose::Use).await,
-                ours => self.device.ask(ours, Purpose::Use).await,
+                ours => self.ask(ours, Purpose::Use).await,
             };
             acted.stops_itself = way.stops_itself;
             acted.end = ready.end;
@@ -773,6 +773,15 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
     if host.is_empty() || !is_port || path.contains('@') {
         return None;
     }
+    // One family of cameras wants the login inside the path. It cannot be taken
+    // out there without spoiling the address, so the address is not taken.
+    let inside = path.split('?').next().unwrap_or(path).to_ascii_lowercase();
+    if ["password=", "passwd=", "pwd="]
+        .iter()
+        .any(|name| inside.contains(name))
+    {
+        return None;
+    }
     let path = path.split('#').next().unwrap_or(path);
     let (path, query) = match path.split_once('?') {
         Some((path, query)) => (path, Some(query)),
@@ -866,8 +875,13 @@ impl<D: Device> Visit<'_, D> {
         match &way.by {
             StreamBy::Address(template) => {
                 if let Some([Piece::Hole { name: "typed", .. }]) = pieces(template).as_deref() {
-                    let (address, held_login) = typed.and_then(without_login).ok_or_else(|| {
+                    let typed = typed.ok_or_else(|| {
                         no(&way.place, Word::NotAsked, "nobody typed an address for it")
+                    })?;
+                    let (address, held_login) = without_login(typed).ok_or_else(|| {
+                        let why = "what was typed is no address, or one in which a login stands \
+                                   where it cannot be taken out";
+                        no(&way.place, Word::NotAsked, why)
                     })?;
                     return Ok(From::Address {
                         address,

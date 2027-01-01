@@ -135,6 +135,9 @@ pub struct Visit<'v, D> {
     /// keeps a second list of accounts for it.
     pub standard_login: bool,
     heard: Vec<(Ask, Heard)>,
+    /// Lists of accounts whose login was refused during this visit: `true` is
+    /// the standard's own one.
+    refused: Vec<bool>,
 }
 
 impl<'v, D: Device> Visit<'v, D> {
@@ -145,7 +148,32 @@ impl<'v, D: Device> Visit<'v, D> {
             zone: None,
             standard_login: false,
             heard: Vec::new(),
+            refused: Vec::new(),
         }
+    }
+
+    /// The one door to the device. A topic is several questions, and a device
+    /// counts each of them as a try: after the first refusal the same login is
+    /// not offered again, or five readings lock the account for everybody.
+    /// What somebody does by hand goes out all the same: a dome must stop.
+    pub(super) async fn ask(&mut self, question: Question, purpose: Purpose) -> Heard {
+        let signs_in = match &question {
+            Question::Ours(ask) => self.make.request(&ask.name).is_none_or(|one| one.login),
+            Question::Standard(standard) => standard.login,
+        };
+        let list =
+            matches!(question, Question::Standard(_)) && self.make.api.login.own_onvif_accounts;
+        if signs_in && purpose != Purpose::Use && self.refused.contains(&list) {
+            return Heard::of(
+                Outcome::LoginRefused,
+                "the login was refused a moment ago and was not tried again",
+            );
+        }
+        let heard = self.device.ask(question, purpose).await;
+        if signs_in && heard.outcome == Outcome::LoginRefused {
+            self.refused.push(list);
+        }
+        heard
     }
 
     /// Asks one of the file's own questions, or takes the answer it gave
@@ -154,10 +182,7 @@ impl<'v, D: Device> Visit<'v, D> {
         if let Some((_, heard)) = self.heard.iter().find(|(asked, _)| *asked == ask) {
             return heard.clone();
         }
-        let heard = self
-            .device
-            .ask(Question::Ours(ask.clone()), Purpose::Read)
-            .await;
+        let heard = self.ask(Question::Ours(ask.clone()), Purpose::Read).await;
         if matches!(
             heard.outcome,
             Outcome::Done | Outcome::Empty | Outcome::Absent
@@ -182,7 +207,7 @@ impl<'v, D: Device> Visit<'v, D> {
         if let Some(shut) = self.standard_is_shut() {
             return shut;
         }
-        self.device.ask(Question::Standard(standard), purpose).await
+        self.ask(Question::Standard(standard), purpose).await
     }
 
     pub(super) fn spot<'n>(&self, root: &'n Node, target: Target) -> Spot<'n> {
@@ -346,10 +371,7 @@ impl<'v, D: Device> Visit<'v, D> {
                 let mut number = None;
                 for name in [open, start].into_iter().flatten() {
                     ask.name.clone_from(name);
-                    let heard = self
-                        .device
-                        .ask(Question::Ours(ask.clone()), Purpose::Read)
-                        .await;
+                    let heard = self.ask(Question::Ours(ask.clone()), Purpose::Read).await;
                     if heard.outcome != Outcome::Done {
                         if number.is_some() {
                             self.close(close.as_ref(), &ask).await;
@@ -383,6 +405,7 @@ impl<'v, D: Device> Visit<'v, D> {
 
         let mut all: Vec<Map<String, Value>> = Vec::new();
         let mut first: Option<Map<String, Value>> = None;
+        let mut before: Vec<Map<String, Value>> = Vec::new();
         let mut last = Heard::of(Outcome::Empty, "");
         let mut offset = 0;
         let mut cut = false;
@@ -391,9 +414,7 @@ impl<'v, D: Device> Visit<'v, D> {
                 ask.values.insert("offset".into(), Value::from(offset));
             }
             let heard = if several {
-                self.device
-                    .ask(Question::Ours(ask.clone()), Purpose::Read)
-                    .await
+                self.ask(Question::Ours(ask.clone()), Purpose::Read).await
             } else {
                 self.read(ask.clone()).await
             };
@@ -407,7 +428,10 @@ impl<'v, D: Device> Visit<'v, D> {
             }
             let tree = self.make.without_secrets(&heard.tree);
             let (found, count) = row.read(&self.spot(&tree, target), zone);
-            let again = page > 0 && !found.is_empty() && found.first() == first.as_ref();
+            // From the start again, or the last page for ever.
+            let again = page > 0
+                && !found.is_empty()
+                && (found.first() == first.as_ref() || found == before);
             last = heard;
             if again {
                 break;
@@ -416,6 +440,9 @@ impl<'v, D: Device> Visit<'v, D> {
                 first = found.first().cloned();
             }
             offset += count;
+            if several {
+                before.clone_from(&found);
+            }
             all.extend(found);
             let more = several
                 && count > 0
@@ -442,7 +469,7 @@ impl<'v, D: Device> Visit<'v, D> {
         if let Some(close) = close {
             let mut ask = ask.clone();
             ask.name.clone_from(close);
-            let _ = self.device.ask(Question::Ours(ask), Purpose::Read).await;
+            let _ = self.ask(Question::Ours(ask), Purpose::Read).await;
         }
     }
 
@@ -805,6 +832,16 @@ pub(super) fn plain_rows(tree: &Node, topic: &Topic) -> Vec<Map<String, Value>> 
 }
 
 fn common_rows(topic: &Topic, read: &Read, tree: &Node) -> Vec<Map<String, Value>> {
+    let mut rows = mapped_rows(topic, read, tree);
+    for row in &mut rows {
+        for (name, value) in &read.set {
+            row.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    rows
+}
+
+fn mapped_rows(topic: &Topic, read: &Read, tree: &Node) -> Vec<Map<String, Value>> {
     if read.map.is_empty() {
         return plain_rows(tree, topic);
     }

@@ -497,6 +497,36 @@ fn an_error_inside_a_good_answer_is_an_error() {
         judge("dahua_camera", "model", "Error\nNo such thing").outcome,
         Outcome::Failed
     );
+    // A refusal is not kept as a film of fourteen bytes.
+    let dahua = make("dahua_camera");
+    for (kind, body, outcome) in [
+        ("application/octet-stream", "DHAV and so on", Outcome::Done),
+        (
+            "application/octet-stream",
+            "Error\r\nBad Request!",
+            Outcome::Failed,
+        ),
+        ("TEXT/plain", "Error\r\nBad Request!", Outcome::Failed),
+        (
+            "application/json",
+            r#"{"error": {"code": 1}}"#,
+            Outcome::Unknown,
+        ),
+        ("", r#" {"error": {"code": 1}}"#, Outcome::Unknown),
+        ("video/mp4", "<html>Login</html>", Outcome::Unknown),
+    ] {
+        let heard = dahua.judge(
+            dahua.request("fetch").expect("a request for film"),
+            &Reply {
+                status: 200,
+                kind,
+                body: body.as_bytes(),
+            },
+        );
+        assert_eq!(heard.outcome, outcome, "{kind} {body}");
+    }
+    let dahua = judge("dahua_camera", "set_config", "Error\nBad Request!");
+    assert_eq!(dahua.outcome, Outcome::Failed);
     // Neither success nor an error: nobody knows.
     assert_eq!(
         judge("dahua_camera", "set_config", "<html>Welcome</html>").outcome,
@@ -1043,6 +1073,14 @@ fn a_device_that_repeats_a_password_is_not_believed_into_a_message() {
     let told = rendered.without_secrets(&echo);
     assert!(!told.contains("12345678-new"), "{told}");
     assert!(!told.contains("MTIzNDU2NzgtbmV3"), "{told}");
+    // A server that writes its percent signs small.
+    let mut know = bench.know.clone();
+    know.secrets.0.insert("new".into(), "Pa=Ss/Öl".into());
+    let rendered = make.render(Purpose::Change, &ask, &know).expect("written");
+    for spelling in ["Pa=Ss/Öl", "Pa%3DSs%2F%C3%96l", "Pa%3dSs%2f%c3%96l"] {
+        let told = rendered.without_secrets(&format!("bad {spelling}!"));
+        assert!(!told.contains("Ss"), "{told}");
+    }
 
     // And what it repeats under a name that is on the list is no reason of a
     // refusal, whether it came in fields or as a sentence.
@@ -1155,6 +1193,41 @@ fn a_recorder_that_gives_its_first_page_for_ever_is_asked_twice() {
             .contains("Begin=1798156800&End=1798239600&Limit=100&Offset=0")
     );
     assert!(bench.sent[1].1.contains("Offset=2"));
+}
+
+#[test]
+fn a_device_that_stays_on_its_last_page_is_not_asked_for_ever() {
+    let make = make("dahua_camera");
+    let mut bench = Bench::new(make.clone());
+    for page in [page(0, 3), page(3, 2)] {
+        bench.answers("log_next", 200, &page);
+    }
+    bench.know.zone = Some(zone());
+    let mut visit = Visit::new(&make, &mut bench);
+    visit.zone = Some(zone());
+    let log = now(visit.topic("log", ONE, Some(&day())));
+    assert_eq!((log.rows.len(), log.cut), (5, false), "{log:?}");
+    assert_eq!(bench.count("log_next"), 3);
+    assert_eq!(bench.count("log_close"), 1);
+}
+
+#[test]
+fn what_a_file_says_of_every_row_is_said_of_the_standards_rows_too() {
+    let make = eye_with(&[(
+        "  clock:\n",
+        "  storage: [{onvif: GetUsers, map: {name: name}, set: {maker: Acme}}]\n  clock:\n",
+    )]);
+    let mut bench = Bench::new(make.clone());
+    bench
+        .common
+        .insert("GetUsers".into(), json!([{"name": "A"}, {"name": "B"}]));
+    let mut visit = Visit::new(&make, &mut bench);
+    visit.standard_login = true;
+    let reading = now(visit.topic("storage", ONE, None));
+    assert_eq!(
+        json!(reading.rows),
+        json!([{"name": "A", "maker": "Acme"}, {"name": "B", "maker": "Acme"}])
+    );
 }
 
 #[test]
@@ -1388,6 +1461,30 @@ fn the_second_step_waits_for_the_first() {
         (Outcome::Done, 2),
         "{written:?}"
     );
+
+    // The first is taken, and then the device cannot be read or lacks the
+    // second: nobody may take it for a device that is as it was.
+    for (status, body) in [(404, ""), (200, "")] {
+        let mut bench = Bench::new(make.clone());
+        let first = documented("uniview_camera", "get_thing", Some("/System/Time/SyncMode"))
+            .expect("the document");
+        bench.answers(
+            "get_thing",
+            200,
+            &String::from_utf8(first.body).expect("text"),
+        );
+        bench.answers("get_thing", status, body);
+        let mut visit = Visit::new(&make, &mut bench);
+        let written = now(visit.write("time.source", ONE, &wanted, 0));
+        assert_eq!(written.sent, 1, "{written:?}");
+        assert_eq!(written.outcome, Outcome::Failed, "{written:?}");
+        assert!(
+            written
+                .why
+                .expect("why")
+                .contains("a part of it is written")
+        );
+    }
 }
 
 // ----------------------------------------------------------- operations, uses
@@ -1453,6 +1550,96 @@ fn a_question_that_becomes_an_order_by_what_is_filled_in_is_not_written() {
         let told = write(order).expect_err(order).to_string();
         assert!(told.contains("none that this device type allows"), "{told}");
     }
+}
+
+#[test]
+fn no_value_leads_a_request_to_another_place() {
+    // A pattern written too wide, and a policy to match.
+    let make = eye_with(&[
+        ("/v1/ask?what={doc}", "/v1/{doc}/state?what=about"),
+        (r"/v1/(ask|list)\?what=[a-z]+", r"/v1/.+/state\?what=[a-z]+"),
+        ("is: '^[a-z]{1,20}$'", "is: '^(?s).{1,40}$'"),
+    ]);
+    let know = Bench::new(make.clone()).know;
+    let write = |doc: &str| make.render(Purpose::Read, &Ask::new("ask").with("doc", doc), &know);
+    assert_eq!(
+        write("lenses").expect("a question").line,
+        "/v1/lenses/state?what=about"
+    );
+    for value in [
+        "..",
+        ".",
+        "a/../..",
+        "a/./b",
+        "../restart",
+        "..\\restart",
+        "x?action=reboot",
+    ] {
+        assert!(write(value).is_err(), "{value}");
+    }
+    for value in [
+        "x?a=b",
+        "x&b=c",
+        "x\r\nGET /v1/restart HTTP/1.1",
+        "x#",
+        "é\0",
+    ] {
+        let line = write(value).expect(value).line;
+        assert!(
+            line.bytes().all(|sign| sign.is_ascii_graphic())
+                && line.matches('?').count() == 1
+                && !line.contains(['&', '#']),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn the_password_of_every_camera_is_asked_for_by_no_door() {
+    let make = eye_with(&[
+        (
+            "[{request: picture}]",
+            "[{request: picture, with: {doc: lenses}}]",
+        ),
+        (
+            "{get: \"/v1/picture?lens={channel}\"",
+            "{get: \"/v1/picture?action={doc}\"",
+        ),
+        (
+            r"'^GET /v1/picture\?lens=\d{1,4}$'",
+            r"'^GET /v1/picture\?action=[a-zA-Z]+$'",
+        ),
+        ("is: '^[a-z]{1,20}$'", "is: '^[A-Za-z]{1,20}$'"),
+    ]);
+    let know = Bench::new(make.clone()).know;
+    let write = |doc: &str| make.render(Purpose::Use, &Ask::new("picture").with("doc", doc), &know);
+    assert!(write("lenses").is_ok());
+    assert!(write("getCameraAll").is_err());
+}
+
+#[test]
+fn a_refused_login_is_not_offered_again() {
+    // One visit reads several things, and the device counts every try.
+    let make = make("uniview_camera");
+    let mut bench = Bench::new(make.clone());
+    let names: Vec<String> = make.api.requests.keys().cloned().collect();
+    for name in &names {
+        bench.answers(name, 401, "");
+    }
+    let mut visit = Visit::new(&make, &mut bench);
+    for topic in make.reads.keys() {
+        let reading = now(visit.topic(topic, ONE, None));
+        assert!(!reading.answered, "{topic}");
+    }
+    let setting = now(visit.setting("name.device", ONE));
+    assert_eq!(setting.word, Word::Refused);
+    let written = now(visit.write("name.device", ONE, &want("text", "Gate".into()), 0));
+    assert_eq!((written.outcome, written.sent), (Outcome::LoginRefused, 0));
+    // A dome that turns is stopped all the same.
+    let stopped = now(visit.act("stop", &wish(None, &[])));
+    assert!(stopped.way.is_some());
+    assert_eq!(bench.sent.len(), 2, "{:?}", bench.sent);
+    assert_eq!(bench.classes, [Class::Read, Class::Use]);
 }
 
 #[test]
@@ -1763,6 +1950,13 @@ fn the_login_never_stands_in_the_address_of_a_stream() {
         "file:///etc/passwd",
         "rtsp://a b/",
         "rtsp://a\r\nb/",
+        // A password with a sign nobody escaped, and a login in the path.
+        "rtsp://admin:pa/ss@192.0.2.9/live",
+        "rtsp://admin:12/34@192.0.2.9/live",
+        "rtsp://admin:pa?ss@192.0.2.9/live",
+        "rtsp://admin:pa#ss@192.0.2.9/live",
+        "rtsp://192.0.2.9:554/user=admin&password=x&channel=1&stream=0.sdp",
+        "rtsp://192.0.2.9:554/user=admin_password=x_channel=1_stream=0.sdp?real",
     ] {
         assert_eq!(without_login(none), None, "{none}");
     }
@@ -1808,6 +2002,10 @@ fn an_address_somebody_typed_is_taken_as_it_is() {
             held_login: true
         }
     );
+    let spoilt = now(visit.stream("main", 1, Some("rtsp://u:p/w@192.0.2.50/h264"), 0))
+        .expect_err("half of a password would stand in it");
+    assert!(!spoilt.why.contains("p/w"), "{spoilt:?}");
+    assert!(spoilt.why.contains("typed"), "{spoilt:?}");
     assert_eq!(
         now(visit.stream("light", 1, None, 0))
             .expect_err("nobody typed one")
