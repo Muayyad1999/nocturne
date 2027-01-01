@@ -147,6 +147,33 @@ pub struct Case<'a> {
     pub shared: bool,
     /// The managed device behind each MAC that is one.
     pub owners: &'a BTreeMap<String, Owner>,
+    /// Which entries of the inventory are one and the same device.
+    pub same: &'a Same,
+}
+
+/// The entries of the inventory that are one device, by its serial number.
+///
+/// A switch that somebody entered a second time, under its other address or
+/// its other name, has every one of its addresses twice. Calling that a clash
+/// sends a person to renumber a switch that works.
+#[derive(Clone, Debug, Default)]
+pub struct Same(BTreeMap<String, String>);
+
+impl Same {
+    fn of(serials: &BTreeMap<String, String>) -> Same {
+        let mut first: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut same = BTreeMap::new();
+        for (device_id, serial) in serials {
+            let stands_for = *first.entry(serial).or_insert(device_id);
+            same.insert(device_id.clone(), stands_for.to_string());
+        }
+        Same(same)
+    }
+
+    /// The entry that stands for all of them.
+    fn one<'s>(&'s self, device_id: &'s str) -> &'s str {
+        self.0.get(device_id).map_or(device_id, String::as_str)
+    }
 }
 
 /// Who a MAC stands for: several MACs may be one device, or one group.
@@ -193,7 +220,7 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
             return Some(if shared {
                 Who::Group
             } else {
-                Who::Device(device_id.to_string())
+                Who::Device(case.same.one(device_id).to_string())
             });
         }
         if is_virtual(mac) {
@@ -205,7 +232,7 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
             // second host. A device with a single address of its own cannot be
             // doing that: it has moved here, and its own table is not read yet.
             Some(owner) if !owner.has_address && owner.addresses > 1 => None,
-            Some(owner) => Some(Who::Device(owner.device_id.clone())),
+            Some(owner) => Some(Who::Device(case.same.one(&owner.device_id).to_string())),
             None if mac.is_empty() => None,
             None => Some(Who::Mac(mac.to_string())),
         }
@@ -360,7 +387,7 @@ fn two_configured(
     let devices_of = |sightings: &[&Observation]| -> usize {
         sightings
             .iter()
-            .map(|sighting| sighting.device_id.as_str())
+            .map(|sighting| case.same.one(&sighting.device_id))
             .collect::<BTreeSet<_>>()
             .len()
     };
@@ -381,15 +408,30 @@ fn two_configured(
         .copied()
         .filter(|one| {
             !configured.iter().any(|other| {
-                other.device_id != one.device_id
+                case.same.one(&other.device_id) != case.same.one(&one.device_id)
                     && one.last_seen + window < other.first_seen
                     && only_one_answers(case.sightings, other, one)
             })
         })
         .collect();
     (devices_of(&standing) >= 2).then(|| {
+        // Of a device that was entered twice the entry read last speaks.
+        let mut entry_of: BTreeMap<&str, &Observation> = BTreeMap::new();
+        for sighting in &standing {
+            let best = entry_of
+                .entry(case.same.one(&sighting.device_id))
+                .or_insert(sighting);
+            if sighting.last_seen > best.last_seen {
+                *best = sighting;
+            }
+        }
         standing
             .iter()
+            .filter(|sighting| {
+                entry_of
+                    .get(case.same.one(&sighting.device_id))
+                    .is_none_or(|best| best.device_id == sighting.device_id)
+            })
             .map(|sighting| Side::of(sighting, case.address))
             .collect()
     })
@@ -473,25 +515,74 @@ fn back_and_forth(table: &[(&Stay, Who)], window: i64) -> Option<Back> {
 
 /// The disputes of some addresses, by namespace and address.
 #[derive(Clone, Debug, Default)]
-pub struct Disputes(BTreeMap<(String, String), Dispute>);
+pub struct Disputes {
+    of: BTreeMap<(String, String), Dispute>,
+    /// What looked like one and is a device that was entered twice, by
+    /// namespace and serial number.
+    twice: BTreeMap<(String, String), Twice>,
+}
+
+/// One device with more than one entry in the inventory.
+#[derive(Clone, Debug, Default)]
+struct Twice {
+    /// An address each entry has, by the id of the entry.
+    entries: BTreeMap<String, Observation>,
+}
 
 impl Disputes {
     pub fn get(&self, scope: &str, ip: &str) -> Option<&Dispute> {
-        self.0.get(&(scope.to_string(), ip.to_string()))
+        self.of.get(&(scope.to_string(), ip.to_string()))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Dispute> {
-        self.0.values()
+        self.of.values()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.of.is_empty()
+    }
+
+    /// Note the entries of one device that have this address configured.
+    fn note_twice(
+        &mut self,
+        scope: &str,
+        sightings: &[Observation],
+        serials: &BTreeMap<String, String>,
+    ) {
+        let mut by_serial: BTreeMap<&String, BTreeMap<&String, &Observation>> = BTreeMap::new();
+        for sighting in sightings {
+            if sighting.kind == ObservationKind::Interface
+                && let Some(serial) = serials.get(&sighting.device_id)
+            {
+                by_serial
+                    .entry(serial)
+                    .or_default()
+                    .insert(&sighting.device_id, sighting);
+            }
+        }
+        for (serial, entries) in by_serial {
+            if entries.len() < 2 {
+                continue;
+            }
+            let twice = self
+                .twice
+                .entry((scope.to_string(), serial.clone()))
+                .or_default();
+            for (device_id, sighting) in entries {
+                twice
+                    .entries
+                    .entry(device_id.clone())
+                    .or_insert_with(|| sighting.clone());
+            }
+        }
     }
 }
 
 /// Judge the addresses of a span, every one that more than one holder has
 /// been seen on.
-pub fn disputes(store: &Store, settings: &Settings, span: Span<'_>) -> AppResult<Disputes> {
+pub fn disputes(app: &App, settings: &Settings, span: Span<'_>) -> AppResult<Disputes> {
+    let store = app.store();
+    let mut serials = identity::Serials::new(app);
     let mut found = Disputes::default();
     let Some(newest) = holders::newest_reading(store)? else {
         return Ok(found);
@@ -515,16 +606,23 @@ pub fn disputes(store: &Store, settings: &Settings, span: Span<'_>) -> AppResult
                 owners.insert(mac, owner);
             }
         }
+        let numbers = serials.of(sightings
+            .iter()
+            .filter(|sighting| sighting.kind == ObservationKind::Interface)
+            .map(|sighting| &sighting.device_id)
+            .chain(owners.values().map(|owner| &owner.device_id)))?;
+        found.note_twice(&scope, &sightings, &numbers);
         let case = Case {
             address: &address,
             sightings: &sightings,
             stays: &stays,
             shared: taken::is_shared(store, &scope, &address)?,
             owners: &owners,
+            same: &Same::of(&numbers),
         };
         if let Some(mut dispute) = judge(settings, &case) {
             dispute.scope = scope.clone();
-            found.0.insert((scope, address.text.clone()), dispute);
+            found.of.insert((scope, address.text.clone()), dispute);
         }
     }
     Ok(found)
@@ -656,6 +754,55 @@ fn conflict_of(store: &Store, entries: &[Entry], dispute: &Dispute) -> AppResult
     })
 }
 
+/// "AS1, AS2 and Block A".
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// What is said instead of a conflict where two entries are one device: that,
+/// and which entries they are. One finding a device, however many of its
+/// addresses they share.
+fn entered_twice(entries: &[Entry], disputes: &Disputes) -> Vec<Conflict> {
+    disputes
+        .twice
+        .iter()
+        .map(|((scope, serial), twice)| {
+            let mut sightings: Vec<&Observation> = twice.entries.values().collect();
+            sightings.sort_by(|a, b| a.device.cmp(&b.device));
+            let names: Vec<&str> = sightings
+                .iter()
+                .map(|sighting| sighting.device.as_str())
+                .collect();
+            let called = listed(&names);
+            let first = sightings.first().and_then(|one| net::addr(&one.ip).ok());
+            Conflict {
+                prefix_id: first
+                    .and_then(|address| prefixes::containing(entries, scope, &address))
+                    .map(|entry| entry.prefix.id.clone()),
+                detail: format!(
+                    "{called} are one device: {} report the serial number {serial}. The addresses \
+                     they share are no conflict; one of the entries is too many",
+                    if names.len() == 2 { "both" } else { "all" }
+                ),
+                involved: sightings
+                    .iter()
+                    .map(|sighting| Involved::observation(sighting))
+                    .collect(),
+                ..between_records(
+                    format!("ipam:entered_twice:{scope}:{serial}"),
+                    ConflictKind::EnteredTwice,
+                    scope,
+                    &called,
+                )
+            }
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------- every conflict
 
 /// Every conflict there is, those somebody has put aside among them.
@@ -695,9 +842,11 @@ fn between_records(id: String, kind: ConflictKind, scope: &str, subject: &str) -
 /// Look for every kind of conflict across the whole estate.
 pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Report> {
     let store = app.store();
+    let disputes = disputes(app, settings, Span::Everywhere)?;
     let mut report = Report {
-        conflicts: two_holders(store, settings, entries)?,
+        conflicts: two_holders(store, entries, &disputes)?,
     };
+    report.conflicts.extend(entered_twice(entries, &disputes));
 
     // ------------------------------------------------------ overlapping blocks
     for (index, entry) in entries.iter().enumerate() {
@@ -818,8 +967,8 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
     Ok(report)
 }
 
-fn two_holders(store: &Store, settings: &Settings, entries: &[Entry]) -> AppResult<Vec<Conflict>> {
-    disputes(store, settings, Span::Everywhere)?
+fn two_holders(store: &Store, entries: &[Entry], disputes: &Disputes) -> AppResult<Vec<Conflict>> {
+    disputes
         .iter()
         .map(|dispute| conflict_of(store, entries, dispute))
         .collect()
@@ -827,7 +976,8 @@ fn two_holders(store: &Store, settings: &Settings, entries: &[Entry]) -> AppResu
 
 /// The addresses with two holders, those that were put aside among them.
 pub fn duplicates(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Vec<Conflict>> {
-    let mut found = two_holders(app.store(), settings, entries)?;
+    let disputes = disputes(app, settings, Span::Everywhere)?;
+    let mut found = two_holders(app.store(), entries, &disputes)?;
     finish(app, &mut found)?;
     Ok(found)
 }
@@ -841,13 +991,12 @@ pub fn about(
     address: &Addr,
     record: Option<&AddressRecord>,
 ) -> AppResult<Vec<Conflict>> {
-    let store = app.store();
     let mut found = Vec::new();
-    if let Some(dispute) =
-        disputes(store, settings, Span::One(scope, address))?.get(scope, &address.text)
-    {
-        found.push(conflict_of(store, entries, dispute)?);
+    let disputes = disputes(app, settings, Span::One(scope, address))?;
+    if let Some(dispute) = disputes.get(scope, &address.text) {
+        found.push(conflict_of(app.store(), entries, dispute)?);
     }
+    found.extend(entered_twice(entries, &disputes));
     found.extend(record.and_then(|record| misfiled(entries, record)));
     finish(app, &mut found)?;
     Ok(found)
@@ -950,6 +1099,7 @@ fn parties(conflict: &Conflict) -> BTreeSet<String> {
         .iter()
         .filter_map(|side| match (&side.holder, side.kind.as_str()) {
             (Some(holder), _) => holder.mac.clone().or_else(|| holder.device_id.clone()),
+            (None, _) if conflict.kind == ConflictKind::EnteredTwice => side.device_id.clone(),
             // The records are what contradicts; the interfaces beside a wrong
             // gateway are only what was found instead, and one more of them is
             // no new conflict.
@@ -1123,6 +1273,16 @@ mod tests {
         shared: bool,
         owners: &BTreeMap<String, Owner>,
     ) -> Option<Dispute> {
+        judged_as(sightings, stays, shared, owners, &Same::default())
+    }
+
+    fn judged_as(
+        sightings: &[Observation],
+        stays: &[Stay],
+        shared: bool,
+        owners: &BTreeMap<String, Owner>,
+        same: &Same,
+    ) -> Option<Dispute> {
         judge(
             &Settings::default(),
             &Case {
@@ -1131,13 +1291,14 @@ mod tests {
                 stays,
                 shared,
                 owners,
+                same,
             },
         )
     }
 
-    /// With the owners the interfaces themselves tell of, as the store does.
-    fn judged(sightings: &[Observation], stays: &[Stay]) -> Option<Dispute> {
-        let owners: BTreeMap<String, Owner> = sightings
+    /// The owners the interfaces themselves tell of, as the store does.
+    fn owners(sightings: &[Observation]) -> BTreeMap<String, Owner> {
+        sightings
             .iter()
             .filter(|sighting| sighting.kind == ObservationKind::Interface)
             .map(|sighting| {
@@ -1152,8 +1313,11 @@ mod tests {
                     },
                 )
             })
-            .collect();
-        judged_with(sightings, stays, false, &owners)
+            .collect()
+    }
+
+    fn judged(sightings: &[Observation], stays: &[Stay]) -> Option<Dispute> {
+        judged_with(sightings, stays, false, &owners(sightings))
     }
 
     fn macs(dispute: &Dispute) -> Vec<&str> {
@@ -1313,6 +1477,58 @@ mod tests {
             ..two[1].clone()
         };
         assert_eq!(judged(&[two[0].clone(), shut], &[]), None);
+    }
+
+    #[test]
+    fn a_device_that_was_entered_twice_is_one_holder() {
+        let serials = |devices: &[(&str, &str)]| -> Same {
+            Same::of(
+                &devices
+                    .iter()
+                    .map(|(device, serial)| (device.to_string(), serial.to_string()))
+                    .collect(),
+            )
+        };
+        let twice = [
+            configured("SW1", "", -60, 50),
+            configured("SW1 again", "", -60, 60),
+        ];
+        let one = serials(&[("SW1", "FOC1"), ("SW1 again", "FOC1")]);
+        let judged = |sightings: &[Observation], same: &Same| {
+            judged_as(sightings, &[], false, &owners(sightings), same)
+        };
+        assert_eq!(judged(&twice, &one), None);
+        // Two numbers, or one that nobody knows, are two devices.
+        let two = serials(&[("SW1", "FOC1"), ("SW1 again", "FOC2")]);
+        assert!(judged(&twice, &two).is_some());
+        assert!(judged(&twice, &serials(&[("SW1", "FOC1")])).is_some());
+
+        // Somebody else with the address is a conflict, between two and not
+        // between three, and the entry read last speaks for the one.
+        let third = [&twice[..], &[configured("SW2", B, -60, 60)]].concat();
+        let dispute = judged(&third, &one).expect("a conflict");
+        let devices: BTreeSet<&str> = dispute
+            .sides
+            .iter()
+            .map(|side| side.stay.device_id.as_str())
+            .collect();
+        assert_eq!(devices, BTreeSet::from(["SW1 again", "SW2"]));
+
+        // Its own MAC in a neighbour's table is not a second holder either,
+        // whichever of the entries the other one was read from.
+        let heard = [configured("SW1", A, -60, 60), entry("R1", B, -60, 60)];
+        let own = BTreeMap::from([(
+            B.to_string(),
+            Owner {
+                device_id: "SW1 again".into(),
+                device: "SW1 again".into(),
+                interface: "Vlan10".into(),
+                has_address: true,
+                addresses: 2,
+            },
+        )]);
+        assert_eq!(judged_as(&heard, &[], false, &own, &one), None);
+        assert!(judged_as(&heard, &[], false, &own, &two).is_some());
     }
 
     #[test]

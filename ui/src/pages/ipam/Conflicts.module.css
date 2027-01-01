@@ -18,6 +18,10 @@
   background: var(--bg-1);
 }
 
+.card[data-tone='warn'] {
+  border-left-color: var(--warn);
+}
+
 .card[data-aside] {
   border-left-color: var(--line-strong);
 }
@@ -111,6 +115,11 @@
   border: 1px solid color-mix(in srgb, var(--crit) 35%, var(--line));
   border-radius: var(--radius-control);
   background: var(--crit-soft);
+}
+
+.note[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
+  background: var(--warn-soft);
 }
 
 .note[data-aside] {

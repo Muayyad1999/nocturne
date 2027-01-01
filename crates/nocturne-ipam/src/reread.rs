@@ -297,7 +297,15 @@ enum Answer {
 
 async fn ask(ctx: &JobCtx, question: &Question) -> Answer {
     ctx.status(format!("Reading {}", question.device));
-    let snapshot = match collect::run(ctx.app(), &question.device_id, &question.kinds).await {
+    let mut kinds = question.kinds.clone();
+    if inventory::state_of(ctx.app(), &question.device_id).is_ok_and(|state| state.facts.is_none())
+    {
+        // Its serial number tells a device that was entered twice from two
+        // devices with one address. It never changes, so once is enough, and
+        // no address is missing without it.
+        kinds.push(Kind::Facts);
+    }
+    let snapshot = match collect::run(ctx.app(), &question.device_id, &kinds).await {
         Ok(snapshot) => snapshot,
         Err(err) => {
             ctx.device(
