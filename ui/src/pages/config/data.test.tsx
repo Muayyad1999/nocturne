@@ -8,14 +8,18 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  useClearIntended,
   useCompare,
   useConfigText,
   useCoverage,
   useDeleteVersions,
   useDiff,
+  useDrift,
   useHistory,
+  useIntended,
   usePin,
   useRefreshAfterBackups,
+  useSetIntended,
   useUnsavedLines,
   useVersion,
 } from './data';
@@ -194,6 +198,33 @@ describe('secrets in clear', () => {
     act(() => remove());
     await wait(500);
     expect(engine.calls.slice(before).map(([method]) => method)).toEqual(['config.delete', 'config.versions']);
+  });
+
+  it('are not read again because the intended configuration was set or cleared', async () => {
+    let set: () => void = () => undefined;
+    let clear: () => void = () => undefined;
+    await show(() => {
+      texts();
+      useIntended('d1');
+      useDrift('d1', true);
+      const [setting, clearing] = [useSetIntended(), useClearIntended()];
+      set = () => setting.mutate({ device_id: 'd1', text: 'hostname SW1', exact: false });
+      clear = () => clearing.mutate({ device_id: 'd1' });
+    });
+    for (const [write, method] of [
+      [() => set(), 'config.intended.set'],
+      [() => clear(), 'config.intended.clear'],
+    ] as const) {
+      const before = engine.calls.length;
+      act(write);
+      await wait(500);
+      // What it is about is read again, and nothing else.
+      expect(engine.calls.slice(before).map(([called]) => called)).toEqual([
+        method,
+        'config.intended.get',
+        'config.drift',
+      ]);
+    }
   });
 
   it('are not read again because the version was pinned', async () => {

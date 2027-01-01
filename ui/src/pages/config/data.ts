@@ -370,16 +370,22 @@ export function useDeleteVersions() {
   });
 }
 
+/**
+ * What another intended configuration changes: itself, and how far the device is
+ * from it. No stored text, which in clear would be read and recorded once more.
+ */
+const INTENDED = ['config.intended.get', 'config.drift'];
+
 export function useSetIntended() {
   return useRpcMutation<IntendedView, { device_id: string; text: string; exact: boolean }>(
     'config.intended.set',
-    { invalidates: ['config.'], successToast: 'Intended configuration saved' },
+    { invalidates: INTENDED, successToast: 'Intended configuration saved' },
   );
 }
 
 export function useClearIntended() {
   return useRpcMutation<{ cleared: boolean }, { device_id: string }>('config.intended.clear', {
-    invalidates: ['config.'],
+    invalidates: INTENDED,
   });
 }
 
