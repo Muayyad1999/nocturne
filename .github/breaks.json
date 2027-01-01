@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a host missing from a recap that is there has failed",
+  "file": "crates/nocturne-automation/src/ansible.rs",
+  "old": "let died = died.filter(|_| recap.is_empty());",
+  "new": "let died = died.filter(|_| recap.len() < usize::MAX);",
+  "test": "cargo test -p nocturne-automation --test ansible"
+ },
+ {
+  "name": "who was being read is said not to have been asked",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "noted.lock().insert(id.clone());",
+  "new": "let _ = (&noted, id.clone());\n                        if id.is_empty() {\n                            noted.lock().insert(id.clone());\n                        }",
+  "test": "cargo test -p nocturne-app --lib -- collect::"
+ }
+]
