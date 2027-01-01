@@ -202,6 +202,16 @@ mod tests {
                 "the revert test on TOWER-A wlan1 no longer counts: it runs 7.16 now, and 7.14 was tested"
             )
         );
+        // Of several that are over it is the latest that says why, in
+        // whatever order they come.
+        let over = |at: i64, because: &str| json!({"kind": "guard", "at": at, "valid": false, "invalid_because": because});
+        for order in [[0, 1], [1, 0]] {
+            let both = [over(1, "the account changed"), over(2, "it was exchanged")];
+            assert_eq!(
+                second(json!(order.map(|at| &both[at]))),
+                says("the revert test on TOWER-A wlan1 no longer counts: it was exchanged")
+            );
+        }
         // One the engine says nothing of is not one it vouches for.
         let unsaid =
             json!([{"kind": "guard", "at": 1, "stages": {"frame": true, "real_line": true}}]);

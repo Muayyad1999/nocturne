@@ -421,13 +421,22 @@ async fn a_type_that_was_found_counts_only_where_nobody_chose_one() {
 #[tokio::test(start_paused = true)]
 async fn the_monitors_word_on_a_device_counts_where_it_is_the_later() {
     let net = Net::start().await;
-    let [read_since, failed, held, not_watched] = [
+    let [read_since, failed, held, not_watched, put_in, taken_out] = [
         net.device("1").await,
         net.device("2").await,
         net.device("3").await,
         net.device("4").await,
+        net.device("5").await,
+        net.device("6").await,
     ];
-    for device in [&failed, &held, &not_watched, &read_since] {
+    for device in [
+        &failed,
+        &held,
+        &not_watched,
+        &read_since,
+        &put_in,
+        &taken_out,
+    ] {
         net.read_radios(device, &[master("wlan1", A)]).await;
     }
     let entry = |device: &str, state: &str, at: Value, error: Value| json!({"device_id": device, "state": state, "at": at, "unverified": true, "error": error});
@@ -444,6 +453,10 @@ async fn the_monitors_word_on_a_device_counts_where_it_is_the_later() {
                 json!("a channel change is running"),
             ),
             entry(&not_watched, "never", Value::Null, Value::Null),
+            // It had no radio when the monitor last looked, and has one now;
+            // and the other way round.
+            entry(&put_in, "no_radio", json!(1), Value::Null),
+            entry(&taken_out, "no_radio", json!(later), Value::Null),
         ],
     );
     let page = net.list().await;
@@ -466,6 +479,8 @@ async fn the_monitors_word_on_a_device_counts_where_it_is_the_later() {
             ("failed", &json!("no answer"), &json!(true)),
             ("held", &json!("a channel change is running"), &json!(true)),
             ("ok", &Value::Null, &json!(false)),
+            ("ok", &Value::Null, &json!(false)),
+            ("no_radio", &Value::Null, &json!(true)),
         ]
     );
     assert!(

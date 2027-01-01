@@ -568,17 +568,30 @@ async fn a_master_that_is_not_read_any_more_does_not_hide_where_its_slave_follow
 #[tokio::test(start_paused = true)]
 async fn a_slave_whose_peers_alone_are_read_does_not_say_which_channel_it_is_on() {
     let net = Net::start().await;
-    let pair = net.pair("TOWER-A", "HOUSE-7").await;
-    net.tuned(&pair, 5745, "5745").await;
-    // It names its master again and again, and its own channel is as old as
-    // the read before that one moved.
-    for _ in 0..4 {
-        net.read_peers(&pair.slave, &[peer("wlan1", A, "TOWER")])
-            .await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    // Its own channel was read before its master moved. Since then it names
+    // that one again and again, and says nothing of the channel.
+    net.read_radios(&house, &[slave("wlan1", B, A)]).await;
+    let moved = json!({"frequency_mhz": 5745, "configured_frequency": "5745"});
+    net.read_radios(&tower, &[with(master("wlan1", A), moved)])
+        .await;
+    let named = async || {
+        for _ in 0..4 {
+            net.read_peers(&house, &[peer("wlan1", A, "TOWER")]).await;
+        }
+    };
+    named().await;
+    let ends = json!([
+        {"device_id": tower, "interface": "wlan1"},
+        {"device_id": house, "interface": "wlan1"},
+    ]);
+    let link = net.call("radio.link.save", json!({"ends": ends})).await;
+    for _ in 0..2 {
+        assert_eq!(net.links().await[0]["frequency_mhz"], 5745);
+        assert_eq!(net.history(&link).await.len(), 1);
+        named().await;
     }
-    let row = net.links().await.remove(0);
-    assert_eq!(row["frequency_mhz"], 5745);
-    assert_eq!(net.history(&row).await.len(), 2, "and no way back");
 }
 
 #[tokio::test(start_paused = true)]

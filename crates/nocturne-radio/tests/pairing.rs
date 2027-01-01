@@ -986,6 +986,34 @@ async fn a_renamed_interface_is_followed_by_its_address() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_link_goes_by_the_names_its_two_ends_have_now() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let read = async |name: &str| {
+        net.read(&tower, &[master("wlan1", A)], &[peer("wlan1", B, name)])
+            .await;
+    };
+    for _ in 0..3 {
+        read("house").await;
+    }
+    assert_eq!(net.link().await["name"], "TOWER-A – house");
+    // Whoever runs the other radio calls it something else by now.
+    read("house 7").await;
+    assert_eq!(net.link().await["name"], "TOWER-A – house 7");
+    net.call("devices.update", json!({"id": tower, "name": "NORTH HILL"}))
+        .await;
+    assert_eq!(net.link().await["name"], "NORTH HILL – house 7");
+    // It leaves the inventory by the name it had at the end.
+    net.call("devices.delete", json!({"ids": [tower]})).await;
+    let left = net.link().await;
+    assert_eq!(left["name"], "NORTH HILL – house 7");
+    assert_eq!(
+        sentences(&left["held_by"]),
+        ["NORTH HILL is no longer in the inventory"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_device_that_leaves_the_inventory_holds_its_link_and_can_come_back() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
