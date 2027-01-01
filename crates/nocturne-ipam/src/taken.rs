@@ -835,10 +835,7 @@ pub fn refresh(app: &App, device_ids: &[String]) -> AppResult<bool> {
         }
         let (_, text) = store.config_get(version.id)?;
         let claims = read(&ConfigTree::parse(&text, syntax), syntax).unwrap_or_default();
-        let scope = match &device.lab {
-            Some(lab) => format!("lab:{}", lab.lab_id),
-            None => String::new(),
-        };
+        let scope = collected::scope_of(device);
         store.transaction(|tx| {
             tx.execute(
                 "DELETE FROM ipam_claim WHERE device_id = ?1",

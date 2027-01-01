@@ -216,12 +216,7 @@ async fn insights_said_it(app: &App, conflict: &Conflict) -> bool {
 /// The namespace a device of the inventory lives in.
 fn scope_of(app: &App, device_id: &str) -> Option<String> {
     let device = inventory::get(app, device_id).ok()?;
-    Some(
-        device
-            .lab
-            .map(|lab| crate::labs::scope_of(&lab.lab_id))
-            .unwrap_or_default(),
-    )
+    Some(crate::collected::scope_of(&device))
 }
 
 async fn raise(app: &App, conflict: &Conflict) -> AppResult<()> {
