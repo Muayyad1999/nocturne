@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
+import type { BackupResult } from '@/api/types/config';
 import type {
   CollectRunParams,
   CollectRunResult,
@@ -53,9 +54,10 @@ export function describeOutcome(job: Job): { title: string; detail?: string; fai
   if (devices.length === 0) {
     return { title: job.error ?? 'Nothing was collected', failed: true };
   }
-  if (failed === devices.length) {
+  // One whose platform has nothing of what was asked for was not read either.
+  if (failed > 0 && devices.every((device) => device.error || device.collected.length === 0)) {
     return {
-      title: `Could not collect from ${failed === 1 ? devices[0]?.name : `${formatCount(failed)} devices`}`,
+      title: `Could not collect from ${failed === 1 ? devices.find((device) => device.error)?.name : `${formatCount(failed)} devices`}`,
       detail: devices.find((device) => device.error)?.error ?? undefined,
       failed: true,
     };
@@ -63,7 +65,7 @@ export function describeOutcome(job: Job): { title: string; detail?: string; fai
   const read = devices.length - failed;
   const title = `Collected from ${read === 1 ? devices.find((device) => !device.error)?.name : `${formatCount(read)} devices`}`;
   const notes: string[] = [];
-  if (failed > 0) notes.push(`${formatCount(failed)} could not be reached`);
+  if (failed > 0) notes.push(`${formatCount(failed)} could not be read`);
   if (unreadable.length > 0) {
     const kinds = [...new Set(unreadable.map((problem) => KIND_LABEL[problem.kind]))];
     notes.push(`${kinds.join(', ')} could not be read`);
@@ -150,9 +152,9 @@ export function useBackup(): DeviceJob {
     reported.current = data.id;
     if (data.state === 'cancelled') toast.info('Backup cancelled');
     else if (data.state === 'failed') {
-      // One that failed for every device did finish, and saved nothing. One
-      // the vault was locked under failed for some, and did not finish.
-      const nothing = data.failed?.length && data.failed.length >= data.device_ids.length;
+      // One that worked for no device did finish, and saved nothing. One the
+      // vault was locked under saved some, and did not finish.
+      const nothing = (data.result as Partial<BackupResult> | undefined)?.backed_up === 0;
       const title = nothing ? 'Nothing was backed up' : 'The backup did not finish';
       toast.warning(title, { description: data.error ?? undefined });
     } else if (data.failed?.length) toast.warning(data.title, { description: data.message });

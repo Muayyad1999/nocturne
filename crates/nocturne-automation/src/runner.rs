@@ -141,7 +141,7 @@ pub fn fan_out_then(
                                     busy.run_name,
                                     (state.now_ms() - busy.since).max(0) / 1000
                                 );
-                                ctx.device(&device.id, "warn", reason.clone());
+                                ctx.skipped(&device.id, reason.clone());
                                 return Ok(DeviceResult {
                                     device_id: device.id.clone(),
                                     name: device.name.clone(),

@@ -396,6 +396,47 @@ exit 4
         assert_eq!(job.result.expect("the tally is kept")["unreached"], 1);
     }
 
+    /// A playbook Ansible cannot read touches nothing, and says so by its exit
+    /// code only.
+    #[tokio::test]
+    async fn a_playbook_ansible_could_not_run_has_failed_for_every_device() {
+        let lab = lab(&["SW1"]).await;
+        let credential = credential(&lab, "s3cret-ansible-pw").await;
+        real_device(&lab, "SW-A", &credential).await;
+        let home = tempfile::tempdir().expect("a temporary directory");
+        let playbook = home.path().join("site.yml");
+        std::fs::write(&playbook, "- hosts: all\n  tasks: [\n").expect("a playbook file");
+        let script = script(
+            home.path(),
+            "#!/bin/sh\necho 'ERROR! Syntax Error while loading YAML.' >&2\nexit 4\n",
+        );
+        use_script(&lab, &script).await;
+        let started = lab
+            .app
+            .rpc(
+                "ansible.run",
+                // SW1 is in a lab, which Ansible does not reach.
+                json!({"playbook_path": playbook, "device_ids": ["SW1", "SW-A"]}),
+            )
+            .await
+            .expect("ansible.run");
+        let job = common::finished(&lab.app, &started).await;
+        assert_eq!(
+            (job.state, job.error.as_deref()),
+            (
+                nocturne_app::jobs::JobState::Failed,
+                Some("1 of 2 failed, 1 skipped; it worked for none")
+            )
+        );
+        let result = job.result.expect("the tally is kept");
+        let results = common::results(&lab.app, result["run_id"].as_str().unwrap()).await;
+        assert_eq!(common::state_of(&results, "SW1"), "skipped");
+        let of_a = results.iter().find(|result| result["name"] == "SW-A");
+        let error = of_a.expect("SW-A")["error"].as_str().expect("an error");
+        assert!(error.contains("exited with 4"), "{error}");
+        assert!(error.contains("not known"), "{error}");
+    }
+
     #[tokio::test]
     async fn credentials_reach_the_playbook_only_through_the_environment() {
         let lab = lab(&["SW1"]).await;

@@ -82,6 +82,7 @@ let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").d
 });
 // A device line of level `error` says that the job failed for that device (`Job.failed`); a step that went wrong is a `warn`.
 // Failed for every device: the job ends as `failed` ("all 6 failed"); for some: `succeeded`, "6 of 40 failed" — or `failed` when the vault was locked under it.
+// A device that was passed over (`ctx.skipped(&id, why)`, a `warn` line) is neither: where all the others failed the job has `failed`, where all were skipped it has `succeeded`.
 // Work that judges its devices itself (a change, whose `error` lines are steps) ends with `ctx.judged(failed, nothing_done, result)`: a change that holds on no device is a failed job, "rolled back: …".
 // Cancelled with something to show for it: `return ctx.cut_short(json!({ … }))` ends it as `cancelled` and keeps the result.
 return Ok(jobs::started(&job));                                                 // RPC result {job_id}; UI follows `jobs.changed` / `jobs.log`

@@ -290,6 +290,33 @@ async fn a_backup_in_which_nothing_was_backed_up_has_failed() {
     assert_eq!(result["failed"][0]["name"], "SW1");
 }
 
+/// A device that has no configuration to give was not backed up either.
+#[tokio::test]
+async fn a_backup_that_skipped_one_and_failed_for_the_rest_has_failed() {
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "devices.create",
+            json!({"name": "UPS", "address": "192.0.2.9", "transport": "none"}),
+        )
+        .await
+        .expect("a monitor-only device");
+    lab.fake("SW1").with(|state| {
+        (state.outputs).insert("show running-config".into(), String::new());
+    });
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (
+            JobState::Failed,
+            Some("1 of 2 failed, 1 skipped; it worked for none")
+        )
+    );
+    assert_eq!(job.failed, [lab.id("SW1")]);
+    let result = job.result.expect("the result is kept");
+    assert_eq!(result["skipped"][0]["name"], "UPS", "{result}");
+}
+
 /// The devices that need no stored password go on; the others are refused.
 #[tokio::test]
 async fn a_backup_the_vault_was_locked_under_is_no_success_and_says_why() {

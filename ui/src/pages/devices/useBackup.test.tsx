@@ -68,6 +68,21 @@ test('the same on the page of the configurations', async () => {
   expect(await said(useConfigBackup, allFailed)).toEqual([['error', 'Nothing was backed up', 'all 6 failed']]);
 });
 
+const skippedOne = {
+  state: 'failed',
+  error: '5 of 6 failed, 1 skipped; it worked for none',
+  failed: ids.slice(1),
+  result: { backed_up: 0, skipped: [{ device_id: 'sw1' }], failed: ids.slice(1) },
+};
+
+test('a backup that skipped one and failed for the rest saved nothing either', async () => {
+  expect(await said(useBackup, skippedOne)).toEqual([['warning', 'Nothing was backed up', skippedOne.error]]);
+});
+
+test('the same of one skipped on the page of the configurations', async () => {
+  expect(await said(useConfigBackup, skippedOne)).toEqual([['error', 'Nothing was backed up', skippedOne.error]]);
+});
+
 test('a backup that stopped half way is still one that did not finish', async () => {
   const stopped = { state: 'failed', error: 'the store is full', failed: [] };
   expect(await said(useBackup, stopped)).toEqual([['warning', 'The backup did not finish', 'the store is full']]);

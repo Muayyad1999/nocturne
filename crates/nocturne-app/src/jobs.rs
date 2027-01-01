@@ -149,6 +149,8 @@ impl JobSpec {
 
 struct Running {
     job: Job,
+    /// The devices there was nothing to do for: see [`JobCtx::skipped`].
+    skipped: HashSet<String>,
     /// How many of `job.failed` were refused because the vault is locked.
     locked_out: usize,
     /// The work ended early because it was cancelled, with a result all the same.
@@ -295,6 +297,18 @@ impl JobCtx {
         self.line(level, Some(device_id), message);
     }
 
+    /// A log line about a device the job passed over: it is not one it is for,
+    /// or somebody else is at work on it. No failure of the job's, and not
+    /// something it did either: where every other device failed, a job that
+    /// skipped this one worked for none.
+    pub fn skipped(&self, device_id: &str, message: impl Into<String>) {
+        let state = self.app.state::<JobsState>();
+        if let Some(entry) = state.running.lock().get_mut(&self.id) {
+            entry.skipped.insert(device_id.to_string());
+        }
+        self.line("warn", Some(device_id), message.into());
+    }
+
     /// Counted as the lines come and not from the log, which loses its middle.
     fn count_failed(&self, device_id: &str, message: &str) {
         let state = self.app.state::<JobsState>();
@@ -426,6 +440,7 @@ where
         job.id.clone(),
         Running {
             job: job.clone(),
+            skipped: HashSet::new(),
             locked_out: 0,
             cut_short: false,
             nothing_done: None,
@@ -476,14 +491,17 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
             job.result = (!result.is_null()).then_some(result);
             let asked: HashSet<&String> = job.device_ids.iter().collect();
             let failed = (job.failed.iter().filter(|id| asked.contains(id))).count();
+            let skipped = (asked.iter())
+                .filter(|id| entry.skipped.contains(**id) && !job.failed.contains(id))
+                .count();
             if let Some(reason) = entry.nothing_done.take() {
                 job.state = JobState::Failed;
                 job.error = Some(reason);
-            } else if failed > 0 && failed == asked.len() {
+            } else if failed > 0 && failed + skipped == asked.len() {
                 // The work ran to its end and did nothing. Schedules, tasks
                 // and triggers go by this word.
                 job.state = JobState::Failed;
-                job.error = Some(nothing_worked(job, failed, entry.locked_out));
+                job.error = Some(nothing_worked(job, failed, skipped, entry.locked_out));
             } else if entry.locked_out > 0 {
                 // Stopped half way, by one thing that has nothing to do with
                 // the devices: whoever unlocks the vault has to start it again.
@@ -516,9 +534,14 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
     app.publish("jobs.changed", &summary(job));
 }
 
-/// The error of a job that failed for every device it was for. With one
-/// device that is what went wrong with it, in its own words.
-fn nothing_worked(job: &Job, failed: usize, locked_out: usize) -> String {
+/// The error of a job that worked for no device. With one device that is what
+/// went wrong with it, in its own words.
+fn nothing_worked(job: &Job, failed: usize, skipped: usize, locked_out: usize) -> String {
+    if skipped > 0 {
+        let asked = failed + skipped;
+        let how_many = format!("{failed} of {asked} failed, {skipped} skipped; it worked for none");
+        return behind_the_lock(how_many, failed, locked_out);
+    }
     let only = match failed {
         1 => job.log.iter().rev().find(|line| {
             line.level == "error" && line.device_id.as_ref() == job.device_ids.first()
@@ -918,6 +941,55 @@ mod tests {
         // A job over addresses has no devices to have failed for.
         let sweep = run_over(&app, "probe.sweep", 0, 0).await;
         assert_eq!((sweep.state, sweep.error), (JobState::Succeeded, None));
+    }
+
+    /// A job that worked for nobody has failed, and one it had no business with
+    /// does not change that.
+    #[tokio::test]
+    async fn a_job_that_failed_for_all_it_did_not_skip_has_failed() {
+        let app = app();
+        let run = |failing: usize, skipping: usize, working: usize| {
+            let ids: Vec<String> = (0..failing + skipping + working)
+                .map(|n| format!("sw{n}"))
+                .collect();
+            let job = start(
+                &app,
+                JobSpec::new("config.backup", "Back up").devices(&ids),
+                move |ctx| async move {
+                    for (index, id) in ids.iter().enumerate() {
+                        if index < failing {
+                            ctx.device(id, "error", "did not answer");
+                        } else if index < failing + skipping {
+                            ctx.skipped(id, "skipped: monitor-only");
+                        }
+                    }
+                    Ok(json!({"devices": ids.len()}))
+                },
+            );
+            let app = app.clone();
+            async move { wait(&app, &job.id).await.unwrap() }
+        };
+
+        let none = run(5, 1, 0).await;
+        assert_eq!(none.state, JobState::Failed);
+        assert_eq!(
+            none.error.as_deref(),
+            Some("5 of 6 failed, 1 skipped; it worked for none")
+        );
+        assert_eq!(none.failed.len(), 5, "the one skipped did not fail");
+        assert_eq!(none.result, Some(json!({"devices": 6})));
+        assert!(none.log.iter().any(|line| {
+            (line.level.as_str(), line.message.as_str()) == ("warn", "skipped: monitor-only")
+        }));
+
+        // One device is the better for it.
+        let some = run(4, 1, 1).await;
+        assert_eq!((some.state, some.error), (JobState::Succeeded, None));
+        assert_eq!(some.message, "4 of 6 failed");
+
+        // Nothing to do is not something that went wrong.
+        let skipped = run(0, 3, 0).await;
+        assert_eq!((skipped.state, skipped.error), (JobState::Succeeded, None));
     }
 
     /// Somebody locks the vault in the middle: the rest is refused for one

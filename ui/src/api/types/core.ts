@@ -1274,12 +1274,12 @@ export interface Job {
   origin: string;
   device_ids: string[];
   /**
-   * The devices it did not work for, each once. Where that is all of them the
-   * job ends as `failed` and keeps its `result`; where it is some, the state
-   * stays and `message` says "6 of 40 failed", unless the vault was locked
-   * under it: then it is `failed` too, and `error` says so. For a change, those
-   * it did not take hold on; with none it holds on the job has failed. Absent
-   * from a recorded job of before.
+   * The devices it did not work for, each once. Where that is all of them, or
+   * all it did not skip, the job ends as `failed` and keeps its `result`;
+   * where it is some, the state stays and `message` says "6 of 40 failed",
+   * unless the vault was locked under it: then it is `failed` too, and `error`
+   * says so. For a change, those it did not take hold on; with none it holds
+   * on the job has failed. Absent from a recorded job of before.
    */
   failed?: string[];
   done: number;

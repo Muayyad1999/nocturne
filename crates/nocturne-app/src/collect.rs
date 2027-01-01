@@ -393,6 +393,11 @@ pub fn init(builder: &mut AppBuilder) {
                                 let error = nothing_read(&collected, &snapshot.problems);
                                 if let Some(error) = &error {
                                     ctx.device(&id, "error", error.clone());
+                                } else if collected.is_empty() {
+                                    ctx.skipped(
+                                        &id,
+                                        "its platform has nothing of what was asked for",
+                                    );
                                 }
                                 DeviceOutcome {
                                     collected,
