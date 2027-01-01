@@ -361,6 +361,7 @@ fn method_name(method: Method) -> &'static str {
     match method {
         Method::IcmpDatagram => "unprivileged ICMP sockets",
         Method::IcmpRaw => "raw ICMP sockets",
+        Method::IcmpHelper => "the echo call of Windows",
         Method::SystemCommand => "the system ping program",
     }
 }

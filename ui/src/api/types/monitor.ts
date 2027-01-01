@@ -830,7 +830,7 @@ export interface MonitorStatus {
   polls_per_min: number;
   /** How long the last full round of polls took. */
   last_cycle_ms: number;
-  /** `icmp_datagram`, `icmp_raw` or `system_command`. */
+  /** `icmp_datagram`, `icmp_raw`, `icmp_helper` or `system_command`. */
   ping_method: string;
   /** The service checks, counted by what they are saying. */
   checks: CheckCounts;

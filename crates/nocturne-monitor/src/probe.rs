@@ -42,8 +42,8 @@ pub trait Reachability: Send + Sync + 'static {
     /// `Ok` with the time to the handshake.
     async fn tcp(&self, address: &str, port: u16, timeout: Duration) -> Result<f64, String>;
 
-    /// How echoes are sent on this machine: `icmp_datagram`, `icmp_raw` or
-    /// `system_command`.
+    /// How echoes are sent on this machine: `icmp_datagram`, `icmp_raw`,
+    /// `icmp_helper` or `system_command`.
     fn method(&self) -> String;
 }
 
@@ -108,6 +108,7 @@ impl Reachability for NetProbe {
         match self.pinger.method() {
             ping::Method::IcmpDatagram => "icmp_datagram",
             ping::Method::IcmpRaw => "icmp_raw",
+            ping::Method::IcmpHelper => "icmp_helper",
             ping::Method::SystemCommand => "system_command",
         }
         .to_string()
@@ -153,7 +154,8 @@ mod tests {
     async fn loopback_answers_through_whichever_method_this_machine_has() {
         let probe = NetProbe::new();
         assert!(
-            ["icmp_datagram", "icmp_raw", "system_command"].contains(&probe.method().as_str()),
+            ["icmp_datagram", "icmp_raw", "icmp_helper", "system_command"]
+                .contains(&probe.method().as_str()),
             "{}",
             probe.method()
         );
