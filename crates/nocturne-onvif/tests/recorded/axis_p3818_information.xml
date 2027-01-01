@@ -6,7 +6,7 @@
       <Manufacturer xmlns="http://www.onvif.org/ver10/device/wsdl">AXIS</Manufacturer>
       <Model xmlns="http://www.onvif.org/ver10/device/wsdl">P3818-PVE</Model>
       <FirmwareVersion xmlns="http://www.onvif.org/ver10/device/wsdl">11.9.60</FirmwareVersion>
-      <SerialNumber xmlns="http://www.onvif.org/ver10/device/wsdl">B8A44FA04F26</SerialNumber>
+      <SerialNumber xmlns="http://www.onvif.org/ver10/device/wsdl">A0A00AA00A00</SerialNumber>
       <HardwareId xmlns="http://www.onvif.org/ver10/device/wsdl">7DB</HardwareId>
     </GetDeviceInformationResponse>
   </Body>

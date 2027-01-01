@@ -11,8 +11,6 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use zeroize::Zeroizing;
 
-use crate::xml;
-
 const STARS: &str = "***";
 
 /// The secrets that went out with one question. They are wiped when this is
@@ -40,25 +38,26 @@ impl Secrets {
         }
     }
 
-    /// `text` with stars where one of them stood: as it is, escaped for XML,
-    /// percent-encoded, or inside something in base64.
+    /// `text` with stars where one of them stood: as it is, with any of its
+    /// signs escaped for XML, for an address or for JSON, or inside something
+    /// in base64.
     pub fn out_of(&self, text: &str) -> String {
-        let mut spellings: Vec<Zeroizing<String>> = Vec::new();
-        for secret in &self.0 {
-            spellings.push(secret.clone());
-            spellings.push(Zeroizing::new(xml::escape_text(secret)));
-            spellings.push(Zeroizing::new(xml::escape_attribute(secret)));
-            spellings.push(percent(secret, false));
-            spellings.push(percent(secret, true));
-            spellings.extend(base64s(secret));
-        }
-        // The longest first: "p%26ss" must be gone before "p" is looked for.
-        spellings.sort_by_key(|spelling| std::cmp::Reverse(spelling.len()));
-        spellings.dedup();
-        let mut out = text.to_owned();
-        for spelling in &spellings {
-            if out.contains(spelling.as_str()) {
-                out = out.replace(spelling.as_str(), STARS);
+        let pieces: Vec<Zeroizing<String>> = self.0.iter().flat_map(|s| base64s(s)).collect();
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let plain = self.0.iter().filter_map(|secret| spelled(rest, secret));
+            let coded = pieces
+                .iter()
+                .filter(|piece| rest.starts_with(piece.as_str()))
+                .map(|piece| piece.len());
+            // The longest: one secret may be the beginning of another.
+            if let Some(length) = plain.chain(coded).max() {
+                out.push_str(STARS);
+                rest = &rest[length..];
+            } else {
+                out.push(first);
+                rest = &rest[first.len_utf8()..];
             }
         }
         out
@@ -86,18 +85,76 @@ impl PartialEq for Secrets {
 
 impl Eq for Secrets {}
 
-fn percent(secret: &str, small: bool) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::with_capacity(secret.len() * 3));
-    for byte in secret.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte.into());
+/// How much of the beginning of `text` is this secret, each of its signs
+/// written in whatever way: every program has its own idea of which of them
+/// have to be escaped, so no list of whole spellings is ever complete.
+fn spelled(text: &str, secret: &str) -> Option<usize> {
+    // A sign may be there as itself or as the beginning of its own escape
+    // (`&` and `&amp;`), and only what follows shows which.
+    let mut ends = vec![text];
+    for sign in secret.chars() {
+        let mut next: Vec<&str> = Vec::new();
+        for rest in ends {
+            for rest in [rest.strip_prefix(sign), unescaped(rest, sign)] {
+                next.extend(rest.filter(|rest| !next.iter().any(|n| n.len() == rest.len())));
             }
-            _ if small => out.push_str(&format!("%{byte:02x}")),
-            _ => out.push_str(&format!("%{byte:02X}")),
         }
+        if next.is_empty() {
+            return None;
+        }
+        ends = next;
     }
-    out
+    ends.iter().map(|rest| text.len() - rest.len()).max()
+}
+
+/// What follows an escape of `sign` at the beginning of `text`.
+fn unescaped(text: &str, sign: char) -> Option<&str> {
+    match text.as_bytes().first()? {
+        b'%' => {
+            let mut bytes = [0; 4];
+            let mut rest = text;
+            for byte in sign.encode_utf8(&mut bytes).bytes() {
+                let hex = rest.strip_prefix('%')?.get(..2)?;
+                if u8::from_str_radix(hex, 16).ok()? != byte {
+                    return None;
+                }
+                rest = &rest[3..];
+            }
+            Some(rest)
+        }
+        b'&' => {
+            // No reference to one sign is longer, `&#x10FFFF;`.
+            let end = text.bytes().take(12).position(|b| b == b';')?;
+            let named = match &text[1..end] {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                number => {
+                    let number = number.strip_prefix('#')?;
+                    let number = match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16),
+                        None => number.parse(),
+                    };
+                    char::from_u32(number.ok()?)?
+                }
+            };
+            (named == sign).then(|| &text[end + 1..])
+        }
+        b'\\' => {
+            let rest = &text[1..];
+            if matches!(sign, '"' | '/' | '\\') {
+                return rest.strip_prefix(sign);
+            }
+            let hex = rest.strip_prefix('u')?.get(..4)?;
+            let is = u32::from_str_radix(hex, 16).ok()? == u32::from(sign);
+            is.then(|| &rest[5..])
+        }
+        // A space in a form.
+        b'+' if sign == ' ' => Some(&text[1..]),
+        _ => None,
+    }
 }
 
 /// The part of a base64 text that a secret alone decides, wherever it stands

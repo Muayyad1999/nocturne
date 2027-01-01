@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 pub(crate) use read::cut;
 pub use read::{Unreadable, read};
-pub(crate) use write::{Late, at_moment, escape_attribute, escape_text, write_with};
+pub(crate) use write::{Late, at_moment, escape_text, write_with};
 pub use write::{fits, write};
 
 use crate::ns;

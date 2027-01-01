@@ -4,7 +4,7 @@
       <Manufacturer xmlns="http://www.onvif.org/ver10/device/wsdl">Bosch</Manufacturer>
       <Model xmlns="http://www.onvif.org/ver10/device/wsdl">AUTODOME IP starlight 5000i</Model>
       <FirmwareVersion xmlns="http://www.onvif.org/ver10/device/wsdl">7.80.0128</FirmwareVersion>
-      <SerialNumber xmlns="http://www.onvif.org/ver10/device/wsdl">044566917926150010</SerialNumber>
+      <SerialNumber xmlns="http://www.onvif.org/ver10/device/wsdl">000000000000000000</SerialNumber>
       <HardwareId xmlns="http://www.onvif.org/ver10/device/wsdl">F0009A43</HardwareId>
     </GetDeviceInformationResponse>
   </Body>

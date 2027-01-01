@@ -242,7 +242,7 @@ pub(crate) fn escape_text(text: &str) -> String {
     escape(text, false)
 }
 
-pub(crate) fn escape_attribute(text: &str) -> String {
+fn escape_attribute(text: &str) -> String {
     escape(text, true)
 }
 

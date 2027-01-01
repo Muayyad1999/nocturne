@@ -57,7 +57,10 @@ impl Address {
         let mut from = 0;
         if let Some(at) = rest[..end].rfind('@') {
             from = at + 1;
-        } else if let Some(at) = rest.find('@').filter(|at| hides_a_login(rest, end, *at)) {
+        } else if let Some(at) = rest
+            .match_indices('@')
+            .map(|(at, _)| at)
+            .find(|at| hides_a_login(rest, end, *at)) {
             from = at + 1;
             end = from + ends(&rest[from..]);
         }
