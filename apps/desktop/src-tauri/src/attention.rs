@@ -202,6 +202,39 @@ mod tests {
         assert_eq!(desktop.window.asked(), [CRITICAL, None]);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn temporary_race() {
+        let mut all = Vec::new();
+        for _ in 0..40 {
+            all.push(tokio::spawn(async {
+                let desktop = Desktop::start().await;
+                let window = desktop.window.clone();
+                tokio::spawn(crate::tray::count_alerts(&desktop.app, move |firing| {
+                    window.count(firing);
+                }));
+                let mut lost = 0;
+                let mut last = crate::testing::raise(&desktop.app, "critical", json!({})).await;
+                for round in 0..60u64 {
+                    tokio::time::sleep(Duration::from_millis(1_100)).await;
+                    desktop.window.asked();
+                    desktop.rpc("alerts.resolve", json!({"id": last["id"]})).await;
+                    tokio::time::sleep(Duration::from_micros(round * 40)).await;
+                    last = crate::testing::raise(&desktop.app, "critical", json!({})).await;
+                    tokio::time::sleep(Duration::from_millis(1_100)).await;
+                    if desktop.window.asked().last() != Some(&CRITICAL) {
+                        lost += 1;
+                    }
+                }
+                lost
+            }));
+        }
+        let mut lost = 0;
+        for one in all {
+            lost += one.await.unwrap();
+        }
+        panic!("LOST {lost} of 2400");
+    }
+
     /// Records what was asked of it, in order.
     #[derive(Default)]
     struct Asked {
