@@ -12,6 +12,8 @@ data.ts              the reads every tab shares, and the one write
 StatusStrip.tsx      what is watched right now + monitor.status's problems
 Alerts.tsx           the alert table, its filters and the three row actions
 AlertDrawer.tsx      one alert, with the series it was measured on and the screens it rang on
+OpenAlert.tsx        that drawer over a list: the alert is read by itself too, and the later answer shown
+Read.tsx             a list, unless it could not be read
 Health.tsx           every monitored device, problems first
 Device.tsx           one device: cause, health, sources, charts, ports
 Interfaces.tsx       the network-wide interface table (also one device's)
@@ -98,7 +100,9 @@ every chart draws more than one series, so `metrics.query_many` serves both.
   on a browser notification and a link somebody sent land on the same drawer,
   whatever the table is filtered to: the drawer reads the alert with
   `alerts.get` and shows the later of that answer and the row. So it follows
-  what others do with the alert, and stays when the alert leaves the table.
+  what others do with the alert, and stays when the alert leaves the table. A
+  device's page opens its alerts the same way (`OpenAlert.tsx`), without the
+  address.
 * **A screen channel is checked in the form, in words that say what to type.**
   What the engine cannot read as a whole number it refuses without naming a
   field. Nothing is said before Save is pressed; then the focus goes to the

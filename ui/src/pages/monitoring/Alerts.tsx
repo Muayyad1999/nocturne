@@ -29,9 +29,8 @@ import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount } from '@/lib/format';
-import { AlertDrawer } from './AlertDrawer';
-import { useAlert } from './data';
 import styles from './Monitoring.module.css';
+import { OpenAlert } from './OpenAlert';
 import { SEVERITIES, severityLabel, severityRank, severityTone } from './vocab';
 
 type StateFilter = NonNullable<AlertListParams['state']>;
@@ -149,15 +148,6 @@ export function AlertsTab() {
       },
       { replace: true },
     );
-  const row = all.find((alert) => alert.id === openId);
-  const read = useAlert(openId);
-  // Both answers follow the same events; the later one is how it stands. The
-  // row is there at once, and the other still there when the alert has left
-  // the table — acknowledged, say, where only firing ones are listed.
-  const later = row && (!read.data || alerts.dataUpdatedAt > read.dataUpdatedAt) ? alerts : read;
-  const open = later === alerts ? row : read.data;
-  // A refusal says nothing about what was read after it.
-  const error = later === alerts && alerts.dataUpdatedAt >= read.errorUpdatedAt ? null : read.error;
   // The text box narrows what has already been fetched: `alerts.list` has no
   // free-text filter, and saying so beats a search that quietly misses rows.
   const needle = text.trim().toLowerCase();
@@ -263,17 +253,7 @@ export function AlertsTab() {
     },
   ];
 
-  const drawer = openId !== null && (
-    <AlertDrawer
-      // A note typed for one alert is never another's.
-      key={openId}
-      alert={open}
-      readAt={later.dataUpdatedAt}
-      error={error}
-      onRetry={() => void read.refetch()}
-      onClose={() => setOpen(null)}
-    />
-  );
+  const drawer = openId !== null && <OpenAlert id={openId} listed={alerts} onClose={() => setOpen(null)} />;
 
   if (alerts.isError) {
     return (

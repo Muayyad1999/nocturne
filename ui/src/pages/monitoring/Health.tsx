@@ -161,6 +161,8 @@ export function HealthTab() {
       width: 150,
       sortValue: (device) => -(byDevice.get(device.id)?.length ?? 0),
       cell: (device) => {
+        // "None" is an answer, and there was none.
+        if (!alerts.data) return <span className={styles.missing}>{alerts.isError ? 'Could not be read' : EMPTY}</span>;
         const open = byDevice.get(device.id) ?? [];
         if (open.length === 0) return <span className={styles.missing}>None</span>;
         const worst = worstSeverity(open.map((alert) => alert.severity));

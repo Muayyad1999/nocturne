@@ -5,6 +5,7 @@ import {
   formatDateTime,
   formatRelative,
   formatTime,
+  formatTimeOrDate,
   formatTimestamp,
   formatUtcOffset,
   relativeRefreshInterval,
@@ -56,6 +57,13 @@ describe('absolute formatting', () => {
   it('formats local time from local components', () => {
     const local = new Date(2026, 0, 5, 9, 3, 7).getTime();
     expect(formatDateTime(local)).toBe('2026-01-05 09:03:07');
+  });
+
+  it('a time of another day is not taken for today’s', () => {
+    const read = new Date(2026, 0, 5, 23, 50, 7).getTime();
+    expect(formatTimeOrDate(read, read + 9 * MINUTE)).toBe('23:50:07');
+    expect(formatTimeOrDate(read, read + 10 * MINUTE)).toBe('2026-01-05 23:50:07');
+    expect(formatTimeOrDate(undefined)).toBe(EMPTY);
   });
 
   it('renders a dash for a missing timestamp', () => {

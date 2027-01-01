@@ -6,10 +6,8 @@
  * `monitor.status_changed`, which is what refreshes the others.
  */
 
-import type { UseQueryResult } from '@tanstack/react-query';
 import { BellRing, CalendarClock, Plus, Send, SlidersHorizontal, Trash } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import type { RpcError } from '@/api/errors';
+import { useState } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   AlertRule,
@@ -32,12 +30,13 @@ import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { formatCount, formatDuration } from '@/lib/format';
-import { formatDateTime, formatTime } from '@/lib/time';
+import { formatDateTime } from '@/lib/time';
 import { ChannelDrawer } from './ChannelDrawer';
 import { useChannels, useMaintenance, useScreenTest } from './data';
 import { windowState } from './datetime';
 import { MaintenanceDrawer } from './MaintenanceDrawer';
 import styles from './Monitoring.module.css';
+import { Read } from './Read';
 import { RuleDrawer } from './RuleDrawer';
 import {
   BUILTIN_CHANNEL_HELP,
@@ -57,32 +56,6 @@ export function RulesTab() {
       <MaintenanceWindows />
       <Channels />
     </div>
-  );
-}
-
-/**
- * A list, unless it could not be read: a failed read must not look like an
- * empty one — "No channels" would be a lie nobody can see through. Rows read
- * before the failure stay, with the time they are from.
- */
-function Read({ query, what, children }: { query: UseQueryResult<unknown, RpcError>; what: string; children: ReactNode }) {
-  const known = query.data !== undefined;
-  return (
-    <>
-      {query.isError && (
-        <ErrorState
-          size="compact"
-          title={
-            known
-              ? `The ${what} could not be read again. They are shown as they were at ${formatTime(query.dataUpdatedAt)}`
-              : `The ${what} could not be read`
-          }
-          error={query.error}
-          onRetry={() => void query.refetch()}
-        />
-      )}
-      {(known || !query.isError) && children}
-    </>
   );
 }
 

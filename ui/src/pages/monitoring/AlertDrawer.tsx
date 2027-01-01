@@ -26,7 +26,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Textarea } from '@/design/Textarea';
 import { formatCount, plural } from '@/lib/format';
-import { formatDateTime, formatTime } from '@/lib/time';
+import { formatDateTime, formatTimeOrDate } from '@/lib/time';
 import { AlertStateCell, useAlertActions } from './Alerts';
 import { useChannels } from './data';
 import { MetricChart } from './MetricChart';
@@ -120,7 +120,7 @@ export function AlertDrawer({ alert, readAt, error, onRetry, onClose }: AlertDra
         {alert && error && (
           <ErrorState
             size="compact"
-            title={`The alert could not be read again. It is shown as it was at ${formatTime(readAt)}`}
+            title={`The alert could not be read again. It is shown as it was at ${formatTimeOrDate(readAt)}`}
             error={error}
             onRetry={onRetry}
           />

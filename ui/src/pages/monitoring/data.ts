@@ -77,16 +77,15 @@ export function useChannels() {
 }
 
 /**
- * One alert by its id; null asks for nothing. An answer kept from an earlier
- * look is asked for again on every opening: what happened to the alert while
- * nobody had it open was not listened for, and "Firing" about one that
- * somebody has taken since would be acted on.
+ * One alert by its id. An answer kept from an earlier look is asked for again
+ * on every opening: what happened to the alert while nobody had it open was
+ * not listened for, and "Firing" about one that somebody has taken since would
+ * be acted on.
  */
-export function useAlert(id: string | null) {
+export function useAlert(id: string) {
   const queryClient = useQueryClient();
-  const read = useRpc<Alert>('alerts.get', { id }, { enabled: id !== null, invalidateOn: ['alerts.changed'] });
+  const read = useRpc<Alert>('alerts.get', { id }, { invalidateOn: ['alerts.changed'] });
   useEffect(() => {
-    if (id === null) return;
     // Not a second time when the first answer is still on its way.
     void queryClient.invalidateQueries({ queryKey: rpcQueryKey('alerts.get', { id }), exact: true }, { cancelRefetch: false });
   }, [queryClient, id]);

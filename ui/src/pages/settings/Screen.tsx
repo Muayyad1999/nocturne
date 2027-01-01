@@ -66,7 +66,7 @@ import { formatBytes, formatDuration, formatPercent, plural } from '@/lib/format
 import { formatShortcut } from '@/lib/keyboard';
 import { compareNatural } from '@/lib/net';
 import { storageKey } from '@/lib/storage';
-import { formatTime } from '@/lib/time';
+import { formatTime, formatTimeOrDate } from '@/lib/time';
 import { SEVERITIES, severityLabel } from '@/pages/monitoring/vocab';
 import { Group, Setting } from './parts';
 import styles from './Screen.module.css';
@@ -117,7 +117,7 @@ export function Screen() {
           size="compact"
           title={
             channels
-              ? `The screen channels could not be read again. They are shown as they were at ${formatTime(query.dataUpdatedAt)}`
+              ? `The screen channels could not be read again. They are shown as they were at ${formatTimeOrDate(query.dataUpdatedAt)}`
               : 'The screen channels could not be read'
           }
           error={query.error}
