@@ -61,6 +61,21 @@ pub(crate) const DICTIONARY: &[(&str, &str)] = &[
         "radio scan rounds",
         "Times to walk the scan list; if left out, until the console closes",
     ),
+    ("schedule", "Run exec lines by the clock"),
+    ("startup", "Runs again from the start of the device"),
+    (
+        "startup interval",
+        "Time to the first run, and between runs",
+    ),
+    ("interval run", "What it runs"),
+    (
+        "log mark",
+        "Shown by show log marks until the device restarts",
+    ),
+    (
+        "show log marks",
+        "What was put in the log by hand or by the schedule",
+    ),
     ("shape", "Traffic Shaping"),
     (
         "shape average",

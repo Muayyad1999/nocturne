@@ -43,7 +43,7 @@ async fn a_ping_of_loopback_either_reports_or_says_it_could_not_run() {
             assert_eq!(result["from"], "this computer");
             // It says how it was sent: the method the operating system allowed.
             assert!(
-                ["icmp_datagram", "icmp_raw", "system_command"]
+                ["icmp_datagram", "icmp_raw", "icmp_helper", "system_command"]
                     .contains(&result["method"].as_str().unwrap_or_default()),
                 "{}",
                 result["method"]

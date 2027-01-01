@@ -422,9 +422,9 @@ export const DEVICE_STATUS: Record<DeviceStatus, StatusInfo> = {
   up: { label: 'Up', tone: 'ok', help: 'The last poll was answered.' },
   down: { label: 'Down', tone: 'crit', help: 'Several polls in a row went unanswered.' },
   unknown: {
-    label: 'Not polled',
+    label: 'Unknown',
     tone: 'idle',
-    help: 'Monitoring is on for this device but it has not been polled yet.',
+    help: 'Monitoring is on for this device, but it has not been polled yet, or this computer could not ask it.',
   },
   unmonitored: {
     label: 'Not monitored',
@@ -435,7 +435,8 @@ export const DEVICE_STATUS: Record<DeviceStatus, StatusInfo> = {
 
 /**
  * Four different things, and they must not look alike: polled and answering,
- * polled and silent, monitored but not yet polled, and not monitored at all.
+ * polled and silent, monitored without a verdict (not yet polled, or this
+ * computer could not ask it), and not monitored at all.
  */
 export function deviceStatus(device: {
   monitor: { enabled: boolean };
