@@ -447,3 +447,17 @@ async fn the_switches_are_listed_with_what_each_of_them_still_lacks() {
         "Building C"
     );
 }
+
+#[tokio::test]
+async fn a_switch_whose_type_nobody_knows_yet_is_asked_for_its_building_all_the_same() {
+    let net = net();
+    net.rpc(
+        "devices.create",
+        json!({"name": "SW-NEW", "address": "198.51.100.9", "role": "switch"}),
+    )
+    .await;
+    let rows = net.rpc("cameras.switches", json!({})).await;
+    assert_eq!(rows[0]["name"], "SW-NEW");
+    assert_eq!(rows[0]["what"], "switch");
+    assert!(rows[0].get("read_at").is_none());
+}
