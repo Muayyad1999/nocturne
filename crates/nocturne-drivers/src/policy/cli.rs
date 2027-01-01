@@ -1,0 +1,836 @@
+//! Reading a line the way a network device's command line does.
+//!
+//! What a character means is in the profile (`policy.line`), because no two
+//! vendors agree: `|` filters on one and is an operator on the next, `[` holds
+//! a command of its own on a third, and a quotation that protects a `;` here
+//! is two ordinary characters there. So a line is first read character by
+//! character as *this* CLI reads it, and only then are the lists asked about
+//! the pieces. A character the profile says nothing about means the worst it
+//! means anywhere.
+
+use std::collections::BTreeMap;
+
+use regex::Regex;
+
+use super::spec::LineSpec;
+use super::{Refusal, Rules, compile_one, shown, spaced_once};
+
+/// What some CLI somewhere acts on: these start another command, filter or
+/// redirect what a command prints, work out a part of the line, or recall an
+/// earlier one.
+const SPECIAL: &str = ";&|<>`$()[]{}!";
+
+/// Stands for a blank between two quotes while the patterns are tried, so
+/// that `\s` is only ever the space between two words. It is no `\w` either.
+pub(super) const QUOTED_BLANK: char = '\u{2423}';
+
+/// Filters that only show less of the output wherever a CLI has them. What a
+/// type that names none gets, by their full names.
+const FILTERS: &[&str] = &[
+    "begin", "count", "display", "except", "exclude", "find", "include", "last", "match",
+    "no-more", "section",
+];
+
+/// And the ones that write on some CLI, for a reason that says so.
+const WRITING_FILTERS: &[&str] = &["append", "copy", "email", "file", "redirect", "save", "tee"];
+
+#[derive(Clone, Debug)]
+pub(super) struct Cli {
+    plain: String,
+    separators: String,
+    /// Each quote, with what stays active between two of them.
+    quotes: BTreeMap<char, String>,
+    escape: Option<char>,
+    path: Option<char>,
+    inside: Vec<Regex>,
+    filters: BTreeMap<String, Filter>,
+    short_filters: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Filter {
+    takes: Option<Regex>,
+    to_end: bool,
+    does: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Outside quotes, and only text here.
+    Text,
+    /// Between two quotes that protect it.
+    Quoted,
+    /// A quote that opens or closes a quotation.
+    Quote,
+    /// The device acts on it.
+    Live,
+}
+
+#[derive(Clone, Copy)]
+struct Cell {
+    at: usize,
+    ch: char,
+    kind: Kind,
+}
+
+impl Cell {
+    fn is_live(&self, ch: char) -> bool {
+        self.kind == Kind::Live && self.ch == ch
+    }
+
+    fn is_blank(&self) -> bool {
+        matches!(self.ch, ' ' | '\t')
+    }
+}
+
+/// A line with what each of its characters is.
+struct Scan<'a> {
+    line: &'a str,
+    cells: Vec<Cell>,
+    /// The quote or the bracket that is still open at the end of the line.
+    open: Option<char>,
+}
+
+impl<'a> Scan<'a> {
+    /// The part of the line these cells stand for, as it was written.
+    fn text(&self, cells: &[Cell]) -> &'a str {
+        match (cells.first(), cells.last()) {
+            (Some(first), Some(last)) => self.line[first.at..last.at + last.ch.len_utf8()].trim(),
+            _ => "",
+        }
+    }
+}
+
+impl Default for Cli {
+    fn default() -> Cli {
+        Cli::new(&LineSpec::default()).expect("the strictest reading holds no pattern of its own")
+    }
+}
+
+impl Cli {
+    /// What the profile says, or everything that is wrong with it, by key.
+    pub(super) fn new(spec: &LineSpec) -> Result<Cli, Vec<String>> {
+        let mut problems = Vec::new();
+        let mut one = |key: &str, text: &str| {
+            let mut chars = text.chars();
+            match (chars.next(), chars.next()) {
+                (only, None) => only,
+                _ => {
+                    problems.push(format!("line.{key}: `{text}` must be one character"));
+                    None
+                }
+            }
+        };
+        let escape = one("escape", &spec.escape);
+        let path = one("path", &spec.path);
+        let mut quotes = BTreeMap::new();
+        for (quote, active) in &spec.quotes {
+            match one("quotes", quote) {
+                Some(quote) => {
+                    quotes.insert(quote, active.clone());
+                }
+                None if quote.is_empty() => {
+                    problems.push("line.quotes: a quote must be one character".into());
+                }
+                None => {}
+            }
+        }
+        let mut inside = Vec::new();
+        for (index, pattern) in spec.inside.iter().enumerate() {
+            match compile_one(&format!("^(?:{pattern})$"), false) {
+                Ok(pattern) => inside.push(pattern),
+                Err(err) => problems.push(format!("line.inside[{index}]: {err}")),
+            }
+        }
+        let filters = match &spec.filters {
+            None => {
+                let named = |names: &[&str], does: Option<&str>| {
+                    names
+                        .iter()
+                        .map(|name| {
+                            let filter = Filter {
+                                does: does.map(str::to_string),
+                                ..Filter::default()
+                            };
+                            (name.to_string(), filter)
+                        })
+                        .collect::<Vec<_>>()
+                };
+                named(FILTERS, None)
+                    .into_iter()
+                    .chain(named(
+                        WRITING_FILTERS,
+                        Some("writes what the device prints somewhere"),
+                    ))
+                    .collect()
+            }
+            Some(filters) => {
+                let mut known = BTreeMap::new();
+                for (name, filter) in filters {
+                    match Filter::new(filter) {
+                        Ok(filter) => {
+                            known.insert(name.to_ascii_lowercase(), filter);
+                        }
+                        Err(err) => problems.push(format!("line.filters.{name}: {err}")),
+                    }
+                }
+                known
+            }
+        };
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        Ok(Cli {
+            plain: spec.plain.clone(),
+            separators: spec.separators.clone(),
+            quotes,
+            escape,
+            path,
+            inside,
+            filters,
+            short_filters: spec.short_filters,
+        })
+    }
+
+    /// Whether this CLI can read all of the line, with every part of it on a
+    /// list; otherwise the first thing that stands against it.
+    pub(super) fn read(&self, rules: &Rules, line: &str) -> Result<(), Refusal> {
+        self.read_as_written(rules, line)?;
+        // A question mark asks for help as it is typed and leaves the line as
+        // it was, so what runs is the line without it.
+        if line.contains('?') {
+            let kept = line.replace('?', "");
+            if !kept.trim().is_empty() {
+                self.read_as_written(rules, kept.trim())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_as_written(&self, rules: &Rules, line: &str) -> Result<(), Refusal> {
+        let scan = self.scan(line);
+        let mut commands = 0;
+        for cells in scan.cells.split(|cell| self.separates(cell)) {
+            if scan.text(cells).is_empty() {
+                continue;
+            }
+            commands += 1;
+            let bar = cells.iter().position(|cell| cell.is_live('|'));
+            let head = &cells[..bar.unwrap_or(cells.len())];
+            if scan.text(head).is_empty() {
+                return Err(Refusal::Change(format!(
+                    "`{}` has no command before its `|`",
+                    shown(scan.text(cells))
+                )));
+            }
+            self.read_command(rules, &scan, head)?;
+            if let Some(bar) = bar {
+                self.read_filters(&scan, &cells[bar + 1..])?;
+            }
+        }
+        if commands == 0 {
+            return Err(Refusal::Change(format!(
+                "`{}` holds no command",
+                shown(line)
+            )));
+        }
+        if let Some(open) = scan.open {
+            return Err(Refusal::Change(format!(
+                "`{}` opens a `{open}` that is never closed, so the device would take the next \
+                 command for a part of this one",
+                shown(line)
+            )));
+        }
+        if line.ends_with('\\') {
+            return Err(Refusal::Change(format!(
+                "`{}` ends in a `\\`, which makes the next command a part of this one",
+                shown(line)
+            )));
+        }
+        Ok(())
+    }
+
+    /// One command, up to its first filter.
+    fn read_command(&self, rules: &Rules, scan: &Scan, cells: &[Cell]) -> Result<(), Refusal> {
+        let text = scan.text(cells);
+        if let Some(listed) = rules.listed(text, &self.forms(text)) {
+            return Err(Refusal::Listed(listed));
+        }
+        let view = self.view(scan, cells)?;
+        let view = view.trim();
+        let mut readings = vec![view.to_string()];
+        readings.extend(self.one_path(view));
+        rules.read(text, &readings)
+    }
+
+    /// The command as the patterns see it: a blank between two quotes is not
+    /// the space between two words, and `[…]` stands for a command in square
+    /// brackets that may be there.
+    fn view(&self, scan: &Scan, cells: &[Cell]) -> Result<String, Refusal> {
+        let mut view = String::new();
+        let mut index = 0;
+        while let Some(cell) = cells.get(index) {
+            index += 1;
+            match cell.kind {
+                Kind::Quoted if cell.is_blank() => view.push(QUOTED_BLANK),
+                Kind::Text | Kind::Quoted | Kind::Quote => view.push(cell.ch),
+                Kind::Live if cell.ch == '[' && !self.inside.is_empty() => {
+                    let rest = &cells[index..];
+                    let Some(end) = rest.iter().position(|cell| cell.kind == Kind::Live) else {
+                        return Err(self.acts_on(cell.ch, scan.text(cells)));
+                    };
+                    let inner = scan.text(&rest[..end]);
+                    let quoted = self.view(scan, &rest[..end])?;
+                    if !rest[end].is_live(']')
+                        || !self.inside.iter().any(|allowed| allowed.is_match(quoted.trim()))
+                    {
+                        return Err(Refusal::Change(format!(
+                            "`[{}]` is a command the device runs before the rest of the line, and \
+                             it is none that a read may hold",
+                            shown(inner)
+                        )));
+                    }
+                    view.push_str("[]");
+                    index += end + 1;
+                }
+                Kind::Live => return Err(self.acts_on(cell.ch, scan.text(cells))),
+            }
+        }
+        Ok(view)
+    }
+
+    /// Everything after the first `|`.
+    fn read_filters(&self, scan: &Scan, cells: &[Cell]) -> Result<(), Refusal> {
+        let mut rest = cells;
+        let mut searching = false;
+        loop {
+            let start = rest
+                .iter()
+                .position(|cell| !cell.is_blank())
+                .unwrap_or(rest.len());
+            let named = &rest[start..];
+            let end = named
+                .iter()
+                .position(|cell| cell.is_blank() || cell.kind == Kind::Live)
+                .unwrap_or(named.len());
+            let piece = &named[..named
+                .iter()
+                .position(|cell| cell.is_live('|'))
+                .unwrap_or(named.len())];
+            let written = scan.text(piece);
+            if end == 0 {
+                return Err(match named.first() {
+                    Some(cell) if cell.ch != '|' => self.acts_on(cell.ch, &format!("| {written}")),
+                    _ => Refusal::Change(format!(
+                        "nothing follows a `|` in `{}`",
+                        shown(scan.line)
+                    )),
+                });
+            }
+            let name = scan.text(&named[..end]);
+            let filter = self.reading_filter(name, written, searching)?;
+            let after = &named[end..];
+            let (own, next) = if filter.to_end {
+                self.search(scan, after)?
+            } else {
+                match after.iter().position(|cell| cell.is_live('|')) {
+                    Some(bar) => (&after[..bar], Some(&after[bar + 1..])),
+                    None => (after, None),
+                }
+            };
+            let taken: Vec<Cell> = own
+                .iter()
+                // The ones left in a search mean "or".
+                .map(|cell| match cell.is_live('|') {
+                    true => Cell {
+                        kind: Kind::Text,
+                        ..*cell
+                    },
+                    false => *cell,
+                })
+                .collect();
+            let view = self.view(scan, &taken)?;
+            if let Some(takes) = &filter.takes
+                && !takes.is_match(view.trim())
+            {
+                return Err(Refusal::Change(format!(
+                    "`| {}` gives `{name}` something it may not have in a read",
+                    shown(written)
+                )));
+            }
+            match next {
+                Some(next) => rest = next,
+                None => return Ok(()),
+            }
+            searching = filter.to_end;
+        }
+    }
+
+    /// Where a search pattern that runs to the end of the line ends all the
+    /// same. In it a `|` means "or", but a CLI that takes several filters
+    /// reads a `|` after a blank as the next one, and whatever could be a
+    /// filter that writes is taken for it wherever it stands.
+    fn search<'c>(
+        &self,
+        scan: &Scan,
+        cells: &'c [Cell],
+    ) -> Result<(&'c [Cell], Option<&'c [Cell]>), Refusal> {
+        for (bar, _) in cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.is_live('|'))
+        {
+            let after = &cells[bar + 1..];
+            if after.iter().all(Cell::is_blank) {
+                return Err(Refusal::Change(format!(
+                    "nothing follows a `|` in `{}`",
+                    shown(scan.line)
+                )));
+            }
+            if bar == 0 || cells[bar - 1].is_blank() {
+                return Ok((&cells[..bar], Some(after)));
+            }
+            let mut words = scan
+                .text(&after[..after.iter().position(|cell| cell.is_live('|')).unwrap_or(after.len())])
+                .split_whitespace();
+            if let (Some(name), Some(_)) = (words.next(), words.next())
+                && let Some((full, does)) = self.does(name)
+            {
+                let piece = scan.text(after);
+                return Err(Refusal::Change(format!(
+                    "a device could take `|{}` for the filter `{full}`, which {does}; write `.` \
+                     for the blank in it if it is text to search for",
+                    shown(piece)
+                )));
+            }
+        }
+        Ok((cells, None))
+    }
+
+    /// The filter of this name, in full or in a short form that means it
+    /// alone, unless it does more than filter.
+    fn reading_filter(
+        &self,
+        name: &str,
+        written: &str,
+        searching: bool,
+    ) -> Result<&Filter, Refusal> {
+        let word = name.to_ascii_lowercase();
+        let known = self.known(&word);
+        let refuse = |why: String| Err(Refusal::Change(why));
+        match known.as_slice() {
+            [(full, filter)] => match (&filter.does, **full == word) {
+                (None, true) => Ok(filter),
+                (None, false) if self.short_filters => Ok(filter),
+                (None, false) => refuse(format!(
+                    "`| {name}` looks like short for `| {full}`, but whether this device type \
+                     takes short forms is not known: write it out"
+                )),
+                (Some(does), true) => {
+                    refuse(format!("`| {}` {does}", shown(written)))
+                }
+                (Some(does), false) => refuse(format!(
+                    "`| {name}` is short for `| {full}` on this device, which {does}"
+                )),
+            },
+            [] => {
+                let reading: Vec<String> = self
+                    .filters
+                    .iter()
+                    .filter(|(_, filter)| filter.does.is_none())
+                    .map(|(name, _)| format!("`{name}`"))
+                    .collect();
+                let mut why = match reading.is_empty() {
+                    true => format!(
+                        "`| {}` is not a read: this device type has no filters after a `|`",
+                        shown(written)
+                    ),
+                    false => format!(
+                        "`| {}` is not one of the filters that may stand in a read on this \
+                         device type ({})",
+                        shown(written),
+                        reading.join(", ")
+                    ),
+                };
+                if searching {
+                    why.push_str(
+                        "; to search for either of two texts, leave out the blank before the `|`",
+                    );
+                }
+                refuse(why)
+            }
+            several => refuse(format!(
+                "`| {name}` could be short for {} on this device: write it out",
+                several
+                    .iter()
+                    .map(|(full, _)| format!("`{full}`"))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            )),
+        }
+    }
+
+    /// The filters a name can mean: the one of exactly this name, or all that
+    /// begin with it.
+    fn known(&self, word: &str) -> Vec<(&String, &Filter)> {
+        if let Some(exact) = self.filters.get_key_value(word) {
+            return vec![exact];
+        }
+        self.filters
+            .iter()
+            .filter(|(full, _)| full.starts_with(word))
+            .collect()
+    }
+
+    /// The one filter a name means, when that one does more than filter.
+    fn does(&self, name: &str) -> Option<(&str, &str)> {
+        match self.known(&name.to_ascii_lowercase()).as_slice() {
+            [(full, filter)] => filter
+                .does
+                .as_deref()
+                .map(|does| (full.as_str(), does)),
+            _ => None,
+        }
+    }
+
+    fn separates(&self, cell: &Cell) -> bool {
+        cell.kind == Kind::Live && self.separators.contains(cell.ch)
+    }
+
+    /// Why a line with this character in it is not a read, and what would be.
+    fn acts_on(&self, ch: char, text: &str) -> Refusal {
+        let what = match ch {
+            '>' => "`>` writes what the device prints to a file",
+            '<' => "`<` reads what follows it as a file",
+            ';' => "`;` starts another command on some devices",
+            '&' => "`&` starts another command on some devices",
+            '`' => "what stands between two backquotes is run as a command on some devices",
+            '$' => "`$` puts a variable or the output of another command into the line",
+            '!' => "`!` recalls an earlier command on some devices",
+            '[' | ']' => "what stands in `[ ]` is run as a command on some devices",
+            '(' | ')' => "what stands in `( )` is worked out by some devices before the command runs",
+            '{' | '}' => "what stands in `{ }` is run as a script on some devices",
+            _ => "the device acts on a character of it",
+        };
+        let instead = match self.quotes.iter().find(|(_, active)| !active.contains(ch)) {
+            Some((quote, _)) => {
+                format!("put the text between two `{quote}` if the character is a part of it")
+            }
+            None => "to search for the character itself, write `.` in its place".to_string(),
+        };
+        Refusal::Change(format!("`{}`: {what}; {instead}", shown(text)))
+    }
+
+    /// The other ways to write the same command: with one blank where there
+    /// are several, and with the path written in words.
+    fn forms(&self, text: &str) -> Vec<String> {
+        let spaced = spaced_once(text);
+        let mut forms = vec![text.to_string()];
+        forms.extend(self.one_path(&spaced));
+        if self.path.is_some_and(|slash| spaced.contains(slash)) {
+            forms.extend(self.one_path(&spaced).map(|path| spaced_once(&path)));
+        }
+        forms.push(spaced);
+        forms.dedup();
+        forms
+    }
+
+    /// `/ip/address/print` and `/ ip address print` as `/ip address print`:
+    /// the leading words of a path are the same with slashes and with blanks.
+    fn one_path(&self, text: &str) -> Option<String> {
+        let slash = self.path?;
+        let mut words: Vec<&str> = Vec::new();
+        let mut rest = text;
+        loop {
+            let trimmed = rest.trim_start();
+            let end = trimmed
+                .find(char::is_whitespace)
+                .unwrap_or(trimmed.len());
+            let word = &trimmed[..end];
+            // A slash that begins a word starts over at the root, so what
+            // stands before it is not a part of this path.
+            let goes_on = !word.is_empty()
+                && (rest.len() == text.len() || !word.starts_with(slash))
+                && word
+                    .chars()
+                    .all(|ch| ch == slash || ch.is_alphanumeric() || matches!(ch, '-' | '_'));
+            if !goes_on {
+                break;
+            }
+            words.extend(word.split(slash).filter(|part| !part.is_empty()));
+            rest = &trimmed[end..];
+        }
+        if words.is_empty() {
+            return None;
+        }
+        let root = if text.starts_with(slash) { "/" } else { "" };
+        Some(format!("{root}{}{rest}", words.join(" ")))
+    }
+
+    /// Every piece of the line the device could run by itself, for the lists
+    /// of what takes it down. This is asked only about a line that is no read,
+    /// so where the two readings of a character differ, both are taken.
+    pub(super) fn parts(&self, line: &str) -> Vec<String> {
+        let mut parts = Vec::new();
+        let mut readings = vec![line.to_string()];
+        // Help and completion take these keys out of the line as it is typed.
+        for vanishes in ['?', '\t'] {
+            if line.contains(vanishes) {
+                readings.push(line.replace(vanishes, ""));
+            }
+        }
+        for reading in &readings {
+            let scan = self.scan(reading);
+            let outer = |cell: &Cell| {
+                self.separates(cell) || cell.is_live(';') || cell.is_live('&')
+            };
+            for command in scan.cells.split(outer) {
+                for piece in self.between_filters(&scan, command) {
+                    parts.push(scan.text(piece).to_string());
+                    // And what stands in brackets or between backquotes.
+                    let nested = piece.split(|cell| {
+                        cell.kind == Kind::Live && "()[]{}`".contains(cell.ch)
+                    });
+                    parts.extend(nested.map(|inner| scan.text(inner).to_string()));
+                }
+            }
+        }
+        if let Some(slash) = self.path {
+            let rooted: Vec<String> = parts
+                .iter()
+                .flat_map(|part| {
+                    part.match_indices(slash)
+                        .filter(|(at, _)| {
+                            part[..*at].chars().next_back().is_some_and(char::is_whitespace)
+                        })
+                        .map(|(at, _)| part[at..].to_string())
+                })
+                .collect();
+            parts.extend(rooted);
+            let climbed: Vec<String> = parts
+                .iter()
+                .filter(|part| part.contains(".."))
+                .filter_map(|part| self.without_steps_up(part))
+                .collect();
+            parts.extend(climbed);
+        }
+        parts.retain(|part| !part.is_empty());
+        parts
+    }
+
+    /// The command and its filters apart, with the `|` that mean "or" in a
+    /// search left where they are.
+    fn between_filters<'c>(&self, scan: &Scan, cells: &'c [Cell]) -> Vec<&'c [Cell]> {
+        let mut pieces = Vec::new();
+        let mut start = 0;
+        let mut searching = false;
+        for (bar, _) in cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.is_live('|'))
+        {
+            if searching && bar > start && !cells[bar - 1].is_blank() {
+                continue;
+            }
+            pieces.push(&cells[start..bar]);
+            start = bar + 1;
+            let name = scan
+                .text(&cells[start..])
+                .split(|ch: char| ch.is_whitespace() || ch == '|')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            searching = match self.known(&name).as_slice() {
+                [(_, filter)] => filter.to_end,
+                _ => false,
+            };
+        }
+        pieces.push(&cells[start..]);
+        pieces
+    }
+
+    /// `/ip address .. .. system reboot` as `/system reboot`.
+    fn without_steps_up(&self, text: &str) -> Option<String> {
+        let slash = self.path?;
+        let spaced = text.replace(slash, " ");
+        let mut words: Vec<&str> = Vec::new();
+        for word in spaced.split_whitespace() {
+            if word == ".." {
+                words.pop();
+            } else {
+                words.push(word);
+            }
+        }
+        (!words.is_empty()).then(|| format!("/{}", words.join(" ")))
+    }
+
+    /// The forms a piece is tried in on the lists of what takes a device down.
+    pub(super) fn written_forms(&self, piece: &str) -> Vec<String> {
+        let mut forms = self.forms(piece);
+        // A quotation may be all that is left of a line cut at a key press.
+        let bare = piece.trim_matches(['"', '\'']).trim();
+        if bare != piece {
+            forms.extend(self.forms(bare));
+        }
+        forms
+    }
+
+    fn special(&self, ch: char) -> bool {
+        (SPECIAL.contains(ch) || self.separators.contains(ch)) && !self.plain.contains(ch)
+    }
+
+    /// What each character of the line is to this device.
+    fn scan<'a>(&self, line: &'a str) -> Scan<'a> {
+        enum Within {
+            Quotes(char),
+            /// Text the device works out, up to this character.
+            Code(char),
+        }
+        let chars: Vec<(usize, char)> = line.char_indices().collect();
+        let mut cells: Vec<Cell> = Vec::with_capacity(chars.len());
+        let mut within: Vec<Within> = Vec::new();
+        // Set by whatever could make another reader of this line see the
+        // quotations elsewhere: from there on they protect nothing.
+        let mut doubted = false;
+        let mut unmatched: Option<char> = None;
+        let mut index = 0;
+        while let Some(&(at, ch)) = chars.get(index) {
+            let next = chars.get(index + 1).map(|(_, ch)| *ch);
+            index += 1;
+            let mut kind = Kind::Text;
+            let mut works_out: Option<char> = None;
+            match within.last() {
+                Some(Within::Quotes(open)) => {
+                    let open = *open;
+                    kind = Kind::Quoted;
+                    if Some(ch) == self.escape && next.is_some() {
+                        cells.push(Cell { at, ch, kind });
+                        let (at, ch) = chars[index];
+                        cells.push(Cell { at, ch, kind });
+                        index += 1;
+                        continue;
+                    }
+                    if ch == open {
+                        within.pop();
+                        kind = Kind::Quote;
+                    } else if self.quotes[&open].contains(ch) && acts(ch, next, Some(open)) {
+                        kind = Kind::Live;
+                        works_out = match ch {
+                            '`' => Some('`'),
+                            '$' => next.and_then(closing),
+                            _ => None,
+                        };
+                    } else if ch == '\\' && next == Some(open) {
+                        doubted = true;
+                    }
+                }
+                Some(Within::Code(close)) if ch == *close => {
+                    within.pop();
+                    kind = Kind::Live;
+                }
+                _ => {
+                    let previous = cells.last().map(|cell| cell.ch);
+                    if self.quotes.contains_key(&ch) && !doubted && opens_a_quotation(previous) {
+                        within.push(Within::Quotes(ch));
+                        kind = Kind::Quote;
+                    } else if self.special(ch) && acts(ch, next, None) {
+                        kind = Kind::Live;
+                        works_out = match ch {
+                            '`' => Some('`'),
+                            '$' => next.and_then(closing),
+                            _ => closing(ch),
+                        };
+                    } else if matches!(ch, '"' | '\'' | '\\') && !self.plain.contains(ch) {
+                        doubted = true;
+                        if ch != '\\' {
+                            unmatched = match unmatched {
+                                Some(open) if open == ch => None,
+                                Some(open) => Some(open),
+                                None => Some(ch),
+                            };
+                        }
+                    }
+                }
+            }
+            cells.push(Cell { at, ch, kind });
+            if let Some(close) = works_out {
+                if ch == '$' {
+                    // The bracket after it belongs to it, whatever the
+                    // bracket means by itself.
+                    let (at, ch) = chars[index];
+                    cells.push(Cell {
+                        at,
+                        ch,
+                        kind: Kind::Live,
+                    });
+                    index += 1;
+                }
+                within.push(Within::Code(close));
+            }
+        }
+        let open = match within.last() {
+            Some(Within::Quotes(open)) => Some(*open),
+            Some(Within::Code(close)) => Some(opening(*close)),
+            None => unmatched,
+        };
+        Scan { line, cells, open }
+    }
+}
+
+impl Filter {
+    fn new(spec: &super::spec::FilterSpec) -> Result<Filter, String> {
+        let does = spec.does.as_deref().map(str::trim);
+        if does.is_some_and(str::is_empty) {
+            return Err("`does` must say what the filter does".into());
+        }
+        if does.is_some() && (spec.takes.is_some() || spec.to_end) {
+            return Err(
+                "a filter with `does` never stands in a read, so it takes no other key".into(),
+            );
+        }
+        let takes = spec
+            .takes
+            .as_deref()
+            .map(|pattern| compile_one(&format!("^(?:{pattern})$"), false))
+            .transpose()?;
+        Ok(Filter {
+            takes,
+            to_end: spec.to_end,
+            does: does.map(str::to_string),
+        })
+    }
+}
+
+/// A `$` that ends a word ends a search pattern; anywhere else it puts
+/// something into the line. Every other special character acts by itself.
+fn acts(ch: char, next: Option<char>, quote: Option<char>) -> bool {
+    ch != '$'
+        || match next {
+            None | Some(' ' | '\t' | '|' | ')') => false,
+            next => quote.is_none() || next != quote,
+        }
+}
+
+/// Whether a quote after this character begins a quotation. In the middle of
+/// a word it may as well be an inch mark.
+fn opens_a_quotation(previous: Option<char>) -> bool {
+    previous.is_none_or(|ch| ch.is_whitespace() || "=~<>!,;|([{".contains(ch))
+}
+
+fn closing(open: char) -> Option<char> {
+    match open {
+        '(' => Some(')'),
+        '[' => Some(']'),
+        '{' => Some('}'),
+        _ => None,
+    }
+}
+
+fn opening(close: char) -> char {
+    match close {
+        ')' => '(',
+        ']' => '[',
+        '}' => '{',
+        other => other,
+    }
+}
