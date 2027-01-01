@@ -632,6 +632,12 @@ async fn a_simulated_device_of_no_lab_is_a_network_of_its_own() {
         spare[0]["network"],
         json!({"lab_id": format!("sim:{}", row.device.id), "name": "Spare"})
     );
+
+    // The id an answer gives for it can be asked with, as a lab's can.
+    let lab_id = &spare[0]["network"]["lab_id"];
+    let view = call(&app, "topology.get", json!({"filter": {"lab_id": lab_id}})).await;
+    assert_eq!(view["stats"]["devices"], 1, "{:#}", view["nodes"]);
+    assert_eq!(node_named(&view, "Spare").len(), 1);
 }
 
 // ------------------------------------------------- one device's neighbours
@@ -1018,6 +1024,20 @@ async fn an_address_only_a_lab_knows_is_not_found_in_the_real_network_and_the_la
     );
     assert!(after["details"]["network"].is_null());
     assert_eq!(but_for_the_offer(after), but_for_the_offer(before));
+
+    // A MAC address is known where a table of either kind names it, although
+    // no switch of the lab has learnt this one on a port.
+    let question = json!({"query": "00:1b:21:aa:00:77"});
+    let unseen = call(&app, "locate.host", question.clone()).await;
+    assert_eq!(unseen["also_in"], json!([]));
+    let heard = arp_entry("10.1.10.77", "001b.21aa.0077", "Vlan10");
+    store(&app, &twin.core1, vec![(Kind::Arp, vec![heard])]);
+    let offered = call(&app, "locate.host", question).await;
+    assert!(offered["network"].is_null());
+    assert_eq!(
+        offered["also_in"],
+        json!([{"lab_id": "campus", "name": "Campus"}])
+    );
 }
 
 // ------------------------------------------------- which network is asked
@@ -1671,6 +1691,36 @@ async fn placing_something_in_a_lab_moves_nothing_in_the_real_network() {
     let after = call(&app, "topology.get", Value::Null).await;
     assert_eq!(places(&after, false), places(&before, false));
     assert_eq!(places(&after, true)[&twin.core1].x, core.x + 40.0);
+}
+
+#[tokio::test]
+async fn a_new_real_switch_does_not_land_on_a_lab_that_stands_where_it_would_go() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, REAL);
+    call(&app, "topology.autolayout", json!({})).await;
+    let arranged = places(&call(&app, "topology.get", Value::Null).await, false);
+    let new = device(&app, "SW9", "10.0.0.9", "access", "HQ");
+    let uplink = neighbor("Gi1/0/48", "CORE1", "Gi1/0/9", "lldp");
+    store(&app, &new, vec![(Kind::Neighbors, vec![uplink])]);
+    let wanted = places(&call(&app, "topology.get", Value::Null).await, false)[&new];
+
+    let in_the_way = lab_device(&app, "campus", "Campus", "SW1", "access");
+    let positions = json!({in_the_way.as_str(): {"x": wanted.x, "y": wanted.y}});
+    call(
+        &app,
+        "topology.layout.save",
+        json!({"positions": positions}),
+    )
+    .await;
+    let both = call(&app, "topology.get", Value::Null).await;
+    let (mut real, lab) = (places(&both, false), places(&both, true)[&in_the_way]);
+    let now = real.remove(&new).expect("the new switch is drawn");
+    assert_eq!((lab.x, lab.y), (wanted.x, wanted.y), "nothing placed moves");
+    assert!(
+        (now.x - lab.x).abs() >= layout::NODE_WIDTH || (now.y - lab.y).abs() >= layout::NODE_HEIGHT,
+        "{now:?} is on top of {lab:?}"
+    );
+    assert_eq!(real, arranged);
 }
 
 #[tokio::test]

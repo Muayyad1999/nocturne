@@ -750,7 +750,6 @@ async fn a_lab_feature_that_fails_is_said_to_have_failed_and_the_reported_links_
     let app = builder.build();
     let one = lab_device(&app, "testlab", "Test lab", "SW1", "access");
     let two = lab_device(&app, "testlab", "Test lab", "SW2", "access");
-    // The hostname is what makes `SW2` in a report the device `Test lab/SW2`.
     store(
         &app,
         &one,
@@ -800,4 +799,8 @@ async fn a_lab_feature_that_fails_is_said_to_have_failed_and_the_reported_links_
     let real = device(&app, "SW9", "10.0.0.9", "access", "HQ");
     let neighbours = call(&app, "topology.neighbors", json!({"device_id": real})).await;
     assert!(!unread(&neighbours), "{neighbours:#}");
+    let real_alone = json!({"filter": {"site": "HQ"}});
+    let graph = call(&app, "topology.get", real_alone).await;
+    assert_eq!(graph["stats"]["devices"], 1);
+    assert!(!unread(&graph), "{:#}", graph["warnings"]);
 }
