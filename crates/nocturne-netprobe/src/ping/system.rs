@@ -89,6 +89,11 @@ impl SystemPing {
             Outcome::FamilyMissing => Err(socket::family_missing(Family::of(echo.target))),
             Outcome::NotSent(said) => Err(route::not_sent(echo, &said)),
             Outcome::Denied(said) => Err(no_way_left(OS, program, LastWay::MayNotSend(&said))),
+            // Windows was told to wait for longer than this (see `answer::system_wait`), so its
+            // program did not run out of time.
+            Outcome::NoReply if cfg!(windows) && started.elapsed() < echo.timeout => {
+                Err(ProbeError::Unreachable(unexplained(&output.combined())))
+            }
             Outcome::NoReply => Err(ProbeError::Timeout),
             Outcome::Unrecognized(line) => Err(ProbeError::protocol(format!(
                 "the system ping reported a reply, but its output was not understood: {line}"
@@ -164,8 +169,9 @@ fn command_line(echo: &Echo) -> (&'static str, Vec<String>) {
     let v6 = echo.target.is_ipv6();
     let family = if v6 { "-6" } else { "-4" };
     // How an option for the time to live and one for the source address are called.
+    let wait = answer::system_wait(echo.timeout).to_string();
     let (program, mut args, ttl_option, source_option): (_, Vec<&str>, _, _) = if cfg!(windows) {
-        let args = vec!["-n", "1", "-w", &millis, "-l", &payload, family];
+        let args = vec!["-n", "1", "-w", &wait, "-l", &payload, family];
         ("ping", args, "-i", "-S")
     } else if cfg!(any(target_os = "linux", target_os = "android")) {
         // iputils and busybox take whole seconds; the caller's timeout is enforced on top.
@@ -238,6 +244,9 @@ static TTL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:ttl|hlim)\s*[=:]\s*(\d+)").unwrap());
 /// Any `key=number` / `key<number` value.
 static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[=<]\s*(\d+(?:[.,]\d+)?)").unwrap());
+/// Windows, in every language, for a reply that does not carry what was sent: "bytes=16 (sent 32)".
+static OTHER_SIZE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"=\s*(\d+) ?\(\D+\d+\)").unwrap());
 static BYTES_FROM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+) bytes from ").unwrap());
 /// "… <address>: <text>" — how every `ping` prints an ICMP error it received, in any language.
 static REPORTED: LazyLock<Regex> = LazyLock::new(|| {
@@ -295,7 +304,11 @@ fn parse_output(output: &str, replied: bool, echo: &Echo) -> Outcome {
                     .and_then(|captures| captures[1].parse().ok()),
                 bytes: BYTES_FROM
                     .captures(line)
-                    .and_then(|captures| captures[1].parse().ok()),
+                    .and_then(|captures| captures[1].parse().ok())
+                    .or_else(|| {
+                        let data: usize = OTHER_SIZE.captures(line)?[1].parse().ok()?;
+                        Some(ECHO_HEADER + data)
+                    }),
             };
         }
     }
@@ -343,13 +356,24 @@ fn parse_output(output: &str, replied: bool, echo: &Echo) -> Outcome {
     for line in &lines {
         if let Some(captures) = WINDOWS_COMPLAINT.captures(line) {
             let said = plain(&captures[1]);
-            return Outcome::NotSent(match said.ends_with("General failure") {
+            return Outcome::NotSent(match said.ends_with(GENERAL_FAILURE) {
                 true => answer::GENERAL_FAILURE_WORDS.to_owned(),
                 false => said.to_owned(),
             });
         }
         if let Some(outcome) = local(line) {
             return outcome;
+        }
+        // Alone on its line, without who reported it: Windows, for IPv6 and for itself.
+        let said = plain(line);
+        if said == GENERAL_FAILURE {
+            return match family == Family::V6 && icmp::could_be_too_big_v6(echo.payload) {
+                true => Outcome::Unreachable(TOO_BIG_OR_NOT_SENT.to_owned()),
+                false => Outcome::NotSent(answer::GENERAL_FAILURE_WORDS.to_owned()),
+            };
+        }
+        if WINDOWS_ERRORS.iter().any(|(sentence, _)| *sentence == said) {
+            return Outcome::Unreachable(words(family, said, None, echo.payload));
         }
     }
     for line in &lines {
@@ -501,7 +525,7 @@ const ICMP_ERRORS: [(Family, &str, u8, u8); 27] = [
 
 /// What `ping.exe` prints in English for a number its echo call was given. Told from the
 /// sentences of the Unixes by their capitals.
-const WINDOWS_ERRORS: [(&str, u32); 7] = [
+const WINDOWS_ERRORS: [(&str, u32); 9] = [
     ("Destination net unreachable", answer::NET_UNREACHABLE),
     ("Destination host unreachable", answer::HOST_UNREACHABLE),
     (
@@ -512,7 +536,30 @@ const WINDOWS_ERRORS: [(&str, u32); 7] = [
     ("Packet needs to be fragmented but DF set", answer::TOO_BIG),
     ("TTL expired in transit", answer::TTL_EXPIRED),
     ("TTL expired during reassembly", answer::REASSEMBLY_EXPIRED),
+    ("Invalid source route specified", answer::BAD_ROUTE),
+    ("IP parameter problem", answer::PARAMETER_PROBLEM),
 ];
+
+/// What `ping.exe` prints in English for an echo Windows did not send, and for a router that
+/// says "packet too big" in IPv6, for which Windows has no number.
+const GENERAL_FAILURE: &str = "General failure";
+const TOO_BIG_OR_NOT_SENT: &str = "packet too big for a network on the way, or not sent by this \
+                                   machine (Windows only says \"general failure\")";
+
+/// What `ping.exe` said about an echo that was neither answered nor waited for, where the
+/// sentence is not known here: another language than English, or a reason nobody has seen.
+fn unexplained(output: &str) -> String {
+    let said = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        // What is pinged comes first, and the statistics last; both end with a colon.
+        .find(|line| !line.ends_with(':'));
+    match said {
+        Some(said) => plain(said).to_owned(),
+        None => "the ping program ended without an answer and without a reason".to_owned(),
+    }
+}
 
 /// Why an echo of `payload` bytes was not delivered: what the program `said`, in the words of the
 /// other ways where the sentence is known, and who reported it.
@@ -902,6 +949,14 @@ mod tests {
                 "Packet needs to be fragmented but DF set.",
                 "fragmentation needed but the don't-fragment bit is set",
             ),
+            (
+                "Reply from 172.20.231.179: Invalid source route specified.",
+                "source route failed (reported by 172.20.231.179)",
+            ),
+            (
+                "Reply from 172.20.231.179: IP parameter problem.",
+                "IP header parameter problem (reported by 172.20.231.179)",
+            ),
         ] {
             assert_eq!(v4(line), undelivered(expected));
         }
@@ -921,6 +976,7 @@ mod tests {
             ),
             ("Destination host unreachable.", "address unreachable"),
             ("Destination port unreachable.", "port unreachable"),
+            ("IP parameter problem.", "IPv6 header parameter problem"),
             // The router was fd77::1. The program names the target, so nobody is named here.
             (
                 "Reply from fd77:0:0:5::9: TTL expired in transit.",
@@ -929,6 +985,62 @@ mod tests {
         ] {
             assert_eq!(v6(line), undelivered(expected));
         }
+    }
+
+    /// Windows Server 2025, with a rule of its firewall against the echo, and for a router that
+    /// said "packet too big" about 1400 bytes.
+    #[test]
+    fn a_bare_general_failure_is_no_silence() {
+        let output = |target: &str| {
+            format!(
+                "\r\nPinging {target} with 32 bytes of data:\r\nGeneral failure.\r\n\r\n\
+                 Ping statistics for {target}:\r\n\
+                 \x20   Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),\r\n"
+            )
+        };
+        assert_eq!(
+            parse_output(&output("10.77.0.1"), false),
+            Outcome::NotSent("general failure".into())
+        );
+        assert_eq!(
+            parse_v6(&output("fd77::1"), "fd77::1"),
+            Outcome::NotSent("general failure".into())
+        );
+        // So much data may also have been too much for a network on the way: both are said.
+        let large = Echo {
+            payload: 1400,
+            ..echo_to("fd77::1")
+        };
+        assert_eq!(
+            super::parse_output(&output("fd77::1"), false, &large),
+            undelivered(
+                "packet too big for a network on the way, or not sent by this machine (Windows \
+                 only says \"general failure\")"
+            )
+        );
+    }
+
+    #[test]
+    fn a_sentence_in_another_language_is_passed_on_as_the_reason() {
+        let german = "\r\nPing wird ausgeführt für fd77::1 mit 32 Bytes Daten:\r\n\
+                      Allgemeiner Fehler.\r\n\
+                      \r\n\
+                      Ping-Statistik für fd77::1:\r\n\
+                      \x20   Pakete: Gesendet = 1, Empfangen = 0, Verloren = 1\r\n";
+        assert_eq!(unexplained(german), "Allgemeiner Fehler");
+        assert_eq!(
+            unexplained("\r\n"),
+            "the ping program ended without an answer and without a reason"
+        );
+    }
+
+    /// Windows Server 2025, from a host that answers with more or less than it was sent.
+    #[test]
+    fn a_reply_of_another_size_is_told_with_its_own() {
+        let more = "Reply from 10.78.200.1: bytes=232 (sent 32) time<1ms TTL=61\r\n";
+        assert_eq!(parse_output(more, false), reply(1.0, Some(61), Some(240)));
+        let less = "Reply from 10.78.200.2: bytes=16 (sent 32) time<1ms TTL=61\r\n";
+        assert_eq!(parse_output(less, false), reply(1.0, Some(61), Some(24)));
     }
 
     #[test]
@@ -1079,6 +1191,17 @@ mod tests {
             return;
         };
         assert_eq!(args[args.len() - expected.len()..], *expected);
+    }
+
+    #[test]
+    fn the_program_of_windows_is_told_to_wait_for_longer_than_whoever_asked() {
+        if !cfg!(windows) {
+            return;
+        }
+        // Left with 800 ms it gives up after anything between nothing and 500.
+        let (_, args) = command_line(&echo_to("192.0.2.9"));
+        let wait = args.iter().position(|arg| arg == "-w").unwrap() + 1;
+        assert!(args[wait].parse::<u32>().unwrap() > 800 + 1000, "{args:?}");
     }
 
     #[test]

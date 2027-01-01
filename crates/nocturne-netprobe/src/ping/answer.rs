@@ -26,10 +26,10 @@ const HARDWARE_ERROR: u32 = 11_008;
 pub(crate) const TOO_BIG: u32 = 11_009;
 pub(crate) const TIMED_OUT: u32 = 11_010;
 const BAD_REQUEST: u32 = 11_011;
-const BAD_ROUTE: u32 = 11_012;
+pub(crate) const BAD_ROUTE: u32 = 11_012;
 pub(crate) const TTL_EXPIRED: u32 = 11_013;
 pub(crate) const REASSEMBLY_EXPIRED: u32 = 11_014;
-const PARAMETER_PROBLEM: u32 = 11_015;
+pub(crate) const PARAMETER_PROBLEM: u32 = 11_015;
 const SOURCE_QUENCH: u32 = 11_016;
 const OPTION_TOO_BIG: u32 = 11_017;
 const BAD_DESTINATION: u32 = 11_018;
@@ -52,10 +52,12 @@ const INVALID_PARAMETER: u32 = 87;
 const INVALID_NET_NAME: u32 = 1214;
 const PORT_UNREACHABLE_ERROR: u32 = 1234;
 
-/// How much longer than the caller waits Windows is told to. Its own clock for echoes ticks
-/// every half second: it was seen to give up 80 ms early and, asked for a millisecond, after
-/// 500. So ours decides, and its must not come first.
-const MARGIN: Duration = Duration::from_millis(500);
+/// How much longer than the caller waits Windows is told to, so that our clock decides and its
+/// does not come first. Windows counts the time in ticks of half a second: it rounds down to
+/// whole ones, and the first of them is the one that is running already. Told to wait for 1200 ms
+/// it was seen to give up after 650, told 800 after 109. That is less than two ticks early; the
+/// rest is for a tick that is not exact.
+const MARGIN: Duration = Duration::from_millis(1100);
 
 /// The waiting time Windows is given for an echo that waits for `timeout`, in milliseconds.
 pub(crate) fn system_wait(timeout: Duration) -> u32 {
@@ -471,8 +473,16 @@ mod tests {
 
     #[test]
     fn windows_waits_longer_than_whoever_asked() {
-        assert_eq!(system_wait(Duration::from_millis(1000)), 1500);
-        assert_eq!(system_wait(Duration::ZERO), 500);
+        // As Windows counts: whole ticks of 500 ms, the first of which may be all but over.
+        let gives_up_after = |told: u32| (told / 500 - 1) * 500;
+        for timeout in (0..5000u32).step_by(7) {
+            let told = system_wait(Duration::from_millis(u64::from(timeout)));
+            assert!(
+                gives_up_after(told) > timeout,
+                "{timeout} ms: told {told} ms, Windows can give up after {}",
+                gives_up_after(told)
+            );
+        }
         // All ones would mean "for ever".
         assert_eq!(system_wait(Duration::MAX), u32::MAX - 1);
     }

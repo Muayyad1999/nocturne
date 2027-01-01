@@ -631,6 +631,35 @@ mod windows {
         eprintln!("answered without a program");
     }
 
+    /// Windows counts its own waiting time in half seconds and may be up to two of them short,
+    /// depending on when it is asked.
+    #[tokio::test]
+    async fn windows_does_not_give_up_before_the_time_is_over() {
+        for way in [Method::IcmpHelper, Method::SystemCommand] {
+            let mut echoes = tokio::task::JoinSet::new();
+            for index in 0..24u32 {
+                let pinger = Pinger::with_method(way);
+                echoes.spawn(async move {
+                    // At any moment of a tick, with any rest of one.
+                    tokio::time::sleep(Duration::from_millis(u64::from(index) * 47)).await;
+                    let timeout = Duration::from_millis(300 + u64::from(index) * 31);
+                    let started = Instant::now();
+                    let result = pinger.ping_once(NOBODY.parse().unwrap(), timeout, 32).await;
+                    (timeout, started.elapsed(), result)
+                });
+            }
+            for (timeout, took, result) in echoes.join_all().await {
+                match result {
+                    Err(ProbeError::Timeout) => {
+                        assert!(took >= timeout, "{way:?}: {timeout:?}, {took:?}");
+                    }
+                    Err(ProbeError::Unreachable(reason)) => eprintln!("{way:?}: {reason}"),
+                    other => panic!("{way:?}: nobody has this address: {other:?}"),
+                }
+            }
+        }
+    }
+
     /// Nobody could change these addresses into anything an echo can be sent to, and Windows
     /// waits for an answer of some of them.
     #[tokio::test]
