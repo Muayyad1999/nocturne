@@ -213,7 +213,7 @@ pub(super) fn was_a_port(text: &str) -> Option<String> {
         .trim()
         .trim_end_matches('.')
         .split_once(['-', ' ', '.', '/'])?;
-    let other = other.trim_matches(['.', ' ']);
+    let other = other.trim_matches(['.', ' ', '-', '/']);
     let (month, day) = match (month(one), month(other)) {
         (Some(month), None) => (month, number(other)?),
         (None, Some(month)) => (month, number(one)?),

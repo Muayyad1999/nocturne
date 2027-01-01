@@ -240,7 +240,7 @@ pub(super) fn is_port(text: &str) -> bool {
 }
 
 /// How many ports in words, and not only a number.
-fn says_how_many(text: &str) -> bool {
+pub(super) fn says_how_many(text: &str) -> bool {
     if text.chars().count() > 60 || cell::sockets(text).is_none() {
         return false;
     }

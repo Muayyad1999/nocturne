@@ -35,6 +35,9 @@ pub(super) enum End {
     Words { text: String, place: Option<Spot> },
 }
 
+/// The answer that the last word of a name is its port.
+const PORT: &str = "port";
+
 /// What becomes of a name that nothing has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Otherwise {
@@ -172,7 +175,11 @@ impl Reader<'_> {
                         other => other,
                     };
                 }
-                self.named(work, cell, text, otherwise)
+                // `UM-NEW 1` is a thing, or the first port of one.
+                let port = text
+                    .rsplit_once(char::is_whitespace)
+                    .filter(|(_, port)| port.chars().all(|ch| ch.is_ascii_digit()));
+                self.named_or(work, cell, text, otherwise, port)
             }
         }
     }
@@ -190,6 +197,18 @@ impl Reader<'_> {
         cell: usize,
         text: &str,
         otherwise: Otherwise,
+    ) -> Got<End> {
+        self.named_or(work, cell, text, otherwise, None)
+    }
+
+    /// The same, where the last word can be its port after all.
+    fn named_or(
+        &mut self,
+        work: &mut Work,
+        cell: usize,
+        text: &str,
+        otherwise: Otherwise,
+        port: Option<(&str, &str)>,
     ) -> Got<End> {
         let near = match find(self.near, text, self.wanted(None)) {
             Ok(found) => {
@@ -219,11 +238,11 @@ impl Reader<'_> {
                                 )
                             },
                         )
-                        .or(NONE, "Leave this cable out")
+                        .or(NONE, "Leave it out")
                         .free(Free::Thing)
                 });
                 work.asked(Some(cell), &ask);
-                return self.end_answered(work, cell, answer, text, GearKind::Unknown);
+                return self.end_answered(work, cell, answer, text, GearKind::Unknown, None);
             }
             Err(Miss::Not(why)) => return Got::Not(format!("“{text}”: {why}.")),
             Err(Miss::NoPort { .. } | Miss::SeveralPorts { .. }) => return Got::Nothing,
@@ -295,16 +314,24 @@ impl Reader<'_> {
                 format!("Nothing is called “{text}”. Is it {}?", names.join(" or "))
             })
             .about(text, Some(column));
-            near.iter()
+            let question = near
+                .iter()
                 .fold(question, |question, of| {
                     question.or_in(of.to_string(), records.name(of), records.line(of))
                 })
-                .or(NEW, format!("Write “{text}” down as a new {}", kind.label()))
-                .or(NONE, "Leave these cables out")
+                .or(NEW, format!("Write “{text}” down as a new {}", kind.label()));
+            match port {
+                Some((thing, port)) => question.or(
+                    PORT,
+                    format!("Write “{}” down, and this is its port {port}", thing.trim()),
+                ),
+                None => question,
+            }
+            .or(NONE, "Leave it out")
                 .free(Free::Thing)
         });
         work.asked(Some(cell), &ask);
-        self.end_answered(work, cell, answer, text, kind)
+        self.end_answered(work, cell, answer, text, kind, port)
     }
 
     fn end_answered(
@@ -314,6 +341,7 @@ impl Reader<'_> {
         answer: Option<String>,
         text: &str,
         kind: GearKind,
+        port: Option<(&str, &str)>,
     ) -> Got<End> {
         let answer = match answer {
             None => return Got::Waits,
@@ -326,6 +354,15 @@ impl Reader<'_> {
         match answer.as_str() {
             NEW => self.write_down(work, text, kind),
             NONE => Got::Nothing,
+            PORT => {
+                let Some((thing, port)) = port else {
+                    return Got::Waits;
+                };
+                match self.write_down(work, thing.trim(), kind) {
+                    Got::Is(End::Thing(who)) => self.with_ports(work, cell, who, port, Side::Front),
+                    other => other,
+                }
+            }
             other => {
                 let other = other.trim_start_matches('=').trim();
                 match find(self.near, other, self.wanted(None)) {
@@ -1269,7 +1306,7 @@ impl Reader<'_> {
                     at: None,
                     nowhere: None,
                 })));
-                work.say.push(format!("to {}", self.book.name(place)));
+                work.say.push(format!("goes to {}", self.book.name(place)));
             }
         }
         let socket = End::Ports {

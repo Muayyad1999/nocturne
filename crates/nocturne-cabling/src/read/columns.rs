@@ -605,6 +605,24 @@ impl Columns {
                 || profile.mostly(profile.sockets, 50);
             let plain = match guess {
                 Guess::Is(Plain::Login) if !has_secret => Plain::Leave,
+                // *User* beside a password is who logs in.
+                Guess::Is(Plain::Sits) if has_secret => Plain::Login,
+                // Nothing that a row about a thing could write.
+                Guess::Is(
+                    Plain::Sits
+                    | Plain::Vlan
+                    | Plain::Label
+                    | Plain::Mark
+                    | Plain::Jack
+                    | Plain::Phone
+                    | Plain::Holder
+                    | Plain::Key
+                    | Plain::Hours
+                    | Plain::Form
+                    | Plain::Depth
+                    | Plain::Short,
+                ) => Plain::Leave,
+                Guess::Is(Plain::Call) => Plain::Owner,
                 Guess::Is(Plain::PanelPort) => Plain::HangsOnPort,
                 Guess::Is(Plain::From | Plain::To) => Plain::HangsOn,
                 Guess::Is(Plain::FromPort | Plain::ToPort) => Plain::HangsOnPort,
@@ -984,13 +1002,18 @@ impl Columns {
     /// … and then the names: those of things there are, else the first column
     /// with a different text in every row.
     fn names_and_the_rest(&mut self, mut left: Vec<usize>) {
+        // A list with one column is a list of names, whatever they look like.
+        if let ([only], 1) = (left.as_slice(), self.all.len()) {
+            self.give(*only, Plain::Name, Because::Cells);
+            return;
+        }
         if !self.has(Plain::Name) {
             let score = |columns: &Columns, index: &usize| {
                 let profile = &columns.all[*index].profile;
                 let known = profile.thing * 100 / profile.filled.max(1);
                 let says_little = profile.mostly(profile.whole, 80)
                     || profile.mostly(profile.long, 60)
-                    || profile.mostly(profile.bare, 80)
+                    || profile.mostly(profile.bare, 80) && profile.repeats()
                     || profile.mostly(profile.date, 60)
                     || profile.mostly(profile.money, 60)
                     || profile.mostly(profile.yes_no, 60);
@@ -1056,6 +1079,7 @@ impl Columns {
     /// Say of the columns that are left out why, and what they could become.
     fn not_known(&mut self, guesses: &[Option<Guess>]) {
         for (index, guess) in guesses.iter().enumerate() {
+            self.addresses_are_only_looked_for(index);
             let is_left = self.all[index].role == Role::LEAVE
                 && !matches!(
                     self.all[index].because,
@@ -1090,6 +1114,21 @@ impl Columns {
                 None => "Nothing says what this is. Say it, or leave it out.".into(),
             });
         }
+    }
+
+    /// A thing has no address of its own in this record: the inventory has
+    /// them. Nobody should find out later that a list of them was only read.
+    fn addresses_are_only_looked_for(&mut self, index: usize) {
+        if self.about != About::Things || !self.all[index].role.is(Plain::Address) {
+            return;
+        }
+        let column = &mut self.all[index];
+        column.field = Some(field_for(column, index));
+        column.note = Some(
+            "Devices of the inventory are found by it. It is written nowhere: for things that are \
+             not in the inventory, make it a field of your own."
+                .into(),
+        );
     }
 
     /// Two columns of names are one too many: the first counts, unless
@@ -1239,7 +1278,9 @@ fn is_secret<'t>(column: &Column, cells: impl Iterator<Item = &'t str>) -> Optio
         ));
     }
     let profile = &column.profile;
-    if profile.mostly(profile.password, 50) {
+    // Serial numbers look like passwords; under a heading that says what they
+    // are, they are that.
+    if !column.senses.sure && profile.mostly(profile.password, 50) {
         return Some("a password".into());
     }
     // A *Code* or a *Key* of digits opens a door; one of letters is on a

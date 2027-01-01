@@ -1,0 +1,13 @@
+about connect | cells parted by line | no headings
+ASKS [thing:umnew1] Nothing is called “UM-NEW 1” yet. (Write “UM-NEW 1” down as a new thing | Write “UM-NEW” down, and this is its port 1 | Leave it out) rows [2]
+rows: 1 ask, 1 new
+makes 4 cables
+
+1 new: 4 cables
+    SW-B2 Gi1/0/1 -- PP-A 1
+    SW-B2 Gi1/0/2 -- PP-A 2
+    SW-B2 Gi1/0/3 -- PP-A 3
+    SW-B2 Gi1/0/4 -- PP-A 4
+  > cable.connect cable={"look":{"colour":"blue","length_mm":1000}} a=["port:b2|f|Gi1/0/1","port:b2|f|Gi1/0/2","port:b2|f|Gi1/0/3","port:b2|f|Gi1/0/4"] b=["port:ppa|f|1","port:ppa|f|2","port:ppa|f|3","port:ppa|f|4"]
+
+2 ask: Waits for an answer

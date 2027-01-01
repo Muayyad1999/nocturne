@@ -1,0 +1,24 @@
+about things | cells parted by tab | headings in row 1
+column "Gerät" is name
+column "Gebäude" is building
+column "Stockwerk" is floor
+column "Bemerkung" is notes
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [2, 3, 4] taken: place:hq
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [2, 3, 4] taken: kind:switch
+rows: 3 new, 1 skipped
+makes building "Gebäude K" in "HQ" for 3 rows
+makes floor "EG" in "HQ / Gebäude K" for 1 rows
+makes floor "1. OG" in "HQ / Gebäude K" for 1 rows
+makes floor "2. OG" in "HQ / Gebäude K" for 1 rows
+makes 3 x switch
+
+1 skipped: The headings
+
+2 new: New switch in EG
+  > gear.save place="tmp:p2" tmp="g1" name="SW-K1" kind="switch" notes="über der Tür"
+
+3 new: New switch in 1. OG
+  > gear.save place="tmp:p3" tmp="g2" name="SW-K2" kind="switch"
+
+4 new: New switch in 2. OG
+  > gear.save place="tmp:p4" tmp="g3" name="SW-K3" kind="switch" notes="gehört der Schule"

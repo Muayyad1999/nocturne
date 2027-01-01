@@ -238,6 +238,9 @@ impl<'a> Reader<'a> {
         if blank == 0 || cells.first().is_none_or(Option::is_none) {
             return None;
         }
+        if must {
+            return Some(Blank::Above);
+        }
         // Somebody who writes the building twice in a row leaves it out where
         // it is not known.
         let repeats = cells.windows(2).any(|two| match two {
@@ -247,7 +250,7 @@ impl<'a> Reader<'a> {
         if repeats {
             return Some(Blank::Empty);
         }
-        if must || about == About::Places {
+        if about == About::Places {
             return Some(Blank::Above);
         }
         let distinct: HashSet<String> = cells
@@ -415,6 +418,22 @@ impl<'a> Reader<'a> {
         }
         if role == Role::LEAVE {
             return;
+        }
+        // `8 port PoE` under *Type* says how many ports as well.
+        if role.is(Plain::Kind)
+            && !self.columns.all.iter().any(|column| column.role.is(Plain::Ports))
+            && super::profile::says_how_many(&value)
+        {
+            work.items.push(Item {
+                cell: at,
+                column,
+                role: Plain::Ports.into(),
+                text: value.clone(),
+            });
+            if super::lexicon::thing_kind(&value).is_none() {
+                work.cells[at].role = Some(Plain::Ports.into());
+                return;
+            }
         }
         let headless = self.layout.header.is_none()
             && !self.choices.columns.contains_key(&column)
@@ -857,7 +876,7 @@ impl<'a> Reader<'a> {
             RowStatus::Skipped => "Nothing in it is taken".into(),
             RowStatus::Same if work.say.is_empty() => "Nothing new".into(),
             RowStatus::Differs if work.say.is_empty() => "Something else is written".into(),
-            _ => work.say.join(", "),
+            _ => capital(&work.say.join(", ")),
         };
         let mut row = ReadRow {
             n: work.n,
@@ -937,13 +956,24 @@ fn part_of(work: &mut Work, at: usize, column: u32, part: Part) {
     };
     let cell = &mut work.cells[at];
     cell.role = Some(plain.into());
-    cell.means = Some(text.clone());
+    if cell.text.as_deref() != Some(text.as_str()) {
+        cell.means = Some(text.clone());
+    }
     work.items.push(Item {
         cell: at,
         column,
         role: plain.into(),
         text,
     });
+}
+
+/// A sentence begins with a capital; a name that it begins with stays.
+fn capital(text: &str) -> String {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    if first.is_empty() || !first.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return text.to_owned();
+    }
+    format!("{}{}", first[..1].to_ascii_uppercase(), &text[1..])
 }
 
 /// A text as it is sent back.

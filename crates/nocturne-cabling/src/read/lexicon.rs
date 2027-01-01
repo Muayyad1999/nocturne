@@ -94,7 +94,7 @@ use Sense::*;
 const AT_THE_END: &[(Sense, &str)] = &[
     (
         Name,
-        "name names hostname host sysname fqdn bezeichnung designation title geratename \
+        "name names namen noms nombres hostname host sysname fqdn bezeichnung designation title geratename \
          devicename",
     ),
     (Alias, "alias aliases aka nickname alsoknownas spitzname"),
@@ -989,14 +989,21 @@ pub fn levels(text: &str) -> Option<Vec<String>> {
 
 /// The word a new place gets in front of a bare `B`, where the heading or the
 /// kind says what it is.
-pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<&'static str> {
-    let own = heading
-        .and_then(place_name)
-        .filter(|name| name.kind == kind);
-    if let Some(name) = own {
-        return Some(name.word);
+pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<String> {
+    let own = heading.and_then(|heading| {
+        let name = place_name(heading).filter(|name| name.kind == kind)?;
+        // As the list spells it, where its heading is that word and no more.
+        let is_word = name.core.is_empty() && heading.trim().chars().all(char::is_alphabetic);
+        Some(if is_word && fold(heading).keys().any(|key| words().places.contains_key(key)) {
+            heading.trim().to_owned()
+        } else {
+            name.word.to_owned()
+        })
+    });
+    if own.is_some() {
+        return own;
     }
-    Some(match kind {
+    let word = match kind {
         P::Building => "Building",
         P::Floor => "Floor",
         P::Room => "Room",
@@ -1005,7 +1012,8 @@ pub fn word_for(kind: PlaceKind, heading: Option<&str>) -> Option<&'static str> 
         P::Area => "Area",
         P::Mast => "Mast",
         P::Site | P::Outdoor | P::Store => return None,
-    })
+    };
+    Some(word.to_owned())
 }
 
 /// What a thing is, by the words people use for it.
@@ -1152,7 +1160,7 @@ pub fn kind_by_name(name: &str) -> Option<GearKind> {
         "ups" | "usv" => G::Ups,
         "pp" | "panel" | "patchpanel" | "patchfeld" => G::Panel,
         "prn" | "printer" | "drucker" => G::Printer,
-        "sw" | "switch" | "asw" | "dsw" | "csw" => G::Switch,
+        "sw" | "switch" | "asw" | "dsw" | "csw" | "سويتش" | "سويج" => G::Switch,
         "fw" | "firewall" => G::Firewall,
         "rtr" | "router" => G::Router,
         "srv" | "server" => G::Server,

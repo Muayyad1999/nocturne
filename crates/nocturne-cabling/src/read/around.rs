@@ -112,6 +112,58 @@ impl<'a> Near<'a> {
     }
 }
 
+/// Whether one name can be the other, written wrong. In a list of switches
+/// SW-B2 is no slip for SW-A2, nor Room 12 for Room 13: people count with
+/// numbers and single letters, and mistype words.
+fn is_a_slip(text: &str, name: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let mut words: Vec<String> = Vec::new();
+        let mut last = None;
+        for ch in text.chars() {
+            let sort = (ch.is_alphabetic(), ch.is_numeric());
+            if sort == (false, false) {
+                last = None;
+                continue;
+            }
+            match words.last_mut().filter(|_| last == Some(sort)) {
+                Some(word) => word.push(ch),
+                None => words.push(ch.to_string()),
+            }
+            last = Some(sort);
+        }
+        words
+            .iter()
+            .map(|word| {
+                let key = crate::ident::fold(word).key;
+                match key.trim_start_matches('0') {
+                    "" => key,
+                    plain => plain.to_owned(),
+                }
+            })
+            .collect()
+    };
+    let (one, other) = (words(text), words(name));
+    let is_number = |word: &String| word.chars().all(char::is_numeric);
+    let numbers = |words: &[String]| -> Vec<String> {
+        words.iter().filter(|word| is_number(word)).cloned().collect()
+    };
+    if numbers(&one) != numbers(&other) {
+        return false;
+    }
+    let long = |word: &str| word.chars().count() >= 4;
+    if one.len() == other.len() {
+        return one
+            .iter()
+            .zip(&other)
+            .all(|(one, other)| one == other || long(one) && long(other));
+    }
+    // Written together or apart: then the letters as a whole count.
+    let letters = |words: &[String]| -> String {
+        words.iter().filter(|word| !is_number(word)).cloned().collect()
+    };
+    long(&letters(&one)) && long(&letters(&other))
+}
+
 impl Names for Near<'_> {
     fn called(&self, key: &str) -> Vec<Known> {
         self.records.called(key)
@@ -154,11 +206,39 @@ impl Names for Near<'_> {
         }
         let mut found: Vec<Known> = Vec::new();
         for known in nearest.found() {
-            if !found.iter().any(|other| other.of == known.of) {
+            if is_a_slip(text, &known.text) && !found.iter().any(|other| other.of == known.of) {
                 found.push(known);
             }
         }
         self.known.borrow_mut().insert(key, found.clone());
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_a_slip;
+
+    #[test]
+    fn a_neighbour_in_a_numbered_row_is_no_slip() {
+        for (text, name) in [
+            ("SW-A2", "SW-B2"),
+            ("SW-B1", "SW-B2"),
+            ("Building D", "Building B"),
+            ("Room 12", "Room 13"),
+            ("CAM-101", "CAM-1010"),
+        ] {
+            assert!(!is_a_slip(text, name), "{text}, {name}");
+        }
+        for (text, name) in [
+            ("SW-COER", "SW-CORE"),
+            ("SWCOER", "SW-CORE"),
+            ("Bilding B", "Building B"),
+            ("Libary", "Library"),
+            ("Omar Hadad", "Omar Haddad"),
+            ("SW-CROE-02", "SW-CORE-2"),
+        ] {
+            assert!(is_a_slip(text, name), "{text}, {name}");
+        }
     }
 }

@@ -1,0 +1,48 @@
+about things | cells parted by semicolon | headings in row 1
+column "Name" is name
+column "MAC" is mac
+column "Building" is building
+takes [zeros] Some MAC addresses have less than twelve digits: a spreadsheet took them for numbers and dropped the zeros in front. Put them back? (Yes | No, leave these addresses out) rows [8] taken: yes
+rows: 8 new, 1 skipped
+makes 8 x camera
+
+1 skipped: The headings
+
+2 new: New camera in Building A
+    "3C:EF:8C:01:02:03" means "3c:ef:8c:01:02:03"
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g1" name="CAM-01" kind="camera" macs=["3c:ef:8c:01:02:03"]
+
+3 new: New camera in Building A
+    "3c-ef-8c-01-02-04" means "3c:ef:8c:01:02:04"
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g2" name="CAM-02" kind="camera" macs=["3c:ef:8c:01:02:04"]
+
+4 new: New camera in Building A
+    "3cef.8c01.0205" means "3c:ef:8c:01:02:05"
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g3" name="CAM-03" kind="camera" macs=["3c:ef:8c:01:02:05"]
+
+5 new: New camera in Building B
+    "3CEF8C010206" means "3c:ef:8c:01:02:06"
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g4" name="CAM-04" kind="camera" macs=["3c:ef:8c:01:02:06"]
+
+6 new: New camera in Building B
+    "3cef8c-010207" means "3c:ef:8c:01:02:07"
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g5" name="CAM-05" kind="camera" macs=["3c:ef:8c:01:02:07"]
+
+7 new: New camera in Building B
+    "1,12233E+11" WRONG The spreadsheet rounded this address; its last digits are lost. Write it with colons.
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g6" name="CAM-06" kind="camera"
+
+8 new: New camera in Building B
+    "1122334455" means "00:11:22:33:44:55"
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g7" name="CAM-07" kind="camera" macs=["00:11:22:33:44:55"]
+
+9 new: New camera in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g8" name="CAM-08" kind="camera"

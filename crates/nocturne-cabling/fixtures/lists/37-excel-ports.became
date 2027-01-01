@@ -1,0 +1,23 @@
+about things | cells parted by semicolon | headings in row 1
+column "Name" is name
+column "Uplink switch" is hangs_on
+column "Uplink port" is hangs_on_port
+column "Building" is building
+ASKS [port:gear:r:01.mai] SW-R has no port “01. Mai”. It has Fa1/5 and Fa1/6. (Only SW-R, without a port) rows [2]
+takes [kind] Nothing says what the new things are. What are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [2, 3] taken: kind:unknown
+rows: 1 ask, 1 new, 1 skipped
+makes 1 x thing
+makes 1 cables
+
+1 skipped: The headings
+
+2 ask: Waits for an answer
+    "SW-R" is gear:r
+    "Building B" is place:b
+
+3 new: New thing in Building B, SW-R Fa1/6 to UM-96
+    "SW-R" is gear:r
+    "1/6" means "Fa1/6"
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g2" name="UM-96"
+  > cable.connect b="tmp:g2" a="port:r|f|Fa1/6"

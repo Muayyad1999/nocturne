@@ -18,6 +18,8 @@ pub mod grid;
 mod layout;
 mod lexicon;
 mod line;
+#[cfg(test)]
+mod lists;
 mod others;
 mod outline;
 mod places;

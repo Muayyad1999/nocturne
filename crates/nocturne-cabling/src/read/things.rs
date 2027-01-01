@@ -544,7 +544,10 @@ impl Reader<'_> {
                 Who::There(of) => self.near.name(of),
                 Who::New(tmp) => self.made.things[tmp].name.clone(),
             };
+            // `sw-b2.example.com` is SW-B2 with where it lives.
+            let host = name.split('.').next().unwrap_or_default();
             let is_called = same_name(&called, name)
+                || same_name(&called, host) && !host.is_empty()
                 || now
                     .rec
                     .aliases
@@ -698,7 +701,7 @@ impl Reader<'_> {
             says.push(if is_new {
                 format!("in {name}")
             } else {
-                format!("to {name}")
+                format!("goes to {name}")
             });
         }
         let at = at.map(|at| serde_json::to_value(at).unwrap_or_default());
@@ -781,6 +784,9 @@ impl Reader<'_> {
             .or_else(|| super::columns::kind_of_title(&self.layout.titles))
             .or_else(|| kind_by_name(name))
             .or_else(|| work.text(Plain::Model).and_then(thing_kind));
+        if guessed == Some(GearKind::Switch) && is_new && self.choices.kind.is_none() {
+            return self.which_switch(work);
+        }
         if guessed.is_some() || !is_new {
             return guessed.filter(|_| is_new || self.choices.kind.is_some());
         }
@@ -809,6 +815,24 @@ impl Reader<'_> {
             .as_deref()
             .and_then(kind_in)
             .filter(|kind| *kind != GearKind::Unknown)
+    }
+
+    /// Switches that the inventory does not have are mostly those nobody can
+    /// ask. Only a person knows, so it is asked; what is taken until then is
+    /// true of both.
+    fn which_switch(&mut self, work: &mut Work) -> Option<GearKind> {
+        let ask = "kind:switch";
+        let answer = self.asks.ask(self.near, ask, work.n, || {
+            Question::new("The new switches are not in the inventory. What are they?")
+                .or(word(GearKind::Switch), "Switches, nothing more is known")
+                .or(
+                    word(GearKind::UnmanagedSwitch),
+                    "Unmanaged switches, which nobody can ask",
+                )
+                .taken(word(GearKind::Switch))
+        });
+        work.asked(None, ask);
+        answer.as_deref().and_then(kind_in)
     }
 
     fn kind_said(&mut self, work: &mut Work, item: &Item) -> Option<GearKind> {

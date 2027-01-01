@@ -140,6 +140,7 @@ impl Grid {
                 cells,
             });
         }
+        without_marks(&mut lines, separator);
         let columns = lines.iter().map(|line| line.cells.len()).max().unwrap_or(0);
         if columns > MAX_COLUMNS {
             return Err(format!(
@@ -302,6 +303,35 @@ fn indent_of(line: &str) -> u32 {
         }
     }
     indent
+}
+
+/// Take away what stands before every line and belongs to none: the mark of a
+/// list, or 1., 2., 3. down the page.
+fn without_marks(lines: &mut [Line], separator: Separator) {
+    let marked = lines
+        .iter()
+        .filter(|line| without_bullet(&line.cells[0]).len() < line.cells[0].len())
+        .count();
+    if marked > 0 && (separator == Separator::Line || marked * 10 >= lines.len() * 8) {
+        for line in lines.iter_mut() {
+            line.cells[0] = without_bullet(&line.cells[0]).to_owned();
+        }
+    }
+    let rest_of = |(at, line): (usize, &Line)| -> Option<String> {
+        let (number, rest) = line.cells[0].split_once([' ', '\t'])?;
+        let plain = number.strip_suffix(['.', ')'])?;
+        // `1. OG`, `2. OG` are floors, and counted as well.
+        let is_floor = super::lexicon::place_name(&line.cells[0])
+            .is_some_and(|name| name.kind == crate::model::PlaceKind::Floor);
+        (plain.parse() == Ok(at + 1) && !is_floor).then(|| rest.trim().to_owned())
+    };
+    if lines.len() < 2 {
+        return;
+    }
+    let all: Option<Vec<String>> = lines.iter().enumerate().map(rest_of).collect();
+    for (line, rest) in lines.iter_mut().zip(all.into_iter().flatten()) {
+        line.cells[0] = rest;
+    }
 }
 
 /// `- Floor 2` and `• Floor 2` are Floor 2.

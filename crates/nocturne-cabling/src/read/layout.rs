@@ -73,10 +73,13 @@ impl Layout {
         };
         let mut first = 0;
         if let Some(at) = at {
+            let mut cells = lines[at].cells.clone();
+            // A column without a heading of its own can have one above it.
+            cells.resize(grid.columns, String::new());
             let mut header = Header {
                 n: lines[at].n,
-                cells: lines[at].cells.clone(),
-                whole: lines[at].cells.clone(),
+                whole: cells.clone(),
+                cells,
             };
             let groups = (at > 0 && header.n == lines[at - 1].n + 1)
                 .then(|| groups(&lines[at - 1], &header.cells))
@@ -115,7 +118,11 @@ impl Layout {
         let lines = &grid.lines;
         let is_table = grid.columns > 1 && grid.separator != Separator::Line;
         let key =
-            |line: &Line| -> Vec<String> { line.cells.iter().map(|cell| fold(cell).key).collect() };
+            |line: &Line| -> Vec<String> {
+                let mut key: Vec<String> = line.cells.iter().map(|cell| fold(cell).key).collect();
+                key.resize(grid.columns, String::new());
+                key
+            };
         let headings = self.header.as_ref().map(|header| {
             header
                 .cells
@@ -129,6 +136,21 @@ impl Layout {
             .iter()
             .rposition(|line| line.filled().count() > 1)
             .unwrap_or(0);
+        // A building alone in the column where every row has its building is
+        // a row that says too little, and no heading for those below.
+        let has_places: Vec<bool> = (0..grid.columns)
+            .map(|column| {
+                let cells = || {
+                    lines[first..]
+                        .iter()
+                        .filter(|line| line.filled().count() > 1)
+                        .filter_map(|line| line.cell(column))
+                        .take(50)
+                };
+                let places = cells().filter(|cell| is_a_place(names, cell)).count();
+                places > 0 && places * 2 >= cells().count()
+            })
+            .collect();
         let mut section = None;
         for (i, line) in lines.iter().enumerate().skip(first) {
             if headings
@@ -145,7 +167,7 @@ impl Layout {
             let mut filled = line.filled();
             let alone = filled.next().filter(|_| filled.next().is_none());
             if let Some((column, text)) = alone.filter(|_| is_table) {
-                if is_a_place(names, text) {
+                if is_a_place(names, text) && !(column > 0 && has_places[column]) {
                     self.sections.push(Section {
                         n: line.n,
                         text: text.trim_end_matches(':').trim_end().to_owned(),
@@ -191,8 +213,12 @@ pub(super) fn is_a_place(names: &dyn Names, text: &str) -> bool {
     if known.contains(&RefKind::Place) {
         return true;
     }
-    // `Building B - 12 switches` is one; a sentence that has the word is not.
-    place_name(text).is_some() && text.split_whitespace().count() <= 5
+    // `Building B - 12 switches` is one; a sentence that has the word is not,
+    // and `CAM-7 in Building A` is about the camera.
+    place_name(text).is_some()
+        && text.split_whitespace().count() <= 5
+        && super::line::sentence(text, |rest| place_name(rest).is_some())
+            .is_none_or(|(name, _)| place_name(&name).is_some())
 }
 
 const TOTALS: &str = "total totals grandtotal subtotal sum summe gesamt gesamtsumme insgesamt \
