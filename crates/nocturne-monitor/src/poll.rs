@@ -281,7 +281,11 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     poll.sources.cli.enabled = plan.cli && (plan.lab || !plan.snmp);
     // QoS is read over the command line whatever the interfaces are read
     // over, on its own cadence, from devices whose profile has the read.
-    let platform = nocturne_app::profiles::registry(app).get(&device.profile);
+    // The type in force: the one it was given, or else the one it was found
+    // to be.
+    let platform = nocturne_app::connect::which_platform(app, &device)
+        .ok()
+        .flatten();
     let qos_asked_of = plan.cli && platform.as_deref().is_some_and(qos::reads);
     let qos_unverified = platform
         .as_deref()

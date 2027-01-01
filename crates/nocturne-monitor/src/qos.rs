@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use nocturne_app::model::{Device, Transport};
-use nocturne_app::{App, AppError, AppResult, Router, collect, inventory, profiles};
+use nocturne_app::{App, AppError, AppResult, Router, collect, connect, inventory};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Direction, Kind, QosClass};
 use nocturne_drivers::profile::Platform;
@@ -829,7 +829,7 @@ fn row_to_status(row: &Row<'_>) -> rusqlite::Result<(i64, Vec<u8>, QosStatus)> {
 /// What one device's rows, or their absence, mean.
 fn coverage_of(app: &App, device: &Device, record: Option<&QosRecord>) -> QosDeviceCoverage {
     let platform = (device.transport != Transport::None)
-        .then(|| profiles::registry(app).get(&device.profile))
+        .then(|| connect::which_platform(app, device).ok().flatten())
         .flatten()
         .filter(|platform| reads(platform));
     let Some(platform) = platform else {

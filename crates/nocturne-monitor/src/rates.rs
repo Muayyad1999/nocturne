@@ -270,6 +270,9 @@ mod tests {
         let now = (TICKS_PER_DAY * 2).wrapping_sub(1_000);
         let before = TimeBase::Ticks(end - 999);
         assert!(!restarted(before, TimeBase::Ticks(now), two_days));
+        // The agent's clock is half a minute fast or slow by then.
+        assert!(!restarted(before, TimeBase::Ticks(now + 3_000), two_days));
+        assert!(!restarted(before, TimeBase::Ticks(now - 3_000), two_days));
         // The same, and only a minute up.
         assert!(restarted(before, TimeBase::Ticks(6_000), two_days));
         // Near the end, and then a minute later thirty seconds up.

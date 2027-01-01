@@ -1064,6 +1064,30 @@ async fn monitor_qos_pages_by_cursor_and_filters_by_interface() {
 // ------------------------------------------------------------------ the cadence
 
 #[tokio::test(start_paused = true)]
+async fn a_device_whose_type_was_found_and_not_chosen_is_read_for_qos_too() {
+    let (lab, id) = edge().await;
+    lab.app
+        .rpc("devices.update", json!({"id": id, "profile": ""}))
+        .await
+        .unwrap();
+    nocturne_app::inventory::update_state(&lab.app, &id, |state| {
+        state.detected_profile = Some("test_ios_qos".into());
+    })
+    .unwrap();
+    let before = qos(&lab, json!({"device_id": id})).await;
+    assert_eq!(before["coverage"]["devices"][0]["state"], "never");
+    report(
+        &lab,
+        100_000,
+        &listing((1_000, 0), (50_000, 400), (9_000, 3_000)),
+    );
+    poll(&lab, &id).await;
+    let page = qos(&lab, json!({"device_id": id})).await;
+    assert_eq!(page["coverage"]["devices"][0]["state"], "ok", "{page}");
+    assert!(!page["rows"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn qos_is_read_on_its_own_cadence_in_the_poll_s_one_session() {
     let (lab, id) = edge().await;
     report(

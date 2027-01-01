@@ -161,6 +161,9 @@ rather than lasting for the size of the step.)
   absent and the list is empty, which is a different answer from a map read
   off an agent with no interfaces (`at` set, list empty). Deleted with the
   device.
+* **The type in force** is the one a device was given, or else the one it was
+  found to have: for the names of ports, the health an agent is asked for and
+  QoS alike (`connect::which_platform`).
 * **CLI fallback** (devices with CLI access but no SNMP, devices whose SNMP
   is switched on but not answering, and lab devices): `collect::run` for
   `interfaces` + `health` at a slower cadence (`cli_interval_s`, default
