@@ -42,6 +42,10 @@ const OFF_MS: i64 = 1500;
 /// Frames of pictures without a single unit in them before the file is taken
 /// for encrypted: a few broken ones happen.
 const MAX_UNREADABLE: u32 = 25;
+/// Beginnings of frames that are none before a file on a disk is given up: each
+/// costs a walk to where its tail should be, and a file made of nothing else
+/// would keep the disk busy for days.
+const MAX_FALSE: u32 = 10_000;
 
 /// The head of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,8 +369,10 @@ impl Unpacker {
             Some(Look::Jpeg) => self.gap |= missing,
             _ => {}
         }
-        let content = &frame[HEAD..frame.len() - TAIL_SIZE];
-        let Some((extension, body)) = content.split_at_checked(head.extension) else {
+        // The shortest frame ends before a whole head does.
+        let content = frame.get(HEAD..frame.len() - TAIL_SIZE);
+        let Some((extension, body)) = content.and_then(|c| c.split_at_checked(head.extension))
+        else {
             return Ok(());
         };
         let says = Says::read(extension);
@@ -593,16 +599,23 @@ impl<F: Read + Seek> Film<F> {
     fn look_through(&mut self, length: u64) -> Result<(), Error> {
         let mut at = 0;
         let mut begun = false;
+        let mut none = 0;
         // Time is counted by the same hand that counts it while playing.
         let counter = &mut self.unpacker;
         while let Some(found) = find(&mut self.file, at, length)? {
             if !begun && found > MAX_BEFORE {
                 break;
             }
+            if none > MAX_FALSE {
+                return Err(Error::NotRead(
+                    "the file is too badly damaged to be read".to_owned(),
+                ));
+            }
             let mut bytes = [0; HEAD];
             self.file.read_exact(&mut bytes)?;
             let Some(head) = Head::read(&bytes).filter(|head| found + head.length as u64 <= length)
             else {
+                none += 1;
                 at = found + BEGIN.len() as u64;
                 self.file.seek(SeekFrom::Start(at))?;
                 continue;
@@ -612,6 +625,7 @@ impl<F: Read + Seek> Film<F> {
             self.file.seek_relative(between)?;
             self.file.read_exact(&mut tail)?;
             if !tail.starts_with(TAIL) || tail[4..] != (head.length as u32).to_le_bytes() {
+                none += 1;
                 at = found + BEGIN.len() as u64;
                 self.file.seek(SeekFrom::Start(at))?;
                 continue;

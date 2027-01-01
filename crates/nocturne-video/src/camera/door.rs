@@ -16,6 +16,9 @@ use tokio::time::Instant;
 /// Nonces the camera remembers. The oldest is forgotten first, and who still
 /// signs with it is told that it is used up.
 const MAX_NONCES: usize = 64;
+/// Names or addresses whose wrong tries are counted. A stranger can invent any
+/// number of names.
+const MAX_WRONG: usize = 256;
 
 /// How the camera guards itself.
 #[derive(Clone)]
@@ -165,6 +168,14 @@ impl Door {
             self.wrong.remove(&whom);
             return Verdict::Welcome;
         }
+        if self.wrong.len() >= MAX_WRONG && !self.wrong.contains_key(&whom) {
+            // Who is locked stays so; when all are, nobody new is counted.
+            self.wrong
+                .retain(|_, wrong| wrong.until.is_some_and(|until| until > now));
+            if self.wrong.len() >= MAX_WRONG {
+                return self.ask(false);
+            }
+        }
         let wrong = self.wrong.entry(whom).or_default();
         wrong.tries += 1;
         if let Some(lock) = self.guard.lock.filter(|lock| wrong.tries >= lock.after) {
@@ -280,5 +291,43 @@ impl Said {
                 String::from_utf8_lossy(said.parameter("username").unwrap_or_default()).into_owned()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn invented_names_cost_the_camera_nothing_and_free_nobody() {
+        let lock = Lock {
+            after: 3,
+            lasts: Duration::from_secs(60),
+            by_address: false,
+            tells: true,
+        };
+        let guard = Guard {
+            accounts: vec![("operator".to_owned(), "Winter 26".to_owned())],
+            hashes: Vec::new(),
+            basic: true,
+            lock: Some(lock),
+            ..Guard::default()
+        };
+        let mut door = Door::new(guard, 1);
+        let mut tries = |name: &str, password: &str| {
+            let both = STANDARD.encode(format!("{name}:{password}"));
+            let line = format!("Basic {both}");
+            let verdict = door.judge("PLAY", "/", Some(line.as_bytes()), "198.51.100.7");
+            (verdict, door.wrong.len())
+        };
+        for _ in 0..3 {
+            tries("operator", "wrong");
+        }
+        for number in 0..5000 {
+            let (_, counted) = tries(&format!("name {number}"), "wrong");
+            assert!(counted <= MAX_WRONG);
+        }
+        let (verdict, _) = tries("operator", "Winter 26");
+        assert!(matches!(verdict, Verdict::Locked(_)), "{verdict:?}");
     }
 }

@@ -248,6 +248,40 @@ fn a_frame_that_promises_more_than_there_is_hides_none_behind_it() {
 }
 
 #[test]
+fn a_frame_with_no_room_for_anything_is_passed_over() {
+    let file = file(Coding::Jpeg);
+    let mut spoilt = Vec::new();
+    for (kind, length) in [KEY, OTHER, SOUND]
+        .into_iter()
+        .flat_map(|kind| (SHORTEST..=40).map(move |length| (kind, length)))
+    {
+        let mut frame = file[..HEAD].to_vec();
+        frame.resize(length, 0);
+        frame[4] = kind;
+        frame[12..16].copy_from_slice(&(length as u32).to_le_bytes());
+        frame[length - TAIL_SIZE..length - 4].copy_from_slice(TAIL);
+        frame[length - 4..].copy_from_slice(&(length as u32).to_le_bytes());
+        spoilt.extend_from_slice(&frame);
+    }
+    spoilt.extend_from_slice(&file);
+    let read = unpack(&spoilt, 4096).unwrap().len();
+    assert_eq!(read, unpack(&file, 4096).unwrap().len());
+    assert!(Film::open(Cursor::new(&spoilt), ZONE).is_ok());
+}
+
+#[test]
+fn a_file_of_false_beginnings_is_given_up() {
+    let mut film = file(Coding::Jpeg);
+    let mut promise = film[..HEAD].to_vec();
+    promise[12..16].copy_from_slice(&64_u32.to_le_bytes());
+    for _ in 0..20_000 {
+        film.extend_from_slice(&promise);
+    }
+    let error = Film::open(Cursor::new(&film), ZONE).err().unwrap();
+    assert!(error.to_string().contains("damaged"), "{error}");
+}
+
+#[test]
 fn an_encrypted_film_is_said_to_be_one() {
     let mut file = file(H264);
     for start in starts(&file) {

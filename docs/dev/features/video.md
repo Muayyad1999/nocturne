@@ -41,7 +41,7 @@ Unit { track, kind: Key|Picture|Sound|Metadata, stream_us, filmed?, gap_before?,
 Description { epoch, codec, name, record, own_record, width, height, fps?, rate, channels, reordered }
 Error { Refused{realm}, OnlyBasic{realm}, NotAllowed, Full, NotFound, NotOffered(text), Elsewhere{ours, named}, TooLarge{width, height}, Silent, Closed, Garbled{lost} }
 
-mp4::Pieces::{new(Start, &Description, Option<&Description>), head, push(&Unit) -> Taken(bytes)|LeftOut|Another, rest}
+mp4::Pieces::{new(Start, &Description, Option<&Description>), head, push(&Unit) -> Pushed::{Taken(bytes)|LeftOut|Another}, rest}
 mp4::Clip::{begin(file, Start, &Description, Option<&Description>), push(&Unit) -> bool, bytes, finish -> (file, Made)}
 mp4::finish(&mut file) -> Made                                                // also repairs; changes nothing on a finished clip
 mp4::Film::{open(file), created, length, go_to(us), next_unit}
@@ -74,7 +74,7 @@ of those a stream can break.
 
 | What | Most | Then |
 |---|---|---|
-| head of an answer · its lines | 16 KiB · 100 | *cannot be read* |
+| head of an answer · its lines | 16 KiB · 100 | the connection ends with a sentence that says so |
 | an address | 2 KiB | the stream is not offered, and the sentence says so |
 | a description (SDP) · tracks · formats of a track | 64 KiB · 16 · 16 | the first ends it; the others are left out |
 | a unit | 8 MiB | the picture is dropped, and the next whole one awaited |
@@ -83,6 +83,7 @@ of those a stream can break.
 | a parameter set · picture sets | 4 KiB · 64 | passed over |
 | a document of metadata | 1 MiB | passed over |
 | waiting for whoever reads | 16 MiB | the camera is not read until there is room |
+| beginnings of `.dav` frames that are none | 10,000 | the file is *too badly damaged* |
 | a film file · its index · pictures and units in it | 8 GB · 256 MiB · 10,000,000 | said, and nothing of it is read |
 
 | Waits | For |
@@ -122,8 +123,9 @@ above 2040 points).
   address it was asked by.
 * **Staying**: the verb of the device's file, then the other one where the first
   is refused. Receiver reports every 5 s count as well for many.
-* **Time.** RTP counts are made longer than 32 bits. A jump forward over 10 s
-  or back over 2 s begins a new line and says `gap_before`. `filmed` comes from
+* **Time.** RTP counts are made longer than 32 bits. Where a count jumps (back,
+  or forward over 10 s; back over 2 s in a stream whose pictures are out of
+  order) the stream's own time goes on by what passed here. `filmed` comes from
   the replay extension, else from sender reports, of which three must agree to
   half a second: cameras send wrong first ones. In a replay the reports hold
   zeros and are not read.

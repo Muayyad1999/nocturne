@@ -70,7 +70,8 @@ impl Film {
             fps,
             every: i64::from(every.max(1)),
             backwards,
-            whole: whole_ms.map(|ms| ms * fps / 1000),
+            // Asked for by whoever looks, so it can be any number.
+            whole: whole_ms.map(|ms| ms.saturating_mul(fps) / 1000),
             group: 0..0,
             end: end.map_or(if backwards { i64::MIN } else { i64::MAX }, number),
             before: None,

@@ -933,3 +933,76 @@ async fn the_camera_that_ships_sends_jpeg_and_nothing_else() {
     }
     assert!(read > 20, "{read} manifests");
 }
+
+/// By hand, for no viewer of ours asks like this.
+#[tokio::test(start_paused = true)]
+async fn a_viewer_who_asks_and_never_reads_is_not_read_any_more() {
+    let camera = camera(Coding::Jpeg);
+    let (mut near, far) = duplex(64 * 1024);
+    let served = tokio::spawn(async move { camera.serve(far, "198.51.100.7").await });
+    let asked = b"OPTIONS rtsp://192.0.2.64/ RTSP/1.0\r\nCSeq: 1\r\n\r\n".repeat(1000);
+    let mut sent = 0;
+    while let Ok(Ok(())) =
+        tokio::time::timeout(Duration::from_secs(5), near.write_all(&asked)).await
+    {
+        sent += asked.len();
+        assert!(sent < 32 << 20, "the camera keeps every answer");
+    }
+    // And is given up after a while.
+    served.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_viewer_can_want_whole_pictures_any_time_apart() {
+    let camera = Camera::new(Setup {
+        recorded: vec![(
+            noon() - TimeDelta::seconds(20),
+            noon() - TimeDelta::seconds(10),
+        )],
+        ..Setup::new(stream(Coding::Jpeg), noon())
+    });
+    let asked = Ask {
+        manners: Manners {
+            onvif_replay: true,
+            ..Manners::default()
+        },
+        ..ask()
+    };
+    let mut session = open(connect(&camera), asked).await.unwrap();
+    let play = Play {
+        from: From::Clock {
+            start: noon() - TimeDelta::seconds(20),
+            end: None,
+        },
+        frames: Frames::WholeEvery(u32::MAX),
+        ..Play::default()
+    };
+    session.play(play).await.unwrap();
+    assert_eq!(end(&mut session, 10).await, (1, None));
+    // What our own viewer cannot say.
+    let (mut near, far) = duplex(64 * 1024);
+    let served = tokio::spawn(async move { camera.serve(far, "198.51.100.7").await });
+    let asked = "DESCRIBE rtsp://192.0.2.64/ RTSP/1.0\r\nCSeq: 1\r\n\r\n\
+         SETUP rtsp://192.0.2.64/trackID=0 RTSP/1.0\r\nCSeq: 2\r\n\
+         Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n";
+    near.write_all(asked.as_bytes()).await.unwrap();
+    let mut answers = Vec::new();
+    let session = loop {
+        let mut some = [0; 4096];
+        let length = near.read(&mut some).await.unwrap();
+        answers.extend_from_slice(&some[..length]);
+        let text = String::from_utf8_lossy(&answers);
+        if let Some((_, rest)) = text.split_once("Session: ") {
+            break rest.split(';').next().unwrap().to_owned();
+        }
+    };
+    let asked = format!(
+        "PLAY rtsp://192.0.2.64/ RTSP/1.0\r\nCSeq: 3\r\nSession: {session}\r\n\
+         Require: onvif-replay\r\nRange: clock=20261225T115940Z-\r\n\
+         Frames: intra/{}\r\n\r\n",
+        i64::MAX
+    );
+    near.write_all(asked.as_bytes()).await.unwrap();
+    drop(near);
+    served.await.unwrap();
+}
