@@ -327,7 +327,7 @@ async fn testing_a_provider_reports_a_rejected_key_as_a_failure_not_a_crash() {
     let message = result["error"].as_str().unwrap_or_default();
     assert!(message.contains("invalid x-api-key"), "{message}");
     assert!(
-        message.contains("Settings → AI"),
+        message.contains("Assistant → Models"),
         "and what to do about it: {message}"
     );
     // One attempt only: a rejected key is not retried with another tool mode.

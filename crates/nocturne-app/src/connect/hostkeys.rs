@@ -880,6 +880,14 @@ mod tests {
         shows(app, HOST, &key("other")).await.unwrap_err();
         assert!(refused(app).await[0]["since"].as_i64().unwrap() > since[0]);
         assert_eq!(audited(app, "connect.host_key_changed").await.len(), 2);
+
+        // So it is once the host was forgotten, and met again as it was.
+        app.rpc("hostkeys.forget", json!({"host": HOST}))
+            .await
+            .unwrap();
+        shows(app, HOST, &key("old")).await.unwrap();
+        shows(app, HOST, &key("other")).await.unwrap_err();
+        assert_eq!(audited(app, "connect.host_key_changed").await.len(), 3);
     }
 
     #[tokio::test]

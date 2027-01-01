@@ -586,34 +586,40 @@ async fn a_channel_that_never_heard_of_an_outage_does_not_hear_of_its_end() {
     );
 }
 
-/// Somebody opens the vault and switches the channel off before its turn has
-/// come. Nothing is sent to it, and nothing promised; on again, it hears what
-/// is still true.
+/// Somebody opens the vault and switches the channel off, or has it told of
+/// worse only, before its turn has come. Nothing is sent to it, and nothing
+/// promised; as it was again, it hears what is still true.
 #[tokio::test]
 async fn a_channel_switched_off_with_a_notice_waiting_is_sent_nothing_until_it_is_on_again() {
-    let (harness, _clock, listener) = harness_with_a_channel().await;
-    lock(&harness).await;
-    raise(&harness, "outage").await;
-    open(&harness).await;
-    let id = the_channel(&harness).await["id"].clone();
-    let switch = async |on: bool| {
-        harness
-            .rpc(
-                "notify.channels.save",
-                json!({"id": id, "name": "hook", "kind": "webhook", "own_network": true,
-                       "enabled": on}),
-            )
-            .await;
-    };
-    assert_eq!(the_channel(&harness).await["held"], json!(1));
-    switch(false).await;
-    assert_eq!(the_channel(&harness).await["held"], json!(0));
-    held::release(&harness.app).expect("what waits is read");
-    assert!(listener.events_after_a_pause().await.is_empty());
+    for (off, on) in [
+        (json!({"enabled": false}), json!({"enabled": true})),
+        (
+            json!({"min_severity": "critical"}),
+            json!({"min_severity": "info"}),
+        ),
+    ] {
+        let (harness, _clock, listener) = harness_with_a_channel().await;
+        lock(&harness).await;
+        raise(&harness, "outage").await;
+        open(&harness).await;
+        let id = the_channel(&harness).await["id"].clone();
+        let save = async |patch: &Value| {
+            let mut channel = json!({"id": id, "name": "hook", "kind": "webhook",
+                                     "own_network": true});
+            let patch = patch.as_object().expect("an object").clone();
+            channel.as_object_mut().expect("an object").extend(patch);
+            harness.rpc("notify.channels.save", channel).await;
+        };
+        assert_eq!(the_channel(&harness).await["held"], json!(1));
+        save(&off).await;
+        assert_eq!(the_channel(&harness).await["held"], json!(0), "{off}");
+        held::release(&harness.app).expect("what waits is read");
+        assert!(listener.events_after_a_pause().await.is_empty(), "{off}");
 
-    switch(true).await;
-    held::release(&harness.app).expect("what waits is read");
-    assert_eq!(sent(&listener, 1).await, [told("firing", "outage")]);
+        save(&on).await;
+        held::release(&harness.app).expect("what waits is read");
+        assert_eq!(sent(&listener, 1).await, [told("firing", "outage")], "{on}");
+    }
 }
 
 /// A request a receiver has, and has not answered yet.

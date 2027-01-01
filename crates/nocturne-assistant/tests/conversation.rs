@@ -443,7 +443,7 @@ async fn with_no_provider_configured_sending_says_where_to_add_one() {
         .await
         .unwrap_err();
     assert_eq!(err.code, "unavailable");
-    assert!(err.message.contains("Settings → AI"), "{}", err.message);
+    assert!(err.message.contains("Assistant → Models"), "{}", err.message);
     assert!(err.message.contains("Ollama"), "{}", err.message);
 
     let status = harness.app().rpc("ai.status", json!({})).await.unwrap();

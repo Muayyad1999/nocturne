@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub const COLLECTION: &str = "ai_providers";
 
 /// Where to point someone who has not set a provider up yet.
-pub const WHERE_TO_ADD: &str = "Add one under Settings → AI: Claude, any OpenAI-compatible endpoint, or a local model with \
+pub const WHERE_TO_ADD: &str = "Add one under Assistant → Models: Claude, any OpenAI-compatible endpoint, or a local model with \
      Ollama or LM Studio (nothing leaves your network with those).";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -201,7 +201,7 @@ pub fn build(app: &App, record: &ProviderRecord) -> AppResult<Arc<dyn Provider>>
                 return err;
             }
             AppError::unauthorized(format!(
-                "the API key of `{}` could not be read ({err}). Add it again under Settings → AI.",
+                "the API key of `{}` could not be read ({err}). Add it again under Assistant → Models.",
                 record.name
             ))
         })?
