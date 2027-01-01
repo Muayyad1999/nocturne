@@ -120,8 +120,7 @@ impl Refusals {
         let id = id(&refused.device_id, refused.port);
         let now = refused.at;
         let mut book = self.0.lock();
-        book.met
-            .retain(|_, (_, last)| now - *last < REMEMBERED_FOR);
+        book.met.retain(|_, (_, last)| now - *last < REMEMBERED_FOR);
         let met = (id.clone(), refused.presented.sha256.clone());
         let first = book.met.get(&met).map(|(first, _)| *first);
         let since = first.unwrap_or(now);
@@ -148,12 +147,7 @@ fn id(device_id: &str, port: u16) -> String {
 
 /// Is this the certificate of this device? The first one is remembered.
 /// Called before a single byte of ours goes over the connection.
-pub(crate) fn judge(
-    app: &App,
-    device: &Device,
-    port: u16,
-    presented: &Presented,
-) -> AppResult<()> {
+pub(crate) fn judge(app: &App, device: &Device, port: u16, presented: &Presented) -> AppResult<()> {
     let id = id(&device.id, port);
     let refusals = app.state::<Refusals>();
     let Some(known) = known(app, &device.id, port)? else {
@@ -204,6 +198,36 @@ pub(crate) fn judge(
         ),
     )
     .with_details(details))
+}
+
+/// Is somebody still to decide about this device? One that shows another
+/// certificate at one port may be another device at every port, and the ways
+/// in that have no certificate could not tell.
+pub(crate) fn undecided(app: &App, device: &Device, port: u16) -> AppResult<()> {
+    let refusals = app.state::<Refusals>();
+    let book = refusals.0.lock();
+    let Some(waiting) = book
+        .waiting
+        .values()
+        .find(|refused| refused.device_id == device.id)
+    else {
+        return Ok(());
+    };
+    Err(AppError::new(
+        "certificate",
+        format!(
+            "`{}` shows another certificate on port {} than before, so nothing was sent to its port {port} either. \
+             If it was reset or exchanged, trust the new one under Settings → Security; if not, something may stand between Nocturne and the device.",
+            device.name, waiting.port
+        ),
+    )
+    .with_details(json!({
+        "reason": "certificate",
+        "device_id": device.id,
+        "port": waiting.port,
+        "known": waiting.known,
+        "presented": waiting.presented,
+    })))
 }
 
 /// Enough of a fingerprint for a sentence; the whole one is in the details.

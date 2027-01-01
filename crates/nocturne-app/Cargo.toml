@@ -48,6 +48,8 @@ parking_lot.workspace = true
 
 [dev-dependencies]
 nocturne-video = { workspace = true, features = ["camera"] }
+russh.workspace = true
+tracing-subscriber.workspace = true
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 pretty_assertions.workspace = true
 tempfile.workspace = true

@@ -418,6 +418,13 @@ impl View<'_> {
         Some(i64::from(self.limit()?) - 1 - ended)
     }
 
+    /// Whether two more wrong tries would still leave one. Where they would
+    /// not, nothing may be signed of which a no can mean two things.
+    pub fn has_two(&self) -> bool {
+        let open = self.counted().iter().filter(|t| is_open(t)).count() as i64;
+        self.room().is_none_or(|room| room - open >= 2)
+    }
+
     /// May this login be offered now?
     pub fn ask(&self, key: &Key, by: By, turn: Turn) -> Answer {
         if let Some(until) = self.locked_until() {

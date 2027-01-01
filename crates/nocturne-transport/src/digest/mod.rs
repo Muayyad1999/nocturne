@@ -252,6 +252,9 @@ impl SignIn {
         let refused = Refusal::Refused {
             realm: challenge::readable(before.realm()),
         };
+        if let Some(login) = &self.login {
+            login.was_refused();
+        }
         let (Way::Digest(before), Ok(Way::Digest(asked))) = (before, &next) else {
             return Err(refused);
         };
@@ -266,7 +269,9 @@ impl SignIn {
         // Another realm is another device, or another place in it, that has
         // never seen this login; the same nonce was not used up.
         let used_up = asked.realm == before.realm && asked.nonce != before.nonce;
-        if used_up && (taken_before || said_so && self.in_a_row < MAX_IN_A_ROW) {
+        let once = self.login.as_ref().is_some_and(Login::is_once);
+        let believed = said_so && self.in_a_row < MAX_IN_A_ROW && (!once || self.taken.is_some());
+        if used_up && (taken_before || believed) {
             next
         } else {
             Err(refused)

@@ -44,9 +44,12 @@ pub(crate) async fn open(
             .map_err(|why| explain(visitor, false, &why))?;
         return Ok((session, false));
     };
-    let login = offered.login(before.realm.as_deref());
-    ask.login = Some(login.clone());
     let mut place = logins::place(app, visitor, offered, before.realm.as_deref()).await?;
+    let mut login = offered.login(before.realm.as_deref());
+    if !place.has_two() {
+        login = login.once();
+    }
+    ask.login = Some(login.clone());
     place.leaves();
     // It goes on to its end also when nobody waits for it any longer: see
     // `http`.
@@ -56,6 +59,9 @@ pub(crate) async fn open(
         if !used {
             place.unsent();
             return (opened, false);
+        }
+        if let Some(more) = login.refusals().checked_sub(1).filter(|more| *more > 0) {
+            place.and_more(more);
         }
         match &opened {
             Ok(session) => place.worked(session.realm().as_deref(), reach),

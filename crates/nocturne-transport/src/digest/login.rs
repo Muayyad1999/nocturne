@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use zeroize::Zeroizing;
 
@@ -17,8 +17,17 @@ pub struct Login {
     password: Zeroizing<String>,
     /// The only realm it is given to, where that is known.
     only_for: Option<String>,
+    /// Nothing is answered twice before the device took it.
+    once: bool,
     /// Shared by every copy.
-    used: Arc<AtomicBool>,
+    fate: Arc<Fate>,
+}
+
+/// What became of a login.
+#[derive(Default)]
+struct Fate {
+    used: AtomicBool,
+    refusals: AtomicU32,
 }
 
 impl Login {
@@ -29,7 +38,8 @@ impl Login {
             name: name.into(),
             password: Zeroizing::new(password.into()),
             only_for: None,
-            used: Arc::default(),
+            once: false,
+            fate: Arc::default(),
         }
     }
 
@@ -45,18 +55,36 @@ impl Login {
         self
     }
 
+    /// The same login, which is answered with once and no second time until
+    /// the device took it, whatever it says of its nonce. A device that says
+    /// "used up" to a wrong password has counted it all the same, and there
+    /// are times when one more is the last one before it locks.
+    #[must_use]
+    pub fn once(mut self) -> Self {
+        self.once = true;
+        self
+    }
+
     /// Whether an answer was ever made with it, or with a copy of it. Whoever
     /// counts the tries of a device asks this after a connection that broke:
     /// while it is `false`, the device cannot have counted one.
     pub fn was_used(&self) -> bool {
-        self.used.load(Ordering::Acquire)
+        self.fate.used.load(Ordering::Acquire)
+    }
+
+    /// How often a device said 401 to an answer that was made with it, or with
+    /// a copy of it. That it only was the nonce is what the device says, or
+    /// what was supposed: whoever must know how many wrong tries it may have
+    /// counted takes this number.
+    pub fn refusals(&self) -> u32 {
+        self.fate.refusals.load(Ordering::Acquire)
     }
 
     /// The same login, of which nobody knows yet that it was used.
     #[must_use]
     pub fn unused(&self) -> Self {
         Self {
-            used: Arc::default(),
+            fate: Arc::default(),
             ..self.clone()
         }
     }
@@ -69,8 +97,16 @@ impl Login {
     /// The password, for an answer that goes out. Whoever takes it out has
     /// used the login.
     pub(super) fn password(&self) -> &str {
-        self.used.store(true, Ordering::Release);
+        self.fate.used.store(true, Ordering::Release);
         &self.password
+    }
+
+    pub(super) fn was_refused(&self) {
+        self.fate.refusals.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) fn is_once(&self) -> bool {
+        self.once
     }
 
     pub(super) fn is_for(&self, realm: &str) -> bool {

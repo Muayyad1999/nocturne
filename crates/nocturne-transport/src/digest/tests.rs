@@ -589,3 +589,42 @@ fn a_login_says_whether_any_copy_of_it_was_used() {
     door.sign("GET", "/").unwrap();
     assert!(login.was_used());
 }
+
+/// Some say "used up" to a wrong password as well, and count it.
+#[test]
+fn a_login_for_one_answer_is_not_talked_into_a_second_one() {
+    let ask = |nonce: &str| format!("Digest realm=\"cam\", nonce=\"{nonce}\", stale=true");
+    let login = Login::new("admin", "x");
+    let mut door = SignIn::new(Some(login.clone()), Basic::Never);
+    for nonce in ["1", "2"] {
+        door.refused([ask(nonce)]).unwrap();
+        door.sign("GET", "/").unwrap();
+    }
+    assert!(door.refused([ask("3")]).is_err());
+    assert_eq!(login.refusals(), 2, "it may have counted both");
+
+    let login = login.unused().once();
+    assert_eq!((login.refusals(), login.was_used()), (0, false));
+    let mut door = SignIn::new(Some(login.clone()), Basic::Never);
+    door.refused([ask("1")]).unwrap();
+    door.sign("GET", "/").unwrap();
+    assert!(door.refused([ask("2")]).is_err());
+    assert_eq!(login.refusals(), 1);
+
+    // Once it was taken, a nonce that runs out is one that ran out.
+    let mut door = SignIn::new(Some(login.unused().once()), Basic::Never);
+    door.refused([ask("1")]).unwrap();
+    door.sign("GET", "/").unwrap();
+    door.accepted();
+    door.sign("GET", "/").unwrap();
+    door.refused([ask("2")]).unwrap();
+}
+
+#[test]
+fn a_device_is_known_by_what_it_asked_under() {
+    let mut door = door("admin", "x");
+    assert_eq!(door.realm(), None);
+    door.refused(["Digest realm=\"Login to 1A2B\", nonce=\"1\""])
+        .unwrap();
+    assert_eq!(door.realm().as_deref(), Some("Login to 1A2B"));
+}

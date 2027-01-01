@@ -26,6 +26,8 @@ pub mod video;
 mod wire;
 
 #[cfg(test)]
+pub(crate) mod testkit;
+#[cfg(test)]
 mod tests;
 
 use std::io;
@@ -144,6 +146,9 @@ pub(crate) async fn dial(
     port: u16,
     tls: bool,
 ) -> AppResult<ByteStream> {
+    if !tls {
+        certificates::undecided(app, device, port)?;
+    }
     let seconds = connect::connection_settings(app)
         .connect_timeout_s
         .clamp(1, 120);
@@ -171,10 +176,7 @@ pub(crate) async fn dial(
         Box::new(tunnel::direct(&device.address, port, patience).await?)
     };
     if !tls {
-        return Ok(ByteStream {
-            io,
-            turn: None,
-        });
+        return Ok(ByteStream { io, turn: None });
     }
     let (io, certificate) = tokio::time::timeout(patience, tls::handshake(io, &device.address))
         .await
@@ -182,14 +184,14 @@ pub(crate) async fn dial(
         .map_err(|why| {
             AppError::new(
                 "tls",
-                format!("`{}` does not speak HTTPS on port {port}: {why}", device.name),
+                format!(
+                    "`{}` does not speak HTTPS on port {port}: {why}",
+                    device.name
+                ),
             )
         })?;
     certificates::judge(app, device, port, &certificate)?;
-    Ok(ByteStream {
-        io,
-        turn: None,
-    })
+    Ok(ByteStream { io, turn: None })
 }
 
 /// Closes what is open and rests. What a login did there stays in the ledger:

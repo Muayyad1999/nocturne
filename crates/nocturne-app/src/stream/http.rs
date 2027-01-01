@@ -5,7 +5,8 @@
 //! certificate, the question without a login, what the device asks for, a
 //! place in the count ([`logins::place`]), and only then the same question
 //! signed. A nonce that was used up is answered once more, for that is no
-//! refusal; nothing else is sent twice.
+//! refusal; but that it was the nonce is a guess, or what the device says, so
+//! the second answer takes a place of its own. Nothing else is sent twice.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -128,6 +129,9 @@ pub(crate) struct Kept {
     login: Option<Offered>,
     way: Way,
     reach: Reach,
+    /// Whether its signer may say the password itself. Somebody may have taken
+    /// that back since.
+    basic: bool,
     pub(super) since: Instant,
 }
 
@@ -181,6 +185,7 @@ struct Talk {
     visitor: Visitor,
     ask: Ask,
     reach: Reach,
+    basic: bool,
     io: ByteStream,
     door: SignIn,
     /// Held until the answer is here.
@@ -205,6 +210,7 @@ pub(crate) async fn ask(app: &App, visitor: &Visitor, mut ask: Ask) -> Result<An
     let same = |one: &Kept| {
         one.way == visitor.way
             && one.reach == reach
+            && one.basic == before.basic
             && match (&one.login, &login) {
                 (Some(one), Some(other)) => one.is(other),
                 (None, None) => true,
@@ -216,7 +222,9 @@ pub(crate) async fn ask(app: &App, visitor: &Visitor, mut ask: Ask) -> Result<An
         kept = None;
     }
     let (io, door) = match kept {
-        Some(kept) => (kept.io, kept.door),
+        Some(kept) if logins::has_two(app, visitor) => (kept.io, kept.door),
+        // The connection is as good as a new one, the nonce is not.
+        Some(kept) => (kept.io, door(&ask, &before)),
         None => (
             dial(app, &visitor.device, reach.port, reach.tls).await?,
             door(&ask, &before),
@@ -227,6 +235,7 @@ pub(crate) async fn ask(app: &App, visitor: &Visitor, mut ask: Ask) -> Result<An
         visitor: visitor.clone(),
         ask,
         reach,
+        basic: before.basic,
         io,
         door,
         _turn: turn,
@@ -344,15 +353,14 @@ impl Talk {
                 Err(why) => return Err(Failed::Silent(why)),
             };
             let verdict = match reply.status {
-                // Only the nonce was used up. The same try goes on.
+                // Only the nonce was used up, as it seems. Until the next
+                // answer says so this one counts.
                 401 if line.is_some() && self.door.refused(&reply.challenges).is_ok() => {
-                    if !reply.stays
-                        && let Err(err) = self.again().await
-                    {
-                        // The one that was sent was no wrong try.
-                        place.unsent();
-                        return Err(err.into());
+                    drop(place);
+                    if !reply.stays {
+                        self.again().await?;
                     }
+                    place = self.place().await?;
                     continue;
                 }
                 _ => (self.ask.judge)(&reply),
@@ -455,6 +463,7 @@ impl Talk {
                 login: self.ask.login.take(),
                 way: visitor.way,
                 reach,
+                basic: self.basic,
                 since: Instant::now(),
             };
             app.state::<Lanes>()

@@ -382,6 +382,7 @@ pub fn used_by(app: &App, id: &str) -> AppResult<Vec<UsedBy>> {
             name: device.name,
         })
         .collect();
+    users.sort_by_key(|user| user.name.to_lowercase());
     for who in app.state::<Users>().0.lock().iter() {
         // One that cannot say is no permission to delete.
         users.extend(who(app, id)?);
@@ -517,6 +518,66 @@ mod tests {
         let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
         crate::init(&mut builder);
         builder.build()
+    }
+
+    /// Ninety cameras that stop being read because somebody tidied up.
+    #[tokio::test]
+    async fn a_login_in_use_is_not_deleted_in_silence() {
+        let app = whole_core();
+        let login = json!({"name": "cameras", "username": "guard", "password": "Hunter2!"});
+        let login = app.rpc("credentials.create", login).await.unwrap()["id"].clone();
+        let mut devices = Vec::new();
+        for name in ["gate", "yard"] {
+            let device = json!({"name": name, "address": "192.0.2.7", "profile": "cisco_ios", "credential_id": login});
+            devices.push(app.rpc("devices.create", device).await.unwrap()["id"].clone());
+        }
+        // A feature the core knows nothing of uses it as well.
+        let feature = login.as_str().unwrap().to_string();
+        let uses = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let still = uses.clone();
+        app.state::<Users>().register(move |_, id| {
+            let uses = still.load(std::sync::atomic::Ordering::SeqCst) && id == feature;
+            Ok(uses
+                .then(|| UsedBy {
+                    kind: "recorder",
+                    id: "r1".into(),
+                    name: "the recorder".into(),
+                })
+                .into_iter()
+                .collect())
+        });
+
+        let err = app
+            .rpc("credentials.delete", json!({"id": login}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "conflict");
+        let details = err.details.unwrap();
+        assert_eq!(details["reason"], "in_use");
+        let names: Vec<&str> = details["used_by"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|used| used["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["gate", "yard", "the recorder"]);
+        assert!(err.message.contains("gate"), "{}", err.message);
+        assert!(
+            resolve(&app, login.as_str().unwrap()).is_ok(),
+            "it is there"
+        );
+
+        for device in devices {
+            app.rpc("devices.delete", json!({"ids": [device]}))
+                .await
+                .unwrap();
+        }
+        let err = app.rpc("credentials.delete", json!({"id": login})).await;
+        assert!(err.is_err(), "the recorder uses it still");
+        uses.store(false, std::sync::atomic::Ordering::SeqCst);
+        app.rpc("credentials.delete", json!({"id": login}))
+            .await
+            .unwrap();
     }
 
     /// The `credential.save` entries of the audit trail, oldest first.

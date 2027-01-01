@@ -47,8 +47,8 @@ use zeroize::Zeroizing;
 pub use address::Reach;
 use address::{Here, SignedIn, Tables};
 pub(crate) use book::By;
-pub use book::{List, Lock, Word};
 use book::{Answer, Book, Key, Manual, Told, Try, Turn, View, Went, Why};
+pub use book::{List, Lock, Word};
 pub use rpc::{LoginState, state};
 
 use crate::app::{App, AppBuilder};
@@ -224,7 +224,9 @@ fn manual(make: Option<&Make>) -> Manual {
     let lock = make.and_then(|make| make.api.login.lock.as_ref());
     Manual {
         tries: lock.filter(|lock| lock.tries > 0).map(|lock| lock.tries),
-        minutes: lock.filter(|lock| lock.minutes > 0).map(|lock| lock.minutes),
+        minutes: lock
+            .filter(|lock| lock.minutes > 0)
+            .map(|lock| lock.minutes),
     }
 }
 
@@ -347,12 +349,28 @@ pub(crate) fn recognise(app: &App, visitor: &Visitor) -> AppResult<Before> {
     // What was known of a device that is not the one any more is not used.
     let forget = matches!(here, Here::Other(_)) || visitor.this_one;
     let basic = known.basic.is_some();
-    let known = if forget { address::Known::default() } else { known };
+    let known = if forget {
+        address::Known::default()
+    } else {
+        known
+    };
     Ok(Before {
         realm: known.realms.get(&visitor.way).cloned(),
         reach: known.reached.get(&visitor.way).copied(),
         basic,
     })
+}
+
+/// Whether this device may be asked in a way that can cost two wrong tries: with
+/// a nonce it gave for an earlier question. A no to that may mean the nonce, and
+/// one more answer is needed to know.
+pub(crate) fn has_two(app: &App, visitor: &Visitor) -> bool {
+    app.state::<Ledger>().view(
+        &visitor.device,
+        manual(visitor.make.as_deref()),
+        now_ms(),
+        |view| view.has_two(),
+    )
 }
 
 /// The realm, the certificate or the address is another one.
@@ -402,14 +420,12 @@ pub(crate) async fn place(
             if let Some(realm) = realm {
                 own.known.asked_by(visitor.way, realm);
             }
-            let answer = view(&books, &empty, device, manual, now).ask(
-                &offered.key,
-                visitor.by,
-                turn,
-            );
+            let answer =
+                view(&books, &empty, device, manual, now).ask(&offered.key, visitor.by, turn);
             if answer == Answer::Go {
                 let own = books.get(&device.id).unwrap_or(&empty);
-                let good = view(&books, &empty, device, manual, now).is_good(&offered.key);
+                let seen = view(&books, &empty, device, manual, now);
+                let (good, has_two) = (seen.is_good(&offered.key), seen.has_two());
                 let mut book = own.clone();
                 let id = book.tries.iter().map(|t| t.id + 1).max().unwrap_or(1);
                 book.tries.push(Try {
@@ -438,6 +454,7 @@ pub(crate) async fn place(
                     this_one: visitor.this_one,
                     id,
                     good,
+                    has_two,
                     state: Leaves::NotYet,
                 });
             }
@@ -478,6 +495,7 @@ pub(crate) struct Place {
     /// The login was known to work, so nothing is lost when a power cut costs
     /// the last second of this.
     good: bool,
+    has_two: bool,
     state: Leaves,
 }
 
@@ -485,6 +503,34 @@ impl Place {
     /// The next thing that happens is that the login goes out.
     pub fn leaves(&mut self) {
         self.state = Leaves::Left;
+    }
+
+    /// Whether the device may be asked in a way that can cost two wrong tries.
+    pub fn has_two(&self) -> bool {
+        self.has_two
+    }
+
+    /// It answered 401 so many times more than once to this one try, and may
+    /// have counted each.
+    pub fn and_more(&self, times: u32) {
+        let (id, key, host) = (self.id, self.key.clone(), address::host(&self.device));
+        let now = now_ms();
+        let ledger = self.app.state::<Ledger>();
+        let written = ledger.write(&self.device.id, false, |book| {
+            let newest = book.tries.iter().map(|t| t.id).max().unwrap_or(id);
+            for more in 1..=u64::from(times) {
+                book.tries.push(Try {
+                    id: newest + more,
+                    at: now,
+                    key: key.clone(),
+                    host: host.clone(),
+                    went: Went::Unsure,
+                });
+            }
+        });
+        if let Err(err) = written {
+            tracing::error!(%err, device = %self.device.name, "a wrong try could not be kept");
+        }
     }
 
     /// Nothing that holds the login left this computer.
@@ -529,6 +575,8 @@ impl Place {
                 now + view.lock_lasts()
             })
         });
+        // This one is news, and no power cut may cost it.
+        self.good = false;
         self.end(|book| {
             for t in book.tries.iter_mut().filter(|t| t.id == id) {
                 t.went = Went::Refused;
@@ -587,7 +635,9 @@ impl Place {
             Ok((before, after)) => self.tell(before, after),
             // The try was written when it was made, so nothing is forgotten:
             // it goes on counting as one whose end nobody knows.
-            Err(err) => tracing::error!(%err, device = %self.device.name, "what came of a sign-in could not be kept"),
+            Err(err) => {
+                tracing::error!(%err, device = %self.device.name, "what came of a sign-in could not be kept")
+            }
         }
     }
 
@@ -618,11 +668,14 @@ impl Drop for Place {
         match self.state {
             Leaves::Ended => {}
             Leaves::NotYet => self.end(|book| book.tries.retain(|t| t.id != id)),
-            Leaves::Left => self.end(|book| {
-                for t in book.tries.iter_mut().filter(|t| t.id == id) {
-                    t.went = Went::Unsure;
-                }
-            }),
+            Leaves::Left => {
+                self.good = false;
+                self.end(|book| {
+                    for t in book.tries.iter_mut().filter(|t| t.id == id) {
+                        t.went = Went::Unsure;
+                    }
+                });
+            }
         }
     }
 }
@@ -651,7 +704,12 @@ pub(crate) fn refused_after_all(app: &App, device: &Device, offered: &Offered) -
 }
 
 /// The device said how many tries are left, or for how long it is locked.
-pub(crate) fn told(app: &App, device: &Device, left: Option<u32>, locked_s: Option<u32>) -> AppResult<()> {
+pub(crate) fn told(
+    app: &App,
+    device: &Device,
+    left: Option<u32>,
+    locked_s: Option<u32>,
+) -> AppResult<()> {
     let now = now_ms();
     app.state::<Ledger>().write(&device.id, false, |book| {
         if let Some(left) = left {
@@ -691,15 +749,24 @@ fn refusal(device: &Device, why: &Why, now: i64) -> AppError {
         Why::Stopped { word, .. } => (
             "stopped",
             match word {
-                Word::Locked => format!("`{name}` said that this login is locked; it is not tried again by itself"),
-                Word::Refused => format!("`{name}` refused this login before; it is not tried again by itself"),
-                _ => format!("`{name}` refused this login before, or it is locked: it does not say which. It is not tried again by itself"),
+                Word::Locked => format!(
+                    "`{name}` said that this login is locked; it is not tried again by itself"
+                ),
+                Word::Refused => {
+                    format!("`{name}` refused this login before; it is not tried again by itself")
+                }
+                _ => format!(
+                    "`{name}` refused this login before, or it is locked: it does not say which. It is not tried again by itself"
+                ),
             },
             None,
         ),
         Why::Locked { until } => (
             "locked",
-            format!("`{name}` says that it is locked; it opens again {}", minutes(*until)),
+            format!(
+                "`{name}` says that it is locked; it opens again {}",
+                minutes(*until)
+            ),
             Some(*until),
         ),
         Why::Count {
@@ -721,11 +788,16 @@ fn refusal(device: &Device, why: &Why, now: i64) -> AppError {
             };
             let again = match until {
                 Some(until) => format!("The next one can be made {}.", minutes(*until)),
-                None => "It says that it never forgets one: unlock it on its own page, and say so here.".to_string(),
+                None => {
+                    "It says that it never forgets one: unlock it on its own page, and say so here."
+                        .to_string()
+                }
             };
             (
                 "count",
-                format!("nothing was sent to `{name}`: {ours} wrong or unanswered tries of ours count there, and {number}. One more could lock it for everybody.{kept} {again}"),
+                format!(
+                    "`{name}` is not signed in to now: {ours} wrong or unanswered tries of ours count there, and {number}. One more could lock it for everybody.{kept} {again}"
+                ),
                 *until,
             )
         }
