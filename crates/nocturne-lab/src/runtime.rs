@@ -11,10 +11,10 @@
 //! is refused at once, in words that say why, so that no task of the runtime
 //! ever waits on a lab that is busy.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use nocturne_app::store::LogEntry;
@@ -29,13 +29,16 @@ use serde_json::json;
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::devices;
 use crate::model::{self, LabRecord, Settings};
+use crate::{devices, ready};
 
 /// How often the settings are re-read by a ticker, in ticks.
 const SETTINGS_EVERY: u64 = 40;
 /// `labs.tick` is published at most this often.
 const TICK_EVENT_MS: i64 = 250;
+/// While no light and no rate changes, `labs.tick` still comes about this
+/// often, for the clock: a lab nothing happens in is a lab whose time goes on.
+const CLOCK_EVENT_MS: i64 = 1_000;
 /// `labs.changed` caused by simulator events is published at most this often.
 const CHANGED_EVENT_MS: i64 = 250;
 /// `labs.packets` batches are published at most this often.
@@ -50,25 +53,47 @@ const PACKET_BATCH: usize = 500;
 /// notices: it prints the log messages slice by slice, as a device does,
 /// rather than all of them at the end.
 const SETTLE_SLICE_US: u64 = 250_000;
+/// How often a start loads a lab that somebody goes on changing, before it
+/// gives up: a large lab takes longer to load than a person takes to draw the
+/// next cable, and a start has to end.
+const MAX_LOADS: usize = 4;
 
 // --------------------------------------------------------------------- state
 
 #[derive(Default)]
 pub struct LabsState {
     labs: Mutex<Labs>,
+    /// One lock per lab, held while its record is read, changed and written
+    /// back ([`change_record`]).
+    records: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl LabsState {
+    fn record_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        Arc::clone(self.records.lock().entry(id.to_string()).or_default())
+    }
 }
 
 #[derive(Default)]
 struct Labs {
     running: HashMap<String, Arc<RunningLab>>,
-    /// Labs being loaded. They count against `max_running` from the moment
-    /// they start loading, so two starts side by side cannot both take the
-    /// last place.
-    loading: HashSet<String>,
+    /// Labs being loaded, each with the token that ends it. They count against
+    /// `max_running` from the moment they start loading, so two starts side by
+    /// side cannot both take the last place.
+    loading: HashMap<String, CancellationToken>,
     /// One gate per lab, held while that lab is being started: a second start
     /// of the same lab waits for the first and then finds it running, while
     /// starts of different labs never wait for one another.
-    gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    gates: HashMap<String, Arc<Gate>>,
+}
+
+#[derive(Default)]
+struct Gate {
+    turn: tokio::sync::Mutex<()>,
+    /// How often a start of this lab was stopped. A start that waited behind
+    /// one of them was asked for before the stop, and must not do what the
+    /// stop has just prevented.
+    stopped: AtomicU64,
 }
 
 /// What a node's configuration looked like when it last booted, so that
@@ -524,6 +549,16 @@ pub fn running(app: &App, id: &str) -> Option<Arc<RunningLab>> {
         .cloned()
 }
 
+/// Whether the lab is being loaded right now. It is a stopped one to whoever
+/// reads or edits it, until it runs.
+pub fn starting(app: &App, id: &str) -> bool {
+    app.state::<LabsState>()
+        .labs
+        .lock()
+        .loading
+        .contains_key(id)
+}
+
 /// The running lab, or a refusal that says to start it.
 pub fn require_running(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
     if let Some(lab) = running(app, id) {
@@ -539,40 +574,64 @@ pub fn require_running(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
 /// A place among the labs that may run at once, held while a lab loads and
 /// given back if the load fails or is abandoned.
 struct Place {
+    app: App,
     state: Arc<LabsState>,
     id: String,
+    cancel: CancellationToken,
+    filled: bool,
 }
 
 impl Place {
-    fn take(state: &Arc<LabsState>, record: &LabRecord, limit: usize) -> AppResult<Place> {
+    fn take(
+        app: &App,
+        record: &LabRecord,
+        limit: usize,
+        cancel: &CancellationToken,
+    ) -> AppResult<Place> {
+        let state = app.state::<LabsState>();
         let mut labs = state.labs.lock();
         if labs.running.len() + labs.loading.len() >= limit {
             return Err(AppError::conflict(format!(
-                "{limit} labs already run at once; stop one before starting `{}`",
+                "{} already, and no more may at once; stop one before starting `{}`",
+                match limit {
+                    1 => "1 lab runs".to_string(),
+                    limit => format!("{limit} labs run"),
+                },
                 record.name()
             )));
         }
-        labs.loading.insert(record.id.clone());
+        labs.loading.insert(record.id.clone(), cancel.clone());
+        drop(labs);
+        publish_changed(app, &record.id, "starting");
         Ok(Place {
-            state: Arc::clone(state),
+            app: app.clone(),
+            state,
             id: record.id.clone(),
+            cancel: cancel.clone(),
+            filled: false,
         })
     }
 
     /// The lab is loaded: it runs now, in the place it held.
-    fn fill(self, lab: Arc<RunningLab>) {
-        // Released before `self` is dropped, which takes the same lock.
-        {
-            let mut labs = self.state.labs.lock();
-            labs.loading.remove(&self.id);
-            labs.running.insert(self.id.clone(), lab);
-        }
+    fn fill(mut self, lab: Arc<RunningLab>) {
+        let mut labs = self.state.labs.lock();
+        labs.loading.remove(&self.id);
+        labs.running.insert(self.id.clone(), lab);
+        self.filled = true;
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
+        if self.filled {
+            return;
+        }
+        // Also when nobody waits for the start any more (a client that went
+        // away): the work is for nobody, and a screen that shows the lab as
+        // being started has to hear that it is not.
+        self.cancel.cancel();
         self.state.labs.lock().loading.remove(&self.id);
+        publish_changed(&self.app, &self.id, "not_started");
     }
 }
 
@@ -583,52 +642,145 @@ impl Drop for Place {
 /// settling the control plane, minutes for a large lab, happen on a blocking
 /// thread behind a gate of that lab's own, so a start holds up nothing about
 /// another lab: not its consoles, not its start.
+///
+/// A lab whose devices were never read ([`LabRecord::first_read`]) has them
+/// read and backed up once now, by a job of its own.
 pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
+    let (lab, started) = bring_up(app, id).await?;
+    if started {
+        ready::first_read(app, &lab);
+    }
+    Ok(lab)
+}
+
+/// [`start`] for whoever reads the lab's devices itself afterwards; whether
+/// it was this call that started it.
+pub async fn bring_up(app: &App, id: &str) -> AppResult<(Arc<RunningLab>, bool)> {
     if let Some(lab) = running(app, id) {
-        return Ok(lab);
+        return Ok((lab, false));
     }
     let state = app.state::<LabsState>();
     let gate = Arc::clone(state.labs.lock().gates.entry(id.to_string()).or_default());
-    let _turn = gate.lock().await;
+    let stops = gate.stopped.load(Ordering::Relaxed);
+    let _turn = gate.turn.lock().await;
     // Another start of this lab may have finished while this one waited.
     if let Some(lab) = running(app, id) {
-        return Ok(lab);
+        return Ok((lab, false));
     }
     let record = model::load(app, id)?;
+    if gate.stopped.load(Ordering::Relaxed) != stops {
+        return Err(stopped_while_starting(record.name()));
+    }
     let settings = model::settings(app);
-    let place = Place::take(&state, &record, settings.max_running.max(1) as usize)?;
+    // The lab's own token from the first moment, so that a stop, or shutting
+    // the application down, abandons a long settle rather than waiting for it.
+    let cancel = app.shutdown_token().child_token();
+    let limit = settings.max_running.max(1) as usize;
+    let place = Place::take(app, &record, limit, &cancel)?;
+    let lab = load_and_run(app, &state, record, &settings, place, cancel).await?;
+    Ok((lab, true))
+}
 
-    let spec = record.spec.clone();
+/// What whoever started a lab is told when somebody stopped it before it ran.
+fn stopped_while_starting(name: &str) -> AppError {
+    AppError::new(
+        "cancelled",
+        format!("the lab `{name}` was stopped while it was being started"),
+    )
+}
+
+/// What `load` made on a thread of its own; `None` when it gave up, and as
+/// soon as the lab was stopped. The thread looks for that between two slices
+/// only, and in a large lab the slice in which every router hears of every
+/// other takes most of the whole start: nobody who pressed Stop waits for the
+/// end of it.
+async fn unless_stopped<T: Send + 'static>(
+    stopped: &CancellationToken,
+    load: impl FnOnce() -> Result<Option<T>, nocturne_netsim::LabError> + Send + 'static,
+) -> AppResult<Option<T>> {
+    tokio::select! {
+        biased;
+        () = stopped.cancelled() => Ok(None),
+        loaded = tokio::task::spawn_blocking(load) => loaded
+            .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
+            .map_err(model::sim_error),
+    }
+}
+
+/// The part of [`bring_up`] that takes long: load the lab, let it converge and
+/// make it the running one.
+async fn load_and_run(
+    app: &App,
+    state: &Arc<LabsState>,
+    mut record: LabRecord,
+    settings: &Settings,
+    place: Place,
+    cancel: CancellationToken,
+) -> AppResult<Arc<RunningLab>> {
+    let id = record.id.clone();
+    let id = id.as_str();
+
     let settle_us = settings.settle_s.clamp(1, 600).saturating_mul(1_000_000);
     let realistic = settings.realistic_timers;
-    // The lab's own token from the first moment, so that shutting the
-    // application down abandons a long settle rather than waiting for it.
-    let cancel = app.shutdown_token().child_token();
-    let abandon = cancel.clone();
-    let built = tokio::task::spawn_blocking(move || {
-        let mut lab = Lab::from_spec(&spec)?;
-        lab.set_realistic_timers(realistic);
-        if !settle(&mut lab, settle_us, &abandon) {
-            return Ok(None);
+    let mut loads = 0;
+    let lab = loop {
+        loads += 1;
+        let spec = record.spec.clone();
+        let abandon = cancel.clone();
+        let built = unless_stopped(&cancel, move || {
+            let mut lab = Lab::from_spec(&spec)?;
+            lab.set_realistic_timers(realistic);
+            if !settle(&mut lab, settle_us, &abandon) {
+                return Ok(None);
+            }
+            let measured = measure_configs(&lab, &configured_nodes(&lab));
+            Ok(Some((lab, measured)))
+        })
+        .await?;
+        if app.shutdown_token().is_cancelled() {
+            return Err(AppError::unavailable("the application is shutting down"));
         }
-        let measured = measure_configs(&lab, &configured_nodes(&lab));
-        Ok::<_, nocturne_netsim::LabError>(Some((lab, measured)))
-    })
-    .await
-    .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
-    .map_err(model::sim_error)?;
-    let Some((built, measured)) = built else {
-        return Err(AppError::unavailable("the application is shutting down"));
-    };
 
-    let lab = Arc::new(RunningLab::new(record.id.clone(), built, &settings, cancel));
-    lab.rebaseline(measured);
-    // The devices may need creating (a lab that was imported while stopped).
-    // Before the lab is seen to run, so that a failure here leaves no lab
-    // running without a ticker.
-    devices::sync(app, &record)?;
-    refresh_devices(app, &lab, &record)?;
-    place.fill(lab.clone());
+        // Until now the lab was a stopped one to everybody else, and a
+        // stopped lab is edited (or deleted) in its record. Under the
+        // record's lock nobody does, until the lab is seen to run and is
+        // edited there. What was drawn while it loaded is not in what was
+        // loaded, and the next save would have wiped it out: load it again.
+        let lock = state.record_lock(id);
+        let _nobody_edits = lock.lock();
+        let now = model::load(app, id)?;
+        // A stop comes under this lock as well: from here on it finds the lab
+        // running, and whatever it ended before is seen here.
+        let Some((mut built, measured)) = built.filter(|_| !cancel.is_cancelled()) else {
+            return Err(stopped_while_starting(now.name()));
+        };
+        if !redraw(&mut built, &record.spec, &now.spec) {
+            if loads == MAX_LOADS {
+                return Err(AppError::conflict(format!(
+                    "the lab `{}` was changed each time it had been loaded; start it again once \
+                     the changes are done",
+                    now.name()
+                )));
+            }
+            record = now;
+            continue;
+        }
+        record = now;
+        let lab = Arc::new(RunningLab::new(
+            record.id.clone(),
+            built,
+            settings,
+            cancel.clone(),
+        ));
+        lab.rebaseline(measured);
+        // The devices may need creating (a lab that was imported while
+        // stopped). Before the lab is seen to run, so that a failure here
+        // leaves no lab running without a ticker.
+        devices::sync(app, &record)?;
+        refresh_devices(app, &lab, &record)?;
+        place.fill(lab.clone());
+        break lab;
+    };
 
     app.spawn("labs.ticker", ticker(app.clone(), lab.clone()));
     app.audit(
@@ -639,6 +791,31 @@ pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
     );
     publish_changed(app, &record.id, "started");
     Ok(lab)
+}
+
+/// Bring a lab that was loaded from `loaded` in line with `now`, where the two
+/// differ only in how the lab is drawn and described: whoever tidies the canvas
+/// while a large lab starts must not have it loaded all over again. `false`,
+/// and nothing done, where the network itself is another.
+fn redraw(sim: &mut Lab, loaded: &LabSpec, now: &LabSpec) -> bool {
+    let mut as_loaded = now.clone();
+    as_loaded.name.clone_from(&loaded.name);
+    as_loaded.description.clone_from(&loaded.description);
+    as_loaded.notes.clone_from(&loaded.notes);
+    for (node, was) in as_loaded.nodes.iter_mut().zip(&loaded.nodes) {
+        (node.x, node.y) = (was.x, was.y);
+    }
+    if as_loaded != *loaded {
+        return false;
+    }
+    sim.set_description(&now.description);
+    sim.set_notes(now.notes.clone());
+    for node in &now.nodes {
+        if let Some(id) = sim.node_by_name(&node.name) {
+            sim.move_node(id, node.x, node.y);
+        }
+    }
+    true
 }
 
 /// Reboot every node of a running lab from its startup configuration and let
@@ -675,17 +852,39 @@ pub async fn reset(app: &App, lab: &Arc<RunningLab>, name: &str) -> AppResult<()
 }
 
 /// Stop a lab: its specification is written back first, so what was saved on a
-/// console survives and an unsaved running configuration does not.
+/// console survives and an unsaved running configuration does not. A lab that
+/// is still being started does not start: the record has all there is of it.
 pub fn stop(app: &App, id: &str) -> AppResult<Vec<String>> {
     let record = model::load(app, id)?;
-    let Some(lab) = running(app, id) else {
-        return Ok(Vec::new());
+    let (lab, unsaved) = {
+        // In one go: an edit in between would be made to a simulator that is
+        // about to be thrown away, and a second stop that waited here must not
+        // write this one's lab over what was done since.
+        let state = app.state::<LabsState>();
+        let lock = state.record_lock(id);
+        let _nobody_edits = lock.lock();
+        let Some(lab) = running(app, id) else {
+            if end_loading(&state, id) {
+                app.audit(
+                    "labs.stop",
+                    None,
+                    format!("Stopped lab `{}` while it was being started", record.name()),
+                    json!({"lab_id": id}),
+                );
+            }
+            return Ok(Vec::new());
+        };
+        // Refused only while a reset has the simulator, and then every node is
+        // rebooting from its saved configuration: nothing unsaved is left to
+        // lose.
+        let unsaved = lab.unsaved_nodes().unwrap_or_default();
+        change_locked(app, id, |record| {
+            take_spec(&lab, record);
+            Ok(())
+        })?;
+        state.labs.lock().running.remove(id);
+        (lab, unsaved)
     };
-    // Refused only while a reset has the simulator, and then every node is
-    // rebooting from its saved configuration: nothing unsaved is left to lose.
-    let unsaved = lab.unsaved_nodes().unwrap_or_default();
-    save_spec(app, &lab)?;
-    app.state::<LabsState>().labs.lock().running.remove(id);
     lab.close("the lab was stopped");
     app.audit(
         "labs.stop",
@@ -695,6 +894,20 @@ pub fn stop(app: &App, id: &str) -> AppResult<Vec<String>> {
     );
     publish_changed(app, id, "stopped");
     Ok(unsaved)
+}
+
+/// End the start that is under way, and with it those that wait for it;
+/// whether there was one.
+fn end_loading(state: &LabsState, id: &str) -> bool {
+    let labs = state.labs.lock();
+    let Some(loading) = labs.loading.get(id) else {
+        return false;
+    };
+    loading.cancel();
+    if let Some(gate) = labs.gates.get(id) {
+        gate.stopped.fetch_add(1, Ordering::Relaxed);
+    }
+    true
 }
 
 /// Stop a lab without writing anything back (it is about to be deleted).
@@ -710,21 +923,74 @@ pub fn discard(app: &App, id: &str, reason: &str) {
     }
 }
 
+/// Change a lab's record: read, changed and written back in one go, and not
+/// written at all when nothing changed. A lab is written by whoever edits it,
+/// by its autosave and by a job that has finished with it, and each knows only
+/// its own part: none may write back what it read before another's change.
+///
+/// Never called from inside [`RunningLab::with`]: writing a running lab back
+/// takes these two locks in the other order.
+pub fn change_record<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut LabRecord) -> AppResult<T>,
+) -> AppResult<T> {
+    let lock = app.state::<LabsState>().record_lock(id);
+    let _one_at_a_time = lock.lock();
+    change_locked(app, id, change)
+}
+
+/// [`change_record`] for whoever holds the record's lock already.
+fn change_locked<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut LabRecord) -> AppResult<T>,
+) -> AppResult<T> {
+    let mut record = model::load(app, id)?;
+    let before = record.clone();
+    let outcome = change(&mut record)?;
+    if record != before {
+        model::save(app, &mut record)?;
+    }
+    Ok(outcome)
+}
+
+/// Take a lab's record out of the store, so that nobody who had read it before
+/// writes it back afterwards.
+pub fn delete_record(app: &App, id: &str) -> AppResult<()> {
+    let state = app.state::<LabsState>();
+    let lock = state.record_lock(id);
+    let _one_at_a_time = lock.lock();
+    app.store().delete(model::COLLECTION, id)?;
+    // Only now: a start that ends here finds no lab, and says so.
+    end_loading(&state, id);
+    state.records.lock().remove(id);
+    Ok(())
+}
+
 /// Write the running lab's specification back to the store, keeping the name
 /// and description the record holds (the simulator has no setter for the name).
 pub fn save_spec(app: &App, lab: &RunningLab) -> AppResult<()> {
-    let mut record = model::load(app, &lab.id)?;
+    // Before it is read: an edit made while this is being written is for the
+    // next save, and must not be taken for saved.
+    lab.dirty.store(false, Ordering::Relaxed);
+    change_record(app, &lab.id, |record| {
+        // Stopped while this waited for its turn: the stop has written the
+        // lab back, and what the record holds by now may be an edit made to
+        // the stopped lab.
+        if running(app, &lab.id).is_some_and(|now| std::ptr::eq(&*now, lab)) {
+            take_spec(lab, record);
+        }
+        Ok(())
+    })
+    .inspect_err(|_| lab.dirty.store(true, Ordering::Relaxed))
+}
+
+fn take_spec(lab: &RunningLab, record: &mut LabRecord) {
     let mut spec = lab.spec();
     spec.name = record.spec.name.clone();
     spec.description = record.spec.description.clone();
-    if record.spec == spec {
-        lab.dirty.store(false, Ordering::Relaxed);
-        return Ok(());
-    }
     record.spec = spec;
-    model::save(app, &mut record)?;
-    lab.dirty.store(false, Ordering::Relaxed);
-    Ok(())
 }
 
 /// Bring the stored specification and the inventory in line with a lab that
@@ -734,6 +1000,10 @@ pub fn settle_devices(app: &App, lab_id: &str) -> AppResult<()> {
     if let Some(lab) = running(app, lab_id) {
         save_spec(app, &lab)?;
     }
+    // A start brings the devices in line as well: two at once would both
+    // create the new ones.
+    let lock = app.state::<LabsState>().record_lock(lab_id);
+    let _one_at_a_time = lock.lock();
     let record = model::load(app, lab_id)?;
     devices::sync(app, &record)?;
     if let Some(lab) = running(app, lab_id) {
@@ -869,13 +1139,61 @@ struct Step {
     sim_time: u64,
 }
 
+/// What `labs.tick` last told, and when: decides what is worth telling next.
+#[derive(Default)]
+struct Told {
+    /// When the links were last looked at, which is what costs something.
+    looked: i64,
+    published: i64,
+    lights: Vec<LinkLight>,
+    sim_time: u64,
+}
+
+impl Told {
+    /// Whether it is time to look at the links again.
+    fn due(&self, now: i64) -> bool {
+        now - self.looked >= TICK_EVENT_MS
+    }
+
+    /// The payload of the next `labs.tick`, or nothing when there is nothing
+    /// new to say: the links when a light or a rate is not what it was, and
+    /// about once a second the time alone, unless the lab is paused.
+    fn next(
+        &mut self,
+        lab_id: &str,
+        now: i64,
+        lights: Vec<LinkLight>,
+        sim_time: u64,
+    ) -> Option<serde_json::Value> {
+        self.looked = now;
+        let changed = lights != self.lights;
+        // The clock on the screen shows whole seconds. The links are looked at
+        // every 250 ms or a little more, so the wait is measured half a look
+        // short: a lab that runs at its own speed must not leave out a second
+        // now and then.
+        let second = |time: u64| time / 1_000_000;
+        let clock_due = second(sim_time) != second(self.sim_time)
+            && now - self.published > CLOCK_EVENT_MS - TICK_EVENT_MS / 2;
+        if !changed && !clock_due {
+            return None;
+        }
+        self.published = now;
+        self.sim_time = sim_time;
+        let mut payload = json!({"lab_id": lab_id, "sim_time": sim_time});
+        if changed {
+            payload["links"] = json!(lights);
+            self.lights = lights;
+        }
+        Some(payload)
+    }
+}
+
 async fn ticker(app: App, lab: Arc<RunningLab>) {
     let mut settings = model::settings(&app);
     let mut interval = tokio::time::interval(tick_period(&settings));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ticks: u64 = 0;
-    let mut lights: Vec<LinkLight> = Vec::new();
-    let mut last_tick_event = 0_i64;
+    let mut told = Told::default();
     let mut last_changed_event = 0_i64;
     let mut last_packet_event = 0_i64;
     let mut changed_reason: Option<&'static str> = None;
@@ -896,7 +1214,7 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             settings = fresh;
         }
         let now = now_ms();
-        let want_lights = now - last_tick_event >= TICK_EVENT_MS;
+        let want_lights = told.due(now);
         // `advance` counts microseconds; a tick is `tick_ms × speed` of them.
         let micros =
             (settings.tick_ms.clamp(5, 1_000) as f64 * 1_000.0 * f64::from(lab.speed())) as u64;
@@ -981,15 +1299,10 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             last_packet_event = now;
             publish_packets(&app, &lab);
         }
-        if let Some(fresh) = step.lights {
-            last_tick_event = now;
-            if fresh != lights {
-                lights = fresh;
-                app.publish(
-                    "labs.tick",
-                    &json!({"lab_id": lab.id, "sim_time": step.sim_time, "links": lights}),
-                );
-            }
+        if let Some(lights) = step.lights
+            && let Some(payload) = told.next(&lab.id, now, lights, step.sim_time)
+        {
+            app.publish("labs.tick", &payload);
         }
         if let Some(reason) = changed_reason
             && now - last_changed_event >= CHANGED_EVENT_MS
@@ -1054,22 +1367,57 @@ pub fn publish_changed(app: &App, lab_id: &str, reason: &str) {
 
 /// Apply a change to a lab whether or not it is running: a running lab is
 /// edited in place, a stopped one through a temporary simulator so that every
-/// validation rule is the simulator's own.
+/// validation rule is the simulator's own. Which of the two it is, is decided
+/// under the record's lock, where a start and a stop change it.
 pub fn edit<T>(app: &App, id: &str, change: impl FnOnce(&mut Lab) -> AppResult<T>) -> AppResult<T> {
+    let lock = app.state::<LabsState>().record_lock(id);
+    let _one_at_a_time = lock.lock();
+    edit_locked(app, id, change)
+}
+
+/// [`edit`] for a change that gives a node another name, `(old, new)` in its
+/// answer: what goes by the node's name goes with it, before anybody else gets
+/// at the lab. A start that came in between would find a device whose node is
+/// gone, and a node without a device: it would delete the one, with everything
+/// that was ever collected from it, and create another.
+pub fn edit_and_rename<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut Lab) -> AppResult<(T, String, String)>,
+) -> AppResult<T> {
+    let lock = app.state::<LabsState>().record_lock(id);
+    let _one_at_a_time = lock.lock();
+    let (outcome, was, name) = edit_locked(app, id, change)?;
+    let record = change_locked(app, id, |record| {
+        if let Some(copy) = record.copies.remove(&was) {
+            record.copies.insert(name.clone(), copy);
+        }
+        Ok(record.clone())
+    })?;
+    devices::rename_node(app, &record, &was, &name)?;
+    Ok(outcome)
+}
+
+/// [`edit`] for whoever holds the record's lock already.
+fn edit_locked<T>(
+    app: &App,
+    id: &str,
+    change: impl FnOnce(&mut Lab) -> AppResult<T>,
+) -> AppResult<T> {
     if let Some(lab) = running(app, id) {
         let outcome = lab.try_with(change)?;
         lab.touch();
         return Ok(outcome);
     }
-    let mut record = model::load(app, id)?;
-    let mut lab = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
-    let outcome = change(&mut lab)?;
-    let mut spec = lab.to_spec();
-    spec.name = record.spec.name.clone();
-    spec.description = record.spec.description.clone();
-    record.spec = spec;
-    model::save(app, &mut record)?;
-    Ok(outcome)
+    change_locked(app, id, |record| {
+        let mut lab = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
+        let outcome = change(&mut lab)?;
+        let mut spec = lab.to_spec();
+        spec.name = record.spec.name.clone();
+        spec.description = record.spec.description.clone();
+        record.spec = spec;
+        Ok(outcome)
+    })
 }
 
 /// The lab's current specification: from the running simulator if it is
@@ -1216,6 +1564,153 @@ mod tests {
         app.rpc("labs.start", json!({ "id": id })).await.unwrap();
         let lab = running(&app, &id).expect("the lab runs");
         (app, lab)
+    }
+
+    /// The names of the nodes in the lab's record.
+    fn kept(app: &App, id: &str) -> Vec<String> {
+        let spec = model::load(app, id).unwrap().spec;
+        spec.nodes.into_iter().map(|node| node.name).collect()
+    }
+
+    async fn add_node(app: &App, lab: &str, name: &str) {
+        app.rpc(
+            "labs.node.add",
+            json!({"lab_id": lab, "model": "switch", "name": name, "x": 0.0, "y": 0.0}),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_edit_made_while_a_lab_is_being_written_is_left_for_the_next_writing() {
+        let (app, lab) = running_empty_lab().await;
+        // No ticker: it saves by itself and would be the next writing.
+        lab.cancel.cancel();
+        lab.touch();
+        let lock = app.state::<LabsState>().record_lock(&lab.id);
+        let held = lock.lock();
+        let writing = std::thread::spawn({
+            let (app, lab) = (app.clone(), lab.clone());
+            move || save_spec(&app, &lab)
+        });
+        // It has begun when it has taken the mark away, and waits for its turn.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while lab.dirty.load(Ordering::Relaxed) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the mark is taken away before the lab is read, not after"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        lab.touch();
+        drop(held);
+        writing.join().unwrap().unwrap();
+        assert!(lab.dirty.load(Ordering::Relaxed));
+    }
+
+    /// A start ends by bringing the inventory in line with the lab, and here it
+    /// always comes while a node is being given another name.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_that_ends_while_a_node_is_renamed_keeps_the_nodes_device() {
+        let (app, lab) = running_empty_lab().await;
+        app.rpc("labs.stop", json!({ "id": lab.id })).await.unwrap();
+        add_node(&app, &lab.id, "SW0").await;
+        let device = devices::device_ids(&app, &lab.id).unwrap()["SW0"].clone();
+
+        for round in 1..=40 {
+            let (was, name) = (format!("SW{}", round - 1), format!("SW{round}"));
+            let (coming, arrived) = std::sync::mpsc::channel();
+            let finishing = std::thread::spawn({
+                let (app, id) = (app.clone(), lab.id.clone());
+                move || {
+                    arrived.recv().unwrap();
+                    settle_devices(&app, &id).unwrap();
+                }
+            });
+            edit_and_rename(&app, &lab.id, |sim| {
+                coming.send(()).unwrap();
+                // Long enough for it to stand in the queue for its turn.
+                std::thread::sleep(Duration::from_millis(5));
+                let node = sim.node_by_name(&was).unwrap();
+                sim.rename_node(node, &name).map_err(model::sim_error)?;
+                Ok(((), was.clone(), name.clone()))
+            })
+            .unwrap();
+            finishing.join().unwrap();
+            let kept = devices::device_ids(&app, &lab.id).unwrap();
+            assert_eq!(kept.len(), 1, "round {round}: {kept:?}");
+            assert_eq!(kept.get(&name), Some(&device), "round {round}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_start_does_not_wait_for_what_the_simulator_is_in_the_middle_of() {
+        let stopped = CancellationToken::new();
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        let load = tokio::spawn({
+            let stopped = stopped.clone();
+            async move {
+                unless_stopped(&stopped, move || {
+                    let _ = waiting.recv();
+                    Ok(Some("a lab"))
+                })
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+        stopped.cancel();
+        let answer = tokio::time::timeout(Duration::from_secs(10), load).await;
+        // Whatever came of it: a thread left waiting would hold up the end.
+        drop(done);
+        let made = answer.expect("it answers while the thread is at work");
+        assert_eq!(made.unwrap().unwrap(), None);
+    }
+
+    /// Loaded and settled, and only waiting for its turn to run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_that_comes_when_the_lab_has_just_been_loaded_still_ends_the_start() {
+        let (app, lab) = running_empty_lab().await;
+        let id = lab.id.clone();
+        app.rpc("labs.stop", json!({ "id": id })).await.unwrap();
+
+        let state = app.state::<LabsState>();
+        let lock = state.record_lock(&id);
+        let held = lock.lock();
+        let start = std::thread::spawn({
+            let (app, id, here) = (app.clone(), id.clone(), tokio::runtime::Handle::current());
+            move || here.block_on(app.rpc("labs.start", json!({ "id": id })))
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !starting(&app, &id) {
+            assert!(std::time::Instant::now() < deadline, "it never began");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // An empty lab is loaded in far less. Were it not, the start would be
+        // ended while it loads, which is as right.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(end_loading(&state, &id));
+        drop(held);
+
+        assert_eq!(start.join().unwrap().unwrap_err().code, "cancelled");
+        assert!(running(&app, &id).is_none());
+        assert!(!starting(&app, &id));
+    }
+
+    #[tokio::test]
+    async fn a_writing_that_comes_after_the_stop_leaves_the_stopped_lab_as_it_is() {
+        let (app, lab) = running_empty_lab().await;
+        app.rpc("labs.stop", json!({ "id": lab.id })).await.unwrap();
+        add_node(&app, &lab.id, "SW1").await;
+        // The ticker was waiting for its turn when the lab was stopped.
+        save_spec(&app, &lab).unwrap();
+        assert_eq!(kept(&app, &lab.id), ["SW1"]);
+
+        // Nor does it reach into the lab once that runs again.
+        app.rpc("labs.start", json!({ "id": lab.id }))
+            .await
+            .unwrap();
+        save_spec(&app, &lab).unwrap();
+        assert_eq!(kept(&app, &lab.id), ["SW1"]);
     }
 
     fn seqs(events: &serde_json::Value) -> Vec<u64> {

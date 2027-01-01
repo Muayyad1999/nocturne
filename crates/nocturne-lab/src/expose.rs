@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::console::Opener;
-use crate::model;
+use crate::{api, model};
 
 #[derive(Default)]
 pub struct ExposeState {
@@ -48,6 +48,11 @@ pub struct ExposedRow {
     /// `127.0.0.1:34567`, what a client connects to.
     pub address: String,
     pub opened_at: i64,
+    /// Whether the simulated device asks for a login of its own. The port
+    /// itself lets everybody in: with `false`, whoever reaches it works on the
+    /// device. `None` when the device could not be asked (it is switched off,
+    /// or its lab is being reset).
+    pub asks_login: Option<bool>,
 }
 
 /// Remember how to open consoles, and close every port at shutdown.
@@ -102,6 +107,38 @@ pub async fn close_lab(app: &App, lab_id: &str) {
     for handle in handles {
         handle.shutdown().await;
     }
+}
+
+/// Whether each of these nodes of a lab asks for a login at its console, by
+/// the only sure way: open it and see what it says.
+fn asks_login(app: &App, lab_id: &str, nodes: &[&str]) -> Vec<Option<bool>> {
+    let asked = api::read(app, lab_id, |sim| {
+        Ok(nodes
+            .iter()
+            .map(|node| {
+                let console = sim.console_open(sim.node_by_name(node)?).ok()?;
+                let said = sim.console_output(console);
+                sim.console_close(console);
+                let said = String::from_utf8_lossy(&said).trim_end().to_string();
+                Some(said.ends_with("Username:") || said.ends_with("Password:"))
+            })
+            .collect())
+    });
+    asked.unwrap_or_else(|_| vec![None; nodes.len()])
+}
+
+/// What an SSH client is told before it is asked for a user and a password.
+///
+/// The port takes any: a console has no login of its own, on a real device as
+/// little as here, and what this server passes on is the console. Where the
+/// device's configuration sets a login, the device asks for it next. A person
+/// who types a password and gets in has to be told that it was not checked.
+fn ssh_banner(node: &str) -> String {
+    format!(
+        "This is the console of {node}, a simulated device in Nocturne.\r\n\
+         This port takes any user name and any password. If the device has a \
+         login of its own, it asks for it next.\r\n"
+    )
 }
 
 /// Opens a console for every client the little server accepts.
@@ -217,7 +254,7 @@ async fn expose(app: &App, params: ExposeParams) -> AppResult<ExposedRow> {
                 // asks for one if its configuration says so.
                 users: Vec::new(),
                 host_key: None,
-                banner: None,
+                banner: Some(ssh_banner(params.node.trim())),
             },
             handler,
         )
@@ -236,6 +273,9 @@ async fn expose(app: &App, params: ExposeParams) -> AppResult<ExposedRow> {
         protocol: protocol.clone(),
         address: handle.local_addr().to_string(),
         opened_at: nocturne_app::util::now_ms(),
+        asks_login: asks_login(app, &record.id, &[params.node.trim()])
+            .pop()
+            .flatten(),
     };
     app.state::<ExposeState>().servers.lock().insert(
         row.id.clone(),
@@ -273,6 +313,18 @@ pub fn init(router: &mut Router) {
                 .map(|exposure| exposure.row.clone())
                 .collect();
             rows.sort_by_key(|row| row.opened_at);
+            // Asked again: a login may have been configured since.
+            let mut by_lab: HashMap<String, Vec<usize>> = HashMap::new();
+            for (at, row) in rows.iter().enumerate() {
+                by_lab.entry(row.lab_id.clone()).or_default().push(at);
+            }
+            for (lab_id, at) in by_lab {
+                let nodes: Vec<&str> = at.iter().map(|&at| rows[at].node.as_str()).collect();
+                let asked = asks_login(&app, &lab_id, &nodes);
+                for (at, asks) in at.into_iter().zip(asked) {
+                    rows[at].asks_login = asks;
+                }
+            }
             Ok(rows)
         },
     );
