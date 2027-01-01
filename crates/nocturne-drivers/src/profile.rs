@@ -3015,6 +3015,53 @@ config:
     }
 
     #[test]
+    fn what_a_step_can_say_of_its_rows_is_checked_when_the_profile_is_read() {
+        let refused = Registry::empty()
+            .add(
+                r#"
+id: x
+name: X
+policy: {read_only: ['^show\b']}
+collect:
+  interfaces:
+    - command: show ports
+      parser: kv
+      map: {name: name}
+      none_if: ['^bad command name lists\b']
+    - command: show addresses
+      parser: kv
+      with:
+        groups: {command: show groups, parser: kv, by: name, none_if: ['^no such thing$', '(']}
+      map: {name: port}
+      merge_on: name
+      unread_if: "port in"
+      must_match: "port ~~ 1"
+  vlans:
+    - command: show tags
+      parser: kv
+      with:
+        groups: {command: show groups, parser: kv, by: name, none_if: ['^bad command name groups\b']}
+      map: {id: id}
+      unread_if: "port in groups"
+"#,
+                Origin::User,
+            )
+            .unwrap_err();
+        let problems = &refused.problems;
+        for at in [
+            "collect.interfaces[0].none_if[0]: `^bad command name lists\\b` names nothing",
+            "collect.interfaces[1].with.groups.none_if[0]: `^no such thing$` names nothing",
+            "collect.interfaces[1].with.groups.none_if[1]: ",
+            "collect.interfaces[1].unread_if: ",
+            "collect.interfaces[1].must_match: ",
+        ] {
+            let said = problems.iter().filter(|problem| problem.starts_with(at));
+            assert_eq!(said.count(), 1, "{at}: {problems:#?}");
+        }
+        assert_eq!(problems.len(), 5, "{problems:#?}");
+    }
+
+    #[test]
     fn problems_are_reported_with_their_location() {
         let mut registry = Registry::empty();
         let unknown_key = registry

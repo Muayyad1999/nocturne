@@ -114,7 +114,8 @@ kinds:
         admin_up: true
         oper_up: true
         mtu: 1500
-      - name: "c-tab"   # its comment holds a carriage return
+      - name: "c-tab"   # its comment holds a tab, which is drawn, and a carriage return, which is a blank
+        description: "tab  here   cr"
         kind: "bridge"
         admin_up: true
       - name: "jisr-جسر"

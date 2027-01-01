@@ -16,14 +16,17 @@
 //! 3. **Filter**: keep a row only when `when` is truthy. With `each`, a list
 //!    taken from the row, this and the next are done once for each `item` of
 //!    it (`at` is its place): one line can be several VLANs, or a route with
-//!    several next hops.
+//!    several next hops. A row `unread_if` is true of cannot mean what it
+//!    seems to say: it is left out, and quoted like a line that could not be
+//!    placed.
 //! 4. **Map**: build a model row from `map` (model field → expression). The
 //!    parsed row's fields are the variables, plus `row` (the whole parsed
 //!    row) and `facts` (when facts were collected earlier in the same call —
 //!    facts are always collected first) and the listings of `with`, by the
-//!    value of one of their columns: `servers[server].interface`. TextFSM value names are available
-//!    as written (`HARDWARE`) and lower-cased (`hardware`). A dotted field
-//!    name fills a nested field (`counters.in_errors`, `extra.image`). A
+//!    value of one of their columns: `servers[server].interface`. TextFSM
+//!    value names are available as written (`HARDWARE`) and lower-cased
+//!    (`hardware`). A dotted field name fills a nested field
+//!    (`counters.in_errors`, `extra.image`). A
 //!    field whose expression gives nothing — undefined, none, an empty
 //!    string or an empty list — is left out, never set to `""`. An empty
 //!    `map` passes the parsed row through; fields the model does not have are

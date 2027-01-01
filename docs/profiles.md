@@ -418,7 +418,7 @@ that names nothing gets the line feed of `generic`.
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
-| `wraps_lines` | `true` for a console that breaks a long line itself, also inside a word. What the collectors read then keeps the blanks at the ends of lines, which tell a break between two words from one inside a word. RouterOS does. |
+| `wraps_lines` | `true` for a console that breaks a long line itself, also inside a word. What the collectors read then keeps the blanks at the ends of lines, which tell a break between two words from one inside a word. In a comment (behind `;;;`) a carriage return, a backspace or an escape that somebody typed then moves nothing: the carriage return is read as a blank, so that no comment can pass for an item or a property of one. RouterOS does. |
 | `timeout_s` | Seconds of silence before a command is called hung. |
 
 #### Options behind the user name
@@ -552,9 +552,10 @@ A map from kind to a list of steps. The kinds are `facts`, `interfaces`,
 | `when` | Keep a row only when this expression is true. |
 | `merge_on` | Merge this step's rows into earlier rows matched on this model field, instead of adding rows. Several fields, when it takes more than one to know a row again: `id, parent`. |
 | `or_add` | With `merge_on`: a row that matches none is added instead of left out. |
-| `must_match` | With `merge_on`: an expression that is true of a row the earlier list must have, such as a configured address and its interface. One that matches nothing is named as a problem; without this it is left out without a word. |
+| `must_match` | With `merge_on`: an expression that is true of a row the earlier list must have, such as a configured address and its interface. One that matches nothing is named as a problem, with its line; without this it is left out without a word. |
+| `unread_if` | An expression that is true of a row that cannot mean what it seems to say, such as a port whose name no interface has: RouterOS prints a name without quotes, and `v lan=5` reads as `v`. The row is left out, and its line quoted as one that could not be read. Asked once for a line, of the rows `when` keeps. |
 | `each` | An expression that gives a list. The row is read once for each item, which is `item` in `map` and `when`, and `at` its place from 0. Where the list is empty the row is read once, without an `item`. For a line that says several things at once: `vlan-ids=100-103,110`, a route with two next hops. |
-| `with` | Other listings to look something up in, by a name of your own: `servers: {command: …, parser: kv, by: name}` makes `servers[x]` the row whose `name` is `x`. If such a listing fails, so does the step. |
+| `with` | Other listings to look something up in, by a name of your own: `servers: {command: …, parser: kv, by: name}` makes `servers[x]` the row whose `name` is `x`. If such a listing fails, or nothing in what came is an item of it, so does the step; a line of it that could not be read is quoted. A listing not every device has names the answer that says so in a `none_if` of its own, and is then empty. |
 | `none_if` | Patterns for the answer that means the device has no such list: the package is not installed, the model has no such part. See below. |
 | `optional` | A failure is recorded and skipped instead of failing the kind. |
 | `stack`, `absent`, `per`, `for` | For steps of `radio` and `radio_peers` only: see [`radio`](#radio-the-radio-stacks). |
@@ -577,8 +578,9 @@ What happens when things go wrong is fixed, and worth knowing:
   an empty table;
 * if one step failed but another produced rows, the kind is kept and a
   **partial** problem says what is missing;
-* a line of a listing that could not be read as part of any item is quoted in
-  a **partial** problem, and the items around it are kept (`kv`);
+* a line of a listing that could not be read as part of any item, and an item
+  that makes no sense (`unread_if`), is quoted in a **partial** problem, and the
+  items around it are kept (`kv`);
 * a row that does not fit the model is dropped and counted, not patched up,
   and the problem quotes the row's fields of the model, nothing else it
   carried; a table none of whose rows fits is **failed**, not empty, and

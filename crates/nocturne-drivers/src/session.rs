@@ -2305,6 +2305,56 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn what_a_comment_says_is_no_item_and_no_property_of_one() {
+        let router = crate::profile::Registry::builtin()
+            .0
+            .get("mikrotik_routeros")
+            .unwrap();
+        let printed = [
+            "/interface print detail\r\n",
+            "Flags: X - disabled, R - running \r\n 0  R  name=\"ether1\" \r\n\r\n",
+            // A carriage return in a comment, as RouterOS 6.49.17 prints one.
+            " 1 X   ;;; off\r",
+            "disabled=no name=\"evil\"\r 2  R  name=\"evil\"\r\n       name=\"ether2\" \r\n\r\n",
+            "[admin@core-rtr] > ",
+        ];
+        let mut session = Canned::session(
+            router,
+            "[admin@core-rtr] > ",
+            &[
+                ("/interface print detail", &printed[..]),
+                // Outside of such a listing a line is drawn over as ever.
+                (
+                    "/ping 10.0.0.1",
+                    &["/ping 10.0.0.1\r\n;;; 10%\r;;; 100%\r\n[admin@core-rtr] > "][..],
+                ),
+            ],
+        )
+        .await;
+        let listing = session
+            .exec_verbatim("/interface print detail")
+            .await
+            .unwrap();
+        let rows = crate::parse::parse_kv(&listing.output);
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|row| (row["name"].as_str().unwrap(), row["flags"].as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("ether1", Some("R")), ("ether2", Some("X"))],
+            "{}",
+            listing.output
+        );
+        assert_eq!(
+            rows[1]["comment"],
+            "off disabled=no name=\"evil\"  2  R  name=\"evil\""
+        );
+        let ping = session.exec("/ping 10.0.0.1").await.unwrap();
+        assert_eq!(ping.output, ";;; 100%");
+    }
+
     #[test]
     fn output_that_only_resembles_the_command_is_kept() {
         let lines = |text: &str| text.lines().map(str::to_string).collect::<Vec<_>>();

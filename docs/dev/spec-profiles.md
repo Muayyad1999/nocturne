@@ -133,11 +133,13 @@ Semantics (write them into the module docs and `docs/profiles.md`):
 * `merge_on` may name several fields, and a row matches where all are the same
   (`id, parent`: VLAN 30 of one bridge is not VLAN 30 of another). `or_add`
   adds the rows that match nothing; `must_match`, an expression, names those of
-  which it is true in a `Partial` problem. `each`, an expression that gives a list,
+  which it is true in a `Partial` problem, by the line they came from. `each`, an expression that gives a list,
   reads a parsed row once per `item` (and `at`, its place); an empty list reads
   it once, without one. `with` names other listings, each read by the value of
-  one of its columns (`by`): a listing that fails fails the step, because what
-  it would have said is missing from every row.
+  one of its columns (`by`): a listing that fails, or has lines and no item,
+  fails the step, because what it would have said is missing from every row; of
+  one that has both, the lines that belong to no item are quoted. `none_if` of a
+  listing in `with` means what it means on a step, and the listing is empty.
 * *A list the device does not have.* `none_if` on a step holds patterns for the
   answer that says so. The step is then `ok` and `skipped`. If no step of the
   kind has read anything and every one that lists says it, the kind is
@@ -147,7 +149,18 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   holds a word of the command; a pattern that could match without one is a
   load error.
 * A line of a `kv` listing that belongs to no item is not passed over: it is
-  quoted in a `Partial` problem.
+  quoted in a `Partial` problem. So is an item `unread_if` is true of, an
+  expression for a row that cannot mean what it seems to say: RouterOS prints
+  names of interfaces without quotes, so a port called `v lan=5 x` reads as `v`,
+  and no interface and no list of interfaces is called that. It is evaluated
+  once for a line, for the rows `when` keeps. What is quoted loses its secrets
+  before it is cut to 200 characters.
+* *A comment moves nothing.* On a console with `cli.wraps_lines` what stands
+  behind `;;;` is text somebody typed. RouterOS 6 prints a carriage return in it
+  as it is, which a terminal answers by drawing over the beginning of the line.
+  There it is a blank, other control characters are left out, and a comment as
+  wide as the console goes on in the next line unless that begins with three
+  blanks.
 * A failing step: `optional: true` → recorded in `steps`, collection goes on.
   Otherwise the kind fails only if **no** step produced rows; if an earlier
   step succeeded the kind is kept and a `Partial` problem recorded.
