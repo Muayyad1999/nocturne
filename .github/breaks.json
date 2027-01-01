@@ -1,0 +1,107 @@
+[
+ {
+  "name": "what comes after a refusal is dropped",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "error: from.collect::<String>().trim().to_string(),",
+  "new": "error: from.take(1).collect::<String>().trim().to_string(),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a refusal is quoted with all that followed",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "error.lines().next().unwrap_or_default()",
+  "new": "error",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a value is hidden only with the punctuation after it",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "let differs = more > 0 && !value.is_empty();",
+  "new": "let differs = false && more > 0;",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a refusal passed on whole counts as a reading",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "let count = mapped.rows.iter().filter(says).count();",
+  "new": "let _ = says;\n                        let count = mapped.rows.len();",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a condition that cannot be worked out picks everybody",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "Err(err) => Err(format!(\"for: {err}\")),",
+  "new": "Err(_) => radio::row_command(platform, step, &name),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "the preview shows the secret",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "result.map_err(|error| Secrets::of(platform, [output]).hide(&error))",
+  "new": "result",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a file without a radio's name stands for a per-radio command",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "step.per.is_some() == interface.is_some() && command_slug(&step.command) == slug",
+  "new": "command_slug(&step.command) == slug",
+  "test": "cargo test -p nocturne-drivers --test harness_rules"
+ },
+ {
+  "name": "a log line makes a refusal something else",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": ".filter(|line| !line.is_empty() && !is_log_echo(line));",
+  "new": ".filter(|line| !line.is_empty());",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a misspelled field in a condition passes",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "if !model.contains_key(&name) && name != \"row\" && name != \"facts\" {",
+  "new": "if false && !model.contains_key(&name) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "only the longest find of a secret is kept",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "places.dedup_by_key(|(_, begins, ends)| (*begins, *ends));",
+  "new": "places.dedup_by(|next, last| {\n            let same = next.1 <= last.2;\n            if same {\n                last.2 = last.2.max(next.2);\n            }\n            same\n        });",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a line that ends in CR LF has no end",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": ".crlf(true)",
+  "new": ".crlf(false)",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "an empty radio section is written out",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "#[serde(skip_serializing_if = \"RadioSpec::is_empty\")]\n    pub radio",
+  "new": "pub radio",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: profile::"
+ },
+ {
+  "name": "the legend check lets any text be a listing",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": ".find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line))",
+  "new": ".find(|line| !line.is_empty() && !is_legend(line) && !is_log_echo(line) && line.contains('='))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "only the nearest spelling is tried where one begins like another",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "next = one.begins_with;",
+  "new": "next = one.begins_with.filter(|_| false);",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "what a secret begins with is the one before it",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "places.push(open.last().copied());",
+  "new": "places.push(at.checked_sub(1).filter(|_| false));",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ }
+]
