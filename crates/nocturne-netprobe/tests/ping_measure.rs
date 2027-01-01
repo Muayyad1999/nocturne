@@ -88,6 +88,7 @@ fn processor_time() -> tokio::task::JoinHandle<Option<f64>> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes five minutes and only prints what it measured"]
 async fn what_echoes_cost_each_way() {
     let detected = Pinger::new().method();
     say(format!("the way taken on this machine: {detected:?}"));

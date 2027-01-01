@@ -54,9 +54,9 @@ const PORT_UNREACHABLE_ERROR: u32 = 1234;
 
 /// How much longer than the caller waits Windows is told to, so that our clock decides and its
 /// does not come first. Windows counts the time in ticks of half a second: it rounds down to
-/// whole ones, and the first of them is the one that is running already. Told to wait for 1200 ms
-/// it was seen to give up after 650, told 800 after 109. That is less than two ticks early; the
-/// rest is for a tick that is not exact.
+/// whole ones, and the first of them is the one that is running already. Told to wait for 999 ms
+/// it was seen to give up after 9, told 1499 after 507. That is never two ticks early; the rest
+/// is for a tick that is not exact.
 const MARGIN: Duration = Duration::from_millis(1100);
 
 /// The waiting time Windows is given for an echo that waits for `timeout`, in milliseconds.

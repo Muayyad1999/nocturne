@@ -89,12 +89,12 @@ impl SystemPing {
             Outcome::FamilyMissing => Err(socket::family_missing(Family::of(echo.target))),
             Outcome::NotSent(said) => Err(route::not_sent(echo, &said)),
             Outcome::Denied(said) => Err(no_way_left(OS, program, LastWay::MayNotSend(&said))),
-            // Windows was told to wait for longer than this (see `answer::system_wait`), so its
-            // program did not run out of time.
-            Outcome::NoReply if cfg!(windows) && started.elapsed() < echo.timeout => {
-                Err(ProbeError::Unreachable(unexplained(&output.combined())))
-            }
-            Outcome::NoReply => Err(ProbeError::Timeout),
+            Outcome::NoReply => Err(no_reply(
+                cfg!(windows),
+                started.elapsed(),
+                echo.timeout,
+                &output.combined(),
+            )),
             Outcome::Unrecognized(line) => Err(ProbeError::protocol(format!(
                 "the system ping reported a reply, but its output was not understood: {line}"
             ))),
@@ -545,6 +545,16 @@ const WINDOWS_ERRORS: [(&str, u32); 9] = [
 const GENERAL_FAILURE: &str = "General failure";
 const TOO_BIG_OR_NOT_SENT: &str = "packet too big for a network on the way, or not sent by this \
                                    machine (Windows only says \"general failure\")";
+
+/// Why there is no reply when the program `said` nothing that is known here, `after` this time.
+fn no_reply(windows: bool, after: Duration, timeout: Duration, said: &str) -> ProbeError {
+    // The program of Windows was told to wait for longer than that (see `answer::system_wait`),
+    // so it did not run out of time.
+    if windows && after < timeout {
+        return ProbeError::Unreachable(unexplained(said));
+    }
+    ProbeError::Timeout
+}
 
 /// What `ping.exe` said about an echo that was neither answered nor waited for, where the
 /// sentence is not known here: another language than English, or a reason nobody has seen.
@@ -1027,7 +1037,18 @@ mod tests {
                       \r\n\
                       Ping-Statistik für fd77::1:\r\n\
                       \x20   Pakete: Gesendet = 1, Empfangen = 0, Verloren = 1\r\n";
-        assert_eq!(unexplained(german), "Allgemeiner Fehler");
+        let told = |windows, after| {
+            let timeout = Duration::from_millis(800);
+            no_reply(windows, Duration::from_millis(after), timeout, german).to_string()
+        };
+        assert_eq!(
+            told(true, 20),
+            "destination unreachable: Allgemeiner Fehler"
+        );
+        // It waited: whatever the sentence says, it says that nobody answered.
+        assert_eq!(told(true, 1300), "timed out waiting for a reply");
+        // The programs of the other systems are not told to wait for longer.
+        assert_eq!(told(false, 20), "timed out waiting for a reply");
         assert_eq!(
             unexplained("\r\n"),
             "the ping program ended without an answer and without a reason"
