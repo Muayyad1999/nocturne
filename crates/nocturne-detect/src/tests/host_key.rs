@@ -138,7 +138,11 @@ async fn devices_on_one_ipv6_address_are_found_however_it_is_written() {
 
     let hits = hits_of(app, ID).await;
     assert_eq!(hits.len(), 1, "{hits:#?}");
-    assert_eq!(hits[0].get("device_id"), None, "one of two would be a guess");
+    assert_eq!(
+        hits[0].get("device_id"),
+        None,
+        "one of two would be a guess"
+    );
     let named = hits[0]["evidence"]["device_ids"].as_array().unwrap();
     assert_eq!(named.len(), 2, "{named:?}");
     assert!(named.contains(&json!(a)) && named.contains(&json!(b)));

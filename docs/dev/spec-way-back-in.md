@@ -65,7 +65,27 @@ characters.
 
 **`vault.set_password` works on a locked vault** for whoever knows the current
 password, and leaves it unlocked. That it was opened this way is audited as an
-unlocking of its own.
+unlocking of its own, also when somebody locked it while the password was being
+checked.
+
+**A forgotten password cannot be recovered**, and there is no back door to ask for.
+What can be done instead:
+
+* *There is a copy of `vault.key` from before the password was set* (a backup of the
+  data folder). Put back in its place, it opens the vault: at the next start, or at
+  the next [Unlock], whatever is typed. The key that encrypts the secrets is made
+  once and stays the same when a password is set, changed or removed. The other side
+  of that: **an old copy of `vault.key` goes on opening every later copy of the
+  database**, so whoever sets a master password has to get rid of it.
+* *There is none*. Stop Nocturne, move `vault.key` away and start it: it makes a new
+  key and starts with an open vault and no master password. Everything that is not a
+  secret is still there. Each stored secret answers that it "cannot be decrypted with
+  this vault key" until it is entered again.
+
+**A power cut while the password is changed** leaves the old key file or the new one,
+never half of one: it is written beside the old one, synced, and then renamed. What
+such a write left lying (`vault.key.tmp`, which holds the key in the clear when the
+password was being taken away) is removed at the next start.
 
 **Errors.** A locked vault and a wrong password both have the code `unauthorized`,
 which a device's own "wrong password" has too. What it is, is in `details`:
@@ -215,6 +235,13 @@ password is a warning. How systemd hands one over, and what to do on Windows:
 The two that decide something refuse a parameter they do not know: with a misspelled
 `port` the usual one would be taken, and the decision would be about another host.
 
+A host is its address (or name) and port. An IPv6 address is one address however it
+is written; under another spelling the next connection would be a first contact, and
+any key would be taken. Keys remembered before that was so are put under the one
+spelling at start. A name and the address it stands for are two hosts, as for
+OpenSSH. Two devices with the same address behind two different jump hosts are one
+host here, and one of the two is refused (known limit).
+
 ```
 Refused {
   host, port,
@@ -241,6 +268,10 @@ Refused {
 * The error of a refused connection (`host_key`) has the same mismatch in its
   `details`, and its sentence says where to go: "Settings → Security → Refused host
   keys".
+* `since` and the audit entry survive the right key being shown in between: two
+  devices that were given one address answer in turns, and somebody who steps in now
+  and then does too. A key that has not turned up for a day is a new finding, and so
+  is one that comes back after somebody has decided about it.
 * Audited: `connect.host_key_changed` once for each key, not for each poll that meets
   it; `hostkeys.trust {host, port, algorithm, fingerprint, replaced}`, filed under the
   device when it can only be the one; `hostkeys.forget`.
@@ -306,8 +337,9 @@ try. Reports measure such a device against its logins, not against its polls
 |---|---|
 | "a locked vault is unlocked from any page, and what waited goes on by itself" (the wrong password first, which says so and stays), "carrying on without it leaves a band on every page until the vault changes", "a changed key is refused until it is trusted by name", "under strict a new device can be accepted" | `ui/tests/way-back-in.spec.ts`: a real server and its restart, a real webhook receiver, a real SSH server that changes its key |
 | The dialog, the band, what they claim; the question about a key | `ui/src/app/VaultGate/`, `ui/src/app/HostKeyDialog/` |
-| `a_misspelled_parameter_does_not_take_the_password_away`, `the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`, `a_password_is_not_repeated_even_to_say_that_it_cannot_be_one`, `wrong_passwords_slow_the_next_one_down_whichever_method_they_came_through` | `crates/nocturne-app/src/vault/{rpc,attempts}.rs` |
-| `a_changed_key_is_refused_until_it_is_trusted`, `under_strict_a_new_device_can_be_accepted`, `trusting_one_key_does_not_trust_another_shown_since_it_was_judged` | `crates/nocturne-app/src/connect/hostkeys.rs` |
+| `a_misspelled_parameter_does_not_take_the_password_away`, `the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`, `a_password_is_not_repeated_even_to_say_that_it_cannot_be_one`, `wrong_passwords_slow_the_next_one_down_whichever_method_they_came_through`, `a_key_file_from_before_the_master_password_opens_the_locked_vault`, `a_vault_locked_while_its_password_is_changed_is_not_opened_unrecorded` | `crates/nocturne-app/src/vault/{rpc,attempts}.rs` |
+| `a_change_of_the_password_that_was_cut_short_leaves_no_key_lying_about` | `crates/nocturne-app/src/vault.rs` |
+| `a_changed_key_is_refused_until_it_is_trusted`, `under_strict_a_new_device_can_be_accepted`, `trusting_one_key_does_not_trust_another_shown_since_it_was_judged`, `a_wrong_key_that_comes_and_goes_is_one_finding_and_keeps_its_first_hour`, `a_key_is_known_however_its_ipv6_address_is_written` | `crates/nocturne-app/src/connect/hostkeys.rs` |
 | What waits goes on | `crates/nocturne-monitor/src/tests/locked.rs`, `crates/nocturne-logs/tests/forwarding.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-automation/tests/{schedules,triggers}.rs`, `crates/nocturne-assistant/tests/secrets.rs` |
 | What a screen says of a channel, a forwarder, a schedule or a login that waits, and its way to the password | `ui/src/pages/{monitoring,logs,automation,devices}/*.test.ts(x)`; a channel in the browser test too |
 | "keeps what was typed and what the test came back with when the device is read again" | `ui/src/pages/devices/rereadDevice.test.tsx` |

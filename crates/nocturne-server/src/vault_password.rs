@@ -130,8 +130,12 @@ impl Password {
             }
             Err(err) => tracing::error!(
                 %file,
-                "the master password in this file did not open the vault: {}. The server runs with \
-                 a locked vault until somebody enters the right one in the interface",
+                // Said whether there is one or not: what is in the file is
+                // not for the log, and `echo password > file` at a command
+                // prompt writes the space in front of the `>` too.
+                "the master password in this file did not open the vault: {}. A space at either \
+                 end of the line counts as part of it. The server runs with a locked vault until \
+                 somebody enters the right one in the interface",
                 err.message.trim_end_matches('.')
             ),
         }
