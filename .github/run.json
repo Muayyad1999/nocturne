@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-app --lib -- jobs:: collect::", "cargo test -p nocturne-automation", "cargo test -p nocturne-config --test backups", "cargo clippy -p nocturne-app -p nocturne-automation -p nocturne-config --all-targets -- -D warnings"], "tests": [], "keep": []}
