@@ -16,8 +16,7 @@
 # `cli.login.username_suffix` to the user name when it authenticates
 # (`admin+ct511w4098h`): `c` no colour, `t` no terminal detection (so no
 # paging), `511w` 511 columns, `4098h` 4098 rows. Without it — a console
-# cable, a transport that does not do this — the pager below is the fallback:
-# `d` dumps the rest of the output in one go.
+# cable, a transport that does not do this — the pager below is the fallback.
 #
 # Listings are read with the `kv` parser rather than ntc-templates: RouterOS
 # `print detail` / `print terse` output is already `key=value`, and the kv
@@ -88,11 +87,12 @@ cli:
   # Nothing to send: there is no RouterOS command that turns paging off for
   # the session. It is a property of the terminal, set at login.
   init: []
-  # The pager of an interactive terminal. `d` (dump) prints the rest at once,
-  # which is what a parser needs; space would only show the next page.
+  # The pager of an interactive terminal, one page at a time. Never `d`: on
+  # 7.16.2 "dump" does not print the rest, it writes what was shown to the
+  # file `console-dump.txt` on the router, and the listing never ends.
   pager:
     pattern: '-- \[Q quit\|D dump\|(?:down|up)\]'
-    key: 'd'
+    key: ' '
   # RouterOS sends a bare carriage return; a line feed leaves the line unsent.
   newline: "\r"
   exit: quit

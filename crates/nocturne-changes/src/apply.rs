@@ -514,6 +514,21 @@ async fn apply_device(
         },
     );
 
+    // A read that was given up on may still be waiting for something: a key at
+    // a pager, an answer. The next line would be taken for that, and what is
+    // left of it for a command. So nothing is sent before the prompt is back.
+    if !baseline.notes.is_empty()
+        && let Err(err) = cli.session().sync().await
+    {
+        let message = format!(
+            "nothing was sent: after a read that failed, `{}` did not come back to its prompt ({err}), and a line sent now could be taken for something else",
+            device.name
+        );
+        run.fail(TargetState::Failed, message);
+        finish(&mut run, cli, settings).await;
+        return run.result;
+    }
+
     // 4. Backup, pinned so retention cannot remove what a rollback needs.
     match app.store().config_insert(
         device_id,

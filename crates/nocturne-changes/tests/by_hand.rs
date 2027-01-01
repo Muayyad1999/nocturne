@@ -407,6 +407,48 @@ async fn a_lost_session_is_followed_by_a_look_and_not_by_commands() {
 }
 
 #[tokio::test]
+async fn a_device_still_busy_with_a_read_is_sent_no_line() {
+    // Seen on RouterOS 7.16.2: a listing stood at its pager when the change
+    // went on, and the router took the start of the line for keys and the rest
+    // of it for another command.
+    let hurried = routeros_profile().replacen("cli:\n", "cli:\n  timeout_s: 3\n", 1);
+    let lab = lab_with(&["R1"], &[hurried]).await;
+    let app = &lab.app;
+    let id = lab.id("R1");
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "test_routeros"}),
+    )
+    .await
+    .unwrap();
+    load(&lab, "R1", CONFIG);
+    let change = planned(
+        app,
+        &id,
+        lines(&[DNS]),
+        json!({"verify": {"neighbors": false}}),
+    )
+    .await;
+    lab.fake("R1")
+        .with(|state| state.hang_on = Some("show ip interface brief".into()));
+    let applied = apply(app, &change).await;
+    assert!(
+        lab.fake("R1")
+            .seen()
+            .contains(&"show ip interface brief".into()),
+        "{:?}",
+        lab.fake("R1").seen()
+    );
+    assert!(sent(&lab).is_empty(), "{:?}", sent(&lab));
+    assert_eq!(target_state(&applied), "failed", "{applied:#}");
+    assert!(
+        error(&applied).contains("nothing was sent"),
+        "{}",
+        error(&applied)
+    );
+}
+
+#[tokio::test]
 async fn an_undo_is_refused_at_the_door_and_leaves_no_draft_behind() {
     let lab = routers(&["R1"], CONFIG).await;
     let app = &lab.app;
