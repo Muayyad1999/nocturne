@@ -443,7 +443,7 @@ const LEASE_COLUMNS: TableColumn<Lease>[] = [
   {
     id: 'state',
     header: 'State',
-    width: 140,
+    width: 180,
     sortValue: (row) => LEASE_STATE[row.state].label,
     cell: (row) => {
       const state = row.disabled ? { tone: 'idle' as const, label: 'Switched off' } : LEASE_STATE[row.state];
@@ -468,10 +468,12 @@ const LEASE_COLUMNS: TableColumn<Lease>[] = [
   {
     id: 'mac',
     header: 'MAC address',
-    width: 170,
+    width: 210,
     mono: true,
     sortValue: (row) => row.mac || row.client_id,
-    cell: (row) => text(row.mac || row.client_id),
+    // A client that tells itself by something else has no MAC address here,
+    // though what it says may look like one.
+    cell: (row) => text(row.mac || (row.client_id && `client id ${row.client_id}`)),
   },
   {
     id: 'name',

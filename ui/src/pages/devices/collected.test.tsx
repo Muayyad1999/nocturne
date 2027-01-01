@@ -91,4 +91,15 @@ describe('the DHCP leases', () => {
     expect(text).toContain('10.0.0.9');
     expect(text).toContain('Switched off');
   });
+
+  it('what a client calls itself does not pass for its MAC address', () => {
+    const text = shown(
+      <KindTable
+        kind="leases"
+        empty="none"
+        rows={[lease({ mac: '', client_id: '1:2:aa:30:0:0:60' })]}
+      />,
+    );
+    expect(text).toContain('client id 1:2:aa:30:0:0:60');
+  });
 });
