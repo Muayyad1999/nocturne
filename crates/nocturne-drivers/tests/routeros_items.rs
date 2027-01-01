@@ -6,6 +6,7 @@
 //! `/export terse`, `/export terse show-sensitive` and `/export verbose
 //! show-sensitive` print it.
 
+use nocturne_drivers::profile::Registry;
 use nocturne_drivers::routeros::state::What;
 use nocturne_drivers::routeros::{Config, Mode, differences, read, work_out};
 use pretty_assertions::assert_eq;
@@ -611,6 +612,8 @@ fn what_the_router_does_not_take_off_is_left_and_named() {
 /// pairs in less time, and only as good as what is known of the menus.
 #[test]
 fn from_any_configuration_to_any_other_the_commands_arrive_or_say_what_is_left() {
+    let registry = Registry::builtin().0;
+    let router = registry.get("mikrotik_routeros").expect("a device type");
     for seed in 1..=60 {
         for version in [6, 7] {
             let mut dice = generator::Dice::new(seed);
@@ -624,6 +627,10 @@ fn from_any_configuration_to_any_other_the_commands_arrive_or_say_what_is_left()
             let (one, two) = (one.text(), two.text());
             for (from, to) in [(&one, &two), (&two, &one)] {
                 let way = work_out(from, to, Mode::Exact);
+                // Every letter of a command is a letter on both consoles.
+                for command in &way.commands {
+                    assert_eq!(router.keys_for(command, true).as_ref(), Ok(command));
+                }
                 if way.left.is_empty() {
                     let arrived = played(from, &way.commands);
                     assert_eq!(differ(to, &arrived), "", "seed {seed}, version {version}");
