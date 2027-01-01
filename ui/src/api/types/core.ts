@@ -859,10 +859,35 @@ export interface ConfigSpec {
   secrets: string[];
 }
 
-/** Which commands the platform counts as read-only, and which as dangerous. */
+/** One filter after a `|`: a pattern for what it may be given, or more about it. */
+export type FilterSpec =
+  | string
+  | { takes?: string; to_end?: true; exact?: true; does?: string };
+
+/** How this CLI takes a line apart (`docs/profiles.md`, `policy`). */
+export interface LineSpec {
+  plain: string;
+  separators: string;
+  /** Each quotation mark with the characters that act between two of them. */
+  quotes: Record<string, string>;
+  escape: string;
+  path: string;
+  inside: string[];
+  /** What may follow a `|`, by name; null for the filters every type gets. */
+  filters: Record<string, FilterSpec> | null;
+  short_filters: boolean;
+}
+
+/** Which commands the platform counts as read-only, and which as worse than a change. */
 export interface PolicySpec {
   read_only: string[];
+  /** Commands that look like a read and are none, each with what is said of it. */
+  change: { match: string; says: string }[];
+  disruptive: string[];
   dangerous: string[];
+  /** What stands before another command and runs it (`sudo `, `do `). */
+  runs: string[];
+  line: LineSpec;
   /** The CLI is a POSIX shell, so chained commands are each classified. */
   shell: boolean;
 }
