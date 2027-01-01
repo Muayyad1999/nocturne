@@ -1,0 +1,1 @@
+[{"name": "10 who was not asked is left out", "file": "crates/nocturne-app/src/collect.rs", "old": "not_asked.push(id.clone());", "new": "not_asked.extend(None::<String>);", "test": "cargo test -p nocturne-app --lib -- collect"}]
