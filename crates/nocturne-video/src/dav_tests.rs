@@ -80,7 +80,7 @@ fn a_dav_file_gives_the_pictures_it_holds_and_their_times() {
             let key = number % 25 == 0 || coding == Coding::Jpeg;
             assert_eq!(unit.kind == Kind::Key, key);
             assert_eq!(unit.description.is_some(), number == 0);
-            let gap = (number == 100 && coding != Coding::Jpeg).then_some(0);
+            let gap = (number == 100).then_some(0);
             assert_eq!(unit.gap_before, gap);
         }
         let sound: Vec<&Unit> = units

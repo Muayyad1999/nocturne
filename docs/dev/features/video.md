@@ -125,8 +125,9 @@ above 2040 points).
   half a second: cameras send wrong first ones. In a replay the reports hold
   zeros and are not read.
 * **A lost packet** drops its picture and everything until the next whole one.
-  A whole picture that says so itself (IDR, CRA, BLA) is one; recovery points
-  are not taken for it.
+  One that says so itself (IDR, CRA, BLA) is whole, and in H.264 also a
+  picture of nothing but I slices with a recovery point of 0 before it: some
+  cameras send no other.
 
 ## The parameter set that makes a decoder wait
 

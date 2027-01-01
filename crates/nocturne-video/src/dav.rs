@@ -194,6 +194,8 @@ pub struct Unpacker {
     begun: bool,
     /// Something is missing before the next frame.
     astray: bool,
+    /// The same before the next picture, where each stands by itself.
+    gap: bool,
     unreadable: u32,
     ended: bool,
 }
@@ -261,6 +263,7 @@ impl Unpacker {
             before: 0,
             begun: false,
             astray: false,
+            gap: false,
             unreadable: 0,
             ended: false,
         }
@@ -356,8 +359,11 @@ impl Unpacker {
         }
         let hole = self.line.step(head.second, head.millis);
         let missing = std::mem::take(&mut self.astray) | hole;
-        if missing && let Some(Look::Units(_, pictures)) = &mut self.look {
-            pictures.lost(0);
+        match &mut self.look {
+            Some(Look::Units(_, pictures)) if missing => pictures.lost(0),
+            // A picture that leans on none is shown, and says it all the same.
+            Some(Look::Jpeg) => self.gap |= missing,
+            _ => {}
         }
         let content = &frame[HEAD..frame.len() - TAIL_SIZE];
         let Some((extension, body)) = content.split_at_checked(head.extension) else {
@@ -455,6 +461,7 @@ impl Unpacker {
                 let body = Bytes::copy_from_slice(body);
                 let mut unit = self.pictures.unit(Kind::Key, place, filmed, body);
                 unit.description = self.pictures.described(description);
+                unit.gap_before = std::mem::take(&mut self.gap).then_some(0);
                 unit
             }
         };
