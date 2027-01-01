@@ -1,0 +1,7 @@
+Flags: X - disabled, I - invalid, D - dynamic
+ 0   address=10.213.2.2/24 network=10.213.2.0 interface=ether1 actual-interface=ether1
+
+ 1   ;;; the lan
+     address=192.0.2.1/24 network=192.0.2.0 interface=bridge-lan actual-interface=bridge-lan
+
+ 2 X address=198.51.100.1/24 network=198.51.100.0 interface=vlan20 actual-interface=vlan20

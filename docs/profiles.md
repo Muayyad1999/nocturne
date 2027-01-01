@@ -430,8 +430,12 @@ go on showing that name.
 * A name that already holds the character the suffix starts with is sent as it
   stands, so `admin+ct80w` in a credential keeps the options you chose. Begin
   a suffix with a character that no user name on the platform can hold.
-* A device whose type is not known yet gets the plain name. The session after
-  the one that identified it gets the suffix.
+* A device whose type is not known yet gets the plain name, and is asked what
+  it is. When the answer is a type with a suffix, Nocturne signs out and in
+  again with it before it reads anything else, because without the options a
+  listing may be cut to the width of a terminal. That happens once; from then
+  on the type is known. (Not on a serial line: a session there does not end
+  when Nocturne lets go of the line.)
 * When an SSH login is refused, the error names both the name that was sent
   and the one in the credential. Nocturne does not try again with the plain
   name, because every refused login can count towards locking the account. The

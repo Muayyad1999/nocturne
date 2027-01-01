@@ -178,6 +178,9 @@ What the second pair of eyes changed, and why (tests named in `src/collect.rs` u
   `lenient::opt_u64`: beyond 64 bits is absent (was: `u64::MAX`).
 - `collect.rs`: every problem message and step error is cut at 2 000 characters; a `kv`
   listing with items but no `key=value` (a table) fails the step instead of reading as empty.
+- `mikrotik_routeros`: `captures/chr-v6/` is a whole RouterOS 6.49.17, read with the login options.
+  Without them (plain name) the same router waits 10 s for a terminal's answer and wraps rows at
+  80 columns mid-word, which no parser can undo: `connect::cli` signs in again once identified.
 - `mikrotik_routeros`: a simple queue's `a/b` is read only when it is exactly that.
 - Harness: a recorded case without output for the kind does not force `unverified` off.
 - Sources: every `qos-doc-*/SOURCE.md` named the wrong chapter of Cisco's reference (the page

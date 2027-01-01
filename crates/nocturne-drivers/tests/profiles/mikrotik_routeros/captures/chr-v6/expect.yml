@@ -1,0 +1,83 @@
+# Read from the listings in this directory, RouterOS 6.49.17.
+kinds:
+  facts:
+    rows:
+      - hostname: MikroTik
+        vendor: MikroTik
+        model: CHR
+        os: RouterOS
+        os_version: 6.49.17             # "6.49.17 (stable)", without the channel
+        uptime_s: 1011                  # 16m51s
+  interfaces:
+    count: 4
+    rows:
+      - name: ether1
+        oper_up: true
+        mtu: 1500
+        mac: 52:54:00:d5:02:02
+        kind: ether
+        ipv4: [10.213.2.2/24]
+      - name: bridge-lan                # mtu=auto actual-mtu=1500, comment above
+        description: lan side
+        mtu: 1500
+        kind: bridge
+        ipv4: [192.0.2.1/24]
+      - name: vlan 30                   # a space in the name, flag X
+        admin_up: false
+        oper_up: false
+        vlan: 30
+      - name: vlan20
+        oper_up: true
+        vlan: 20
+        ipv4: []                        # its only address is disabled (X)
+  vlans:
+    count: 2
+    rows:
+      - id: 30
+        name: vlan 30
+        status: disabled
+        interfaces: [bridge-lan]
+      - id: 20
+        name: vlan20
+        status: active
+        interfaces: [ether1]
+  arp:
+    # Four entries; 1 is disabled and invalid (XI), and 2 is an address the
+    # router answers for itself (P): its MAC address is all zeros.
+    count: 2
+    rows:
+      - ip: 192.0.2.7                   # 0, with a comma and spaces in the comment
+        mac: 02:00:5e:00:53:07
+        interface: bridge-lan
+      - ip: 10.213.2.1                  # 3
+        mac: 8e:62:d1:34:51:b4
+        interface: ether1
+  routes:
+    count: 4
+    rows:
+      - prefix: 10.213.2.0/24           # 0, ADC: the gateway is the port
+        protocol: connected
+        next_hop: ""
+        interface: ether1
+      - prefix: 192.0.2.0/24            # 1, ADC
+        protocol: connected
+        interface: bridge-lan
+      - prefix: 198.51.100.128/25       # 2, "A SB": a static blackhole
+        protocol: static
+        next_hop: ""
+        interface: ""
+      - prefix: 203.0.113.0/24          # 3, "reachable via  ether1"
+        protocol: static
+        next_hop: 10.213.2.1
+        interface: ether1
+  mac_table:
+    # 0 is invalid (I), 1 is the bridge's own address (DL): no host behind a port.
+    count: 0
+    rows: []
+  health:
+    rows:
+      - cpu_pct: 43
+        memory_total: 234881024         # 224.0MiB
+        memory_used: 21181235           # 224.0MiB - 203.8MiB, rounded to whole bytes
+        uptime_s: 1011
+        temperature_c: null             # a virtual machine has no sensor

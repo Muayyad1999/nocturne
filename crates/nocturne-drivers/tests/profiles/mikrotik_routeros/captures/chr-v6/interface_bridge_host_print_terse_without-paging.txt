@@ -1,0 +1,2 @@
+ 0  I    mac-address=02:00:5E:00:53:0A interface=bridge-lan bridge=bridge-lan
+ 1   DL  mac-address=E6:01:62:CA:37:C2 interface=bridge-lan bridge=bridge-lan on-interface=bridge-lan
