@@ -1,0 +1,233 @@
+[
+ {
+  "name": "simulated accepted on a user's profile",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if spec.simulated && origin == Origin::User {",
+  "new": "if spec.simulated && origin == Origin::User && spec.stacks.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "simulated inherited through extends",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "                    None => radio.remove(\"simulated\"),",
+  "new": "                    None => None,",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a radio kind accepted in the top-level unverified list",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "if matches!(kind, Kind::Radio | Kind::RadioPeers) {",
+  "new": "if matches!(kind, Kind::Radio | Kind::RadioPeers) && index > 99 {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a line_parser without key and value accepted",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "for group in [\"key\", \"value\"] {",
+  "new": "for group in [\"key\", \"value\"].into_iter().take(0) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a line_parser of another kind accepted",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "            Some(_) => self.problem(\n                \"line_parser\",",
+  "new": "            Some(_) if stack.line.is_none() => self.problem(\n                \"line_parser\",",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a template value without a pattern accepted",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if !self.stack.values.contains_key(*name) {",
+  "new": "if !self.stack.values.contains_key(*name) && name.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "an operation may map any field",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if !row.fields.contains_key(field) {",
+  "new": "if !row.fields.contains_key(field) && field.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a survey may measure anything",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if !MEASURES.contains(&survey.measures.as_str()) {",
+  "new": "if survey.measures.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "the guard's reads are not judged",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "            && verdict.class != CommandClass::ReadOnly\n",
+  "new": "            && verdict.class == CommandClass::Dangerous\n",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a refuse rule may test a field that is not required",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if !stack.requires.contains(field) {",
+  "new": "if !stack.requires.contains(field) && field.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a field that was not read is not said",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": ".filter(|field| row.get(field.as_str()).is_none_or(|value| value.is_null()))",
+  "new": ".filter(|field| row.get(field.as_str()).is_none())",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "the live width takes the place of the configured one",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "    row.insert(\"width_mhz\".into(), layout.width.into());",
+  "new": "    row.insert(\"width_mhz\".into(), live.0.clone().unwrap_or(layout.width.into()));",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "the offset loses its side",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "layout.offset.into());",
+  "new": "layout.offset.abs().into());",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a live channel that disagrees leaves auto_channel: false",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "    if !chooses {\n        row.remove(\"auto_channel\");\n    }\n",
+  "new": "    let _ = chooses;\n",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a live channel that is no number is let pass",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": ".filter(|live| number(live) != Some(configured))",
+  "new": ".filter(|live| number(live).is_some_and(|live| live != configured))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a slave keeps an unchecked live width",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "if platform.profile.radio_unverified(name, RadioRole::Slave) {",
+  "new": "if false && platform.profile.radio_unverified(name, RadioRole::Slave) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a slave is said to choose its channel",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "                row.insert(\"auto_channel\".into(), false.into());",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "an opaque entry is read for the number it starts with",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": "None => read.opaque.push(entry.to_string()),",
+  "new": "None => match entry.get(..4).and_then(|start| start.parse().ok()) { Some(mhz) => read.numbers.push(mhz), None => read.opaque.push(entry.to_string()) },",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "single_peer is told while its rule is unchecked",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "if stack.operation_unverified(\"single_peer\", RadioRole::Master) {",
+  "new": "if stack.operation_unverified(\"\", RadioRole::Master) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a cap that was not printed reads as many",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "(Some(false), None) if rule.cap.is_none() => Some(false),",
+  "new": "(Some(false), None) => Some(false),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "an unknown mode is taken for a slave",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": "        } else {\n            RadioRole::Other\n        }",
+  "new": "        } else {\n            RadioRole::Slave\n        }",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a change line may match never",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if let Some(pattern) = self.stack.forbidden(&sent).map(str::to_string) {",
+  "new": "if let Some(pattern) = self.stack.forbidden(\"\").map(str::to_string) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "never minds the case",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": "Regex::new(&format!(\"(?i){pattern}\"))",
+  "new": "Regex::new(pattern)",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a survey may pass for a read",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "self.command(&at, &survey.command, CommandClass::Disruptive);",
+  "new": "self.command(&at, &survey.command, CommandClass::ReadOnly);",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a value may hold a space outside quotes",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "let active = if in_quotes { IN_QUOTES } else { BARE };",
+  "new": "let active = IN_QUOTES;",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a body without the self-removal accepted",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if !named(&body[..at]) {",
+  "new": "if !named(body) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a date format without seconds accepted",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "    if missing.is_empty() {\n        Ok(())",
+  "new": "    if missing.len() < 2 {\n        Ok(())",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "the order of the escapes is not looked at",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": ".position(|(_, to)| to.contains(from.as_str()))",
+  "new": ".position(|(_, to)| to.is_empty() && from.is_empty())",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a changed stack need not have a guard",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if self.profile.radio.guard.is_none() {",
+  "new": "if self.profile.radio.guard.is_none() && !channel {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a label of one role speaks for both",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": "            role => stack.unverified.reads.contains(&role),",
+  "new": "            _ => !stack.unverified.reads.is_empty(),",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a stack the profile lacks counts as checked",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": ".stacks.get(stack).is_none_or(",
+  "new": ".stacks.get(stack).is_some_and(",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a peer does not say its stack",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                            row.insert(\"stack\".into(), stack.into());\n                            if kind == Kind::Radio {",
+  "new": "                            if kind == Kind::Radio {\n                                row.insert(\"stack\".into(), stack.into());",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ },
+ {
+  "name": "a mapped role is accepted beside the table",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "if let Some(key) = rows::filled_by_the_stack(spec, field) {",
+  "new": "if let Some(key) = rows::filled_by_the_stack(spec, field).filter(|key| key.is_empty()) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::section_tests"
+ }
+]
