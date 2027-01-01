@@ -120,7 +120,7 @@ use crate::model::{
 };
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
-use crate::profile::{CollectStep, InterfaceNames, Parser, Platform};
+use crate::profile::{CollectStep, FoundSecret, InterfaceNames, Parser, Platform};
 use crate::radio;
 use crate::session::{CliSession, DriverError};
 
@@ -133,14 +133,22 @@ pub trait Runner: Send {
 #[async_trait]
 impl Runner for CliSession {
     /// Runs the command with [`CliSession::exec`]. Output that matches one of
-    /// the platform's error patterns becomes [`DriverError::Rejected`].
+    /// the platform's error patterns becomes [`DriverError::Rejected`], whose
+    /// error is the output from that line on: a listing that holds such a line
+    /// in a comment goes on after it, and a refusal does not.
     async fn run(&mut self, command: &str) -> Result<String, DriverError> {
         let output = self.exec(command).await?;
         match output.error {
-            Some(error) => Err(DriverError::Rejected {
-                command: command.to_string(),
-                error,
-            }),
+            Some(error) => {
+                let from = output
+                    .output
+                    .split_inclusive('\n')
+                    .skip_while(|line| line.trim() != error);
+                Err(DriverError::Rejected {
+                    command: command.to_string(),
+                    error: from.collect::<String>().trim().to_string(),
+                })
+            }
             None => Ok(output.output),
         }
     }
@@ -169,8 +177,8 @@ impl Recorded {
         self
     }
 
-    /// Record that the device refuses `command`, and the line it says it with
-    /// ([`Platform::find_error`] finds it in an output).
+    /// Record that the device refuses `command`, and what it says: the line
+    /// [`Platform::find_error`] finds in an output, and what comes after it.
     pub fn refusing(mut self, command: &str, error: &str) -> Recorded {
         self.outputs
             .insert(command.trim().to_string(), Err(error.trim().to_string()));
@@ -812,8 +820,15 @@ impl Collector {
                         created = true;
                         count
                     } else if let Some(at) = run.row {
-                        // Asked about this radio, so said of this radio.
-                        let count = mapped.rows.len();
+                        // Asked about this radio, so said of this radio. A
+                        // step without a `map` passes on whatever was parsed,
+                        // the words of a refusal among it.
+                        let says = |row: &&Row| {
+                            row.keys().any(|field| {
+                                step.merge_on.as_ref() != Some(field) && model.contains_key(field)
+                            })
+                        };
+                        let count = mapped.rows.iter().filter(says).count();
                         // It is there, so there was something to say of it.
                         if count == 0
                             && !step.optional
@@ -1077,10 +1092,23 @@ impl Secrets {
             .map(|step| step.command.as_str())
             .collect();
         let mut spelled: Vec<(String, usize)> = Vec::new();
-        for found in outputs
+        let found = outputs
             .into_iter()
             .flat_map(|output| platform.secrets_in(output))
-        {
+            // `\S+` takes along what the device writes after a value
+            // (`"…";`, `…,`), and a message may quote the value alone.
+            .flat_map(|found| {
+                let value = found.value.trim_end_matches(['"', ';', ',']);
+                let more = found.value.len() - value.len();
+                let alone = FoundSecret {
+                    said: &found.said[..found.said.len() - more],
+                    value,
+                };
+                let differs = more > 0 && !value.is_empty();
+                [Some(found), differs.then_some(alone)]
+            })
+            .flatten();
+        for found in found {
             let key = &found.said[..found.said.len() - found.value.len()];
             // A pattern may find a value that has no key in front.
             if !key.trim().is_empty() {
@@ -1189,7 +1217,8 @@ fn spellings(text: &str) -> [String; 4] {
 #[derive(Clone)]
 struct Failure {
     message: String,
-    /// The line the device refused the command with, where it did.
+    /// The line the device refused the command with and all it said after it,
+    /// where it did.
     refusal: Option<String>,
 }
 
@@ -1268,7 +1297,10 @@ impl Outputs<'_> {
                 }
                 Err(match err {
                     DriverError::Rejected { error, .. } => Failure {
-                        message: format!("the device rejected the command: {error}"),
+                        message: format!(
+                            "the device rejected the command: {}",
+                            error.lines().next().unwrap_or_default()
+                        ),
                         refusal: Some(error),
                     },
                     other => other.to_string().into(),
@@ -3008,7 +3040,8 @@ collect:
   interfaces:
     - {command: show wireless interfaces, parser: kv, map: {name: name}}
 "#;
-        let platform = Registry::empty().add(SECRETIVE, Origin::Builtin).unwrap();
+        let mut registry = Registry::empty();
+        let platform = registry.add(SECRETIVE, Origin::Builtin).unwrap();
         let escaped = r#"0 passphrase="a \"b\" horse""#;
         for (output, message, shown) in [
             // As it was printed; as the parser reads it, where `\"` is a
@@ -3086,6 +3119,41 @@ collect:
             ),
         ] {
             assert_eq!(Secrets::of(&platform, [output]).hide(message), shown);
+        }
+
+        // The preview of a step quotes the output as well.
+        let collector = Collector::new(registry.expressions());
+        let listing = &platform.profile.collect[&Kind::Interfaces][0];
+        let error = collector
+            .map_output(&platform, listing, "0 R ether1 key=horse-battery\n")
+            .unwrap_err();
+        assert!(error.ends_with("first: 0 R ether1 key=********"), "{error}");
+    }
+
+    /// Junos has a pattern for the value in quotes and one for the value
+    /// without them, and the second takes the quote and the semicolon along.
+    /// What a parser makes of the line has neither.
+    #[test]
+    fn a_secret_is_hidden_as_every_pattern_that_finds_it_has_it() {
+        let (registry, _) = Registry::builtin();
+        for (profile, output) in [
+            ("juniper_junos", "encrypted-password \"$1$horse$battery\";"),
+            ("juniper_junos", "encrypted-password $1$horse$battery;"),
+            ("linux", "secret=\"$1$horse$battery\", user=admin"),
+        ] {
+            let platform = registry.get(profile).expect("a built-in profile");
+            let secrets = Secrets::of(&platform, [output]);
+            for (message, shown) in [
+                ("`$1$horse$battery` is no number", "`********` is no number"),
+                (
+                    r#"in {"mode":"$1$horse$battery"}"#,
+                    r#"in {"mode":"********"}"#,
+                ),
+            ] {
+                assert_eq!(secrets.hide(message), shown, "{profile}: {output}");
+            }
+            let quoted = secrets.hide(&format!("first: {output}"));
+            assert!(!quoted.contains("horse"), "{quoted}");
         }
     }
 

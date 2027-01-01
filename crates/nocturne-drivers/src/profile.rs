@@ -1128,6 +1128,10 @@ impl Platform {
     /// The secrets `config.secrets` finds in a device's text, in order. Of a
     /// match the secret is its `secret` group, or all of it where the pattern
     /// has none. `^` and `$` are the ends of a line.
+    ///
+    /// Where two patterns find more and less of one secret, both are given:
+    /// which of them is the value, and which took a quote or a word too many,
+    /// nobody here can tell, and hiding the one may leave the other to read.
     pub fn secrets_in<'a>(&self, text: &'a str) -> Vec<FoundSecret<'a>> {
         // (where the match begins, where the value begins, where it ends)
         let mut places: Vec<(usize, usize, usize)> = self
@@ -1143,16 +1147,9 @@ impl Platform {
                 (begins < ends).then_some((all.start(), begins, ends))
             })
             .collect();
-        places.sort_by_key(|(_, begins, _)| *begins);
-        // Two patterns that find the same value, or one more of it than the
-        // other, find one secret.
-        places.dedup_by(|next, last| {
-            let same = next.1 <= last.2;
-            if same {
-                *last = (last.0.min(next.0), last.1, last.2.max(next.2));
-            }
-            same
-        });
+        places.sort_by_key(|(said, begins, ends)| (*begins, *ends, *said));
+        // Found by two patterns; the one that saw more in front tells more.
+        places.dedup_by_key(|(_, begins, ends)| (*begins, *ends));
         places
             .into_iter()
             .map(|(said, begins, ends)| FoundSecret {
@@ -2047,7 +2044,7 @@ cli:
     /// A platform prints a value with quotes or without, and its profile has a
     /// pattern for each.
     #[test]
-    fn a_secret_that_two_patterns_find_is_one_secret() {
+    fn a_secret_that_two_patterns_find_is_given_once_as_each_of_them_has_it() {
         const SECRETIVE: &str = r#"
 id: acme_secretive
 name: Acme, with secrets
@@ -2056,6 +2053,7 @@ config:
     - '\bpassphrase="(?P<secret>[^"]*)"'
     - '\b(?:passphrase|key)=(?P<secret>\S+)'
     - 'WPA-\w+'
+    - 'key=(?P<secret>bat\w+)'
 "#;
         let platform = Registry::empty().add(SECRETIVE, Origin::Builtin).unwrap();
         let text = "WPA-staple key=5180 passphrase=\"correct horse\"\nkey=\"\" key=battery\n";
@@ -2070,6 +2068,7 @@ config:
             vec![
                 ("WPA-staple", "WPA-staple"),
                 ("key=5180", "5180"),
+                ("passphrase=\"correct", "correct"),
                 ("passphrase=\"correct horse", "correct horse"),
                 ("key=battery", "battery"),
             ]

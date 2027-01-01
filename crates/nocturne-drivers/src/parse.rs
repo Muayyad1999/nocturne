@@ -263,7 +263,7 @@ fn is_legend(line: &str) -> bool {
 }
 
 /// A log line echoed into the session: `17:20:06 echo: system,error,critical …`.
-fn is_log_echo(line: &str) -> bool {
+pub(crate) fn is_log_echo(line: &str) -> bool {
     let Some((before, _)) = line.split_once(" echo: ") else {
         return false;
     };

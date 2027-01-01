@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::expr::Expressions;
 use crate::model::Kind;
+use crate::parse::is_log_echo;
 use crate::policy::{Classification, CommandClass, Policy};
 use crate::profile::{CollectStep, Per, Platform, Profile, field_list, first_line};
 
@@ -110,16 +111,20 @@ pub fn row_command(
 }
 
 /// Whether the device's answer to a listing says that it has no such stack.
-/// `answer` is what it refused the command with, or an output nothing could be
-/// read from. Such an answer is one line: a longer output that says it
-/// somewhere (in a comment) says something else as well.
+/// `answer` is what it refused the command with and all it said after that, or
+/// an output nothing could be read from. Such an answer is one line, beside
+/// log lines echoed into it: a longer output that says it somewhere (in a
+/// comment) says something else as well.
 ///
 /// What a pattern of `absent` matched must itself name the stack: a pattern
 /// that is looser than its author thought (`bad command name \w+`) would turn
 /// every mistyped command into "no radio".
 pub(crate) fn says_absent(step: &CollectStep, answer: &str) -> bool {
-    let answer = answer.trim();
-    let Some(stack) = step.lists_stack().filter(|_| !answer.contains('\n')) else {
+    let mut lines = answer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !is_log_echo(line));
+    let (Some(stack), Some(answer), None) = (step.lists_stack(), lines.next(), lines.next()) else {
         return false;
     };
     let named = find_word(answer, stack);
@@ -446,6 +451,7 @@ fn names_in(command: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::Arc;
 
     use async_trait::async_trait;
@@ -455,7 +461,7 @@ mod tests {
     use crate::collect::{Collector, ProblemCode, Recorded, Runner, Snapshot};
     use crate::model::Radio;
     use crate::profile::{Origin, Registry};
-    use crate::session::DriverError;
+    use crate::session::{Channel, CliSession, Credentials, DriverError, SessionOptions};
 
     /// Two radio stacks in the words RouterOS uses. The profile and everything
     /// the devices below print were written for these tests; what a real radio
@@ -913,6 +919,91 @@ collect:
         )
     }
 
+    /// A router on the other end of a terminal: it repeats what is typed, and
+    /// answers every command with the same words.
+    struct Terminal {
+        answer: String,
+        sent: VecDeque<Vec<u8>>,
+    }
+
+    #[async_trait]
+    impl Channel for Terminal {
+        async fn send(&mut self, typed: &[u8]) -> Result<(), String> {
+            let line = String::from_utf8_lossy(typed);
+            let command = line.trim();
+            let said = if command.is_empty() {
+                "\r\nrouter> ".to_string()
+            } else {
+                let answer = self.answer.replace('\n', "\r\n");
+                format!("{command}\r\n{answer}\r\nrouter> ")
+            };
+            self.sent.push_back(said.into_bytes());
+            Ok(())
+        }
+
+        async fn recv(&mut self) -> Result<Option<Vec<u8>>, String> {
+            match self.sent.pop_front() {
+                Some(said) => Ok(Some(said)),
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// The driver finds a refusal on any line of an output, and somebody can
+    /// have written its words into the comment of a radio.
+    #[tokio::test(start_paused = true)]
+    async fn a_comment_that_reads_like_the_refusal_does_not_make_the_radios_vanish() {
+        let yaml = with("cli:\n", "cli:\n  prompt: '^router> ?$'\n  timeout_s: 2\n");
+        for (answer, read) in [
+            (NO_WIRELESS.to_string(), true),
+            (
+                format!("{NO_WIRELESS}\n17:20:06 echo: system,info device changed"),
+                true,
+            ),
+            (
+                format!("0 R ;;; spare\n{NO_WIRELESS}\n     name=\"wlan1\" frequency=5180"),
+                false,
+            ),
+        ] {
+            let (collector, platform) = load(&yaml);
+            let terminal = Terminal {
+                answer: answer.clone(),
+                sent: VecDeque::from([b"router> ".to_vec()]),
+            };
+            let mut session = CliSession::start(
+                Box::new(terminal),
+                platform.clone(),
+                &Credentials::default(),
+                &SessionOptions::default(),
+                None,
+            )
+            .await
+            .unwrap();
+            let listing = &platform.profile.collect[&Kind::Radio][0];
+            let said = match session.run(&listing.command).await {
+                Err(DriverError::Rejected { error, .. }) => error,
+                other => panic!("the driver takes the line for a refusal: {other:?}"),
+            };
+            assert!(said.starts_with(NO_WIRELESS), "{said}");
+
+            let mut device = Recorded::new()
+                .refusing(WIRELESS, &said)
+                .refusing(W60G, NO_W60G);
+            let snapshot = collector
+                .collect(&mut device, &platform, &[Kind::Radio])
+                .await;
+            assert_eq!(snapshot.radio, read.then(Vec::new), "{answer}");
+            if !read {
+                let (code, message) = problem(&snapshot);
+                assert_eq!(code, ProblemCode::Failed);
+                assert!(
+                    message.ends_with(&format!("the device rejected the command: {NO_WIRELESS}")),
+                    "one line says it: {message}"
+                );
+            }
+        }
+    }
+
     /// It would be refused, on every router without the package.
     #[tokio::test]
     async fn a_step_that_adds_to_a_stack_is_not_run_where_the_device_has_no_such_stack() {
@@ -1231,6 +1322,33 @@ collect:
         );
     }
 
+    /// A condition nobody could work out picks nobody, and says so.
+    #[tokio::test]
+    async fn a_radio_the_condition_cannot_be_worked_out_for_is_named() {
+        let yaml = with(
+            "      per: row\n",
+            "      per: row\n      for: frequency_mhz + 1 > 5000\n",
+        );
+        let mut device = both_stacks();
+        let snapshot = collect(&yaml, &mut device, &[Kind::Radio]).await;
+        assert_eq!(radios(&snapshot).len(), 3);
+        let (code, message) = problem(&snapshot);
+        assert!(
+            code == ProblemCode::Partial
+                && message.starts_with("2 radios were listed and not asked for more")
+                && message.contains("\"wlan1\": for: "),
+            "{message}"
+        );
+        assert!(
+            !device
+                .commands_run()
+                .iter()
+                .any(|command| command.contains("wireless monitor")),
+            "{:?}",
+            device.commands_run()
+        );
+    }
+
     #[tokio::test]
     async fn a_step_per_row_knows_what_the_one_before_it_read() {
         let yaml = with(
@@ -1334,6 +1452,20 @@ collect:
             let snapshot = collect(&optional, &mut device, &[Kind::Radio]).await;
             assert_eq!(snapshot.problems, vec![], "{answer:?}");
         }
+        // Passed on as it was parsed, a refusal is a row too, and still says
+        // nothing of the radio.
+        let whole = with(
+            "      map: {state: status, noise_floor_dbm: \"noise_floor | replace('dBm', '')\"}\n",
+            "",
+        );
+        let mut device = both_stacks().with(MONITOR, "failure: no such item\n");
+        let snapshot = collect(&whole, &mut device, &[Kind::Radio]).await;
+        let (code, message) = problem(&snapshot);
+        assert_eq!(code, ProblemCode::Partial);
+        assert!(
+            message.contains(&format!("`{MONITOR}` printed nothing the step reads")),
+            "{message}"
+        );
         // What `when` leaves out was read.
         let when = with(
             "      per: row\n",
