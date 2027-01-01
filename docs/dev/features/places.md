@@ -133,12 +133,18 @@ Nocturne itself uses are not among them.
 `ui/src/pages/places`, one entry in the rail (**Places**, group Operate) and one
 in the settings. They write through the door and nothing else (`door/useDoor`):
 at once, with *Undo* in the message; a write that did not arrive is sent again
-with the same `once`; what somebody else changed meanwhile is shown with who and
-when; what removes something for good is asked about first.
+with the same `once`, by *Try again* or by *Save* (for a minute, and until
+something else is written), and either closes the form it came from unless more
+was typed in it; what somebody else changed meanwhile is shown with who and when;
+what removes something for good is asked about first.
+
+A form keeps the record it was opened with and sends the fields that were
+changed in it, with that record's `rev`: what somebody else writes behind it is
+never put back without a word.
 
 | Address | What it is |
 |---|---|
-| `/places` | the tree and, beside it, every building with its worst; without any place, the ways to begin |
+| `/places` | the tree and, beside it, every building with its worst; without any place, the ways to begin; without any device, also *Write switches down* |
 | `/places/p/:id` | a place: on top what one needs at its door, also what the places above it say; the tabs *Now*, *Things*, *History*, *About* |
 | `/places/without`, `/places/nowhere` | what has no place yet, and what needs none |
 | `/places/set` | *Set buildings* |
@@ -150,9 +156,13 @@ when; what removes something for good is asked about first.
 offered the same one, so one building is one word and then Enter a row. With the
 mouse: the first row, the last with Shift, the building. What is not known yet is
 made from the picker; the line at the bottom writes down a switch nobody can read
-with its ports, its building and what it hangs on. *Save* is one step and one
-Undo. What was chosen and not saved is there again when the page is opened again.
-What one row stops holds nobody else back. Measured in a browser against the real
+with its ports, its building and what it hangs on; where there is no switch at all
+the cursor stands in it, and whoever types in it is not called away. *Save* is one
+step and one Undo. What was chosen and not saved is there again when the page is
+opened again; it is one sheet for all windows of a browser. What one row stops
+holds nobody else back. A switch that leaves the inventory meanwhile leaves the
+sheet, which says so. Two people who choose for the same row at the same time: the
+later one is written, and both steps are in the history. Measured in a browser against the real
 server by `ui/tests/places-screens.spec.ts`, which fails above a minute: forty
 switches in two buildings, keyboard alone and mouse alone.
 
@@ -166,6 +176,11 @@ but inside a text only the typing.
 **What moves.** Nothing moves under the pointer: what arrives while somebody
 points at a list or moves in it waits as "3 new". What the person wrote or took
 back is shown at once. A list that could not be read again stays, with "as of".
+Lists follow what is written and what comes into the inventory or leaves it by
+event; how things do changes without one, and is read again every 15 seconds.
+
+**Do not touch** is marked with a hand in every list and has a column in its file;
+why and who to ask stands on the thing's own page.
 
 **Pages, tabs and groups are found, not listed**: `*/page.ts`, `*/tab.ts` and
 `settings/*.group.tsx`. A later delivery adds a folder and touches no shared

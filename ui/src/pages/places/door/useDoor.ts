@@ -50,19 +50,30 @@ export function useIsWriting(): boolean {
  * Writes of which nobody knows whether they arrived. Whoever presses *Save*
  * again means the same one, as with *Try again* in the message: sent as a new
  * one it would be written twice where only the answer got lost.
+ *
+ * Forgotten after a minute and with every other step: by then the same words
+ * can be a new wish, and the answer to the old one would say "saved" of
+ * something that is no longer so.
  */
-const unsure = new Map<string, () => Promise<Outcome>>();
+const unsure = new Map<string, { again: () => Promise<Outcome>; at: number }>();
+const UNSURE_MS = 60_000;
 
-async function send<A extends Applied>(method: string, params: { once?: string }): Promise<Outcome<A>> {
+async function send<A extends Applied>(
+  method: string,
+  params: { once?: string },
+  again?: () => Promise<Outcome<A>>,
+): Promise<Outcome<A>> {
   const key = `${method} ${JSON.stringify(params)}`;
-  const before = unsure.get(key) as (() => Promise<Outcome<A>>) | undefined;
-  const outcome = await (before ? before() : write<A>(method, params));
+  const before = unsure.get(key);
+  const same = before && Date.now() - before.at < UNSURE_MS ? (before.again as () => Promise<Outcome<A>>) : undefined;
+  const first = again ?? same ?? (() => write<A>(method, params));
+  const outcome = await first();
   if (outcome.is !== 'failed') {
     unsure.delete(key);
     return outcome;
   }
-  unsure.set(key, outcome.again);
-  return { ...outcome, again: () => send<A>(method, params) };
+  unsure.set(key, { again: outcome.again, at: Date.now() });
+  return { ...outcome, again: () => send<A>(method, params, outcome.again) };
 }
 
 async function counted<T>(work: () => Promise<T>): Promise<T> {
@@ -105,6 +116,7 @@ export function useDoor(): Door {
 
     /** Known to `mod+Z` from the moment it is written, not when the lists are read again. */
     const note = (applied: Applied, title: string) => {
+      unsure.clear();
       if (applied.step !== undefined) steps.made({ step: applied.step, title });
     };
 
@@ -315,6 +327,7 @@ export function useDoor(): Door {
           toast.error(`Not done again: ${last.title}`, { description: why });
           return;
         }
+        unsure.clear();
         steps.doneAgain(last.step, { step: outcome.applied.step ?? last.step, title: last.title });
         await refresh();
         toast.success('Done again', { description: last.title });

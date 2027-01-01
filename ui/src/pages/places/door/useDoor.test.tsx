@@ -113,6 +113,22 @@ describe('a step', () => {
     expect(once).not.toContain(sent().at(-1)?.[1].once);
   });
 
+  it('is a new wish once something else was written in between', async () => {
+    const lost = new RpcError('unavailable', 'Nocturne does not answer');
+    answers(lost, applied(7), applied(8));
+    await door.apply({ ops: [move] }, words);
+    const retry = lastToast()?.action;
+    await door.apply({ ops: [{ op: 'gear.put', ref: 'gear:1', place: 'place:c' }] }, words);
+    await door.apply({ ops: [move] }, words);
+    const [first, , third] = sent().map(([, params]) => params.once);
+    expect(third).not.toBe(first);
+    // *Try again* in the old message still means the old one.
+    answers(applied(7));
+    retry?.onSelect();
+    await settle();
+    expect(sent().at(-1)?.[1].once).toBe(first);
+  });
+
   it('that arrives only by Try again is told to whoever waits for it', async () => {
     const late = vi.fn();
     answers(new RpcError('unavailable', 'Nocturne does not answer'), applied(7));

@@ -363,6 +363,19 @@ describe('a switch nobody can read', () => {
     expect(button(/^Save/).textContent).toBe('Save 2');
   });
 
+  it('keeps the cursor in the line after saving from there, though other rows wait', async () => {
+    await open();
+    const name = box().querySelectorAll('input')[0] as HTMLInputElement;
+    act(() => name.focus());
+    type(name, 'ATTIC-B');
+    click(byName('button', 'Add', box()));
+    press(name, 'Enter', { ctrlKey: true });
+    await settle();
+    await settle();
+    expect(saves()).toHaveLength(1);
+    expect(document.activeElement).toBe(name);
+  });
+
   it('needs a name, and says so where it is missing', async () => {
     await open();
     click(byName('button', 'Add', box()));

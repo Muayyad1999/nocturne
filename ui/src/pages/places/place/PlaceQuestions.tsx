@@ -14,6 +14,7 @@ import { useDoor } from '../door/useDoor';
 import { useLate } from '../door/useLate';
 import { type Choice, choiceText, NewPlaces } from '../pick/choice';
 import { PlacePicker } from '../pick/PlacePicker';
+import { doorName } from '../shared/fold';
 import { PLACE_KINDS } from '../shared/kinds';
 import { isUnder, type Placed, wayTo } from '../shared/places';
 import { apart, listed } from '../shared/text';
@@ -116,7 +117,9 @@ function MergeDialog({ placed }: { placed: Placed }) {
   const there = useRpc<Rows<SecretName>>('places.secret.names', { ref }, { enabled: ref !== null });
 
   const own = (names: Rows<SecretName> | undefined) => (names?.rows ?? []).filter((one) => !one.of).map((one) => one.name);
-  const both = ref === null ? [] : own(here.data).filter((name) => own(there.data).includes(name));
+  // "Door code" and "door code" are one name, as they are for the engine.
+  const theirs = new Set(own(there.data).map(doorName));
+  const both = ref === null ? [] : own(here.data).filter((name) => theirs.has(doorName(name)));
   const isReady = found !== undefined && here.data !== undefined && there.data !== undefined && both.every((name) => which[name]);
 
   const merge = async () => {
@@ -169,7 +172,11 @@ function MergeDialog({ placed }: { placed: Placed }) {
           <PlacePicker
             places={places}
             value={other}
-            onChange={setOther}
+            onChange={(choice) => {
+              setOther(choice);
+              // Which code goes for good was said of the other two.
+              setWhich({});
+            }}
             make={false}
             nowhere={false}
             except={(one) => one === placed}
