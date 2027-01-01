@@ -1,0 +1,142 @@
+[
+ {
+  "name": "V01 a child file replaces the patterns of the policy",
+  "file": "crates/nocturne-drivers/src/web/merge.rs",
+  "old": "                patterns.extend(more);",
+  "new": "                patterns = more;",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V02 a lock keeps what the parent said of it",
+  "file": "crates/nocturne-drivers/src/web/merge.rs",
+  "old": "api == \"api\" && login == \"login\" && lock == \"lock\"",
+  "new": "api == \"api\" && login == \"login\" && lock == \"never\"",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V03 a secret that is one entry of a list stays",
+  "file": "crates/nocturne-drivers/src/web/tree.rs",
+  "old": ".filter(|(number, _)| !secret(&format!(\"{name}[{number}]\")))",
+  "new": ".filter(|(_, _)| true)",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V04 a zero may stand in the padding of a sealed password",
+  "file": "crates/nocturne-drivers/src/web/seal.rs",
+  "old": "            while *byte == 0 {\n                getrandom::fill(std::slice::from_mut(byte)).map_err(|_| Unsealed::NoRandom)?;\n            }",
+  "new": "            getrandom::fill(std::slice::from_mut(byte)).map_err(|_| Unsealed::NoRandom)?;",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V05 the lowest bit of a motion area is the block on the right",
+  "file": "crates/nocturne-drivers/src/web/forms.rs",
+  "old": ".fold(0, |bits, (block, on)| bits | u32::from(*on) << block)",
+  "new": ".fold(0, |bits, (block, on)| bits | u32::from(*on) << (AREA_BLOCKS - 1 - block))",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V06 a number outside the scale is rounded into it",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "            Scale::Between(..) => return None,",
+  "new": "            Scale::Between(low, _) if theirs < low => 0.0,\n            Scale::Between(..) => 100.0,",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V07 half a write is called nothing",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "        if written.sent > 0\n            && matches!(",
+  "new": "        if written.sent > 99\n            && matches!(",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V08 what belongs together is not sent together",
+  "file": "crates/nocturne-drivers/src/web/setting.rs",
+  "old": "Together::All => step.keys.keys().collect(),",
+  "new": "Together::All => Vec::new(),",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V09 an end of an event is called an event",
+  "file": "crates/nocturne-drivers/src/web/events.rs",
+  "old": "\"Stop\" => State::Stop,",
+  "new": "\"Stop\" => State::Pulse,",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V10 a host with a piece of a password is taken",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "host.is_empty() || !is_port || path.contains",
+  "new": "host.is_empty() || path.contains",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V11 half an operation is called \"does not have it\"",
+  "file": "crates/nocturne-drivers/src/web/deed.rs",
+  "old": "if deed.sent > 0 && next {",
+  "new": "if deed.sent > 99 && next {",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V12 two folders up is a path like another",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "            .any(|folder| matches!(folder, \".\" | \"..\"))",
+  "new": "            .any(|folder| folder == \"...\")",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V13 blanks of a typed text are cut off",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "value.as_str().map_or(text, str::to_string)",
+  "new": "text",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V14 a refused login is offered again",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "            self.refused.push(list);",
+  "new": "            let _ = list;",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V15 an error instead of a film is a film",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "_ => !reply.body.is_empty() && !self.is_in_words(reply),",
+  "new": "_ => !reply.body.is_empty(),",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V16 a document known by name only may stand in a body",
+  "file": "crates/nocturne-drivers/src/web/check.rs",
+  "old": "            super::spec::walk_texts(&body, &mut |text| words.push(text.to_string()));",
+  "new": "            let _ = &body;",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V17 the highest number of a camera",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "return index.checked_add(1).map(Value::from);",
+  "new": "return Some(Value::from(index.wrapping_add(1)));",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V18 a camera is asked for a prompt",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "&& platform.profile.web.is_some()",
+  "new": "&& platform.profile.web.is_none() && platform.profile.id.is_empty()",
+  "test": "cargo test -p nocturne-app --lib -- connect"
+ },
+ {
+  "name": "V19 the rows of the cameras have no kind",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "kind: profile.web.as_ref().map(|make| make.kind),",
+  "new": "kind: None,",
+  "test": "cargo test -p nocturne-drivers --lib -- web"
+ },
+ {
+  "name": "V20 a camera is offered for a switch",
+  "file": "ui/src/lib/deviceTypes.ts",
+  "old": "type.kind === undefined || type.id === current",
+  "new": "type.kind === undefined || current !== null",
+  "test": "pnpm --dir ui exec vitest run src/lib/deviceTypes.test.ts src/pages/devices"
+ }
+]
