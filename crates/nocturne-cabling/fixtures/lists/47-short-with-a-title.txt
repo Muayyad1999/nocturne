@@ -1,0 +1,3 @@
+Attic switches
+SW-61 = Building B
+SW-62 = Building C

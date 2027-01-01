@@ -31,6 +31,7 @@ nocturne-lab.workspace = true
 nocturne-logs.workspace = true
 nocturne-monitor.workspace = true
 nocturne-ops.workspace = true
+nocturne-places.workspace = true
 nocturne-terminal.workspace = true
 nocturne-toolbox.workspace = true
 nocturne-topology.workspace = true

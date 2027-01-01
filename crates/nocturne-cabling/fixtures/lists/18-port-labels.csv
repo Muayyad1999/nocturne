@@ -1,0 +1,6 @@
+Switch,Port,Description,VLAN,Status
+SW-CORE,Gi1/0/1,Uplink Building B,1,connected
+SW-CORE,Gi1/0/2,Uplink Building A,1,connected
+,Gi1/0/7,Printer office,20,notconnect
+,Gi1/0/8,reserved for the gate,20,reserved
+SW-A1,3,Camera entrance,30,broken
