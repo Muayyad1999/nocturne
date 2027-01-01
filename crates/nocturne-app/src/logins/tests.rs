@@ -457,6 +457,14 @@ async fn a_try_without_an_answer_counts_until_the_login_works() {
     let err = by_hand(&app, &fake, &device, json!({})).await.unwrap_err();
     assert_eq!(reason(&err), "login_count");
     assert_eq!(state_of(&app, &device).await["tries"], 2);
+    // Both are in the record, and the one that was not made is not.
+    let audit = app
+        .rpc("audit.list", json!({"text": "login.try"}))
+        .await
+        .unwrap();
+    let unanswered = audit["entries"].as_array().unwrap().iter();
+    let unanswered = unanswered.filter(|entry| entry.to_string().contains("no usable answer"));
+    assert_eq!(unanswered.count(), 2, "{audit}");
 
     // It was the line: with room for one more, all three are forgiven.
     lock_was_read(&app, &device.id, lock(5, None)).unwrap();

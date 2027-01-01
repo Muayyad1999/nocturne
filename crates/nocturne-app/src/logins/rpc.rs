@@ -414,33 +414,50 @@ async fn try_once(app: &App, params: TryParams) -> AppResult<Tried> {
         (false, None) => remembered.unwrap_or(usual),
     };
 
+    let credential_id = params.credential_id.or_else(|| {
+        params
+            .username
+            .is_none()
+            .then(|| device.credential_id.clone())
+            .flatten()
+    });
+    let tell = |ended: Option<Ended>| {
+        app.audit(
+            "login.try",
+            Some(&device.id),
+            format!(
+                "Tried a login at `{}` by hand: {}",
+                device.name,
+                match ended {
+                    Some(Ended::Worked) => "it works",
+                    Some(Ended::Refused) => "it was refused",
+                    Some(Ended::NotAllowed) => "it may not do this",
+                    Some(Ended::NotAsked) => "the device asked for none",
+                    Some(Ended::Unclear) => "the answer does not say",
+                    None => "there was no usable answer, and it counts",
+                }
+            ),
+            json!({"credential_id": credential_id, "way": way, "ended": ended}),
+        );
+    };
+    let key = login.key.clone();
+    let counted = || {
+        let book = app.state::<Ledger>().book(&device.id);
+        book.tries.iter().filter(|t| t.key == key).count()
+    };
+    let before = counted();
     let asked = ask(app, &visitor, make.as_ref(), login, reach, params.path).await;
     let (ended, why) = match asked {
         Ok(ended) => ended,
-        Err(err) => return Err(over_http(&device, reach, err)),
-    };
-    app.audit(
-        "login.try",
-        Some(&device.id),
-        format!(
-            "Tried a login at `{}` by hand: {}",
-            device.name,
-            match ended {
-                Ended::Worked => "it works",
-                Ended::Refused => "it was refused",
-                Ended::NotAllowed => "it may not do this",
-                Ended::NotAsked => "the device asked for none",
-                Ended::Unclear => "the answer does not say",
+        Err(err) => {
+            // It went out: who tried it must be found when the device locks.
+            if counted() > before {
+                tell(None);
             }
-        ),
-        json!({
-            "credential_id": params.credential_id.or_else(|| {
-                params.username.is_none().then(|| device.credential_id.clone()).flatten()
-            }),
-            "way": way,
-            "ended": ended,
-        }),
-    );
+            return Err(over_http(&device, reach, err));
+        }
+    };
+    tell(Some(ended));
     Ok(Tried {
         ended,
         why,

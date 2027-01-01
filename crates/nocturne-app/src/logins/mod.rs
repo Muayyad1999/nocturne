@@ -727,7 +727,8 @@ impl Drop for Place {
 
 /// What was not known of this login is known now: it was no broken line and no
 /// clock, the device refuses it. The tries that were made to find out are in
-/// the count already.
+/// the count already. Only a person's try ends here so far, and that writes its
+/// own entry into the audit.
 pub(crate) fn refused_after_all(app: &App, device: &Device, offered: &Offered) -> AppResult<()> {
     let ledger = app.state::<Ledger>();
     let word = Word::RefusedOrLocked;
