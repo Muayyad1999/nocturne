@@ -295,3 +295,25 @@ async fn a_tool_whose_feature_answers_with_nothing_says_so_rather_than_inventing
         "an empty table and no data at all are different answers"
     );
 }
+
+#[tokio::test]
+async fn a_lab_built_from_a_design_is_not_said_to_run_or_to_have_been_checked() {
+    let harness = Harness::with(Options {
+        devices: vec!["SW1"],
+        ..Options::default()
+    })
+    .await;
+    harness.script(vec![
+        Step::tool(
+            "create_lab",
+            json!({"name": "proof", "requirements": {"sites": 1, "users": 20}}),
+        ),
+        Step::text("The lab is made."),
+    ]);
+    let turn = harness.send("build that design in the lab").await;
+    assert_eq!(turn.tool_results()[0].1, "ok");
+    let sent = harness.sent_to_model();
+    assert!(sent.contains("made and not started"), "{sent}");
+    assert!(sent.contains("nodes: 2"), "{sent}");
+    assert!(!sent.contains("reachable"), "{sent}");
+}

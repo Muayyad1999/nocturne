@@ -36,6 +36,7 @@ function lab(extra: Partial<LabView> = {}): LabView {
     name: 'Campus',
     description: '',
     running: true,
+    starting: false,
     speed: 1,
     sim_time: 0,
     snapshot: {

@@ -1592,6 +1592,41 @@ mod tests {
         assert!(lab.dirty.load(Ordering::Relaxed));
     }
 
+    /// A start ends by bringing the inventory in line with the lab, and here it
+    /// always comes while a node is being given another name.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_that_ends_while_a_node_is_renamed_keeps_the_nodes_device() {
+        let (app, lab) = running_empty_lab().await;
+        app.rpc("labs.stop", json!({ "id": lab.id })).await.unwrap();
+        add_node(&app, &lab.id, "SW0").await;
+        let device = devices::device_ids(&app, &lab.id).unwrap()["SW0"].clone();
+
+        for round in 1..=40 {
+            let (was, name) = (format!("SW{}", round - 1), format!("SW{round}"));
+            let (coming, arrived) = std::sync::mpsc::channel();
+            let finishing = std::thread::spawn({
+                let (app, id) = (app.clone(), lab.id.clone());
+                move || {
+                    arrived.recv().unwrap();
+                    settle_devices(&app, &id).unwrap();
+                }
+            });
+            edit_and_rename(&app, &lab.id, |sim| {
+                coming.send(()).unwrap();
+                // Long enough for it to stand in the queue for its turn.
+                std::thread::sleep(Duration::from_millis(5));
+                let node = sim.node_by_name(&was).unwrap();
+                sim.rename_node(node, &name).map_err(model::sim_error)?;
+                Ok(((), was.clone(), name.clone()))
+            })
+            .unwrap();
+            finishing.join().unwrap();
+            let kept = devices::device_ids(&app, &lab.id).unwrap();
+            assert_eq!(kept.len(), 1, "round {round}: {kept:?}");
+            assert_eq!(kept.get(&name), Some(&device), "round {round}");
+        }
+    }
+
     #[tokio::test]
     async fn a_writing_that_comes_after_the_stop_leaves_the_stopped_lab_as_it_is() {
         let (app, lab) = running_empty_lab().await;

@@ -240,6 +240,8 @@ export interface LabSummary {
   devices: number;
   links: number;
   running: boolean;
+  /** It is being loaded; `labs.stop` ends that. */
+  starting: boolean;
   updated_at: number;
   /** The {@link ExampleInfo.id} it was made from; what was changed in it since is not said here. */
   example?: string | null;
@@ -251,6 +253,8 @@ export interface LabView {
   name: string;
   description: string;
   running: boolean;
+  /** It is being loaded: still a stopped lab in all it shows, and `labs.stop` ends that. */
+  starting: boolean;
   /** Simulated seconds per real second; `0` while paused. */
   speed: number;
   /** Microseconds of simulated time since the lab was started; `0` when stopped. */
@@ -414,7 +418,10 @@ export interface LabExport {
 
 /** `labs.export` {@link LabsExportParams} → {@link LabExport} */
 
-/** `labs.start` {@link LabIdParams} → {@link LabView}; refused past the running limit */
+/**
+ * `labs.start` {@link LabIdParams} → {@link LabView}; refused past the running
+ * limit, and `cancelled` when somebody stopped the lab before it ran
+ */
 
 /** What `labs.stop` answers. */
 export interface LabStopped {
@@ -1237,6 +1244,9 @@ export interface LabsChangedEvent {
     | 'created'
     | 'updated'
     | 'deleted'
+    | 'starting'
+    /** A start ended and the lab does not run: it was stopped, or could not be loaded. */
+    | 'not_started'
     | 'started'
     | 'stopped'
     | 'topology'

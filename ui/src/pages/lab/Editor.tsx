@@ -10,7 +10,6 @@
  */
 
 import {
-  CircleStop,
   FlaskConical,
   Pause,
   Play,
@@ -56,6 +55,7 @@ import { ConsoleDock, useLabConsoles } from './ConsoleDock';
 import { Inspector } from './Inspector';
 import { Palette } from './Palette';
 import { Reachability } from './Reachability';
+import { notStarted, RunState, secondOfDoubleClick } from './RunState';
 import { TablesDrawer } from './TablesDrawer';
 import { CABLE_OFF, cableHint, cancelEnd, clickNode, type CableTool } from './cabling';
 import styles from './Editor.module.css';
@@ -123,7 +123,7 @@ export default function LabEditor({ id }: { id: string }) {
 
   const start = useRpcMutation<LabView, { id: string }>('labs.start', {
     invalidates: ['labs.'],
-    errorToast: 'The lab did not start',
+    errorToast: notStarted,
   });
   const stop = useRpcMutation<unknown, { id: string }>('labs.stop', {
     invalidates: ['labs.'],
@@ -164,6 +164,7 @@ export default function LabEditor({ id }: { id: string }) {
 
   const data = lab.data;
   const running = data?.running ?? false;
+  const starting = data?.starting ?? false;
   const nodeCount = data?.snapshot.nodes.length ?? 0;
   const busy =
     addNode.isPending ||
@@ -365,9 +366,7 @@ export default function LabEditor({ id }: { id: string }) {
       <Toolbar className={styles.toolbar}>
         <span className={styles.name}>{data.name}</span>
         <LabPill />
-        <StatusPill tone={running ? 'ok' : 'idle'} icon={running ? Play : CircleStop}>
-          {running ? 'Running' : 'Stopped'}
-        </StatusPill>
+        <RunState running={running} starting={starting || start.isPending} />
         {running && (
           <span className={styles.clock} title="Simulated time since this lab was started">
             {simClock(clockNow(data, lab.dataUpdatedAt, tick))}
@@ -419,8 +418,15 @@ export default function LabEditor({ id }: { id: string }) {
           aria-label={`Delete the lab ${data.name}`}
           onClick={() => void deleteLab()}
         />
-        {running ? (
-          <Button size="sm" icon={Pause} loading={stop.isPending} onClick={() => void stopLab()}>
+        {running || starting ? (
+          <Button
+            size="sm"
+            icon={Pause}
+            loading={stop.isPending}
+            onClick={(event) => {
+              if (!secondOfDoubleClick(event)) void stopLab();
+            }}
+          >
             Stop
           </Button>
         ) : (
@@ -556,7 +562,7 @@ export default function LabEditor({ id }: { id: string }) {
         onClose={() => setReachability(false)}
         lab={data}
         onStart={() => start.mutate({ id })}
-        starting={start.isPending}
+        starting={starting || start.isPending}
       />
       <TablesDrawer
         open={tablesFor !== null}

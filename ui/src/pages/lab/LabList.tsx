@@ -20,11 +20,11 @@ import { confirm } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Skeleton } from '@/design/Skeleton';
-import { StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { plural } from '@/lib/format';
 import { NewLabDialog } from './NewLabDialog';
+import { notStarted, RunState, secondOfDoubleClick } from './RunState';
 import { TwinDrawer } from './TwinDrawer';
 import { deletionWords, sizeWords } from './words';
 import styles from './LabList.module.css';
@@ -42,7 +42,7 @@ export default function LabList() {
   >('labs.create', { invalidates: ['labs.'], errorToast: 'The lab was not created' });
   const start = useRpcMutation<LabView, { id: string }>('labs.start', {
     invalidates: ['labs.'],
-    errorToast: 'The lab did not start',
+    errorToast: notStarted,
   });
   const stop = useRpcMutation<unknown, { id: string }>('labs.stop', {
     invalidates: ['labs.'],
@@ -146,9 +146,7 @@ export default function LabList() {
                 <Link to={`/lab/${lab.id}`} className={styles.body}>
                   <span className={styles.head}>
                     <span className={styles.name}>{lab.name}</span>
-                    <StatusPill tone={lab.running ? 'ok' : 'idle'} icon={lab.running ? Play : CircleStop}>
-                      {lab.running ? 'Running' : 'Stopped'}
-                    </StatusPill>
+                    <RunState running={lab.running} starting={lab.starting} />
                   </span>
                   {lab.description && <span className={styles.description}>{lab.description}</span>}
                   <span className={styles.meta}>
@@ -156,12 +154,13 @@ export default function LabList() {
                   </span>
                 </Link>
                 <div className={styles.actions}>
-                  {lab.running ? (
+                  {lab.running || lab.starting ? (
                     <Button
                       size="sm"
                       icon={CircleStop}
                       loading={stop.isPending && acting === lab.id}
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (secondOfDoubleClick(event)) return;
                         setActing(lab.id);
                         stop.mutate({ id: lab.id }, { onSettled: () => setActing(null) });
                       }}

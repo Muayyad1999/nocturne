@@ -949,13 +949,18 @@ fn features(builder: &mut AppBuilder) {
                   "subnets": [{"prefix": "10.0.10.0/24", "purpose": "users", "vlan": 10}]}))
     });
 
-    router.add("design.create_lab", |_app: App, _params: Value| async move {
-        Ok(json!({"id": "lab1", "name": "Two-site campus", "running": true,
-                  "nodes": ["HQ-CORE1", "HQ-ACC1"],
-                  "connectivity": {"nodes": ["HQ-CORE1", "HQ-ACC1"],
-                                   "matrix": [[{"ok": true}, {"ok": true}], [{"ok": true}, {"ok": true}]],
-                                   "reachable_pct": 100.0}}))
-    });
+    // A `LabView`: the lab is made, and nobody has started it.
+    router.add(
+        "design.create_lab",
+        |_app: App, _params: Value| async move {
+            Ok(
+                json!({"id": "lab1", "name": "Two-site campus", "running": false, "starting": false,
+                   "snapshot": {"nodes": [{"id": 1, "name": "HQ-CORE1"},
+                                          {"id": 2, "name": "HQ-ACC1"}],
+                                "links": []}}),
+            )
+        },
+    );
 
     router.add("labs.list", |_app: App, _params: Value| async move {
         Ok(
