@@ -822,6 +822,16 @@ mod tests {
             vec![(ids[1].to_string(), "{broken".to_string())],
             "the broken arguments are those of the second call"
         );
+
+        // A server that calls every call "0" does so in the first reply of all, when nothing
+        // has that id yet: one of the two may keep it.
+        let (response, _) = run(&[json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "0", "function": {"name": "run_command", "arguments": "{}"}},
+            {"index": 1, "id": "0", "function": {"name": "run_command", "arguments": "{}"}},
+        ]}, "finish_reason": "tool_calls"}]})]);
+        let ids: Vec<&str> = response.message.tool_uses().map(|(id, ..)| id).collect();
+        assert_eq!((ids.len(), ids[0]), (2, "0"));
+        assert_ne!(ids[1], "0");
     }
 
     #[test]

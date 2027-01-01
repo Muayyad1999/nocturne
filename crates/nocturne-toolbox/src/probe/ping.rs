@@ -74,8 +74,11 @@ fn report_from(
     address: &str,
     method: Method,
     sent: u32,
-    echoes: Vec<PingEcho>,
+    mut echoes: Vec<PingEcho>,
 ) -> (PingReport, Option<usize>) {
+    // They were collected as they came back, and a report is in the order
+    // they were sent, whether the run was stopped or not.
+    echoes.sort_by_key(|echo| echo.seq);
     let rtts: Vec<f64> = echoes.iter().filter_map(|echo| echo.rtt_ms).collect();
     let received = rtts.len() as u32;
     let count = rtts.len() as f64;
@@ -382,6 +385,26 @@ mod tests {
             ttl: Some(64),
             error: rtt.is_none().then(|| "timed out".to_string()),
         }
+    }
+
+    #[test]
+    fn a_partial_report_is_in_the_order_the_echoes_were_sent() {
+        let target = Target {
+            input: "10.0.0.1".into(),
+            host: "10.0.0.1".into(),
+            device: None,
+        };
+        // The first was given up on after the next two had answered.
+        let (report, _) = report_from(
+            &target,
+            "10.0.0.1",
+            Method::IcmpDatagram,
+            3,
+            vec![echo(2, Some(3.0)), echo(3, Some(1.0)), echo(1, None)],
+        );
+        let sequence: Vec<u32> = report.echoes.iter().map(|echo| echo.seq).collect();
+        assert_eq!(sequence, [1, 2, 3]);
+        assert_eq!(report.echoes[0].rtt_ms, None);
     }
 
     #[test]

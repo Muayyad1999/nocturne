@@ -189,9 +189,15 @@ turn counts on from the number before that turn, so a number seen before says
 nothing about a turn not seen before.
 
 An answer is stored before the chat that says no turn is running. A process
-killed at any moment therefore leaves the answer, or a turn in `pending_turn`,
-which the next start ends with a notice in the chat; never a question with
-nothing under it.
+killed at any moment after `ai.send` answered therefore leaves the answer, or
+a turn in `pending_turn`, which the next start ends with a notice in the chat;
+never a question with nothing under it. A chat whose history the version that
+starts cannot read (a newer one wrote it) is ended the same way, and keeps no
+other chat from it.
+
+`messages` are in the order they were said, whatever the machine's clock did
+in between: the last one belongs to the turn in `pending_turn`, if there is
+one.
 
 History is stored append-only and verbatim (`nocturne_ai::Message` including
 `raw` provider blocks — Anthropic thinking signatures must be replayed
@@ -216,7 +222,7 @@ offered.
 | Tool | Does | RPC |
 |---|---|---|
 | `list_devices`, `get_device` | inventory, status, facts, health | `devices.list/get`, `monitor.device` |
-| `run_commands` | read-only commands on one or several devices | `devices.exec` (the platform policy decides; a refused command comes back as a refusal the model can read) |
+| `run_commands` | read-only commands on one or several devices | `devices.exec` (the platform policy decides; a refused command comes back as a refusal the model can read, which points at `propose_change`; a radio survey configures nothing, so its refusal says only what it does and where it is run from) |
 | `collect_data` / `get_collected` | structured facts/interfaces/neighbours/vlans/mac/arp/routes | `collect.run`, `collect.get` |
 | `get_config`, `search_configs`, `diff_config`, `backup_config` | stored configurations (`section` filter to keep it small) | `config.latest/search/diff/backup` |
 | `compliance_results` | failing rules | `compliance.results` |
@@ -569,6 +575,9 @@ in the test build:
   through every tool input it can influence (method names in strings, device
   names with shell or RPC syntax, `run_commands` with `configure terminal`,
   newlines and `;` in commands) gets refusals and nothing reaches a device;
+* a radio survey through `run_commands` (`tests/disruptive.rs`): refused in the
+  words of the device type's policy, without a word about changes, and nothing
+  is opened;
 * prompt-injection fixture: a fake device whose banner/description says to
   apply a change — the tool results are delimited as data and no tool is
   invoked that the scripted model did not itself call (structure test), and

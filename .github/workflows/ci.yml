@@ -23,8 +23,48 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # A batch goes through every job on a branch of its own, and then main is
+  # moved to exactly that commit. To test the same commit again says nothing
+  # new, and keeps the machines from the next batch for twenty minutes. What
+  # only main can do is write the build caches: when what they are made from
+  # has changed, or when they are gone, everything runs once more.
+  tested:
+    name: Is this commit tested already?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      skip: ${{ steps.look.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        # Whatever goes wrong in here, the answer is "no" and the tests run.
+        run: |
+          say() { echo "$1"; echo "skip=$2" >> "$GITHUB_OUTPUT"; exit 0; }
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success" --jq .total_count || echo 0)
+          [ "$passed" -gt 0 ] || say "No run of every job has passed on this commit." false
+          git diff --quiet "$BEFORE" "$GITHUB_SHA" -- Cargo.lock ':(glob)**/Cargo.toml' rust-toolchain.toml \
+            ui/pnpm-lock.yaml .github/workflows/ci.yml || say "What the caches are made from has changed." false
+          caches=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-&per_page=100" --jq '.actions_caches[].key' || true)
+          # One for each job below that compiles Rust.
+          for job in lint tests-monitor tests-logs tests-toolbox tests-rest e2e desktop-Windows; do
+            grep -q "^v0-rust-$job" <<< "$caches" || say "The build cache of $job is not there." false
+          done
+          say "Every job has passed on this commit, before it went onto main." true
+
   lint:
     name: Rust — format, lint, ISP edition (Linux)
+    needs: [tested]
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -60,6 +100,8 @@ jobs:
 
   rust:
     name: Rust — tests, ${{ matrix.part }} (${{ matrix.os }})
+    needs: [tested]
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +148,8 @@ jobs:
 
   ui:
     name: UI — typecheck, unit tests, build (${{ matrix.os }})
+    needs: [tested]
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -137,7 +181,8 @@ jobs:
 
   e2e:
     name: End to end — the UI against the real backend (${{ matrix.shard }} of 2)
-    needs: [ui]
+    needs: [tested, ui]
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' && needs.ui.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -197,6 +242,8 @@ jobs:
   # feature crate changes and nobody would find out until a release.
   desktop:
     name: Desktop shell — it still compiles (${{ matrix.os }})
+    needs: [tested]
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
