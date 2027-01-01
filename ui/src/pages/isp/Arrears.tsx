@@ -42,6 +42,7 @@ import {
   BOOKKEEPING_NOTE,
 } from './ageing';
 import { dayTimeText } from './calendar';
+import { sentence } from './closing';
 import { useArrears, useCalendar } from './data';
 import { Amount, Words } from './Figures';
 import { STATE_WORDS } from './records';
@@ -117,7 +118,7 @@ export function Arrears({ customerId, compact = false }: ArrearsProps) {
           <FavourCard key={report.currency} report={report} />
         ))}
       </div>
-      {!compact && <p className={styles.quiet}>{arrears.data.note}</p>}
+      {!compact && <p className={styles.quiet}>{sentence(arrears.data.note)}</p>}
     </>
   );
 

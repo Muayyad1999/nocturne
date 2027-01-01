@@ -689,6 +689,24 @@ async fn the_ledgers_tools_do_not_exist_until_isp_access_is_switched_on() {
     assert!(!offered(&free).iter().any(|name| name.starts_with("isp_")));
 }
 
+/// Both sets of terms are active in the ledger from the day the change is
+/// agreed. Read out side by side they are two plans, and a model adds them up.
+#[tokio::test]
+async fn a_plan_agreed_for_a_day_to_come_is_said_with_its_day_and_after_the_one_in_force() {
+    let harness = isp_harness(true).await;
+    reach(&harness).flag("a change of plan is agreed");
+    harness.script(vec![
+        Step::tool("isp_customers", json!({"name": "amira"})),
+        Step::text("She is on Home 50, and moves to Home 20 in February."),
+    ]);
+    let turn = harness.send("which plan is Amira on?").await;
+    assert_eq!(turn.stop(), "end", "{:#?}", turn.kinds());
+    let sent = harness.sent_to_model();
+    let both = "Home 50 50 Mbit, 30.00 USD monthly; \
+                from 2126-02-01: Home 20 20 Mbit, 30.00 USD monthly";
+    assert!(sent.contains(both), "{sent}");
+}
+
 #[tokio::test]
 async fn a_customers_contact_details_never_reach_the_model_the_events_or_the_history() {
     let harness = isp_harness(true).await;

@@ -1,0 +1,3 @@
+Building B: SW-1, SW-2, SW-3
+Building C: SW-4
+Library: SW-5, SW-6
