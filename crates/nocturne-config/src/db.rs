@@ -309,9 +309,10 @@ fn newest_on(
     kind: &str,
     count: usize,
 ) -> rusqlite::Result<Vec<VersionRow>> {
-    // The same order the store uses to decide which version is the latest.
+    // By the order they were stored in, not by their dates: a version taken while
+    // the clock was a year ahead would be the newest one for a year.
     let mut statement = conn.prepare_cached(&format!(
-        "{VERSION_SELECT} WHERE c.device_id = ?1 AND c.kind = ?2 ORDER BY c.taken_at DESC, c.id DESC LIMIT ?3"
+        "{VERSION_SELECT} WHERE c.device_id = ?1 AND c.kind = ?2 ORDER BY c.id DESC LIMIT ?3"
     ))?;
     let rows = statement.query_map(params![device_id, kind, count as i64], version_row)?;
     rows.collect()
@@ -367,15 +368,47 @@ pub(crate) fn counters(store: &Store) -> AppResult<Vec<(String, String, u32)>> {
 }
 
 /// Note that a version was seen (again) at `seen`, and how large its text is.
-pub(crate) fn record(store: &Store, version_id: i64, seen: i64, bytes: u64) -> AppResult<()> {
+pub(crate) fn seen(store: &Store, version_id: i64, seen: i64, bytes: u64) -> AppResult<()> {
     store.with(|conn| {
+        // Not the later of the two: seen once while the clock was a year ahead,
+        // a version would look freshly read for a year.
         conn.execute(
             "INSERT INTO config_meta (version_id, last_seen, bytes) VALUES (?1, ?2, ?3)
-             ON CONFLICT (version_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen), bytes = excluded.bytes",
+             ON CONFLICT (version_id) DO UPDATE SET last_seen = excluded.last_seen, bytes = excluded.bytes",
             params![version_id, seen, bytes as i64],
         )
     })?;
     Ok(())
+}
+
+/// Note how large the text of a version is that was stored without this
+/// feature knowing, at `taken_at`. A backup may have seen it meanwhile.
+pub(crate) fn measured(store: &Store, version_id: i64, taken_at: i64, bytes: u64) -> AppResult<()> {
+    store.with(|conn| {
+        conn.execute(
+            "INSERT OR IGNORE INTO config_meta (version_id, last_seen, bytes) VALUES (?1, ?2, ?3)",
+            params![version_id, taken_at, bytes as i64],
+        )
+    })?;
+    Ok(())
+}
+
+/// Store the text of a version once more, as the newest one of its history.
+/// `None` when the version has gone.
+pub(crate) fn again(
+    store: &Store,
+    version_id: i64,
+    at: i64,
+    source: &str,
+) -> AppResult<Option<i64>> {
+    store.with(|conn| {
+        let stored = conn.execute(
+            "INSERT INTO configs (device_id, kind, sha256, content, lines, taken_at, source, note)
+             SELECT device_id, kind, sha256, content, lines, ?2, ?3, '' FROM configs WHERE id = ?1",
+            params![version_id, at, source],
+        )?;
+        Ok((stored > 0).then(|| conn.last_insert_rowid()))
+    })
 }
 
 /// Pin a version, and say whether it is there to be pinned: a deletion may have
@@ -419,7 +452,7 @@ pub(crate) fn expired(
              WHERE c.device_id = ?1 AND c.kind = ?2
                AND c.id NOT IN (
                    SELECT k.id FROM configs k WHERE k.device_id = ?1 AND k.kind = ?2
-                   ORDER BY k.taken_at DESC, k.id DESC LIMIT ?3
+                   ORDER BY k.id DESC LIMIT ?3
                )
                AND NOT EXISTS (SELECT 1 FROM config_pins p WHERE p.version_id = c.id)
              ORDER BY c.id",
@@ -485,7 +518,7 @@ pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<Vec<i64>> {
         let (newest, older): (Vec<i64>, Vec<i64>) = {
             let mut is_newest = tx.prepare(
                 "SELECT c.id = (SELECT k.id FROM configs k WHERE k.device_id = c.device_id AND k.kind = c.kind
-                                ORDER BY k.taken_at DESC, k.id DESC LIMIT 1)
+                                ORDER BY k.id DESC LIMIT 1)
                  FROM configs c WHERE c.id = ?1",
             )?;
             let mut newest = Vec::new();

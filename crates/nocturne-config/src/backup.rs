@@ -241,23 +241,36 @@ fn announce(
             Outcome::First
         }
         Some(previous) => {
-            let (_, before) = app.store().config_get(previous.id)?;
-            let diff = hier::text_diff(&before, text, Some(0));
+            // Deleted meanwhile, or damaged: that the configuration changed is
+            // news all the same, and by how much is not known.
+            let diff = app
+                .store()
+                .config_get(previous.id)
+                .map(|(_, before)| hier::text_diff(&before, text, Some(0)))
+                .inspect_err(|err| {
+                    tracing::warn!(%err, "a new version cannot be compared with the one before it");
+                })
+                .ok();
             let detail = json!({
                 "device_id": device.id, "name": device.name, "kind": kind,
                 "version_id": version.id, "previous_id": previous.id,
-                "added": diff.added, "removed": diff.removed,
+                "added": diff.as_ref().map(|diff| diff.added),
+                "removed": diff.as_ref().map(|diff| diff.removed),
             });
             app.publish("config.changed", &detail);
             app.audit(
                 "config.changed",
                 Some(&device.id),
                 format!(
-                    "The {} of `{}` changed ({} lines added, {} removed)",
+                    "The {} of `{}` changed ({})",
                     kind.label(),
                     device.name,
-                    diff.added,
-                    diff.removed
+                    match &diff {
+                        Some(diff) =>
+                            format!("{} lines added, {} removed", diff.added, diff.removed),
+                        None =>
+                            "by how much is not known: the version before it cannot be read".into(),
+                    }
                 ),
                 detail,
             );

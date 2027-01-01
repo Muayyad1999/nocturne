@@ -207,7 +207,7 @@ fn from_row(app: &App, mut row: db::VersionRow) -> AppResult<ConfigVersion> {
         None => match app.store().config_get(row.id) {
             Ok((_, text)) => {
                 let bytes = text.len() as u64;
-                db::record(app.store(), row.id, row.taken_at, bytes)?;
+                db::measured(app.store(), row.id, row.taken_at, bytes)?;
                 Some(bytes)
             }
             Err(err) if err.code == "not_found" => return Err(err),
@@ -619,22 +619,63 @@ fn saved_from(
         SAVED_LOOKBACK,
     )?;
     let saved = target.comparable(app, text);
+    let mut since = true;
     for (index, row) in running.iter().enumerate() {
+        // What the device runs now, or what it ran since its startup
+        // configuration was last read. Anything older coming back is somebody
+        // undoing what was saved since, and that is news. What came before an
+        // older one is older too, whatever date a wrong clock gave it.
+        since &= row.taken_at >= before.last_seen;
+        if index > 0 && !since {
+            break;
+        }
         let Some(change_id) = row.note.strip_prefix(AFTER_CHANGE) else {
             continue;
         };
-        // What the device runs now, or what it ran since its startup
-        // configuration was last read. Anything older coming back is somebody
-        // undoing what was saved since, and that is news.
-        if index > 0 && row.taken_at < before.last_seen {
-            continue;
-        }
         let (_, left) = app.store().config_get(row.id)?;
         if target.comparable(app, &left) == saved {
             return Ok(Some(change_id.to_string()));
         }
     }
     Ok(None)
+}
+
+/// Put a fetched configuration into the core's table, unless it is what the
+/// newest version there holds, and say which version has it and whether that is
+/// a new one.
+///
+/// The store asks the same question but goes by the dates: the version taken
+/// while the clock was ahead stays its latest, and the text after it would be
+/// stored again, and announced, at every backup.
+fn put(
+    app: &App,
+    device_id: &str,
+    kind: Kind,
+    text: &str,
+    origin: &str,
+    newest: Option<&ConfigVersion>,
+) -> AppResult<(i64, bool)> {
+    let store = app.store();
+    let by_date = store
+        .config_latest(device_id, kind.as_str())?
+        .map(|version| version.id);
+    let misdated = newest.filter(|newest| by_date.is_some_and(|id| id != newest.id));
+    if let Some(newest) = misdated
+        && store
+            .config_get(newest.id)
+            .is_ok_and(|(_, held)| held == text)
+    {
+        return Ok((newest.id, false));
+    }
+    let (stored, new) = store.config_insert(device_id, kind.as_str(), text, origin, "")?;
+    // Back to what the misdated version holds: that is a version of its own.
+    if !new
+        && misdated.is_some_and(|newest| newest.id > stored.id)
+        && let Some(id) = db::again(store, stored.id, now_ms(), origin)?
+    {
+        return Ok((id, true));
+    }
+    Ok((stored.id, new))
 }
 
 /// Store a fetched configuration. Identical content is not stored twice: the
@@ -647,21 +688,34 @@ pub fn store_fetched(
     text: &str,
     origin: &str,
 ) -> AppResult<Stored> {
+    match store_once(app, device_id, kind, text, origin) {
+        // Somebody deleted the history while the same text was found in it. The
+        // device still has it, and it was read just now: it is stored anew.
+        Err(err) if err.code == "not_found" => store_once(app, device_id, kind, text, origin),
+        stored => stored,
+    }
+}
+
+fn store_once(
+    app: &App,
+    device_id: &str,
+    kind: Kind,
+    text: &str,
+    origin: &str,
+) -> AppResult<Stored> {
     let previous = latest(app, device_id, kind)?;
-    let (stored, new) = app
-        .store()
-        .config_insert(device_id, kind.as_str(), text, origin, "")?;
-    db::record(app.store(), stored.id, now_ms(), text.len() as u64)?;
+    let (id, new) = put(app, device_id, kind, text, origin, previous.as_ref())?;
+    db::seen(app.store(), id, now_ms(), text.len() as u64)?;
     // Whatever was deleted after it: this is what the device has now.
-    db::current(app.store(), stored.id)?;
+    db::current(app.store(), id)?;
 
     if new
         && kind == Kind::Startup
         && let Some(before) = &previous
         && let Some(change_id) = saved_from(app, device_id, text, before)?
     {
-        db::record_save(app.store(), stored.id, &change_id, None)?;
-        let version = get(app, stored.id)?;
+        db::record_save(app.store(), id, &change_id, None)?;
+        let version = get(app, id)?;
         app.publish(
             "config.saved",
             &json!({
@@ -680,7 +734,7 @@ pub fn store_fetched(
         });
     }
     Ok(Stored {
-        version: get(app, stored.id)?,
+        version: get(app, id)?,
         previous: previous.filter(|_| new),
         new,
         saved_copy: false,
@@ -968,10 +1022,26 @@ pub fn delete_of_device(
 ) -> AppResult<Deleted> {
     let mut rows = db::of_device(app.store(), device_id, kind.map(Kind::as_str))?;
     if let Which::ReplacedBefore(before) = which {
+        let now = now_ms();
         let mut old = Vec::new();
+        // When the last version looked at ended, per kind. Ids say what came
+        // after what; the dates of an hour in which the clock was wrong do not,
+        // and must not take a version away that was in force yesterday.
+        let mut until: HashMap<String, i64> = HashMap::new();
         for row in rows {
-            let ended = db::neighbours(app.store(), &row)?.replaced_at;
-            if ended.is_some_and(|at| at <= before) {
+            let Some(replaced_at) = db::neighbours(app.store(), &row)?.replaced_at else {
+                continue;
+            };
+            // It was there when it was last seen, whatever date its successor has.
+            let ended = replaced_at
+                .max(row.taken_at)
+                .max(row.last_seen.unwrap_or(row.taken_at));
+            let reached = until.entry(row.kind.clone()).or_insert(i64::MIN);
+            // A date that is yet to come is wrong and says nothing about the next one.
+            if ended <= now {
+                *reached = ended.max(*reached);
+            }
+            if ended.max(*reached) <= before {
                 old.push(row);
             }
         }

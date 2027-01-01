@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use nocturne_app::App;
 use nocturne_app::testing::Lab;
+use nocturne_config::versions::{self, Kind};
 use serde_json::{Value, json};
 use support::{
     Events, SECRETS, assert_clean, audits, backup, backup_device, configure, lab, lab_with_changes,
@@ -1265,6 +1266,211 @@ async fn what_was_in_force_after_the_day_can_still_be_looked_up() {
             .await
             .expect_err("it is not clear what is meant");
         assert_eq!(err.code, "invalid", "{params}");
+    }
+}
+
+const DAY: i64 = 86_400_000;
+
+fn now() -> i64 {
+    nocturne_app::now_ms()
+}
+
+/// The computer's clock was a year ahead for an hour, and two backups fell into it.
+#[tokio::test]
+async fn a_version_dated_in_the_future_is_neither_the_newest_nor_what_age_is_measured_by() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    for (n, days) in [(1, -200), (2, -150), (3, 365), (4, 365), (5, -100), (6, -1)] {
+        let id = store(
+            &lab.app,
+            &device,
+            "running",
+            &format!(
+                "{CONFIG}vlan {n}
+"
+            ),
+        );
+        captured_at(&lab.app, id, now() + days * DAY);
+    }
+    let devices = rpc(&lab.app, "config.devices", json!({})).await;
+    assert_eq!(devices[0]["running"]["number"], 6);
+
+    // Version 1 ended 150 days ago. Of 2, 3 and 4 nobody can say when; 5 lasted until yesterday.
+    let old = json!({"device_id": device, "kind": "running", "replaced_before": now() - 90 * DAY});
+    assert_eq!(rpc(&lab.app, "config.delete", old).await["deleted"], 1);
+    let rows = history(&lab.app, &device, "running").await;
+    assert_eq!(
+        column(&rows, "number"),
+        [json!(6), json!(5), json!(4), json!(3), json!(2)]
+    );
+    // Today's date does not wait for the year to pass.
+    let old = json!({"device_id": device, "kind": "running", "replaced_before": now() - DAY / 2});
+    let gone = rpc(&lab.app, "config.delete", old).await;
+    assert_eq!(
+        column(gone["versions"].as_array().unwrap(), "number"),
+        [json!(5)]
+    );
+
+    // The newest is the newest by its number, also for whoever names what is to go.
+    let ids: Vec<Value> = column(&history(&lab.app, &device, "running").await, "id");
+    let gone = rpc(&lab.app, "config.delete", json!({"version_ids": ids})).await;
+    assert_eq!(gone["kept_newest"], json!([ids[0]]));
+    assert_eq!(
+        column(&history(&lab.app, &device, "running").await, "number"),
+        [json!(6)]
+    );
+}
+
+/// The other way round: an empty battery, and the clock started in 1970.
+#[tokio::test]
+async fn a_version_replaced_while_the_clock_was_behind_is_not_old() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    for (n, at) in [
+        (1, now() - 200 * DAY),
+        (2, now() - 2 * DAY),
+        (3, 1_000),
+        (4, 2_000),
+        (5, now() - DAY),
+    ] {
+        let id = store(
+            &lab.app,
+            &device,
+            "running",
+            &format!(
+                "{CONFIG}vlan {n}
+"
+            ),
+        );
+        captured_at(&lab.app, id, at);
+    }
+    let old = json!({"device_id": device, "kind": "running", "replaced_before": now() - 90 * DAY});
+    let gone = rpc(&lab.app, "config.delete", old).await;
+    assert_eq!(
+        gone["deleted"], 0,
+        "the first one was there two days ago: {gone}"
+    );
+}
+
+#[tokio::test]
+async fn a_backup_after_the_clock_was_ahead_announces_only_what_is_news() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    backup_device(&lab, "SW1").await;
+    let ahead = lab.fake("SW1").with(|state| state.running_config());
+    let first = history(&lab.app, &device, "running").await[0]["id"]
+        .as_i64()
+        .unwrap();
+    captured_at(&lab.app, first, now() + 365 * DAY);
+    configure(&lab, "SW1", &["ntp server 192.0.2.66"], false).await;
+    backup_device(&lab, "SW1").await;
+    assert_eq!(history(&lab.app, &device, "running").await.len(), 2);
+
+    // The same text again is the same version, although a later date stands beside another.
+    let mut events = Events::new(&lab.app);
+    backup_device(&lab, "SW1").await;
+    assert_eq!(events.of("config.changed"), Vec::<Value>::new());
+    assert_eq!(history(&lab.app, &device, "running").await.len(), 2);
+
+    // And what the misdated version holds is news when the device has it again.
+    load(&lab, "SW1", &ahead);
+    backup_device(&lab, "SW1").await;
+    assert_eq!(events.of("config.changed").len(), 1);
+    let rows = history(&lab.app, &device, "running").await;
+    assert_eq!(column(&rows, "number"), [json!(3), json!(2), json!(1)]);
+    assert_eq!(rows[0]["sha256"], rows[2]["sha256"]);
+    let text = rpc(&lab.app, "config.latest", json!({"device_id": device})).await;
+    assert_eq!(text["version"]["number"], 3);
+}
+
+/// Seen once while the clock was ahead, a version must not look freshly read for a year.
+#[tokio::test]
+async fn when_a_version_was_last_seen_is_what_the_last_backup_says() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    backup_device(&lab, "SW1").await;
+    lab.app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE config_meta SET last_seen = ?1",
+                rusqlite::params![now() + 365 * DAY],
+            )
+        })
+        .expect("the time is set");
+    backup_device(&lab, "SW1").await;
+    let rows = history(&lab.app, &device, "running").await;
+    assert!(rows[0]["last_seen"].as_i64().unwrap() <= now());
+}
+
+/// Between our save and the next backup somebody else entered a line, with and
+/// without saving it.
+#[tokio::test]
+async fn a_line_entered_by_hand_right_after_a_change_is_news() {
+    for saved in [false, true] {
+        let (lab, changes) = lab_with_changes(&["SW1"]).await;
+        let device = lab.id("SW1");
+        backup_device(&lab, "SW1").await;
+        apply_change(&lab, "SW1", "c1", &["ntp server 192.0.2.1"], true).await;
+        changes.record("c1", "Time server", &device, &[("save", true)]);
+        configure(&lab, "SW1", &["ntp server 192.0.2.66"], saved).await;
+        let mut events = Events::new(&lab.app);
+        backup_device(&lab, "SW1").await;
+        let changed: Vec<Value> = events
+            .of("config.changed")
+            .iter()
+            .map(|event| event["kind"].clone())
+            .collect();
+        let expected: &[&str] = if saved {
+            &["running", "startup"]
+        } else {
+            &["running"]
+        };
+        assert_eq!(changed, expected, "saved: {saved}");
+        let newest = &history(&lab.app, &device, "running").await[0];
+        assert_eq!(newest["added"], 1, "one line, and it is the colleague's");
+        assert!(newest["changes"].is_null(), "it is nobody's change of ours");
+    }
+}
+
+/// What was there before cannot be read: the backup is good all the same.
+#[tokio::test]
+async fn a_change_against_a_damaged_version_is_announced_without_a_count() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    backup_device(&lab, "SW1").await;
+    lab.app
+        .store()
+        .with(|conn| conn.execute("UPDATE configs SET content = x'00'", []))
+        .expect("the texts are damaged");
+    configure(&lab, "SW1", &["ntp server 192.0.2.66"], false).await;
+    let mut events = Events::new(&lab.app);
+    backup_device(&lab, "SW1").await;
+    let changed = events.of("config.changed");
+    assert_eq!(changed.len(), 1);
+    assert!(changed[0]["added"].is_null() && changed[0]["removed"].is_null());
+    assert_eq!(history(&lab.app, &device, "running").await.len(), 2);
+}
+
+/// Somebody deletes the whole history in the moment in which a backup writes to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_during_a_deletion_stores_what_it_read() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    for _ in 0..200 {
+        store(&lab.app, &device, "running", CONFIG);
+        let (app, id) = (lab.app.clone(), device.clone());
+        let deleting =
+            tokio::spawn(async move { rpc(&app, "config.delete", json!({"device_id": id})).await });
+        let (app, id) = (lab.app.clone(), device.clone());
+        let storing = tokio::task::spawn_blocking(move || {
+            versions::store_fetched(&app, &id, Kind::Running, CONFIG, "manual")
+        });
+        deleting.await.expect("the deletion ends");
+        storing
+            .await
+            .expect("the backup ends")
+            .expect("what was read is stored");
     }
 }
 
