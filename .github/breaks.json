@@ -1,0 +1,107 @@
+[
+ {
+  "name": "the news of a deletion beats its answer",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "error?.code === 'not_found' && !leaving;",
+  "new": "error?.code === 'not_found';",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx -t 'is deleted for whoever deletes it'"
+ },
+ {
+  "name": "a deletion that failed still counts as leaving",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "(remove.isPending || remove.isSuccess);",
+  "new": "!remove.isIdle;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx -t 'is gone all the same when somebody else'"
+ },
+ {
+  "name": "only the last evaluation is told",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "await evaluate\n      .mutateAsync({ link_id: id })",
+  "new": "await new Promise<Evaluation>((done, fail) => evaluate.mutate({ link_id: id }, { onSuccess: done, onError: fail }))",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx -t 'is told for every link'"
+ },
+ {
+  "name": "a count is dated by its peers alone",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "Math.max(master.read_at ?? 0, master.peers_read_at ?? 0)",
+  "new": "master.peers_read_at",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx -t 'a link that is held'"
+ },
+ {
+  "name": "a radio nobody is known to have is not in the inventory",
+  "file": "ui/src/pages/monitoring/radio/EndCard.tsx",
+  "old": " If it is there already, its radios have not been\n            read yet.",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx -t 'are honest about one that was not found'"
+ },
+ {
+  "name": "accepted while the latest read has several",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": " && (latest == null || latest > many);",
+  "new": " && (latest == null || latest >= 0);",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx -t 'a link that is held'"
+ },
+ {
+  "name": "whom it did not ask is not said",
+  "file": "ui/src/pages/monitoring/radio/data.ts",
+  "old": "const left = skipped?.length\n",
+  "new": "const left = skipped?.length === -1\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx -t 'reading the two radios again'"
+ },
+ {
+  "name": "a slave is put where the master goes",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "from.role === 'slave' ? [EMPTY_END, end]",
+  "new": "from.role === 'slave' ? [end, EMPTY_END]",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx -t 'puts a slave in its own place'"
+ },
+ {
+  "name": "one of several peers is offered as the only one",
+  "file": "ui/src/pages/monitoring/radio/linkForm.ts",
+  "old": "if (!radio || !peer || another) return null;",
+  "new": "if (!radio || !peer || (another && !peer)) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx -t 'offers no other end'"
+ },
+ {
+  "name": "the offer stays over what somebody has given",
+  "file": "ui/src/pages/monitoring/radio/PairDrawer.tsx",
+  "old": "return empty && radios ?",
+  "new": "return (empty || true) && radios ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx -t 'offers no other end'"
+ },
+ {
+  "name": "the offer forgets the address",
+  "file": "ui/src/pages/monitoring/radio/PairDrawer.tsx",
+  "old": "known: false, mac: peer.mac, seen_as: peer.seen_as",
+  "new": "known: false, mac: value.mac, seen_as: peer.seen_as",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/PairDrawer.test.tsx -t 'takes the one radio'"
+ },
+ {
+  "name": "a sniffer is offered as an end",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "row.role === 'master' || row.role === 'slave'",
+  "new": "row.role !== ''",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx -t 'is there with its reason'"
+ },
+ {
+  "name": "the reasons are folded away with nothing to look at",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "defaultCollapsed={!open}",
+  "new": "defaultCollapsed",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx -t 'is in sight from the start'"
+ },
+ {
+  "name": "pairing offered where nothing can save it",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "onPair={canPair ? (from) => setPairing({ from }) : undefined}",
+  "new": "onPair={(from) => setPairing({ from })}",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx -t 'offers nothing in a build'"
+ },
+ {
+  "name": "the head runs off a narrow window",
+  "file": "ui/src/pages/monitoring/radio/Radio.module.css",
+  "old": "  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: flex-end;",
+  "new": "  display: flex;\n  flex: none;\n  align-items: center;",
+  "test": "pnpm --dir ui build && pnpm --dir ui exec playwright test tests/radio.spec.ts --project=e2e --trace off -g 'a narrow window'"
+ }
+]
