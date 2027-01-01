@@ -60,6 +60,8 @@ pub struct Sighting {
 pub struct Step {
     pub link_id: String,
     pub entry_id: String,
+    /// When the link was first seen there.
+    pub at: i64,
     pub from: Option<Sighting>,
     pub to: Sighting,
 }
@@ -392,7 +394,7 @@ pub fn entry_id(at: i64) -> String {
 pub fn record(app: &App, step: &Step, reason: Reason) -> AppResult<Move> {
     let from = step.from.as_ref();
     let row = Move {
-        at: step.to.since,
+        at: step.at,
         from: from.and_then(|from| from.channel),
         to: step.to.channel,
         from_mhz: from.map(|from| from.frequency_mhz),

@@ -823,9 +823,16 @@ fn sight(app: &App, link: &mut LinkRecord, seen: Sighting) -> AppResult<Option<S
         link.on = Some(history::again(before, seen));
         return Ok(None);
     }
+    let at = match (before, &link.last_move) {
+        // A person has put the link between two other radios. Where those
+        // were before that is not in its past.
+        (None, Some(_)) => seen.since.max(link.paired_at),
+        _ => seen.since,
+    };
     let step = Step {
         link_id: link.id.clone(),
-        entry_id: history::entry_id(seen.since),
+        entry_id: history::entry_id(at),
+        at,
         from: before.cloned(),
         to: seen.clone(),
     };

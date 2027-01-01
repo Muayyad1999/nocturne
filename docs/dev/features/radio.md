@@ -202,8 +202,10 @@ A row is written when a read shows another channel than the one before it:
 another frequency, another width, or another place in it for the control
 channel. `at` is the time of that read, so the move happened no later than
 that. A width that was not read is not a width that changed. The
-first row says where the link was first seen and has no `from`. A thousand
-rows are kept for each link, and they go with it.
+first row says where the link was first seen and has no `from`. A link that a
+person puts between two other radios goes on with such a row, which is no
+older than the naming: where those two were before is not in its past. A
+thousand rows are kept for each link, and they go with it.
 
 The channel is the master's. When only the slave can be read it is the
 slave's, as long as it is connected: a slave that is looking for its master

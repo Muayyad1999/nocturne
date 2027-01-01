@@ -632,11 +632,13 @@ async fn naming_other_ends_makes_it_a_persons_link_and_keeps_its_past() {
         ]),
         "the last read still has the old one"
     );
-    assert_eq!(
-        net.history(&made).await[..1],
-        past[..],
-        "what it was on is still known"
-    );
+    // Its master was read before all of this, and the link is between these
+    // two since now.
+    let history = net.history(&made).await;
+    assert_eq!(history[1..], past[..], "what it was on is still known");
+    assert_eq!(history[0]["at"], saved["pairing"]["at"]);
+    assert_eq!(history[0]["from_mhz"], json!(null), "and no move");
+    assert_eq!(net.links().await[0]["last_move"], history[0]);
     let audited = net.audited("radio.link.save").await;
     assert_eq!(
         (
