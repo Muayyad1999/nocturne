@@ -479,6 +479,23 @@ describe('what else is offered', () => {
     expect(title()).toContain('Version 4');
   });
 
+  it('says why a version cannot be deleted by itself, and does not offer it', async () => {
+    engine.listed = [version(4), version(3, { pinned: true }), version(2), version(1)];
+    for (const [id, label, offered] of [
+      [400, 'Delete this version (stays: it is the newest)', false],
+      [300, 'Delete this version (stays: it is pinned)', false],
+      [200, 'Delete this version…', true],
+    ] as const) {
+      act(() => root.render(null));
+      await open(`/config/history?device=d1&version=${id}`);
+      await click(host.querySelector('[aria-label="More for this version"]'));
+      const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].at(-1)!;
+      expect(entry.textContent).toBe(label);
+      await click(entry);
+      expect(document.querySelector('[role="dialog"]') !== null).toBe(offered);
+    }
+  });
+
   it('goes on comparing two versions when it was another one that was deleted', async () => {
     await open('/config/history?device=d1&version=400&against=300');
     await click(host.querySelector('[aria-label="Actions for these versions"]'));

@@ -100,8 +100,13 @@ below.
   recorded as a person looking, and the detection rules count those records. A
   text on screen does not change by a backup somewhere, so what was revealed is
   refreshed only when the device it is from has another configuration
-  (`revealed` in `data.ts`). And what is typed into the search meanwhile may be
+  (`revealed` in `data.ts`). Setting an intended configuration therefore reads
+  again only that and the drift. And what is typed into the search meanwhile may be
   a secret: it does not go into the address.
+* **The last answer stands in only for its own question.** While a comparison
+  is asked for anew the one before stays in sight, dimmed, when it is about the
+  same two devices (`standsIn` in `data.ts`): never under another device's name,
+  and never with the secrets somebody has just asked to hide.
 * **A pin says why, in the words of whoever set it.** *Pin…* asks for one line;
   *Unpin* takes off only the reasons people gave and can put them back. The pin
   of a change is another one: shown as the change's name, and taken off from

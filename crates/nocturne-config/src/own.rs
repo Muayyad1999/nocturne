@@ -502,6 +502,14 @@ mod tests {
             identity(&["SW2"], &["10.0.10.2/16"]),
         );
         assert_eq!((left.len(), own.len()), (2, 0));
+        // And where the line does not say the mask, and both networks begin alike.
+        let (left, own) = compared(
+            "logging source-address 10.0.0.1\n",
+            "logging source-address 10.0.0.2\n",
+            identity(&["SW1"], &["10.0.0.1/24"]),
+            identity(&["SW2"], &["10.0.0.2/16"]),
+        );
+        assert_eq!((left.len(), own.len()), (2, 0));
     }
 
     #[test]

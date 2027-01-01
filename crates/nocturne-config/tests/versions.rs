@@ -906,6 +906,20 @@ async fn the_unsaved_lines_can_be_seen_and_are_as_many_as_were_counted() {
             assert_eq!(text[no as usize - 1], line["text"].as_str().unwrap());
         }
     }
+
+    // What is asked for beside it is refused, and not passed over in silence.
+    for ask in [
+        json!({"unsaved": true, "a": 1, "b": 2}),
+        json!({"unsaved": true, "device_id": device, "a": 1, "b": 2}),
+        json!({"unsaved": true, "device_id": device, "kind": "startup"}),
+    ] {
+        let err = lab
+            .app
+            .rpc("config.diff", ask)
+            .await
+            .expect_err("only one device has unsaved lines");
+        assert_eq!(err.code, "invalid");
+    }
 }
 
 #[tokio::test]
@@ -1023,13 +1037,6 @@ async fn unsaved_lines_that_cannot_be_known_are_refused_with_the_reason() {
         .await
         .expect_err("there is no startup configuration");
     assert!(err.message.contains("startup-config"), "{err}");
-
-    let err = lab
-        .app
-        .rpc("config.diff", json!({"unsaved": true, "a": 1, "b": 2}))
-        .await
-        .expect_err("two versions have no unsaved lines");
-    assert_eq!(err.code, "invalid");
 }
 
 // ------------------------------------------------------------- two devices
@@ -1133,6 +1140,7 @@ async fn a_pinned_version_says_why() {
         .expect_err("a pin needs its reason");
     assert_eq!(refused.code, "invalid");
 
+    let mut events = Events::new(&lab.app);
     for reason in ["before the core\n swap", "the audit asks for it"] {
         rpc(
             &lab.app,
@@ -1141,6 +1149,11 @@ async fn a_pinned_version_says_why() {
         )
         .await;
     }
+    // Whoever else has the history open hears of it.
+    assert_eq!(
+        events.of("config.pinned").first(),
+        Some(&json!({"version_id": first, "device_id": device, "pinned": true}))
+    );
     let pinned = &history(&lab.app, &device, "running").await[1];
     assert_eq!(pinned["pinned"], true);
     assert_eq!(

@@ -8,7 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigVersion, Coverage } from '@/api/types/config';
+import type { ConfigVersion, Coverage, UnsavedReport } from '@/api/types/config';
 import ConfigPage from './index';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,7 +37,34 @@ const COVERAGE: Coverage[] = [
     saves_itself: false,
     running: { version_id: 300, number: 3, versions: 3, fetched_at: 1, lines: 2, sha256: 'x' },
   },
+  {
+    device_id: 'd2',
+    name: 'SW2',
+    profile: 'cisco_ios',
+    lab: false,
+    versions: 1,
+    saves_itself: false,
+    running: { version_id: 900, number: 1, versions: 1, fetched_at: 1, lines: 2, sha256: 'y' },
+  },
 ];
+/** What SW2 has not saved. */
+const UNSAVED: UnsavedReport = {
+  devices: [
+    {
+      device_id: 'd2',
+      name: 'SW2',
+      lab: false,
+      running_version_id: 900,
+      startup_version_id: 901,
+      added: 2,
+      removed: 0,
+      fetched_at: 1,
+    },
+  ],
+  saved: 1,
+  not_comparable: [],
+  saves_itself: 0,
+};
 
 vi.mock('./methods', () => ({ useMethods: () => ['config.devices'] }));
 vi.mock('./ConfigView', () => ({ default: () => <div /> }));
@@ -46,7 +73,9 @@ vi.mock('./data', () => {
   const mutation = () => ({ isPending: false, mutate: () => undefined });
   return {
     useCoverage: () => ({ ...idle, data: COVERAGE }),
-    useUnsaved: () => ({ ...idle, data: undefined }),
+    useUnsaved: () => ({ ...idle, data: UNSAVED }),
+    useUnsavedLines: () => ({ ...idle, isPending: true, data: undefined }),
+    useCompare: () => ({ ...idle, isPending: true, data: undefined }),
     useBackup: () => ({ starting: false, running: false, job: null, start: () => undefined }),
     useRefreshAfterBackups: () => undefined,
     useHistory: () => ({ ...idle, data: { pages: [VERSIONS] }, hasNextPage: false, isFetchingNextPage: false }),
@@ -155,5 +184,27 @@ describe('the address of the page', () => {
     await open('/config/history?device=d1&version=200&against=100&q=vlan');
     await act(async () => button('Intended').click());
     expect(at()).toEqual({ path: '/config/intended', device: 'd1', q: 'vlan' });
+  });
+});
+
+describe('the list of devices', () => {
+  const choose = (name: string) => {
+    const row = [...host.querySelectorAll('tbody tr')].find((entry) => entry.textContent?.includes(name))!;
+    return act(async () => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  };
+
+  it('leads to the comparison of the two that were chosen', async () => {
+    await open('/config/backups');
+    await choose('SW1');
+    expect(host.querySelector('[data-testid="compare-pair"]')).toBeNull();
+    await choose('SW2');
+    await act(async () => button('Compare SW1 with SW2').click());
+    expect(at()).toEqual({ path: '/config/history', device: 'd1', view: 'device', with: 'd2' });
+  });
+
+  it('leads from a device that has not saved to the lines it has not saved', async () => {
+    await open('/config/backups');
+    await act(async () => button('Show the unsaved lines of SW2').click());
+    expect(at()).toEqual({ path: '/config/history', device: 'd2', view: 'unsaved' });
   });
 });
