@@ -398,6 +398,22 @@ async fn a_locked_vault_is_not_the_devices_failure_and_opening_it_is_enough() {
     let id = harness
         .snmp_device("SW1", "10.0.0.1", switch(&[CAMERA]))
         .await;
+    // Its agent is asked with a user name alone, which is no secret.
+    let open = harness
+        .snmp_device("SW2", "10.0.0.2", switch(&[CAMERA]))
+        .await;
+    let by_name = harness
+        .rpc(
+            "credentials.create",
+            json!({"name": "by name", "snmp_version": "3", "snmp_user": "monitor"}),
+        )
+        .await;
+    harness
+        .rpc(
+            "devices.update",
+            json!({"id": open, "monitor": {"snmp": true, "snmp_credential_id": by_name["id"]}}),
+        )
+        .await;
     harness
         .rpc("vault.set_password", json!({"new": "correct horse"}))
         .await;
@@ -411,6 +427,7 @@ async fn a_locked_vault_is_not_the_devices_failure_and_opening_it_is_enough() {
         [],
         "nobody asked the switch anything"
     );
+    assert_eq!(stored(&harness, &open), Some(vec![CAMERA.to_string()]));
 
     harness
         .rpc("vault.unlock", json!({"password": "correct horse"}))
