@@ -1,0 +1,65 @@
+[
+ {
+  "name": "a list read before somebody wrote is not read again",
+  "file": "crates/nocturne-places/src/read/make.rs",
+  "old": "    if base.records.step == sheet.step {\n",
+  "new": "    if base.records.step >= sheet.step {\n",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "a stopped row stays among those that are written",
+  "file": "crates/nocturne-places/src/read/make.rs",
+  "old": "        without.extend(stopped);\n",
+  "new": "        without.extend(stopped);\n        hear(reading, Some(&applied));\n        return Ok((sheet, Some(applied)));\n",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "an hour never ends",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "    pub fn get(&self, who: &Who, id: &str) -> AppResult<Waiting> {\n        let now = now_ms();",
+  "new": "    pub fn get(&self, who: &Who, id: &str) -> AppResult<Waiting> {\n        let now = 0;",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "a login of a step that failed stays",
+  "file": "crates/nocturne-places/src/door/mod.rs",
+  "old": "    logins::unmake(app, &made);\n",
+  "new": "    drop(made);\n",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "a login that is there is made again",
+  "file": "crates/nocturne-places/src/read/make.rs",
+  "old": "                Ok(if logins.has(login, &held.text) {",
+  "new": "                Ok(if logins.has(login, &held.text) && login.is_empty() {",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "every camera gets a login of its own",
+  "file": "crates/nocturne-places/src/read/logins.rs",
+  "old": "            all.entry((login.clone().unwrap_or_default(), held.text.as_str()))",
+  "new": "            all.entry((format!(\"{}{of}\", login.clone().unwrap_or_default()), held.text.as_str()))",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "what somebody typed into a password cell is answered",
+  "file": "crates/nocturne-places/src/read/mod.rs",
+  "old": "        !held.contains(&cell.column)\n            && ",
+  "new": "        (!held.is_empty() || held.is_empty())\n            && ",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "a row that hangs on one left out is written without it",
+  "file": "crates/nocturne-places/src/door/shelf.rs",
+  "old": "            if let Some(gone) = row.rows.iter().find(|needed| leave.contains(needed)) {",
+  "new": "            if let Some(gone) = row.rows.iter().find(|needed| leave.contains(needed) && leave.contains(n)) {",
+  "test": "cargo test -p nocturne-places --test places read::"
+ },
+ {
+  "name": "what was said of a column is not remembered",
+  "file": "crates/nocturne-places/src/read/mod.rs",
+  "old": "    if paper.choices.columns.is_empty() {\n        return;",
+  "new": "    if !paper.choices.columns.is_empty() {\n        return;",
+  "test": "cargo test -p nocturne-places --test places read::"
+ }
+]
