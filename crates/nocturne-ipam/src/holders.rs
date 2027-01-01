@@ -25,9 +25,9 @@ use nocturne_app::AppResult;
 use nocturne_app::store::Store;
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 
-use crate::db;
 use crate::model::{Observation, ObservationKind};
 use crate::net::{self, Addr, Net};
+use crate::{collected, db};
 
 pub const MINUTE_MS: i64 = 60_000;
 pub const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -148,6 +148,12 @@ fn carry_over(tx: &Connection) -> rusqlite::Result<()> {
         let read_at = newest[&(sighting.device_id.clone(), sighting.kind)];
         if looked.insert((sighting.device_id.clone(), sighting.kind)) {
             note_look(tx, &seen_from, sighting.kind.as_str(), read_at)?;
+        }
+        // That version took an entry nobody had answered on for a holder.
+        if sighting.kind == ObservationKind::Arp
+            && collected::mac_that_answered(sighting.mac.as_deref().unwrap_or_default()).is_none()
+        {
+            continue;
         }
         let mac = bare(sighting.mac.as_deref());
         let watch = watch_id(tx, &seen_from, sighting.kind.as_str(), &sighting.interface)?;
@@ -1289,8 +1295,12 @@ mod tests {
             first_seen: hour(1),
             ..entry(&DS1, "10.10.10.2", "00:1b:21:aa:00:00", hour(48))
         };
-        let store = older_version(&[sold, gone, own]);
+        // Nobody had answered on this one, and it was kept as a holder.
+        let nobody = entry(&DS1, "10.10.10.70", "00:00:00:00:00:00", hour(48));
+        let store = older_version(&[sold, gone, own, nobody]);
         db::init(&store).unwrap();
+        let kept = stays_of(&store, "", &net::addr("10.10.10.70").unwrap()).unwrap();
+        assert_eq!(kept, []);
 
         let kept = stays_of(&store, "", &net::addr("10.10.10.102").unwrap()).unwrap();
         assert_eq!(kept.len(), 2, "{kept:#?}");

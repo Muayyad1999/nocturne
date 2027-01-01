@@ -207,6 +207,19 @@ fn age_of(text: &str) -> Age {
     Age::Ago(ago)
 }
 
+/// The MAC of an ARP entry, when somebody answered.
+///
+/// An entry nobody answered on is not a sighting, however a table says so: with
+/// nothing, with a word (`Incomplete`) or with zeros. Nor is the MAC of a group
+/// of machines (broadcast, multicast) anybody's. Each of them would be the
+/// second holder of an address that has one.
+pub fn mac_that_answered(text: &str) -> Option<String> {
+    nocturne_tools::mac::info(text)
+        .ok()
+        .filter(|mac| !mac.is_multicast && mac.bare != "000000000000")
+        .map(|mac| mac.colon)
+}
+
 fn from_arp(
     device: &DeviceInfo,
     entry: &ArpEntry,
@@ -217,14 +230,7 @@ fn from_arp(
     if is_uninteresting(address.family, address.value) {
         return None;
     }
-    // An entry nothing answered on is not a sighting, however a table says so:
-    // with nothing, with a word (`Incomplete`) or with zeros. Nor is the MAC
-    // of a group of machines (broadcast, multicast) anybody's. Each of them
-    // would be the second holder of an address that has one.
-    let mac = nocturne_tools::mac::info(&entry.mac)
-        .ok()
-        .filter(|mac| !mac.is_multicast && mac.bare != "000000000000")?
-        .colon;
+    let mac = mac_that_answered(&entry.mac)?;
     let age = age_of(&entry.age);
     Some(Observation {
         ip: address.text,
