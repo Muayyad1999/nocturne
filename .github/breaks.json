@@ -1,0 +1,65 @@
+[
+ {
+  "name": "the whole picture is waited for without end",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "waits.then(|| self.waiting + WHOLE)",
+  "new": "(waits && false).then(|| self.waiting + WHOLE)",
+  "test": "cargo test -p nocturne-video --lib -- nothing_is_shown_before_a_whole_picture"
+ },
+ {
+  "name": "pictures of the old place come after a jump",
+  "file": "crates/nocturne-video/src/rtsp/reader.rs",
+  "old": "            if self.over == Some(replay.asked_by) {\n                return Ok(());\n            }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- what_was_asked_for_before_the_jump"
+ },
+ {
+  "name": "speaking without asking the camera",
+  "file": "crates/nocturne-video/src/rtsp/session.rs",
+  "old": "            None => Err(no_talk()),\n        }\n    }",
+  "new": "            None => Ok(()),\n        }\n    }",
+  "test": "cargo test -p nocturne-video --lib -- what_is_said_arrives"
+ },
+ {
+  "name": "a set changed between pictures is forgotten",
+  "file": "crates/nocturne-video/src/pictures.rs",
+  "old": "} else if !open.changed.is_empty() {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-video --lib -- a_set_that_changes_between"
+ },
+ {
+  "name": "B slices are not noticed",
+  "file": "crates/nocturne-video/src/h264.rs",
+  "old": "between: slice == Some(1),",
+  "new": "between: false,",
+  "test": "cargo test -p nocturne-video --lib -- a_picture_shown_before_its_predecessor"
+ },
+ {
+  "name": "half a piece is kept",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "let behind = offset.checked_add(size).filter(|&behind| behind <= end)?;",
+  "new": "let behind = offset.checked_add(size)?;",
+  "test": "cargo test -p nocturne-video --lib -- a_piece_that_claims_more"
+ },
+ {
+  "name": "the index forgets how long the last picture stands",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "lengths.add(1, sample.length.saturating_add(hole));",
+  "new": "lengths.add(1, sample.length);",
+  "test": "cargo test -p nocturne-video --lib -- sound_stands_where"
+ },
+ {
+  "name": "the film forgets its first hole of sound",
+  "file": "crates/nocturne-video/src/mp4/index.rs",
+  "old": "late: film(begins.max(0) as u64),",
+  "new": "late: 0,",
+  "test": "cargo test -p nocturne-video --lib -- sound_stands_where"
+ },
+ {
+  "name": "dav: the count does not run over",
+  "file": "crates/nocturne-video/src/dav.rs",
+  "old": "let counted = counted + (dates - counted + 32_768).div_euclid(65_536) * 65_536;",
+  "new": "",
+  "test": "cargo test -p nocturne-video --lib -- a_count_that_runs_over"
+ }
+]
