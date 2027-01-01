@@ -12,6 +12,7 @@
 mod answer;
 mod helper;
 pub(crate) mod icmp;
+mod refused;
 mod route;
 mod socket;
 mod system;
@@ -25,6 +26,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
 use self::icmp::Family;
+use self::refused::Refused;
 use self::socket::{RawEndpoint, SocketKind};
 use self::system::SystemPing;
 use crate::util::{round3, summarize};
@@ -93,15 +95,6 @@ where
         }
     }
     None
-}
-
-/// What one way could only half tell, settled by `program`: its reply shows that there was one.
-/// Anything else it says is no more than is known already.
-async fn settled(
-    unclear: ProbeError,
-    program: impl Future<Output = Result<PingReply, ProbeError>>,
-) -> Result<PingReply, ProbeError> {
-    program.await.map_err(|_| unclear)
 }
 
 /// Options of [`Pinger::echo`].
@@ -216,6 +209,7 @@ struct Inner {
     raw_v4: Mutex<Option<Arc<RawEndpoint>>>,
     raw_v6: Mutex<Option<Arc<RawEndpoint>>>,
     system: SystemPing,
+    refused: Refused,
 }
 
 impl Pinger {
@@ -242,6 +236,7 @@ impl Pinger {
                 raw_v4: Mutex::new(None),
                 raw_v6: Mutex::new(None),
                 system: SystemPing::new(),
+                refused: Refused::default(),
             }),
         }
     }
@@ -302,16 +297,25 @@ impl Pinger {
             }
         })
         .await;
+        let Inner {
+            system, refused, ..
+        } = &*self.inner;
         match answered {
-            Some(Ok(reply)) => Ok(reply),
-            Some(Err(EchoError::Probe(error))) => Err(error),
+            Some(Ok(reply)) => {
+                refused.forget(echo);
+                Ok(reply)
+            }
+            Some(Err(EchoError::Probe(error))) => {
+                refused.forget(echo);
+                Err(error)
+            }
             // With all of the time once more, not with what is left of it: a reply that was on its
             // way for most of that time takes as long again. An echo that was not sent is known at
             // once, so nobody waits twice for that.
             Some(Err(EchoError::Unclear(error))) => {
-                settled(error, self.inner.system.echo(echo)).await
+                refused.settled(echo, error, system.echo(echo)).await
             }
-            Some(Err(EchoError::Denied)) | None => self.inner.system.echo(echo).await,
+            Some(Err(EchoError::Denied)) | None => system.echo(echo).await,
         }
     }
 
@@ -661,27 +665,6 @@ mod tests {
         let (result, asked) = ask(&[Err(EchoError::Denied), Err(EchoError::Denied)]).await;
         assert!(result.is_none(), "{result:?}");
         assert_eq!(asked.len(), 2);
-    }
-
-    #[tokio::test]
-    async fn a_reply_windows_calls_a_failure_is_still_a_reply() {
-        let refused = || ProbeError::Permission("general failure".into());
-        let reply = PingReply {
-            rtt_ms: 1.0,
-            ttl: Some(61),
-            bytes: 240,
-        };
-        let answered = settled(refused(), async { Ok(reply.clone()) }).await;
-        assert_eq!(answered.unwrap(), reply);
-        // The program knows no more, or is not there to be asked: what is known already stays.
-        for no_help in [ProbeError::Timeout, ProbeError::unsupported("no program")] {
-            let answered = settled(refused(), async { Err(no_help) }).await;
-            assert_eq!(
-                answered.unwrap_err().to_string(),
-                refused().to_string(),
-                "the reason of the way that was asked first"
-            );
-        }
     }
 
     #[tokio::test]

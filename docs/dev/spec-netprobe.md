@@ -348,7 +348,10 @@ Every options struct implements `Default` with the defaults noted and is `#[serd
     prohibited"); how large a packet would have passed; the size of an IPv6 reply that is not the size of
     the request. It has one number ("general failure") for an echo it did not send and for an answer with
     more data than was sent, as devices give that pad their packets: so, where there is a way to the address,
-    its program is asked as well, and only a reply it tells of counts. Its program, in IPv6, names the target
+    its program is asked as well, with the whole waiting time once more, and only a reply it tells of
+    counts. Where the program could not send the echo either, it is not asked about that address again for
+    five minutes (`ping/refused.rs`), or until an echo gets out: behind a firewall that refuses all echoes it
+    would otherwise be started for every echo of every watched device. Its program, in IPv6, names the target
     in the place of the router or nobody: there nobody is named. In another language than English the
     sentence of `ping.exe` stays as it is, but it is never taken for silence: the program has to have waited
     for the whole time before that is said.
