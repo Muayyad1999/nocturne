@@ -1,0 +1,72 @@
+[
+ {
+  "name": "a device of unknown type is told to wait where no type reads radios",
+  "file": "crates/nocturne-radio/src/air.rs",
+  "old": "if !device.has_cli || self.radio_types.is_empty() {",
+  "new": "if !device.has_cli {",
+  "test": "cargo test -p nocturne-suite --test radio"
+ },
+ {
+  "name": "a failed reading is not kept",
+  "file": "crates/nocturne-radio/src/refresh.rs",
+  "old": "            hub.failed(&device.device_id, failure);\n",
+  "new": "            let _ = (&hub, failure);\n",
+  "test": "cargo test -p nocturne-suite --test radio"
+ },
+ {
+  "name": "stored links are not taken in at the start",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "            for link in links {\n                self.stored",
+  "new": "            for link in links.into_iter().skip(1) {\n                self.stored",
+  "test": "cargo test -p nocturne-suite --test radio"
+ },
+ {
+  "name": "a device type that is saved is not noticed",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "\"profiles.changed\" => self.types = true,",
+  "new": "\"profiles.changed\" => self.types |= false,",
+  "test": "cargo test -p nocturne-suite --test radio"
+ },
+ {
+  "name": "the collector does not ask whether a command is a read when a type is loaded",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "    } else if let Some(verdict) = policy.and_then(|policy| radio::judge(policy, profile, step)) {",
+  "new": "    } else if let Some(verdict) = policy.and_then(|policy| radio::judge(policy, profile, step)).filter(|it| it.reason.is_empty()) {",
+  "test": "cargo test -p nocturne-suite --test radio"
+ },
+ {
+  "name": "a MikroTik scan counts as a read",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "    - '^(?:\\?|quit|exit)\\s*$'\n  dangerous:",
+  "new": "    - '^(?:\\?|quit|exit)\\s*$'\n    - '^/interface wireless scan'\n  dangerous:",
+  "test": "cargo test -p nocturne-suite --test radio -- no_reading_can_start_a_scan"
+ },
+ {
+  "name": "a filter nobody can see hides links",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "const control = plans ? oneOf(search.get('control'), CONTROLS) : undefined;",
+  "new": "const control = oneOf(search.get('control'), CONTROLS);",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "states are offered that no link can be in",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "(plans ? STATES : STATES_OF_READING)",
+  "new": "(plans ? STATES : STATES)",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a reading is offered though no device would be asked",
+  "file": "ui/src/pages/monitoring/radio/coverage.ts",
+  "old": "device.state !== 'unsupported' && !typeUnknown(device)",
+  "new": "device.state !== 'unsupported'",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/"
+ },
+ {
+  "name": "the page sends nobody to what is not known of a device",
+  "file": "ui/src/pages/monitoring/radio/coverage.ts",
+  "old": "if (unknown > 0 && counts.held === 0 && unknown === counts.never) {",
+  "new": "if (unknown > 99 && counts.held === 0 && unknown === counts.never) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/coverage.test.ts"
+ }
+]
