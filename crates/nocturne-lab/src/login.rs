@@ -1,7 +1,7 @@
 //! The login of a designed lab.
 //!
 //! The configurations of a design ask for a login, and its passwords are
-//! placeholders: whoever deploys the design puts his own in their place. A lab
+//! placeholders: whoever deploys the design puts real ones in their place. A lab
 //! made of it has devices to log in to now. Left with the placeholders they
 //! would all have a password that is printed in the design's own document, and
 //! nobody would find them ready to work with. So the lab gets a password of
