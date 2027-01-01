@@ -1,0 +1,226 @@
+[
+ {
+  "name": "film until midnight",
+  "file": "crates/nocturne-onvif/src/film.rs",
+  "old": "add(start, now);",
+  "new": "add(start, to.max(now));",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "a profile of metadata is a stream",
+  "file": "crates/nocturne-onvif/src/media.rs",
+  "old": "profile.encoder.is_some() || profile.lens.is_some() || profile.picture.is_some()",
+  "new": "profile.encoder.is_some() || !profile.token.is_empty()",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "a dead line tells a dome",
+  "file": "crates/nocturne-onvif/src/ptz.rs",
+  "old": "Err(Failure::Absent(_) | Failure::NotAllowed { .. }) => {\n                Ok(dome",
+  "new": "Err(Failure::Absent(_) | Failure::NoAnswer(_) | Failure::NotAllowed { .. }) => {\n                Ok(dome",
+  "test": "cargo test -p nocturne-onvif --test steering"
+ },
+ {
+  "name": "a login in the store",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "Some(address) if address.had_login() => address.open(),",
+  "new": "Some(address) if address.had_login() && address.port() == 1 => address.open(),",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "our password in a mark of theirs",
+  "file": "crates/nocturne-onvif/src/answer.rs",
+  "old": "    pub(crate) fn without_secrets(&self, text: &str) -> String {\n        self.secrets.out_of(text)",
+  "new": "    pub(crate) fn without_secrets(&self, text: &str) -> String {\n        text.to_owned()",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "a clock excuses for ever",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": "std::mem::replace(&mut self.state().excused, true)",
+  "new": "std::mem::replace(&mut self.state().excused, false)",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "pull points are kept for ever",
+  "file": "crates/nocturne-onvif/src/session.rs",
+  "old": ".count() >= PULL_POINTS",
+  "new": ".count() >= PULL_POINTS * 1000",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "the other interface",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": ".chain(&reached.also)\n        .find(|known|",
+  "new": ".chain(&Vec::new())\n        .find(|known|",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "name servers of DHCP are typed in",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": "let by_dhcp = servers.is_empty() && dhcp;",
+  "new": "let by_dhcp = servers.len() == 9 && dhcp;",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the third name server is gone",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": ".flatten().chain(typed).collect()",
+  "new": ".flatten().chain(typed.take(0)).collect()",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "no way back from the new network",
+  "file": "crates/nocturne-onvif/src/setup/address.rs",
+  "old": "let places = [now.zip(main.prefix), address.zip(prefix)];",
+  "new": "let places = [now.zip(main.prefix), now.zip(main.prefix)];",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "summer time needs a rule",
+  "file": "crates/nocturne-onvif/src/setup/time.rs",
+  "old": "(enabled && before.summer.is_none() && !none)",
+  "new": "(enabled && before.summer.is_none())",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the time server of DHCP is lost",
+  "file": "crates/nocturne-onvif/src/setup/time.rs",
+  "old": "entry.is_none() && more.is_empty() && to_server",
+  "new": "entry.is_none() && more.len() == 9 && to_server",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "off has a word",
+  "file": "crates/nocturne-onvif/src/setup/network.rs",
+  "old": "found.tell(\"kind\", enabled.then_some(kind));",
+  "new": "found.tell(\"kind\", kind);",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "another strength turns a switch",
+  "file": "crates/nocturne-onvif/src/setup/image.rs",
+  "old": "if mode != before {",
+  "new": "if mode != before || is.said(\"Brightness\").is_some() {",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "marks for letters are written back",
+  "file": "crates/nocturne-onvif/src/setup/mod.rs",
+  "old": "if request.shown().contains('\\u{fffd}') {",
+  "new": "if request.shown().contains(\"\\u{fffd}never\") {",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "the newer codec keeps its rhythm",
+  "file": "crates/nocturne-onvif/src/setup/video.rs",
+  "old": "for codec in [\"H264\", \"H265\", \"MPEG4\"] {",
+  "new": "for codec in [\"H264\", \"MPEG4\"] {",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a number that is none is one",
+  "file": "crates/nocturne-onvif/src/media.rs",
+  "old": ".filter(|number: &f64| number.is_finite())",
+  "new": ".filter(|number: &f64| !number.is_subnormal())",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "a chunk may be longer than it says",
+  "file": "crates/nocturne-onvif/src/http.rs",
+  "old": "if !self.line().await?.is_empty() {",
+  "new": "if self.line().await?.len() > 900 {",
+  "test": "cargo test -p nocturne-onvif --test http"
+ },
+ {
+  "name": "basic before digest",
+  "file": "crates/nocturne-onvif/src/contact.rs",
+  "old": "    if offers(\"digest\") {\n        Wants::Digest\n    } else if offers(\"basic\") {\n        Wants::Basic",
+  "new": "    if offers(\"basic\") {\n        Wants::Basic\n    } else if offers(\"digest\") {\n        Wants::Digest",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "a redirect to a stranger is his other door",
+  "file": "crates/nocturne-onvif/src/contact.rs",
+  "old": "    Some(if address.is_own(reached) {\n        Failure::Moved",
+  "new": "    Some(if address.port() > 0 {\n        Failure::Moved",
+  "test": "cargo test -p nocturne-onvif --test session"
+ },
+ {
+  "name": "base64 hides a password",
+  "file": "crates/nocturne-onvif/src/secrets.rs",
+  "old": "        if to < from + 4 {",
+  "new": "        if to < from + 4000 {",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "a triangle is a rectangle",
+  "file": "crates/nocturne-onvif/src/setup/masks.rs",
+  "old": "        && points.iter().all(|p| corners.iter().any(|c| is_at(p, c)));",
+  "new": "        && points.len() > 3;",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "one account too many",
+  "file": "crates/nocturne-onvif/src/device.rs",
+  "old": "&& accounts.len() >= most as usize",
+  "new": "&& accounts.len() > most as usize",
+  "test": "cargo test -p nocturne-onvif --test accounts"
+ },
+ {
+  "name": "an event of one of two lenses",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "(true, 1) => self.lenses",
+  "new": "(true, _) => self.lenses",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "asked when it has ended",
+  "file": "crates/nocturne-onvif/src/events.rs",
+  "old": "WAIT.min(left(listening) / 2)",
+  "new": "WAIT.min(left(listening) * 2)",
+  "test": "cargo test -p nocturne-onvif --test events"
+ },
+ {
+  "name": "no room is no reason",
+  "file": "crates/nocturne-onvif/src/setup/overlay.rs",
+  "old": "                && count >= most",
+  "new": "                && count > most + 99",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ },
+ {
+  "name": "to the left as fast as to the right",
+  "file": "crates/nocturne-onvif/src/ptz.rs",
+  "old": "        -speed * scale.min\n",
+  "new": "        speed * scale.max\n",
+  "test": "cargo test -p nocturne-onvif --test steering"
+ },
+ {
+  "name": "a reason by its code alone",
+  "file": "crates/nocturne-onvif/src/fault.rs",
+  "old": "|| [\"not authorized\", \"unauthorized\", \"authentication failed\"]",
+  "new": "|| [\"not authorized at all\"]",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "half a rule is a rule",
+  "file": "crates/nocturne-onvif/src/analytics.rs",
+  "old": "kind: kind.rsplit(':').next().unwrap_or(kind).to_owned(),",
+  "new": "kind: kind.to_owned(),",
+  "test": "cargo test -p nocturne-onvif --test looking"
+ },
+ {
+  "name": "summer time the other way round",
+  "file": "crates/nocturne-onvif/src/clock.rs",
+  "old": "-offset(&mut rest)? - offset_min",
+  "new": "offset(&mut rest)? - offset_min",
+  "test": "cargo test -p nocturne-onvif --test answers"
+ },
+ {
+  "name": "turned by itself is upright",
+  "file": "crates/nocturne-onvif/src/setup/turn.rs",
+  "old": "        _ => return None,\n    };\n    Some((degrees",
+  "new": "        _ => 0,\n    };\n    Some((degrees",
+  "test": "cargo test -p nocturne-onvif --test setup"
+ }
+]
