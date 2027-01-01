@@ -417,6 +417,9 @@ are refused while somebody can still do something about it (`src/typed.rs`):
   configuration. Of an undo, which nobody can edit, a command that cannot be
   typed is left out and named in a warning, and the risk is at least
   `medium`; if nothing would be left, the undo is refused.
+* A rollback that is worked out from what the device holds, after a change that
+  stopped half way, leaves such a command out as well: the others are sent, a
+  failed `rollback` step names it, and the device does not count as rolled back.
 * `changes.approve`, `changes.apply` and `changes.assistant_apply` refuse a
   stored plan with a line (rollback included) that cannot be typed:
   `conflict`, "Plan … again". Plans are kept, and one may be older than this
