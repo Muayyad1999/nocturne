@@ -360,6 +360,8 @@ mod tests {
     async fn video_alone_makes_no_camera_of_a_server() {
         let lab = lab(builder(), &["R1"]).await;
         let server = ssh_server("127.0.0.1:0".parse().unwrap(), lab.fake("R1")).await;
+        // It serves video, and something listens where recorders do as well:
+        // possible, and no more than that.
         shows(
             &lab,
             &[
@@ -368,10 +370,19 @@ mod tests {
                     554,
                     "RTSP/1.0 200 OK\r\nCSeq: 1\r\nServer: GStreamer RTSP server\r\n\r\n",
                 ),
+                (34567, ""),
             ],
         );
         let id = of_no_type(&lab, server.local_addr().port()).await;
         assert_eq!(test(&lab, &id).await["ok"], true);
+        let device = crate::inventory::find(&lab.app, &id).unwrap();
+        let contact = before_signing_in(&lab.app, &device).await.unwrap().unwrap();
+        let kind = &contact.identity.kind;
+        assert!(
+            kind.values().iter().any(|kind| kind == "camera"),
+            "{kind:?}"
+        );
+        assert_eq!(kind.word, Word::Possible);
         server.shutdown().await;
     }
 

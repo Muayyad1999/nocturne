@@ -50,6 +50,8 @@ nix = { version = "0.31.3", default-features = false, features = ["socket", "net
 [dev-dependencies]
 pretty_assertions.workspace = true
 tempfile.workspace = true
+# A clock that is stopped, for what waits by the second.
+tokio = { workspace = true, features = ["test-util"] }
 # Generates the self-signed and expired certificates of the TLS / HTTPS loopback tests.
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 
