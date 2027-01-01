@@ -136,21 +136,12 @@ Clippy clean with `-D warnings`, `cargo fmt --check` clean, no `unsafe`.
   transcript handling; features do not link, so `redact.rs` is a third copy
   of the construction (not of any rule). It belongs in the core — which
   already depends on `nocturne-ai` and owns the profiles and the vault — as
-  one function all three would call. Until then, what is here differs from
-  a chat's redactor in three deliberate ways, each found by a test on a real
-  session of the fake device:
-  - a device type's pattern is applied **one line at a time**. On a whole
-    transcript `linux.yaml`'s pattern for `password: value` reads the
-    device's `Password:` prompt, crosses the line break and takes `SW1#show`
-    for the password;
-  - a **placeholder is never cut in two**. The engine applies its rules in
-    sequence to the same text, and the same pattern finds `secret: value`
-    inside `<secret:1>`, leaving `<secret:<secret:2>` (and a table entry
-    `"1>"`). Placeholders are set aside while rules run, and a pattern that
-    can match inside one gets a pass of its own;
-  - what follows a prompt or a session log's timestamp is offered to the
-    rules **as the start of a line**, because `evidence.add_text` gets text
-    that has not been through the terminal's own transcript handling.
+  one function all three would call. That a pattern is asked line by line and
+  that a placeholder is never cut in two was done here once and is done by the
+  engine now; what is still done here is to offer to the rules, **as the start
+  of a line**, what follows a prompt or a session log's timestamp, because
+  `evidence.add_text` gets text that has not been through the terminal's own
+  transcript handling.
 - **What a second reading of the redactor found, each with a test that
   failed first** (`redact.rs`, `tests/evidence.rs`):
   - a key **cut off in a session log** was left standing: every line of a

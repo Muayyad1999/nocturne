@@ -12,6 +12,7 @@ use regex::Regex;
 use super::TOKEN;
 use super::printed;
 use super::rules::{BUILTIN, Sure, WORTH_A_LOOK, is_a_variable, is_one};
+use super::shown;
 
 /// The secrets in `text`: ranges in order that do not touch each other.
 pub(super) fn find(text: &str, extra: &[&Regex]) -> Vec<Range<usize>> {
@@ -29,12 +30,16 @@ pub(super) fn find(text: &str, extra: &[&Regex]) -> Vec<Range<usize>> {
     }
     blocks::find(text, &mut found);
     printed::find(text, &mut found);
+    shown::find(text, &mut found);
     half_hidden(text, &mut found);
     settle(text, found)
 }
 
 pub(super) fn is_worth_a_look(text: &str) -> bool {
-    WORTH_A_LOOK.is_match(text) || blocks::may_be_in(text) || printed::may_be_in(text)
+    WORTH_A_LOOK.is_match(text)
+        || blocks::may_be_in(text)
+        || printed::may_be_in(text)
+        || shown::may_be_in(text)
 }
 
 /// One list out of everything that was found: in order, what overlaps made
@@ -483,6 +488,18 @@ mod blocks {
         regex(r"^[ \t]*(?:[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/]+={1,2}|[A-Za-z0-9-]+: .*)?[ \t\r]*$")
     });
 
+    /// What was left over for the last line of a key, and is no word of any kind
+    /// unless a line of a key stands above it or the end of one below.
+    static LAST_LINE: LazyLock<Regex> =
+        LazyLock::new(|| regex(r"^[ \t]*[A-Za-z0-9+/]{1,15}[ \t\r]*$"));
+
+    /// Was the line before one a key's writer filled, so that a short one can
+    /// be what was left over?
+    fn is_a_full_line(text: &str) -> bool {
+        let line = text.rsplit('\n').next().unwrap_or(text).trim();
+        line.len() >= 48 && KEY_LINE.is_match(line)
+    }
+
     /// PuTTY's key file: so many lines, then the code that seals them.
     static PUTTY: LazyLock<Regex> =
         LazyLock::new(|| regex(r"(?m)^[ \t]*Private-Lines: (\d+)[ \t]*\r?\n"));
@@ -560,7 +577,8 @@ mod blocks {
             while start > 0 {
                 let line = text[..start - 1].rfind('\n').map_or(0, |found| found + 1);
                 let content = &text[line..start - 1];
-                if content.trim().is_empty() || !KEY_LINE.is_match(content) {
+                let last = start == end.start() && LAST_LINE.is_match(content);
+                if content.trim().is_empty() || !(last || KEY_LINE.is_match(content)) {
                     break;
                 }
                 start = line;
@@ -577,7 +595,12 @@ mod blocks {
                     let mut end = super::line_end(text, begin.end());
                     while end < text.len() {
                         let next = super::line_end(text, end + 1);
-                        if !KEY_LINE.is_match(&text[end + 1..next]) {
+                        let line = &text[end + 1..next];
+                        // A window that ends with the last line of a key.
+                        let last = LAST_LINE.is_match(line)
+                            && is_a_full_line(text[begin.end()..end].trim_end())
+                            && text[next..].trim().is_empty();
+                        if !(last || KEY_LINE.is_match(line)) {
                             break;
                         }
                         end = next;

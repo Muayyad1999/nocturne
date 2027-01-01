@@ -98,6 +98,12 @@ const RULES: &[(Sure, &str)] = &[
         Line,
         r"(?:\benable (?:secret|password)(?: level \d+)?|\busername \S+ (?:password|secret)|(?:^[ \t]+(?:(?:no|undo) )?|^[+-] ?|[#>$%\]] ?|\bcommand[:=] ?|[ \t]/ )password) {T}(?P<secret>[^\s\x22][^\r\n]*)$",
     ),
+    // So may a key, a BGP password and a passphrase on IOS: each is the last
+    // thing its command takes, and the command takes the rest of the line.
+    (
+        Line,
+        r"(?:\b(?:radius|tacacs)-server (?:host \S+ )?(?:[^\n]*? )?key|\bneighbor \S+ password|\bkey-string|\bppp (?:chap|pap sent-username \S+) password|\busername \S+ privilege \d+ (?:password|secret)|\bwpa-psk ascii|{C}(?-i:key)|\bserver-private \S+ (?:[^\n]*? )?key) {T}(?P<secret>[^\s\x22][^\r\n]*)$",
+    ),
     (
         Line,
         r"(?:^|[#+>$%\]:/-] ?)[ \t]*{N}[ \t]*=[ \t]*(?P<secret>[^\s\x22'][^\r\n]*)$",
@@ -235,7 +241,7 @@ const RULES: &[(Sure, &str)] = &[
     (Number, r"\bnhrp authentication {T}{V}"),
     (
         Number,
-        r"\bconfig-key (?:(?:password-encrypt(?:ion)?|\d+) )?{V}",
+        r"\bconfig-key (?:(?:password-encrypt(?:ion)?|ascii|\d+) )?{V}",
     ),
     (Number, r"\b(?:masterip|localip) \S+ ipsec {V}"),
     (Number, r"\bfailover key {T}{V}"),
@@ -248,7 +254,7 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (
         Number,
-        r"\bcrypto key (?:import|export) \S+ (?:\S+ )?(?:exportable )?pem (?:terminal|url \S+) (?:(?:3des|des) )?{V}",
+        r"\bcrypto (?:key|ca|pki) (?:import|export) \S+ (?:\S+ )?(?:exportable )?pem (?:exportable )?(?:terminal|url \S+) (?:(?:3des|des) )?(?:password )?{T}{V}",
     ),
     (Number, r"\buser-pin {T}{V}"),
     (Word, r"\bidtoken {V}"),
@@ -269,6 +275,7 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (Number, r"\bmd5 \d+ (?:cipher|plain|simple|key) {T}{V}"),
     (Number, r"\bmd5-password (?:cipher|plain) \S+ {V}"),
+    (Number, r"\bmsdp password peer \S+ {T}{V}"),
     (
         Number,
         r"\b(?:isis|hello|lsp|area|domain|simple|login|local)[\x20\t-]password (?:{A} )?{T}{V}",
@@ -361,11 +368,11 @@ const RULES: &[(Sure, &str)] = &[
     ),
     (
         Word,
-        r#""[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community|psk|private.?key|pwd|webhook)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\.)*"?)"#,
+        r#""[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|private.?key|pwd|webhook)"[ \t]*:[ \t]*(?P<secret>"(?:[^"\\\r\n]|\\.)*"?)"#,
     ),
     (
         Word,
-        r#"\\"[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community|psk|private.?key|pwd)\\"[ \t]*:[ \t]*(?P<secret>\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?)"#,
+        r#"\\"[\w\x20.-]*(?:password|passwd|passphrase|secret|token|api.?key|community(?:.?(?:name|string))?|psk|private.?key|pwd)\\"[ \t]*:[ \t]*(?P<secret>\\"(?:[^"\\\r\n]|\\[^"\r\n])*(?:\\")?)"#,
     ),
     (
         Word,
@@ -380,7 +387,10 @@ const RULES: &[(Sure, &str)] = &[
         Word,
         r"\b[a-z][a-z0-9+.-]*://[^\s/:@<>]*:(?P<secret>[^\s/<>]+)@[\w\[({$]",
     ),
-    (Word, r#"\bmail server "[^\s:"]+:(?P<secret>[^\s"]+)@"#),
+    (
+        Word,
+        r#"\bmail[ \t-]server "?[^\s:"]+:(?P<secret>[^\s"]+)@"#,
+    ),
     (
         Word,
         r#"[?&;](?:[\w-]*(?:key|token|password|passwd|pass|pwd|secret|auth|signature))=(?P<secret>[^\s&"'<>]+)"#,
@@ -393,7 +403,7 @@ const RULES: &[(Sure, &str)] = &[
     // --- XML ---------------------------------------------------------------------------------------------
     (
         Number,
-        r"<(?:[\w-]*(?:password|passwd|passphrase|phash|secret|pwd|psk|community|community-string|pre.?shared.?key|private-key|authentication-key|auth-key)|key)>(?P<secret>[^<]+)</",
+        r"<(?:[\w-]*(?:password|passwd|passphrase|phash|secret|pwd|psk|community|community-string|pre.?shared.?key|private-key|authentication-key|auth-key|api-?key|token)|key)>(?P<secret>[^<]+)</",
     ),
     // --- files and commands of a server ----------------------------------------------------------------------
     (Anything, r"\b(?:ro|rw)community6? {V}"),
@@ -435,6 +445,24 @@ const RULES: &[(Sure, &str)] = &[
         Number,
         r"(?:\bmd5keys:|,)[0-9a-f.:]+(?:%[\w.-]+)?/\d+=(?P<secret>[^\s,]+)",
     ),
+    (
+        Number,
+        r"\bevent manager environment \S*(?:pass|pw|secret|key|token|communit)\S* {V}",
+    ),
+    (Word, r"\b(?:mysql|mariadb)\S* [^\n]*?[ \t](?-i:-p){V}"),
+    (Word, r"\bipmitool [^\n]*?(?-i:-P) {V}"),
+    (Word, r"\bredis-cli [^\n]*?(?-i:-a) {V}"),
+    (Word, r"\brequirepass {V}"),
+    (Word, r"\b(?:useradd|usermod) [^\n]*?(?-i:-p) {V}"),
+    (
+        Word,
+        r#"\bsmbclient [^\n]*?(?-i:-U) ?["']?[^\s%"']+%(?P<secret>[^\s"']+)"#,
+    ),
+    // A RouterOS container's environment: the key says what the value is.
+    (
+        Number,
+        r#"\bkey="?[\w.-]*(?:pass|pw|secret|token|key|psk)[\w.-]*"? [^\n]*?\bvalue={V}"#,
+    ),
     (Word, r"\bmachine \S+ login \S+ password {V}"),
     (Word, r"\bauth_pass {V}"),
     // pppd's secrets: who, for whom, the secret, from where.
@@ -442,6 +470,21 @@ const RULES: &[(Sure, &str)] = &[
         Number,
         r#"(?:^|[#>$%\]:/] )[ \t]*[+-]?(?:"[^"\r\n]*"|[^\s#*"]\S*) \* (?P<secret>"[^"\r\n]*"|[^\s*"]\S*) (?:\*|-|\d[\d./]*)[ \t]*$"#,
     ),
+    // --- what a device shows when it is asked -----------------------------------------------------------------------
+    (Number, r"\bkey \S+ -- text (?:\d )?{V}"),
+    (
+        Number,
+        r"\bauthentication (?:is )?(?:text|md5),? (?:key-)?string {V}",
+    ),
+    (Number, r"\bvtp password ?: ?{V}"),
+    (Anything, r"\bcommunity security-?name ?: ?{V}"),
+    (Anything, r"\buser ?: ?{V} security model ?: ?v(?:1|2c)\b"),
+    (
+        Number,
+        r"\b(?:encryption|auth|authentication|shared|secret)(?:[\x20-]secret)?[\x20-]key ?: ?{V}",
+    ),
+    (Number, r"\bauth type ?: ?\S+ key ?: ?{V}"),
+    (Anything, r"\bSNMPv(?:1|2c) (?:\{ )?C={V}"),
     // --- in a comment, a note, a message ---------------------------------------------------------------------------
     (
         Told,
@@ -494,6 +537,7 @@ const WORDS: &str = concat!(
     r"|%\^%#|%@%@|%\$%\$|%#%#|akia|asia|eyj|gh[pousr]_|github_pat|glpat|xox[abeprs]-|\bsk-|aiza",
     r"|\bbot\d|hooks\.slack|webhook|curl |wget |ldap|radtest|aead |\benc |ipsec|sap |pkcs12|\bpem\b",
     r"|aaa-server|identity=|mail server|unsupported-transceiver|syscon|mobility-manager",
+    r"|security model|event manager env|mail-server|mysql|mariadb|ipmitool|redis-cli|smbclient|useradd|usermod",
     r"|common-pw|\bpw\b|md5keys|private|shared|\beap\b|md5 |privacy-mode|session-key|community|xauth|[ \t]\*[ \t]",
 );
 
@@ -517,7 +561,7 @@ pub(super) static WORTH_A_LOOK: LazyLock<Regex> = LazyLock::new(|| {
 
 fn compile(pattern: &str) -> Result<Regex, regex::Error> {
     let begins = concat!(
-        r"(?:^[ \t]*(?:[+!#-][ \t]*)?|[#>$%\]][ \t]*|\bcommand[ \t]*[:=][ \t]*|(?:^|[ \t=(:;])\\?[\x22'`][ \t]*|[;{][ \t]*",
+        r"(?:^[ \t]*(?:[+!#-][ \t]*)?|[#>$%\]|][ \t]*|\bcommand[ \t]*[:=][ \t]*|(?:^|[ \t=(:;])\\?[\x22'`][ \t]*|[;{][ \t]*",
         r"|[ \t]/[ \t]+)(?:(?:no|do|undo|set)[ \t]+)?"
     );
     // A class of its own is written out (`[ \t]`, `[\x20;]`) and stays.
@@ -674,6 +718,7 @@ const NEVER: &[&str] = &[
     ":",
     ";",
     "-",
+    "--",
     "\\",
     "yes",
     "no",
@@ -688,6 +733,10 @@ const NEVER: &[&str] = &[
     "key-1",
     "key-2",
     "key-3",
+    // what is shown where a key would be
+    "off",
+    "configured",
+    "unset",
     "wep-40",
     "wep-104",
     "wep-128",
@@ -806,6 +855,10 @@ const WITH_MORE: &[&str] = &[
     "encrypted-key",
     "enc",
     "udp-port",
+    "peer",
+    "size",
+    "usage",
+    "data",
     "password6",
     "auth-pass",
     "priv-pass",
@@ -835,6 +888,27 @@ const TRAILERS: &[&str] = &[
     "service",
     "algorithm",
     "authentication",
+    "accounting",
+    "authorization",
+    "timeout",
+    "retransmit",
+    "port",
+    "auth-port",
+    "acct-port",
+    "vrf",
+    "oobm",
+    "dyn-authorization",
+    "time-window",
+    "single-connection",
+    "priority",
+    "weight",
+    "key-id",
+    "clearpass",
+    "tracking",
+    "cryptographic-algorithm",
+    "accept-lifetime",
+    "send-lifetime",
+    "fallback",
 ];
 
 /// The small words of a sentence: what follows a password in one.
@@ -854,6 +928,23 @@ static TALKED_ABOUT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the words compile")
 });
 
+/// Who is called `shared`, `any` or `A` has a password like everybody else.
+static SET_FOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:\b(?:username|local-user)|\bset[ \t].*[ \t](?:[\w-]*profile|user|users|client|server|group))[ \t]+[\w-]+[ \t]+[\w-]+[ \t]+$",
+    )
+    .expect("the words compile")
+});
+
+/// A command that sets a password and has said how it is written. What
+/// follows is the password, be it `enable`, `local` or `12`.
+static TYPED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:enable|username[ \t]+\S+(?:[ \t]+privilege[ \t]+\d+)?)[ \t]+(?:password|secret)[ \t]+[05-9][ \t]+$",
+    )
+    .expect("the words compile")
+});
+
 /// Where a line becomes somebody's own words.
 static OWN_WORDS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -868,6 +959,9 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
     if value.is_empty() || value.chars().all(|ch| ch == '\\' || ch == '"') {
         return false;
     }
+    if sure != Line && TYPED.is_match(before) {
+        return !is_a_variable(value);
+    }
     let digits = value.chars().all(|ch| ch.is_ascii_digit());
     if digits && value.len() < if sure == Word { 6 } else { 3 } {
         return false;
@@ -877,7 +971,7 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
             || looks_like_a_credential(value)
             || looks_made_up(value);
     }
-    if sure == Line && !is_a_sentence_of_secrets(value) {
+    if sure == Line && !is_a_sentence_of_secrets(before, value) {
         return false;
     }
     // `public-key "ssh-ed25519 …"`: what everybody may know.
@@ -890,8 +984,18 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
             "pubkey",
             "publickey",
             "public key",
+            // Of a route: `Extended Community: RT:65000:1`.
+            "extended community",
+            "extcommunity",
+            "ext-community",
+            "large community",
         ],
     ) {
+        return false;
+    }
+    // `key=DB_PASS value=…`: the name of a setting, whose value is asked for
+    // by itself.
+    if (before.ends_with("key=") || before.ends_with("key=\"")) && after.contains(" value=") {
         return false;
     }
     // `private_key="/etc/cert/host.key"`: where it lies, not what it is.
@@ -907,7 +1011,11 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
     let lower = value.to_ascii_lowercase();
     let word = lower.trim_end_matches([',', '.', ':', ';', ')', '!', '?', '"', '\'', '\\']);
     if !quoted {
-        if NEVER.contains(&word) || is_an_algorithm(word) || PROSE.contains(&word) {
+        if NEVER.contains(&word)
+            || NEVER.contains(&value)
+            || is_an_algorithm(word)
+            || PROSE.contains(&word)
+        {
             return false;
         }
         let more = !after
@@ -916,22 +1024,21 @@ pub(super) fn is_one(sure: Sure, before: &str, value: &str, quoted: bool, after:
         if more && WITH_MORE.contains(&word) {
             return false;
         }
-        if is_plain_word(value) && TALKED_ABOUT.is_match(before) {
+        if is_plain_word(value) && TALKED_ABOUT.is_match(before) && !SET_FOR.is_match(before) {
             return false;
         }
     }
     // An address is where a secret goes; a pair of numbers is the community
     // of a route.
-    value.parse::<std::net::IpAddr>().is_err()
-        && !value.split_once(':').is_some_and(|(left, right)| {
-            !left.is_empty()
-                && !right.is_empty()
-                && left.len() <= 10
-                && right.len() <= 10
-                && left
-                    .bytes()
-                    .chain(right.bytes())
-                    .all(|b| b.is_ascii_digit())
+    value.parse::<std::net::IpAddr>().is_err() && !is_of_a_route(value)
+}
+
+/// `65000:100`, and the large ones of three numbers.
+fn is_of_a_route(value: &str) -> bool {
+    let value = value.trim_matches(['<', '>', ',']);
+    value.contains(':')
+        && value.split(':').all(|number| {
+            (1..=10).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())
         })
 }
 
@@ -945,7 +1052,7 @@ pub(super) fn is_a_variable(value: &str) -> bool {
 
 /// Several words that are one password, and not a password with the rest of
 /// its command, or a sentence. One word alone is for the other rules.
-fn is_a_sentence_of_secrets(value: &str) -> bool {
+fn is_a_sentence_of_secrets(before: &str, value: &str) -> bool {
     let words: Vec<String> = value
         .split_whitespace()
         .map(str::to_ascii_lowercase)
@@ -959,6 +1066,8 @@ fn is_a_sentence_of_secrets(value: &str) -> bool {
         && !value.contains(['"', '\''])
         && !(NEVER.contains(&first) || PROSE.contains(&first) || WITH_MORE.contains(&first))
         && !is_a_type(first)
+        // `key 0a1b 7 …`: its name, how it is written, and then the key.
+        && !(rest.len() > 1 && rest[0].len() < 3 && is_a_type(&rest[0]) && ends_with_any(before.trim_end(), &["key"]))
         && !rest.iter().any(|word| {
             TRAILERS.contains(&word.as_str())
                 || word

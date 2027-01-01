@@ -43,8 +43,9 @@ CARGO_TARGET_DIR=/home/user/.cache/nocturne-target/features cargo fmt -p nocturn
   the config feature) plus the `config.secrets` patterns of `cisco_ios` and of
   `LabRecord.source_profiles`, the twin's source device types (a duplicate copies
   them; a lab file carries them beside the `LabSpec`, which the simulator's type
-  cannot hold). The config feature's construction, `realign` included, is written again from
-  the engine, because features do not link. A refused line is looked up in its whole
+  cannot hold). The config feature's construction is written again from the engine, whose
+  `redact_line_for_line` keeps a configuration as long as it was, because features do
+  not link. A refused line is looked up in its whole
   configuration redacted, not redacted alone (a key's body line is only base64), and
   the device's answer is swapped in one pass so a placeholder is never searched again.
   `redact: false` writes `labs.view_unredacted`; the detections feature counts

@@ -101,6 +101,10 @@ const COLUMNS: &[&str] = &[
     "WPA2-PRE-SHARED-KEY",
 ];
 
+/// How a setting is called whose value is a secret.
+static NAMES_A_SECRET: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)pass|pw|secret|token|key|psk|<secret:"));
+
 /// What stands in the column beside it, whose title may be as short
 /// (`AUT...` for `md5`).
 const KINDS: &[&str] = &[
@@ -136,15 +140,28 @@ pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
     }
 }
 
+/// How much of a line is read for the end of a value, and for the properties
+/// before it. Every property of a line asks, and a line of a megabyte that a
+/// device (or somebody who can make one say things) fills with the beginnings
+/// of values took minutes.
+const NEAR: usize = 4_000;
+
 fn properties(text: &str, found: &mut Vec<Range<usize>>) {
     // The line of the last one: a list of every entry is one long line, and
     // looking for its ends anew for each property would take all day.
     let (mut start, mut end) = (0, 0);
+    let mut of_an_option = false;
+    // The end of a line of which the rest is hidden already.
+    let mut settled = 0;
     for name in PROPERTY.find_iter(text) {
         let value = name.end();
+        if name.start() < settled {
+            continue;
+        }
         if name.start() >= end {
             start = line_start(text, name.start());
             end = line_end(text, value);
+            of_an_option = text[start..end].contains(" code=");
         }
         let named = &text[..value - 1];
         if NO_SECRET.iter().any(|public| named.ends_with(public)) {
@@ -153,7 +170,7 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
         let line = &text[start..end];
         let list = line.trim_start().starts_with(".id=*");
         // Of a DHCP option, and of nothing else, the value is hidden.
-        if named.ends_with("value") && !line.contains(" code=") {
+        if named.ends_with("value") && !of_an_option {
             continue;
         }
         let Some(first) = LINE
@@ -164,22 +181,37 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
         else {
             continue;
         };
-        if !text[value..end].starts_with('"') {
-            let next = if list { &NEXT_OF_LIST } else { &NEXT };
-            let before = &line[..value - start];
-            let length = ends(next, &text[value..end], before).unwrap_or(end - value);
+        let near = boundary(text, (value + NEAR).min(end));
+        let quoted = text[value..end].starts_with('"');
+        let value = value + usize::from(quoted);
+        let before = &text[boundary(text, value.saturating_sub(NEAR).max(start))..value];
+        let closes = match (quoted, list) {
+            (true, _) => &CLOSED,
+            (false, true) => &NEXT_OF_LIST,
+            (false, false) => &NEXT,
+        };
+        let length = ends(closes, text.get(value..near).unwrap_or_default(), before);
+        if near < end && length.is_none_or(|length| text[value + length..near].trim().is_empty()) {
+            // No value is as long as this. All of the rest may be one, and
+            // whatever else the line says is not worth a key.
+            push(text, value..end, found);
+            settled = end;
+            continue;
+        }
+        if !quoted {
+            let length = length.unwrap_or(end - value);
             // The line may be one of an export, which is indented the same.
             let length = length - broken_off(text, &(value..value + length));
             push(text, value..value + length, found);
             continue;
         }
-        let value = value + 1;
-        if let Some(length) = ends(&CLOSED, &text[value..end], &line[..value - start]) {
+        if let Some(length) = length {
             push(text, value..value + length, found);
             continue;
         }
         // The value was too long for a line, and goes on for as long as the
-        // lines stand further in than the properties do.
+        // lines stand further in than the properties do. Where they stop
+        // before it is closed, the text was cut out of a longer one.
         let mut at = end;
         while at < text.len() {
             let line = &text[at + 1..line_end(text, at + 1)];
@@ -188,12 +220,24 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
                 break;
             }
             if let Some(length) = ends(&CLOSED, line, "") {
-                push(text, value..at + 1 + length, found);
+                at += 1 + length;
                 break;
             }
             at += 1 + line.len();
         }
+        if at > end {
+            push(text, value..at, found);
+            settled = at;
+        }
     }
+}
+
+/// The last place a character begins at, up to `at`.
+fn boundary(text: &str, at: usize) -> usize {
+    (0..=at)
+        .rev()
+        .find(|at| text.is_char_boundary(*at))
+        .unwrap_or(0)
 }
 
 /// Where the value at the beginning of `rest` ends. A property is printed once
@@ -260,6 +304,8 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
     let has = |name: &str| all.iter().any(|(_, title)| *title == name);
     let communities = has("NAME") && has("ADDRESSES") && has("SECURITY");
     let options = has("CODE") && has("VALUE");
+    // A container's environment: the KEY is a name, and says what the VALUE is.
+    let settings = has("KEY") && has("VALUE");
     let secret: Vec<(usize, Option<usize>, bool)> = all
         .iter()
         .enumerate()
@@ -268,7 +314,8 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
             let is = if cut.len() < title.len() {
                 cut.len() > 2 && COLUMNS.iter().any(|name| name.starts_with(cut))
             } else {
-                COLUMNS.contains(title)
+                (COLUMNS.contains(title) && !(settings && *title == "KEY"))
+                    || (settings && *title == "VALUE")
                     || (communities && *title == "NAME")
                     || (options && title.ends_with("VALUE"))
             };
@@ -279,6 +326,10 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
     if secret.is_empty() {
         return;
     }
+    let name = all
+        .iter()
+        .position(|(_, title)| settings && *title == "KEY")
+        .map(|at| (all[at].0, all.get(at + 1).map(|(next, _)| *next)));
     let mut at = titles.end;
     while at < text.len() {
         let start = at + 1;
@@ -288,6 +339,11 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
             break;
         }
         if REMARK.is_match(row) {
+            continue;
+        }
+        if let Some((from, to)) = name
+            && !cell(row, from, to).is_some_and(|name| NAMES_A_SECRET.is_match(&row[name]))
+        {
             continue;
         }
         for (from, to, cut) in &secret {
@@ -303,7 +359,7 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
 }
 
 /// What stands in a row between two columns, and what sticks out of it there.
-fn cell(row: &str, from: usize, to: Option<usize>) -> Option<Range<usize>> {
+pub(super) fn cell(row: &str, from: usize, to: Option<usize>) -> Option<Range<usize>> {
     // Columns are counted in characters.
     let places: Vec<(usize, char)> = row.char_indices().collect();
     let blank = |at: usize| places.get(at).is_none_or(|(_, ch)| ch.is_whitespace());

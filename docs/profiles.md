@@ -459,6 +459,9 @@ prints in front.
   puts a secret in a table under a title. The engine reads those forms itself
   (`crates/nocturne-ai/src/redact/printed.rs`, held to answers recorded from a
   real 6 and 7); a pattern for the exported form is enough.
+* **A table.** Where only the title of a column says that the word below it is a
+  community or a key (`show snmp community`, `show radius`), no pattern can: the
+  title belongs into `crates/nocturne-ai/src/redact/shown.rs`.
 * **What must stay readable is half of the work.** `key 2580` is the number of a
   key and `password min-length 8` a rule about passwords. Say which words make it
   a secret; `no`, `show` and a description that talks about a password do not.

@@ -182,10 +182,28 @@ impl EvidenceRedactor {
             Value::Object(fields) => Value::Object(
                 fields
                     .iter()
-                    .map(|(key, item)| (key.clone(), self.json(item)))
+                    .map(|(key, item)| (key.clone(), self.field(key, item)))
                     .collect(),
             ),
             other => other.clone(),
+        }
+    }
+
+    /// The value of a field whose name may be all that says it is a secret.
+    fn field(&self, name: &str, value: &Value) -> Value {
+        match value {
+            Value::String(text) => {
+                let shown = self.line(text);
+                Value::String(if shown == *text {
+                    self.redactor.redact_field(name, text)
+                } else {
+                    shown
+                })
+            }
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|item| self.field(name, item)).collect())
+            }
+            other => self.json(other),
         }
     }
 
@@ -944,6 +962,27 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .starts_with("<secret:")
+        );
+    }
+
+    /// The rows a parser makes of a table: the word stands alone, and the
+    /// name of its field is all that says what it is.
+    #[test]
+    fn the_name_of_a_field_tells_a_secret_that_nothing_in_the_value_does() {
+        let redacted = EvidenceRedactor::bare(&[]).json(&serde_json::json!({
+            "rows": [
+                {"COMMUNITY": "hallway", "ACCESS": "ro"},
+                {"psk": ["attic", "cellar door"], "public_key": "attics"},
+                {"community": "65000:100", "password": "no"},
+            ],
+        }));
+        assert_eq!(
+            redacted["rows"],
+            serde_json::json!([
+                {"COMMUNITY": "<secret:1>", "ACCESS": "ro"},
+                {"psk": ["<secret:2>", "<secret:3>"], "public_key": "attics"},
+                {"community": "65000:100", "password": "no"},
+            ])
         );
     }
 

@@ -144,6 +144,19 @@ fn no_window_onto_a_private_key_shows_a_line_of_it() {
         for first in 0..lines.len() {
             for last in first + 1..=lines.len() {
                 let window = lines[first..last].concat();
+                // And as a page that ends where the line does, or as Windows
+                // ends its lines.
+                for page in [window.trim_end().to_string(), window.replace('\n', "\r\n")] {
+                    if page.contains("-----BEGIN") || page.contains("-----END") {
+                        let shown = Redactor::new().redact(&page);
+                        for value in &entry.values {
+                            for value in value.lines() {
+                                let piece = survivor(value, &shown);
+                                assert!(piece.is_none(), "{piece:?} of\n{page}\nin\n{shown}");
+                            }
+                        }
+                    }
+                }
                 // A window with neither end of the key in it is a page of
                 // letters, and nothing says whose: see the terminal's and the
                 // log's redactors, which are told the lines round it.
@@ -359,5 +372,91 @@ fn a_value_in_a_script_ends_at_its_own_quote_however_deep_it_stands() {
         ),
     ] {
         assert_eq!(Redactor::new().redact(text), want, "{text}");
+    }
+}
+
+/// Behind the digit that says how it is written stands the password, and
+/// nothing else can.
+#[test]
+fn a_password_that_is_a_word_of_the_syntax_or_two_digits_is_hidden_behind_its_type() {
+    let hidden = |line: &str| holes(&Redactor::new().redact(line));
+    for word in ["enable", "local", "invalid", "changed", "42", "7"] {
+        for command in [
+            "username ops password",
+            "username ops privilege 15 secret",
+            "enable password",
+        ] {
+            assert_eq!(
+                hidden(&format!("{command} 0 {word}\n")),
+                format!("{command} 0 @@\n")
+            );
+        }
+    }
+    // Without it the word may be the syntax.
+    for line in [
+        "enable password level 15",
+        "the username and password invalid",
+        "username ops nopassword",
+    ] {
+        assert_eq!(hidden(line), line);
+    }
+}
+
+/// The group of a community is called as the community is, and only the line
+/// above it tells; so does a chat's first look, which hid that line alone.
+#[test]
+fn a_group_that_is_called_like_its_community_is_hidden_with_it() {
+    for first in ["hallway", "<secret:7>"] {
+        let shown = Redactor::new().redact(&format!(
+            "   Community name: {first}\r\n       Group name: hallway\r\n       Storage-type: nonVolatile\r\n\r\n   Community name: attic\r\n       Group name: readers\r\n"
+        ));
+        assert!(!shown.contains("hallway"), "{shown}");
+        assert!(shown.contains("Group name: readers"), "{shown}");
+    }
+}
+
+/// A table ends, and what comes behind it is not one of its rows.
+#[test]
+fn what_stands_behind_a_table_of_keys_is_left_as_it_is() {
+    let after = "SW1#show ip interface brief\nVlan10                 10.1.1.1        YES NVRAM  up                    up\n";
+    for between in ["", "\n"] {
+        let shown = Redactor::new().redact(&format!(
+            "Keyring      Hostname/Address                            Preshared Key\n\ndefault      10.0.0.1                                    hallway\n{between}{after}"
+        ));
+        assert!(!shown.contains("hallway"), "{shown}");
+        assert!(shown.ends_with(after), "{shown}");
+    }
+}
+
+/// The answer may be cut before the value is closed: a page, a limit.
+#[test]
+fn a_printed_value_that_is_cut_off_in_its_second_line_is_hidden_to_the_cut() {
+    let shown = Redactor::new().redact(
+        " 0   name=\"u1\" service=any password=\"one two three four five\n       six seven eight\n",
+    );
+    assert_eq!(
+        shown,
+        " 0   name=\"u1\" service=any password=\"<secret:1>\n"
+    );
+}
+
+/// A line of a megabyte made of the beginnings of values is read in the time
+/// a line of a megabyte takes, not in that times its length. (It took
+/// minutes; the limit is for the slowest machine there is.)
+#[test]
+fn a_line_made_to_keep_the_redactor_busy_does_not() {
+    for (begins, piece) in [
+        ("  a=1 ", "password=x "),
+        ("  a=1 ", "password=\"x a=1 "),
+        (".id=*1;", "password=x;name=y;"),
+        ("", "password=\\\""),
+        ("", "Host Port Version Level Type SecName\nx v2c\n"),
+    ] {
+        let text = format!("{begins}{}", piece.repeat(1_000_000 / piece.len()));
+        let begun = std::time::Instant::now();
+        let shown = Redactor::new().redact(&text);
+        let took = begun.elapsed();
+        assert!(took.as_secs() < 60, "{piece:?} took {took:?}");
+        assert!(!shown.contains("password=x"), "{}", &shown[..200]);
     }
 }
