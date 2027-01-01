@@ -257,6 +257,16 @@ fn with(yaml: &str, old: &str, new: &str) -> String {
     yaml.replacen(old, new, 1)
 }
 
+/// The profile with one key taken out of its `wireless` stack.
+fn without(yaml: &str, key: &str) -> String {
+    let mut profile: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).unwrap();
+    let stack = profile["radio"]["stacks"]["wireless"]
+        .as_mapping_mut()
+        .unwrap();
+    stack.remove(key).expect("the stack has the key");
+    serde_yaml_ng::to_string(&profile).unwrap()
+}
+
 /// One change to `ROUTER` must give one problem, at that place, that says it.
 fn one_problem(old: &str, new: &str, at: &str, says: &str) {
     let problems = refused(&with(ROUTER, old, new));
@@ -436,6 +446,28 @@ async fn a_live_channel_string_that_disagrees_is_a_partial_problem() {
         snapshot.problems
     );
     assert_eq!(only(&snapshot).offset_mhz, Some(10));
+}
+
+#[tokio::test]
+async fn a_master_that_chooses_and_is_elsewhere_is_still_one_that_chooses() {
+    // Of a fixed width, and with its frequency left to it.
+    let chooses = with(
+        ROUTER,
+        "auto_channel: \"channel_width is matching('XX$') if channel_width else none\"",
+        "auto_channel: \"frequency == 'auto' if frequency else none\"",
+    );
+    let listing = format!("{MASTER} frequency=auto");
+    let snapshot = read(&chooses, &listing, "channel: 5180/20/an\n").await;
+    let radio = only(&snapshot);
+    assert_eq!(
+        (radio.width_mhz, radio.auto_channel),
+        (Some(40), Some(true))
+    );
+    assert!(
+        snapshot.problems[0].message.contains("stands for 40 MHz"),
+        "{:#?}",
+        snapshot.problems
+    );
 }
 
 #[tokio::test]
@@ -1245,6 +1277,26 @@ fn a_radio_is_changed_only_where_the_profile_says_all_a_change_rests_on() {
             &format!("only where the profile also gives `{piece}`"),
         );
     }
+    // Without these there are other things to say as well.
+    for piece in ["line", "line_parser", "layout", "allowed"] {
+        let problems = refused(&without(ROUTER, piece));
+        let wanted = format!("only where the profile also gives `{piece}`");
+        assert!(
+            problems.iter().any(|problem| problem.contains(&wanted)),
+            "{piece}: {problems:#?}"
+        );
+    }
+    let problems = refused(&with(
+        ROUTER,
+        "slave: [station, station-bridge]",
+        "slave: []",
+    ));
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("also gives `roles.slave`")),
+        "{problems:#?}"
+    );
     let (before, after) = ROUTER.split_once("  guard:\n").unwrap();
     let (_, after) = after.split_once("collect:\n").unwrap();
     let problems = refused(&format!("{before}collect:\n{after}"));
@@ -1254,12 +1306,39 @@ fn a_radio_is_changed_only_where_the_profile_says_all_a_change_rests_on() {
     );
 
     // What was not read stops a change only where the stack requires it.
-    one_problem(
-        "managed_by, auto_channel, virtual_of, default_name]",
-        "managed_by, auto_channel, default_name]",
-        &format!("{stack}.requires"),
-        "a change is refused by `virtual_of` too",
-    );
+    let required =
+        "requires: [mode, country, regulatory_mode, configured_frequency, configured_width,
+                 managed_by, auto_channel, virtual_of, default_name]";
+    for field in [
+        "mode",
+        "country",
+        "regulatory_mode",
+        "configured_frequency",
+        "configured_width",
+        "managed_by",
+        "auto_channel",
+        "virtual_of",
+        "default_name",
+    ] {
+        let fields: Vec<&str> = required
+            .trim_start_matches("requires: [")
+            .trim_end_matches(']')
+            .split(',')
+            .map(str::trim)
+            .filter(|given| *given != field)
+            .collect();
+        assert_eq!(fields.len(), 8, "{field}");
+        let problems = refused(&with(
+            ROUTER,
+            required,
+            &format!("requires: [{}]", fields.join(", ")),
+        ));
+        let wanted = format!("{stack}.requires: a change is refused by `{field}` too");
+        assert!(
+            problems.iter().any(|problem| problem.starts_with(&wanted)),
+            "{field}: {problems:#?}"
+        );
+    }
     one_problem(
         "config_fields: [configured_frequency,",
         "config_fields: [",

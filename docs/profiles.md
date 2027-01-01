@@ -750,7 +750,7 @@ has to know them:
 | Key of a stack | Meaning |
 |---|---|
 | `roles: {master, slave}` | The platform's mode words for each end. Any other mode is `other`. |
-| `single_peer: {modes, cap}` | The modes in which a master takes one station only, and the cap on its stations that means the same: `{property, equals}`, the property as the listing prints it. |
+| `single_peer: {modes, cap}` | The modes in which a master takes one station only, and the cap on its stations that means the same: `{property, equals}`, the property and the number as the listing prints them for one station. Give both: a 0 is "no limit" on many devices. |
 | `layout` | Configured width → `{width, offset}` in MHz: the width of the whole channel, and its centre minus the control frequency. Leave out the forms in which the device chooses. A width that is in no row, on a master that does not choose, is named in a **partial** problem. |
 | `scan_list: {split, number}` | What stands between two entries, and what the whole of an entry matches when it is a plain frequency. Every other entry is *opaque* and covers nothing, whatever it looks like: what `default` stands for only the device knows. |
 | `radar_wait_states` | The words of `state` for waiting out a radar check. |
@@ -852,7 +852,7 @@ radio:
 | Key of a stack | Meaning |
 |---|---|
 | `menu`, `line`, `line_parser` | The stack's lines in the configuration, the one of a radio (`{default_name}` is put in as a literal), and a `regex` that takes that line apart: each match is one property, its groups are `key` and `value`. A match with an empty `key` is passed over. |
-| `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"`, a `;` or a `$` serves nowhere. |
+| `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"`, a `;` or a `$` serves nowhere. Keep `,` out of a radio's name: `a,b` is two radios. |
 | `allowed`, `effective_scan_list` | Reads: the channels the device says it may use (`control_mhz`, `widths`, `radar`, `max_power_dbm`, `restrictions`), and the list a slave will walk (`control_mhz`). `steps` have a `command`, a `parser`, a `map` and, from the second on, `merge_on`. Map `radar` to nothing when the device prints no mark: that is not "no radar". `allowed.indoor_only` lists the restriction words that mean "not outdoors". |
 | `survey` | Measurements that take the radio off the air: `link_effect` is `down`, `none` or `unknown` (the default, treated as `down`), `measures` is `networks`, `max_s` the longest it may take. Rows: `address`, `ssid`, `name`, `control_mhz`, `width_mhz`, `offset_mhz`, `signal_dbm`, `noise_floor_dbm`. |
 | `change` | The two things that are ever changed: `set_channel` on a master and `set_scan` on a slave. `keys` are the properties of the radio's line the change may alter, and no other. |
@@ -892,8 +892,12 @@ The loader refuses, among other things:
 * an `allowed`, `effective_scan_list` or guard read that `policy` does not class
   as read-only, a survey it does not class as `disruptive`, and a line of
   `change`, `arm` or `disarm` that is anything but a change;
+* a line of the guard's `body` that `policy` classes as dangerous or disruptive:
+  the device runs it with nobody watching;
 * a `{name}` with no pattern under `values`, and a command that does not name
   its radio;
+* a `layout` whose centre no 20 MHz piece of the channel can have (80 MHz wide
+  and 20 from the control frequency);
 * a `map` with a field the rows do not have, or without the one that makes it a
   row;
 * a `refuse` rule over a field that is not in `requires`: a field nobody read is
