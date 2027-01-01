@@ -26,9 +26,10 @@
 //!   row says or 20 MHz; a `spectrum` row's figures belong to the bin its
 //!   frequency falls in, and several rows in one bin give it the worst of
 //!   them;
-//! * a decoded network wider than 20 MHz whose offset the survey did not give
-//!   is heard on every bin any placement of it would occupy, at the level its
-//!   own width spreads its signal to; one with no signal figure is heard at an
+//! * a decoded network wider than 20 MHz whose offset the survey did not give,
+//!   or gave as one that puts it beside the channel it was decoded on, is
+//!   heard on every bin any placement of it would occupy, at the level its own
+//!   width spreads its signal to; one with no signal figure is heard at an
 //!   assumed level, flagged as such;
 //! * a busy fraction measured beside an assumed level takes part in the worst
 //!   busy fraction, so that a quiet measurement taken at 03:00 cannot stand
@@ -36,16 +37,19 @@
 //!   and the bin stays `level_assumed` whatever level another hour measured;
 //! * a busy share under 0 %, or a spectrum row whose peak lies under its own
 //!   average, contradicts itself and measures nothing;
-//! * a width wider than any radio's ([`MAX_WIDTH_MHZ`]) is no channel: a
-//!   usage row with one measures nothing, a network with one is heard on its
-//!   control channel alone, and a working channel with one spreads no floor.
+//! * a width of 0, or wider than any radio's ([`MAX_WIDTH_MHZ`]), is no
+//!   channel: a usage row with one measures nothing, a network with one is
+//!   heard on its control channel alone, as one whose width was not given is,
+//!   and a working channel with one spreads no floor;
+//! * a frequency above every radio's ([`MAX_FREQUENCY_MHZ`]) is in no bin: a
+//!   row or a network there measures nothing.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::channel::{CONTROL_WIDTH_MHZ, Channel, MAX_WIDTH_MHZ};
+use crate::channel::{BIN_MHZ, CONTROL_WIDTH_MHZ, Channel, MAX_FREQUENCY_MHZ, MAX_WIDTH_MHZ, Span};
 use crate::level::{db, lin};
 
 /// Which end of a link a survey looked from.
@@ -76,7 +80,6 @@ pub struct Coverage {
     /// named list), and it rules no channel in.
     pub known: bool,
     /// The control frequencies it walked, each a 20 MHz channel.
-    #[serde(default)]
     pub control_mhz: Vec<u32>,
 }
 
@@ -101,12 +104,9 @@ pub struct Survey {
     /// measured.
     pub outage_s: Option<u32>,
     pub covered: Coverage,
-    #[serde(default)]
     pub rows: Vec<SurveyRow>,
-    #[serde(default)]
     pub networks: Vec<SurveyNetwork>,
     /// Addresses left out because they are this link's own peer.
-    #[serde(default)]
     pub removed: Vec<String>,
     pub ok: bool,
     pub error: Option<String>,
@@ -114,11 +114,9 @@ pub struct Survey {
     pub unverified: bool,
     /// The radio's own noise floor on its working channel, read with the
     /// survey: the quiet level of a `networks` survey. `None`: not reported.
-    #[serde(default)]
     pub noise_floor_dbm: Option<i32>,
     /// The channel the radio was working on when that floor was read; its
     /// width says how many bins the floor is spread over.
-    #[serde(default)]
     pub working: Option<Channel>,
 }
 
@@ -150,7 +148,6 @@ pub struct SurveyNetwork {
     pub noise_floor_dbm: Option<i32>,
     /// One of the operator's own radios, matched by MAC against collected
     /// `radio` rows.
-    #[serde(default)]
     pub own: bool,
 }
 
@@ -176,6 +173,12 @@ impl Peer {
                 .filter(|address| !address.is_empty())
                 .collect(),
         }
+    }
+
+    /// No address to know it by: nothing it sends can be told from an
+    /// interferer.
+    pub fn is_empty(&self) -> bool {
+        self.addresses.is_empty()
     }
 
     /// Whether `address` is one of the peer's, whichever way a MAC is
@@ -504,8 +507,9 @@ impl Survey {
         let rows: Vec<(u32, f64, f64)> = self
             .rows
             .iter()
+            .filter(|row| row.control_mhz < MAX_FREQUENCY_MHZ)
             .filter_map(|row| {
-                let k = row.control_mhz - row.control_mhz % crate::channel::BIN_MHZ;
+                let k = row.control_mhz - row.control_mhz % BIN_MHZ;
                 let (avg, peak) = (finite(row.avg_dbm)?, finite(row.peak_dbm)?);
                 // A peak under its own average contradicts itself, and where
                 // it is also at the band's floor the busy fraction below
@@ -570,13 +574,7 @@ impl Survey {
             if peer.is_peer(&network.address) {
                 continue;
             }
-            let placements = placements(network);
-            let Some(own_bins) = placements
-                .first()
-                .map(|channel| channel.span().bins().len())
-            else {
-                continue;
-            };
+            let (span, own_bins) = heard_on(network);
             if own_bins == 0 {
                 continue;
             }
@@ -593,11 +591,7 @@ impl Survey {
                 p_assumed,
                 measured_in_busy_hours: false,
             };
-            let keys: BTreeSet<u32> = placements
-                .iter()
-                .flat_map(|channel| channel.span().bins())
-                .collect();
-            for k in keys {
+            for k in span.bins() {
                 bins.add(k, heard);
             }
         }
@@ -616,31 +610,51 @@ impl Survey {
     }
 }
 
-/// Where a decoded network may sit. With its offset, or 20 MHz or narrower,
-/// one place; wider with no offset, every place its control channel could
-/// hold within it.
-fn placements(network: &SurveyNetwork) -> Vec<Channel> {
-    let width = network.width_mhz.unwrap_or(CONTROL_WIDTH_MHZ);
-    // Wider than any radio's, the width places it nowhere: it was decoded on
-    // its control channel, and is heard there.
-    if width > MAX_WIDTH_MHZ {
-        return vec![Channel::new(network.control_mhz, CONTROL_WIDTH_MHZ, 0)];
-    }
-    if let Some(offset) = network.offset_mhz {
-        return vec![Channel::new(network.control_mhz, width, offset)];
+/// The stretch of spectrum a decoded network may lie on, and how many bins
+/// its own width is. With its offset, or 20 MHz or narrower, that is one place;
+/// wider with no offset, every place its control channel could hold within it;
+/// with no width that is one, the 20 MHz of its control channel. Whatever it
+/// says of itself, that includes the channel it was decoded on.
+///
+/// Those places are 20 MHz apart at most and each is wider than that, so they
+/// are one stretch, and are given as one: the widest network has 432 of them,
+/// and two scans that listed a thousand such networks each took a minute and a
+/// half to score when they were laid over the bins place by place.
+pub(crate) fn heard_on(network: &SurveyNetwork) -> (Span, usize) {
+    let at = |width, offset| Channel::new(network.control_mhz, width, offset);
+    let one = |channel: Channel| (channel.span(), channel.span().bins().len());
+    // Not given, none at all, or wider than any radio's: such a width places
+    // it nowhere, and no offset does without one. It was decoded on its
+    // control channel, and is heard there: left out, the channel somebody is
+    // on would read as one where nothing was decoded.
+    let Some(width) = network
+        .width_mhz
+        .filter(|width| (1..=MAX_WIDTH_MHZ).contains(width))
+    else {
+        return one(at(CONTROL_WIDTH_MHZ, 0));
+    };
+    // An offset that puts it beside its own control channel says no more of
+    // where it lies than none does.
+    let given = network.offset_mhz.map(|offset| at(width, offset));
+    if let Some(channel) = given.filter(|channel| channel.fault().is_none()) {
+        return one(channel);
     }
     if width <= CONTROL_WIDTH_MHZ {
-        return vec![Channel::new(network.control_mhz, width, 0)];
+        return one(at(width, 0));
     }
-    let half = i64::from(width) / 2;
-    (0..i64::from(width / CONTROL_WIDTH_MHZ))
-        .filter_map(|i| {
-            let offset = half - i64::from(CONTROL_WIDTH_MHZ) / 2 - i * i64::from(CONTROL_WIDTH_MHZ);
-            i32::try_from(offset)
-                .ok()
-                .map(|offset| Channel::new(network.control_mhz, width, offset))
-        })
-        .collect()
+    // The highest place has the control channel at its bottom, and the lowest
+    // at its top.
+    let control = at(CONTROL_WIDTH_MHZ, 0).span();
+    let own = i64::from(width) * 1000;
+    let highest = Span {
+        lo_khz: control.lo_khz,
+        hi_khz: control.lo_khz + own,
+    };
+    let span = Span {
+        lo_khz: control.hi_khz - own,
+        ..highest
+    };
+    (span, highest.bins().len())
 }
 
 fn finite(x: Option<f64>) -> Option<f64> {
