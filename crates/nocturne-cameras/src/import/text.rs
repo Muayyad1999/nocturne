@@ -122,7 +122,7 @@ fn separator(text: &str) -> Option<u8> {
         .take(50)
         .collect();
     let mut best: Option<(usize, u8)> = None;
-    for sign in [b'\t', b';', b',', b'|'] {
+    for sign in *b"\t;,|" {
         let counts: Vec<usize> = lines
             .iter()
             .map(|line| line.bytes().filter(|byte| *byte == sign).count())

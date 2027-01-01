@@ -272,7 +272,7 @@ fn rows(
     let mut rows = Vec::new();
     let mut logins: Vec<Login> = Vec::new();
     for (line, cells) in table.lines.iter().skip(first) {
-        let (mut user, mut password) = (None, None);
+        let (mut user, mut password, mut in_address) = (None, None, None);
         let mut row = NewRow {
             row: *line,
             ..NewRow::default()
@@ -306,6 +306,7 @@ fn rows(
                     let cleaned = address::without_login(cell);
                     if cleaned.held_a_login {
                         read.passwords += 1;
+                        in_address = in_address.or_else(|| address::login_in(cell));
                     }
                     row.address = Some(cleaned.address);
                 }
@@ -313,6 +314,7 @@ fn rows(
                     let cleaned = address::without_login(cell);
                     if cleaned.held_a_login {
                         read.passwords += 1;
+                        in_address = in_address.or_else(|| address::login_in(cell));
                     }
                     row.stream = Some(cleaned.address);
                 }
@@ -352,13 +354,18 @@ fn rows(
         {
             continue;
         }
-        if let Some(password) = password {
-            read.passwords += 1;
-            let user = user.unwrap_or_default();
+        // A column made for it counts before what stood in an address.
+        let login = match password {
+            Some(password) => {
+                read.passwords += 1;
+                Some((user.unwrap_or_default(), Zeroizing::new(password)))
+            }
+            None => in_address,
+        };
+        if let Some((user, password)) = login {
             let known = logins
                 .iter()
-                .position(|login| login.user == user && *login.password == password);
-            let password = Zeroizing::new(password);
+                .position(|login| login.user == user && login.password == password);
             row.login = Some(known.unwrap_or_else(|| {
                 logins.push(Login { user, password });
                 logins.len() - 1

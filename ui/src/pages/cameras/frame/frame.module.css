@@ -1,0 +1,120 @@
+/* Pieces every screen of cameras uses. */
+
+.copy {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: copy;
+}
+
+.copyText,
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copyIcon {
+  flex: none;
+  color: var(--text-3);
+  opacity: 0;
+}
+
+.copy:hover .copyIcon,
+.copy:focus-visible .copyIcon {
+  opacity: 1;
+}
+
+.copy:hover .copyText {
+  color: var(--accent-strong);
+}
+
+/* Without a pointer that hovers, the sign has to be there all the time. */
+@media (hover: none) {
+  .copyIcon {
+    opacity: 1;
+  }
+}
+
+.place,
+.building {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  color: inherit;
+  text-align: start;
+}
+
+.door {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.door .cut {
+  text-decoration: underline dotted var(--text-3);
+  text-underline-offset: 3px;
+}
+
+.door:hover .cut {
+  color: var(--accent-strong);
+}
+
+.mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-3);
+}
+
+.warnMark {
+  flex: none;
+  color: var(--warn);
+  font-weight: var(--fw-semibold);
+}
+
+.unknown {
+  color: var(--text-3);
+}
+
+.popover {
+  max-width: min(380px, calc(100vw - 32px));
+}
+
+.doorBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.doorLine,
+.quiet {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+
+.tabs {
+  flex: none;
+}

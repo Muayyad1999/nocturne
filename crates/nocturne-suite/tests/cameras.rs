@@ -12,7 +12,6 @@ use nocturne_ai::provider::scripted::{Scripted, Step};
 use nocturne_app::collect;
 use nocturne_app::jobs::{self, JobState};
 use nocturne_app::model::Device;
-use nocturne_drivers::model::Kind;
 use nocturne_suite::{App, AppConfig};
 use serde_json::{Value, json};
 
@@ -59,7 +58,14 @@ impl Campus {
                 |(mac, port)| json!({"vlan": 30, "mac": mac, "interface": port, "kind": "dynamic"}),
             )
             .collect();
-        collect::store(&self.app, switch, Kind::MacTable, rows, "test").expect("stored");
+        collect::store(
+            &self.app,
+            switch,
+            serde_json::from_value(json!("mac_table")).expect("a kind of table"),
+            rows,
+            "test",
+        )
+        .expect("stored");
     }
 
     async fn add(&self, params: Value) -> Value {
@@ -101,7 +107,7 @@ async fn forty_pasted_cameras_have_the_place_the_real_tables_give_them() {
     collect::store(
         &campus.app,
         &core,
-        Kind::Arp,
+        serde_json::from_value(json!("arp")).expect("a kind of table"),
         (1..=38)
             .map(|n| json!({"ip": format!("192.0.2.{n}"), "mac": mac(n), "interface": "Vlan30"}))
             .collect(),
@@ -111,7 +117,7 @@ async fn forty_pasted_cameras_have_the_place_the_real_tables_give_them() {
     collect::store(
         &campus.app,
         &core,
-        Kind::Neighbors,
+        serde_json::from_value(json!("neighbors")).expect("a kind of table"),
         vec![
             json!({"local_interface": "GigabitEthernet1/0/24", "device": "SW-B2",
                     "remote_interface": "GigabitEthernet1/0/24", "address": "198.51.100.2",

@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use zeroize::Zeroizing;
 
 /// An address without whatever login it held.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -79,6 +80,63 @@ pub fn without_login(text: &str) -> Cleaned {
         },
         held_a_login,
     }
+}
+
+/// The login that stood in an address, whole: a user and a password.
+///
+/// Only for the vault, and only where somebody ticks that it goes there.
+/// Everything else asks [`without_login`], which does not say what it was.
+pub fn login_in(text: &str) -> Option<(String, Zeroizing<String>)> {
+    let text = text.trim();
+    let (scheme, rest) = match text.split_once("://") {
+        Some((_, rest)) => (true, rest),
+        None => (false, text),
+    };
+    if let Some(at) = rest.rfind('@')
+        && let Some((user, password)) = rest[..at].split_once(':')
+        && (scheme || !user.is_empty())
+    {
+        return Some((decoded(user), Zeroizing::new(decoded(password))));
+    }
+    let mut user = None;
+    let mut password = None;
+    let mut from = 0;
+    while let Some(found) = LOGIN_PAIR.captures_at(rest, from) {
+        let value = found.name("value")?;
+        let name = found["name"].to_ascii_lowercase();
+        if name.starts_with('p') {
+            password = Some(Zeroizing::new(decoded(value.as_str())));
+        } else if name.starts_with('u') || name == "login" || name == "account" {
+            user = Some(decoded(value.as_str()));
+        }
+        // From the end of the value: what ends one pair begins the next.
+        from = value.end().max(from + 1);
+    }
+    Some((user.unwrap_or_default(), password?))
+}
+
+/// `%40` is `@`: in an address a password is often written this way.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let pair = (bytes[at] == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match pair {
+            Some(byte) => {
+                out.push(byte);
+                at += 3;
+            }
+            None => {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
 /// Whether a typed stream address is one a stream can come from.
@@ -195,6 +253,40 @@ fn split_port(authority: &str) -> Result<(String, Option<u16>), String> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn a_login_in_an_address_is_read_whole_for_the_vault() {
+        for (text, login) in [
+            (
+                "rtsp://admin:ge%40heim@192.0.2.14/live",
+                Some(("admin", "ge@heim")),
+            ),
+            (
+                "rtsp://admin:ge@he/im?1@192.0.2.14/live",
+                Some(("admin", "ge@he/im?1")),
+            ),
+            (
+                "http://192.0.2.14/snap?user=admin&password=geheim&channel=1",
+                Some(("admin", "geheim")),
+            ),
+            (
+                "rtsp://192.0.2.14:554/user=admin_password=geheim_channel=1_stream=0.sdp",
+                Some(("admin", "geheim")),
+            ),
+            // A user alone is no login.
+            ("http://192.0.2.14/snap?user=admin", None),
+            ("192.0.2.14", None),
+        ] {
+            let found = login_in(text);
+            assert_eq!(
+                found
+                    .as_ref()
+                    .map(|(user, word)| (user.as_str(), word.as_str())),
+                login,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn a_login_is_found_wherever_a_maker_hides_it() {

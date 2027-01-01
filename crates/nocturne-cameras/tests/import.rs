@@ -354,3 +354,28 @@ async fn a_name_is_made_from_what_is_known_by_the_pattern_of_the_house() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_login_that_only_stands_in_an_address_can_go_into_the_vault_too() {
+    let net = net();
+    let read = net
+        .rpc(
+            "cameras.import.read",
+            json!({"text": format!("Name;Stream\nGate;rtsp://viewer:{MARKED}%21@192.0.2.14:554/live\n")}),
+        )
+        .await;
+    assert!(!read.to_string().contains(MARKED), "{read:#}");
+    assert_eq!(read["passwords"], 1);
+    let outcome = net
+        .add(json!({"rows": read["rows"], "how": "import", "logins": read["logins"]}))
+        .await;
+    assert_eq!(outcome["logins"], 1);
+    let kept = net.rpc("credentials.list", json!({})).await;
+    let shown = net
+        .rpc("credentials.reveal", json!({"id": kept[0]["id"]}))
+        .await;
+    assert!(
+        shown.to_string().contains(&format!("{MARKED}!")),
+        "as the camera wants it, not as an address has to write it"
+    );
+}
