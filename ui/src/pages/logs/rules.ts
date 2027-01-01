@@ -68,7 +68,8 @@ export interface RuleDraft {
   pattern: string;
   /**
    * Of the rule as it is stored, and sent back as it is: the form has no box
-   * for either, and a rule tried or saved without them would work differently.
+   * for either. The engine keeps topics on its built-in rules alone; a rule
+   * that lost what keeps a line from clearing would work differently.
    */
   topics: string;
   clearUnlessPattern: string;
@@ -230,8 +231,8 @@ export function ruleParams(draft: RuleDraft): { params: RuleSaveParams; errors: 
       platform: draft.platform,
       stream: draft.stream,
       pattern: draft.pattern,
-      // The engine refuses topics the pattern does not begin with; once a
-      // person has rewritten the pattern they stand for nothing.
+      // Topics are what the pattern begins with; once a person has rewritten
+      // the pattern they stand for nothing.
       topics: draft.pattern.startsWith(draft.topics) ? draft.topics : '',
       // A trap has no severity, so a floor on one would match nothing.
       min_severity: draft.stream === 'trap' || draft.minSeverity === '' ? null : Number(draft.minSeverity),

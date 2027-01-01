@@ -381,7 +381,9 @@ day and how far its zone is from UTC.
   there, and writes how long it has been running until it is told the time.
   Such a line (`1970-01-02 00:00:12 system,info router rebooted`) is stored
   with the time of the pull, `ts_source: received`, as an IOS line with an
-  uptime is; its `raw` keeps what the router wrote.
+  uptime is; its `raw` keeps what the router wrote. Two restarts that write
+  the same words the same number of seconds after the start cannot be told
+  apart, and are stored as one.
 * A console breaks a long entry into rows, in the middle of a word or an
   address, after 80 columns (81 in the first row) unless the session told
   the router otherwise. A row without a time behind a row that is full is
