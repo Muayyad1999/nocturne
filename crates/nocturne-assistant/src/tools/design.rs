@@ -47,7 +47,10 @@ struct DesignParams {
 async fn design_network(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     let input: DesignParams = params(input)?;
     let design = ctx
-        .rpc(boundary::DESIGN_GENERATE, input.requirements)
+        .rpc(
+            boundary::DESIGN_GENERATE,
+            json!({"requirements": input.requirements}),
+        )
         .await?;
     Ok(ToolOk::new(
         shape::cap_text(&summarise_design(&design), ctx.caps().chars),
@@ -95,11 +98,12 @@ fn summarise_design(design: &Value) -> String {
 pub const CREATE_LAB: Tool = Tool {
     name: "create_lab",
     title: "Build a lab",
-    description: "Build a design as a simulated lab, start it and check that everything can \
-                  reach what it should. This is how a design is proved before anybody touches \
-                  real hardware. Labs are simulated inside Nocturne; nothing is deployed to \
-                  any machine.",
-    brief: "Build a design as a simulated lab and check its connectivity.",
+    description: "Build a design as a simulated lab. The lab is made and not started: the \
+                  person you work for starts it on the Lab page, and lab_connectivity then \
+                  checks that everything can reach what it should. This is how a design is \
+                  proved before anybody touches real hardware. Labs are simulated inside \
+                  Nocturne; nothing is deployed to any machine.",
+    brief: "Build a design as a simulated lab, without starting it.",
     required: &[boundary::DESIGN_CREATE_LAB],
     optional: &[],
     core: false,
@@ -109,10 +113,9 @@ pub const CREATE_LAB: Tool = Tool {
         schema(
             json!({
                 "name": {"type": "string"},
-                "requirements": {"type": "object", "description": "Requirements to design from, if you have no design yet."},
-                "design": {"type": "object", "description": "A design from design_network."}
+                "requirements": {"type": "object", "description": "The requirements of the design: the ones you gave design_network, which always makes the same design of them."}
             }),
-            &[],
+            &["requirements"],
         )
     },
     run: |ctx, input| Box::pin(create_lab(ctx, input)),
@@ -122,23 +125,14 @@ pub const CREATE_LAB: Tool = Tool {
 struct CreateLabParams {
     #[serde(default)]
     name: Option<String>,
-    #[serde(default)]
-    requirements: Option<Value>,
-    #[serde(default)]
-    design: Option<Value>,
+    requirements: Value,
 }
 
 async fn create_lab(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     let input: CreateLabParams = params(input)?;
-    let mut request = json!({});
+    let mut request = json!({"requirements": input.requirements});
     if let Some(name) = &input.name {
         request["name"] = json!(name);
-    }
-    if let Some(design) = input.design {
-        request["design"] = design;
-    }
-    if let Some(requirements) = input.requirements {
-        request["requirements"] = requirements;
     }
     let lab = ctx.rpc(boundary::DESIGN_CREATE_LAB, request).await?;
     let lab_id = shape::text_of(&lab, "id");
@@ -154,21 +148,18 @@ async fn create_lab(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     Ok(ToolOk::new(
         shape::cap_text(
             &format!(
-                "{}\n\n{}",
+                "{}\n\nThe lab is made and not started. Once it has been started on the Lab \
+                 page, lab_connectivity says whether everything reaches what it should.",
                 shape::fields(&[
                     ("lab", shape::text_of(&lab, "name")),
                     ("id", lab_id.clone()),
                     (
                         "nodes",
-                        lab["nodes"]
+                        lab["snapshot"]["nodes"]
                             .as_array()
-                            .map(Vec::len)
-                            .unwrap_or_default()
-                            .to_string()
+                            .map_or_else(|| "unknown".into(), |nodes| nodes.len().to_string())
                     ),
-                    ("running", shape::tristate(lab.get("running"))),
                 ]),
-                connectivity_text(&lab["connectivity"], 50)
             ),
             ctx.caps().chars,
         ),

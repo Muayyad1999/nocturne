@@ -36,6 +36,7 @@ function lab(extra: Partial<LabView> = {}): LabView {
     name: 'Campus',
     description: '',
     running: true,
+    starting: false,
     speed: 1,
     sim_time: 0,
     snapshot: {
@@ -60,6 +61,8 @@ function lab(extra: Partial<LabView> = {}): LabView {
       notes: [],
     },
     devices: { AS1: 'dev-1' },
+    ports: {},
+    copies: {},
     unsaved_nodes: [],
     capture: false,
     ...extra,

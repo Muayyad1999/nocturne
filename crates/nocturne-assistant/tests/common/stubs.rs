@@ -227,6 +227,24 @@ fn changes(builder: &mut AppBuilder) {
             for target in params["targets"].as_array().cloned().unwrap_or_default() {
                 let reference = target["device_id"].as_str().unwrap_or_default();
                 let device = inventory::find(&app, reference)?;
+                // As the change engine does: a key press is not text.
+                for (index, line) in target["intent"]["lines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .enumerate()
+                {
+                    if let Some(problem) = nocturne_drivers::typed::key_press(line) {
+                        return Err(AppError::invalid(
+                            problem.sentence(&format!("`{}`", device.name)),
+                        )
+                        .with_details(json!({
+                            "index": index,
+                            "line": nocturne_drivers::typed::visible(line),
+                        })));
+                    }
+                }
                 targets.push(json!({
                     "device_id": device.id,
                     "device_name": device.name,
@@ -530,6 +548,16 @@ fn plan_for(app: &App, device_id: &str, intent: &Value) -> Value {
         "maturity": "verified",
         "profile": "test_ios",
     })
+}
+
+/// The design engine fills in whatever it is not told, so requirements that
+/// arrive under another name are not refused there: it designs some other
+/// network. Here they are refused.
+fn needs_requirements(params: &Value) -> AppResult<()> {
+    match params["requirements"].is_object() {
+        true => Ok(()),
+        false => Err(AppError::invalid("there are no requirements")),
+    }
 }
 
 /// Note what a feature was asked, where a test wants to see the parameters
@@ -970,7 +998,8 @@ fn features(builder: &mut AppBuilder) {
         Ok(json!({"text": "SW1#show run | include snmp\nsnmp-server community Sup3rS3cretCommunity RO\nSW1#"}))
     });
 
-    router.add("design.generate", |_app: App, _params: Value| async move {
+    router.add("design.generate", |_app: App, params: Value| async move {
+        needs_requirements(&params)?;
         Ok(json!({"name": "Two-site campus", "summary": "Collapsed core per site",
                   "devices": [{"name": "HQ-CORE1", "role": "core", "model": "C9300", "site": "HQ",
                                "management_address": "10.0.0.1"}],
@@ -980,12 +1009,12 @@ fn features(builder: &mut AppBuilder) {
                   "subnets": [{"prefix": "10.0.10.0/24", "purpose": "users", "vlan": 10}]}))
     });
 
-    router.add("design.create_lab", |_app: App, _params: Value| async move {
-        Ok(json!({"id": "lab1", "name": "Two-site campus", "running": true,
-                  "nodes": ["HQ-CORE1", "HQ-ACC1"],
-                  "connectivity": {"nodes": ["HQ-CORE1", "HQ-ACC1"],
-                                   "matrix": [[{"ok": true}, {"ok": true}], [{"ok": true}, {"ok": true}]],
-                                   "reachable_pct": 100.0}}))
+    // A `LabView`: the lab is made, and nobody has started it.
+    router.add("design.create_lab", |_app: App, params: Value| async move {
+        needs_requirements(&params)?;
+        Ok(json!({"id": "lab1", "name": "Two-site campus", "running": false, "starting": false,
+                  "snapshot": {"nodes": [{"id": 1, "name": "HQ-CORE1"}, {"id": 2, "name": "HQ-ACC1"}],
+                               "links": []}}))
     });
 
     router.add("labs.list", |_app: App, _params: Value| async move {
