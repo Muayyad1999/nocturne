@@ -1,0 +1,107 @@
+[
+ {
+  "name": "a ping that was not made passes",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "                    name: format!(\"ping {address}\"),\n                    ok: false,\n                    detail: format!(\"the ping was not made",
+  "new": "                    name: format!(\"ping {address}\"),\n                    ok: true,\n                    detail: format!(\"the ping was not made",
+  "test": "cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "the checks behind one that hung are not caught up",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if caught_up || looked.is_done() {",
+  "new": "if !caught_up || looked.is_done() {",
+  "test": "cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "a device that hangs is asked again for every check",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if caught_up || looked.is_done() {",
+  "new": "if looked.is_done() {",
+  "test": "cargo test -p nocturne-changes --test applying"
+ },
+ {
+  "name": "a command in brackets is not held to the remarks",
+  "file": "crates/nocturne-drivers/src/policy/cli.rs",
+  "old": "if let Some(remark) = rules.remark(written, &readings) {",
+  "new": "if let Some(remark) = rules.remark(written, &readings).filter(|_| false) {",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "an answer may reload the device",
+  "file": "crates/nocturne-drivers/src/own_lines.rs",
+  "old": "if verdict.class > CommandClass::Change {",
+  "new": "if verdict.class > CommandClass::Dangerous {",
+  "test": "cargo test -p nocturne-drivers --test own_lines"
+ },
+ {
+  "name": "a type may have anything sent for a ping",
+  "file": "crates/nocturne-drivers/src/own_lines.rs",
+  "old": "if let Some(written) = &cli.ping {",
+  "new": "if let Some(written) = cli.ping.as_ref().filter(|_| false) {",
+  "test": "cargo test -p nocturne-drivers --lib ping"
+ },
+ {
+  "name": "the family has the word before the type",
+  "file": "crates/nocturne-drivers/src/ping.rs",
+  "old": "if let Some(own) = &profile.cli.ping {",
+  "new": "if let Some(own) = profile.cli.ping.as_ref().filter(|_| family_of_profile(profile).is_none()) {",
+  "test": "cargo test -p nocturne-drivers --lib"
+ },
+ {
+  "name": "a letter that is not ASCII is a read",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".find(|ch| !ch.is_ascii())",
+  "new": ".find(|ch| !ch.is_ascii() && ch.is_control())",
+  "test": "cargo test -p nocturne-drivers"
+ },
+ {
+  "name": "both sides of a key press are not read as one",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".chain(whole);",
+  "new": ".chain(whole.filter(|_| false));",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "NX-OS may cut the word off a password",
+  "file": "crates/nocturne-drivers/profiles/cisco_nxos.yaml",
+  "old": "cut: {does: 'shows a password without the word that tells it is one, so Nocturne could not hide it'}",
+  "new": "cut: '.+'",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "sysctl -n is a read of every key",
+  "file": "crates/nocturne-drivers/profiles/linux.yaml",
+  "old": "- match: '^sysctl\\s(?:.*\\s)?-\\w*n'",
+  "new": "- match: '^sysctl\\s(?:.*\\s)?-\\w*nn'",
+  "test": "cargo test -p nocturne-drivers --test ways_through"
+ },
+ {
+  "name": "the gate has the word before the console",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "        self.platform\n            .keys_for(command, false)\n            .map_err(DriverError::untypable)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib connect"
+ },
+ {
+  "name": "a batch begins that cannot be typed to its end",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "            || session.platform.keys_for(command, false).is_err()\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib connect"
+ },
+ {
+  "name": "the toolbox asks by the family alone",
+  "file": "crates/nocturne-toolbox/src/probe/device.rs",
+  "old": "} else if source.is_none() && vrf.is_none() {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-toolbox device"
+ },
+ {
+  "name": "the assistant pings before it knows the words",
+  "file": "crates/nocturne-assistant/src/tools/devices.rs",
+  "old": "ping::ping_line(&platform, target, 5)",
+  "new": "ping::ping_line(&platform, target, 5).map(|_| format!(\"ping {target}\"))",
+  "test": "cargo test -p nocturne-assistant --test tools"
+ }
+]
