@@ -1460,6 +1460,45 @@ fn a_port_that_is_still_down_keeps_its_finding_when_nothing_shows_why_any_more()
     }
 }
 
+/// A port that came back and has nothing plugged into it now is down for that
+/// reason, and nothing would ever end a finding that the switch disabled it.
+#[test]
+fn a_port_that_was_usable_since_the_switch_disabled_it_is_not_disabled_by_it() {
+    let disabled = "%PM-4-ERR_DISABLE: bpduguard error detected on Gi0/5, putting Gi0/5 in \
+                    err-disable state";
+    let retry = "%PM-4-ERR_RECOVER: Attempting to recover from bpduguard err-disable state on \
+                 Gi0/5";
+    let up = "%LINK-3-UPDOWN: Interface GigabitEthernet0/5, changed state to up";
+    let after = |oper: Option<bool>, log: &[&str]| {
+        let mut port = port("GigabitEthernet0/5", 1_000_000_000, "full");
+        port.oper_up = oper;
+        let mut world = world(vec![device("a", "SW1").interfaces(vec![port])]);
+        for (minute, line) in log.iter().enumerate() {
+            logged(&world, "a", NOW - 600_000 + minute as i64 * 60_000, line);
+        }
+        let id = hold(&mut world, "err_disabled", "a", "GigabitEthernet0/5");
+        (run("err_disabled", &world), id)
+    };
+
+    // The log that is left may reach back to the recovery only.
+    for log in [vec![disabled, retry], vec![disabled, up], vec![up]] {
+        let (report, id) = after(Some(false), &log);
+        assert!(report.findings.is_empty(), "{log:?}");
+        assert!(report.judged_ids().contains(&id), "{log:?}");
+        assert!(report.standing_ids().is_empty(), "{log:?}");
+    }
+    // It tried again and was disabled again; and a link that came up before
+    // it was disabled is how it got there.
+    for log in [vec![disabled, retry, disabled], vec![up, disabled]] {
+        let (report, _) = after(Some(false), &log);
+        assert_eq!(subjects(&report), ["a:GigabitEthernet0/5"], "{log:?}");
+    }
+    // Whether it is down is not known: neither still so nor over.
+    let (report, id) = after(None, &[disabled]);
+    assert!(report.findings.is_empty() && report.standing_ids().is_empty());
+    assert!(report.undecided_ids().contains(&id));
+}
+
 #[test]
 fn a_link_that_cannot_be_compared_is_held_while_the_other_links_are_judged() {
     let mut reset = port("GigabitEthernet0/1", 1_000_000_000, "full");

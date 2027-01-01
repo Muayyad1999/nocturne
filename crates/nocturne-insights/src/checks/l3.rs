@@ -61,10 +61,14 @@ fn addresses(data: &DeviceData) -> Vec<(&Interface, Cidr)> {
 ///   network are compared, in their configurations and in their ARP tables.
 /// * **ARP tables collected hours apart.** A host that was replaced legitimately
 ///   has a new MAC; two tables only disagree if they were read close together.
+/// * **The same host address behind two routers that have the same address
+///   themselves.** Those are two networks with one plan.
 /// * **A router answering for a host** (proxy ARP, or the gateway itself): a
 ///   MAC that belongs to a managed device's own interface is not a second host.
 ///
-/// Two holders are left then. Where each of them could be asked whether it
+/// Two holders are left then. Where they stand at different sites, or there
+/// are more than two, each may be the gateway of a network of its own, and the
+/// finding says that it could not tell. Otherwise, where each of them could be asked whether it
 /// shares the address — its configuration is stored in a grammar this reads,
 /// or its interfaces would show it — they clash. Where one could not, the
 /// finding says whom, and is less severe: a printer with the gateway's
@@ -184,18 +188,22 @@ fn entered_twice(
             continue;
         }
         entries.sort_by(|(a, _), (b, _)| a.id().cmp(b.id()));
-        let (shared, alone): (Vec<_>, Vec<_>) = entries.iter().partition(|(data, held)| {
-            entries
-                .iter()
-                .any(|(other, theirs)| other.id() != data.id() && !held.is_disjoint(theirs))
-        });
         let subject = known_by.clone();
         // An entry nobody has read for days may have been the same device
-        // then, and says nothing of now; nor does one without addresses.
-        let unread =
-            |data: &DeviceData| data.interfaces.is_none() || data.stale(world.now, stale_hours);
-        if shared.len() < 2 || shared.iter().any(|(data, _)| unread(data)) {
-            if shared.len() >= 2 || alone.iter().any(|(data, _)| unread(data)) {
+        // then, and says nothing of now. It does not stand in the way of what
+        // the others say: left out of the comparison, they would be a clash.
+        let (unread, read): (Vec<_>, Vec<_>) = entries
+            .iter()
+            .partition(|(data, _)| data.interfaces.is_none() || data.stale(world.now, stale_hours));
+        let shared: Vec<_> = read
+            .iter()
+            .filter(|(data, held)| {
+                read.iter()
+                    .any(|(other, theirs)| other.id() != data.id() && !held.is_disjoint(theirs))
+            })
+            .collect();
+        if shared.len() < 2 {
+            if !unread.is_empty() {
                 for (data, _) in &entries {
                     report.undecided(data.id(), &subject);
                 }
@@ -428,6 +436,33 @@ fn configured_twice(
     }
 }
 
+/// Why two devices whose sharing would show, and does not, may still not be a
+/// clash. An address is only answered for twice where both are on one network,
+/// and two things say that they may well not be: the devices stand at
+/// different sites, or there are too many of them. Every router a provider
+/// hands out has the same address on the customer's side, and "renumber all
+/// but one of these 300" is not advice.
+fn apart(holders: &[Holder<'_>]) -> Option<String> {
+    let sites: BTreeSet<&str> = holders
+        .iter()
+        .map(|holder| holder.data.device.site.trim())
+        .collect();
+    if sites.len() > 1 && !sites.contains("") {
+        let sites: Vec<&str> = sites.into_iter().collect();
+        return Some(format!(
+            "they are at different sites ({}), and each may have a network of its own with this \
+             address",
+            listed(&sites)
+        ));
+    }
+    (holders.len() > 2).then(|| {
+        format!(
+            "{} have it, as routers do that each have the same private network behind them",
+            words::count(holders.len(), "device")
+        )
+    })
+}
+
 fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
     let names: Vec<&str> = holders.iter().map(|holder| holder.data.name()).collect();
     let unread: Vec<(&str, &'static str)> = holders
@@ -440,7 +475,43 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
         listed(&names)
     };
     let first = &holders[0];
-    let mut finding = if unread.is_empty() {
+    // One MAC on entries of which at least one reports no serial number.
+    // Devices known to be different were taken out before.
+    let macs: BTreeSet<Option<String>> = holders.iter().map(Holder::mac).collect();
+    let one_mac = macs.len() == 1 && macs.iter().all(Option::is_some);
+    let apart = apart(holders);
+    let mut finding = if unread.is_empty() && one_mac {
+        Finding::new(
+            "duplicate_ip",
+            first.data.id(),
+            address.to_string(),
+            format!("{address}/{prefix} is on {on}, with one MAC address"),
+        )
+        .severity(Severity::Medium)
+        .detail(
+            "Two devices that clash have an address in common and a MAC address each. With one \
+             MAC address as well this is either one device that was entered twice, or a gateway \
+             several devices were given on purpose. Nocturne has read no serial number of every \
+             one of them that would say which.",
+        )
+    } else if unread.is_empty() && apart.is_some() {
+        Finding::new(
+            "duplicate_ip",
+            first.data.id(),
+            address.to_string(),
+            format!(
+                "{address}/{prefix} is on {on}, and Nocturne could not tell whether they are on \
+                 one network"
+            ),
+        )
+        .severity(Severity::Medium)
+        .detail(
+            "An address may be used once in every network, and private networks that never meet \
+             — one behind each customer's router, one at each branch — often have the same \
+             addresses. Where two of these interfaces are on one network after all, whatever \
+             reaches the wrong one is silently wrong rather than down.",
+        )
+    } else if unread.is_empty() {
         Finding::new(
             "duplicate_ip",
             first.data.id(),
@@ -489,10 +560,9 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
     for (name, reason) in &unread {
         finding = finding.evidence(format!("Not known of {name}"), *reason);
     }
-    // One MAC on two entries of which at least one reports no serial number.
-    // Devices known to be different were taken out before.
-    let macs: BTreeSet<Option<String>> = holders.iter().map(Holder::mac).collect();
-    let one_mac = macs.len() == 1 && macs.iter().all(Option::is_some);
+    if let Some(apart) = &apart {
+        finding = finding.evidence("Perhaps not one network", apart.as_str());
+    }
     if one_mac {
         finding = finding.evidence(
             "MAC address",
@@ -506,7 +576,15 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
         finding = finding.related(holder.data.id(), holder.data.name(), &holder.port.name);
     }
     finding.suggest(
-        Suggestion::text(if unread.is_empty() {
+        Suggestion::text(if one_mac {
+            "Open both entries and compare what they say of the device. If it is one, delete the \
+             entry you do not want, which changes nothing on the device; if several devices have \
+             the address on purpose, dismiss this. Renumber nothing before you know."
+        } else if unread.is_empty() && apart.is_some() {
+            "Find out whether any two of these interfaces are on one network. If none are, \
+             dismiss this; if two are, decide which keeps the address and renumber the other, \
+             from a console or a path that does not cross the address being changed."
+        } else if unread.is_empty() {
             "Decide which device should keep the address and renumber the other. Do the \
              renumbering from a console or a path that does not cross the address being changed."
         } else {
@@ -516,6 +594,48 @@ fn clash(address: Ipv4Addr, prefix: u8, holders: &[Holder<'_>]) -> Finding {
         })
         .commands(vec!["show ip interface brief".to_string()]),
     )
+}
+
+/// What one router says about an address in its ARP table: the device, the
+/// MAC, when it was read, and the MAC as it was printed.
+type Sighting<'a> = (&'a DeviceData, String, i64, String);
+
+/// The sightings of an address that can contradict another one.
+///
+/// Two routers that have one and the same address of their own in the subnet
+/// the host is in are not on one network — or they are, and that is the clash,
+/// and a finding already. Every customer of a provider has a 192.168.88.10,
+/// and none of them is a duplicate of the others'.
+fn on_one_network<'s, 'a>(
+    address: &str,
+    sightings: Vec<&'s Sighting<'a>>,
+    own: &BTreeMap<&str, Vec<Cidr>>,
+) -> Vec<&'s Sighting<'a>> {
+    let Ok(host) = address.parse::<Ipv4Addr>() else {
+        return sightings;
+    };
+    let gateways: Vec<BTreeSet<Ipv4Addr>> = sightings
+        .iter()
+        .map(|(data, ..)| {
+            own.get(data.id())
+                .into_iter()
+                .flatten()
+                .filter(|cidr| cidr.contains(host))
+                .map(|cidr| cidr.address)
+                .collect()
+        })
+        .collect();
+    sightings
+        .iter()
+        .enumerate()
+        .filter(|(index, (data, ..))| {
+            sightings.iter().enumerate().any(|(other, (theirs, ..))| {
+                other != *index
+                    && (theirs.id() == data.id() || gateways[*index].is_disjoint(&gateways[other]))
+            })
+        })
+        .map(|(_, sighting)| *sighting)
+        .collect()
 }
 
 /// Two ARP tables of one network, read close together, disagreeing about who
@@ -535,11 +655,25 @@ fn duplicate_in_arp(
         .filter_map(|port| net::normalise_mac(&port.mac))
         .collect();
 
-    let mut seen: BTreeMap<String, Vec<(&DeviceData, String, i64, String)>> = BTreeMap::new();
+    let mut seen: BTreeMap<String, Vec<Sighting<'_>>> = BTreeMap::new();
+    let mut own: BTreeMap<&str, Vec<Cidr>> = BTreeMap::new();
     for data in devices.iter().copied() {
         let Some(arp) = data.arp.as_ref() else {
             continue;
         };
+        let virtuals = data
+            .config
+            .as_ref()
+            .map(net::virtual_addresses)
+            .unwrap_or_default();
+        own.insert(
+            data.id(),
+            addresses(data)
+                .into_iter()
+                .filter(|(port, cidr)| !shared_on_purpose(port, *cidr, &virtuals))
+                .map(|(_, cidr)| cidr)
+                .collect(),
+        );
         for entry in &arp.rows {
             let Ok(address) = entry.ip.parse::<Ipv4Addr>() else {
                 continue;
@@ -561,8 +695,8 @@ fn duplicate_in_arp(
     }
 
     for (address, holders) in seen {
-        let distinct: Vec<&(&DeviceData, String, i64, String)> = {
-            let mut macs: Vec<&(&DeviceData, String, i64, String)> = Vec::new();
+        let distinct: Vec<&Sighting<'_>> = {
+            let mut macs: Vec<&Sighting<'_>> = Vec::new();
             for holder in &holders {
                 if !macs.iter().any(|(_, mac, _, _)| *mac == holder.1) {
                     macs.push(holder);
@@ -570,6 +704,7 @@ fn duplicate_in_arp(
             }
             macs
         };
+        let distinct = on_one_network(&address, distinct, &own);
         if distinct.len() < 2 {
             continue;
         }

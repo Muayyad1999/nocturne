@@ -109,7 +109,10 @@ or a device that was not part of the scan — nothing.
 * **Still the same with less to show for it.** `down_uplink` and
   `err_disabled` are found by something that ages: the neighbour of an earlier
   collection, a line in the log. A port that is still enabled and still down
-  keeps its finding when that is gone.
+  keeps its finding when that is gone. Not one the log says was usable since
+  the switch disabled it (its link came up, or the switch let it try again):
+  that port is down because nothing is plugged into it. A dismissal that runs
+  out is noticed here as well, though no scan finds the problem anew.
 * **Not judged for a week.** A hold is for a gap and not for ever. A finding
   nothing could judge for seven days is over, and `ended` says since when and
   why ("no scan since 2026-12-25 04:10 UTC could say whether it is still so (no
@@ -258,7 +261,9 @@ Physical / interface
   not flapping. With neither — or neither readable — the device is not
   evaluated, never called stable.
 * `err_disabled` — ports in err-disabled state (with the cause when the
-  platform prints it).
+  platform prints it): disabled by the switch according to its log, not usable
+  since (`%PM-4-ERR_RECOVER`, a link that came up), and down now. Where the
+  interface data does not say whether the port is down, nothing is judged.
 * `high_utilisation` — sustained > 80 % (samples), with the hours it peaks;
   "sustained" as in [Sustained](#sustained).
 * `half_duplex_uplink`, `down_uplink` — an interface with a known neighbour
@@ -293,7 +298,13 @@ Layer 3
     VRFs.
   * *A clash* (**critical**) is said only where both holders could have shown
     that they share it and did not: an IOS-style configuration is stored, or
-    the platform shows such a group as an interface.
+    the platform shows such a group as an interface — and the two may well be
+    on one network. They may not where the devices stand at different sites, or
+    where there are more than two: every router a provider hands out has one
+    and the same address on the customer's side. That is one **medium** finding
+    that says it could not tell. So is one address with one MAC address on
+    devices whose serial numbers are not all known: one device entered twice
+    looks like that, and nobody is told to renumber it.
   * *Not known* (**medium**) is everything else: "10.0.0.1/24 is on both SW1
     and SW2, and Nocturne could not read whether SW2 shares it on purpose", and
     why it could not. Neither silence nor an accusation.
@@ -310,7 +321,12 @@ Layer 3
     address and have names of their own. Nothing is merged; deleting one entry
     does it.
   * A holder whose data is older than `stale_data_hours` is neither a clash nor
-    the end of one.
+    the end of one. An entry of a device entered three times that nobody has
+    read for so long does not make a clash of the other two.
+  * *In ARP tables* (**high**), two routers are compared only where they can be
+    on one network: not where both have one and the same address of their own
+    in the subnet the host is in. A host behind each customer's router may have
+    the address of a host behind another's.
 * `subnet_mask_mismatch` — interfaces in the same L2 segment (link) with
   overlapping but different prefixes.
 * `no_default_route` — a routed device with no default route (info on core).

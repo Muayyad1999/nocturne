@@ -1,5 +1,6 @@
 //! Ports and the cables between them.
 
+use nocturne_drivers::ifname;
 use nocturne_drivers::model::Interface;
 
 use crate::checks::{
@@ -788,14 +789,35 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
 ///
 /// Look-alikes: a port that **recovered** (err-disable recovery brought it
 /// back, or somebody bounced it) is not reported, and neither is one that has
-/// since been **shut** deliberately.
+/// since been **shut** deliberately. Recovered means that it was usable after
+/// the switch disabled it, and not that it has a link now: nothing may be
+/// plugged into it any more.
 pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport) {
     let since = world.now - i64::from(settings.thresholds.history_hours) * 3_600_000;
     // Failures stay failures: an empty answer here is "nothing was disabled"
     // and "the device sends no log", both verdicts.
     let events = logs::err_disable_events(world.store(), since);
+    let usable = logs::last_usable(world.store(), since);
     let ids: Vec<&str> = world.targets().map(|data| data.id()).collect();
     let with_logs = logs::devices_with_logs(world.store(), &ids, since);
+    // Whether the log says that a port was usable after the switch last
+    // disabled it — or at all, where the line about that has grown old.
+    let recovered = |device_id: &str, port: &str| {
+        let (Ok(events), Ok(usable)) = (&events, &usable) else {
+            return false;
+        };
+        let port = ifname::long(port);
+        let disabled = events
+            .get(device_id)
+            .into_iter()
+            .flatten()
+            .filter(|event| event.interface == port)
+            .map(|event| event.at)
+            .max();
+        usable
+            .get(&(device_id.to_string(), port))
+            .is_some_and(|at| disabled.is_none_or(|disabled| *at > disabled))
+    };
 
     for data in world.targets() {
         if data.interfaces.is_none() {
@@ -811,13 +833,18 @@ pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport
             let Some(port) = data.interface(&held.subject) else {
                 continue;
             };
-            if port.oper_up == Some(true) || port.admin_up == Some(false) {
+            if port.oper_up == Some(true)
+                || port.admin_up == Some(false)
+                || recovered(data.id(), &port.name)
+            {
                 report.judged(data.id(), &held.subject);
-            } else {
+            } else if port.oper_up == Some(false) {
                 report.stands(&held.id);
+            } else {
+                report.undecided(data.id(), &held.subject);
             }
         }
-        let (Ok(with_logs), Ok(events)) = (&with_logs, &events) else {
+        let (Ok(with_logs), Ok(events), Ok(_)) = (&with_logs, &events, &usable) else {
             report.skip(data.id(), "the device's log entries could not be read");
             continue;
         };
@@ -838,7 +865,10 @@ pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport
             let Some(port) = data.interface(&event.interface) else {
                 continue;
             };
-            if port.oper_up == Some(true) || port.admin_up == Some(false) {
+            if port.oper_up != Some(false)
+                || port.admin_up == Some(false)
+                || recovered(data.id(), &port.name)
+            {
                 continue;
             }
             report.found(

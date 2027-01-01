@@ -32,6 +32,11 @@ static ERR_DISABLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)putting\s+([A-Za-z][\w/.:\-]*)\s+in\s+err-?disable")
         .expect("err-disable pattern")
 });
+/// `%PM-4-ERR_RECOVER: Attempting to recover from bpduguard err-disable state on Gi0/5`.
+static ERR_RECOVER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)recover from .*err-?disable state on\s+([A-Za-z][\w/.:\-]*)")
+        .expect("err-disable recovery pattern")
+});
 /// The cause the platform printed: `bpduguard error detected`, `Loop-back detected`.
 static ERR_CAUSE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)%(?:[A-Z_0-9]+)-\d-([A-Z_0-9]+)\s*:\s*(.*?)(?:,\s*putting|$)")
@@ -135,6 +140,30 @@ pub fn err_disable_events(
             });
     }
     Ok(events)
+}
+
+/// When each port was last seen to be out of err-disable, by `(device, port)`:
+/// its link came up, or the switch let it try again. A port that is down after
+/// that is down for another reason, which may be that nothing is plugged in.
+pub fn last_usable(store: &Store, since: i64) -> AppResult<HashMap<(String, String), i64>> {
+    let mut last: HashMap<(String, String), i64> = HashMap::new();
+    let mut note = |device_id: String, interface: String, at: i64| {
+        let newest = last.entry((device_id, interface)).or_insert(at);
+        *newest = at.max(*newest);
+    };
+    for event in link_events(store, since)?.into_values().flatten() {
+        if event.up {
+            note(event.device_id, event.interface, event.at);
+        }
+    }
+    for entry in store.log_query(&query(since, "err-disable state on", 2_000))? {
+        if let (Some(device_id), Some(captures)) =
+            (entry.device_id, ERR_RECOVER.captures(&entry.message))
+        {
+            note(device_id, ifname::long(&captures[1]), entry.ts);
+        }
+    }
+    Ok(last)
 }
 
 /// Devices that logged anything at all in the window. Without this, "no

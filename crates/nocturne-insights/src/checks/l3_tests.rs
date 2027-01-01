@@ -397,6 +397,161 @@ fn one_device_entered_twice_is_one_holder_and_a_finding_of_its_own() {
     assert!(twin.findings.is_empty());
 }
 
+#[test]
+fn an_entry_nobody_has_read_for_days_does_not_make_the_others_a_clash() {
+    let entry = |id: &str, name: &str, at: i64| {
+        device(id, name)
+            .interfaces_at(vec![addressed("Vlan99", "10.0.0.5/24")], at)
+            .config("interface Vlan99\n ip address 10.0.0.5 255.255.255.0\n")
+            .facts(Facts {
+                serial: "NV03194105".into(),
+                ..facts("C2960", "15.2", 1)
+            })
+    };
+    let long_ago = NOW - 30 * 86_400_000;
+    let mut old = entry("b", "AS-1 old", long_ago);
+    old.facts.as_mut().unwrap().at = long_ago;
+    let report = run(
+        "duplicate_ip",
+        &world(vec![
+            entry("a", "AS-1", NOW),
+            old,
+            entry("c", "AS-1 twice", NOW),
+        ]),
+    );
+    assert_eq!(subjects(&report), ["a:serial NV03194105"]);
+    assert_eq!(report.findings[0].severity, Some(Severity::Low));
+}
+
+#[test]
+fn one_mac_address_on_both_holders_is_never_called_a_genuine_clash() {
+    // Everything that would show a redundancy group was read, and the facts
+    // with the serial numbers were not.
+    let holder = |id: &str, name: &str, mac: &str| {
+        let mut data = on(id, name, "Vlan10", "", "10.0.0.1/24")
+            .config("interface Vlan10\n ip address 10.0.0.1 255.255.255.0\n");
+        data.interfaces.as_mut().unwrap().rows[0].mac = mac.into();
+        data
+    };
+    let both = |one: &str, other: &str| {
+        let world = world(vec![holder("a", "SW1", one), holder("b", "SW2", other)]);
+        run("duplicate_ip", &world).findings.remove(0)
+    };
+    let alike = both("0011.2233.4455", "00:11:22:33:44:55");
+    assert_eq!(alike.severity, Some(Severity::Medium));
+    assert_eq!(
+        alike.title,
+        "10.0.0.1/24 is on both SW1 and SW2, with one MAC address"
+    );
+    let advice = alike.suggestion.as_ref().expect("a suggestion");
+    assert!(
+        !alike.detail.contains("genuine") && advice.text.contains("Renumber nothing"),
+        "whoever renumbers one of the two breaks a working switch"
+    );
+    let different = both("0011.2233.4455", "0011.2233.4466");
+    assert_eq!(different.severity, Some(Severity::Critical));
+}
+
+/// Routers a provider hands out: an address of their own towards the
+/// provider, and the factory's network on the customer's side.
+fn customer_router(number: usize, site: &str) -> DeviceData {
+    let port = |name: &str, kind: &str, cidr: String| Interface {
+        kind: kind.into(),
+        mac: format!("48:a9:8a:00:{number:02x}:{:02x}", name.len()),
+        ..addressed(name, &cidr)
+    };
+    let mut data = device(&format!("r{number}"), &format!("CPE-{number}"))
+        .interfaces(vec![
+            port("ether1", "ether", format!("100.64.0.{}/24", number + 10)),
+            port("bridge", "bridge", "192.168.88.1/24".into()),
+        ])
+        .arp(vec![arp(
+            "192.168.88.10",
+            &format!("aabb.cc00.00{number:02x}"),
+            "bridge",
+        )])
+        .syntax(Syntax::Routeros);
+    data.device.site = site.into();
+    data
+}
+
+#[test]
+fn the_same_private_network_behind_many_routers_is_not_a_clash_for_sure() {
+    let found = |routers: Vec<DeviceData>| {
+        let report = run("duplicate_ip", &world(routers));
+        assert_eq!(
+            subjects(&report),
+            ["r1:192.168.88.1"],
+            "one finding, and none about the hosts behind the routers"
+        );
+        report.findings[0].clone()
+    };
+    let many = found((1..=5).map(|number| customer_router(number, "")).collect());
+    assert_eq!(many.severity, Some(Severity::Medium));
+    assert_eq!(
+        many.title,
+        "192.168.88.1/24 is on CPE-1, CPE-2, CPE-3 and 2 more, and Nocturne could not tell \
+         whether they are on one network"
+    );
+
+    let branches = found(vec![
+        customer_router(1, "Leeds"),
+        customer_router(2, "York"),
+    ]);
+    assert_eq!(branches.severity, Some(Severity::Medium));
+    assert!(
+        branches
+            .evidence
+            .iter()
+            .any(|item| item.value.contains("Leeds and York")),
+        "{:?}",
+        branches.evidence
+    );
+
+    // At one site, or where nobody said which, two are a clash as before.
+    for sites in [["Leeds", "Leeds"], ["Leeds", ""]] {
+        let near = found(vec![
+            customer_router(1, sites[0]),
+            customer_router(2, sites[1]),
+        ]);
+        assert_eq!(near.severity, Some(Severity::Critical), "{sites:?}");
+    }
+}
+
+#[test]
+fn a_host_address_is_compared_only_between_routers_that_can_see_one_host() {
+    // A switch in the customer's own network sees the host as its router
+    // does; that the two disagree is news, whoever else has such a network.
+    let switch = device("s", "SW-IN-1")
+        .interfaces(vec![addressed("vlan1", "192.168.88.2/24")])
+        .arp(vec![arp("192.168.88.10", "aabb.cc00.00ff", "vlan1")]);
+    let report = run("duplicate_ip", &world(vec![customer_router(1, ""), switch]));
+    assert_eq!(subjects(&report), ["r1:192.168.88.10 (ARP)"]);
+
+    // Routers that share the gateway on purpose are on one network, whatever
+    // address they have in common.
+    let redundant = |id: &str, name: &str, mac: &str| {
+        device(id, name)
+            .interfaces(vec![
+                Interface {
+                    kind: "vrrp".into(),
+                    ..addressed("vrrp1", "10.0.0.1/24")
+                },
+                addressed("ether2", &format!("10.0.0.{}/24", id.len() + 1)),
+            ])
+            .arp(vec![arp("10.0.0.50", mac, "ether2")])
+            .syntax(Syntax::Routeros)
+    };
+    let report = run(
+        "duplicate_ip",
+        &world(vec![
+            redundant("a", "R1", "aabb.cc00.0001"),
+            redundant("bb", "R2", "aabb.cc00.0002"),
+        ]),
+    );
+    assert_eq!(subjects(&report), ["a:10.0.0.50 (ARP)"]);
+}
+
 /// What RouterOS 7.16.2 in a virtual machine was read as (`/interface print
 /// detail`, `/ip address print detail`, `/system resource print`, 1 January
 /// 2027): no serial number, and a VRRP interface under a name of its owner's

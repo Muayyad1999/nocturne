@@ -352,8 +352,22 @@ pub(crate) fn reconcile(
                     Fate::Untouched => {}
                     Fate::Stands => {
                         insight.last_seen = now;
+                        // Nothing will find it anew, so a dismissal that has
+                        // run out is noticed here or never.
+                        let returning = insight.state == State::Dismissed
+                            && insight.dismissed_until.is_some_and(|until| until <= now);
+                        if returning {
+                            insight.state = State::Open;
+                            insight.dismissed_until = None;
+                            insight.dismissed_at = None;
+                            insight.dismiss_note = None;
+                            insight.occurrences = insight.occurrences.saturating_add(1);
+                        }
                         judged(tx, &insight.id)?;
                         write(tx, &insight, 0)?;
+                        if returning {
+                            changed.opened.push(insight);
+                        }
                     }
                     Fate::Over(why) => {
                         end(tx, &mut insight, now, why, 2)?;
@@ -1436,6 +1450,43 @@ mod tests {
             5,
         );
         assert_eq!((standing.state, standing.last_seen), (State::Open, 2_004));
+    }
+
+    /// An uplink that is still down when its dismissal runs out: nothing
+    /// finds it anew, and it must come back all the same.
+    #[test]
+    fn a_dismissal_runs_out_for_a_finding_that_only_stands_too() {
+        let store = store();
+        let found = insight("down_uplink", "a", "Gi0/1", Severity::High);
+        let opened = Outcome {
+            check: "down_uplink",
+            found: vec![found.clone()],
+            evaluated: set(&["a"]),
+            ..Outcome::default()
+        };
+        reconcile(&store, 1_000, &[opened]).unwrap();
+        let mut dismissed = get(&store, &found.id).unwrap();
+        dismissed.state = State::Dismissed;
+        dismissed.dismissed_until = Some(5_000);
+        dismissed.dismiss_note = Some("the contractor is on it".into());
+        save(&store, &dismissed).unwrap();
+
+        let stands = |at: i64| {
+            let outcome = Outcome {
+                check: "down_uplink",
+                standing: set(&[&found.id]),
+                evaluated: set(&["a"]),
+                ..Outcome::default()
+            };
+            reconcile(&store, at, &[outcome]).unwrap()
+        };
+        assert!(stands(4_999).opened.is_empty());
+        assert_eq!(get(&store, &found.id).unwrap().state, State::Dismissed);
+        assert_eq!(stands(5_000).opened.len(), 1);
+        let back = get(&store, &found.id).unwrap();
+        assert_eq!((back.state, back.occurrences), (State::Open, 2));
+        assert_eq!((back.dismissed_until, back.dismiss_note), (None, None));
+        assert!(stands(6_000).opened.is_empty(), "once");
     }
 
     #[test]
