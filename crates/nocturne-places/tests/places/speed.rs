@@ -202,6 +202,47 @@ async fn ten_thousand_rows_are_shown_and_written_and_the_store_is_hardly_held() 
     world.app.shutdown();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_list_of_ten_thousand_rows_is_read_while_somebody_waits() {
+    let world = World::new();
+    world.campus().await;
+    let mut list = String::from("Name;Building;Floor;Model;Hangs on;Port;Remarks\n");
+    for n in 0..8_800 {
+        list.push_str(&format!(
+            "CAM-{n};Building {};{};IPC-{};{};none\n",
+            ["B", "C", "D"][n % 3],
+            n % 4,
+            n % 7,
+            // A cable more for each of them would be more than one step takes.
+            if n % 10 == 0 {
+                ";".to_owned()
+            } else {
+                format!("UM-{};{}", n / 8, n % 8 + 1)
+            }
+        ));
+    }
+    for n in 0..1_200 {
+        list.push_str(&format!("UM-{n};Building B;;GS108;;;\n"));
+    }
+    let reading = within(
+        "a list of 10,000 rows read",
+        ms(2_000),
+        world.ask("places.read", json!({"text": list})),
+    )
+    .await;
+    assert_eq!(reading["counts"]["new"], 10_000, "{}", reading["questions"]);
+    let written = within(
+        "and written",
+        ms(3_000),
+        world.ask(
+            "places.apply",
+            json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]}),
+        ),
+    )
+    .await;
+    assert!(written["step"].is_number());
+}
+
 #[tokio::test]
 async fn more_than_there_is_room_for_is_refused_in_words() {
     let world = World::new();

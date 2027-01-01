@@ -1,0 +1,35 @@
+about cables | cells parted by semicolon | headings in row 1
+column "From" is from
+column "Port" is from_port
+column "To" is to
+column "Port" is to_port
+column "Colour" is colour
+column "Length (m)" is length
+column "No." is cable
+ASKS [port:gear:core:gi1/0/99] SW-CORE has no port “Gi1/0/99”. It has Gi1/0/1 to Gi1/0/48, 48 of them. (Only SW-CORE, without a port) rows [5]
+rows: 1 ask, 2 new, 1 changed, 1 skipped
+makes 1 x router
+makes 2 cables
+
+1 skipped: The headings
+
+2 new: SW-CORE Gi1/0/1 to SW-B2 Gi1/0/23
+    "SW-CORE" is gear:core
+    "SW-B2" is gear:b2
+    "23" means "Gi1/0/23"
+  > cable.connect cable={"look":{"colour":"blue","length_mm":15000},"number":"W-001"} a="port:core|f|Gi1/0/1" b="port:b2|f|Gi1/0/23"
+
+3 changed: What is known of its cable
+    "SW-CORE" is gear:core
+    "SW-A1" is gear:a1sw
+    "24" means "Gi1/0/24"
+  > cable.save look={"colour":"yellow","length_mm":7500} ref="cable:c1" number="W-002"
+
+4 new: SW-CORE Gi1/0/3 to Router 1
+    "SW-CORE" is gear:core
+  > cable.connect cable={"look":{"colour":"red","length_mm":500},"number":"W-003"} a="port:core|f|Gi1/0/3" b="tmp:x1 1"
+
+5 ask: Waits for an answer
+    "SW-CORE" is gear:core
+    "SW-A1" is gear:a1sw
+    "23" means "Gi1/0/23"

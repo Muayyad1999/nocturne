@@ -224,3 +224,51 @@ async fn a_site_typed_while_a_step_is_being_made_stays() {
     assert_eq!(world.site(&id).await, "Campus North");
     assert_eq!(world.path("SW-1").await, "Building B / Closet 2A");
 }
+
+/// The step fails after the Sites were written, and the inventory refuses to
+/// take one of them back. The others go back all the same.
+#[tokio::test]
+async fn one_site_that_cannot_be_put_back_keeps_no_other_from_it() {
+    let world = World::new();
+    world.campus().await;
+    let (filled, empty) = (world.device("SW-1").await, world.device("SW-2").await);
+    world
+        .ask("places.set", json!({"things": ["SW-1"], "to": "Closet 2A"}))
+        .await;
+    assert_eq!(world.site(&filled).await, "Building B");
+    world
+        .app
+        .store()
+        .with(|conn| {
+            // Another program was there, so the step is refused at the end …
+            conn.execute(
+                "INSERT INTO places_record (kind, id, rev, slot, body)
+                 VALUES ('gear', ?1, 1, NULL, '{\"kind\": \"switch\"}')",
+                [format!("dev:{empty}")],
+            )?;
+            // … and nobody can empty the Site of SW-2 any more. Nothing is put
+            // back before nothing: that text comes first.
+            conn.execute_batch(&format!(
+                "CREATE TRIGGER stuck BEFORE UPDATE ON docs
+                 WHEN NEW.id = '{empty}' AND json_extract(NEW.body, '$.site') = ''
+                 BEGIN SELECT RAISE(ABORT, 'stuck'); END"
+            ))
+        })
+        .unwrap();
+    let err = world
+        .refused(
+            "places.apply",
+            json!({"ops": [
+                {"op": "gear.put", "ref": "SW-1", "place": "Building C"},
+                {"op": "gear.put", "ref": "SW-2", "place": "Building C"},
+            ]}),
+        )
+        .await;
+    assert_eq!(err.code, "conflict", "{err}");
+    assert_eq!(
+        world.site(&empty).await,
+        "Building C",
+        "the one that is stuck"
+    );
+    assert_eq!(world.site(&filled).await, "Building B");
+}

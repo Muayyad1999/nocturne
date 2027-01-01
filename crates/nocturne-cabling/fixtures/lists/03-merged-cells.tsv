@@ -1,0 +1,8 @@
+Building	Floor	Switch	Ports
+Building A	Floor 1	UM-101	8
+		UM-102	8
+		UM-103	16
+	Floor 2	UM-201	8
+		UM-202	24
+Building B	Floor 1	UM-301	8
+		UM-302	8

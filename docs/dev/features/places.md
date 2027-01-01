@@ -38,6 +38,7 @@ shared file.
 | `picture` | every record and every reading in memory; no question reads the database |
 | `out` | the only way an answer leaves: the right a method takes, which parameters name records, what is about people |
 | `tree` | `places.list`, `.get`, `.of`, `.contents`, `.summary` |
+| `read` | text that becomes operations; what a list means is worked out in the engine's `read` |
 | `contacts`, `mine`, `secret`, `settings` | people to call; the caller's own stars and views; codes and passwords; the section `places` |
 
 ## One door for every write (contract)
@@ -100,7 +101,11 @@ by kind and by time; with `step` it says what each row was before and after.
 the record **and out of every step of the history**, for good; "removed on 25
 Dec 2026" stands there instead. The audit trail is never rewritten: where the
 text still stands is in the answer (`kept_in`). A place's name also goes from the
-Sites that were filled with it, in the history and in the inventory. The database
+Sites that were filled with it, in the history and in the inventory, and a
+thing's name from the loose ends of the cables that were plugged into it; with a
+place go the names of those that were merged into it. What
+somebody typed themselves, in a note or at the end of a cable of another record,
+is theirs and stays. The database
 does not scrub the pages it frees, so a file that is copied away at once can
 still hold the bytes.
 
@@ -120,6 +125,47 @@ a person typed is never touched. Beforehand it is ticked where the settings say
 so (`fill_site`) and nothing selects by that text yet; `sites` says how many
 devices it would be and `touches` who selects by it. Ticked by hand it also fills
 the Site of what stands at that place already. A device of a lab gets none.
+
+## Text that becomes operations (contract)
+
+```ts
+places.read { text | file: {name?, base64} | id, ...what a person says about it, show?, offset?, limit? }
+  -> { id, until, as, columns, questions, counts, will_make, rows, total, menu, choices, hash?, ... }
+places.apply { reading: { id, change?, leave? }, hash }
+```
+
+A pasted or exported list of switches, closets, cables or contacts, a tree of
+places by indent, a line like `SW-B2 1-24 to Panel A 1-24`: everything that was
+not said is guessed and shown, what cannot be guessed is one question for all
+its rows, and the whole list is one step. Forty rows of *name, building* without
+a heading need no question at all. The fields are in
+`ui/src/api/types/places/read.ts`.
+
+* **Pure first.** `nocturne_cabling::read` turns text and records into rows,
+  questions and operations; it knows no clock and no vault. `places.read` adds
+  the door's dry run to every row: what it stops is taken out, and the rest
+  looked at again, so what is shown is what is written.
+* **The list is sent once.** After that the `id` and what changed: `columns`,
+  `answers`, `cells`, `kinds`, `leave`, `take`. Every answer is read anew
+  against the records of that moment. It waits an hour, in memory only
+  (`places.readings`), and belongs to whoever pasted it: ten of one person,
+  256 MB of all together.
+* **Never twice.** A row finds its thing by code, inventory name, serial, asset
+  number, then name within its place; empty fields are filled, what differs is
+  shown and stays unless `take` says otherwise. If somebody wrote something
+  since the list was read, or the inventory has changed, it is read again
+  before it is written, and refused with `conflict` where it would do something
+  else.
+* **No password as text.** A column or a cell that looks like one is left out,
+  or goes to the vault or to Credentials when a person says so. It is in no
+  answer, error, event, step or file on the disk.
+* **What is left** goes back to the spreadsheet: `places.read.rest`, a CSV with
+  the original headings and a last column that says what is open.
+
+Workbooks are not read yet: one is refused with the advice to save the sheet as
+CSV. A list of 10,000 rows is read in under two seconds and written in under
+three. A step takes 20,000 operations, and a cable or a new place of a row is
+one of its own.
 
 ## Codes and passwords people type (contract)
 
@@ -232,6 +278,9 @@ seconds or as soon as the window is behind another.
 | Method | Parameters → result | Right | Reach |
 |---|---|---|---|
 | `places.apply` | above | by operation | thing |
+| `places.read` | above → a reading; nothing is written | document | thing |
+| `places.read.rest` | `{id, leave?}` → `{name, csv, rows}`: what is not written, and why | document | own |
+| `places.readings` | `{drop?}` → `{rows, total}`: the caller's own lists that wait | document | own |
 | `places.undo` | `{step, only?, dry_run?, hash?, once?}` → as `apply`, and `title, kept, rest, for_good` | document | thing |
 | `places.set` | `{things, to, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, and `made, sites_filled, behind?` | document | thing |
 | `places.history` | `{ref?, step?, by?, since?, kinds?, limit?, cursor?}` → `{rows, next?, changes?}` | see | narrow |

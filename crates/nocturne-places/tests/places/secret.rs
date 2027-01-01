@@ -572,3 +572,77 @@ async fn taking_back_a_new_code_says_first_that_its_text_is_gone_then() {
         assert!(kept_texts(&world).is_empty());
     }
 }
+
+/// A text that cannot be read any more is one to be written again, and the
+/// old one that nobody can read must not stand in the way of that.
+#[tokio::test]
+async fn a_code_the_vault_cannot_read_any_more_can_be_written_again() {
+    let world = World::new();
+    world.campus().await;
+    set(&world, "Building B", "Door code", "1111").await;
+    world
+        .app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE secrets SET ciphertext = x'00112233445566778899aabbccddeeff00'
+                 WHERE id LIKE 'places:%'",
+                [],
+            )
+        })
+        .unwrap();
+    world
+        .refused("places.secret.show", json!({"ref": "Building B"}))
+        .await;
+    set(&world, "Building B", "Door code", "2222").await;
+    let shown = world
+        .ask("places.secret.show", json!({"ref": "Building B"}))
+        .await;
+    assert_eq!(shown["text"], "2222");
+}
+
+/// What tells one text from the one before is when it was set, and a clock may
+/// stand still, or be put back. The second is a step all the same.
+#[tokio::test]
+async fn a_code_changed_while_the_clock_stands_still_is_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    set(&world, "Building B", "Door code", "1111").await;
+    // The first was set when this clock was an hour ahead.
+    let ahead = now_ms() + 3_600_000;
+    world
+        .app
+        .store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE places_record SET body = json_set(body, '$.secrets[0].changed_at', ?1)
+                 WHERE json_extract(body, '$.name') = 'Building B'",
+                [ahead],
+            )
+        })
+        .unwrap();
+    let world = world.restarted(dir.path()).await;
+    let changed_at = async || {
+        let all = world
+            .ask("places.secret.names", json!({"ref": "Building B"}))
+            .await;
+        all["rows"][0]["changed_at"].as_i64().unwrap()
+    };
+    assert_eq!(changed_at().await, ahead);
+    for n in 1..=3 {
+        let done = world
+            .ask(
+                "places.secret.set",
+                json!({"ref": "Building B", "text": format!("222{n}")}),
+            )
+            .await;
+        assert!(done["step"].is_i64(), "{done}");
+        assert_eq!(changed_at().await, ahead + n);
+    }
+    let shown = world
+        .ask("places.secret.show", json!({"ref": "Building B"}))
+        .await;
+    assert_eq!(shown["text"], "2223");
+    world.app.shutdown();
+}

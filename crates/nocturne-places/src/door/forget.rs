@@ -8,13 +8,14 @@
 //! meanwhile are read inside it. Two of these at once would each write back
 //! what the other just took out, so there is one at a time.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use nocturne_app::store::Store;
 use nocturne_app::{App, AppError, AppResult};
-use nocturne_cabling::ident::{Names, Ref};
-use nocturne_cabling::model::{Body, How, Rec, Row, Src};
+use nocturne_cabling::ident::{Names, Ref, RefKind, same_name};
+use nocturne_cabling::model::{Body, End, How, Rec, Row, Src};
 use nocturne_cabling::op::Said;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use super::prepare::{Prepared, moment};
 use super::step::{Detail, Head};
 use super::types::{Status, day};
 use super::{AppliedOp, Make, hash, sites, through};
-use crate::ops::{self, is_a_person};
+use crate::ops::{self, WAS_IN, is_a_person};
 use crate::out::Caller;
 use crate::picture::{self, Draft, Picture};
 use crate::settings;
@@ -94,7 +95,7 @@ pub(super) struct Rewritten {
 pub(crate) struct Forgetting {
     pub(super) steps: Vec<Rewritten>,
     /// Records that keep their step: only the words of an import, kept beside
-    /// them, had the text in it.
+    /// them, had the text in it, or the loose end of a cable.
     pub(super) rows: Vec<Arc<Row>>,
 }
 
@@ -260,16 +261,20 @@ async fn prepare(
         },
     )
     .await?;
-    // The words of an import are kept with everything that was made of a row.
+    // The words of an import are kept with everything that was made of a row,
+    // and the loose end of a cable says what it was plugged into.
     let rows = base
         .records
         .rows()
         .filter(|row| row.of != erase.of)
         .filter_map(|row| {
-            let quote = row.body.src().quote.as_deref()?;
-            erase.is_in(quote).then(|| {
-                let mut body = row.body.clone();
-                body.src_mut().quote = None;
+            let mut body = row.body.clone();
+            let quote = &mut body.src_mut().quote;
+            let has_it = quote.as_deref().is_some_and(|quote| erase.is_in(quote));
+            if has_it {
+                *quote = None;
+            }
+            (erase.at_loose_ends(&mut body) || has_it).then(|| {
                 Arc::new(Row {
                     of: row.of.clone(),
                     rev: row.rev,
@@ -318,6 +323,9 @@ struct Stood {
     /// Each text, to be looked for in sentences. A number of an own field is
     /// none: the same number in an old title is another one.
     texts: BTreeSet<String>,
+    /// The places it was put together with. Their names are further names of
+    /// this one now, and their rows in the history have them as well.
+    with: BTreeSet<Ref>,
 }
 
 impl Stood {
@@ -351,7 +359,38 @@ fn every_text(app: &App, of: &Ref, what: &What) -> AppResult<Stood> {
     if let Some(row) = base.records.row(of) {
         texts_in(&row.body, what, &mut texts);
     }
-    let steps: Vec<i64> = app.store().with(|conn| {
+    let mut open = vec![of.clone()];
+    while let Some(one) = open.pop() {
+        for step in steps_of(app, &one)? {
+            let Some(detail) = super::step::detail(app.store(), step)? else {
+                continue;
+            };
+            let mut after = None;
+            for row in detail.rows.iter().filter(|row| row.of == one) {
+                let read = |body| row.read(body).ok().flatten();
+                for body in [read(row.before.as_ref()), read(row.after.as_ref())] {
+                    if let Some(body) = &body {
+                        texts_in(body, what, &mut texts);
+                    }
+                    after = body;
+                }
+            }
+            if *what != What::Name {
+                continue;
+            }
+            for gone in after.iter().flat_map(|body| became_part_of(body, &detail)) {
+                if gone != *of && texts.with.insert(gone.clone()) {
+                    open.push(gone);
+                }
+            }
+        }
+    }
+    Ok(texts)
+}
+
+/// Every step that changed a record and still says what it changed.
+fn steps_of(app: &App, of: &Ref) -> AppResult<Vec<i64>> {
+    app.store().with(|conn| {
         conn.prepare(
             "SELECT step FROM places_step_ref
              JOIN places_step ON places_step.id = step
@@ -359,20 +398,27 @@ fn every_text(app: &App, of: &Ref, what: &What) -> AppResult<Stood> {
         )?
         .query_map(params![of.as_str()], |row| row.get(0))?
         .collect()
-    })?;
-    for step in steps {
-        let Some(detail) = super::step::detail(app.store(), step)? else {
-            continue;
-        };
-        for row in detail.rows.iter().filter(|row| row.of == *of) {
-            for body in [&row.before, &row.after] {
-                if let Ok(Some(body)) = row.read(body.as_ref()) {
-                    texts_in(&body, what, &mut texts);
-                }
-            }
-        }
-    }
-    Ok(texts)
+    })
+}
+
+/// The places that went in this step and whose names this one has since.
+fn became_part_of(after: &Body, detail: &Detail) -> Vec<Ref> {
+    let Body::Place(stays) = after else {
+        return Vec::new();
+    };
+    detail
+        .rows
+        .iter()
+        .filter(|row| row.of.is(RefKind::Place) && row.after.is_none())
+        .filter(|row| {
+            let went = row.read(row.before.as_ref()).ok().flatten();
+            went.as_ref().and_then(Body::rec).is_some_and(|went| {
+                let aliases = &stays.rec.aliases;
+                aliases.iter().any(|one| same_name(&one.name, &went.name))
+            })
+        })
+        .map(|row| row.of.clone())
+        .collect()
 }
 
 fn texts_in(body: &Body, what: &What, texts: &mut Stood) {
@@ -416,6 +462,11 @@ struct Read {
 }
 
 impl Erase {
+    /// Itself, or a place that is part of it by now.
+    fn is_of(&self, of: &Ref) -> bool {
+        *of == self.of || self.stood.with.contains(of)
+    }
+
     /// Every step from after one to another that has it somewhere, as it
     /// reads without.
     fn history(&self, store: &Store, after: i64, until: i64) -> AppResult<Read> {
@@ -462,7 +513,10 @@ impl Erase {
         })?;
         lines
             .into_iter()
-            .filter(|(_, title, head)| self.is_in(title) || head.contains(self.of.as_str()))
+            .filter(|(_, title, head)| {
+                let mut own = self.stood.with.iter().chain([&self.of]);
+                self.is_in(title) || own.any(|of| head.contains(of.as_str()))
+            })
             .map(|(step, title, head)| {
                 let mut line: Head = serde_json::from_str(&head).unwrap_or_default();
                 self.in_head(&mut line);
@@ -489,11 +543,12 @@ impl Erase {
         for row in &mut detail.rows {
             let of = row.of.clone();
             for body in [&mut row.before, &mut row.after].into_iter().flatten() {
-                if of == self.of {
+                if self.is_of(&of) {
                     self.in_json(body);
                 }
                 self.quote_in(body);
                 self.site_in(body);
+                self.loose_ends_in(body);
             }
         }
         for why in &mut detail.whys {
@@ -512,7 +567,7 @@ impl Erase {
                 write.after = self.all_out(&write.after);
             }
             for (of, name) in &mut detail.names {
-                *name = if *of == self.of {
+                *name = if self.is_of(of) {
                     self.instead.clone()
                 } else {
                     // "SW-B2 7" is the name of a port, and has that of its
@@ -539,7 +594,7 @@ impl Erase {
             return;
         }
         for named in &mut head.refs {
-            named.name = if named.of == self.of {
+            named.name = if self.is_of(&named.of) {
                 self.instead.clone()
             } else {
                 self.all_out(&named.name)
@@ -649,6 +704,44 @@ impl Erase {
         }
     }
 
+    /// The sentence that *out of service* leaves at the end of a cable. What a
+    /// person typed there is theirs, and stays.
+    fn at_loose_ends(&self, body: &mut Body) -> bool {
+        let Body::Cable(cable) = body else {
+            return false;
+        };
+        let mut had_it = false;
+        for line in &mut cable.lines {
+            for end in [&mut line.a, &mut line.b].into_iter().flatten() {
+                if let End::Text { text, .. } = end {
+                    had_it |= self.at_loose_end(text);
+                }
+            }
+        }
+        had_it
+    }
+
+    fn at_loose_end(&self, text: &mut String) -> bool {
+        let has_it = self.what == What::Name && text.starts_with(WAS_IN) && self.is_in(text);
+        if has_it {
+            *text = self.all_out(text);
+        }
+        has_it
+    }
+
+    /// The same in a row of the history.
+    fn loose_ends_in(&self, body: &mut Value) {
+        let lines = body.get_mut("lines").and_then(Value::as_array_mut);
+        for line in lines.into_iter().flatten() {
+            for end in ["a", "b"] {
+                let text = line.get_mut(end).and_then(|end| end.get_mut("text"));
+                if let Some(Value::String(text)) = text {
+                    self.at_loose_end(text);
+                }
+            }
+        }
+    }
+
     fn in_every_text(&self, value: &mut Value) {
         match value {
             Value::String(text) => *text = self.all_out(text),
@@ -667,10 +760,13 @@ impl Erase {
             .any(|one| found_in(text, one).is_some())
     }
 
-    /// A sentence without any of them.
+    /// A sentence without any of them. The longest first: with "PC" gone out
+    /// of "PC Ann Miller", nothing would find the rest of it.
     fn all_out(&self, text: &str) -> String {
         let mut text = text.to_owned();
-        for one in &self.stood.texts {
+        let mut stood: Vec<&String> = self.stood.texts.iter().collect();
+        stood.sort_by_key(|one| Reverse(one.len()));
+        for one in stood {
             let mut from = 0;
             while let Some(at) = found_in(&text[from..], one) {
                 let at = from + at;

@@ -1,0 +1,34 @@
+about ports | cells parted by comma | headings in row 1
+column "Switch" is thing
+column "Port" is port
+column "Description" is label
+column "VLAN" is vlan
+column "Status" is mark
+rows: 5 changed, 1 skipped
+makes 5 ports written on
+
+1 skipped: The headings
+
+2 changed: Writes on SW-CORE Gi1/0/1
+    "SW-CORE" is gear:core
+    "connected" means "what the device says itself, not written"
+  > port.write set={"label":"Uplink Building B","vlan":1} ports="port:core|f|Gi1/0/1"
+
+3 changed: Writes on SW-CORE Gi1/0/2
+    "SW-CORE" is gear:core
+    "connected" means "what the device says itself, not written"
+  > port.write set={"label":"Uplink Building A","vlan":1} ports="port:core|f|Gi1/0/2"
+
+4 changed: Writes on SW-CORE Gi1/0/7
+    - means "SW-CORE", is gear:core, from Above
+    "notconnect" means "what the device says itself, not written"
+  > port.write set={"label":"Printer office","vlan":20} ports="port:core|f|Gi1/0/7"
+
+5 changed: Writes on SW-CORE Gi1/0/8
+    - means "SW-CORE", is gear:core, from Above
+  > port.write set={"label":"reserved for the gate","vlan":20,"mark":"reserved"} ports="port:core|f|Gi1/0/8"
+
+6 changed: Writes on SW-A1 Gi1/0/3
+    "SW-A1" is gear:a1sw
+    "3" means "Gi1/0/3"
+  > port.write set={"label":"Camera entrance","vlan":30,"mark":"broken"} ports="port:a1sw|f|Gi1/0/3"

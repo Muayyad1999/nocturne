@@ -1,8 +1,11 @@
 //! What is written on ports.
 
+use std::collections::HashSet;
+
 use nocturne_cabling::ident::{Names, PortName, Ports, PortsOf, Ref};
 use nocturne_cabling::model::{Body, Port, Src};
 use nocturne_cabling::op::{self, WritePorts};
+use nocturne_cabling::range;
 use nocturne_cabling::rules::Code;
 
 use super::names::{From, side_word};
@@ -10,7 +13,7 @@ use super::{Doing, Stop, counted, stop};
 
 impl Doing<'_> {
     pub(super) fn port_write(&mut self, op: &WritePorts) -> Result<Vec<Ref>, Stop> {
-        let mut all: Vec<Ref> = Vec::new();
+        let (mut all, mut seen) = (Vec::new(), HashSet::new());
         for of in self.things_and_ports(&op.ports, &From::default())? {
             if of.ports.is_empty() {
                 return Err(stop(
@@ -18,11 +21,7 @@ impl Doing<'_> {
                     format!("Say which port of {}.", self.name(&of.gear.of)),
                 ));
             }
-            for port in of.refs() {
-                if !all.contains(&port) {
-                    all.push(port);
-                }
-            }
+            all.extend(of.refs().filter(|port| seen.insert(port.clone())));
         }
         let set = self.fields::<Port>(&op.set, &From::default())?;
         for of in &all {
@@ -62,9 +61,21 @@ impl Doing<'_> {
             op::Side::Many(many) => many.as_slice(),
             op::Side::Text(_) => &[],
         };
-        let mut all = Vec::new();
+        let (mut all, mut count) = (Vec::new(), 0);
         for said in said {
-            all.extend(self.ports_of(said, from)?);
+            let of = self.ports_of(said, from)?;
+            // One range has its limit, and a list of them has the same.
+            count += of.iter().map(|of| of.ports.len().max(1)).sum::<usize>();
+            if count > range::MOST {
+                return Err(stop(
+                    Code::Range,
+                    format!(
+                        "That would be {count}; {} is the most at once.",
+                        range::MOST
+                    ),
+                ));
+            }
+            all.extend(of);
         }
         if all.is_empty() {
             return Err(stop(Code::Range, "No port is named."));

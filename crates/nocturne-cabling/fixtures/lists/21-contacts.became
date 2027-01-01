@@ -1,0 +1,18 @@
+about contacts | cells parted by semicolon | headings in row 1
+column "Name" is name
+column "Phone" is phone
+column "Notes" is notes
+ASKS [person:omarhadad] Nobody is called “Omar Hadad”. Is it one of these? (Omar Haddad | A new contact, “Omar Hadad” | Leave this row out) rows [4]
+rows: 1 ask, 1 new, 1 changed, 1 skipped
+makes 1 contacts
+
+1 skipped: The headings
+
+2 changed: Writes what is new
+    "Omar Haddad" is contact:omar
+  > contact.save notes="electrician" ref="contact:omar"
+
+3 new: New contact
+  > contact.save phone="0911 555 02" tmp="n3" name="Lina Aziz"
+
+4 ask: Waits for an answer

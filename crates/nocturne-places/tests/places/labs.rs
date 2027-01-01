@@ -10,7 +10,7 @@ use super::common::{World, names, problems, until};
 
 /// The application with somebody in it who keeps one lab, until it is
 /// deleted.
-fn with_a_lab() -> (World, Arc<AtomicBool>, Arc<AtomicUsize>) {
+pub fn with_a_lab() -> (World, Arc<AtomicBool>, Arc<AtomicUsize>) {
     let there = Arc::new(AtomicBool::new(true));
     let asked = Arc::new(AtomicUsize::new(0));
     let (answer, asking) = (there.clone(), asked.clone());
@@ -30,7 +30,7 @@ fn with_a_lab() -> (World, Arc<AtomicBool>, Arc<AtomicUsize>) {
     (world, there, asked)
 }
 
-async fn lab_and_campus(world: &World) {
+pub async fn lab_and_campus(world: &World) {
     world.campus().await;
     world.device("SW-1").await;
     world
@@ -118,4 +118,68 @@ async fn a_deleted_lab_takes_its_records_along_and_nothing_else() {
     assert_eq!(last["by"]["kind"], "nocturne");
     assert_eq!(last["can_undo"], false, "{last}");
     assert_eq!(last["why_not"], "The lab it was in is gone");
+}
+
+/// Somebody makes a lab, and writes a place in it, just while the list of labs
+/// is under way that does not have it yet.
+#[tokio::test]
+async fn a_lab_made_while_the_list_was_under_way_is_not_taken_for_a_deleted_one() {
+    /// What the list says: both while `places.apply` asks, and only the first
+    /// to whoever asks first after `late` was set.
+    const BOTH: [&str; 2] = ["lab1", "lab2"];
+    let late = Arc::new(AtomicBool::new(false));
+    let gone = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let world = {
+        let (late, gone, done, asked) = (late.clone(), gone.clone(), done.clone(), asked.clone());
+        World::with(move |builder| {
+            builder.router.add("labs.list", move |app: App, _: Value| {
+                let is_late = late.swap(false, Ordering::SeqCst);
+                let lab1_gone = gone.load(Ordering::SeqCst);
+                let (done, asked) = (done.clone(), asked.clone());
+                async move {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    if is_late {
+                        // Read, and not yet answered.
+                        app.rpc(
+                            "places.apply",
+                            json!({"ops": [{"op": "place.save", "name": "New lab", "kind": "site", "lab_id": "lab2"}]}),
+                        )
+                        .await?;
+                        done.fetch_add(1, Ordering::SeqCst);
+                        return Ok(json!([]));
+                    }
+                    let all = BOTH
+                        .iter()
+                        .filter(|id| !(lab1_gone && **id == "lab1"))
+                        .map(|id| json!({"id": id, "name": id}))
+                        .collect::<Vec<_>>();
+                    Ok(json!(all))
+                }
+            });
+        })
+    };
+    until("the first look round", async || {
+        asked.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    lab_and_campus(&world).await;
+    gone.store(true, Ordering::SeqCst);
+    late.store(true, Ordering::SeqCst);
+    world.app.publish(
+        "labs.changed",
+        &json!({"reason": "deleted", "lab_id": "lab1"}),
+    );
+    until("the places of the one that was deleted went", async || {
+        let list = world.ask("places.list", json!({})).await;
+        !names(&list["places"]).contains(&"Demo lab".to_owned())
+    })
+    .await;
+    assert_eq!(done.load(Ordering::SeqCst), 1);
+    let list = world.ask("places.list", json!({})).await;
+    assert!(
+        names(&list["places"]).contains(&"New lab".to_owned()),
+        "{list}"
+    );
 }

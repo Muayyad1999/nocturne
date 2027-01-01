@@ -7,7 +7,8 @@ use std::sync::Arc;
 use crate::ident::{
     By, Form, Known, Names, Nearest, PortName, Ports, Ref, RefKind, Sockets, fold, port_number,
 };
-use crate::model::{Alias, Body, Gear, GearState, Place, PlaceKind, Row};
+use crate::model::{Alias, Body, Gear, GearKind, GearState, Place, PlaceKind, Row};
+use crate::read::{Device, Records};
 
 /// A few places and things, looked through from end to end at every question.
 #[derive(Clone, Debug, Default)]
@@ -15,6 +16,8 @@ pub struct Handful {
     pub rows: Vec<Row>,
     /// The ports read from a device, by the id of its thing.
     pub read: HashMap<String, Vec<String>>,
+    /// What the inventory says of a thing, by the thing's id.
+    pub devices: HashMap<String, Device>,
 }
 
 impl Handful {
@@ -56,6 +59,26 @@ impl Handful {
         };
         gear.rec.name = name.to_owned();
         self.add(Ref::gear(id), Body::Gear(gear));
+    }
+
+    /// A device of the inventory, with the ports that were read from it.
+    pub fn in_inventory(
+        &mut self,
+        id: &str,
+        device: Device,
+        ports: &[String],
+        place: Option<&str>,
+    ) {
+        let mut gear = Gear {
+            kind: GearKind::Switch,
+            place: place.map(Ref::place),
+            device_id: Some(id.to_owned()),
+            ..Gear::default()
+        };
+        gear.rec.name.clone_from(&device.name);
+        self.add(Ref::gear(id), Body::Gear(gear));
+        self.read.insert(id.to_owned(), ports.to_vec());
+        self.devices.insert(id.to_owned(), device);
     }
 
     /// It is out of service, and had this name.
@@ -117,6 +140,21 @@ impl Handful {
                 );
             }
             if let Some(gear) = row.gear() {
+                if let Some(device) = self.devices.get(row.of.id()) {
+                    all.extend(
+                        device
+                            .address
+                            .iter()
+                            .map(|address| one(By::Address, address, None)),
+                    );
+                    all.extend(
+                        device
+                            .serial
+                            .iter()
+                            .map(|serial| one(By::Serial, serial, None)),
+                    );
+                }
+                all.extend(gear.macs.iter().map(|mac| one(By::Mac, mac, None)));
                 all.extend(
                     gear.serial
                         .iter()
@@ -219,5 +257,54 @@ impl Names for Handful {
             nearest.offer(&Form::of(&known.text), || known.clone());
         }
         nearest.found()
+    }
+}
+
+impl Records for Handful {
+    fn all(&self, kind: RefKind) -> Vec<Ref> {
+        self.rows
+            .iter()
+            .filter(|row| row.of.is(kind))
+            .map(|row| row.of.clone())
+            .collect()
+    }
+
+    fn cables(&self, gear: &Ref) -> Vec<Ref> {
+        self.rows
+            .iter()
+            .filter(|row| {
+                row.cable().is_some_and(|cable| {
+                    cable
+                        .ends()
+                        .any(|(_, _, end)| end.gear().as_ref() == Some(gear))
+                })
+            })
+            .map(|row| row.of.clone())
+            .collect()
+    }
+
+    fn in_socket(&self, port: &Ref) -> Vec<Ref> {
+        self.rows
+            .iter()
+            .filter(|row| {
+                row.cable()
+                    .is_some_and(|cable| cable.ends().any(|(_, _, end)| end.port() == Some(port)))
+            })
+            .map(|row| row.of.clone())
+            .collect()
+    }
+
+    fn device(&self, gear: &Ref) -> Option<Device> {
+        self.devices.get(gear.id()).cloned()
+    }
+
+    fn kind(&self, gear: &Ref) -> GearKind {
+        self.row(gear)
+            .and_then(|row| row.gear().map(|gear| gear.kind))
+            .unwrap_or_default()
+    }
+
+    fn line(&self, of: &Ref) -> Option<String> {
+        self.inside(of).map(|inside| self.name(&inside))
     }
 }

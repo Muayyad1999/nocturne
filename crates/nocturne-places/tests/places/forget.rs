@@ -172,3 +172,118 @@ async fn a_forgotten_name_is_not_left_in_the_sites_that_were_written() {
     }
     assert!(world.site(&id).await.starts_with("removed on "));
 }
+
+/// Every row of the history as it is kept, and every record: what no method
+/// answers with, and a program could read all the same.
+fn kept_on_disk(world: &World) -> String {
+    let (steps, records): (Vec<Vec<u8>>, Vec<String>) = world
+        .app
+        .store()
+        .with(|conn| {
+            let steps = conn
+                .prepare("SELECT body FROM places_step WHERE body IS NOT NULL")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            let records = conn
+                .prepare("SELECT body FROM places_record")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok((steps, records))
+        })
+        .unwrap();
+    let mut all = records.join("\n");
+    for packed in steps {
+        flate2::read::ZlibDecoder::new(packed.as_slice())
+            .read_to_string(&mut all)
+            .unwrap();
+    }
+    all
+}
+
+/// "PC" became "PC Ann Miller". Taken out in the wrong order, the first name
+/// goes out of the whole one and leaves the rest of it standing.
+#[tokio::test]
+async fn of_a_name_that_was_made_longer_no_half_is_left() {
+    let world = World::new();
+    world.campus().await;
+    let pc = world
+        .one(json!({"op": "gear.save", "name": "PC", "kind": "server", "place": "Closet 2A"}))
+        .await;
+    for name in ["PC Ann Miller", "PC"] {
+        world
+            .write(json!([{"op": "gear.save", "ref": pc, "name": name}]))
+            .await;
+    }
+    world
+        .write(json!([{"op": "gear.save", "ref": pc, "name": "PC Ann Miller", "notes": "old"}]))
+        .await;
+    world
+        .ask("places.forget", json!({"ref": pc, "what": "name"}))
+        .await;
+    let all = whole_history(&world).await + &kept_on_disk(&world);
+    assert!(!all.contains("Miller"), "{all}");
+}
+
+/// A cable that hung on a thing says where it was, by the name the thing had.
+#[tokio::test]
+async fn a_forgotten_name_is_not_left_at_the_loose_end_of_a_cable() {
+    let world = World::new();
+    world.campus().await;
+    world
+        .write(json!([
+            {"op": "gear.save", "name": "Ann Miller's PC", "ports": "1", "place": "Closet 2A"},
+            {"op": "gear.save", "name": "SW-1", "kind": "switch", "ports": "8", "place": "Closet 2A"},
+            {"op": "cable.connect", "a": "SW-1 7", "b": "Ann Miller's PC 1"},
+        ]))
+        .await;
+    world
+        .write(json!([{"op": "gear.retire", "ref": "Ann Miller's PC", "cables": "leave"}]))
+        .await;
+    assert!(kept_on_disk(&world).contains("loose, was in Ann Miller's PC 1"));
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": "Ann Miller's PC", "what": "name"}),
+        )
+        .await;
+    let all = whole_history(&world).await + &kept_on_disk(&world);
+    assert!(!all.contains("Ann Miller"), "{all}");
+    assert!(all.contains("loose, was in removed on "), "{all}");
+    let cable = world.get("SW-1 7").await;
+    assert!(!cable.to_string().contains("Ann Miller"), "{cable}");
+}
+
+/// The names of a place that was put together with another one are names of
+/// that one, and stand in the rows of the one that went as well.
+#[tokio::test]
+async fn a_name_that_came_with_a_merge_is_forgotten_with_its_record() {
+    let world = World::new();
+    world.campus().await;
+    for (name, into) in [("Miller House", None), ("Block M", Some("Miller House"))] {
+        world
+            .write(json!([{"op": "place.save", "name": name, "kind": "building"}]))
+            .await;
+        if let Some(drop) = into {
+            world
+                .write(json!([{"op": "place.merge", "keep": name, "drop": drop}]))
+                .await;
+        }
+    }
+    world
+        .write(json!([{"op": "place.merge", "keep": "Building B", "drop": "Block M"}]))
+        .await;
+    assert_eq!(world.get("Miller House").await["name"], "Building B");
+    let (building, closet) = (world.get("Building B").await, world.get("Closet 2A").await);
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": building["ref"], "what": "name"}),
+        )
+        .await;
+    let all = whole_history(&world).await + &kept_on_disk(&world);
+    for name in ["Miller House", "Block M", "Building B"] {
+        assert!(!all.contains(name), "{name}: {all}");
+    }
+    assert!(all.contains("Closet 2A"), "nothing else went");
+    assert_eq!(world.get("Closet 2A").await["ref"], closet["ref"]);
+}
