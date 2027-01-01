@@ -32,7 +32,7 @@ impl Schedule {
     }
 }
 
-/// Is this an entry's line of a configuration, and not a banner that begins
+/// Is this an entry's line of a configuration, and not a remark that begins
 /// with the same word? A lab file is written by hand too, and the device takes
 /// its lines indented, abbreviated or in capitals: one that is not recognised
 /// here stays in the stored configuration when its entry is removed, and the
@@ -51,6 +51,17 @@ pub(crate) fn is_entry(line: &str) -> bool {
         && word().is_some_and(|w| w.parse::<u32>().is_ok())
         && word().is_some_and(|w| types(w, "run"))
         && unquoted(rest.trim()).is_some()
+}
+
+/// Is this a line that takes an entry away? Once a device has read it, it has
+/// done its work; kept in the stored configuration it would take away an entry
+/// of that name that is added later, with the next restart.
+pub(crate) fn is_removal(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next().is_some_and(|w| w.eq_ignore_ascii_case("no"))
+        && words.next().is_some_and(|w| types(w, "schedule"))
+        && words.next().is_some_and(name_valid)
+        && words.next().is_none_or(|w| types(w, "startup"))
 }
 
 /// Is this what somebody types for a word of a command: the word or how it
@@ -169,6 +180,12 @@ mod tests {
             "schedule x startup interval five run \"a\"",
         ] {
             assert!(!is_entry(line), "{line}");
+        }
+        for line in ["no schedule x", " NO\tsched  x ", "no schedule x startup"] {
+            assert!(is_removal(line), "{line}");
+        }
+        for line in ["no", "no schedule", "schedule x", "no schedule x today"] {
+            assert!(!is_removal(line), "{line}");
         }
     }
 }

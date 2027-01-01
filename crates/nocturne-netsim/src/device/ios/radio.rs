@@ -11,7 +11,7 @@
 use crate::device::cli::Next;
 use crate::device::cli::grammar::Args;
 use crate::device::ios::show::radio::radio_port;
-use crate::device::ios::{Cx, Table, c};
+use crate::device::ios::{Cx, Table, banner_delimiter, c};
 use crate::device::radio::{PROPERTIES, RadioSettings};
 use crate::device::schedule;
 use crate::ifname::IfId;
@@ -150,7 +150,7 @@ fn take(cx: &mut Cx, port: IfId, mut next: RadioSettings, named: &[&'static str]
 }
 
 /// Is this a radio's line of a configuration, however it was typed, and not a
-/// banner that begins with the same word?
+/// remark that begins with the same word?
 fn is_export(node: &Node, line: &str) -> bool {
     let mut words = line.split_whitespace();
     words
@@ -161,6 +161,20 @@ fn is_export(node: &Node, line: &str) -> bool {
             .and_then(IfId::parse)
             .is_some_and(|port| node.cfg.radios.contains_key(&port))
         && words.next().is_some_and(|pair| pair.contains('='))
+}
+
+/// What will end the banner this line begins, if it does not end it itself.
+fn leaves_banner_open(line: &str) -> Option<String> {
+    let (banner, rest) = line.trim().split_once(char::is_whitespace)?;
+    let (which, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    if !schedule::types(banner, "banner")
+        || !["motd", "login"].iter().any(|w| schedule::types(which, w))
+    {
+        return None;
+    }
+    let text = rest.trim_start();
+    let delimiter = banner_delimiter(text);
+    (!text[delimiter.len()..].contains(&delimiter)).then_some(delimiter)
 }
 
 /// Rewrite the radio's and the schedule's lines of the startup configuration
@@ -186,10 +200,20 @@ pub(crate) fn store(node: &mut Node) {
     let text = node.startup.take().unwrap_or_default();
     let mut out: Vec<String> = Vec::new();
     let mut placed = false;
+    let mut banner: Option<String> = None;
     for line in text.lines() {
-        let ours = is_export(node, line) || schedule::is_entry(line);
+        // Nothing in a banner is a command, whatever it looks like.
+        if let Some(delimiter) = &banner {
+            if line.contains(delimiter) {
+                banner = None;
+            }
+            out.push(line.to_string());
+            continue;
+        }
+        banner = leaves_banner_open(line);
+        let ours = is_export(node, line) || schedule::is_entry(line) || schedule::is_removal(line);
         // Before `end`: a device stops reading its configuration there.
-        if !placed && (ours || line.trim() == "end") {
+        if !placed && (ours || line.trim().eq_ignore_ascii_case("end")) {
             out.extend(lines.iter().cloned());
             placed = true;
         }

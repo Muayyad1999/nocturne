@@ -754,12 +754,7 @@ impl IosShell {
     /// Start collecting a banner. `rest` is the text after the banner keyword:
     /// a delimiter character followed by text, possibly ending on the same line.
     pub(crate) fn begin_banner(&mut self, node: &mut Node, login: bool, rest: &str) -> Reply {
-        // A running configuration writes the delimiter as the two characters "^C".
-        let delimiter = if rest.starts_with("^C") {
-            "^C".to_string()
-        } else {
-            rest.chars().take(1).collect()
-        };
+        let delimiter = banner_delimiter(rest);
         let after = &rest[delimiter.len()..];
         let mut input = BannerInput {
             login,
@@ -926,6 +921,16 @@ pub(crate) fn run_acl_entry(cx: &mut Cx, extended: bool, name: &str, entry: &str
         _ => cx.invalid(),
     }
     cx.sh.mode = saved;
+}
+
+/// What ends a banner whose text begins with `rest`. A running configuration
+/// writes it as the two characters "^C".
+pub(crate) fn banner_delimiter(rest: &str) -> String {
+    if rest.starts_with("^C") {
+        "^C".to_string()
+    } else {
+        rest.chars().take(1).collect()
+    }
 }
 
 fn store_banner(node: &mut Node, input: &BannerInput) {

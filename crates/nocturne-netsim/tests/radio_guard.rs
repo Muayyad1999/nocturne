@@ -441,6 +441,70 @@ fn a_line_of_a_lab_file_written_by_hand_is_rewritten_like_the_radios_own() {
     }
 }
 
+/// A node that starts with this text as its stored configuration.
+fn started_with(config: &str) -> (Lab, NodeId) {
+    let file = LabSpec {
+        nodes: vec![NodeSpec {
+            name: "R".into(),
+            model: "radio-bridge".into(),
+            startup_config: Some(config.into()),
+            ..NodeSpec::default()
+        }],
+        ..LabSpec::default()
+    };
+    let lab = Lab::from_spec(&file).unwrap();
+    let node = lab.node_by_name("R").unwrap();
+    assert_eq!(lab.startup_errors(node), [], "{config}");
+    (lab, node)
+}
+
+/// A line that took an entry away when the radio started has done its work: an
+/// entry of that name that is added later is not taken away by it.
+#[test]
+fn an_entry_survives_a_restart_where_the_lab_file_once_removed_one_of_its_name() {
+    for no in [
+        "no schedule g",
+        " NO  sched g",
+        "no schedule g startup interval 50 run \"show clock\"",
+    ] {
+        let (mut lab, node) = started_with(&format!(
+            "schedule g startup interval 50 run \"show clock\"\n{no}\nend\n"
+        ));
+        assert_eq!(exec(&mut lab, node, "show schedule"), "", "{no}");
+        let entry = "schedule add g startup interval 9 run \"log mark \\\"g\\\"\"";
+        assert_eq!(exec(&mut lab, node, entry), "");
+        restart(&mut lab, node);
+        lab.advance(9 * SECOND);
+        assert_eq!(marks(&mut lab, node), "Jan  1 00:00:09: g\n", "{no}");
+    }
+}
+
+/// What is stored stands where the radio reads it at its next start, and not
+/// behind the end of a file, or in a banner.
+#[test]
+fn a_setting_and_an_entry_are_stored_where_the_radio_will_read_them() {
+    let banner = "no schedule changes on Sunday\nno schedule g\n\
+                  schedule g startup interval 5 run \"x\"\nradio do0 tx-power=1\nend";
+    for file in [
+        "hostname X\nEND\n".to_string(),
+        "hostname X".to_string(),
+        format!("banner motd #\n{banner}\n#\nhostname X\nend\n"),
+        format!(" BANN  login  ^Cfor you:\n{banner}\n^C\nhostname X\n"),
+        "banner motd #end of the line#\nhostname X\nend\n".to_string(),
+    ] {
+        let (mut lab, node) = started_with(&file);
+        set(&mut lab, node, &["tx-power 9"]);
+        let entry = "schedule add g startup interval 9 run \"log mark \\\"g\\\"\"";
+        assert_eq!(exec(&mut lab, node, entry), "");
+        let running = lab.running_config(node).unwrap();
+        assert!(running.contains(" tx-power=9\n"), "{running}");
+        assert_eq!(running.contains(banner), file.contains(banner), "{running}");
+        restart(&mut lab, node);
+        assert_eq!(lab.startup_errors(node), []);
+        pretty_assertions::assert_eq!(lab.running_config(node).unwrap(), running);
+    }
+}
+
 #[test]
 fn the_clock_and_the_next_run_are_printed_in_two_forms_neither_of_them_iso() {
     let mut lab = Lab::new("lab");
@@ -1025,6 +1089,28 @@ fn a_root_with_station_ports_learns_each_station_on_a_port_of_its_own() {
     assert_eq!(port_of(&mut lab, &stations[2].3), None);
     ping_all(&mut lab, 3);
     assert_eq!(port_of(&mut lab, &stations[2].3).as_deref(), Some("Do0"));
+}
+
+/// The usual link is one of a kind: its root has one station, and what it sends
+/// itself goes there too.
+#[test]
+fn a_root_reaches_what_is_behind_its_only_station_over_that_stations_port() {
+    let (mut lab, root, station, _) = linked_pair();
+    options(&mut lab, root, |o| o.station_ports = true);
+    for (node, ip) in [(root, "10.0.0.1"), (station, "10.0.0.2")] {
+        cfg(
+            &mut lab,
+            node,
+            &format!("interface BVI1\nip address {ip} 255.255.255.0\nno shutdown"),
+        );
+    }
+    lab.advance(SECOND);
+    exec(&mut lab, root, "ping 10.0.0.2");
+    let printed = exec(&mut lab, root, "ping 10.0.0.2");
+    assert!(printed.contains("(5/5)"), "{printed}");
+    let table = exec(&mut lab, root, "show mac address-table");
+    assert!(table.contains(" Do0.1\n"), "{table}");
+    assert!(!table.contains(" Do0\n"), "{table}");
 }
 
 #[test]
