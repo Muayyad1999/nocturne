@@ -1,0 +1,58 @@
+[
+ {
+  "name": "a request counts from when it is carried out",
+  "file": "apps/desktop/src-tauri/src/attention.rs",
+  "old": "*standing = Some(Standing { wanted, heard });",
+  "new": "*standing = Some(Standing { wanted, heard: heard.max(Instant::now()) });",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "the window asks as of now and not of when the alert was heard",
+  "file": "apps/desktop/src-tauri/src/lib.rs",
+  "old": "state.attention.ask(&window, wanted, heard);",
+  "new": "state.attention.ask(&window, wanted, heard.max(Instant::now()));",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a panic in the count ends the counting",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "rpc::call(app, \"alerts.summary\", Some(json!({}))).await?",
+  "new": "app.rpc(\"alerts.summary\", json!({})).await?",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a panic in the channel list ends the notifications",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "rpc::call(&self.app, \"notify.channels.list\", Some(json!({}))).await",
+  "new": "self.app.rpc(\"notify.channels.list\", json!({})).await",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "the summary counts one alert twice",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "if !self.waiting.iter().any(|(id, _)| *id == alert.id) {",
+  "new": "if !self.waiting.iter().any(|(id, _)| id.is_empty() && *id == alert.id) {",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a snooze that is over counts as one that holds",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "alert.snoozed_until.is_some_and(|until| until > at)",
+  "new": "alert.snoozed_until.is_some()",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "the summary is the product's name of the other edition",
+  "file": "apps/desktop/src-tauri/src/notify.rs",
+  "old": "title: self.product.clone(),",
+  "new": "title: format!(\"{} \", self.product),",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ },
+ {
+  "name": "a window that lags is told of one lost event",
+  "file": "apps/desktop/src-tauri/src/events.rs",
+  "old": "*missed = behind;",
+  "new": "*missed = behind.min(1);",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib"
+ }
+]
