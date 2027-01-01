@@ -684,7 +684,7 @@ fn mac_flapping_table() {
     };
     let unknown = moved_on("Port 4", None);
     assert!(unknown.findings.is_empty());
-    assert_eq!(unknown.skips().count(), 1);
+    assert_eq!(unknown.undecided_ids().len(), 1);
     // That nothing announces itself there is known once they were read.
     let known = moved_on("Port 4", Some(Vec::new()));
     assert_eq!(subjects(&known), ["a:VLAN 10 Port 3 ↔ Port 4"]);

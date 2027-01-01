@@ -614,7 +614,7 @@ async fn a_switch_read_by_line_and_one_read_over_snmp_share_one_cable_with_two_n
         "confirmed".to_string(),
     );
     let drawn = graph(&app, json!({})).await;
-    assert_eq!(cables(&drawn), [one.clone()], "{drawn}");
+    assert_eq!(cables(&drawn), std::slice::from_ref(&one), "{drawn}");
     let found = app
         .rpc("locate.host", json!({"query": CAMERA}))
         .await

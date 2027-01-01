@@ -560,7 +560,10 @@ mod tests {
                 {"a": {"node": "n1"}, "b": {"node": "n2"}, "kind": "subnet", "confidence": "inferred"}
             ]
         });
-        let devices = vec![device("a", "SW1"), device("b", "SW2")];
+        let devices = vec![
+            device("a", "SW1").interfaces(vec![iface("GigabitEthernet0/1")]),
+            device("b", "SW2").interfaces(vec![iface("GigabitEthernet0/2")]),
+        ];
         let links = from_topology(&graph, &devices);
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].a.interface, "GigabitEthernet0/1");

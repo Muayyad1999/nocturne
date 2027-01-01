@@ -670,7 +670,7 @@ pub fn vlan_name_inconsistent(world: &World, _settings: &Settings, report: &mut 
 ///   reported.
 /// * **Ports of which nothing says what is behind them.** Where the neighbours
 ///   were not read and the port is not known to be an access port, it may be
-///   an uplink, and the check says nothing.
+///   an uplink: the check does not decide, and leaves an open finding as it is.
 /// * **Static entries**, which do not move.
 pub fn mac_flapping(world: &World, settings: &Settings, report: &mut CheckReport) {
     let minimum = settings.thresholds.mac_flap_min_macs.max(2);
@@ -722,27 +722,24 @@ pub fn mac_flapping(world: &World, settings: &Settings, report: &mut CheckReport
             if !is_edge_port(data, &from) || !is_edge_port(data, &to) {
                 continue;
             }
+            let from_name = port_name(data, &from);
+            let to_name = port_name(data, &to);
+            let subject = format!("VLAN {vlan} {from_name} ↔ {to_name}");
             if data.neighbors.is_none()
                 && [&from, &to].into_iter().any(|name| {
                     data.interface(name)
                         .is_some_and(|port| norm::mode(data, port).is_none())
                 })
             {
-                report.skip(
-                    data.id(),
-                    "addresses moved between two ports, and nothing says whether another switch \
-                     is behind them: neither their VLANs nor the neighbours are known",
-                );
+                report.undecided(data.id(), &subject);
                 continue;
             }
-            let from_name = port_name(data, &from);
-            let to_name = port_name(data, &to);
             let examples: Vec<String> = macs.iter().take(5).cloned().collect();
             report.found(
                 Finding::new(
                     "mac_flapping",
                     data.id(),
-                    format!("VLAN {vlan} {from_name} ↔ {to_name}"),
+                    subject,
                     format!(
                         "{} addresses in VLAN {vlan} moved from {from_name} to {to_name} between two collections",
                         macs.len()
