@@ -1,0 +1,39 @@
+# What the identification packs name (crates/nocturne-identify/data): a device type's
+# file may name no other maker and no other finder. This crate does not know that one;
+# a test holds this list against the packs when both are there.
+
+makers
+  2n abb acer adtran agfeo ai_link aiphone ajax akuvox alfen algo allied_telesis alpha amazon
+  amcrest ampak apc apple arecont arista arlo assa_abloy asus asustor aten audiocodes auerswald
+  avaya avigilon avm avocent avtech_software axis azurewave bang_olufsen barco barix beckhoff
+  benq biamp bilian blink blue_coat bluesound bodet bosch bose brightsign brocade brother
+  buffalo cabletron cambium canon cdvi ceragon check_point christie ciena cisco citrix comelit
+  commend commscope cpplus crestron cyberpower d_link dahua datamax deciso dell
+  delta_electronics denon digi doorbird dormakaba draeger draytek eaton edgecore eltex emc
+  engenius enphase enterasys epson espressif extreme extron ezviz fanvil fermax flir fn_link
+  fortinet foscam foundry foxconn freebox fronius fujifilm fujitsu gallagher gaoshengda
+  ge_healthcare genetec geovision gigabyte gigamon gigaset godex google grandstream gude h3c
+  haivision hanwha herospeed hid hikvision hirschmann hisense homewizard honeywell honor hp hpe
+  huawei huawei_device hubitat i_pro ibm ikea imou indect infinet infocus ingenico innovaphone
+  intel intermec iqinvision irobot ixsystems jablotron johnson_controls jovision juan juniper
+  keba keenetic keysight konftel konica kostal kyocera lancom lantronix legrand lenovo lexmark
+  lg lg_innotek lifesize ligowave lilin linksys liteon lorex loxone marantz march_networks
+  mercury_security mersive microsoft mikrotik milesight mimosa mindray mitel mitsubishi_electric
+  mobotix motorola moxa msi murata nanoleaf ncomputing nec netapp netatmo netbotz netgate
+  netgear netio nokia nortel nuuo nvidia oce oki omron onkyo opnsense oracle overland paloalto
+  panasonic pantum paradyne patton pax paxton pelco peplink philips phoenix_contact planet
+  polycom proxim proxmox pulse_secure pure_storage qnap qsc radwin raritan raspberry raysharp
+  reolink ricoh riello ring risco rittal riverbed rockwell rohde_schwarz roku ruckus ruggedcom
+  ruijie sagemcom salto samsung sangoma satel sato sauter schneider seagate server_technology
+  sharp shelly shure siedle siemens signify siklu silicondust silver_peak siqura sma snom
+  socomec solaredge sonicwall sonos sony sophos sunell supermicro suprema swann symbol synology
+  tcl technicolor teltonika tenda teradici threecom tiandy tivo toshiba tp_link trendnet tuya
+  tvt ubiquiti unify uniview urmet usi vaddio valcom vbrick verifone verkada vertiv vestel
+  viewsonic vivotek vizio vmware wago wallbox watchguard westermo western_digital wildix wyze
+  xerox xiaomi xiongmai yamaha yealink zebra zenitel zkteco zte zyxel
+
+finders
+  dahua_search maker.address maker.brand maker.channels maker.class maker.dhcp maker.firmware maker.gateway maker.http_port maker.label maker.mac maker.mask maker.model maker.serial maker.state
+  hikvision_search maker.address maker.channels maker.dhcp maker.firmware maker.gateway maker.http_port maker.mac maker.mask maker.model maker.oem maker.serial maker.state
+  ubiquiti_search maker.firmware maker.label maker.mac maker.model
+  mikrotik_neighbours mndp.board mndp.identity mndp.mac mndp.platform mndp.version

@@ -64,6 +64,9 @@ pub struct Profile {
     pub policy: PolicySpec,
     pub collect: IndexMap<Kind, Vec<CollectStep>>,
     pub snmp: SnmpSpec,
+    /// What a camera's or a recorder's file says, for a file with a `kind`.
+    #[serde(skip)]
+    pub web: Option<Arc<crate::web::Make>>,
 }
 
 impl Profile {
@@ -1491,6 +1494,9 @@ pub struct ProfileSummary {
     pub unverified: Vec<Kind>,
     pub can_configure: bool,
     pub syntax: Syntax,
+    /// Camera, recorder, encoder or intercom; nothing for a command line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::camera::Kind>,
 }
 
 /// All known platforms.
@@ -1645,8 +1651,20 @@ impl Registry {
                 let base = self.merged.get(parent).ok_or_else(|| {
                     fail(&id, format!("extends: unknown parent profile `{parent}`"))
                 })?;
-                merge(Yaml::clone(base), document).map_err(|problem| fail(&id, problem))?
+                match (crate::web::is_one(base), crate::web::is_one(&document)) {
+                    (true, _) => crate::web::merge(Yaml::clone(base), document),
+                    (false, true) => {
+                        return Err(fail(
+                            &id,
+                            format!("kind: `{parent}` describes a command line, and a camera cannot inherit from it"),
+                        ));
+                    }
+                    (false, false) => {
+                        merge(Yaml::clone(base), document).map_err(|problem| fail(&id, problem))?
+                    }
+                }
             }
+            None if crate::web::is_one(&document) => document,
             None => {
                 let mut found = Vec::new();
                 extras(&document, "", &mut found);
@@ -1668,8 +1686,20 @@ impl Registry {
             };
         }
 
-        let profile: Profile =
-            serde_yaml_ng::from_value(merged.clone()).map_err(|err| fail(&id, err.to_string()))?;
+        // A camera's blocks are read by their own module, which knows the place
+        // of every mistake; what is left is the head every profile has.
+        let (head, web) = if crate::web::is_one(&merged) {
+            let make = crate::web::load(&merged, origin).map_err(|problems| ProfileError {
+                profile: id.clone(),
+                problems,
+            })?;
+            (crate::web::shared(&merged), Some(make))
+        } else {
+            (merged.clone(), None)
+        };
+        let mut profile: Profile =
+            serde_yaml_ng::from_value(head).map_err(|err| fail(&id, err.to_string()))?;
+        profile.web = web;
         let platform = Arc::new(Platform::compile(
             profile,
             origin,
@@ -1726,6 +1756,7 @@ impl Registry {
                     can_configure: !profile.config.enter.is_empty()
                         || profile.config.syntax == Syntax::Routeros,
                     syntax: profile.config.syntax,
+                    kind: profile.web.as_ref().map(|make| make.kind),
                 }
             })
             .collect();

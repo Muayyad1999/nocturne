@@ -131,11 +131,11 @@ fn plain(number: &Number) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
     name: String,
-    at: Vec<Number_>,
+    at: Vec<At>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Number_ {
+enum At {
     One(u32),
     Each,
 }
@@ -155,8 +155,8 @@ impl fmt::Display for Path {
             f.write_str(&step.name)?;
             for at in &step.at {
                 match at {
-                    Number_::One(number) => write!(f, "[{number}]")?,
-                    Number_::Each => f.write_str("[*]")?,
+                    At::One(number) => write!(f, "[{number}]")?,
+                    At::Each => f.write_str("[*]")?,
                 }
             }
         }
@@ -179,8 +179,8 @@ impl Path {
                     .and_then(|rest| rest.split_once(']'))
                     .ok_or_else(|| format!("`{text}` is no path in an answer"))?;
                 at.push(match inside.0 {
-                    "*" => Number_::Each,
-                    number => Number_::One(
+                    "*" => At::Each,
+                    number => At::One(
                         number
                             .parse()
                             .map_err(|_| format!("`{number}` in `{text}` is no number"))?,
@@ -208,7 +208,7 @@ impl Path {
         self.steps
             .iter()
             .flat_map(|step| &step.at)
-            .filter(|at| **at == Number_::Each)
+            .filter(|at| **at == At::Each)
             .count()
     }
 
@@ -217,9 +217,9 @@ impl Path {
     pub fn names(&self) -> impl Iterator<Item = String> + '_ {
         self.steps.iter().flat_map(|step| {
             let mut names = vec![step.name.clone()];
-            if let Some(Number_::One(number)) = step.at.last() {
+            if let Some(At::One(number)) = step.at.last() {
                 names.push(format!("{}[{number}]", step.name));
-            } else if step.at.last() == Some(&Number_::Each) {
+            } else if step.at.last() == Some(&At::Each) {
                 names.push(format!("{}[0]", step.name));
             }
             names
@@ -233,11 +233,28 @@ impl Path {
         Path { steps }
     }
 
+    /// This path with one more number behind it.
+    pub fn at_number(&self, number: u32) -> Path {
+        let mut path = self.clone();
+        if let Some(last) = path.steps.last_mut() {
+            last.at.push(At::One(number));
+        }
+        path
+    }
+
+    /// The rest of a path whose first step is this name.
+    pub fn after(&self, name: &str) -> Option<Path> {
+        let (first, rest) = self.steps.split_first()?;
+        (first.name == name && first.at.is_empty() && !rest.is_empty()).then(|| Path {
+            steps: rest.to_vec(),
+        })
+    }
+
     /// The list itself, for a path that ends in `[*]`.
     pub fn whole_list(&self) -> Option<Path> {
         let mut path = self.clone();
         let last = path.steps.last_mut()?;
-        (last.at.pop() == Some(Number_::Each)).then_some(path)
+        (last.at.pop() == Some(At::Each)).then_some(path)
     }
 
     /// What holds the last name.
@@ -252,8 +269,8 @@ impl Path {
         let mut path = self.clone();
         for step in &mut path.steps {
             for at in &mut step.at {
-                if *at == Number_::Each {
-                    *at = Number_::One(number);
+                if *at == At::Each {
+                    *at = At::One(number);
                     return path;
                 }
             }
@@ -277,7 +294,7 @@ impl Node {
         for step in &path.steps {
             here = here.child(&step.name)?;
             for at in &step.at {
-                let Number_::One(number) = at else {
+                let At::One(number) = at else {
                     return None;
                 };
                 here = match &here.what {
@@ -347,9 +364,9 @@ impl Node {
                     continue;
                 };
                 match (first, found) {
-                    (Number_::Each, None) => next.extend(node.numbered(&step.name)),
+                    (At::Each, None) => next.extend(node.numbered(&step.name)),
                     (at, Some(found)) => next.extend(found.entries(row, *at)),
-                    (Number_::One(_), None) => {}
+                    (At::One(_), None) => {}
                 }
                 for at in rest {
                     next = next
@@ -363,15 +380,15 @@ impl Node {
         here
     }
 
-    fn entries(&self, row: u32, at: Number_) -> Vec<(u32, &Node)> {
+    fn entries(&self, row: u32, at: At) -> Vec<(u32, &Node)> {
         match (&self.what, at) {
-            (What::List(list), Number_::Each) => {
+            (What::List(list), At::Each) => {
                 list.iter().map(|(number, node)| (*number, node)).collect()
             }
-            (What::List(list), Number_::One(number)) => {
+            (What::List(list), At::One(number)) => {
                 list.get(&number).map(|node| (row, node)).into_iter().collect()
             }
-            (_, Number_::Each | Number_::One(0)) if self.span_or_beside() => vec![(0, self)],
+            (_, At::Each | At::One(0)) if self.span_or_beside() => vec![(0, self)],
             _ => Vec::new(),
         }
     }
@@ -404,7 +421,7 @@ impl Node {
                 return false;
             };
             for at in &step.at {
-                let Number_::One(number) = at else {
+                let At::One(number) = at else {
                     return false;
                 };
                 let xml = next.span_or_beside();
@@ -452,7 +469,7 @@ impl Node {
             };
             let mut next = fields.get_mut(&step.name)?;
             for at in &step.at {
-                let (Number_::One(number), What::List(list)) = (at, &mut next.what) else {
+                let (At::One(number), What::List(list)) = (at, &mut next.what) else {
                     return None;
                 };
                 next = list.get_mut(number)?;
@@ -476,7 +493,7 @@ impl Node {
             };
             let mut next = fields.get_mut(&step.name)?;
             for at in &step.at {
-                let (Number_::One(number), What::List(list)) = (at, &mut next.what) else {
+                let (At::One(number), What::List(list)) = (at, &mut next.what) else {
                     return None;
                 };
                 next = list.get_mut(number)?;
@@ -796,9 +813,9 @@ impl<'de> Visitor<'de> for Counting<'_> {
 /// Marks a place that came from XML.
 const XML: &str = "\0xml";
 
-/// Reads XML into the tree by local names, without the name of the root. Its
-/// own entities and a document type are refused, not skipped.
-pub fn xml(text: &str) -> Result<Node, Unreadable> {
+/// Reads XML into the tree by local names, and the name of the root beside it.
+/// Its own entities and a document type are refused, not skipped.
+pub fn xml(text: &str) -> Result<(String, Node), Unreadable> {
     struct Open {
         name: String,
         beside: Vec<(String, String)>,
@@ -813,33 +830,33 @@ pub fn xml(text: &str) -> Result<Node, Unreadable> {
     }
     let mut reader = Reader::from_str(text);
     let mut open: Vec<Open> = Vec::new();
-    let mut root: Option<Node> = None;
+    let mut root: Option<(String, Node)> = None;
     let mut elements = 0;
 
     fn start(tag: &BytesStart<'_>) -> Result<(String, Vec<(String, String)>), Unreadable> {
-        let name = local(tag.local_name().as_ref())?;
+        let name = tag.local_name().as_ref().to_string();
         let mut beside = vec![(XML.to_string(), String::new())];
         for attribute in tag.attributes() {
             let attribute = attribute.map_err(|_| NOT)?;
             if beside.len() > 64 {
                 return Err(Unreadable::TooMany);
             }
-            let text = std::str::from_utf8(&attribute.value).map_err(|_| NOT)?;
-            let text = quick_xml::escape::unescape(text).map_err(|_| Unreadable::OwnEntities)?;
+            let text = quick_xml::escape::unescape(&attribute.value)
+                .map_err(|_| Unreadable::OwnEntities)?;
             if text.len() > MAX_XML_TEXT {
                 return Err(Unreadable::TextTooLong);
             }
             beside.push((
-                local(attribute.key.local_name().as_ref())?,
+                attribute.key.local_name().as_ref().to_string(),
                 text.into_owned(),
             ));
         }
         Ok((name, beside))
     }
 
-    fn close(open: &mut [Open], root: &mut Option<Node>, name: String, node: Node) {
+    fn close(open: &mut [Open], root: &mut Option<(String, Node)>, name: String, node: Node) {
         let Some(parent) = open.last_mut() else {
-            *root = Some(node);
+            *root = Some((name, node));
             return;
         };
         match parent.fields.get_mut(&name) {
@@ -894,9 +911,7 @@ pub fn xml(text: &str) -> Result<Node, Unreadable> {
                     return Err(NOT);
                 }
                 let (name, beside) = start(&tag)?;
-                let whole = std::str::from_utf8(tag.name().as_ref())
-                    .map_err(|_| NOT)?
-                    .to_string();
+                let whole = tag.name().as_ref().to_string();
                 let node = Node {
                     what: What::One(Value::String(String::new())),
                     beside,
@@ -922,25 +937,22 @@ pub fn xml(text: &str) -> Result<Node, Unreadable> {
                 close(&mut open, &mut root, done.name, node);
             }
             Event::Text(words) => {
-                let words = std::str::from_utf8(&words).map_err(|_| NOT)?;
-                take(&mut open, words, root.is_some(), |here| &mut here.text)?;
+                take(&mut open, &words, |here| &mut here.text)?;
             }
             Event::CData(words) => {
-                let words = std::str::from_utf8(&words).map_err(|_| NOT)?;
-                take(&mut open, words, root.is_some(), |here| &mut here.text)?;
+                take(&mut open, &words, |here| &mut here.text)?;
             }
             Event::GeneralRef(entity) => {
                 let sign = match entity.resolve_char_ref() {
                     Ok(Some(sign)) => sign.to_string(),
                     Ok(None) => {
-                        let name = std::str::from_utf8(&entity).map_err(|_| NOT)?;
-                        quick_xml::escape::resolve_predefined_entity(name)
+                        quick_xml::escape::resolve_predefined_entity(&entity)
                             .ok_or(Unreadable::OwnEntities)?
                             .to_string()
                     }
                     Err(_) => return Err(Unreadable::OwnEntities),
                 };
-                take(&mut open, &sign, root.is_some(), |here| &mut here.text)?;
+                take(&mut open, &sign, |here| &mut here.text)?;
             }
             Event::DocType(_) => return Err(Unreadable::OwnEntities),
             Event::Decl(_) | Event::PI(_) | Event::Comment(_) => {}
@@ -951,12 +963,10 @@ pub fn xml(text: &str) -> Result<Node, Unreadable> {
     fn take<O>(
         open: &mut [O],
         words: &str,
-        ended: bool,
         text: impl Fn(&mut O) -> &mut String,
     ) -> Result<(), Unreadable> {
         let Some(here) = open.last_mut() else {
             // Only space may stand outside the root.
-            let _ = ended;
             return if words.trim_start_matches('\u{feff}').trim().is_empty() {
                 Ok(())
             } else {
@@ -975,12 +985,6 @@ pub fn xml(text: &str) -> Result<Node, Unreadable> {
         return Err(NOT);
     }
     root.ok_or(NOT)
-}
-
-fn local(name: &[u8]) -> Result<String, Unreadable> {
-    std::str::from_utf8(name)
-        .map(str::to_string)
-        .map_err(|_| Unreadable::Not("XML"))
 }
 
 /// Makes a text harmless inside an XML element. A control sign has no spelling

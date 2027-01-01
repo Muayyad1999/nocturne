@@ -22,6 +22,12 @@ thiserror.workspace = true
 tracing.workspace = true
 bytes.workspace = true
 include_dir = "0.7"
+base64.workspace = true
+chrono.workspace = true
+getrandom.workspace = true
+# The same two lines as in nocturne-onvif and through `rsa`: nothing new in the lock file.
+num-bigint = { version = "0.5", default-features = false, features = ["std"] }
+quick-xml = { version = "0.42", default-features = false }
 async-trait.workspace = true
 
 [dev-dependencies]

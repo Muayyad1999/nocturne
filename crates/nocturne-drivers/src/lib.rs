@@ -12,6 +12,9 @@
 //!   could not be collected instead of guessing.
 //! * [`detect`] — works out which profile an unknown device needs, from SNMP,
 //!   its banner, or a few harmless probe commands.
+//! * [`web`] — the same for cameras and recorders, which have a maker's HTTP
+//!   interface and no command line: checks such a file, writes its requests,
+//!   reads the answers into the common words of [`camera`]. It sends nothing.
 //! * [`term`] — cleans raw terminal bytes (escape sequences, backspaces,
 //!   pager redraws) into plain text.
 //! * [`hier`] — parses configuration into a tree and computes the exact
@@ -20,6 +23,7 @@
 //!   disruptive (it interrupts service while it runs) or dangerous before
 //!   anything is sent.
 
+pub mod camera;
 pub mod collect;
 pub mod detect;
 pub mod expr;
@@ -31,3 +35,4 @@ pub mod policy;
 pub mod profile;
 pub mod session;
 pub mod term;
+pub mod web;
