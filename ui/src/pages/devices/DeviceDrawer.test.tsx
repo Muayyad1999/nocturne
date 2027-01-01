@@ -20,6 +20,7 @@ import type {
   DeviceInput,
   DeviceRow,
 } from '@/api/types/core';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { DeviceDrawer, type DeviceDrawerProps } from './DeviceDrawer';
 import { COMMUNITY, deviceRow, login } from './fixtures';
 import { button, choose, field, flip, group, key, press, said, settle, type } from './testing';
@@ -418,6 +419,37 @@ describe('an open form', () => {
       credential_id: '',
       monitor: { snmp: true, snmp_credential_id: 'campus' },
     });
+  });
+
+  it('can have its vault unlocked without being left, which would lose what was typed in it', async () => {
+    answers['credentials.create'] = () => {
+      throw new RpcError('unauthorized', 'the credential vault is locked', { reason: 'vault_locked' });
+    };
+    await show();
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    await type('Community', 'campusread');
+    await press('Save this login');
+    useVaultGate.setState({ carriedOn: 1 });
+    await press('Unlock the vault…');
+    expect(useVaultGate.getState().carriedOn, 'the question is asked again').toBeNull();
+    expect(field('Community').value).toBe('campusread');
+    await press('Cancel');
+
+    // The login of the command line, which has the lock for a reason and not its name.
+    await press('New credential');
+    await type('Name', 'Campus', nameless());
+    await type('Password', 'secret');
+    await press('Save credential');
+    expect(said(field('Name', nameless()))).not.toContain('locked');
+    useVaultGate.setState({ carriedOn: 1 });
+    await press('Unlock the vault…');
+    expect(useVaultGate.getState().carriedOn).toBeNull();
+
+    // Started anew, it is not held against the next one.
+    await press('Cancel');
+    await press('New credential');
+    expect(document.body.textContent).not.toContain('vault is locked');
   });
 
   it('says how many other devices a login that is changed here belongs to', async () => {

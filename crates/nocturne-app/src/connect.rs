@@ -239,7 +239,9 @@ pub fn device_endpoint(app: &App, device: &Device) -> AppResult<SshEndpoint> {
         return Err(AppError::unauthorized(format!(
             "`{}` has no credential with a user name; SSH needs one. Assign a credential to the device.",
             device.name
-        )));
+        ))
+        // Whose login is missing, for a screen that says what to do about it.
+        .with_details(json!({"field": "credential_id"})));
     }
     Ok(SshEndpoint {
         host: device.address.clone(),
@@ -313,7 +315,8 @@ pub fn jump_chain(app: &App, first: Option<&str>, target: &str) -> AppResult<Vec
             return Err(AppError::unauthorized(format!(
                 "the jump host `{}` has no credential with a user name",
                 hop.name
-            )));
+            ))
+            .with_details(json!({"field": "jump_device_id"})));
         }
         hops.push(SshHop {
             host: hop.address.clone(),
@@ -1311,6 +1314,35 @@ mod tests {
                 .unwrap()
                 .contains("monitor-only")
         );
+
+        // Whose login is missing is said apart from the words, because what
+        // helps the one is no help with the other.
+        let gate = app
+            .rpc(
+                "devices.create",
+                json!({"name": "gate", "address": "192.0.2.2"}),
+            )
+            .await
+            .unwrap();
+        for (behind, field) in [
+            (
+                json!({"name": "bare", "address": "192.0.2.3"}),
+                "credential_id",
+            ),
+            (
+                json!({"name": "inner", "address": "192.0.2.4", "credential_id": lab.credential_id,
+                       "jump_device_id": gate["id"]}),
+                "jump_device_id",
+            ),
+        ] {
+            let device = app.rpc("devices.create", behind).await.unwrap();
+            let refused = app
+                .rpc("devices.test", json!({"id": device["id"]}))
+                .await
+                .unwrap();
+            assert_eq!(refused["error"]["code"], "unauthorized", "{refused}");
+            assert_eq!(refused["error"]["details"]["field"], field, "{refused}");
+        }
     }
 
     #[tokio::test]

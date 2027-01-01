@@ -612,8 +612,12 @@ pub struct BulkUpdated {
 pub fn bulk_update(app: &App, ids: &[String], patch: BulkPatch) -> AppResult<BulkUpdated> {
     patch.check(app)?;
     let devices: Vec<Device> = app.store().list(DEVICES)?;
-    let mut changed = Vec::new();
+    let mut changed: Vec<Device> = Vec::new();
     for id in ids {
+        // Named twice, it is still one device.
+        if changed.iter().any(|device| &device.id == id) {
+            continue;
+        }
         let Some(device) = devices.iter().find(|device| &device.id == id).cloned() else {
             continue;
         };
@@ -1916,7 +1920,7 @@ mod tests {
         let snmp = login(&app, "Switches over SNMP", community()).await;
         let a = add(&app, "a", "10.0.0.1", json!({"monitor": {"icmp": false}})).await;
         let b = add(&app, "b", "10.0.0.2", json!({"transport": "none"})).await;
-        let ids = json!([a["id"], b["id"]]);
+        let ids = json!([a["id"], b["id"], a["id"]]);
         let answer = app
             .rpc(
                 "devices.bulk_update",
@@ -1924,7 +1928,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(answer, json!({"count": 2, "without_snmp": 0}));
+        assert_eq!(
+            answer,
+            json!({"count": 2, "without_snmp": 0}),
+            "one of them was named twice"
+        );
         // What is not in the patch stays as it was, each device its own.
         assert_eq!(
             monitored(&app, "a").await,

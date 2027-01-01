@@ -375,7 +375,13 @@ describe('a failure that is put right from here', () => {
   });
 
   it('does not send somebody to the address when nothing was sent to it', () => {
-    const text = render(failed({ code: 'unauthorized', message: '`SW-7` has no credential with a user name' }));
+    const text = render(
+      failed({
+        code: 'unauthorized',
+        message: '`SW-7` has no credential with a user name',
+        details: { field: 'credential_id' },
+      }),
+    );
     expect(text).toContain('The device was not tried. If it only has a web page');
     expect(text).toContain('“Monitor only”');
     expect(text).not.toContain('check the address and port');
@@ -385,6 +391,24 @@ describe('a failure that is put right from here', () => {
     const camera = render(failed({ code: 'invalid', message: '`CAM-1` is a camera, which has no command line' }));
     expect(camera).toContain('The device was not tried.');
     expect(camera).not.toContain('check the address and port');
+  });
+
+  it.each([
+    ['the jump host without a login', 'unauthorized', { field: 'jump_device_id' }],
+    ['a simulated device whose lab is gone', 'not_found', undefined],
+    ['a device that is busy with something else', 'unavailable', undefined],
+  ])('says of %s that the device was not tried, and nothing else', (_, code, details) => {
+    const text = render(failed({ code, message: 'nothing was sent', details }));
+    expect(text).toContain('The device was not tried.');
+    expect(text).not.toContain('check the address and port');
+    expect(text, 'the device is not what lacks a login').not.toContain('Monitor only');
+  });
+
+  it('still sends somebody to the address when it was the network that said no', () => {
+    for (const code of ['refused', 'connect_timeout', 'unreachable', 'resolve']) {
+      expect(render(failed({ code, message: 'no' })), code).toContain('check the address and port');
+      act(() => root?.unmount());
+    }
   });
 
   it('does not send somebody to the address when the device refused the login', () => {

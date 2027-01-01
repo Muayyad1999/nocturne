@@ -284,7 +284,8 @@ async fn introduce(client: &mut Client) -> Result<Answer, SnmpError> {
             .filter(|text| !text.is_empty())
     };
     Ok(Answer {
-        name: text(&asked[0]),
+        // It may become the name of the device, which is one line.
+        name: text(&asked[0]).map(|name| name.split_whitespace().collect::<Vec<_>>().join(" ")),
         description: text(&asked[1]),
         object_id: value(&asked[2]).and_then(Value::as_oid).map(Oid::to_string),
     })

@@ -9,11 +9,13 @@
  * "saved" first must not be lost without a word.
  */
 
-import { Eye, EyeOff, KeyRound } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, LockOpen } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useRpcMutation } from '@/api/hooks';
 import type { Credential, CredentialInput, CredentialUpdateParams } from '@/api/types/core';
 import { toRpcError, type RpcError } from '@/api/errors';
+import { openVaultGate } from '@/app/VaultGate';
+import { isBehindTheVault } from '@/app/wayBackIn';
 import { Button } from '@/design/Button';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
@@ -303,9 +305,7 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
         </p>
       )}
       {refusal && !nameTaken && (
-        <p className={styles.error} role="alert">
-          <Quoted text={refusal.message} />
-        </p>
+        <LoginRefused refusal={refusal} />
       )}
 
       <div className={styles.inlineActions}>
@@ -317,6 +317,28 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Why a login could not be kept, said in the box it is typed in. Behind a
+ * locked vault the way to open it stands beside it: whoever had to leave the
+ * form for that would lose everything typed in it.
+ */
+export function LoginRefused({ refusal }: { refusal: RpcError }) {
+  return (
+    <>
+      <p className={styles.error} role="alert">
+        <Quoted text={refusal.message} />
+      </p>
+      {isBehindTheVault(refusal) && (
+        <div className={styles.inlineActions}>
+          <Button size="sm" icon={LockOpen} onClick={openVaultGate}>
+            Unlock the vault…
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 
