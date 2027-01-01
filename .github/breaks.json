@@ -1,0 +1,128 @@
+[
+ {
+  "name": "a repeated fault stands beside the first",
+  "file": "crates/nocturne-lab/src/traffic.rs",
+  "old": "        for other in &before {\n            sim.clear_fault(*other);\n        }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "repair everything repairs the first only",
+  "file": "crates/nocturne-lab/src/traffic.rs",
+  "old": "        for (id, _) in &going {",
+  "new": "        for (id, _) in going.iter().take(1) {",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "a fault leaves the device dark in the saved lab",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "                written.powered = true;",
+  "new": "                written.powered = written.powered || false;",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "switching on leaves the fault listed",
+  "file": "crates/nocturne-lab/src/traffic.rs",
+  "old": "if dark == node) {\n            sim.clear_fault(id);",
+  "new": "if dark == node) {\n            let _ = id;",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "what was forgotten is not counted",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "        buffer.forgotten += excess as u64;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "how a trace ended is said once and lost",
+  "file": "crates/nocturne-lab/src/runtime.rs",
+  "old": "        buffer.traces.push_back(end);",
+  "new": "        drop(end);",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "what arrives is what is offered",
+  "file": "crates/nocturne-netsim/src/sim/flows.rs",
+  "old": "                self.delivered_bps\n            } else {",
+  "new": "                self.current_bps\n            } else {",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "a refusal does not name its field",
+  "file": "crates/nocturne-lab/src/traffic.rs",
+  "old": "    error.with_details(json!({ \"field\": field }))",
+  "new": "    { let _ = field; error }",
+  "test": "cargo test -p nocturne-lab --test traffic"
+ },
+ {
+  "name": "every differing row is handed out",
+  "file": "crates/nocturne-lab/src/compare.rs",
+  "old": "const DIFFERING: usize = 500;",
+  "new": "const DIFFERING: usize = 1_000;",
+  "test": "cargo test -p nocturne-lab --lib compare"
+ },
+ {
+  "name": "a wrapped number is an older one",
+  "file": "ui/src/pages/lab/packets.ts",
+  "old": "  const ahead = (seq - mark) >>> 0;\n  return ahead !== 0 && ahead < 2 ** 31;",
+  "new": "  return seq > mark;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a hole in the recording is closed over",
+  "file": "ui/src/pages/lab/recorder.ts",
+  "old": "if (filling || !carriesOn(recording, payload.events)) void fill();",
+  "new": "if (filling) void fill();",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "the recording is left on",
+  "file": "ui/src/pages/lab/recorder.ts",
+  "old": "    capture(labId, false).catch(() => undefined);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "hops count every event",
+  "file": "ui/src/pages/lab/packets.ts",
+  "old": "  return way.filter((event) => event.kind === 'received').length;",
+  "new": "  return way.length;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a step from a filtered event skips one",
+  "file": "ui/src/pages/lab/packets.ts",
+  "old": "(held ? place + 1 : place)",
+  "new": "(place + 1)",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "playing stops at the end of a live recording",
+  "file": "ui/src/pages/lab/player.ts",
+  "old": "  return filter.trace === null || !recording.ends.has(filter.trace);",
+  "new": "  return false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "the keys are taken from a field",
+  "file": "ui/src/pages/lab/player.ts",
+  "old": "  if (isEditableTarget(target) || !allowsGlobalShortcuts(target)) return false;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ },
+ {
+  "name": "a stopped demo is a failure",
+  "file": "ui/src/pages/overview/data.ts",
+  "old": "'cancelled'",
+  "new": "'cancelled_'",
+  "test": "pnpm --dir ui exec vitest run src/pages/overview"
+ },
+ {
+  "name": "show where goes to the first that was dropped",
+  "file": "ui/src/pages/lab/packets.ts",
+  "old": "      end.summary.includes(event.decision),",
+  "new": "      true,",
+  "test": "pnpm --dir ui exec vitest run src/pages/lab"
+ }
+]
