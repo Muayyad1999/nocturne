@@ -1,10 +1,12 @@
 //! Addressing and routing checks, case by case.
 
-use nocturne_drivers::model::{Interface, Route};
+use nocturne_drivers::hier::Syntax;
+use nocturne_drivers::model::{Facts, Interface, Route};
 
+use crate::model::{Severity, insight_id};
 use crate::settings::Settings;
 use crate::testdata::*;
-use crate::world::World;
+use crate::world::{DeviceData, World};
 
 fn addressed(name: &str, cidr: &str) -> Interface {
     Interface {
@@ -45,6 +47,15 @@ fn duplicate_ip_table() {
         found.findings[0].evidence.len(),
         2,
         "both holders are evidence"
+    );
+    assert_eq!(
+        found.findings[0].title,
+        "10.0.0.5/24 is configured on both SW1 and SW2"
+    );
+    assert_eq!(found.findings[0].severity, Some(Severity::Critical));
+    assert_eq!(
+        found.findings[0].evidence[0].value,
+        "10.0.0.5/24, read 2023-11-14 22:13 UTC"
     );
 
     // Negative: different addresses.
@@ -108,24 +119,6 @@ fn duplicate_ip_table() {
         .is_empty()
     );
 
-    // Not enough data: no configuration for one of the holders. Without it,
-    // a shared address could be a redundancy group that nothing here can see
-    // — which is exactly what the HSRP case above looks like from outside.
-    let unknown = world(vec![
-        device("a", "SW1")
-            .interfaces(vec![addressed("Vlan10", "10.0.0.5/24")])
-            .config("interface Vlan10\n ip address 10.0.0.5 255.255.255.0\n"),
-        device("b", "SW2").interfaces(vec![addressed("Vlan10", "10.0.0.5/24")]),
-    ]);
-    let report = run("duplicate_ip", &unknown);
-    assert!(report.findings.is_empty());
-    assert!(
-        report
-            .skips()
-            .any(|(_, reason)| reason.contains("first-hop redundancy group")),
-        "the reason names what is missing"
-    );
-
     // Not enough data: one device's data is older than the staleness threshold.
     let stale = world(vec![
         device("a", "SW1")
@@ -141,6 +134,267 @@ fn duplicate_ip_table() {
     let report = run("duplicate_ip", &stale);
     assert!(report.findings.is_empty());
     assert!(report.skips().any(|(device, _)| device == "b"));
+    assert!(
+        report
+            .undecided_ids()
+            .contains(&insight_id("duplicate_ip", "a", "10.0.0.5")),
+        "a clash found before is not over because one of the two stopped answering"
+    );
+}
+
+/// The gateway of a network as `name` has it, on an interface of this type.
+fn on(id: &str, name: &str, port: &str, kind: &str, cidr: &str) -> DeviceData {
+    device(id, name).interfaces(vec![Interface {
+        kind: kind.into(),
+        ..addressed(port, cidr)
+    }])
+}
+
+#[test]
+fn an_address_shared_on_purpose_is_recognised_without_a_configuration() {
+    let both =
+        |make: &dyn Fn(&str, &str) -> DeviceData| world(vec![make("a", "R1"), make("b", "R2")]);
+    let shared: [(&str, World); 5] = [
+        (
+            "a RouterOS VRRP interface",
+            both(&|id, name| {
+                on(id, name, "gateway", "vrrp", "10.0.0.1/24").syntax(Syntax::Routeros)
+            }),
+        ),
+        (
+            "an interface named after its protocol",
+            both(&|id, name| on(id, name, "carp0", "", "10.0.0.1/24").syntax(Syntax::Flat)),
+        ),
+        (
+            "a virtual MAC address",
+            both(&|id, name| {
+                let mut data = on(id, name, "Vlan10", "", "10.0.0.1/24");
+                let ports = &mut data.interfaces.as_mut().unwrap().rows;
+                ports[0].mac = "0000.5e00.010a".into();
+                data
+            }),
+        ),
+        (
+            "a loopback by another name",
+            both(&|id, name| on(id, name, "lo0", "bridge", "10.9.9.9/32").syntax(Syntax::Routeros)),
+        ),
+        (
+            "the near end of tunnel sessions",
+            both(&|id, name| {
+                on(id, name, "<l2tp-alice>", "l2tp-in", "10.255.0.1/32").syntax(Syntax::Routeros)
+            }),
+        ),
+    ];
+    for (what, world) in shared {
+        let report = run("duplicate_ip", &world);
+        assert_eq!(subjects(&report), [] as [&str; 0], "{what}");
+        assert_eq!(report.evaluated().len(), 2, "{what}: it was decided");
+    }
+
+    // A loopback that is no host route, and a bridge that is no loopback.
+    for (port, cidr) in [("lo0", "10.0.0.1/24"), ("local", "10.0.0.1/32")] {
+        let report = run(
+            "duplicate_ip",
+            &both(&|id, name| on(id, name, port, "bridge", cidr).syntax(Syntax::Routeros)),
+        );
+        assert_eq!(report.findings.len(), 1, "{port} {cidr}");
+    }
+}
+
+#[test]
+fn where_a_redundancy_group_cannot_be_seen_the_finding_says_so_and_is_less_severe() {
+    // One of the two has no stored configuration: what the HSRP pair above
+    // looks like from outside, and what a clash looks like too.
+    let known = || {
+        on("a", "SW1", "Vlan10", "", "10.0.0.1/24")
+            .config("interface Vlan10\n ip address 10.0.0.1 255.255.255.0\n")
+    };
+    let unsure = run(
+        "duplicate_ip",
+        &world(vec![known(), on("b", "SW2", "Vlan10", "", "10.0.0.1/24")]),
+    );
+    assert_eq!(subjects(&unsure), ["a:10.0.0.1"]);
+    let finding = &unsure.findings[0];
+    assert_eq!(finding.severity, Some(Severity::Medium));
+    assert_eq!(
+        finding.title,
+        "10.0.0.1/24 is on both SW1 and SW2, and Nocturne could not read whether SW2 shares it \
+         on purpose"
+    );
+    assert!(!finding.detail.contains("genuine"));
+    assert!(
+        finding
+            .evidence
+            .iter()
+            .any(|item| item.label == "Not known of SW2"
+                && item.value == "no configuration of it is stored")
+    );
+
+    // A device that does not show such a group at all, and one that would.
+    let host = run(
+        "duplicate_ip",
+        &world(vec![
+            known(),
+            on("b", "PC7", "eth0", "", "10.0.0.1/24").syntax(Syntax::Flat),
+            on("c", "MT1", "ether1", "ether", "10.0.0.1/24").syntax(Syntax::Routeros),
+        ]),
+    );
+    assert_eq!(
+        host.findings[0].title,
+        "10.0.0.1/24 is on SW1, PC7 and MT1, and Nocturne could not read whether PC7 shares it \
+         on purpose"
+    );
+    let routers = run(
+        "duplicate_ip",
+        &world(vec![
+            known(),
+            on("c", "MT1", "ether1", "ether", "10.0.0.1/24").syntax(Syntax::Routeros),
+        ]),
+    );
+    assert_eq!(routers.findings[0].severity, Some(Severity::Critical));
+}
+
+#[test]
+fn the_leaves_of_a_fabric_and_the_customers_of_a_router_have_one_address_by_design() {
+    let leaf = |id: &str, name: &str, config: &str| {
+        on(id, name, "Vlan10", "", "10.0.0.1/24").config(config)
+    };
+    for config in [
+        "interface Vlan10\n ip address 10.0.0.1/24\n fabric forwarding mode anycast-gateway\n",
+        "interface Vlan10\n ip address virtual 10.0.0.1/24\n",
+        "interface Vlan10\n ip virtual-router address 10.0.0.1\n",
+    ] {
+        let report = run(
+            "duplicate_ip",
+            &world(vec![leaf("a", "LEAF1", config), leaf("b", "LEAF2", config)]),
+        );
+        assert_eq!(subjects(&report), [] as [&str; 0], "{config}");
+    }
+
+    // One MAC on two devices that are known to be two: somebody set it.
+    let given = |serials: [&str; 2], macs: [&str; 2]| {
+        let make = |id: &str, name: &str, place: usize| {
+            let mut data = on(id, name, "irb.10", "", "10.0.0.1/24").syntax(Syntax::Set);
+            data.interfaces.as_mut().unwrap().rows[0].mac = macs[place].into();
+            data.facts(Facts {
+                serial: serials[place].into(),
+                ..facts("QFX5120", "21.4", 1)
+            })
+        };
+        run(
+            "duplicate_ip",
+            &world(vec![make("a", "LEAF1", 0), make("b", "LEAF2", 1)]),
+        )
+    };
+    let one_mac = ["00:1c:73:00:00:99"; 2];
+    let unknown = given(["", ""], one_mac);
+    assert!(
+        unknown.findings[0]
+            .evidence
+            .iter()
+            .any(|item| item.value.contains("one device entered twice")),
+        "without serial numbers it may be either, and the finding says what it looks like"
+    );
+    assert!(given(["XA3718", "XB2205"], one_mac).findings.is_empty());
+    let own_macs = ["00:1c:73:00:00:01", "00:1c:73:00:00:02"];
+    assert_eq!(given(["XA3718", "XB2205"], own_macs).findings.len(), 1);
+
+    // Two VRFs are two networks.
+    let customer = |id: &str, name: &str, vrf: &str| {
+        on(id, name, "Vlan10", "", "10.0.0.1/24").config(&format!(
+            "interface Vlan10\n vrf forwarding {vrf}\n ip address 10.0.0.1 255.255.255.0\n"
+        ))
+    };
+    let apart = world(vec![
+        customer("a", "PE1", "RED"),
+        customer("b", "PE2", "BLUE"),
+    ]);
+    assert!(run("duplicate_ip", &apart).findings.is_empty());
+    let together = world(vec![
+        customer("a", "PE1", "RED"),
+        customer("b", "PE2", "RED"),
+    ]);
+    assert_eq!(run("duplicate_ip", &together).findings.len(), 1);
+}
+
+#[test]
+fn one_device_entered_twice_is_one_holder_and_a_finding_of_its_own() {
+    let entry = |id: &str, name: &str, serial: &str, address: &str| {
+        on(id, name, "Vlan99", "", &format!("{address}/24"))
+            .config(&format!(
+                "interface Vlan99\n ip address {address} 255.255.255.0\n"
+            ))
+            .facts(Facts {
+                serial: serial.into(),
+                ..facts("C2960", "15.2", 1)
+            })
+            .address(address)
+    };
+    let twice = run(
+        "duplicate_ip",
+        &world(vec![
+            entry("a", "AS-1", "NV03194105", "10.0.0.5"),
+            entry("b", "AS-1 twice", "NV03194105", "10.0.0.5"),
+        ]),
+    );
+    assert_eq!(subjects(&twice), ["a:serial NV03194105"], "and no clash");
+    let finding = &twice.findings[0];
+    assert_eq!(
+        finding.title,
+        "Two entries are one device: AS-1 and AS-1 twice, serial NV03194105"
+    );
+    assert_eq!(finding.severity, Some(Severity::Low));
+    assert_eq!(finding.related[0].device_id, "b", "both are there to open");
+
+    // A third device with the address clashes with the one behind them.
+    let clash = run(
+        "duplicate_ip",
+        &world(vec![
+            entry("a", "AS-1", "NV03194105", "10.0.0.5"),
+            entry("b", "AS-1 twice", "NV03194105", "10.0.0.5"),
+            entry("c", "AS-9", "NV99999901", "10.0.0.5"),
+        ]),
+    );
+    assert_eq!(subjects(&clash), ["a:10.0.0.5", "a:serial NV03194105"]);
+    assert!(
+        clash
+            .findings
+            .iter()
+            .any(|finding| finding.title == "10.0.0.5/24 is configured on both AS-1 and AS-9")
+    );
+
+    // Neither half is enough alone: a cloned machine has the serial number of
+    // its original, and a serial number nobody wrote is everybody's.
+    for (one, other, address) in [
+        ("NV03194105", "NV03194105", "10.0.0.6"),
+        ("", "", "10.0.0.5"),
+        ("0000000000", "0000000000", "10.0.0.5"),
+        ("Default string", "Default string", "10.0.0.5"),
+    ] {
+        let report = run(
+            "duplicate_ip",
+            &world(vec![
+                entry("a", "AS-1", one, "10.0.0.5"),
+                entry("b", "AS-2", other, address),
+            ]),
+        );
+        assert!(
+            !subjects(&report)
+                .iter()
+                .any(|subject| subject.contains("serial")),
+            "{one} {address}"
+        );
+    }
+
+    // A twin in a lab has the serial number of the original too, by rights.
+    let twin = run(
+        "duplicate_ip",
+        &world(vec![
+            entry("a", "AS-1", "NV03194105", "10.0.0.5"),
+            entry("t", "AS-1", "NV03194105", "10.0.0.5").in_lab("campus"),
+        ]),
+    );
+    assert!(twin.findings.is_empty());
 }
 
 #[test]
@@ -161,6 +415,10 @@ fn duplicate_ip_in_arp_tables_table() {
         &seen_by("aabb.cc00.0001", "aabb.cc00.0002", 5),
     );
     assert_eq!(subjects(&found), ["a:10.0.0.50 (ARP)"]);
+    assert_eq!(
+        found.findings[0].title,
+        "10.0.0.50 is used by 2 hosts: R1 and R2 have different MAC addresses for it"
+    );
 
     // Negative: they agree.
     assert!(
@@ -216,6 +474,12 @@ fn duplicate_ip_in_arp_tables_table() {
         &seen_by("aabb.cc00.0001", "aabb.cc00.0002", 600),
     );
     assert!(apart.findings.is_empty());
+    assert!(
+        apart
+            .undecided_ids()
+            .contains(&insight_id("duplicate_ip", "a", "10.0.0.50 (ARP)")),
+        "and is no proof that only one of them is left"
+    );
 }
 
 #[test]
@@ -258,7 +522,10 @@ fn a_twin_with_the_addresses_of_the_original_is_no_second_holder() {
     );
     assert_eq!(subjects(&in_the_lab), ["t1:10.0.0.5"]);
     let finding = &in_the_lab.findings[0];
-    assert_eq!(finding.title, "10.0.0.5/24 is configured on 2 devices");
+    assert_eq!(
+        finding.title,
+        "10.0.0.5/24 is configured on both campus/SW1 and campus/SW2"
+    );
     let related: Vec<&str> = finding
         .related
         .iter()

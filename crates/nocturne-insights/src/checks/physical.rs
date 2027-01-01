@@ -743,9 +743,8 @@ pub fn interface_flapping(world: &World, settings: &Settings, report: &mut Check
                     data.id(),
                     &name,
                     format!(
-                        "{} {name} went up and down: {} in the last hour",
-                        data.name(),
-                        words::count(transitions as usize, "change")
+                        "{} {name} changed state {transitions} times in the last hour",
+                        data.name()
                     ),
                 )
                 .detail(

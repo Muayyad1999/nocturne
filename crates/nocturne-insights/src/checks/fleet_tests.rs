@@ -290,6 +290,56 @@ fn high_cpu_memory_and_temperature_tables() {
 }
 
 #[test]
+fn a_device_that_stopped_answering_is_neither_hot_nor_cool() {
+    let early = |level: f64| -> Vec<(i64, f64)> {
+        (0..10)
+            .map(|index| (NOW - (58 - index * 4) * 60_000, level))
+            .collect()
+    };
+    for (check, name, level) in [
+        ("high_cpu", "cpu.pct", 95.0),
+        ("high_memory", "mem.pct", 96.0),
+        ("high_temperature", "temp.c", 75.0),
+    ] {
+        for level in [level, 1.0] {
+            let mut silent = world(vec![device("a", "SW1")]);
+            metric(&mut silent, "a", name, &early(level));
+            let report = run(check, &silent);
+            assert!(report.findings.is_empty(), "{check} {level}");
+            assert!(report.evaluated().is_empty(), "{check} {level}");
+            assert!(
+                report
+                    .skips()
+                    .all(|(_, reason)| reason.contains("older than the sustained period")),
+                "{check} {level}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_title_does_not_claim_minutes_the_threshold_was_not_exceeded_in() {
+    let mut mostly = samples(95.0);
+    mostly[3].1 = 20.0;
+    for (values, words) in [
+        (samples(95.0), "SW1 CPU has been over 85 % for 44 minutes"),
+        (
+            mostly,
+            "SW1 CPU has been over 85 % for most of the last 44 minutes",
+        ),
+    ] {
+        let mut hot = world(vec![device("a", "SW1")]);
+        metric(&mut hot, "a", "cpu.pct", &values);
+        let report = run("high_cpu", &hot);
+        assert!(
+            report.findings[0].title.starts_with(words),
+            "{}",
+            report.findings[0].title
+        );
+    }
+}
+
+#[test]
 fn resource_samples_that_cannot_be_read_are_not_said_to_be_missing() {
     let mut hot = world(vec![device("a", "SW1")]);
     metric(&mut hot, "a", "cpu.pct", &samples(95.0));

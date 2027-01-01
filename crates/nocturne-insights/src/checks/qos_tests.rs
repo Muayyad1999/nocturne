@@ -916,7 +916,7 @@ fn a_class_dropping_to_congestion_is_reported_with_the_figures_it_was_decided_fr
     assert_eq!(finding.severity, Some(Severity::Medium));
     assert_eq!(
         finding.title,
-        "Class VOICE of policy WAN-EDGE (output on GigabitEthernet0/0) has been dropping 42 \
+        "WAN1 GigabitEthernet0/0: class VOICE of policy WAN-EDGE (output) has been dropping 42 \
          packets a second to congestion for 44 minutes"
     );
     assert_eq!(
@@ -1141,7 +1141,7 @@ fn a_policy_named_after_an_interface_is_split_from_its_class_at_the_last_slash()
     );
     assert!(
         report.findings[0].title.starts_with(
-            "Class class-default of policy AutoQoS-Policy-Se0/0/0 (output on Serial0/0/0)"
+            "WAN1 Serial0/0/0: class class-default of policy AutoQoS-Policy-Se0/0/0 (output) "
         ),
         "{}",
         report.findings[0].title
@@ -1153,7 +1153,7 @@ fn a_policy_named_after_an_interface_is_split_from_its_class_at_the_last_slash()
     sampled(&mut odd, "qos.queue_drop_ps", "wan-uplink", &steady(20.0));
     let report = run("qos_class_dropping", &odd);
     assert_eq!(subjects(&report), ["a:wan-uplink"]);
-    assert!(report.findings[0].title.starts_with("QoS class wan-uplink"));
+    assert!(report.findings[0].title.starts_with("WAN1: QoS class wan-uplink"));
     assert_eq!(
         report.findings[0]
             .suggestion
@@ -1601,5 +1601,83 @@ fn a_drop_threshold_of_zero_is_a_setting_to_put_right_and_not_a_fleet_of_finding
             "{threshold}: {}",
             reasons(&report)[0]
         );
+    }
+}
+
+/// The class was taken off the port: monitoring reads the QoS of the device
+/// every five minutes and the class is not in it, while the samples it left
+/// are in the window for another hour and in the store for months.
+#[test]
+fn a_finding_about_a_class_that_is_gone_ends() {
+    const OTHER: &str = "GigabitEthernet0/0|out|WAN-EDGE/class-default";
+    let read = |world: &mut World, at: i64, classes: &[&str]| {
+        world.qos = Some(
+            [(
+                "a".to_string(),
+                crate::world::QosRead {
+                    at,
+                    classes: classes.iter().map(ToString::to_string).collect(),
+                },
+            )]
+            .into(),
+        );
+    };
+    let subject = VOICE.replace('|', " ");
+    let dropping = |world: &mut World| {
+        sampled(
+            world,
+            "qos.queue_drop_ps",
+            VOICE,
+            &every_four_minutes(50, 6, 42.0),
+        );
+    };
+
+    // Dropping until the last read but one, and not there at the last.
+    let mut gone = router();
+    dropping(&mut gone);
+    sampled(&mut gone, "qos.queue_drop_ps", OTHER, &steady(0.0));
+    let id = hold(&mut gone, "qos_class_dropping", "a", &subject);
+    read(&mut gone, NOW - MINUTE, &[OTHER]);
+    let report = run("qos_class_dropping", &gone);
+    assert!(report.findings.is_empty(), "nor is it found anew");
+    let why = report.over_ids().get(&id).expect("over");
+    assert!(
+        why.starts_with("GigabitEthernet0/0 out WAN-EDGE/VOICE is not on WAN1 any more"),
+        "{why}"
+    );
+
+    // The whole policy is gone, so the device has no class and, a day later,
+    // no sample: not evaluated, and the finding is over all the same.
+    let mut bare = router();
+    let id = hold(&mut bare, "qos_class_dropping", "a", &subject);
+    read(&mut bare, NOW - MINUTE, &[]);
+    let report = run("qos_class_dropping", &bare);
+    assert!(report.evaluated().is_empty() && report.over_ids().contains_key(&id));
+
+    // The last read failed: `monitor.qos` says nothing about the device, and
+    // neither does this.
+    let mut unread = router();
+    sampled(&mut unread, "qos.queue_drop_ps", OTHER, &steady(0.0));
+    let id = hold(&mut unread, "qos_class_dropping", "a", &subject);
+    unread.qos = Some(Default::default());
+    let report = run("qos_class_dropping", &unread);
+    assert!(report.over_ids().is_empty());
+    assert!(
+        report.undecided_ids().contains(&id),
+        "no sample of it in the window is no verdict either"
+    );
+
+    // It is there and drops: measured after the read that is known of, too.
+    for at in [NOW - MINUTE, NOW - 30 * MINUTE] {
+        let mut there = router();
+        dropping(&mut there);
+        hold(&mut there, "qos_class_dropping", "a", &subject);
+        read(
+            &mut there,
+            at,
+            if at == NOW - MINUTE { &[VOICE] } else { &[] },
+        );
+        let report = run("qos_class_dropping", &there);
+        assert_eq!(report.findings.len(), 1, "read at {at}");
     }
 }

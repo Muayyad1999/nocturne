@@ -936,6 +936,9 @@ mod tests {
         Coverage {
             scanned_at,
             devices: 1,
+            scanned: 1,
+            full_at: Some(scanned_at),
+            oldest_at: Some(scanned_at),
             link_source: "neighbors".into(),
             links: 0,
             checks: Vec::new(),
@@ -945,11 +948,40 @@ mod tests {
         }
     }
 
-    /// The tests below are about findings, so they say nothing about the
-    /// coverage that goes in with them; this shadows the real one to keep
-    /// them reading as they did.
+    fn set(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(ToString::to_string).collect()
+    }
+
+    /// A scan of `targets` out of the devices `a`, `b` and `c`.
+    fn scan_of(
+        store: &Store,
+        now: i64,
+        targets: &[&str],
+        outcomes: &[Outcome],
+    ) -> (Changed, Examined) {
+        let mut seen = Examined::default();
+        let (changed, _) = super::reconcile(
+            store,
+            &Scan {
+                now,
+                targets: &set(targets),
+                known: &set(&["a", "b", "c"]),
+                outcomes,
+                void: &[],
+            },
+            |examined| {
+                seen = examined.clone();
+                coverage_at(now)
+            },
+        )
+        .unwrap();
+        (changed, seen)
+    }
+
+    /// The tests below are about findings of the device `a`, so they say
+    /// nothing about the rest of a scan.
     fn reconcile(store: &Store, now: i64, outcomes: &[Outcome]) -> AppResult<Changed> {
-        super::reconcile(store, now, outcomes, &coverage_at(now))
+        Ok(scan_of(store, now, &["a"], outcomes).0)
     }
 
     /// Findings and the coverage they were found under are stored together,
@@ -970,16 +1002,15 @@ mod tests {
         );
 
         let found = insight("duplex_mismatch", "a", "Gi0/1", Severity::High);
-        let changed = super::reconcile(
+        let changed = reconcile(
             &store,
             1_000,
             &[Outcome {
                 check: "duplex_mismatch",
                 found: vec![found.clone()],
                 evaluated: [String::from("a")].into_iter().collect(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
-            &coverage_at(1_000),
         )
         .unwrap();
         assert_eq!(changed.opened.len(), 1);
@@ -1005,7 +1036,7 @@ mod tests {
                 check: "duplex_mismatch",
                 found: vec![found.clone()],
                 evaluated: evaluated.clone(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1022,7 +1053,7 @@ mod tests {
                 check: "duplex_mismatch",
                 found: vec![found.clone()],
                 evaluated: evaluated.clone(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1036,7 +1067,7 @@ mod tests {
             check: "duplex_mismatch",
             found: Vec::new(),
             evaluated: evaluated.clone(),
-            undecided: BTreeSet::new(),
+            ..Outcome::default()
         };
         let first_clean = reconcile(&store, 3_000, &[clean]).unwrap();
         assert!(first_clean.resolved.is_empty());
@@ -1049,7 +1080,7 @@ mod tests {
                 check: "duplex_mismatch",
                 found: Vec::new(),
                 evaluated: evaluated.clone(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1057,6 +1088,7 @@ mod tests {
         let stored = get(&store, &id).unwrap();
         assert_eq!(stored.state, State::Resolved);
         assert_eq!(stored.resolved_at, Some(4_000));
+        assert_eq!(stored.ended.as_deref(), Some(NOT_FOUND_AGAIN));
 
         // Back again: the same insight, counted as a second occurrence.
         let returned = reconcile(
@@ -1066,7 +1098,7 @@ mod tests {
                 check: "duplex_mismatch",
                 found: vec![found.clone()],
                 evaluated: evaluated.clone(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1076,6 +1108,7 @@ mod tests {
             (stored.state, stored.occurrences, stored.first_seen),
             (State::Open, 2, 1_000)
         );
+        assert_eq!(stored.ended, None, "it is not over any more");
     }
 
     #[test]
@@ -1089,7 +1122,7 @@ mod tests {
                 check: "duplex_mismatch",
                 found: vec![found.clone()],
                 evaluated: [String::from("a")].into_iter().collect(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1102,7 +1135,7 @@ mod tests {
                     check: "duplex_mismatch",
                     found: Vec::new(),
                     evaluated: BTreeSet::new(),
-                    undecided: BTreeSet::new(),
+                    ..Outcome::default()
                 }],
             )
             .unwrap();
@@ -1137,6 +1170,7 @@ mod tests {
                     } else {
                         BTreeSet::new()
                     },
+                    ..Outcome::default()
                 }],
             )
             .unwrap()
@@ -1172,7 +1206,7 @@ mod tests {
                 check: "telnet_enabled",
                 found: vec![found.clone()],
                 evaluated: evaluated.clone(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1190,7 +1224,7 @@ mod tests {
                 check: "telnet_enabled",
                 found: vec![found.clone()],
                 evaluated: evaluated.clone(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1206,7 +1240,7 @@ mod tests {
                 check: "telnet_enabled",
                 found: vec![found.clone()],
                 evaluated,
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1247,7 +1281,7 @@ mod tests {
                 check: "duplex_mismatch",
                 found: findings.clone(),
                 evaluated: BTreeSet::new(),
-                undecided: BTreeSet::new(),
+                ..Outcome::default()
             }],
         )
         .unwrap();
@@ -1322,7 +1356,7 @@ mod tests {
         .unwrap();
         assert_eq!(hits.len(), 1);
 
-        assert_eq!(forget_device(&store, "a").unwrap(), 5);
+        forget_device(&store, "a", 2_000).unwrap();
         assert_eq!(
             page(
                 &store,
@@ -1345,5 +1379,273 @@ mod tests {
                 .code,
             "invalid"
         );
+    }
+
+    /// What one scan says about the finding of `a`, and what becomes of it.
+    fn after(outcome: impl Fn(&str) -> Outcome, scans: usize) -> Insight {
+        let store = store();
+        let found = insight("down_uplink", "a", "Gi0/1", Severity::High);
+        let opened = Outcome {
+            check: "down_uplink",
+            found: vec![found.clone()],
+            evaluated: set(&["a"]),
+            ..Outcome::default()
+        };
+        reconcile(&store, 1_000, &[opened]).unwrap();
+        for scan in 0..scans {
+            let outcome = Outcome {
+                check: "down_uplink",
+                ..outcome(&found.id)
+            };
+            reconcile(&store, 2_000 + scan as i64, &[outcome]).unwrap();
+        }
+        get(&store, &found.id).unwrap()
+    }
+
+    #[test]
+    fn a_finding_about_something_that_is_gone_ends_at_once_and_says_so() {
+        let over = after(
+            |id| Outcome {
+                over: [(id.to_string(), "Gi0/1 is gone".to_string())].into(),
+                // Also where nothing else could be judged.
+                skipped: [("a".to_string(), "no data")].into(),
+                ..Outcome::default()
+            },
+            1,
+        );
+        assert_eq!(over.state, State::Resolved);
+        assert_eq!(over.ended.as_deref(), Some("Gi0/1 is gone"));
+    }
+
+    #[test]
+    fn a_finding_that_still_stands_is_seen_again_though_it_was_not_found_anew() {
+        let standing = after(
+            |id| Outcome {
+                standing: set(&[id]),
+                evaluated: set(&["a"]),
+                ..Outcome::default()
+            },
+            5,
+        );
+        assert_eq!((standing.state, standing.last_seen), (State::Open, 2_004));
+    }
+
+    #[test]
+    fn a_device_with_nothing_of_the_kind_left_has_no_finding_about_it() {
+        let nothing = |_: &str| Outcome {
+            skipped: [("a".to_string(), "no port with a neighbour")].into(),
+            nothing: [("a".to_string(), "no port with a neighbour")].into(),
+            ..Outcome::default()
+        };
+        assert_eq!(after(nothing, 1).state, State::Open, "one scan is not two");
+        let ended = after(nothing, 2);
+        assert_eq!(ended.state, State::Resolved);
+        assert_eq!(ended.ended.as_deref(), Some("no port with a neighbour"));
+    }
+
+    #[test]
+    fn a_finding_nobody_can_judge_is_not_kept_for_ever() {
+        let day = 86_400_000;
+        let store = store();
+        let found = insight("high_cpu", "a", "CPU", Severity::Medium);
+        let dismissed = insight("high_cpu", "a", "CPU 2", Severity::Medium);
+        let outcome = |seen: bool| Outcome {
+            check: "high_cpu",
+            found: if seen {
+                vec![found.clone(), dismissed.clone()]
+            } else {
+                Vec::new()
+            },
+            skipped: [("a".to_string(), "no samples")].into(),
+            ..Outcome::default()
+        };
+        reconcile(&store, day, &[outcome(true)]).unwrap();
+        let mut decided = get(&store, &dismissed.id).unwrap();
+        decided.state = State::Dismissed;
+        save(&store, &decided).unwrap();
+
+        // Unjudged for six days, then judged once, and the days count anew.
+        reconcile(&store, 2 * day, &[outcome(false)]).unwrap();
+        reconcile(&store, 8 * day, &[outcome(false)]).unwrap();
+        assert_eq!(get(&store, &found.id).unwrap().state, State::Open);
+        reconcile(&store, 9 * day, &[outcome(true)]).unwrap();
+        reconcile(&store, 10 * day, &[outcome(false)]).unwrap();
+        reconcile(&store, 16 * day, &[outcome(false)]).unwrap();
+        assert_eq!(get(&store, &found.id).unwrap().state, State::Open);
+
+        let changed = reconcile(&store, 17 * day, &[outcome(false)]).unwrap();
+        assert_eq!(changed.resolved.len(), 1);
+        let ended = get(&store, &found.id).unwrap();
+        assert_eq!(ended.state, State::Resolved);
+        let why = ended.ended.unwrap();
+        assert!(
+            why.contains("no scan since 1970-01-11 00:00 UTC") && why.contains("(no samples)"),
+            "since when, and why: {why}"
+        );
+        assert_eq!(
+            get(&store, &dismissed.id).unwrap().state,
+            State::Dismissed,
+            "what somebody decided is not undone by a device that does not answer"
+        );
+    }
+
+    #[test]
+    fn a_scan_of_one_device_says_nothing_about_the_findings_of_another() {
+        let store = store();
+        let near = insight("duplex_mismatch", "a", "Gi0/1", Severity::High);
+        let far = insight("duplex_mismatch", "b", "Gi0/1", Severity::High);
+        let linked = insight("duplex_mismatch", "b", "Gi0/2", Severity::High);
+        let both = Outcome {
+            check: "duplex_mismatch",
+            found: vec![near.clone(), far.clone(), linked.clone()],
+            evaluated: set(&["a", "b"]),
+            ..Outcome::default()
+        };
+        scan_of(&store, 1_000, &["a", "b"], &[both]);
+        // Two scans of `a`, which judge the link it has to `b` and so decide
+        // for `b` too, but not for the other port over there.
+        for at in [2_000, 3_000] {
+            let outcome = Outcome {
+                check: "duplex_mismatch",
+                evaluated: set(&["a", "b"]),
+                judged: set(&[&near.id, &linked.id]),
+                ..Outcome::default()
+            };
+            scan_of(&store, at, &["a"], &[outcome]);
+        }
+        let state = |insight: &Insight| get(&store, &insight.id).unwrap().state;
+        assert_eq!(state(&near), State::Resolved);
+        assert_eq!(state(&linked), State::Resolved);
+        assert_eq!(state(&far), State::Open);
+    }
+
+    #[test]
+    fn what_a_check_said_about_a_device_stands_until_it_is_asked_again() {
+        let store = store();
+        let outcome = |evaluated: &[&str], skipped: &[(&str, &'static str)]| Outcome {
+            check: "high_cpu",
+            evaluated: set(evaluated),
+            skipped: skipped
+                .iter()
+                .map(|(id, reason)| (id.to_string(), *reason))
+                .collect(),
+            ..Outcome::default()
+        };
+        let all = outcome(&["a", "b"], &[("c", "no samples")]);
+        scan_of(&store, 1_000, &["a", "b", "c"], &[all]);
+        let (_, examined) = scan_of(&store, 2_000, &["a"], &[outcome(&[], &[("a", "stopped")])]);
+        let row = &examined.checks["high_cpu"];
+        assert_eq!((row.evaluated, row.oldest, row.newest), (1, 1_000, 2_000));
+        let mut reasons = row.reasons.clone();
+        reasons.sort();
+        assert_eq!(
+            reasons,
+            [("no samples".to_string(), 1), ("stopped".to_string(), 1)]
+        );
+
+        // A device that is not there any more leaves it, and so does a check
+        // that was switched off.
+        let without_c = |void: &[&'static str]| {
+            let mut seen = Examined::default();
+            super::reconcile(
+                &store,
+                &Scan {
+                    now: 3_000,
+                    targets: &set(&["a"]),
+                    known: &set(&["a", "b"]),
+                    outcomes: &[],
+                    void,
+                },
+                |examined| {
+                    seen = examined.clone();
+                    coverage_at(3_000)
+                },
+            )
+            .unwrap();
+            seen
+        };
+        let row = &without_c(&[]).checks["high_cpu"];
+        assert_eq!((row.evaluated, row.reasons.len()), (1, 1));
+        assert!(without_c(&["high_cpu"]).checks.is_empty());
+    }
+
+    #[test]
+    fn a_device_that_left_takes_its_findings_and_ends_those_it_shared() {
+        let store = store();
+        let shared = |id: &str, subject: &str, others: &[(&str, &str)]| {
+            let mut insight = insight("duplex_mismatch", id, subject, Severity::High);
+            insight.related = others
+                .iter()
+                .map(|(device_id, device)| Related {
+                    device_id: device_id.to_string(),
+                    device: device.to_string(),
+                    subject: "Gi0/2".into(),
+                })
+                .collect();
+            insight
+        };
+        let own = shared("b", "Gi0/9", &[]);
+        let pair = shared("a", "Gi0/1", &[("b", "SW2")]);
+        let three = shared("a", "Gi0/2", &[("b", "SW2"), ("c", "SW3")]);
+        let decided = shared("a", "Gi0/3", &[("b", "SW2")]);
+        let outcome = Outcome {
+            check: "duplex_mismatch",
+            found: vec![own.clone(), pair.clone(), three.clone(), decided.clone()],
+            evaluated: set(&["a", "b"]),
+            ..Outcome::default()
+        };
+        scan_of(&store, 1_000, &["a", "b"], &[outcome]);
+        let mut dismissed = get(&store, &decided.id).unwrap();
+        dismissed.state = State::Dismissed;
+        save(&store, &dismissed).unwrap();
+        assert_eq!(
+            owners_of_shared(&store, &["b".to_string()]).unwrap(),
+            ["a"],
+            "new data about `b` can end a finding `a` owns"
+        );
+
+        assert_eq!(forget_device(&store, "b", 2_000).unwrap(), ["a"]);
+        assert_eq!(get(&store, &own.id).unwrap_err().code, "not_found");
+        let ended = get(&store, &pair.id).unwrap();
+        assert_eq!(ended.state, State::Resolved);
+        assert_eq!(
+            ended.ended.as_deref(),
+            Some("SW2 is not in the inventory any more")
+        );
+        let left = get(&store, &three.id).unwrap();
+        assert_eq!((left.state, left.related.len()), (State::Open, 1));
+        assert_eq!(get(&store, &decided.id).unwrap().state, State::Dismissed);
+
+        // The event that says so can be missed; the next scan looks.
+        forget_missing(&store, &set(&["a"]), 3_000).unwrap();
+        assert_eq!(
+            get(&store, &three.id).unwrap().ended.as_deref(),
+            Some("SW3 is not in the inventory any more")
+        );
+    }
+
+    #[test]
+    fn one_that_is_opened_again_by_hand_has_two_scans_before_it() {
+        let store = store();
+        let found = insight("duplex_mismatch", "a", "Gi0/1", Severity::High);
+        let outcome = |seen: bool| Outcome {
+            check: "duplex_mismatch",
+            found: if seen {
+                vec![found.clone()]
+            } else {
+                Vec::new()
+            },
+            evaluated: set(&["a"]),
+            ..Outcome::default()
+        };
+        reconcile(&store, 1_000, &[outcome(true)]).unwrap();
+        reconcile(&store, 2_000, &[outcome(false)]).unwrap();
+        reconcile(&store, 3_000, &[outcome(false)]).unwrap();
+        let mut insight = get(&store, &found.id).unwrap();
+        assert_eq!(insight.state, State::Resolved);
+        insight.state = State::Open;
+        save(&store, &insight).unwrap();
+        reconcile(&store, 4_000, &[outcome(false)]).unwrap();
+        assert_eq!(get(&store, &found.id).unwrap().state, State::Open);
     }
 }

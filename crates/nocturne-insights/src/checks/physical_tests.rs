@@ -5,6 +5,7 @@
 use nocturne_app::store::LogEntry;
 use nocturne_drivers::model::{Counters, Interface};
 
+use crate::model::{Severity, insight_id};
 use crate::settings::Settings;
 use crate::testdata::*;
 use crate::world::{DeviceData, World};
@@ -347,7 +348,25 @@ fn interface_errors_table() {
         ),
     );
     assert_eq!(subjects(&found), ["a:GigabitEthernet0/1"]);
-    assert!(found.findings[0].title.contains("per million packets"));
+    assert_eq!(
+        found.findings[0].title,
+        "SW1 GigabitEthernet0/1 is taking input errors: 1 packet in 1,251 arrived damaged"
+    );
+    let evidence = |label: &str| {
+        found.findings[0]
+            .evidence
+            .iter()
+            .find(|item| item.label == label)
+            .map(|item| item.value.as_str())
+    };
+    assert_eq!(
+        evidence("Growth"),
+        Some("+800 input errors in 10 minutes (100 → 900)")
+    );
+    assert_eq!(
+        evidence("Rate"),
+        Some("799 errors per million packets (1,000,800 packets arrived), reported from 100")
+    );
 
     // Negative: counters that are not moving.
     assert!(
@@ -459,6 +478,55 @@ fn sampled(world: &mut World, device_id: &str, instance: &str, values: &[(i64, f
         .collect();
     world.store().samples_insert(&samples).expect("samples");
     world.reindex_series();
+}
+
+/// What a tester saw: 22 errors on a port that had received three packets
+/// were "7450311 errors per million packets (3 packets)".
+#[test]
+fn a_rate_over_a_handful_of_packets_is_not_a_rate() {
+    let found = run(
+        "interface_errors",
+        &with_counters(counters(0, 0, 0), counters(22, 0, 3), 60),
+    );
+    assert_eq!(
+        found.findings[0].title,
+        "SW1 GigabitEthernet0/1 is taking input errors: 22 errors and only 3 good packets in 60 \
+         minutes"
+    );
+    assert_eq!(found.findings[0].severity, Some(Severity::Medium));
+    assert!(
+        found.findings[0]
+            .evidence
+            .iter()
+            .all(|item| !item.value.contains("million")),
+        "nowhere in it"
+    );
+
+    // No packet counters at all: errors a minute, and no severity made of a
+    // figure that is compared with errors per million packets.
+    let uncounted = |errors: u64| {
+        let without = |errors: u64| Counters {
+            crc: Some(errors),
+            ..Counters::default()
+        };
+        run(
+            "interface_errors",
+            &with_counters(without(0), without(errors), 10),
+        )
+    };
+    let found = uncounted(50_000);
+    assert_eq!(
+        found.findings[0].title,
+        "SW1 GigabitEthernet0/1 is taking input errors: 5000.0 a minute"
+    );
+    assert_eq!(found.findings[0].severity, Some(Severity::Medium));
+    assert!(
+        found.findings[0]
+            .evidence
+            .iter()
+            .any(|item| item.value.contains("CRC errors")),
+        "the counter that grew is the one that is shown"
+    );
 }
 
 #[test]
@@ -680,7 +748,10 @@ fn a_port_polled_hours_ago_and_not_since_is_not_called_stable() {
     );
     assert_eq!(
         report.skips().map(|(_, reason)| reason).collect::<Vec<_>>(),
-        ["neither monitoring samples nor log entries for this device in the last hour"]
+        [
+            "monitoring took no samples of this device's ports in the last hour, and it logged no \
+             link changes that would show it reports them"
+        ]
     );
 
     // The same device with its own log in that hour is judged from the log.
@@ -1254,6 +1325,190 @@ fn thresholds_come_from_the_settings() {
             .len(),
         1
     );
+}
+
+/// Two ports of one switch: one that answers, and one that stopped.
+#[test]
+fn a_port_that_stopped_answering_is_undecided() {
+    let minute = 60_000;
+    let level = |from: i64, to: i64, value: f64| -> Vec<(i64, f64)> {
+        (0..)
+            .map(|step| from - step * 4)
+            .take_while(|ago| *ago >= to)
+            .map(|ago| (NOW - ago * minute, value))
+            .collect()
+    };
+    let switch = || {
+        world(vec![device("a", "SW1").interfaces(vec![
+            port("GigabitEthernet0/1", 1_000_000_000, "full"),
+            port("GigabitEthernet0/2", 1_000_000_000, "full"),
+        ])])
+    };
+    let stopped = insight_id("high_utilisation", "a", "GigabitEthernet0/1");
+
+    // Full until twenty-two minutes ago, and not a sample since.
+    let mut world = switch();
+    utilised(&mut world, "a", "GigabitEthernet0/1", &level(58, 22, 95.0));
+    utilised(&mut world, "a", "GigabitEthernet0/2", &level(58, 2, 5.0));
+    let report = run("high_utilisation", &world);
+    assert!(report.findings.is_empty(), "nobody knows that it still is");
+    assert!(report.undecided_ids().contains(&stopped));
+    assert!(
+        report.evaluated().contains("a"),
+        "the other port was judged"
+    );
+
+    // Out of the window altogether, with a finding about it still open.
+    let mut world = switch();
+    utilised(&mut world, "a", "GigabitEthernet0/2", &level(58, 2, 5.0));
+    hold(&mut world, "high_utilisation", "a", "GigabitEthernet0/1");
+    assert!(
+        run("high_utilisation", &world)
+            .undecided_ids()
+            .contains(&stopped)
+    );
+
+    // The whole device stopped: it is not evaluated, and says why.
+    let mut world = switch();
+    utilised(&mut world, "a", "GigabitEthernet0/1", &level(58, 22, 95.0));
+    let report = run("high_utilisation", &world);
+    assert!(report.findings.is_empty() && report.evaluated().is_empty());
+    assert!(
+        report
+            .skips()
+            .all(|(_, reason)| reason.contains("older than the sustained period"))
+    );
+
+    // Busy on both sides of half an hour without an answer: the run since
+    // the hole is ten minutes, which is not long enough to say anything.
+    let mut world = switch();
+    utilised(&mut world, "a", "GigabitEthernet0/1", &level(58, 42, 95.0));
+    utilised(&mut world, "a", "GigabitEthernet0/1", &level(10, 1, 95.0));
+    let report = run("high_utilisation", &world);
+    assert!(report.findings.is_empty());
+    assert!(report.undecided_ids().contains(&stopped));
+
+    // A hole with a long enough run after it: the title counts that run.
+    let mut world = switch();
+    utilised(&mut world, "a", "GigabitEthernet0/1", &level(59, 55, 95.0));
+    utilised(&mut world, "a", "GigabitEthernet0/1", &level(30, 2, 95.0));
+    let report = run("high_utilisation", &world);
+    assert_eq!(
+        report.findings[0].title,
+        "SW1 GigabitEthernet0/1 has been over 80 % for 28 minutes (average 95 %, peak 95 %)"
+    );
+}
+
+#[test]
+fn a_port_that_is_gone_has_no_finding_any_more() {
+    let mut world = world(vec![
+        device("a", "SW1").interfaces(vec![port("GigabitEthernet0/1", 1_000_000_000, "full")]),
+        // Nothing was read from this one: that is not a switch without ports.
+        device("b", "SW2").interfaces(vec![]),
+    ]);
+    for (check, subject) in [
+        ("duplex_mismatch", "TenGigabitEthernet1/1"),
+        ("interface_errors", "TenGigabitEthernet1/1"),
+        ("down_uplink", "GigabitEthernet0/1"),
+    ] {
+        let id = hold(&mut world, check, "a", subject);
+        let other = hold(&mut world, check, "b", subject);
+        let report = run(check, &world);
+        let why = report.over_ids().get(&id).map(String::as_str);
+        if subject == "GigabitEthernet0/1" {
+            assert_eq!(why, None, "{check}: that port is there");
+        } else {
+            assert_eq!(
+                why,
+                Some("TenGigabitEthernet1/1 is not among the interfaces of SW1 any more"),
+                "{check}"
+            );
+        }
+        assert!(!report.over_ids().contains_key(&other), "{check}");
+    }
+}
+
+#[test]
+fn a_port_that_is_still_down_keeps_its_finding_when_nothing_shows_why_any_more() {
+    let port_is = |admin: bool, oper: bool| {
+        let mut port = port("GigabitEthernet0/5", 1_000_000_000, "full");
+        port.admin_up = Some(admin);
+        port.oper_up = Some(oper);
+        world(vec![
+            device("a", "SW1")
+                .interfaces(vec![port])
+                .neighbors(vec![])
+                .previous_neighbors(vec![]),
+        ])
+    };
+    for check in ["down_uplink", "err_disabled"] {
+        // Two collections after the neighbour was last seen; a day after the
+        // line in the log.
+        let mut still = port_is(true, false);
+        let id = hold(&mut still, check, "a", "GigabitEthernet0/5");
+        assert!(run(check, &still).standing_ids().contains(&id), "{check}");
+        for (admin, oper) in [(true, true), (false, false)] {
+            let mut ended = port_is(admin, oper);
+            hold(&mut ended, check, "a", "GigabitEthernet0/5");
+            let report = run(check, &ended);
+            assert!(report.standing_ids().is_empty(), "{check}");
+            assert!(
+                report.evaluated().contains("a") || report.judged_ids().contains(&id),
+                "{check}: up, or shut on purpose, is a verdict"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_link_that_cannot_be_compared_is_held_while_the_other_links_are_judged() {
+    let mut reset = port("GigabitEthernet0/1", 1_000_000_000, "full");
+    reset.duplex = "auto".into();
+    let ends = |near: Interface| {
+        world(vec![
+            device("a", "SW1")
+                .interfaces(vec![
+                    near,
+                    port("GigabitEthernet0/2", 1_000_000_000, "full"),
+                ])
+                .neighbors(vec![
+                    neighbor("GigabitEthernet0/1", "SW2", "GigabitEthernet0/1"),
+                    neighbor("GigabitEthernet0/2", "SW3", "GigabitEthernet0/1"),
+                ]),
+            device("b", "SW2").interfaces(vec![port("GigabitEthernet0/1", 1_000_000_000, "full")]),
+            device("c", "SW3").interfaces(vec![port("GigabitEthernet0/1", 1_000_000_000, "full")]),
+        ])
+    };
+    let id = insight_id("duplex_mismatch", "a", "GigabitEthernet0/1");
+    let report = run("duplex_mismatch", &ends(reset));
+    assert!(report.evaluated().contains("a"), "by its other link");
+    assert!(report.undecided_ids().contains(&id));
+    let report = run(
+        "duplex_mismatch",
+        &ends(port("GigabitEthernet0/1", 1_000_000_000, "full")),
+    );
+    assert!(report.judged_ids().contains(&id) && report.undecided_ids().is_empty());
+}
+
+#[test]
+fn a_device_that_logged_link_changes_before_and_none_since_has_stopped_flapping() {
+    let world = world(vec![device("a", "SW1").interfaces(vec![port(
+        "GigabitEthernet0/1",
+        1_000_000_000,
+        "full",
+    )])]);
+    for step in 0..8 {
+        let state = if step % 2 == 0 { "down" } else { "up" };
+        logged(
+            &world,
+            "a",
+            NOW - 3 * 3_600_000 + step * 60_000,
+            &format!("%LINK-3-UPDOWN: Interface GigabitEthernet0/1, changed state to {state}"),
+        );
+    }
+    let report = run("interface_flapping", &world);
+    assert!(report.findings.is_empty(), "not in the last hour");
+    assert!(report.evaluated().contains("a"), "and that is a verdict");
 }
 
 /// Devices that are not a scan's target are context, not subjects: a finding

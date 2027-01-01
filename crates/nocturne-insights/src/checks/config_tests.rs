@@ -4,7 +4,7 @@ use nocturne_app::model::Transport;
 
 use crate::settings::Settings;
 use crate::testdata::*;
-use crate::world::{AppliedChange, World};
+use crate::world::{AppliedChange, Saved, World};
 
 const RUNNING: &str = "\
 hostname SW1
@@ -102,6 +102,86 @@ fn unsaved_config_table() {
     );
     assert!(apart.findings.is_empty());
     assert_eq!(apart.skips().count(), 1);
+}
+
+/// What one backup read, and not what two of them did. The store keeps a
+/// configuration once, with the time it was new, so the times of two stored
+/// texts say nothing about which were read together.
+#[test]
+fn only_a_pair_of_one_backup_is_compared() {
+    let changed = format!("{RUNNING}ntp server 192.0.2.1\n");
+    // `running` is version 1 and `startup` version 2, see the test data.
+    let judge = |saved: Option<Saved>, source: &str, startup_at: i64, read_at: Option<i64>| {
+        let mut data = device("a", "SW1")
+            .config_at(&changed, NOW)
+            .startup_at(RUNNING, startup_at);
+        data.config.as_mut().unwrap().source = source.into();
+        let mut world = world(vec![data]);
+        world.saved = Some(
+            saved
+                .map(|saved| ("a".to_string(), saved))
+                .into_iter()
+                .collect(),
+        );
+        world.backups = Some(
+            read_at
+                .map(|at| ("a".to_string(), at))
+                .into_iter()
+                .collect(),
+        );
+        run("unsaved_config", &world)
+    };
+    let pair = |running: i64, startup: i64| Saved::No {
+        running,
+        startup,
+        read_at: NOW,
+    };
+    let month = 30 * 86_400_000;
+
+    // The startup configuration was new a month ago and has been read again
+    // by every backup since, the last of them with the running one.
+    let found = judge(Some(pair(1, 2)), "scheduled", NOW - month, None);
+    assert_eq!(subjects(&found), ["a:running-config"]);
+    assert_eq!(
+        found.findings[0].title,
+        "SW1 has 1 configuration line that is not saved"
+    );
+    assert!(found.findings[0].evidence.iter().any(|item| {
+        item.value
+            .ends_with("read together at 2023-11-14 22:13 UTC")
+    }));
+
+    // Stored a minute apart, and by two backups: nobody knows.
+    for (saved, source, read_at, reason) in [
+        (
+            Some(Saved::NoPair),
+            "scheduled",
+            None,
+            "no two that can be compared",
+        ),
+        (None, "scheduled", None, "no two that can be compared"),
+        (Some(pair(7, 2)), "scheduled", None, "stored again since"),
+        // Saved, said the last backup — and then Nocturne changed the device.
+        (
+            Some(Saved::Yes),
+            "post-change",
+            Some(NOW - 1),
+            "stored again since",
+        ),
+    ] {
+        let report = judge(saved.clone(), source, NOW - 60_000, read_at);
+        assert!(report.findings.is_empty() && report.evaluated().is_empty());
+        assert!(
+            report.skips().all(|(_, why)| why.contains(reason)),
+            "{saved:?} {source}: {:?}",
+            report.skips().collect::<Vec<_>>()
+        );
+    }
+
+    // Saved, and a backup has read what the change left since.
+    let saved = judge(Some(Saved::Yes), "post-change", NOW, Some(NOW + 1));
+    assert!(saved.findings.is_empty());
+    assert_eq!(saved.evaluated().len(), 1);
 }
 
 // --------------------------------------------------------- no recent backup
@@ -236,9 +316,20 @@ fn config_changed_outside_nocturne_table() {
     let mut old = with_versions(at_now(), "scheduled");
     old.now = at_now() + 40 * 86_400_000;
     old.applied_changes = Some(Default::default());
+    let id = hold(
+        &mut old,
+        "config_changed_outside_nocturne",
+        "a",
+        "version 2",
+    );
     let report = run("config_changed_outside_nocturne", &old);
     assert!(report.findings.is_empty());
     assert_eq!(report.evaluated().len(), 1);
+    assert_eq!(
+        report.over_ids().get(&id).map(String::as_str),
+        Some("the change is more than 7 days old, and is not reported for longer than that"),
+        "nobody undid it, and the finding does not say so"
+    );
 
     // Not enough data: one stored version.
     let mut single = world(vec![device("a", "SW1").config(RUNNING)]);
@@ -260,6 +351,41 @@ fn config_changed_outside_nocturne_table() {
         report
             .skips()
             .any(|(_, reason)| reason.contains("changes feature is not installed"))
+    );
+}
+
+#[test]
+fn a_device_whose_type_prints_no_configuration_is_not_missing_a_backup() {
+    let mut pc = device("a", "PC1");
+    pc.no_config_command = true;
+    let mut world = world(vec![pc, device("b", "SW1")]);
+    let id = hold(&mut world, "no_recent_backup", "a", "running-config");
+    let report = run("no_recent_backup", &world);
+    assert_eq!(subjects(&report), ["b:running-config"], "the switch is");
+    let reasons: Vec<_> = report.nothings().collect();
+    assert_eq!(reasons.len(), 1);
+    assert_eq!(reasons[0].0, "a", "so what is open about it ends: {id}");
+    assert!(
+        reasons[0]
+            .1
+            .contains("no command that prints a configuration")
+    );
+}
+
+/// Twenty days ago is when the configuration was new, not when it was read.
+#[test]
+fn a_configuration_nobody_changed_is_as_fresh_as_its_last_backup() {
+    let read = |days_ago: i64| {
+        let mut world = world(vec![
+            device("a", "SW1").config_at(RUNNING, NOW - 20 * 86_400_000),
+        ]);
+        world.backups = Some([("a".to_string(), NOW - days_ago * 86_400_000)].into());
+        run("no_recent_backup", &world)
+    };
+    assert!(read(1).findings.is_empty());
+    assert_eq!(
+        read(9).findings[0].title,
+        "The newest configuration backup of SW1 is 9 days old"
     );
 }
 

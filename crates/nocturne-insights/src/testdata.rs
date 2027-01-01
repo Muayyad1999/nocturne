@@ -307,7 +307,22 @@ pub fn run_with(check: &'static str, world: &World, settings: &Settings) -> Chec
     let entry = crate::catalogue::get(check).expect("a check of that id");
     let mut report = CheckReport::new(entry.id);
     (entry.run)(world, settings, &mut report);
+    crate::checks::ports_gone(world, &mut report);
     report
+}
+
+/// A finding an earlier scan left open. Returns its id.
+pub fn hold(world: &mut World, check: &'static str, device_id: &str, subject: &str) -> String {
+    let id = crate::model::insight_id(check, device_id, subject);
+    world
+        .held
+        .entry((check.to_string(), device_id.to_string()))
+        .or_default()
+        .push(crate::db::Held {
+            id: id.clone(),
+            subject: subject.to_string(),
+        });
+    id
 }
 
 /// The subjects a check reported, sorted, for compact assertions.
