@@ -338,6 +338,8 @@ test.describe('a campus', () => {
     await page.keyboard.press('Enter');
     await expect(tree.getByRole('treeitem', { name: /Basement/ })).toBeVisible();
     await expect(tree.getByRole('treeitem', { name: /Cellar/ })).toHaveCount(0);
+    // The field stays open until the name is saved; then the keys are the tree's.
+    await expect(tree).toBeFocused();
     await page.keyboard.press('Shift+F10');
     await page.getByRole('menuitem', { name: /^Remove/ }).click();
     await expect(tree.getByRole('treeitem', { name: /Basement/ })).toHaveCount(0);

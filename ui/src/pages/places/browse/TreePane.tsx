@@ -40,7 +40,7 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
   const { toggled } = usePlacesView();
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<ReadonlySet<Ref>>(NONE);
-  const [current, setCurrent] = useState<Placed>();
+  const [current, setCurrent] = useState<Placed | null>();
   const [editing, setEditing] = useState<Ref | null>(null);
   const [making, setMaking] = useState<{ under: Ref | null } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -68,9 +68,10 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
   }, [opened, openedRef]);
 
   const open = (placed: Placed) => void navigate(placePath(placed.row.id));
+  /** What a letter is about; nothing while the row it is meant for is awaited. */
+  const here = current === null ? undefined : (current ?? opened);
   /** What a verb is about: all that is selected if the current one is among them, else that one. */
-  const about = (placed: Placed | undefined): Placed[] => {
-    const at = placed ?? opened;
+  const about = (at: Placed | undefined): Placed[] => {
     if (at && !selected.has(at.row.ref)) return [at];
     return places.all.filter((one) => selected.has(one.row.ref));
   };
@@ -102,24 +103,23 @@ export function TreePane({ places, list, opened }: TreePaneProps) {
 
   const verbs: Verb[] = [
     { key: '/', label: 'Find a place', run: () => searchRef.current?.focus() },
-    { key: 'n', label: 'New place', run: () => startNew(current ?? opened ?? null) },
+    { key: 'n', label: 'New place', run: () => current !== null && startNew(here ?? null) },
     {
       key: 'e',
       label: 'Rename',
       run: () => {
-        const at = current ?? opened;
-        if (at && !at.closed) startRename(at);
+        if (here && !here.closed) startRename(here);
       },
     },
     {
       key: 'm',
       label: 'Move to…',
       run: () => {
-        const moved = topMost(about(current)).filter((placed) => !placed.closed);
+        const moved = topMost(about(here)).filter((placed) => !placed.closed);
         if (moved.length > 0) askPlace({ ask: 'move', places: moved });
       },
     },
-    { key: 'y', label: 'Copy the way to it', run: () => void (about(current).length > 0 && actions.copy(about(current))) },
+    { key: 'y', label: 'Copy the way to it', run: () => void (about(here).length > 0 && actions.copy(about(here))) },
   ];
   useVerbs(verbs, { part: paneRef });
 

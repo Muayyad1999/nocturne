@@ -63,8 +63,8 @@ export interface TreeProps {
   selected: ReadonlySet<Ref>;
   onSelect: (selected: ReadonlySet<Ref>) => void;
   favourites: ReadonlySet<Ref>;
-  /** What the letters and the menu are about. */
-  onCurrent: (placed: Placed | undefined) => void;
+  /** What the letters and the menu are about; null while that is not in the list yet. */
+  onCurrent: (placed: Placed | null | undefined) => void;
   menu: (placed: Placed) => readonly MenuEntry[];
   /** F2, as everywhere else. */
   onRename: (placed: Placed) => void;
@@ -82,6 +82,8 @@ const VIRTUALIZE_ABOVE = 200;
 const ROW_PX = 30;
 /** A place that is shut opens when something is held over it for so long. */
 const OPEN_AFTER_MS = 700;
+/** How long what was just made is waited for, when the list with it is late. */
+const AWAIT_MS = 5_000;
 
 export function Tree({
   lines,
@@ -103,17 +105,30 @@ export function Tree({
   const treeRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const [current, setCurrent] = useState<string | null>(null);
+  // What was just made and is in no list yet. Until it is, no row is the
+  // current one: the next F2 is meant for it, and not for another place.
+  const [awaited, setAwaited] = useState<string | null>(null);
+  const goToMade = (to: Ref | undefined) => {
+    if (to === undefined) return;
+    setCurrent(to);
+    setAwaited(to);
+  };
   const [menuAt, setMenuAt] = useState<{ point: AnchorPoint; placed: Placed } | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
   const anchor = useRef<string | null>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useImperativeHandle(ref, () => ({
     focus: (to) => {
-      if (to !== undefined) setCurrent(to);
+      goToMade(to);
       treeRef.current?.focus();
     },
     focusIfFree: (to) => {
-      if (to !== undefined) setCurrent(to);
+      goToMade(to);
+      // Closed with a key: the next key is already one of the tree.
+      if (treeRef.current?.contains(document.activeElement)) {
+        treeRef.current.focus();
+        return;
+      }
       // A press elsewhere closes the field too, and the focus arrives there
       // only after this.
       setTimeout(() => {
@@ -124,7 +139,9 @@ export function Tree({
 
   const at = lines.findIndex((line) => line.key === current);
   const line = lines[at];
-  const report = line?.line === 'place' ? line.placed : undefined;
+  const isThere = at >= 0;
+  const isAwaited = awaited !== null && current === awaited && !isThere;
+  const report = line?.line === 'place' ? line.placed : isAwaited ? null : undefined;
   useLayoutEffect(() => onCurrent(report), [onCurrent, report]);
 
   // What is opened elsewhere (a link, another tab's address) is the current
@@ -133,7 +150,16 @@ export function Tree({
   useEffect(() => {
     if (openedRef !== undefined) setCurrent(openedRef);
   }, [openedRef]);
-  const isGone = current !== null && at < 0;
+  useEffect(() => {
+    if (awaited === null) return;
+    if (!isAwaited) {
+      setAwaited(null);
+      return;
+    }
+    const timer = setTimeout(() => setAwaited(null), AWAIT_MS);
+    return () => clearTimeout(timer);
+  }, [awaited, isAwaited]);
+  const isGone = current !== null && !isThere && !isAwaited;
   const first = lines[0]?.key ?? null;
   useEffect(() => {
     if (current === null || isGone) setCurrent(openedRef !== undefined && lines.some((one) => one.key === openedRef) ? openedRef : first);

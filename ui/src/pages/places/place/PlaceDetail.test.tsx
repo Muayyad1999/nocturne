@@ -241,6 +241,31 @@ describe('the tree', () => {
     expect(document.activeElement).toBe(tree);
   });
 
+  it('renames what was just made and no other place, when the list with it is late', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    address.now = 'p/c';
+    await open();
+    const tree = document.querySelector<HTMLElement>('[role="tree"]');
+    tree?.focus();
+    press(tree, 'n');
+    await settle();
+    type(document.activeElement as HTMLInputElement, 'Cellar');
+    press(document.activeElement, 'Enter');
+    for (let n = 0; n < 4; n++) await settle();
+    expect(document.activeElement).toBe(tree);
+    const renaming = () => document.querySelector('input[aria-label^="Name of"]')?.getAttribute('aria-label');
+    for (const key of ['F2', 'e', 'm']) press(tree, key);
+    await settle();
+    expect(renaming()).toBeUndefined();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    places = [...campus(), row('new', 'floor', 'Cellar', 'c')];
+    act(() => void vi.advanceTimersByTime(15_500));
+    for (let n = 0; n < 4; n++) await settle();
+    press(tree, 'F2');
+    await settle();
+    expect(renaming()).toBe('Name of Cellar');
+  });
+
   it('draws only what is in sight of a thousand places', async () => {
     places = [...campus(), ...Array.from({ length: 1000 }, (_, n) => row(`x${n}`, 'building', `House ${n}`))];
     await open();
