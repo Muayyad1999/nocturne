@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo build -p nocturne-server", "cd ui && NOCTURNE_SERVER_BIN=$PWD/../target/debug/nocturne-server pnpm exec playwright test tests/way-back-in.shots.ts --project=shots --trace off"], "tests": [], "keep": ["ui/tests/shots/way-back-in"]}
