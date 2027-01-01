@@ -201,8 +201,7 @@ pub fn status(app: &App) -> AppResult<Status> {
     if ping_method == "system_command" {
         problems.push(Problem {
             kind: "ping_method",
-            message: "ICMP sockets are not available to this process, so echoes go through the system `ping` program: slower, and round-trip times are less precise. On Linux, `sysctl -w net.ipv4.ping_group_range='0 2147483647'` fixes it."
-                .into(),
+            message: ping_advice(cfg!(windows)).into(),
             device_id: None,
             count: None,
         });
@@ -238,6 +237,15 @@ pub struct DeviceView {
     pub down: bool,
     pub last_poll_at: Option<i64>,
     pub lab: bool,
+}
+
+/// What to do about a machine on which only the `ping` program is left to send an echo.
+fn ping_advice(windows: bool) -> &'static str {
+    if windows {
+        "Windows refuses this process its echo call and raw sockets, so echoes go through the system's `ping` program: slower, and round-trip times are whole milliseconds. The call needs no administrator's rights, so look whether security software or a policy on this computer holds it back; started as an administrator, Nocturne can use raw sockets instead."
+    } else {
+        "ICMP sockets are not available to this process, so echoes go through the system `ping` program: slower, and round-trip times are less precise. On Linux, `sysctl -w net.ipv4.ping_group_range='0 2147483647'` fixes it."
+    }
 }
 
 pub fn device_view(app: &App, device_id: &str) -> AppResult<DeviceView> {
@@ -288,4 +296,18 @@ pub fn register(router: &mut Router) {
         "monitor.poll_now",
         |app: App, params: PollNowParams| async move { poll::poll_now(&app, params) },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ping_advice;
+
+    #[test]
+    fn whoever_has_only_the_ping_program_left_is_told_what_helps_on_this_system() {
+        let (windows, others) = (ping_advice(true), ping_advice(false));
+        assert!(windows.contains("security software"), "{windows}");
+        assert!(!windows.contains("sysctl"), "{windows}");
+        assert!(others.contains("sysctl"), "{others}");
+        assert!(!others.contains("Windows"), "{others}");
+    }
 }

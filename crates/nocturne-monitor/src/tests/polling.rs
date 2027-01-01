@@ -350,3 +350,23 @@ async fn a_device_with_nothing_to_probe_it_with_is_refused_clearly() {
         "{problems:#?}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_ping_program_for_every_echo_is_a_problem_and_the_echo_call_of_windows_is_none() {
+    let harness = Harness::new().await;
+    for (method, expected) in [
+        ("icmp_datagram", 0),
+        ("icmp_helper", 0),
+        ("system_command", 1),
+    ] {
+        *harness.probe.method.lock() = method.into();
+        let status = harness.rpc("monitor.status", json!({})).await;
+        assert_eq!(status["ping_method"], method);
+        let problems = status["problems"].as_array().unwrap();
+        let told = problems
+            .iter()
+            .filter(|problem| problem["kind"] == "ping_method")
+            .count();
+        assert_eq!(told, expected, "{method}: {problems:#?}");
+    }
+}

@@ -131,7 +131,8 @@ impl Default for HostState {
 pub struct FakeProbe {
     hosts: Mutex<HashMap<String, HostState>>,
     default: Mutex<HostState>,
-    method: String,
+    /// What it says of how echoes are sent.
+    pub method: Mutex<String>,
     /// Probes in flight now, and the most there have ever been at once.
     in_flight: Mutex<(usize, usize)>,
     pub pinged: Mutex<Vec<String>>,
@@ -142,7 +143,7 @@ impl Default for FakeProbe {
         FakeProbe {
             hosts: Mutex::new(HashMap::new()),
             default: Mutex::new(HostState::default()),
-            method: "icmp_datagram".into(),
+            method: Mutex::new("icmp_datagram".into()),
             in_flight: Mutex::new((0, 0)),
             pinged: Mutex::new(Vec::new()),
         }
@@ -240,7 +241,7 @@ impl Reachability for FakeProbe {
     }
 
     fn method(&self) -> String {
-        self.method.clone()
+        self.method.lock().clone()
     }
 }
 
