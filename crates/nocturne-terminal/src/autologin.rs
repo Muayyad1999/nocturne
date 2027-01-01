@@ -18,7 +18,7 @@
 
 use std::time::Duration;
 
-use nocturne_drivers::profile::{Cli, Login};
+use nocturne_drivers::profile::{Cli, Login, names_the_device};
 use nocturne_drivers::term::Screen;
 use regex::Regex;
 use tokio::time::Instant;
@@ -137,6 +137,11 @@ impl AutoLogin {
 
     fn classify(&self, line: &str) -> Option<Showing> {
         let dialect = &self.dialect;
+        // Not a question before the whole name is there: the password would be
+        // typed at a command line.
+        if names_the_device(&dialect.cli_prompt, line) {
+            return dialect.cli_prompt.is_match(line).then_some(Showing::Cli);
+        }
         if dialect.password_prompt.is_match(line) {
             Some(if dialect.not_login.is_match(line) {
                 Showing::Foreign
@@ -320,6 +325,30 @@ mod tests {
         assert!(!dialogue.login.is_finished());
         dialogue.device("login: ", AFTER_SETTLE);
         assert_eq!(dialogue.sent, ["admin\n"]);
+    }
+
+    #[test]
+    fn a_device_called_like_a_question_gets_no_answer_to_its_name() {
+        // RouterOS 7.16.2 takes both names; its prompt can arrive in pieces.
+        for (piece, rest) in [
+            ("[admin@password:", "] > "),
+            ("[admin@core login:", " new] > "),
+        ] {
+            let registry = nocturne_drivers::profile::Registry::builtin().0;
+            for id in ["mikrotik_routeros", "generic"] {
+                let platform = registry.get(id).unwrap();
+                let mut login =
+                    AutoLogin::new(&platform.profile.cli, credentials(), Instant::now()).unwrap();
+                let start = Instant::now();
+                login.observe(piece.as_bytes(), start);
+                let settled = start + AFTER_SETTLE;
+                assert!(login.act(settled).is_none(), "{id}: {piece}");
+                assert!(!login.is_finished(), "{id}: {piece}");
+                login.observe(rest.as_bytes(), settled);
+                assert!(login.act(settled + AFTER_SETTLE).is_none());
+                assert!(login.is_finished(), "{id}: {piece}{rest}");
+            }
+        }
     }
 
     #[test]

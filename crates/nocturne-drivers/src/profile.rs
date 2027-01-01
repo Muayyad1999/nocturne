@@ -1191,6 +1191,20 @@ impl std::fmt::Debug for Platform {
     }
 }
 
+/// Whether a line is a prompt of the kind `[user@name] >`, or can be the
+/// beginning of one that is still being drawn. Whatever else such a line reads
+/// like is a part of the name: some devices let themselves be called
+/// `password:`.
+pub fn names_the_device(prompt: &Regex, line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix('[')
+        .and_then(|rest| rest.split(['[', ']', ' ']).next())
+        .is_some_and(|user| user.contains('@'))
+        && ["", "] >", "]>", "]$", "]#"]
+            .iter()
+            .any(|rest| prompt.is_match(&format!("{line}{rest}")))
+}
+
 impl Platform {
     pub fn id(&self) -> &str {
         &self.profile.id
@@ -1227,18 +1241,11 @@ impl Platform {
             .any(|pattern| pattern.is_match(line))
     }
 
-    /// The hostname a prompt line shows (the `host` group of `cli.prompt`).
-    pub fn prompt_host<'a>(&self, line: &'a str) -> Option<&'a str> {
-        self.prompt
-            .captures(line)
-            .and_then(|caps| caps.name("host"))
-            .map(|host| host.as_str())
-    }
-
-    /// The name a prompt line shows, where the prompt names the user too
-    /// (the `user` group): `[noc@corp@core] >` is `corp@core` to the user
-    /// `noc` and `core` to `noc@corp`, and only who signed in can tell.
-    pub(crate) fn prompt_name<'a>(&self, line: &'a str, user: Option<&str>) -> Option<&'a str> {
+    /// The device's name as a prompt line shows it (the `host` group of
+    /// `cli.prompt`). Where the prompt names the user too (the `user` group),
+    /// only who signed in can tell where the name begins: `[noc@corp@core] >`
+    /// is `corp@core` to the user `noc` and `core` to `noc@corp`.
+    pub fn prompt_name<'a>(&self, line: &'a str, user: Option<&str>) -> Option<&'a str> {
         let caps = self.prompt.captures(line)?;
         let host = caps.name("host")?;
         let Some(shown) = caps.name("user") else {
@@ -1262,17 +1269,9 @@ impl Platform {
         )
     }
 
-    /// Whether a line is a prompt of the kind `[user@name] >`, or can be the
-    /// beginning of one that is still being drawn. Whatever else such a line
-    /// reads like is a part of the name.
+    /// [`names_the_device`] with this platform's prompt.
     pub(crate) fn names_the_device(&self, line: &str) -> bool {
-        line.trim_start()
-            .strip_prefix('[')
-            .and_then(|rest| rest.split(['[', ']', ' ']).next())
-            .is_some_and(|user| user.contains('@'))
-            && ["", "] >", "]>", "]$", "]#"]
-                .iter()
-                .any(|rest| self.is_prompt(&format!("{line}{rest}")))
+        names_the_device(&self.prompt, line)
     }
 
     /// Whether `name` can be what the text `typed` called the device, as its

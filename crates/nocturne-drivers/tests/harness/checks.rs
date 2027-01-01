@@ -96,7 +96,7 @@ pub fn prompts(subject: &mut Subject<'_>) {
         }
     }
     for (line, host) in &cases.hosts {
-        match platform.prompt_host(line) {
+        match platform.prompt_name(line, None) {
             Some(found) if found == host => {}
             Some(found) => subject.fail(
                 FILE,
