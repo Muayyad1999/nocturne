@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a read run for each radio may take any name",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "        for text in check::more_than_a_value(&step.command, &spec.values) {",
+  "new": "        for text in check::more_than_a_value(\"\", &spec.values) {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "part of a guard's name will do",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": ".is_some_and(|group| whole(&group).is_ok_and(|group| group.is_match(name)))",
+  "new": ".is_some_and(|group| whole(&group).is_ok_and(|group| group.is_match(name) || !name.is_empty()))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "a drill's name is not asked for",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "[&str; 2] = [GUARD_NAME, \"nocturne-guard-abcdefghijklmn27-1\"];",
+  "new": "[&str; 2] = [GUARD_NAME, GUARD_NAME];",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "a cap slips to the next radio",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                mapped.left_out = true;\n                continue;",
+  "new": "                mapped.left_out = true;\n                mapped.capped.push(capped);\n                continue;",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "a wrong side is not noticed",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "let offset = differs(offset, i64::from(layout.offset));",
+  "new": "let offset = differs(&None, i64::from(layout.offset)).or(offset.as_ref().and(None));",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "a width nobody described still keeps to its channel",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "            return None;\n        }\n        row.remove(\"auto_channel\");",
+  "new": "            return None;\n        }",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "what is never changed is found in one case only",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": "(?i){pattern}",
+  "new": "(?:){pattern}",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "a field that is null was read",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": ".is_none_or(|value| value.is_null())",
+  "new": ".is_none()",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "a peer does not say its stack",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                            row.insert(\"stack\".into(), stack.into());\n                            if kind",
+  "new": "                            if kind == Kind::Radio {\n                                row.insert(\"stack\".into(), stack.into());\n                            }\n                            if kind",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "simulated is inherited",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "                    None => radio.remove(\"simulated\"),",
+  "new": "                    None => None,",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ },
+ {
+  "name": "an unverified slave keeps its live width",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "if platform.profile.radio_unverified(name, RadioRole::Slave) {",
+  "new": "if platform.profile.radio_unverified(name, RadioRole::Slave) && name.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::"
+ }
+]
