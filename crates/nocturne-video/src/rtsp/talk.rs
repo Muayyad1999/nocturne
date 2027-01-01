@@ -55,7 +55,9 @@ pub(super) fn format(section: &Section) -> Result<&Format, String> {
     section.formats.iter().find(known).ok_or_else(|| {
         let first = section.formats.first();
         let name = first.map_or_else(String::new, |format| said(format.name.as_bytes()));
-        format!("the camera wants to be spoken to in {name}, which nothing here writes; G.711 would do")
+        format!(
+            "the camera wants to be spoken to in {name}, which nothing here writes; G.711 would do"
+        )
     })
 }
 
@@ -128,7 +130,14 @@ impl Talk {
         out.put_slice(&[b'$', self.channel]);
         out.put_u16((rtp::HEAD + sound.len()) as u16);
         let mut head = Vec::with_capacity(rtp::HEAD);
-        rtp::write(&mut head, begins, self.kind, self.number, ticks, self.source);
+        rtp::write(
+            &mut head,
+            begins,
+            self.kind,
+            self.number,
+            ticks,
+            self.source,
+        );
         out.put_slice(&head);
         out.put_slice(&sound);
         self.number = self.number.wrapping_add(1);

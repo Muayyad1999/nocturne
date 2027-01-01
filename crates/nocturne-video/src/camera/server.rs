@@ -24,9 +24,9 @@ use tokio::time::{Instant, sleep_until};
 
 use super::door::{Door, Guard, Verdict};
 use super::film::{Film, Shot};
+use super::jpeg;
 use super::pack::Packer;
 use super::picture::{Moment, Scene};
-use super::jpeg;
 #[cfg(any(test, feature = "testing"))]
 use super::{h264, h265};
 use crate::rtp::{self, Packet};
@@ -127,8 +127,7 @@ pub enum Then {
 }
 
 /// Answers a question over HTTP.
-pub type Web =
-    Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
+pub type Web = Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
 
 /// Everything a camera is made of.
 #[derive(Clone)]
@@ -226,7 +225,7 @@ pub enum Large {
     Description,
     /// Its tracks: two hundred.
     Tracks,
-    /// A picture of 9 MiB.
+    /// Every second whole picture: 9 MiB.
     Picture,
     /// A picture that claims 20,000 × 20,000 points.
     Points,
@@ -367,7 +366,10 @@ impl Camera {
     /// Whether a web request may come in. It counts wrong tries together with
     /// those over RTSP.
     pub fn judge(&self, request: &Request) -> Verdict {
-        let line = request.lines.iter().find(|(name, _)| name == "authorization");
+        let line = request
+            .lines
+            .iter()
+            .find(|(name, _)| name == "authorization");
         self.0.state().door.judge(
             &request.method,
             &request.path,
@@ -471,7 +473,8 @@ impl Inner {
     /// When a live picture is due.
     fn due(&self, number: i64, fps: u32) -> Instant {
         let fps = i64::from(fps);
-        let millis = (number * 1000 + fps - 1).div_euclid(fps) - self.setup.clock.timestamp_millis();
+        let millis =
+            (number * 1000 + fps - 1).div_euclid(fps) - self.setup.clock.timestamp_millis();
         self.on + Duration::from_millis(u64::try_from(millis).unwrap_or(0))
     }
 
@@ -737,13 +740,18 @@ impl Connection {
                 return (401, lines.collect(), Vec::new());
             }
             Verdict::Locked(left) => {
-                return (403, vec![format!("Retry-After: {}", left.as_secs())], Vec::new());
+                return (
+                    403,
+                    vec![format!("Retry-After: {}", left.as_secs())],
+                    Vec::new(),
+                );
             }
         }
         let asks = |what: &str| {
-            message
-                .lines("require")
-                .any(|line| line.split(|&b| b == b',').any(|one| one.trim_ascii() == what.as_bytes()))
+            message.lines("require").any(|line| {
+                line.split(|&b| b == b',')
+                    .any(|one| one.trim_ascii() == what.as_bytes())
+            })
         };
         if asks("onvif-replay") && self.camera.setup.recorded.is_empty() {
             return code(551);
@@ -757,7 +765,11 @@ impl Connection {
                     return code(551);
                 }
                 if self.camera.has(Fault::SendsElsewhere) {
-                    return (302, vec![format!("Location: rtsp://198.51.100.9{path}")], Vec::new());
+                    return (
+                        302,
+                        vec![format!("Location: rtsp://198.51.100.9{path}")],
+                        Vec::new(),
+                    );
                 }
                 let talk = asks(BACKCHANNEL);
                 let body = self.description(&stream, talk);
@@ -766,7 +778,11 @@ impl Connection {
                 if self.camera.large(Large::Address) {
                     base.push_str(&"a".repeat(3000));
                 }
-                (200, vec!["Content-Type: application/sdp".to_owned(), base], body)
+                (
+                    200,
+                    vec!["Content-Type: application/sdp".to_owned(), base],
+                    body,
+                )
             }
             "SETUP" => self.set_up(path, message),
             _ if message.session().map(|(id, _)| id) != self.session.as_deref() => code(454),
@@ -814,7 +830,9 @@ impl Connection {
                 )
             }
         });
-        text.push_str(&format!("a=framerate:{fps}\r\na=control:trackID={VIDEO}\r\n"));
+        text.push_str(&format!(
+            "a=framerate:{fps}\r\na=control:trackID={VIDEO}\r\n"
+        ));
         if stream.sound {
             text.push_str(&format!(
                 "m=audio 0 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=control:trackID={SOUND}\r\n"
@@ -879,11 +897,16 @@ impl Connection {
             drop(state);
             self.place = Some(Place(self.camera.clone()));
         }
-        if message.session().is_some_and(|(id, _)| Some(id) != self.session.as_deref()) {
+        if message
+            .session()
+            .is_some_and(|(id, _)| Some(id) != self.session.as_deref())
+        {
             return code(454);
         }
         let camera = self.camera.clone();
-        let session = self.session.get_or_insert_with(|| format!("{:08}", camera.number()));
+        let session = self
+            .session
+            .get_or_insert_with(|| format!("{:08}", camera.number()));
         let source = camera.number();
         self.tracks.insert(
             track,
@@ -1028,7 +1051,11 @@ impl Connection {
             answer.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
         answer.push_str("\r\n");
-        let times = if self.camera.has(Fault::AnswersTwice) { 2 } else { 1 };
+        let times = if self.camera.has(Fault::AnswersTwice) {
+            2
+        } else {
+            1
+        };
         for _ in 0..times {
             self.out.put_slice(answer.as_bytes());
             self.out.put_slice(&body);
@@ -1117,8 +1144,13 @@ impl Connection {
         let report = player.reported.is_none_or(|last| last.elapsed() >= REPORTS);
         if report {
             player.reported = Some(Instant::now());
-            // A film that is not sent in its own time has no time to report.
-            let at = if player.hurries { 0 } else { rtp::ntp(shot.at) };
+            // In ONVIF's replay the moment stands in every picture, and the
+            // reports hold zeros.
+            let at = if player.replay.is_some() {
+                0
+            } else {
+                rtp::ntp(shot.at)
+            };
             for (number, track) in self.tracks.iter().filter(|(number, _)| **number != TALK) {
                 let rate = if *number == SOUND { 8000 } else { 90_000 };
                 let mut report = vec![0x80, 200, 0, 6];
@@ -1156,7 +1188,10 @@ impl Connection {
                  <tt:Frame UtcTime=\"{}\"/></tt:VideoAnalytics></tt:MetadataStream>",
                 shot.at.format("%Y-%m-%dT%H:%M:%S%.3fZ")
             );
-            packets.push((track.channels.0, track.packer.whole(true, at, document.as_bytes())));
+            packets.push((
+                track.channels.0,
+                track.packer.whole(true, at, document.as_bytes()),
+            ));
         }
         // A camera whose viewer is too slow throws pictures away.
         if live && self.out.len() > MAX_WAITING {
@@ -1208,10 +1243,12 @@ fn picture(
     } || another;
     player.since = if key { 1 } else { player.since + 1 };
     let size = (player.scene.width(), player.scene.height());
+    let group = shot.number.div_euclid(i64::from(stream.every.max(1)));
+    let huge = shot.key && group % 2 == 0 && camera.large(Large::Picture);
     let mut packets = match &mut player.writer {
         Writer::Jpeg => {
             let mut scan = jpeg::scan(&player.scene, moment).to_vec();
-            if camera.large(Large::Picture) {
+            if huge {
                 scan.resize(9 << 20, 0x55);
             }
             let size = if camera.large(Large::Points) {
@@ -1226,13 +1263,20 @@ fn picture(
             if another {
                 writer.film(player.scene.clone());
             }
-            let mut units = if key { writer.key(moment) } else { writer.next(moment) };
-            if camera.large(Large::Points)
-                && let Some(huge) = player.scene.sized(8192, 8192)
+            let mut units = if key {
+                writer.key(moment)
+            } else {
+                writer.next(moment)
+            };
+            if key
+                && camera.large(Large::Points)
+                && let Some(vast) = player.scene.sized(8192, 8192)
             {
-                units[0] = h264::Writer::new(huge, stream.fps).sets()[0].clone();
+                units[0] = h264::Writer::new(vast, stream.fps).sets()[0].clone();
             }
-            enlarge(camera, &mut units);
+            if huge {
+                enlarge(&mut units);
+            }
             track.packer.h264(&units, at)
         }
         #[cfg(any(test, feature = "testing"))]
@@ -1240,13 +1284,20 @@ fn picture(
             if another {
                 writer.film(player.scene.clone());
             }
-            let mut units = if key { writer.key(moment) } else { writer.next(moment) };
-            if camera.large(Large::Points)
-                && let Some(huge) = player.scene.sized(8192, 8192)
+            let mut units = if key {
+                writer.key(moment)
+            } else {
+                writer.next(moment)
+            };
+            if key
+                && camera.large(Large::Points)
+                && let Some(vast) = player.scene.sized(8192, 8192)
             {
-                units[1] = h265::Writer::new(huge, stream.fps).sets()[1].clone();
+                units[1] = h265::Writer::new(vast, stream.fps).sets()[1].clone();
             }
-            enlarge(camera, &mut units);
+            if huge {
+                enlarge(&mut units);
+            }
             track.packer.h265(&units, at)
         }
     };
@@ -1262,10 +1313,8 @@ fn picture(
 }
 
 #[cfg(any(test, feature = "testing"))]
-fn enlarge(camera: &Inner, units: &mut [Bytes]) {
-    if camera.large(Large::Picture)
-        && let Some(last) = units.last_mut()
-    {
+fn enlarge(units: &mut [Bytes]) {
+    if let Some(last) = units.last_mut() {
         let mut long = last.to_vec();
         long.resize(9 << 20, 0x55);
         *last = long.into();
@@ -1286,7 +1335,9 @@ fn tone(sample: i64) -> u8 {
 
 /// The path and query of an address.
 fn path_of(address: &str) -> &str {
-    let after = address.split_once("://").map_or(address, |(_, after)| after);
+    let after = address
+        .split_once("://")
+        .map_or(address, |(_, after)| after);
     after.find('/').map_or("/", |slash| &after[slash..])
 }
 

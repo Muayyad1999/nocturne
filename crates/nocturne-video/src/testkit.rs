@@ -2,7 +2,9 @@
 
 use chrono::{NaiveDate, TimeDelta};
 
-use crate::camera::picture::{Moment, Scene};
+use crate::camera::picture::{self, Moment, Painted, Scene};
+use crate::camera::strict::{self, Shown};
+use crate::{Codec, Description, Unit};
 
 /// Bytes from the hexadecimal digits a test is easier to read with.
 pub(crate) fn hex(digits: &str) -> Vec<u8> {
@@ -62,4 +64,87 @@ pub(crate) fn scene() -> Scene {
 /// size are quicker with it.
 pub(crate) fn small() -> Scene {
     scene().sized(320, 192).unwrap()
+}
+
+/// Looks at the units of one of our own streams as a decoder would: sets out
+/// of the description, pictures out of the body.
+#[derive(Default)]
+pub(crate) struct Eye {
+    h264: strict::H264,
+    h265: strict::H265,
+    codec: Option<Codec>,
+}
+
+impl Eye {
+    pub(crate) fn sees(&mut self, unit: &Unit) -> Shown {
+        if let Some(description) = &unit.description {
+            self.codec = Some(description.codec);
+            for set in sets(description) {
+                match description.codec {
+                    Codec::H264 => assert!(self.h264.unit(&set).is_none()),
+                    _ => assert!(self.h265.unit(&set).is_none()),
+                }
+            }
+        }
+        if self.codec == Some(Codec::Jpeg) {
+            return strict::jpeg(&unit.body);
+        }
+        let units = lengths(&unit.body);
+        let [slice] = &units[..] else {
+            panic!("{} units in a picture of one slice", units.len());
+        };
+        match self.codec {
+            Some(Codec::H264) => self.h264.unit(slice),
+            _ => self.h265.unit(slice),
+        }
+        .expect("a picture")
+    }
+
+    /// What is painted in it; `None` for a filler.
+    pub(crate) fn reads(&mut self, unit: &Unit) -> Option<Painted> {
+        let shown = self.sees(unit);
+        picture::read(&shown.luma, shown.width as usize, shown.width, shown.height)
+    }
+}
+
+/// The parameter sets the camera sent, out of `avcC` or `hvcC`.
+fn sets(description: &Description) -> Vec<Vec<u8>> {
+    let record = &description.own_record[..];
+    let set = |at: &mut usize| {
+        let length = usize::from(u16::from_be_bytes([record[*at], record[*at + 1]]));
+        *at += 2 + length;
+        record[*at - length..*at].to_vec()
+    };
+    match description.codec {
+        Codec::H264 => {
+            let mut at = 6;
+            let sps = set(&mut at);
+            assert_eq!(record[at], 1);
+            at += 1;
+            vec![sps, set(&mut at)]
+        }
+        Codec::H265 => {
+            assert_eq!(record[22], 3);
+            let mut at = 23;
+            (0..3)
+                .map(|_| {
+                    at += 3;
+                    set(&mut at)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Units with a length of four bytes before each.
+pub(crate) fn lengths(mut body: &[u8]) -> Vec<Vec<u8>> {
+    let mut units = Vec::new();
+    while let Some((length, rest)) = body.split_first_chunk::<4>() {
+        let (unit, rest) = rest.split_at(u32::from_be_bytes(*length) as usize);
+        units.push(unit.to_vec());
+        body = rest;
+    }
+    assert!(body.is_empty());
+    units
 }

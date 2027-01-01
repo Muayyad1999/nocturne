@@ -239,7 +239,9 @@ fn first(line: &[u8]) -> Option<First> {
         let end = rest.iter().position(|&byte| byte == b' ');
         let code = &rest[..end.unwrap_or(rest.len())];
         let code: u16 = std::str::from_utf8(code).ok()?.parse().ok()?;
-        return (100..1000).contains(&code).then_some(First::Answer { code });
+        return (100..1000)
+            .contains(&code)
+            .then_some(First::Answer { code });
     }
     let line = std::str::from_utf8(line).ok()?;
     let mut words = line.split(' ').filter(|word| !word.is_empty());

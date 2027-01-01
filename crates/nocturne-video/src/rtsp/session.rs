@@ -470,7 +470,8 @@ impl Session {
             .and_then(|there| Address::take_apart(there).ok())
             .map(|(there, _)| there)
             .ok_or(Error::NotFound)?;
-        if there.place().eq_ignore_ascii_case(&self.asked.place()) && there.tls() == self.asked.tls()
+        if there.place().eq_ignore_ascii_case(&self.asked.place())
+            && there.tls() == self.asked.tls()
         {
             return Ok(there);
         }
@@ -494,7 +495,9 @@ impl Session {
                 sdp::Media::Application => (Media::Metadata, wanted.metadata),
                 sdp::Media::Other => (Media::Other, false),
             };
-            let taken = chosen.iter().any(|(_, _, other)| other.media == section.media);
+            let taken = chosen
+                .iter()
+                .any(|(_, _, other)| other.media == section.media);
             let mut track = Track {
                 number,
                 media,
@@ -576,10 +579,7 @@ impl Session {
         talk: bool,
     ) -> Result<(u8, u8), Error> {
         let control = section.control.as_deref().unwrap_or_default();
-        let transport = format!(
-            "RTP/AVP/TCP;unicast;interleaved={channel}-{}",
-            channel + 1
-        );
+        let transport = format!("RTP/AVP/TCP;unicast;interleaved={channel}-{}", channel + 1);
         let mut lines = vec![("Transport", transport)];
         if talk {
             lines.push(("Require", BACKCHANNEL.to_owned()));
@@ -746,12 +746,10 @@ impl Session {
         }
     }
 
-    /// It is over. What is complete still goes out before the reason.
+    /// It is over. A picture that is still open stays unsaid: nobody can tell
+    /// whether the rest of it was under way, and the last picture of a dead
+    /// stream is the one a person looks at longest.
     fn end(&mut self, error: Error) {
-        let at = self.link.read_at;
-        for reader in self.readers.iter_mut().filter(|reader| !reader.finished) {
-            reader.end(at, &mut self.line, &mut self.ready);
-        }
         let nothing_came = !self.readers.iter().any(|reader| reader.sequence.begun());
         self.fate = Some(match error {
             Error::Silent if self.beside && nothing_came => Error::NotOffered(
@@ -789,7 +787,9 @@ impl Session {
 
     fn goodbye(&self) -> Vec<(&'static str, String)> {
         let talk = self.talk.is_some();
-        talk.then(|| ("Require", BACKCHANNEL.to_owned())).into_iter().collect()
+        talk.then(|| ("Require", BACKCHANNEL.to_owned()))
+            .into_iter()
+            .collect()
     }
 
     /// Sends a request and waits for its answer, whatever else comes in
@@ -889,12 +889,7 @@ impl Session {
     }
 
     /// Writes a request and gives back its number.
-    fn write(
-        &mut self,
-        verb: Verb,
-        uri: &str,
-        lines: &[(&str, String)],
-    ) -> Result<u32, Error> {
+    fn write(&mut self, verb: Verb, uri: &str, lines: &[(&str, String)]) -> Result<u32, Error> {
         let signed = self
             .door
             .sign(verb.name(), uri)
@@ -1147,7 +1142,9 @@ impl Session {
         // Both are known by the camera's clock: the sound goes to where the
         // picture is.
         let mut readers = self.readers.iter();
-        let picture = readers.find(|reader| reader.pictures).and_then(Reader::moment);
+        let picture = readers
+            .find(|reader| reader.pictures)
+            .and_then(Reader::moment);
         if let Some(picture) = picture.filter(|_| self.line.live) {
             for reader in self.readers.iter_mut().filter(|reader| reader.sound()) {
                 reader.beside(picture);

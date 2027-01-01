@@ -4324,6 +4324,7 @@ dependencies = [
  "bytes",
  "chrono",
  "nocturne-transport",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

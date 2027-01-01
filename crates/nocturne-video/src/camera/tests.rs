@@ -76,6 +76,17 @@ fn our_streams_are_legal_h264_and_h265() {
     }
 }
 
+#[test]
+fn a_still_is_a_jpeg_file_with_what_was_painted() {
+    for scene in [small(), scene(), Scene::filler(352, 288).unwrap()] {
+        for number in [0, 1, 27] {
+            let shown = strict::jpeg(&super::jpeg::still(&scene, &moment(number)));
+            assert_eq!((shown.width, shown.height), (scene.width(), scene.height()));
+            assert!(shown.luma == luma(&scene, &moment(number)));
+        }
+    }
+}
+
 /// Decoding order 0, 2, 1, 4, 3 …: every second picture is shown before the
 /// one sent before it.
 #[test]

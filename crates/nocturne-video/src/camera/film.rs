@@ -157,7 +157,9 @@ impl Iterator for Film {
         Some(Shot {
             number,
             key,
-            at: DateTime::from_timestamp_millis((number * 1000 + self.fps - 1).div_euclid(self.fps))?,
+            at: DateTime::from_timestamp_millis(
+                (number * 1000 + self.fps - 1).div_euclid(self.fps),
+            )?,
             after_gap: !follows,
             before_gap: !goes_on,
             last: self.group.is_empty(),
@@ -182,15 +184,7 @@ mod tests {
         let begin = Utc.with_ymd_and_hms(2026, 12, 25, 9, 30, 0).unwrap();
         let at = |seconds: f64| begin + TimeDelta::milliseconds((seconds * 1000.0) as i64);
         let recorded = [(at(0.0), at(1.0)), (at(61.0), at(62.0))];
-        let film = Film::new(
-            &recorded,
-            10,
-            5,
-            at(from),
-            to.map(at),
-            backwards,
-            whole_ms,
-        )?;
+        let film = Film::new(&recorded, 10, 5, at(from), to.map(at), backwards, whole_ms)?;
         let first = begin.timestamp() * 10;
         let shots: Vec<Shot> = film.collect();
         let last = shots.iter().filter(|shot| shot.last).count();
@@ -202,7 +196,11 @@ mod tests {
     }
 
     fn numbers(shots: Option<Vec<(i64, bool)>>) -> Vec<i64> {
-        shots.unwrap().into_iter().map(|(number, _)| number).collect()
+        shots
+            .unwrap()
+            .into_iter()
+            .map(|(number, _)| number)
+            .collect()
     }
 
     #[test]
@@ -213,16 +211,26 @@ mod tests {
         let keys: Vec<i64> = shots.iter().filter(|s| s.1).map(|s| s.0).collect();
         assert_eq!(keys, [5, 610, 615]);
         // Asked for a moment in the hole, and up to a moment.
-        assert_eq!(numbers(film(30.0, Some(61.2), false, None)), [610, 611, 612]);
+        assert_eq!(
+            numbers(film(30.0, Some(61.2), false, None)),
+            [610, 611, 612]
+        );
         assert_eq!(film(70.0, None, false, None), None);
         assert_eq!(film(10.0, Some(20.0), false, None), None);
     }
 
     #[test]
     fn backwards_the_groups_come_newest_first_and_each_runs_forwards() {
-        let expected: Vec<i64> = (615..620).chain(610..615).chain(5..10).chain(0..5).collect();
+        let expected: Vec<i64> = (615..620)
+            .chain(610..615)
+            .chain(5..10)
+            .chain(0..5)
+            .collect();
         assert_eq!(numbers(film(61.9, None, true, None)), expected);
-        assert_eq!(numbers(film(61.2, Some(61.0), true, None)), (610..615).collect::<Vec<_>>());
+        assert_eq!(
+            numbers(film(61.2, Some(61.0), true, None)),
+            (610..615).collect::<Vec<_>>()
+        );
     }
 
     #[test]

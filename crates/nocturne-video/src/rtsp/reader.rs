@@ -70,7 +70,11 @@ impl Line {
     /// Where a track goes on in a film. The first one to come behind a hole
     /// says where, the others find their place beside it.
     fn found(&mut self, filmed: Option<DateTime<Utc>>, step: i64) -> i64 {
-        let next = if self.began_nothing() { 0 } else { self.highest + step };
+        let next = if self.began_nothing() {
+            0
+        } else {
+            self.highest + step
+        };
         let Some(filmed) = filmed else { return next };
         if let Some((from, place)) = self.stretch
             && let Some(beside) = (filmed - from).num_microseconds()
@@ -208,7 +212,10 @@ impl Reader {
             }
             self.over = None;
             if let Some(filmed) = replay.filmed
-                && self.moments.back().is_none_or(|last| last.0 != packet.timestamp)
+                && self
+                    .moments
+                    .back()
+                    .is_none_or(|last| last.0 != packet.timestamp)
             {
                 if self.moments.len() == MAX_MOMENTS {
                     self.moments.pop_front();
@@ -279,7 +286,10 @@ impl Reader {
         while self.moments.len() > 1 && self.moments[0].0 != frame.ticks {
             self.moments.pop_front();
         }
-        let moment = self.moments.front().filter(|(ticks, _)| *ticks == frame.ticks);
+        let moment = self
+            .moments
+            .front()
+            .filter(|(ticks, _)| *ticks == frame.ticks);
         let moment = moment.map(|(_, moment)| *moment);
 
         let mut jumped = false;
@@ -322,8 +332,19 @@ impl Reader {
     /// A payload type that is not the one being read. True when it is from now
     /// on.
     fn another(&mut self, kind: u8) -> bool {
-        self.odd = (kind, if self.odd.0 == kind { self.odd.1 + 1 } else { 1 });
-        let format = self.section.formats.iter().find(|format| format.number == kind);
+        self.odd = (
+            kind,
+            if self.odd.0 == kind {
+                self.odd.1 + 1
+            } else {
+                1
+            },
+        );
+        let format = self
+            .section
+            .formats
+            .iter()
+            .find(|format| format.number == kind);
         if let Some(format) = format
             && let Ok(unpacker) = Unpacker::new(&self.section, format)
         {

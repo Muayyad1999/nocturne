@@ -468,7 +468,10 @@ mod tests {
         let follows = Step::Follows;
         // Any number can be the first.
         assert_eq!(steps(&[65_534, 65_535]), [follows, follows]);
-        assert_eq!(steps(&[1, 1, 0]), [Step::Missing(1), Step::Again, Step::Again]);
+        assert_eq!(
+            steps(&[1, 1, 0]),
+            [Step::Missing(1), Step::Again, Step::Again]
+        );
         assert_eq!(steps(&[2, 12]), [follows, Step::Missing(9)]);
         assert_eq!(steps(&[40_000, 40_001]), [Step::Anew, follows]);
         assert_eq!((sequence.lost, sequence.highest()), (10, 1 << 16 | 40_001));

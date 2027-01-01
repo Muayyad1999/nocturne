@@ -1,0 +1,902 @@
+//! The session against the camera beside it. Time stands still while nobody
+//! has anything to do, so a minute of a stream takes a moment.
+
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+use tokio::time::sleep;
+
+use nocturne_transport::digest::Algorithm;
+
+use super::*;
+use crate::Kind;
+use crate::camera::{Camera, Coding, Fault, Guard, Large, Lock, Setup, Stream, h264};
+use crate::testkit::{Eye, small};
+
+const H264: Coding = Coding::H264(h264::Says::InOrder);
+
+fn noon() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 25, 12, 0, 0).unwrap()
+}
+
+/// A camera with a small picture, a whole one every second.
+fn stream(coding: Coding) -> Stream {
+    Stream {
+        coding,
+        every: 25,
+        ..Stream::new(small())
+    }
+}
+
+fn camera(coding: Coding) -> Camera {
+    Camera::new(Setup::new(stream(coding), noon()))
+}
+
+fn guarded(guard: Guard) -> Camera {
+    Camera::new(Setup {
+        guard: Guard {
+            accounts: vec![("operator".to_owned(), "Winter 26".to_owned())],
+            ..guard
+        },
+        ..Setup::new(stream(Coding::Jpeg), noon())
+    })
+}
+
+fn connect(camera: &Camera) -> DuplexStream {
+    let (near, far) = duplex(256 * 1024);
+    let camera = camera.clone();
+    tokio::spawn(async move { camera.serve(far, "198.51.100.7").await });
+    near
+}
+
+fn ask() -> Ask {
+    let (url, _) = Address::take_apart("rtsp://192.0.2.64/live/1?profile=2").unwrap();
+    Ask::new(url)
+}
+
+fn with(name: &str, password: &str) -> Ask {
+    Ask {
+        login: Some(Login::new(name, password)),
+        ..ask()
+    }
+}
+
+async fn playing(camera: &Camera, ask: Ask) -> Session {
+    let mut session = open(connect(camera), ask).await.unwrap();
+    session.play(Play::default()).await.unwrap();
+    session
+}
+
+/// The next picture, whatever sound comes before it.
+async fn picture(session: &mut Session) -> Unit {
+    loop {
+        let unit = session.next().await.expect("the stream goes on").unwrap();
+        if is_picture(unit.kind) {
+            return unit;
+        }
+    }
+}
+
+/// How it ends, after so many pictures at most.
+async fn end(session: &mut Session, most: usize) -> (usize, Option<Error>) {
+    let mut pictures = 0;
+    loop {
+        match session.next().await {
+            Some(Ok(unit)) => pictures += usize::from(is_picture(unit.kind)),
+            Some(Err(error)) => {
+                assert!(session.next().await.is_none(), "told once");
+                return (pictures, Some(error));
+            }
+            None => return (pictures, None),
+        }
+        if pictures >= most {
+            return (pictures, None);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_camera_films_arrives_in_every_coding() {
+    for (coding, name) in [
+        (Coding::Jpeg, "jpeg"),
+        (H264, "avc1.42E01E"),
+        (Coding::H264(h264::Says::Nothing), "avc1.42E01E"),
+        (Coding::H265, "hvc1.1.6.L93.B0"),
+    ] {
+        let camera = camera(coding);
+        let mut session = playing(&camera, ask()).await;
+        let mut eye = Eye::default();
+        let mut before: Option<(u32, i64)> = None;
+        for number in 0..60 {
+            let unit = picture(&mut session).await;
+            let painted = eye.reads(&unit).unwrap();
+            assert!(painted.lab);
+            assert_eq!(painted.camera, 12);
+            assert_eq!(unit.description.is_some(), number == 0);
+            if let Some(description) = &unit.description {
+                assert_eq!((description.width, description.height), (320, 192));
+                assert_eq!(description.name, name);
+            }
+            if let Some((number, place)) = before {
+                assert_eq!(painted.number, number + 1);
+                assert!((39_990..=40_010).contains(&(unit.stream_us - place)));
+            } else {
+                assert_eq!((unit.kind, unit.stream_us), (Kind::Key, 0));
+            }
+            before = Some((painted.number, unit.stream_us));
+            assert_eq!(unit.gap_before, None);
+            assert!(unit.behind.unwrap() < Duration::from_millis(45));
+        }
+        assert_eq!(camera.newest("/live/1").unwrap(), before.unwrap().0);
+        session.close().await;
+        assert_eq!(camera.viewers(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_is_asked_for_as_it_is_and_its_login_told_to_nobody() {
+    let camera = Camera::new(Setup::new(stream(Coding::Jpeg), noon()));
+    let (url, _) =
+        Address::take_apart("rtsp://192.0.2.64/user=admin_password=Winter26_channel=1").unwrap();
+    let ask = Ask { url, ..ask() };
+    assert!(!format!("{ask:?}").contains("Winter26"));
+    camera.misbehave(&[Fault::RepeatsRequest, Fault::Refuses]);
+    let error = open(connect(&camera), ask).await.err().unwrap();
+    assert_eq!(
+        camera.asked()[1],
+        "DESCRIBE /user=admin_password=Winter26_channel=1"
+    );
+    assert_eq!(error, Error::Refused { realm: None });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_password_with_every_odd_sign_signs_in() {
+    let odd = "a:b@c/d?e#f%20\"\\ \u{fc}\u{20ac};,=&'<>";
+    for (counted, hash) in [
+        (false, Algorithm::Md5),
+        (true, Algorithm::Md5),
+        (true, Algorithm::Sha256),
+    ] {
+        let camera = Camera::new(Setup {
+            guard: Guard {
+                realm: "Login to \"4F\"".to_owned(),
+                accounts: vec![(odd.to_owned(), odd.to_owned())],
+                hashes: vec![hash],
+                counted,
+                ..Guard::default()
+            },
+            ..Setup::new(stream(Coding::Jpeg), noon())
+        });
+        let mut session = playing(&camera, with(odd, odd)).await;
+        picture(&mut session).await;
+        assert_eq!(camera.wrong_tries(odd), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wrong_password_is_tried_once_and_locks_nobody() {
+    let camera = guarded(Guard {
+        lock: Some(Lock {
+            after: 5,
+            lasts: Duration::from_secs(1800),
+            by_address: false,
+            tells: true,
+        }),
+        ..Guard::default()
+    });
+    let wrong = || with("operator", "Winter 25");
+    let error = open(connect(&camera), wrong()).await.err().unwrap();
+    let realm = Some("Lab camera".to_owned());
+    assert_eq!(
+        error,
+        Error::Refused {
+            realm: realm.clone()
+        }
+    );
+    assert_eq!(camera.wrong_tries("operator"), 1);
+    // Somebody else locks it: the right password is no use then, and the
+    // camera says so in another way than "wrong".
+    for _ in 1..5 {
+        open(connect(&camera), wrong()).await.err().unwrap();
+    }
+    let right = || with("operator", "Winter 26");
+    let error = open(connect(&camera), right()).await.err().unwrap();
+    assert_eq!(error, Error::NotAllowed);
+    sleep(Duration::from_secs(1801)).await;
+    open(connect(&camera), right()).await.unwrap();
+    // Nobody is asked for a login he never gave.
+    let error = open(connect(&camera), ask()).await.err().unwrap();
+    assert_eq!(error, Error::Refused { realm });
+    assert_eq!(camera.wrong_tries("operator"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_password_in_the_open_needs_a_yes() {
+    let camera = guarded(Guard {
+        hashes: Vec::new(),
+        basic: true,
+        ..Guard::default()
+    });
+    let error = open(connect(&camera), with("operator", "Winter 26")).await;
+    assert!(matches!(error.err().unwrap(), Error::OnlyBasic { .. }));
+    assert_eq!(camera.wrong_tries("operator"), 0);
+    let allowed = Ask {
+        basic: Basic::Allowed,
+        ..with("operator", "Winter 26")
+    };
+    picture(&mut playing(&camera, allowed).await).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_challenge_that_is_used_up_costs_a_second_question_and_no_login() {
+    let camera = guarded(Guard::default());
+    camera.misbehave(&[Fault::UsedUpNonce]);
+    let mut session = playing(&camera, with("operator", "Winter 26")).await;
+    for _ in 0..25 * 100 {
+        picture(&mut session).await;
+    }
+    assert_eq!(camera.wrong_tries("operator"), 0);
+    session.close().await;
+    assert_eq!(camera.viewers(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_answer_is_not_taken_for_the_first() {
+    let camera = guarded(Guard::default());
+    camera.misbehave(&[Fault::AnswersTwice]);
+    let mut session = playing(&camera, with("operator", "Winter 26")).await;
+    let mut eye = Eye::default();
+    for _ in 0..25 * 70 {
+        eye.reads(&picture(&mut session).await).unwrap();
+    }
+    assert_eq!(camera.wrong_tries("operator"), 0);
+    assert_eq!(session.counts().packets_lost, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_keep_alive_refused_is_tried_another_way() {
+    let alive = |camera: &Camera, verb: &str| {
+        let asked = camera.asked();
+        let behind = asked
+            .iter()
+            .position(|line| line.starts_with("PLAY"))
+            .unwrap();
+        asked[behind..]
+            .iter()
+            .filter(|line| line.starts_with(verb))
+            .count()
+    };
+    let seen = async |camera: &Camera| {
+        let mut session = playing(camera, ask()).await;
+        for _ in 0..25 * 200 {
+            picture(&mut session).await;
+        }
+    };
+    let good = camera(Coding::Jpeg);
+    seen(&good).await;
+    assert_eq!(
+        alive(&good, "GET_PARAMETER"),
+        6,
+        "twice in its sixty seconds"
+    );
+    assert_eq!(alive(&good, "OPTIONS"), 0);
+
+    let other = camera(Coding::Jpeg);
+    other.misbehave(&[Fault::RefusesKeepAlive]);
+    seen(&other).await;
+    assert_eq!(
+        alive(&other, "GET_PARAMETER"),
+        1,
+        "asked once and never again"
+    );
+    assert!(alive(&other, "OPTIONS") >= 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_nobody_asked_for_is_not_set_up() {
+    let camera = Camera::new(Setup::new(
+        Stream {
+            sound: true,
+            metadata: true,
+            ..stream(Coding::Jpeg)
+        },
+        noon(),
+    ));
+    let setups = |camera: &Camera| {
+        let asked = camera.asked();
+        asked
+            .iter()
+            .filter(|line| line.starts_with("SETUP"))
+            .count()
+    };
+    let mut session = playing(&camera, ask()).await;
+    let states: Vec<_> = session
+        .tracks()
+        .iter()
+        .map(|t| (t.media, t.state.clone()))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (Media::Video, TrackState::Running),
+            (Media::Sound, TrackState::NotAsked),
+            (Media::Metadata, TrackState::NotAsked),
+        ]
+    );
+    for _ in 0..50 {
+        let unit = session.next().await.unwrap().unwrap();
+        assert!(is_picture(unit.kind));
+    }
+    assert_eq!(setups(&camera), 1);
+
+    let everything = Ask {
+        tracks: Tracks {
+            video: true,
+            sound: true,
+            metadata: true,
+        },
+        ..ask()
+    };
+    let mut session = playing(&camera, everything).await;
+    assert_eq!(setups(&camera), 4);
+    let (mut samples, mut documents, mut pictures) = (0, 0, 0);
+    while pictures < 50 {
+        let unit = session.next().await.unwrap().unwrap();
+        match unit.kind {
+            Kind::Sound => {
+                let place = unit.stream_us;
+                assert!((place - samples * 125).abs() <= 125, "{place}, {samples}");
+                samples += unit.body.len() as i64;
+            }
+            Kind::Metadata => {
+                documents += 1;
+                assert!(unit.body.starts_with(b"<?xml"));
+                assert!(unit.body.ends_with(b"</tt:MetadataStream>"));
+            }
+            _ => pictures += 1,
+        }
+    }
+    assert_eq!(documents, 2);
+    assert!((15_000..=16_000).contains(&samples));
+}
+
+/// Passes everything on, and stands still when it is told to.
+fn hose(mut from: DuplexStream, closed: Arc<Mutex<bool>>) -> DuplexStream {
+    let (near, mut far) = duplex(1024);
+    tokio::spawn(async move {
+        let (mut down, mut up) = (vec![0; 512], vec![0; 512]);
+        loop {
+            let open = !*closed.lock().unwrap();
+            tokio::select! {
+                got = from.read(&mut down), if open => match got {
+                    Ok(length) if length > 0 => far.write_all(&down[..length]).await.unwrap(),
+                    _ => return,
+                },
+                got = far.read(&mut up) => match got {
+                    Ok(length) if length > 0 => from.write_all(&up[..length]).await.unwrap(),
+                    _ => return,
+                },
+                () = sleep(Duration::from_millis(1)) => {}
+            }
+        }
+    });
+    near
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picture_that_falls_behind_says_by_how_much() {
+    let camera = camera(H264);
+    let closed = Arc::new(Mutex::new(false));
+    let io = hose(connect(&camera), closed.clone());
+    let mut session = open(io, ask()).await.unwrap();
+    session.play(Play::default()).await.unwrap();
+    let mut eye = Eye::default();
+    for _ in 0..25 * 20 {
+        let unit = picture(&mut session).await;
+        let painted = eye.reads(&unit).unwrap();
+        let newest = camera.newest("/").unwrap();
+        let shown = i64::from(newest - painted.number) * 40;
+        let said = unit.behind.unwrap().as_millis() as i64;
+        assert!(
+            (said - shown).abs() <= 60,
+            "{said} ms said, {shown} ms seen"
+        );
+    }
+    *closed.lock().unwrap() = true;
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(1400)).await;
+        *closed.lock().unwrap() = false;
+    });
+    let mut most = 0;
+    for _ in 0..25 * 20 {
+        let unit = picture(&mut session).await;
+        let painted = eye.reads(&unit).unwrap();
+        let shown = i64::from(camera.newest("/").unwrap() - painted.number) * 40;
+        let said = unit.behind.unwrap().as_millis() as i64;
+        assert!(
+            (said - shown).abs() <= 60,
+            "{said} ms said, {shown} ms seen"
+        );
+        // And the moment at which it was filmed says the same.
+        let filmed = unit.filmed.expect("known after three reports");
+        let clock = (camera.clock() - filmed).num_milliseconds();
+        assert!(
+            (said - clock).abs() <= 60,
+            "{said} ms said, {clock} ms by its clock"
+        );
+        most = most.max(said);
+    }
+    assert!((1300..=1450).contains(&most), "{most}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_camera_that_cannot_serve_says_why() {
+    let cases = [
+        (Fault::Full, Error::Full),
+        (Fault::Silent, Error::Silent),
+        (
+            Fault::SendsElsewhere,
+            Error::Elsewhere {
+                ours: "192.0.2.64:554".to_owned(),
+                named: "198.51.100.9:554".to_owned(),
+            },
+        ),
+    ];
+    for (fault, expected) in cases {
+        let camera = camera(Coding::Jpeg);
+        camera.misbehave(&[fault]);
+        let error = open(connect(&camera), ask()).await.err().unwrap();
+        assert_eq!(error, expected);
+    }
+    // One that falls silent, and one that breaks off in the middle.
+    let camera = camera(H264);
+    let mut session = playing(&camera, ask()).await;
+    assert_eq!(end(&mut session, 30).await, (30, None));
+    let fell = Instant::now();
+    camera.misbehave(&[Fault::Silent]);
+    let (_, error) = end(&mut session, 30).await;
+    assert_eq!(error, Some(Error::Silent));
+    assert!(fell.elapsed() >= QUIET && fell.elapsed() < QUIET + Duration::from_secs(1));
+
+    camera.misbehave(&[Fault::Closes]);
+    let mut session = playing(&camera, ask()).await;
+    assert_eq!(end(&mut session, 30).await, (0, Some(Error::Closed)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_camera_that_sends_beside_the_connection_is_told_from_a_silent_one() {
+    let camera = camera(Coding::Jpeg);
+    camera.misbehave(&[Fault::NamesPorts]);
+    let mut session = playing(&camera, ask()).await;
+    picture(&mut session).await;
+    camera.misbehave(&[Fault::SendsBeside]);
+    let mut session = playing(&camera, ask()).await;
+    let (_, error) = end(&mut session, 1).await;
+    let Some(Error::NotOffered(why)) = error else {
+        panic!("{error:?}");
+    };
+    assert!(why.contains("UDP"), "{why}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_packets_cost_pictures_and_never_show_a_broken_one() {
+    for coding in [H264, Coding::H265] {
+        let camera = camera(coding);
+        camera.misbehave(&[Fault::Rubbish, Fault::Loses(397)]);
+        let mut session = playing(&camera, ask()).await;
+        let mut eye = Eye::default();
+        let (mut before, mut gaps) = (None, 0);
+        for _ in 0..300 {
+            let unit = picture(&mut session).await;
+            // Panics on a picture that leans on one that is missing.
+            let painted = eye.reads(&unit).unwrap();
+            if unit.gap_before.is_some() {
+                assert_eq!(unit.kind, Kind::Key);
+                gaps += 1;
+            } else if let Some(before) = before {
+                assert_eq!(painted.number, before + 1);
+            }
+            before = Some(painted.number);
+        }
+        let counts = session.counts();
+        assert!(gaps > 1 && counts.packets_lost >= gaps, "{counts:?}");
+        assert!(
+            counts.pictures_dropped > 0 && counts.garbled > 0,
+            "{counts:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_shown_before_a_whole_picture_and_nobody_waits_for_ever() {
+    let camera = camera(H264);
+    camera.misbehave(&[Fault::StartsBetween]);
+    let mut session = playing(&camera, ask()).await;
+    let begun = Instant::now();
+    let first = picture(&mut session).await;
+    assert_eq!(first.kind, Kind::Key);
+    assert!(begun.elapsed() > Duration::from_millis(200));
+    // The time of a stream begins with what comes out of it.
+    assert_eq!(first.stream_us, 0);
+
+    camera.misbehave(&[Fault::RarelyWhole]);
+    let mut session = playing(&camera, ask()).await;
+    let mut whole = 0;
+    for _ in 0..25 * 31 {
+        whole += usize::from(picture(&mut session).await.kind == Kind::Key);
+    }
+    assert_eq!(whole, 4);
+
+    camera.misbehave(&[Fault::NeverWhole]);
+    let mut session = playing(&camera, ask()).await;
+    let begun = Instant::now();
+    let (pictures, error) = end(&mut session, 1).await;
+    assert_eq!(pictures, 0);
+    assert!(matches!(error, Some(Error::NotOffered(_))), "{error:?}");
+    assert!(begun.elapsed() < WHOLE + Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_size_in_the_middle_brings_another_description() {
+    for coding in [Coding::Jpeg, H264, Coding::H265] {
+        let camera = camera(coding);
+        let mut session = playing(&camera, ask()).await;
+        let mut eye = Eye::default();
+        let mut epochs = Vec::new();
+        for number in 0..90 {
+            match number {
+                30 => camera.resize(Some((352, 288))),
+                60 => camera.resize(None),
+                _ => {}
+            }
+            let unit = picture(&mut session).await;
+            let shown = eye.sees(&unit);
+            if let Some(d) = &unit.description {
+                assert_eq!(unit.kind, Kind::Key);
+                epochs.push((d.epoch, d.width, d.height));
+            }
+            let (_, width, height) = *epochs.last().unwrap();
+            assert_eq!((shown.width, shown.height), (width, height));
+        }
+        assert_eq!(epochs, [(1, 320, 192), (2, 352, 288), (3, 320, 192)]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_that_jumps_changes_what_is_said_and_not_what_is_shown() {
+    let camera = camera(Coding::Jpeg);
+    camera.set_clock_off(TimeDelta::minutes(-47));
+    let mut session = playing(&camera, ask()).await;
+    let mut eye = Eye::default();
+    let mut last = -1;
+    for second in 0..60 {
+        if second == 20 {
+            camera.set_clock_off(TimeDelta::minutes(61));
+        }
+        for _ in 0..25 {
+            let unit = picture(&mut session).await;
+            assert!(unit.stream_us > last, "the line runs on");
+            last = unit.stream_us;
+            let painted = eye.reads(&unit).unwrap().clock.and_utc();
+            // While three reports are awaited after the jump, the old clock
+            // goes on.
+            if let Some(filmed) = unit.filmed.filter(|_| !(20..40).contains(&second)) {
+                assert!((filmed - painted).num_milliseconds().abs() <= 1100);
+            }
+        }
+    }
+    let unit = picture(&mut session).await;
+    let filmed = unit.filmed.unwrap();
+    assert!((filmed - camera.clock()).num_milliseconds().abs() < 100);
+    assert!((58_000_000..61_000_000).contains(&last), "{last}");
+}
+
+fn recorder(zone: i32) -> Camera {
+    let at = |seconds: i64| noon() + TimeDelta::seconds(seconds);
+    Camera::new(Setup {
+        zone,
+        recorded: vec![(at(-3600), at(-3590)), (at(-3530), at(-3520))],
+        ..Setup::new(stream(H264), noon())
+    })
+}
+
+fn film() -> Ask {
+    Ask {
+        manners: Manners {
+            onvif_replay: true,
+            ..Manners::default()
+        },
+        ..ask()
+    }
+}
+
+fn from(seconds: i64) -> Play {
+    Play {
+        from: From::Clock {
+            start: noon() + TimeDelta::seconds(seconds),
+            end: None,
+        },
+        rate_control: Some(false),
+        ..Play::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_film_with_a_hole_says_when_each_picture_was_filmed() {
+    // The clock in the picture is two hours ahead; the moment is not.
+    let camera = recorder(7200);
+    let mut session = open(connect(&camera), film()).await.unwrap();
+    session.play(from(-3595)).await.unwrap();
+    let begun = Instant::now();
+    let mut eye = Eye::default();
+    let mut film = Vec::new();
+    while let Some(unit) = session.next().await {
+        let unit = unit.unwrap();
+        let painted = eye.reads(&unit).unwrap().clock.and_utc();
+        let filmed = unit.filmed.unwrap();
+        assert!((0..1000).contains(&(filmed + TimeDelta::hours(2) - painted).num_milliseconds()));
+        assert_eq!(unit.behind, None, "a film is behind nothing");
+        film.push((unit.stream_us, (filmed - noon()).num_milliseconds()));
+    }
+    assert_eq!(film.len(), 5 * 25 + 10 * 25);
+    assert_eq!((film[0].1, film[125].1), (-3_595_000, -3_530_000));
+    assert!(
+        begun.elapsed() < Duration::from_secs(3),
+        "as fast as it can"
+    );
+    // What comes behind the hole follows at once.
+    for pair in film.windows(2) {
+        let step = pair[1].0 - pair[0].0;
+        assert!((39_000..=41_000).contains(&step), "{pair:?}");
+    }
+    // It is over, and another play can follow: backwards, whole pictures.
+    let back = Play {
+        scale: Some(-1.0),
+        frames: Frames::Whole,
+        ..from(-3525)
+    };
+    session.play(back).await.unwrap();
+    let mut seconds = Vec::new();
+    while let Some(unit) = session.next().await {
+        let unit = unit.unwrap();
+        assert_eq!(unit.kind, Kind::Key);
+        seconds.push((unit.filmed.unwrap() - noon()).num_seconds());
+    }
+    let expected: Vec<i64> = (-3530..=-3525).rev().chain((-3600..-3590).rev()).collect();
+    assert_eq!(seconds, expected);
+    // Nothing was filmed there.
+    let error = session.play(from(-100)).await.err().unwrap();
+    assert!(matches!(error, Error::NotOffered(_)));
+    session.play(from(-3530)).await.unwrap();
+    picture(&mut session).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_jump_leaves_behind_what_was_under_way_and_a_pause_keeps_the_place() {
+    let camera = recorder(0);
+    let mut session = open(connect(&camera), film()).await.unwrap();
+    session.play(from(-3600)).await.unwrap();
+    let mut eye = Eye::default();
+    let mut last = 0;
+    for _ in 0..30 {
+        let unit = picture(&mut session).await;
+        eye.reads(&unit).unwrap();
+        last = unit.stream_us;
+    }
+    let there = Play {
+        at_once: true,
+        ..from(-3525)
+    };
+    session.play(there).await.unwrap();
+    let unit = picture(&mut session).await;
+    assert_eq!((unit.filmed.unwrap() - noon()).num_seconds(), -3525);
+    assert_eq!(unit.kind, Kind::Key);
+    assert!(unit.stream_us >= last);
+
+    session.pause().await.unwrap();
+    while tokio::time::timeout(Duration::from_secs(300), session.next())
+        .await
+        .is_ok()
+    {}
+    assert_eq!(camera.viewers(), 1, "five minutes of a pause");
+    session.play(from(-3522)).await.unwrap();
+    let unit = picture(&mut session).await;
+    assert_eq!((unit.filmed.unwrap() - noon()).num_seconds(), -3522);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recorder_that_does_not_play_this_way_says_so() {
+    let camera = camera(H264);
+    let error = open(connect(&camera), film()).await.err().unwrap();
+    assert!(matches!(error, Error::NotOffered(_)), "{error:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_said_arrives_at_its_own_pace_and_only_where_one_can_speak() {
+    let speaking = || Ask {
+        talk: true,
+        ..ask()
+    };
+    let mute = camera(Coding::Jpeg);
+    let error = open(connect(&mute), speaking()).await.err().unwrap();
+    assert!(matches!(error, Error::NotOffered(_)));
+
+    let camera = Camera::new(Setup::new(
+        Stream {
+            talk: true,
+            sound: true,
+            ..stream(Coding::Jpeg)
+        },
+        noon(),
+    ));
+    let mut session = playing(&camera, speaking()).await;
+    let said: Vec<i16> = (0..4000_i32)
+        .map(|n| (n * 7 % 20_000 - 10_000) as i16)
+        .collect();
+    session.say(&said).unwrap();
+    let begun = Instant::now();
+    while camera.heard().len() < 4000 {
+        picture(&mut session).await;
+    }
+    assert!((440..600).contains(&begun.elapsed().as_millis()));
+    for (said, heard) in said.iter().zip(camera.heard()) {
+        let off = (i32::from(*said) - i32::from(heard)).abs();
+        assert!(
+            off <= i32::from(*said).abs() / 16 + 16,
+            "{said} came as {heard}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_goes_gives_his_place_back() {
+    let camera = Camera::new(Setup {
+        places: 1,
+        ..Setup::new(stream(Coding::Jpeg), noon())
+    });
+    for _ in 0..3 {
+        let mut session = playing(&camera, ask()).await;
+        picture(&mut session).await;
+        assert_eq!(open(connect(&camera), ask()).await.err(), Some(Error::Full));
+        // Without a word of goodbye, as a program that is ended.
+        drop(session);
+        sleep(Duration::from_millis(1)).await;
+        assert_eq!(camera.viewers(), 0);
+    }
+    assert!(
+        camera
+            .asked()
+            .iter()
+            .any(|line| line.starts_with("TEARDOWN"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_camera_whose_picture_is_gone_sends_a_filler_that_says_nothing() {
+    let camera = camera(H264);
+    camera.misbehave(&[Fault::Filler]);
+    let mut session = playing(&camera, ask()).await;
+    let mut eye = Eye::default();
+    for _ in 0..30 {
+        assert_eq!(eye.reads(&picture(&mut session).await), None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_megabyte_that_is_no_rtsp_closes_the_connection() {
+    let camera = camera(Coding::Jpeg);
+    camera.misbehave(&[Fault::TooLarge(Large::Nonsense)]);
+    let mut session = playing(&camera, ask()).await;
+    let (_, error) = end(&mut session, 1).await;
+    let Some(Error::Garbled { lost }) = error else {
+        panic!("{error:?}");
+    };
+    assert!((1_000_000..1_100_000).contains(&lost), "{lost}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picture_above_the_limit_is_refused_before_anything_opens_it() {
+    for (coding, size) in [
+        (Coding::Jpeg, (20_000, 20_000)),
+        (H264, (8192, 8192)),
+        (Coding::H265, (8192, 8192)),
+    ] {
+        let camera = camera(coding);
+        let mut session = playing(&camera, ask()).await;
+        assert_eq!(end(&mut session, 5).await, (5, None));
+        camera.misbehave(&[Fault::TooLarge(Large::Points)]);
+        let (_, error) = end(&mut session, 100).await;
+        let (width, height) = size;
+        // RFC 2435 has no room for more than 2040 points: what a JPEG claims
+        // stands in the head of ONVIF's extension.
+        assert_eq!(error, Some(Error::TooLarge { width, height }));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_limit_is_met_by_a_camera_that_breaks_it() {
+    let longer = || {
+        Err(Error::NotOffered(
+            "the camera's answer is longer than any a camera gives".to_owned(),
+        ))
+    };
+    for (coding, points) in [(Coding::Jpeg, 20_000), (H264, 8192), (Coding::H265, 8192)] {
+        for large in Large::ALL {
+            let camera = camera(coding);
+            camera.misbehave(&[Fault::TooLarge(large)]);
+            let outcome = match open(connect(&camera), ask()).await {
+                Err(error) => Err(error),
+                Ok(mut session) => {
+                    assert!(session.tracks().len() <= 16);
+                    session.play(Play::default()).await.unwrap();
+                    let (pictures, error) = end(&mut session, 50).await;
+                    error.map_or(Ok((pictures, session.counts().pictures_dropped)), Err)
+                }
+            };
+            let expected = match large {
+                // Refused before it is kept.
+                Large::Head | Large::Lines | Large::Description => longer(),
+                // What is beyond the limit is left out, and the rest is good.
+                Large::Address | Large::Tracks => Ok((50, 0)),
+                // In JPEG every picture stands by itself; else those that lean
+                // on the one left out go with it.
+                Large::Picture if coding == Coding::Jpeg => Ok((50, 2)),
+                Large::Picture => Ok((50, 50)),
+                Large::Points => Err(Error::TooLarge {
+                    width: points,
+                    height: points,
+                }),
+                Large::Nonsense => match outcome {
+                    Err(Error::Garbled { .. }) => continue,
+                    other => panic!("{other:?}"),
+                },
+            };
+            assert_eq!(outcome, expected, "{coding:?} {large:?}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_camera_that_ships_sends_jpeg_and_nothing_else() {
+    let (width, height) = (640, 360);
+    let scene = crate::camera::picture::Scene::new(12, "Gate 3", width, height).unwrap();
+    let plain = Stream::new(scene);
+    assert_eq!(plain.coding, Coding::Jpeg);
+    let camera = Camera::new(Setup::new(plain, noon()));
+    let mut session = playing(&camera, ask()).await;
+    let mut eye = Eye::default();
+    for _ in 0..30 {
+        let unit = picture(&mut session).await;
+        assert!(eye.reads(&unit).unwrap().lab);
+        if let Some(description) = &unit.description {
+            assert_eq!(description.codec, crate::Codec::Jpeg);
+        }
+    }
+    // The other writers are behind a feature that no manifest of the product
+    // switches on.
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut manifests: Vec<_> = std::fs::read_dir(&crates)
+        .unwrap()
+        .map(|folder| folder.unwrap().path().join("Cargo.toml"))
+        .collect();
+    manifests.push(crates.join("../Cargo.toml"));
+    manifests.push(crates.join("../apps/desktop/src-tauri/Cargo.toml"));
+    let mut read = 0;
+    for manifest in manifests {
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        read += 1;
+        // Tests may have it: they are not shipped.
+        let mut tests = false;
+        for line in text.lines() {
+            if line.starts_with('[') {
+                tests = line.contains("dev-dependencies");
+            }
+            let switches = line.contains("nocturne-video") && line.contains("\"testing\"");
+            assert!(tests || !switches, "{}: {line}", manifest.display());
+        }
+    }
+    assert!(read > 20, "{read} manifests");
+}

@@ -28,6 +28,9 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+sha2.workspace = true
+# Seconds of a stream pass in no time.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

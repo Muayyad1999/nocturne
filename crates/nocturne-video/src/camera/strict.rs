@@ -490,3 +490,69 @@ impl<'a> Decoder<'a> {
         samples
     }
 }
+
+/// Reads a JPEG file whose blocks have one brightness each (T.81, with the
+/// usual tables of codes), as `camera::jpeg` writes them.
+pub(crate) fn jpeg(file: &[u8]) -> Shown {
+    let (width, height) = crate::jpeg::size(file).expect("a JPEG file");
+    let at = file.windows(2).position(|two| two == [0xff, 0xda]).unwrap();
+    let length = usize::from(u16::from_be_bytes([file[at + 2], file[at + 3]]));
+    let scan = file[at + 2 + length..].strip_suffix(&[0xff, 0xd9]).unwrap();
+    let mut plain = Vec::with_capacity(scan.len());
+    let mut bytes = scan.iter();
+    while let Some(&byte) = bytes.next() {
+        plain.push(byte);
+        if byte == 0xff {
+            assert_eq!(bytes.next(), Some(&0), "a marker inside the picture");
+        }
+    }
+    let tables = crate::jpeg::standard_huffman();
+    let lengths = |class: u8| {
+        let (_, table) = tables.iter().find(|(number, _)| *number == class).unwrap();
+        <[u8; 16]>::try_from(&table[1..17]).unwrap()
+    };
+    let (light, colour) = (lengths(0x00), lengths(0x01));
+    let mut r = BitReader::new(&plain);
+    let (across, down) = (width.div_ceil(16), height.div_ceil(16));
+    let mut tiles = vec![0_u8; (4 * across * down) as usize];
+    let mut before = [0_i32; 3];
+    for block in 0..across * down {
+        for part in 0..6 {
+            let (table, component, nothing_finer) = match part {
+                0..4 => (&light, 0, (0b1010, 4)),
+                part => (&colour, part as usize - 3, (0, 2)),
+            };
+            // The symbols are 0, 1, 2 …: how many bits the step has.
+            let (mut code, mut first, mut symbol) = (0, 0, 0);
+            let size = table.iter().find_map(|&count| {
+                let count = u32::from(count);
+                code = code << 1 | r.bits(1).unwrap();
+                let found = (code - first < count).then_some(symbol + code - first);
+                symbol += count;
+                first = (first + count) << 1;
+                found
+            });
+            let size = size.expect("a code of the table");
+            let bits = r.bits(size).unwrap() as i32;
+            let positive = size > 0 && bits >> (size - 1) & 1 == 1;
+            before[component] += if positive || size == 0 {
+                bits
+            } else {
+                bits + 1 - (1 << size)
+            };
+            must(&mut r, nothing_finer.1, nothing_finer.0, "nothing finer");
+            if part < 4 {
+                let (x, y) = (block % across * 2 + part % 2, block / across * 2 + part / 2);
+                tiles[(y * 2 * across + x) as usize] = (before[0] + 128) as u8;
+            }
+        }
+    }
+    let tile = |at: u32| tiles[(at / width / 8 * 2 * across + at % width / 8) as usize];
+    Shown {
+        width,
+        height,
+        luma: (0..width * height).map(tile).collect(),
+        order: 0,
+        key: true,
+    }
+}
