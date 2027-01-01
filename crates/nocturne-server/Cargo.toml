@@ -54,6 +54,7 @@ gethostname = "1.1"
 open = "5.3"
 
 [dev-dependencies]
+nocturne-app = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = "0.29"
 tempfile.workspace = true

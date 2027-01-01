@@ -14,6 +14,8 @@
 //! same ntc-templates a Catalyst's output goes through. What IPAM then reads
 //! is what a device said about itself.
 
+#![allow(dead_code)] // each test binary uses a different part of this module.
+
 use std::sync::Arc;
 
 use nocturne_app::collect;
@@ -56,12 +58,16 @@ pub struct Campus {
 impl Campus {
     /// Build the campus, put `nodes` in the inventory and collect from them.
     pub async fn start(nodes: &[&str]) -> Campus {
+        Campus::start_with(nocturne_app::testing::builder(), nodes).await
+    }
+
+    /// The same, on an application somebody else began to put together.
+    pub async fn start_with(mut builder: nocturne_app::AppBuilder, nodes: &[&str]) -> Campus {
         let mut lab = Lab::from_spec(&demo_campus()).expect("the reference campus builds");
         // Long enough for spanning tree, OSPF and the DHCP leases to settle,
         // so the ARP tables below are the ones a real network would show.
         lab.settle(60_000_000);
 
-        let mut builder = nocturne_app::testing::builder();
         nocturne_ipam::init(&mut builder);
         let app = builder.build();
 
@@ -127,6 +133,19 @@ impl Campus {
             .find(|(known, ..)| known == name)
             .map(|(_, id, _)| id.clone())
             .unwrap_or_else(|| panic!("a device called {name}"))
+    }
+
+    /// As if what was read from this device's ARP table had been read days ago.
+    pub fn arp_was_read_days_ago(&self, name: &str, days: i64) {
+        let id = self.id(name);
+        let mut read = collect::latest(&self.app, &id, Kind::Arp)
+            .expect("the store answers")
+            .expect("its ARP table was read");
+        read.collected_at = nocturne_app::util::now_ms() - days * 86_400_000;
+        self.app
+            .store()
+            .put("collected.arp", &id, &read)
+            .expect("stored");
     }
 
     fn node(&self, name: &str) -> NodeId {

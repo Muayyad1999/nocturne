@@ -34,7 +34,8 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   (ignoring what the profile ignores), with the diff size. Only meaningful
   where both kinds were fetched; say so otherwise.
 * Setting `config`: `{keep_versions: 200, backup_startup: true,
-  backup_on_change_event: true, concurrency: 6}`. Retention prunes the oldest
+  backup_on_change_event: true, concurrency: 6}`. Versions are in the order
+  they were stored in, whatever the clock said. Retention prunes the oldest
   versions per device beyond `keep_versions` but never the newest, and never
   one referenced by a change record (`changes` marks those through
   `config.pin {version_id, reason}` / `config.unpin`).

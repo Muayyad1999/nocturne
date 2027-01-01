@@ -296,6 +296,11 @@ pub const NEVER: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Whether the computer's clock is right: a person looks at a calendar. Confirming it deletes \
+         what is too old by that date, which cannot be taken back.",
+        &["clock.status", "clock.confirm"],
+    ),
+    (
         "The assistant itself: its chats, its providers and its approvals. A tool that could \
          answer `ai.approve` would say yes to its own questions.",
         &[

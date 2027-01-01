@@ -16,6 +16,9 @@
 
 import { useSyncExternalStore } from 'react';
 
+/** Less than this between two readings of the same clock is the way here. */
+const TREMBLE_MS = 5_000;
+
 let shift = 0;
 const listeners = new Set<() => void>();
 
@@ -26,6 +29,9 @@ export function appNow(): number {
 
 /** What the browser's clock is off by; 0 while the engine is in no doubt about the time. */
 export function setAppShift(ms: number): void {
+  // An answer takes some milliseconds to arrive, and not the same number each
+  // time: that is no other time, and no reason to ask for every chart again.
+  if (ms !== 0 && shift !== 0 && Math.abs(ms - shift) < TREMBLE_MS) return;
   if (ms === shift) return;
   shift = ms;
   for (const notify of [...listeners]) notify();

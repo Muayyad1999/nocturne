@@ -6,3 +6,14 @@
   line-height: 1.2;
   text-align: center;
 }
+
+/* Its button says a whole sentence. In a narrow window it goes below the
+   question instead of over it. */
+.band {
+  flex-wrap: wrap;
+}
+
+.band > p {
+  /* Less than a whole line, so that the icon stays beside the text. */
+  flex-basis: min(16rem, 100% - 2rem);
+}

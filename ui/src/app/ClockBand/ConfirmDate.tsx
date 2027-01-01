@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { useRpcMutation } from '@/api/hooks';
 import type { ClockConfirmParams, ClockStatus } from '@/api/types/core';
 import { ConfirmDialog } from '@/design/Dialog';
-import { longDay } from './clock';
+import { longDay, useClock } from './clock';
 import styles from './ClockBand.module.css';
 
 /** What the person was shown, and when: the day asked about stays the day on the button. */
@@ -20,6 +20,7 @@ interface Asked {
 
 export function useConfirmDate() {
   const [asked, setAsked] = useState<Asked | null>(null);
+  const { refetch } = useClock();
   const confirm = useRpcMutation<ClockStatus, ClockConfirmParams>('clock.confirm', {
     // Everything that was asked with the other time.
     invalidates: [''],
@@ -39,7 +40,11 @@ export function useConfirmDate() {
             // The clock went on while the question was open. The engine
             // refuses if it says something else by now.
             { computer: Math.round(asked.computer + (performance.now() - asked.since)) },
-            { onSettled: () => setAsked(null) },
+            {
+              // Refused, the computer says something else by now: show that.
+              onError: () => void refetch(),
+              onSettled: () => setAsked(null),
+            },
           );
         }}
         title="Is this the right date?"

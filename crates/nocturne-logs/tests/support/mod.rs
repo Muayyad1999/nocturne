@@ -16,7 +16,11 @@ use tokio::net::{TcpStream, UdpSocket};
 
 /// An app with the core, the log feature and `names` as devices.
 pub async fn lab(names: &[&str]) -> Lab {
-    let mut builder = nocturne_app::testing::builder();
+    lab_with(nocturne_app::testing::builder(), names).await
+}
+
+/// The same, on an application somebody else began to put together.
+pub async fn lab_with(mut builder: nocturne_app::AppBuilder, names: &[&str]) -> Lab {
     nocturne_logs::init(&mut builder);
     nocturne_app::testing::lab(builder, names).await
 }

@@ -3962,6 +3962,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -4177,6 +4178,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "mime_guess",
+ "nocturne-app",
  "nocturne-suite",
  "open",
  "percent-encoding",

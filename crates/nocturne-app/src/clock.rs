@@ -522,6 +522,23 @@ fn save(store: &Store) -> AppResult<()> {
     }
 }
 
+/// What a run that ended `days` ago, with its clock believed, leaves in `store`.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn closed_for(store: &Store, days: i64) {
+    let (wall, _) = read_computer();
+    let now = wall - days * DAY;
+    let saved = Saved {
+        now,
+        sure: now,
+        limit: PAUSE_MS,
+        after_pause: true,
+        doubt: None,
+        steady: 0,
+        seen: 0,
+    };
+    store.kv_set(KEY, &saved).expect("the count is written");
+}
+
 /// `14 February 2036`, in UTC.
 fn day_text(at: i64) -> String {
     const MONTHS: [&str; 12] = [
