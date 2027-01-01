@@ -1304,11 +1304,20 @@ async fn a_pinned_version_left_alone_is_not_taken_for_what_the_device_has_now() 
     )
     .await;
 
-    let gone = rpc(&lab.app, "config.delete", json!({"device_id": device})).await;
-    assert_eq!(
-        (&gone["kept_pinned"], &gone["kept_newest"]),
-        (&json!([ids[0]]), &json!([ids[2]]))
-    );
+    // What is shown before the button is pressed, and what it does.
+    for dry_run in [true, false] {
+        let gone = rpc(
+            &lab.app,
+            "config.delete",
+            json!({"device_id": device, "dry_run": dry_run}),
+        )
+        .await;
+        assert_eq!(
+            (&gone["kept_pinned"], &gone["kept_newest"], &gone["deleted"]),
+            (&json!([ids[0]]), &json!([ids[2]]), &json!(2)),
+            "dry run: {dry_run}"
+        );
+    }
     let running = history(&lab.app, &device, "running").await;
     assert_eq!(column(&running, "number"), [json!(3), json!(1)]);
     assert!(

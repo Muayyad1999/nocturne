@@ -140,3 +140,28 @@ pub(crate) fn targets(
         })
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn a_line_keeps_its_number_whatever_is_left_out_above_it() {
+        let lab = nocturne_app::testing::lab(nocturne_app::testing::builder(), &["SW1"]).await;
+        let target = Target {
+            profile: "cisco_ios".into(),
+            ..target(&lab.app, "SW1").unwrap()
+        };
+        // The switch tunes the second line by itself, so it is nobody's change.
+        let text = "hostname SW1\nntp clock-period 17208123\n!\ninterface Vlan1\n shutdown\n";
+        assert_eq!(
+            target.comparable_lines(&lab.app, text),
+            [
+                ("hostname SW1".to_string(), 1),
+                ("interface Vlan1".to_string(), 4),
+                (" shutdown".to_string(), 5),
+            ]
+        );
+    }
+}

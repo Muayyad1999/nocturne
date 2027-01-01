@@ -725,6 +725,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn how_far_a_history_was_counted_is_forgotten_with_its_device_only() {
+        let store = Store::in_memory().unwrap();
+        init(&store).unwrap();
+        let device = nocturne_app::model::Device {
+            id: "kept".into(),
+            ..Default::default()
+        };
+        store.put(collections::DEVICES, "kept", &device).unwrap();
+        for device_id in ["kept", "removed"] {
+            store
+                .config_insert(device_id, "running", "one\n", "manual", "")
+                .unwrap();
+            number(&store, device_id).unwrap();
+            store.config_delete_device(device_id).unwrap();
+        }
+        sweep(&store).unwrap();
+        assert_eq!(
+            counters(&store).unwrap(),
+            [("kept".to_string(), "running".to_string(), 1)]
+        );
+    }
+
+    #[test]
     fn a_version_pinned_since_it_was_chosen_stays() {
         let store = Store::in_memory().unwrap();
         init(&store).unwrap();

@@ -71,6 +71,8 @@ describe('lineRange', () => {
     expect(TEXT.slice(second!.from, second!.to)).toBe(' description Guest');
     expect(lineRange('one', 1)).toEqual({ from: 0, to: 3 });
     expect(lineRange('a\n\nb', 2)).toEqual({ from: 2, to: 2 });
+    // Not every text ends its last line.
+    expect(lineRange('one\nend', 2)).toEqual({ from: 4, to: 7 });
   });
 
   it('knows when there is no such line', () => {
