@@ -172,6 +172,10 @@ pub fn coverage<'a>(
             Group::NoMac => {
                 format!("{n} {have} nothing to be looked for by: no router lists them")
             }
+            Group::NotRead if reading.of == 0 => {
+                fix.push(Offer::go("Add the switches", "/cameras/first"));
+                format!("{n} {have} no place, because no switch here can say it")
+            }
             Group::NotRead => {
                 fix.push(Offer::go("Read the switches", "/cameras/first"));
                 if reading.asking {

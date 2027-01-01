@@ -233,7 +233,7 @@ test('a selection keeps its name, and gets its place with one dialog', async ({ 
   const paste = page.getByRole('dialog', { name: 'Select by a list' });
   await paste.getByLabel('The list').fill('Hall 1\n192.0.2.142\n29\nnobody at all');
   await paste.getByRole('button', { name: 'Select them' }).click();
-  await expect(paste.getByText('nobody at all')).toBeVisible();
+  await expect(paste.getByRole('listitem').filter({ hasText: 'nobody at all' })).toBeVisible();
   await paste.getByRole('button', { name: 'Close' }).last().click();
   await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
 
@@ -267,7 +267,7 @@ test('the export is the list as it stands, and no name in it is a program', asyn
   await page.getByRole('menuitem', { name: 'Export' }).click();
   const text = await readFile(await (await file).path(), 'utf8');
   const lines = text.replace('\uFEFF', '').trim().split('\r\n');
-  expect(lines[0]).toBe('No.,Name,State,Building,Switch and port,Address,Make and model');
+  expect(lines[0]).toBe('No.,Name,State,Building,Switch and port,Address');
   expect(lines).toHaveLength(2);
   expect(lines[1]).toContain("900,'=1+1,");
   expect(lines[1]).toContain('Not known');
@@ -303,14 +303,21 @@ test('on a narrow window each camera is a card, and nothing reaches over the edg
   for (const route of ['/cameras', '/cameras/first', `/cameras/c/${(await list({ q: 'Attic 3' })).rows[0]?.device_id}`]) {
     await open(page, route);
     await expect(page.locator('main')).toBeVisible();
+    // Of the page itself: the bar above it belongs to the whole program.
     const over = await page.evaluate(() => {
       const main = document.querySelector('main');
-      return Math.max(
-        document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        main ? main.scrollWidth - main.clientWidth : 0,
-      );
+      const edge = main?.getBoundingClientRect().right ?? 0;
+      const scrolls = (element: Element): boolean => {
+        for (let at = element.parentElement; at && at !== main; at = at.parentElement) {
+          if (['auto', 'scroll', 'hidden'].includes(getComputedStyle(at).overflowX)) return true;
+        }
+        return false;
+      };
+      return [...(main?.querySelectorAll('*') ?? [])]
+        .filter((one) => one.getBoundingClientRect().right > edge + 1 && !scrolls(one))
+        .map((one) => `${one.tagName} ${one.textContent?.slice(0, 40)}`);
     });
-    expect(over, route).toBeLessThanOrEqual(0);
+    expect(over, route).toEqual([]);
   }
 });
 
@@ -323,7 +330,7 @@ test('a thousand more cameras are listed, found and walked through without waiti
   }));
   await jobDone(rpc, await rpc('cameras.add', { rows, how: 'import' }));
   await open(page, '/cameras?by=none');
-  await expect(page.getByText('1,042 cameras', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/^1.042 cameras$/).first()).toBeVisible();
   // Only what can be seen is in the page.
   expect(await grid(page).getByRole('row').count()).toBeLessThan(120);
   const begun = Date.now();

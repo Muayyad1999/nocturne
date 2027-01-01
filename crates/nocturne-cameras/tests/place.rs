@@ -463,6 +463,23 @@ async fn a_switch_whose_type_nobody_knows_yet_is_asked_for_its_building_all_the_
     assert_eq!(rows[0]["name"], "SW-NEW");
     assert_eq!(rows[0]["what"], "switch");
     assert!(rows[0].get("read_at").is_none());
+    // And it is counted among those that could say where a camera hangs.
+    let list = net.rpc("cameras.list", json!({})).await;
+    assert_eq!(list["reading"]["of"], 1);
+}
+
+#[tokio::test]
+async fn without_a_switch_nobody_is_told_to_read_the_switches() {
+    let net = net();
+    net.camera(json!({"name": "Gate", "address": "192.0.2.14"}))
+        .await;
+    let list = net.rpc("cameras.list", json!({})).await;
+    let group = &list["coverage"]["groups"][0];
+    assert_eq!(
+        group["text"],
+        "1 has no place, because no switch here can say it"
+    );
+    assert_eq!(group["fix"][0]["label"], "Add the switches");
 }
 
 /// A lab is often a copy of the network, addresses and all.

@@ -277,8 +277,9 @@ fn found(row: &Value) -> Found {
     }
 }
 
-/// Who could say what hangs on it: whatever has a table of addresses, or a
-/// device type that reads one.
+/// Who could say what hangs on it: whatever has a table of addresses, a device
+/// type that reads one, or the word of somebody that it is a switch. What type
+/// that one is, is found out when it is first read.
 pub fn switches(app: &App, world: &World) -> AppResult<Vec<Switch>> {
     let read: HashMap<String, i64> = collect::latest_all(app, Table::MacTable)?
         .into_iter()
@@ -303,7 +304,8 @@ pub fn switches(app: &App, world: &World) -> AppResult<Vec<Switch>> {
         .filter(|row| Kind::of(&row.device).is_none())
         .filter(|row| {
             read.contains_key(&row.device.id)
-                || (row.device.transport != Transport::None && could(row))
+                || (row.device.transport != Transport::None
+                    && (row.device.role == "switch" || could(row)))
         })
         .map(|row| Switch {
             device_id: row.device.id.clone(),
