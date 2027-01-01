@@ -192,7 +192,10 @@ function LoginResult({
         <h4 className={styles.headline}>
           {result.ok ? 'Connected and logged in' : 'Could not connect'}
         </h4>
-        <span className={styles.elapsed}>{formatDuration(result.elapsed_ms)}</span>
+        {/* No time where the device was not tried. */}
+        {cause?.stage !== null && (
+          <span className={styles.elapsed}>{formatDuration(result.elapsed_ms)}</span>
+        )}
       </div>
 
       <ol className={styles.stages}>
