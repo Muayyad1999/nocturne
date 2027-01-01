@@ -160,6 +160,16 @@ impl Device {
             .is_some_and(|known| known.elsewhere.is_none())
     }
 
+    /// Why a service that is not there is not asked: the device has none, or
+    /// it named one somewhere else, which is another thing to look into.
+    pub(crate) fn lacks(&self, service: Service) -> Failure {
+        let known = self.contact.at(service);
+        match known.and_then(|known| known.elsewhere.clone()) {
+            Some(elsewhere) => Failure::Elsewhere(elsewhere),
+            None => Failure::NoService(service),
+        }
+    }
+
     fn place(&self, service: Service) -> Result<Address, Failure> {
         let reached = self.call.reached();
         match self.contact.at(service) {

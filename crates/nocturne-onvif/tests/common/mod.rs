@@ -104,6 +104,8 @@ pub struct State {
     /// What is added to our stopwatch and our clock.
     pub gone: Duration,
     pub answers: HashMap<Op, Said>,
+    /// A question for news is held as long as it may be.
+    pub holds: bool,
     script: Option<Script>,
     pub secrets: HashMap<String, String>,
     pub asked: Vec<Asked>,
@@ -131,6 +133,7 @@ impl Camera {
                 our_step: TimeDelta::zero(),
                 gone: Duration::ZERO,
                 answers: HashMap::new(),
+                holds: false,
                 script: None,
                 secrets: HashMap::new(),
                 asked: Vec::new(),
@@ -305,9 +308,14 @@ impl Call for Camera {
                 _ => reply(400, &[], fault("NotAuthorized", "Sender not authorized")),
             });
         }
-        if let Some(script) = &mut state.script
-            && let Some(said) = script(&asked)
+        let said = state.script.as_mut().and_then(|script| script(&asked));
+        if state.holds
+            && asked.op == Op::PullMessages
+            && let Some(wait) = asked.body().said("Timeout")
         {
+            state.gone += nocturne_onvif::read_lasting(wait).unwrap();
+        }
+        if let Some(said) = said {
             return said.map(|(status, body)| reply(status, &[], body));
         }
         match state.answers.get(&ask.op()) {

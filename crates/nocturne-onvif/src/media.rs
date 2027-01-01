@@ -525,7 +525,11 @@ impl Device {
         let older = op.twin().filter(|_| self.has(Service::Media));
         if !self.has(Service::Media2) {
             let Some(older) = older else {
-                return Err(Failure::NoService(op.service()));
+                let twin = op.twin().map_or(op.service(), Op::service);
+                return Err(match self.lacks(op.service()) {
+                    Failure::NoService(_) => self.lacks(twin),
+                    elsewhere => elsewhere,
+                });
             };
             let answer = self.answer(older, args, Purpose::Read).await?;
             return Ok((older, answer));

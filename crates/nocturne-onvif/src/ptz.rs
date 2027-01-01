@@ -536,7 +536,7 @@ impl Device {
     /// set up anew, so it may be kept.
     pub async fn dome(&self, number: u32) -> Result<Dome, Failure> {
         if !self.has(Service::Ptz) {
-            return Err(Failure::NoService(Service::Ptz));
+            return Err(self.lacks(Service::Ptz));
         }
         let lenses = self.lenses().await?;
         let source = lens(&lenses, number)?;
@@ -597,7 +597,7 @@ impl Device {
     /// The motor of a lens's focus.
     pub async fn focus_motor(&self, number: u32) -> Result<FocusMotor, Failure> {
         if !self.has(Service::Imaging) {
-            return Err(Failure::NoService(Service::Imaging));
+            return Err(self.lacks(Service::Imaging));
         }
         let lenses = self.lenses().await?;
         let source = &lens(&lenses, number)?.name;
