@@ -145,7 +145,7 @@ export interface PlacePage {
   state?: State;
   /** For a contact: the doors it stands at. */
   doors?: { ref: Ref; name: string; role: HeldContact['role'] }[];
-  /** The name it goes by is another record's, and also this many others'. */
+  /** Who says that it is there: whoever wrote it, or the inventory. */
   basis?: Basis;
   left_out?: LeftOut[];
 }

@@ -18,7 +18,7 @@ pub fn records(store: &Store) -> AppResult<Records> {
             conn.query_row("SELECT COALESCE(MAX(id), 0) FROM places_step", [], |row| {
                 row.get(0)
             })?;
-        let mut statement = conn.prepare("SELECT kind, id, rev, body FROM places_record")?;
+        let mut statement = conn.prepare("SELECT kind, id, rev, body, slot FROM places_record")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let (kind, id): (String, String) = (row.get(0)?, row.get(1)?);
@@ -44,7 +44,21 @@ pub fn records(store: &Store) -> AppResult<Records> {
                 }
                 Err(why) => {
                     tracing::warn!("{kind}:{id} cannot be read and is left as it is: {why}");
-                    records.cannot_read(format!("{kind}:{id}"), why);
+                    let of = format!("{kind}:{id}");
+                    if let Some(slot) = row.get::<_, Option<String>>(4)? {
+                        records.holds(&of, slot);
+                    }
+                    records.cannot_read(of, why);
+                }
+            }
+        }
+        if !records.unreadable().is_empty() {
+            let mut statement = conn.prepare("SELECT socket, cable FROM places_end")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let (socket, cable): (String, String) = (row.get(0)?, row.get(1)?);
+                if records.unreadable().contains_key(&cable) {
+                    records.holds(&cable, socket);
                 }
             }
         }

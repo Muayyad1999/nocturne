@@ -36,7 +36,7 @@ use crate::settings::PlacesSettings;
 
 pub use end::{Contradiction, at_the_end, retire_and_give};
 pub use merge::SecretMove;
-pub(crate) use names::{any_of, one_named, refused};
+pub(crate) use names::{any_of, not_there, one_named, refused};
 pub use title::{field_words, fields_that_differ, is_a_person, title_of};
 
 pub fn init(_builder: &mut AppBuilder) {}

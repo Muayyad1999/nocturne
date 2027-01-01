@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::redact::ChatRedactor;
 use crate::shape;
+use crate::turn::TurnState;
 use crate::view::{UiBlock, UiMessage, UiRole};
 
 pub const CHATS: &str = "ai_chats";
@@ -123,12 +124,19 @@ pub fn list(app: &App, limit: usize) -> AppResult<Vec<Chat>> {
 
 // ------------------------------------------------------------ UI messages
 
+/// The readable history, oldest first: by the ids, which count the messages.
+/// The store's own order is the time each was written, and a clock that is
+/// set back in the middle of a conversation puts a new question above the
+/// answers before it. A screen takes the last message for the one being
+/// answered.
 pub fn ui_messages(app: &App, chat_id: &str) -> AppResult<Vec<UiMessage>> {
-    app.store().list(&ui_collection(chat_id))
+    let mut messages: Vec<UiMessage> = app.store().list(&ui_collection(chat_id))?;
+    messages.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(messages)
 }
 
-/// Append a message to the readable history. Ids are ordinals, so the store's
-/// own ordering is the conversation's.
+/// Append a message to the readable history. Its id is its place in there
+/// (see [`ui_messages`]).
 pub fn append_ui(app: &App, chat: &mut Chat, message: UiMessage) -> AppResult<UiMessage> {
     let collection = ui_collection(&chat.id);
     let index = app.store().count(&collection)?;
@@ -321,6 +329,26 @@ pub fn repair_interrupted(app: &App) -> AppResult<()> {
         let Some(turn_id) = chat.pending_turn.take() else {
             continue;
         };
+        // An answer is stored just before the chat that counts it. A turn that
+        // got that far was not interrupted. A history that cannot be read (a
+        // newer version wrote it) does not say so, and must not keep the
+        // chats after this one from being looked at.
+        match ui_messages(app, &chat.id) {
+            Ok(messages)
+                if messages.last().is_some_and(|last| {
+                    last.role == UiRole::Assistant && last.turn_id == turn_id
+                }) =>
+            {
+                chat.messages = messages.len();
+                save(app, &chat)?;
+                continue;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                // Not in the error's own words: they can quote what was said.
+                tracing::warn!(code = err.code, chat = %chat.id, "the history of a chat cannot be read");
+            }
+        }
         append_ui(
             app,
             &mut chat,
@@ -416,10 +444,20 @@ pub fn register(builder: &mut AppBuilder) {
     );
 
     router.add("ai.chats.get", |app: App, params: IdParams| async move {
+        // The number first, and the questions last. A screen takes the
+        // answer as what stood at that number and adds the events after it.
+        // A question asked while this runs is then in the answer, or in an
+        // event above the number, or in both; read the other way round it
+        // could be in neither.
+        let seq = peek_seq(&app, &params.id);
         let chat = get(&app, &params.id)?;
         let messages = ui_messages(&app, &params.id)?;
-        let seq = peek_seq(&app, &params.id).max(chat.seq);
-        Ok(json!({"chat": chat, "messages": messages, "seq": seq}))
+        let questions = match &chat.pending_turn {
+            Some(turn) => app.state::<TurnState>().questions(&params.id, turn),
+            None => Vec::new(),
+        };
+        let seq = seq.max(chat.seq);
+        Ok(json!({"chat": chat, "messages": messages, "seq": seq, "approvals": questions}))
     });
 
     router.add(

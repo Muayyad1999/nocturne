@@ -17,7 +17,8 @@ use nocturne_app::jobs::{self, JobCtx, JobSpec};
 use nocturne_app::model::Device;
 use nocturne_app::util::new_id;
 use nocturne_app::{App, AppBuilder, inventory, profiles};
-use nocturne_drivers::policy::CommandClass;
+use nocturne_drivers::policy::{Classification, CommandClass};
+use nocturne_drivers::profile::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -365,10 +366,7 @@ pub fn open_run(app: &App, fan: &Fanout, job_id: &str, devices: usize) -> Run {
 
 /// The device type a command will be classified against, when one is known in
 /// advance. `None` means nothing says what the device is until it answers.
-pub fn known_platform(
-    app: &App,
-    device: &Device,
-) -> Option<Arc<nocturne_drivers::profile::Platform>> {
+pub fn known_platform(app: &App, device: &Device) -> Option<Arc<Platform>> {
     if !device.profile.is_empty() {
         return profiles::platform(app, &device.profile).ok();
     }
@@ -378,39 +376,80 @@ pub fn known_platform(
         .and_then(|id| profiles::registry(app).get(&id))
 }
 
+/// A command that is not a read on a device it is meant for.
+struct Refused<'a> {
+    device: &'a Device,
+    platform: Arc<Platform>,
+    command: &'a str,
+    verdict: Classification,
+}
+
+/// Every such command of a run, device by device.
+fn refusals<'a>(
+    app: &'a App,
+    sends: &'a [(&'a Device, &'a [String])],
+) -> impl Iterator<Item = Refused<'a>> {
+    sends
+        .iter()
+        .filter_map(|(device, commands)| Some((device, commands, known_platform(app, device)?)))
+        .flat_map(|(device, commands, platform)| {
+            commands.iter().filter_map(move |command| {
+                let command = command.trim();
+                let verdict = platform.policy().classify(command);
+                (verdict.class != CommandClass::ReadOnly).then(|| Refused {
+                    device,
+                    platform: platform.clone(),
+                    command,
+                    verdict,
+                })
+            })
+        })
+}
+
 /// Refuse the whole run up front if any command is a change on any target.
+/// `sends` is what each device would be sent.
 ///
 /// `Cli::read` refuses it again on the wire — this is default-deny twice over,
 /// so that nothing is sent to device 1 before device 40 is found to be the one
 /// where `clear counters` is not a read.
-pub fn check_read_only(app: &App, devices: &[Device], commands: &[String]) -> AppResult<()> {
-    for device in devices {
-        let Some(platform) = known_platform(app, device) else {
-            continue;
-        };
-        for command in commands {
-            let verdict = platform.policy().classify(command.trim());
-            if verdict.class != CommandClass::ReadOnly {
-                return Err(AppError::forbidden(format!(
-                    "`{}` is not a read-only command on {} ({}), which is what `{}` is. \
-                     Nothing was sent. Commands that change a device go through a change, \
-                     where they are reviewed, backed up and can be rolled back.",
-                    command.trim(),
-                    platform.profile.name,
-                    verdict.reason,
-                    device.name,
-                ))
-                .with_details(json!({
-                    "command": command.trim(),
-                    "device_id": device.id,
-                    "device": device.name,
-                    "class": verdict.class,
-                    "reason": verdict.reason,
-                })));
-            }
-        }
-    }
-    Ok(())
+pub fn check_read_only(app: &App, sends: &[(&Device, &[String])]) -> AppResult<()> {
+    let Some(first) = refusals(app, sends).next() else {
+        return Ok(());
+    };
+    // To a switch in the same run a radio survey is merely not a read, and
+    // what is not a read goes through a change. A survey does not, so the
+    // radio's words are given, whichever of the two devices comes first.
+    let Refused {
+        device,
+        platform,
+        command,
+        verdict,
+    } = refusals(app, sends)
+        .find(|other| {
+            other.command == first.command && other.verdict.class == CommandClass::Disruptive
+        })
+        .unwrap_or(first);
+    let refusal = if verdict.class == CommandClass::Disruptive {
+        // Its reason says where such a command is run from.
+        format!(
+            "On {}, which is what `{}` is, {}. Nothing was sent.",
+            platform.profile.name, device.name, verdict.reason,
+        )
+    } else {
+        format!(
+            "`{command}` is not a read-only command on {} ({}), which is what `{}` is. \
+             Nothing was sent. Commands that change a device go through a change, \
+             where they are reviewed, backed up and can be rolled back.",
+            platform.profile.name, verdict.reason, device.name,
+        )
+    };
+    Err(AppError::forbidden(refusal).with_details(json!({
+        "command": command,
+        "device_id": device.id,
+        "device": device.name,
+        "class": verdict.class,
+        "reason": verdict.reason,
+    })))
 }
 
 fn cap(output: String, limit: usize) -> (String, bool) {
@@ -614,7 +653,11 @@ pub fn start_command_run(app: &App, params: RunParams) -> AppResult<Value> {
         )));
     }
     let devices = select::resolve(app, &params.select)?;
-    check_read_only(app, &devices, &commands)?;
+    let sends: Vec<(&Device, &[String])> = devices
+        .iter()
+        .map(|device| (device, commands.as_slice()))
+        .collect();
+    check_read_only(app, &sends)?;
 
     let name = params
         .name

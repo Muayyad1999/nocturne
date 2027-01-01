@@ -493,6 +493,7 @@ impl Erase {
                     self.in_json(body);
                 }
                 self.quote_in(body);
+                self.site_in(body);
             }
         }
         for why in &mut detail.whys {
@@ -505,6 +506,11 @@ impl Erase {
             detail.answer = serde_json::from_value(value).ok();
         }
         if self.what == What::Name {
+            // The Site of what stood in it was filled with its name.
+            for write in &mut detail.sites {
+                write.before = self.all_out(&write.before);
+                write.after = self.all_out(&write.after);
+            }
             for (of, name) in &mut detail.names {
                 *name = if *of == self.of {
                     self.instead.clone()
@@ -631,6 +637,15 @@ impl Erase {
             .is_some_and(|quote| self.is_in(quote));
         if has_it {
             src.remove("quote");
+        }
+    }
+
+    /// What a device's record remembers of the Site that was written for it.
+    fn site_in(&self, body: &mut Value) {
+        if self.what == What::Name
+            && let Some(Value::String(site)) = body.get_mut("site")
+        {
+            *site = self.all_out(site);
         }
     }
 
