@@ -213,7 +213,7 @@ nothing here touches a device.
 | `isp.payment.settle` | `{id? \| customer_id?, currency?, settles?, amount?, conversion?, dry_run?}` | `{dry_run, customer_id, payments, split, on_account, left, pays_all, warnings}`: money that stands on account, of one receipt or of all a customer has in one currency, set against their bills — the oldest first when none is named |
 | `isp.payment.take_back` | `{id, settlement_id?, reason}` | `{payment, settlements, invoices}`: what was set against a bill, or all of it, stands on account again. The reason is required and kept with the settlement |
 | `isp.payment.void` | `{id, reason}` | the void payment, and with it everything it had settled; it is never deleted. The payment a kept deposit became, voided, is a deposit that is held again |
-| `isp.deposits` | `{customer_id?, state?, limit?, cursor?}` | the deposits, newest first; `state` is `held`, `given_back`, `kept` or `void` |
+| `isp.deposits` | `{customer_id?, state?, since?, until?, limit?, cursor?}` | the deposits, newest first; `since` and `until` are of the day they were taken; `state` is `held`, `given_back`, `kept` or `void` |
 | `isp.deposit.take` | `{customer_id, amount, held_for?, method, reference?, taken_by?, note?, at?, date_confirmed?}` | the deposit, with its number |
 | `isp.deposit.give_back` | `{id, at?, by?, note?, date_confirmed?}` | the deposit, given back: when, and by whom |
 | `isp.deposit.keep` | `{id, reason, at?, date_confirmed?}` | `{deposit, payment}`: it is ours from now on, and stands on their account |
@@ -845,7 +845,12 @@ test reads the schema back to keep it that way. TypeScript:
     dialog asks once: "This computer's clock says 3 March 2031. The last
     entry is of 1 January 2027. Is that right?" A date somebody typed is
     theirs and asks nothing. Books with nothing in them have nothing to hold
-    the clock against.
+    the clock against. But no money changed hands on a day that is still to
+    come, and no credit note was written then: a payment, a credit note and
+    either end of a deposit with such a day are refused (`invalid`), confirmed
+    or not, because a slip of the keyboard would begin the numbers of 2062.
+    The refusal names today as this computer has it, which shows a clock that
+    stands in the past; any hour of today is today.
 31. **Arrears are a list to work through.** Whoever rings forty people needs
     the telephone number in the row, and must not ring again tomorrow
     somebody who said Thursday. So a promise is a day, with what they said,
@@ -856,15 +861,20 @@ test reads the schema back to keep it that way. TypeScript:
     it was about those bills. In the interface the list is filtered by tower,
     by what is overdue and by words, and can be saved as a file (CSV, amounts
     as plain figures with the currency in a column of its own, because a
-    spreadsheet adds up a column).
+    spreadsheet adds up a column, and telephone numbers set apart by blanks,
+    because it drops the nought of `07701234567`).
 32. **What is charged once waits for the next bill.** An installation is
     agreed when a plan is sold, and the bill comes at the end of the month.
     `next_bill` on a customer holds such charges, copied from the price list
-    or typed. The next draft of theirs that charges for anything takes them — one
-    written for them, or a run — and each is on one bill: a
+    or typed. The next bill for their plans takes them, one
+    drafted for them or one of a run, and so does a draft that names nothing
+    (`allow_empty`), which the dialog then offers as what waits. A bill for a
+    single charge that is named takes that one only. Each is on one bill: a
     line says which charge it was (`charge_id`), and a charge that is on a
     bill which is not void waits no longer. Voided, it waits again. A preview
-    shows them and takes nothing.
+    shows them and takes nothing. Somebody without a plan, or who pays by the
+    year, gets no bill from this month's run, so the run names whoever has a
+    charge that waits on and is not billed by it (`warnings`).
 33. **An amount is read the way people write it, and shown as it was read.**
     `50,000`, `50 000`, `50.000` of a currency with no hundredths, `٥٠٬٠٠٠`
     and the same with its currency behind it are fifty thousand. What was

@@ -4,12 +4,13 @@
  * It begins with a byte order mark, or a spreadsheet on Windows reads every
  * Arabic name as noise. And a cell somebody typed is a word and never a
  * formula: one that begins like a formula gets an apostrophe in front, except
- * for a telephone number, which begins with a plus and computes nothing.
+ * for a telephone number that begins with a plus. One set apart by blanks
+ * computes nothing (`phoneCell` in `worklist.ts` writes them so).
  */
 
 const FORMULA = /^[=+\-@\t\r]/;
 const TO_QUOTE = /[",\r\n]/;
-const PHONE = /^\+[\d\s()./-]+$/;
+const PHONE = /^\+\d+(?: \d+)*$/;
 
 function cell(value: string | number | null): string {
   const text = value === null ? '' : String(value);

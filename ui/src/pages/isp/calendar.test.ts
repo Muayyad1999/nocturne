@@ -10,6 +10,7 @@ import {
   monthOf,
   monthQuery,
   monthWindow,
+  notYet,
   offsetChoices,
   offsetName,
   periodInMonth,
@@ -277,5 +278,16 @@ describe('the time of day on the business’s clock', () => {
     expect(timeText(at, BAGHDAD)).toBe('00:05:09');
     expect(timeText(at, null)).toBe('—');
     expect(dayTimeText(at, BAGHDAD)).toBe('2026-11-23 00:05:09');
+  });
+});
+
+describe('a day money changed hands on', () => {
+  it('may be today and not tomorrow, by the calendar of the business', () => {
+    // 23:30 in Baghdad on the 1st, when it is still 20:30 in UTC.
+    const now = Date.UTC(2027, 0, 1, 20, 30);
+    expect(notYet(dayStart('2027-01-01', BAGHDAD), now)).toBeUndefined();
+    expect(notYet(dayStart('2027-01-02', BAGHDAD), now)).toBe('That day is still to come.');
+    expect(notYet(dayStart('2062-01-01', BAGHDAD), now)).toBe('That day is still to come.');
+    expect(notYet(null, now)).toBeUndefined();
   });
 });

@@ -6,6 +6,7 @@ import {
   EVERYBODY,
   holdsOnAccount,
   NO_TOWER,
+  phoneCell,
   promiseWords,
   towersOf,
   workCsv,
@@ -104,6 +105,18 @@ describe('the list as a file', () => {
       'كاوە عەلی,A-017,Active,+964 770 123 4567,Salim Street 4,Goizha,IQD,75000,50000,12,3,2026-12-24,after the salary,3000 IQD; 2.50 USD,50000 IQD',
     );
     expect(rest).toEqual(['']);
+  });
+
+  it('writes a telephone number so that a spreadsheet keeps it', () => {
+    // Each was read back from the file by a spreadsheet: as the left side is
+    // typed, the nought was lost or a sum was worked out.
+    expect(phoneCell('07701234567')).toBe('0770 123 4567');
+    expect(phoneCell('+9647701234567')).toBe('+964 770 123 4567');
+    expect(phoneCell('+964-770-123-4567')).toBe('+964 770 123 4567');
+    expect(phoneCell('(0770) 123-4567')).toBe('0770 123 4567');
+    expect(phoneCell('0770 123 4567')).toBe('0770 123 4567');
+    for (const remark of ['', 'ask Hana, 0770', '-', '=1+2']) expect(phoneCell(remark)).toBe(remark);
+    expect(workCsv([row({ phone: '07701234567' })])).toContain(',0770 123 4567,');
   });
 
   it('keeps a name a name, whatever it begins with', () => {

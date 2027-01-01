@@ -860,3 +860,89 @@ async fn two_desks_at_once_do_not_pay_one_bill_twice() {
         );
     }
 }
+
+/// A sum and the list behind it are of the same payments, in any alphabet.
+#[tokio::test]
+async fn every_sum_of_the_day_finds_its_payments_again() {
+    let isp = Isp::start(false, &[]).await;
+    let kawa = isp.customer("Kawa Market", "IQD", json!({})).await;
+    for (method, by, minor) in [
+        ("Cash", "Şêrko", 1_000),
+        ("cash", "şêrko", 2_000),
+        ("Éspèces", "SARA", 4_000),
+        ("éspèces", "Sara", 8_000),
+        ("نەختی", "", 16_000),
+    ] {
+        isp.ok(
+            "isp.payment.record",
+            json!({"customer_id": kawa, "amount": iqd(minor), "method": method, "taken_by": by}),
+        )
+        .await;
+    }
+    let all = isp.ok("isp.payments.totals", json!({})).await;
+    for (sums, filter) in [("by_method", "method"), ("by_person", "taken_by")] {
+        let mut whole = 0;
+        for row in list(&all[sums]) {
+            let sum = row["received"][0]["minor"].as_i64().expect("a sum");
+            whole += sum;
+            if row["name"] == json!("") {
+                continue;
+            }
+            let found: i64 = list(&isp.ok("isp.payments", json!({filter: row["name"]})).await)
+                .iter()
+                .map(|payment| payment["amount"]["minor"].as_i64().expect("an amount"))
+                .sum();
+            assert_eq!(found, sum, "{sums}: {row}");
+        }
+        assert_eq!(whole, 31_000, "{sums}: {all:#}");
+    }
+}
+
+/// What is left of a receipt when a part of it was taken off already.
+#[tokio::test]
+async fn voiding_a_receipt_after_a_part_was_taken_back_leaves_every_bill_owed() {
+    let isp = Isp::start(false, &[]).await;
+    let kawa = isp.customer("Kawa Market", "IQD", json!({})).await;
+    let first = bill(&isp, &kawa, iqd(35_000), 60).await;
+    let second = bill(&isp, &kawa, iqd(35_000), 30).await;
+    let receipt = isp
+        .ok(
+            "isp.payment.record",
+            json!({"customer_id": kawa, "amount": iqd(70_000), "method": "cash",
+                   "settles": "oldest_first"}),
+        )
+        .await["payment"]
+        .clone();
+    isp.ok(
+        "isp.payment.take_back",
+        json!({"id": receipt["settles"][0]["id"], "reason": "the other month was meant"}),
+    )
+    .await;
+    assert_eq!(owed(&isp, &first).await, 35_000);
+    assert_eq!(owed(&isp, &second).await, 0);
+    isp.ok(
+        "isp.payment.void",
+        json!({"id": receipt["id"], "reason": "the note was false"}),
+    )
+    .await;
+    assert_eq!(owed(&isp, &first).await, 35_000);
+    assert_eq!(owed(&isp, &second).await, 35_000);
+    assert!(on_account(&isp, &kawa).await.is_empty());
+    for (method, params) in [
+        (
+            "isp.payment.void",
+            json!({"id": receipt["id"], "reason": "x"}),
+        ),
+        (
+            "isp.payment.settle",
+            json!({"id": receipt["id"], "settles": "oldest_first"}),
+        ),
+        (
+            "isp.payment.take_back",
+            json!({"id": receipt["settles"][1]["id"], "reason": "x"}),
+        ),
+    ] {
+        let err = isp.err(method, params).await;
+        assert_eq!(err.code, "conflict", "{method}: {}", err.message);
+    }
+}

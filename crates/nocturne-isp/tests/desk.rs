@@ -748,3 +748,121 @@ async fn the_first_paper_of_new_books_is_not_asked_about() {
     )
     .await;
 }
+
+/// The number on a receipt is counted in its year, and is never given again:
+/// a slip that makes 2026 into 2062 would begin that year's numbers.
+#[tokio::test]
+async fn money_is_not_dated_on_a_day_that_has_not_come() {
+    let isp = Isp::start(false, &[]).await;
+    let kawa = isp.customer("Kawa Market", "IQD", json!({})).await;
+    let take = json!({"customer_id": kawa, "amount": iqd(50_000), "method": "cash"});
+    let deposit = isp.ok("isp.deposit.take", take.clone()).await["id"].clone();
+    let papers = [
+        (
+            "isp.payment.record",
+            json!({"customer_id": kawa, "method": "cash", "amount": iqd(5_000)}),
+        ),
+        (
+            "isp.payment.record",
+            json!({"customer_id": kawa, "method": "cash", "amount": iqd(5_000),
+                   "dry_run": true}),
+        ),
+        (
+            "isp.credit.issue",
+            json!({"customer_id": kawa, "reason": "a day without service",
+                   "amount": iqd(1_000)}),
+        ),
+        ("isp.deposit.take", take),
+        ("isp.deposit.give_back", json!({"id": deposit})),
+        (
+            "isp.deposit.keep",
+            json!({"id": deposit, "reason": "the router never came back"}),
+        ),
+    ];
+    let written = isp.audit().len();
+    for days in [1, 36 * 365] {
+        for (method, params) in &papers {
+            let mut params = params.clone();
+            params["at"] = json!(now() + days * DAY_MS);
+            // Said to be right, it is still a day that has not come.
+            params["date_confirmed"] = json!(true);
+            let err = isp.err(method, params).await;
+            assert_eq!(err.code, "invalid", "{method}: {}", err.message);
+            assert!(
+                err.message.contains(&day(days)) && err.message.contains(&day(0)),
+                "{method} names both days: {}",
+                err.message
+            );
+        }
+    }
+    assert_eq!(isp.audit().len(), written, "nothing was written");
+    let held = isp.ok("isp.deposits", json!({})).await;
+    assert_eq!(list(&held).len(), 1, "{held}");
+    assert_eq!(held[0]["state"], json!("held"));
+    // Any moment of today is today, before it has struck or after.
+    let midnight = now() - now().rem_euclid(DAY_MS);
+    for at in [midnight, midnight + DAY_MS - 1] {
+        // The midnight between the two lines above is the one way this fails.
+        let (method, mut params) = papers[0].clone();
+        params["at"] = json!(at);
+        isp.ok(method, params).await;
+    }
+}
+
+/// A charge waits for a bill, and somebody without a plan gets none from a
+/// run: whoever bills the month is told, or nobody ever asks for the money.
+#[tokio::test]
+async fn a_run_names_whose_single_charges_it_leaves_waiting() {
+    let isp = Isp::start(false, &[]).await;
+    let plan = isp
+        .tariff("Home 50", 50, "flat", 35_000, "IQD", "monthly")
+        .await;
+    let billed = isp.customer("Billed Here", "IQD", json!({})).await;
+    isp.subscribe(&billed, &plan, Some(START_OF_2025)).await;
+    let planless = isp.customer("كاوە عەلی", "IQD", json!({})).await;
+    for who in [&billed, &planless] {
+        isp.ok(
+            "isp.next_bill.add",
+            json!({"customer_id": who, "description": "Visit", "amount": iqd(10_000)}),
+        )
+        .await;
+    }
+    let said = |run: &Value| {
+        list(&run["warnings"])
+            .iter()
+            .filter_map(|one| one.as_str().map(str::to_string))
+            .filter(|one| one.contains("waits for a next bill"))
+            .collect::<Vec<_>>()
+    };
+    let month = json!({"month": "2025-10"});
+    for params in [
+        month.clone(),
+        json!({"month": "2025-10", "dry_run": false}),
+        // By name, the one who was asked about.
+        json!({"month": "2025-11", "customer_ids": [planless]}),
+    ] {
+        let run = isp.ok("isp.invoice.run", params).await;
+        let words = said(&run);
+        assert_eq!(words.len(), 1, "{run:#}");
+        assert!(
+            words[0].contains("1 customer") && words[0].contains("كاوە عەلی"),
+            "{words:?}"
+        );
+        assert!(!words[0].contains("Billed Here"), "{words:?}");
+    }
+    // Of the others, a run by name says nothing.
+    let other = isp
+        .ok(
+            "isp.invoice.run",
+            json!({"month": "2025-11", "customer_ids": [billed]}),
+        )
+        .await;
+    assert!(said(&other).is_empty(), "{other:#}");
+    // On a bill of its own, it waits no longer.
+    isp.ok(
+        "isp.invoice.draft",
+        json!({"customer_id": planless, "allow_empty": true}),
+    )
+    .await;
+    assert!(said(&isp.ok("isp.invoice.run", month).await).is_empty());
+}

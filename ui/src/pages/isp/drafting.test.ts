@@ -162,6 +162,16 @@ describe('what a bill for one customer can be for', () => {
       expect(values(standing).slice(-3)).toEqual([DAYS, CHARGE, EMPTY_DRAFT]);
     }
   });
+
+  it('does not call a draft empty that takes what waits for the next bill', () => {
+    const last = (waiting: number) => draftChoices(billing([]), waiting).at(-1);
+    expect(last(0)?.label).toBe('An empty draft');
+    expect(last(2)).toMatchObject({
+      value: EMPTY_DRAFT,
+      label: 'What waits for their next bill',
+      description: expect.stringContaining('2 single charges') as string,
+    });
+  });
 });
 
 describe('what is chosen when the dialog opens', () => {

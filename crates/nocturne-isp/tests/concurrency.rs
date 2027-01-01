@@ -624,3 +624,71 @@ async fn a_customer_cannot_be_deleted_while_their_first_invoice_is_being_drafted
         );
     }
 }
+
+/// A deposit ends one way. Given back at one desk and kept at another, it
+/// would be cash out of the drawer and money on account at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deposit_given_back_and_kept_at_once_ends_one_way() {
+    let isp = Isp::start(false, &[]).await;
+    let amount = json!({"currency": "IQD", "minor": 50_000});
+    let customer = isp.customer("Kawa Market", "IQD", json!({})).await;
+    for round in 0..ROUNDS {
+        let id = isp
+            .ok(
+                "isp.deposit.take",
+                json!({"customer_id": customer, "amount": amount, "method": "cash"}),
+            )
+            .await["id"]
+            .clone();
+        let results = at_once(
+            &isp,
+            vec![
+                ("isp.deposit.give_back", json!({"id": id})),
+                ("isp.deposit.keep", json!({"id": id, "reason": "broken"})),
+                ("isp.deposit.keep", json!({"id": id, "reason": "broken"})),
+            ],
+        )
+        .await;
+        assert_eq!(succeeded(&results).len(), 1, "round {round}: {results:?}");
+        assert_eq!(refusals(&results), ["conflict"; 2], "round {round}");
+    }
+    // As many payments as deposits that were kept, and no more.
+    let deposits = isp.ok("isp.deposits", json!({"limit": 200})).await;
+    let kept = list(&deposits)
+        .iter()
+        .filter(|deposit| deposit["state"] == json!("kept"))
+        .count();
+    let payments = isp.ok("isp.payments", json!({"limit": 200})).await;
+    assert_eq!(list(&payments).len(), kept);
+}
+
+/// What is agreed once is charged once, whoever drafts first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_single_charge_is_on_one_of_two_drafts_made_at_once() {
+    let isp = Isp::start(false, &[]).await;
+    for round in 0..ROUNDS {
+        let customer = isp
+            .customer(&format!("Customer {round}"), "IQD", json!({}))
+            .await;
+        isp.ok(
+            "isp.next_bill.add",
+            json!({"customer_id": customer, "description": "Router",
+                   "amount": {"currency": "IQD", "minor": 60_000}}),
+        )
+        .await;
+        let draft = json!({"customer_id": customer, "allow_empty": true});
+        let results = at_once(
+            &isp,
+            vec![
+                ("isp.invoice.draft", draft.clone()),
+                ("isp.invoice.draft", draft),
+            ],
+        )
+        .await;
+        let charged: i64 = succeeded(&results)
+            .iter()
+            .filter_map(|drafted| drafted["invoice"]["total"]["minor"].as_i64())
+            .sum();
+        assert_eq!(charged, 60_000, "round {round}: {results:?}");
+    }
+}
