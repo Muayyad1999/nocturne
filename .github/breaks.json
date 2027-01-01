@@ -1,0 +1,93 @@
+[
+ {
+  "name": "a reply the program tells of is thrown away",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "    program.await.map_err(|_| unclear)",
+  "new": "    let _ = program.await;\n    Err(unclear)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "silence with an address in the buffer is a report",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "if by.is_some() && status != TIMED_OUT {",
+  "new": "if by.is_some() {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a general failure is final",
+  "file": "crates/nocturne-netprobe/src/ping/answer.rs",
+  "old": "return EchoError::Unclear(refused),",
+  "new": "return refused.into(),",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the socket is not told the time to live",
+  "file": "crates/nocturne-netprobe/src/ping/socket.rs",
+  "old": "Family::V4 => socket.set_ttl_v4(u32::from(ttl)),",
+  "new": "Family::V4 => socket.set_ttl_v4(u32::from(ttl).max(64)),",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the socket sends from any address",
+  "file": "crates/nocturne-netprobe/src/ping/socket.rs",
+  "old": ".bind(&SocketAddr::new(source, 0).into())",
+  "new": ".bind(&SocketAddr::new(if source.is_ipv4() { IpAddr::from([0, 0, 0, 0]) } else { source }, 0).into())",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "what would pass is lost on the way from the kernel",
+  "file": "crates/nocturne-netprobe/src/ping/socket.rs",
+  "old": "icmp::error_sentence(Family::V4, error.icmp_type, error.icmp_code, error.info)",
+  "new": "icmp::error_sentence(Family::V4, error.icmp_type, error.icmp_code, 0)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "a source that leads nowhere is a bare error of the system",
+  "file": "crates/nocturne-netprobe/src/ping/route.rs",
+  "old": "if source.is_some()\n                && matches!(",
+  "new": "if source.is_none()\n                && matches!(",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "any address is taken for a source",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "options.source.filter(|source| !source.is_unspecified())",
+  "new": "options.source",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "the program's late reply counts",
+  "file": "crates/nocturne-netprobe/src/ping/system.rs",
+  "old": "if rtt_ms > echo.timeout.as_secs_f64() * 1000.0 =>",
+  "new": "if rtt_ms > echo.timeout.as_secs_f64() * 1_000_000.0 =>",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "an echo every IPv6 network carries is called too big",
+  "file": "crates/nocturne-netprobe/src/ping/icmp.rs",
+  "old": "IPV6_HEADER + ECHO_HEADER + payload > 1280",
+  "new": "IPV6_HEADER + ECHO_HEADER + payload >= 1280",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::"
+ },
+ {
+  "name": "monitoring calls the echo call a raw socket",
+  "file": "crates/nocturne-monitor/src/probe.rs",
+  "old": "ping::Method::IcmpHelper => \"icmp_helper\",",
+  "new": "ping::Method::IcmpHelper => \"icmp_raw\",",
+  "test": "cargo test -p nocturne-monitor --lib -- probe::"
+ },
+ {
+  "name": "the echo call of Windows is reported as a problem",
+  "file": "crates/nocturne-monitor/src/status.rs",
+  "old": "if ping_method == \"system_command\" {",
+  "new": "if ping_method != \"icmp_datagram\" {",
+  "test": "cargo test -p nocturne-monitor --lib -- polling::"
+ },
+ {
+  "name": "sysctl for a person on Windows",
+  "file": "crates/nocturne-monitor/src/status.rs",
+  "old": "    if windows {\n        \"Windows refuses",
+  "new": "    if !windows {\n        \"Windows refuses",
+  "test": "cargo test -p nocturne-monitor --lib -- status::"
+ }
+]
