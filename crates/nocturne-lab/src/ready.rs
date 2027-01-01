@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use nocturne_app::collect::{self, ProblemCode};
 use nocturne_app::connect::{self, Cli, CliOptions};
-use nocturne_app::jobs::{self, JobCtx, JobSpec, JobState};
+use nocturne_app::jobs::{self, Job, JobCtx, JobSpec, JobState};
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_drivers::model::Kind;
@@ -315,11 +315,26 @@ pub async fn back_up(
         }
         job = jobs::wait(app, &job_id) => job?,
     };
-    if job.state != JobState::Succeeded {
-        return none_of_them(job.error.as_deref().unwrap_or("the backup was cancelled"));
-    }
-    let result = job.result.unwrap_or(Value::Null);
+    Ok(Some(not_backed_up(device_ids, &job)))
+}
+
+/// The devices a finished `config.backup` did not keep a configuration of,
+/// with the reason of each. What the job says about a device counts however
+/// the job ended: one that worked for none ends as failed, and still has the
+/// reason of every device in its result.
+fn not_backed_up(device_ids: &[String], job: &Job) -> BTreeMap<String, String> {
     let mut failed = BTreeMap::new();
+    let told_of_all = match job.state {
+        JobState::Succeeded => true,
+        JobState::Failed => job.result.is_some(),
+        _ => false,
+    };
+    if !told_of_all {
+        // Of a device it does not name nobody knows that it was backed up.
+        let why = job.error.as_deref().unwrap_or("the backup was cancelled");
+        failed.extend(device_ids.iter().map(|id| (id.clone(), why.to_string())));
+    }
+    let result = job.result.as_ref().unwrap_or(&Value::Null);
     for (list, why) in [("failed", "error"), ("skipped", "reason")] {
         for row in result[list].as_array().into_iter().flatten() {
             if let Some(id) = row["device_id"].as_str() {
@@ -328,7 +343,7 @@ pub async fn back_up(
             }
         }
     }
-    Ok(Some(failed))
+    failed
 }
 
 /// The device's name for a sentence, or the id when it is gone.
@@ -478,4 +493,55 @@ pub fn remember_opened(app: &App, lab_id: &str, readings: &[Reading]) -> AppResu
     })?;
     runtime::publish_changed(app, lab_id, "updated");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_that_failed_for_every_device_still_says_why_for_each() {
+        let ids = ["core", "access", "edge"].map(String::from);
+        let ended = |state, error: Option<&str>, result: Option<Value>| {
+            let job = Job {
+                state,
+                error: error.map(str::to_string),
+                result,
+                ..Job::default()
+            };
+            let failed = not_backed_up(&ids, &job);
+            ids.clone()
+                .map(|id| failed.get(&id).cloned().unwrap_or_default())
+        };
+        let rows = json!({
+            "failed": [{"device_id": "core", "error": "it did not answer"},
+                       {"device_id": "access", "error": "it refused the login"}],
+            "skipped": [{"device_id": "edge", "reason": "monitored only"}],
+        });
+        let each = [
+            "it did not answer",
+            "it refused the login",
+            "monitored only",
+        ];
+        let all_failed = ended(JobState::Failed, Some("all 3 failed"), Some(rows.clone()));
+        assert_eq!(all_failed, each);
+        assert_eq!(ended(JobState::Succeeded, None, Some(rows)), each);
+
+        // A device the result does not name was backed up, unless the job was
+        // ended before it came to it.
+        let one = json!({"failed": [{"device_id": "core", "error": "it did not answer"}]});
+        assert_eq!(
+            ended(JobState::Succeeded, None, Some(one.clone())),
+            ["it did not answer", "", ""]
+        );
+        let cancelled = "the backup was cancelled";
+        assert_eq!(
+            ended(JobState::Cancelled, None, Some(one)),
+            ["it did not answer", cancelled, cancelled]
+        );
+        assert_eq!(
+            ended(JobState::Failed, Some("the disk is full"), None),
+            ["the disk is full"; 3]
+        );
+    }
 }
