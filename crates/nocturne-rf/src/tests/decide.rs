@@ -6,9 +6,9 @@ use super::fixtures::{
     master_only, mbps, network, radio, scan, scored, share, slave_only, usage,
 };
 use crate::{
-    Candidate, Channel, Class, Coupling, Decision, End, EngineInput, EvidenceSurvey, FindingKind,
-    LinkInput, NeedInput, OtherLink, Outcome, OwnRadio, Present, ScanList, Survey, Verdict,
-    evaluate,
+    Candidate, Channel, Class, Coupling, Decision, End, EndInput, EngineInput, EvidenceSurvey,
+    FindingKind, LinkInput, NeedInput, OtherLink, Outcome, OwnRadio, Present, ScanList, Survey,
+    Verdict, evaluate,
 };
 
 /// T1's link: a neighbour busy 60 % of the time on the master's channel,
@@ -548,14 +548,24 @@ fn ties_among_undecoded_channels_do_not_all_go_to_the_lowest_frequency() {
     assert_eq!(between.best, Some(ch(5815, 40)));
 
     // One heard on 5795/40 itself, too faint to cost it anything: it scores
-    // the same still, and the scan does tell it from the other.
-    let faint = evaluate(&hearing(&[(5785, -90)]));
-    let on_it = scored(&faint, ch(5795, 40));
-    assert_eq!((on_it.a, on_it.evidence.master), (1.0, Class::Heard));
-    assert_eq!(on_it.evidence.slave, Class::NothingDecoded);
-    assert_eq!(scored(&faint, ch(5815, 40)).a, 1.0);
-    for candidate in &faint.candidates {
-        assert!(candidate.scan_cannot_tell.is_empty(), "{candidate:?}");
+    // the same still, and the scan does tell it from the other, whichever end
+    // heard it.
+    let at_the_master = hearing(&[(5785, -90)]);
+    let mut at_the_slave = at_the_master.clone();
+    std::mem::swap(
+        &mut at_the_slave.link.master.surveys,
+        &mut at_the_slave.link.slave.surveys,
+    );
+    for input in [at_the_master, at_the_slave] {
+        let faint = evaluate(&input);
+        let on_it = scored(&faint, ch(5795, 40));
+        let classes = [on_it.evidence.master, on_it.evidence.slave];
+        assert!(classes.contains(&Class::Heard), "{classes:?}");
+        assert!(classes.contains(&Class::NothingDecoded), "{classes:?}");
+        assert_eq!((on_it.a, scored(&faint, ch(5815, 40)).a), (1.0, 1.0));
+        for candidate in &faint.candidates {
+            assert!(candidate.scan_cannot_tell.is_empty(), "{candidate:?}");
+        }
     }
 
     // With one end to scan from, what it cannot tell apart is what nobody can.
@@ -663,13 +673,29 @@ fn ties_go_to_the_channel_that_harms_less_and_stands_farther_from_the_operators_
         order(&evaluate(&beside_own)),
         vec![ch(5765, 20), ch(5825, 20)]
     );
-    beside_own.link.slave.own = vec![OwnRadio {
-        name: "HILL/wlan3".to_string(),
-        addresses: Vec::new(),
-        channel: ch(5745, 20),
-        coupled_dbm: Some(-90.0),
-        synchronised: false,
-    }];
+    let radio_on = |channel: Channel| {
+        vec![OwnRadio {
+            name: "HILL/wlan3".to_string(),
+            addresses: Vec::new(),
+            channel,
+            coupled_dbm: Some(-90.0),
+            synchronised: false,
+        }]
+    };
+    // At the master's site it is as near.
+    beside_own.link.master.own = radio_on(ch(5745, 20));
+    assert_eq!(
+        order(&evaluate(&beside_own)),
+        vec![ch(5825, 20), ch(5765, 20)]
+    );
+    // Between the two it is nearer to one of them, whichever side of it they
+    // lie on: 5765/20 ends at 5775 and 5825/20 begins at 5815.
+    for (centre, farther) in [(5793, ch(5825, 20)), (5798, ch(5765, 20))] {
+        beside_own.link.master.own = radio_on(Channel::new(centre, 5, 0));
+        assert_eq!(order(&evaluate(&beside_own))[0], farther, "{centre}");
+    }
+    beside_own.link.master.own.clear();
+    beside_own.link.slave.own = radio_on(ch(5745, 20));
     assert_eq!(
         order(&evaluate(&beside_own)),
         vec![ch(5825, 20), ch(5765, 20)]
@@ -1989,4 +2015,136 @@ fn a_gain_small_against_what_the_link_has_is_no_move() {
     // At 0.83 it is 1.205 times.
     input.achieved = achieving(0.83, 360e6);
     assert_eq!(evaluate(&input).decision, Decision::Proposal);
+}
+
+#[test]
+fn evidence_missing_at_one_end_holds_a_proposal_whichever_end_it_is() {
+    let best = ch(5795, 40);
+    let three_days = |end: End| {
+        vec![
+            t1_survey(end, 49, false, qualified(best)),
+            t1_survey(end, 25, false, qualified(best)),
+            t1_survey(end, 1, true, None),
+        ]
+    };
+    for lacking in [End::Master, End::Slave] {
+        let mut whole = t1_achieving();
+        whole.link.master.surveys = three_days(End::Master);
+        whole.link.slave.surveys = three_days(End::Slave);
+        assert!(evaluate(&whole).held_by.is_empty());
+        let held_without = |take: &dyn Fn(&mut EndInput)| {
+            let mut input = whole.clone();
+            take(match lacking {
+                End::Master => &mut input.link.master,
+                End::Slave => &mut input.link.slave,
+            });
+            let outcome = evaluate(&input);
+            assert_eq!(outcome.decision, Decision::Proposal);
+            outcome.held_by
+        };
+        let only_row = |held: Vec<String>, row: u8| {
+            assert!(
+                held.len() == 1 && held_by_row(&held, row),
+                "row {row} at the {lacking:?}: {held:?}"
+            );
+        };
+        // Row 5 and row 6 ask it of each end, not of the two together.
+        only_row(held_without(&|end| drop(end.surveys.remove(0))), 5);
+        only_row(held_without(&|end| end.passive_busy_days = 2), 6);
+
+        // Row 7: an old survey of this end found a neighbour beside one of the
+        // two channels, strong enough there to lend it its busy share. It is
+        // not on the channel, and the figure rests on it all the same.
+        for beside in [5725, 5825] {
+            let held = held_without(&|end| {
+                let mut old = t1_survey(lacking, 121, true, qualified(best));
+                old.survey.rows = vec![crate::SurveyRow {
+                    control_mhz: beside,
+                    width_mhz: Some(20),
+                    busy_pct: Some(5.0),
+                    noise_floor_dbm: Some(-95.0),
+                    max_signal_dbm: Some(-74.0),
+                    ..crate::SurveyRow::default()
+                }];
+                end.surveys.push(old);
+            });
+            let end = match lacking {
+                End::Master => "master",
+                End::Slave => "slave",
+            };
+            assert_eq!(
+                held,
+                vec![format!(
+                    "row 7 (fresh): a survey of the {end} the gain rests on is 5 days old"
+                )],
+                "{beside}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_worse_direction_is_worse_against_its_own_need() {
+    // An end nobody surveyed receives 220.5 Mbit/s, and the other 360. What is
+    // short is judged by what each direction needs, not by the rates alone.
+    let short = Present {
+        quiet_snr_db: 37.0,
+        busy_snr_db: 11.0,
+        busy: 0.5,
+        width_mhz: 40,
+    };
+    // `unseen`, `seen`: what the two directions need, Mbit/s.
+    let bottleneck = |end: End, unseen: f64, seen: f64, heard: &[(u32, u32, f64, f64)]| {
+        let mut input = match end {
+            End::Slave => link(
+                ch(5755, 40),
+                vec![usage("m", End::Master, heard)],
+                Vec::new(),
+            ),
+            End::Master => link(
+                ch(5755, 40),
+                Vec::new(),
+                vec![usage("s", End::Slave, heard)],
+            ),
+        };
+        let (down, up) = match end {
+            End::Slave => {
+                master_only(&mut input, short);
+                (unseen, seen)
+            }
+            End::Master => {
+                slave_only(&mut input, short);
+                (seen, unseen)
+            }
+        };
+        let committed = |mbps: f64| Some(mbps * 1e6 * 0.5 * 0.7);
+        input.link.need = NeedInput {
+            committed_down_bps: committed(down),
+            committed_up_bps: committed(up),
+            downlink_share: Some(0.5),
+            ..NeedInput::default()
+        };
+        let outcome = evaluate(&input);
+        let found = outcome
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::BlindBottleneck);
+        (found, outcome.current.unwrap().q)
+    };
+    for end in [End::Master, End::Slave] {
+        // 300 wanted and 220.5 given; the other way has all of its 100.
+        let (found, q) = bottleneck(end, 300.0, 100.0, &[]);
+        assert!(found, "{end:?}");
+        share(q, 0.735, 0.735);
+        // 200 wanted of it is less than it gives.
+        let (found, q) = bottleneck(end, 200.0, 360.0, &[]);
+        assert!(!found, "{end:?}");
+        assert_eq!(q, 1.0);
+        // Short of its need, and less short than the direction that can be
+        // seen, which a better channel would cure.
+        let drowned: &[(u32, u32, f64, f64)] = &[(5755, 40, -60.0, 90.0)];
+        let (found, q) = bottleneck(end, 300.0, 300.0, drowned);
+        assert!(!found, "{end:?}");
+        assert!(q < 0.5, "{q}");
+    }
 }

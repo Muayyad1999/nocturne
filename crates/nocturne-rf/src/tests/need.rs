@@ -395,3 +395,56 @@ fn a_need_beyond_every_number_is_refused_and_an_ht_band_stands_in_with_its_own_t
     assert_eq!(ht.need.as_ref().unwrap().used(), Some((270e6, 270e6)));
     mbps(scored(&ht, ch(5795, 40)).up_bps, 270.0, 270.0);
 }
+
+#[test]
+fn what_each_direction_needs_is_its_own() {
+    // A history of uplink alone: the split is the traffic's, held at its
+    // bounds, and the downlink is known to need nothing.
+    let form = |input: &NeedInput| need(input, 1.5, 0.7, Some(360e6));
+    let up_only = form(&traffic(0.0, 10.0)).unwrap();
+    assert_eq!(up_only.airtime.from, AirtimeFrom::Traffic);
+    assert_eq!((up_only.airtime.down, up_only.airtime.up), (0.1, 0.9));
+    assert_eq!(up_only.down_bps, Some(0.0));
+    // One commitment, in either direction, is a commitment.
+    for (down, up) in [(Some(50e6), None), (None, Some(50e6))] {
+        let committed = form(&NeedInput {
+            committed_down_bps: down,
+            committed_up_bps: up,
+            ..traffic(10.0, 10.0)
+        });
+        assert_eq!(committed.unwrap().source, NeedSource::Committed);
+    }
+    // Each is used for its own direction, and the one that is not known has
+    // the top rate.
+    let both = form(&traffic(100.0, 10.0)).unwrap();
+    assert_eq!(both.used(), both.down_bps.zip(both.up_bps));
+    assert_ne!(both.down_bps, both.up_bps);
+
+    // The figure that is not one is the one that is named.
+    let faults: [(&str, fn(&mut NeedInput)); 4] = [
+        ("committed downlink", |i| {
+            i.committed_down_bps = Some(f64::NAN)
+        }),
+        ("committed uplink", |i| i.committed_up_bps = Some(f64::NAN)),
+        ("downlink traffic", |i| i.p95_down_bps = Some(f64::NAN)),
+        ("uplink traffic", |i| i.p95_up_bps = Some(f64::NAN)),
+    ];
+    for (name, spoil) in faults {
+        let mut input = traffic(10.0, 10.0);
+        spoil(&mut input);
+        assert_eq!(
+            form(&input).unwrap_err(),
+            format!("the {name} figure is not a finite number of zero or more")
+        );
+    }
+
+    // Half of what the downlink needs, all of what the uplink does: the link
+    // achieves a half, and it is not the other way round.
+    let hour = vec![vec![Sample {
+        down_bps: Some(50e6),
+        up_bps: Some(50e6),
+    }]];
+    assert_eq!(achieved(&hour, 100e6, 50e6), Some(0.5));
+    assert_eq!(achieved(&hour, 50e6, 100e6), Some(0.5));
+    assert_eq!(achieved(&hour, 50e6, 50e6), Some(1.0));
+}

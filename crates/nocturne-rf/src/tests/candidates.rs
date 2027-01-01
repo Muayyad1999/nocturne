@@ -1599,6 +1599,19 @@ fn a_channel_one_radio_does_not_list_at_its_width_is_no_target() {
         reasons(&narrow, ch(5795, 40)),
         vec!["not in the master's own list at 40 MHz"]
     );
+    // The width that counts is the channel's, not the one in use.
+    let mut wide = t1();
+    wide.candidates = candidates(&[ch(5785, 20)]);
+    for row in rows(&mut wide.link.slave, &[5785]) {
+        row.widths = vec![40];
+    }
+    assert_eq!(
+        reasons(&wide, ch(5785, 20)),
+        vec![
+            "not in the slave's own list at 20 MHz",
+            "another width (20 MHz) than the link's 40 MHz"
+        ]
+    );
 }
 
 #[test]
@@ -1645,6 +1658,7 @@ fn what_the_operator_excluded_is_no_target_whichever_end_was_written_first() {
     assert_eq!(best, None);
     // Written the other way round it is the same stretch, not nothing.
     assert_eq!(excluding(5900, 5800).0.len(), 1);
+    assert_eq!(excluding(5790, 5700).0.len(), 1);
     // Both of its ends are in it; the channel's upper edge is not in the
     // channel.
     assert_eq!(excluding(5700, 5775).0.len(), 1);
@@ -1754,6 +1768,16 @@ fn a_power_limit_that_would_drop_an_unsurveyed_end_is_no_target() {
         vec![
             "quiet SNR 10.0 dB at the slave",
             "busy SNR 10.0 dB at the slave"
+        ]
+    );
+    // The quiet figure is held against the quiet one the link lives with: that
+    // it lives with 5 dB while its neighbour transmits excuses no other.
+    input.link.slave.present.as_mut().unwrap().busy_snr_db = 5.0;
+    assert_eq!(
+        reasons(&input, ch(5795, 40)),
+        vec![
+            "quiet SNR 10.0 dB at the slave",
+            "busy SNR -5.0 dB at the slave"
         ]
     );
     // 13.996 dB is the 14 a channel must promise, in whole hundredths, and
@@ -2236,4 +2260,162 @@ fn a_neighbour_nobody_surveyed_holds_this_link_as_it_is_in_its_present_figures()
     }];
     let outcome = evaluate(&input);
     share(scored(&outcome, ch(5765, 20)).harm, 0.925, 0.925);
+}
+
+#[test]
+fn an_end_nobody_surveyed_is_blind_though_it_can_be_asked() {
+    // T1's link with the survey of one end missing and both radios managed:
+    // the gain is doubled and the evidence is one end's, whichever it is.
+    for blind in [End::Master, End::Slave] {
+        let mut input = link(
+            ch(5755, 40),
+            vec![usage("m", End::Master, &[(5745, 20, -70.0, 60.0)])],
+            vec![usage("s", End::Slave, &[(5745, 20, -70.0, 60.0)])],
+        );
+        input.candidates = candidates(&[ch(5795, 40)]);
+        let end = match blind {
+            End::Master => &mut input.link.master,
+            End::Slave => &mut input.link.slave,
+        };
+        end.surveys.clear();
+        end.present = Some(clean_now());
+        let outcome = evaluate(&input);
+        assert!(outcome.one_sided, "{blind:?}");
+        let there = scored(&outcome, ch(5795, 40));
+        assert!(!there.slave_unseen && !there.master_unseen);
+        figure(there.required, 0.2, 0.20, 2);
+        assert_eq!(outcome.decision, Decision::Proposal);
+        assert!(outcome.trial);
+        let name = match blind {
+            End::Master => "master",
+            End::Slave => "slave",
+        };
+        let row_3 = format!("row 3 (both ends seen): no survey at the {name}");
+        assert!(outcome.held_by.contains(&row_3), "{:?}", outcome.held_by);
+    }
+}
+
+#[test]
+fn a_radar_status_nobody_read_is_unknown_and_never_called_radar() {
+    // The slave's list marks 5795/40 clear and the master cannot be asked;
+    // then neither can. Priced as radar, and not said to be.
+    let mut input = link(ch(5755, 40), Vec::new(), vec![usage("s", End::Slave, &[])]);
+    input.candidates = candidates(&[ch(5795, 40), ch(5510, 40)]);
+    slave_only(&mut input, clean_now());
+    let slave_only = evaluate(&input);
+    assert_eq!(scored(&slave_only, ch(5795, 40)).radar, Radar::Unknown);
+    assert_eq!(scored(&slave_only, ch(5510, 40)).radar, Radar::Radar);
+    input.link.slave.radio = None;
+    let neither = evaluate(&input);
+    for channel in [ch(5795, 40), ch(5510, 40)] {
+        let status = scored(&neither, channel);
+        assert_eq!((status.radar, status.k_dfs), (Radar::Unknown, 0.95));
+    }
+}
+
+#[test]
+fn channels_that_share_a_centre_are_each_scored() {
+    // One width laid out two ways, and two widths on one control channel:
+    // none of them stands for another.
+    let mut input = t1();
+    let given = [
+        Channel::new(5785, 40, 10),
+        Channel::new(5805, 40, -10),
+        Channel::new(5785, 20, 0),
+        Channel::new(5785, 40, 0),
+    ];
+    input.candidates = candidates(&given);
+    let outcome = evaluate(&input);
+    assert_eq!(outcome.candidates.len(), 4);
+    for channel in given {
+        scored(&outcome, channel);
+    }
+    assert_eq!(
+        scored(&outcome, Channel::new(5805, 40, -10)).not_a_target,
+        vec!["another layout than the link's: its control channel sits elsewhere"]
+    );
+}
+
+#[test]
+fn harm_is_said_to_rest_on_no_survey_only_of_the_end_that_has_none() {
+    // L2 was surveyed at one end, and L1 is heard at one end: what the harm to
+    // it rests on is whether that is the same end.
+    for surveyed in [End::Master, End::Slave] {
+        for heard_at in [End::Master, End::Slave] {
+            let mut l2 = link(
+                ch(5785, 20),
+                vec![usage("l2-m", End::Master, &[])],
+                vec![usage("l2-s", End::Slave, &[])],
+            )
+            .link;
+            l2.id = "link-2".to_string();
+            let unseen = match surveyed {
+                End::Master => &mut l2.slave,
+                End::Slave => &mut l2.master,
+            };
+            unseen.surveys.clear();
+            unseen.present = Some(Present {
+                width_mhz: 20,
+                ..clean_now()
+            });
+            let mut input = link(
+                ch(5745, 20),
+                vec![usage("m", End::Master, &[])],
+                vec![usage("s", End::Slave, &[])],
+            );
+            input.candidates = candidates(&[ch(5765, 20)]);
+            input.others = vec![OtherLink {
+                link: l2,
+                couplings: vec![Coupling {
+                    end: heard_at,
+                    name: "MAST/L1".to_string(),
+                    addresses: Vec::new(),
+                    coupled_dbm: Some(-48.0),
+                    synchronised: false,
+                }],
+            }];
+            let name = match heard_at {
+                End::Master => "master",
+                End::Slave => "slave",
+            };
+            let rests_on = if surveyed == heard_at {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "the harm to link link-2 at its {name}, which has no survey"
+                )]
+            };
+            let outcome = evaluate(&input);
+            let beside = scored(&outcome, ch(5765, 20));
+            assert!(beside.harm > 0.0);
+            assert_eq!(beside.assumed, rests_on, "{surveyed:?} {heard_at:?}");
+        }
+    }
+}
+
+#[test]
+fn a_setting_that_is_no_figure_is_named() {
+    let settings: [(&str, fn(&mut crate::Policy)); 11] = [
+        ("headroom", |p| p.headroom = f64::NAN),
+        ("mac_efficiency", |p| p.mac_efficiency = f64::NAN),
+        ("fade_margin_db", |p| p.fade_margin_db = f64::NAN),
+        ("own_coupled_dbm", |p| p.own_coupled_dbm = f64::NAN),
+        ("min_gain", |p| p.min_gain = f64::NAN),
+        ("min_ratio", |p| p.min_ratio = f64::NAN),
+        ("sufficient", |p| p.sufficient = f64::NAN),
+        ("explained_within", |p| p.explained_within = f64::NAN),
+        ("quiet_bin_dbm", |p| p.bins.quiet_bin_dbm = f64::NAN),
+        ("assumed_busy", |p| p.bins.assumed_busy = f64::NAN),
+        ("assumed_level_db", |p| p.bins.assumed_level_db = f64::NAN),
+    ];
+    for (name, spoil) in settings {
+        let mut input = t1();
+        spoil(&mut input.policy);
+        let outcome = evaluate(&input);
+        assert_eq!(outcome.current, None);
+        assert_eq!(
+            outcome.why,
+            format!("the setting {name} is not a finite figure")
+        );
+    }
 }

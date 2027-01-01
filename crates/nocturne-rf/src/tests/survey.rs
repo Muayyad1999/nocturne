@@ -735,3 +735,54 @@ fn a_spectrum_survey_measures_busy_as_how_far_the_average_rises_toward_the_peak(
     assert!(!busy.q_assumed && !busy.p_assumed);
     assert_eq!(measured.len(), 2);
 }
+
+#[test]
+fn a_level_keeps_its_own_word_on_whether_it_was_read() {
+    // Two evenings on 5745/20. One printed a level and no floor, so its floor
+    // is the quiet bin's -101 dBm; the other printed both, over a floor that
+    // is lower. The floor that stands is the one nobody read, and the level
+    // is the one somebody did: each says so of itself.
+    let mut no_floor = usage("no-floor", 5745, 40.0, 0.0, Some(-70.0));
+    no_floor.rows[0].noise_floor_dbm = None;
+    let read = usage("read", 5745, 40.0, -100.0, Some(-80.0));
+    // And one that printed a high floor and no level, which is then put over
+    // that floor, above any that was read.
+    let no_level = usage("no-level", 5745, 40.0, -75.0, None);
+    let of = |survey: &Survey| bins(survey, true);
+    for both in [
+        combine([&of(&no_floor), &of(&read)]),
+        combine([&of(&read), &of(&no_floor)]),
+    ] {
+        let bin = at(&both, 5745);
+        assert_eq!((bin.q_dbm, bin.q_assumed), (-101.0, true));
+        assert_eq!((bin.p_dbm, bin.p_assumed), (-70.0 - db(4.0), false));
+    }
+    for both in [
+        combine([&of(&no_level), &of(&read)]),
+        combine([&of(&read), &of(&no_level)]),
+    ] {
+        let bin = at(&both, 5745);
+        assert_eq!((bin.q_dbm, bin.q_assumed), (-75.0 - db(4.0), false));
+        assert_eq!((bin.p_dbm, bin.p_assumed), (-75.0 - db(4.0) + 10.0, true));
+    }
+
+    // The same where one scan decoded a network and another nobody: whichever
+    // of the two read no floor, -101 dBm is an assumption, and the network's
+    // own level is not.
+    let scanned = |networks, floor: Option<i32>| {
+        let mut scan = scan("scan", End::Master, &[5745], networks);
+        scan.noise_floor_dbm = floor;
+        bins(&scan, true)
+    };
+    let stranger = || vec![network("02:00:00:00:00:0E", 5745, 20, 0, -80)];
+    for (decoded, nobody) in [
+        (scanned(stranger(), None), scanned(vec![], Some(-95))),
+        (scanned(stranger(), Some(-95)), scanned(vec![], None)),
+    ] {
+        for both in [combine([&decoded, &nobody]), combine([&nobody, &decoded])] {
+            let bin = at(&both, 5745);
+            assert_eq!((bin.q_dbm, bin.q_assumed), (-101.0, true));
+            assert_eq!((bin.p_dbm, bin.p_assumed), (-80.0 - db(4.0), false));
+        }
+    }
+}

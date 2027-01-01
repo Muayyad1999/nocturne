@@ -285,6 +285,28 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
          2190 s: no deadline may exceed 1800 s, and a time this link has shown is never shortened"
     );
 
+    // The guard's delay holds the wait for the slave and the far end's answer:
+    // where it alone is over the limit, both figures made it.
+    let mut together = plan();
+    together.follows = vec![follow(200, "c-8", NOV_21)];
+    together.management_returns = vec![figure(400, "c-9")];
+    let refused = timers(&together).unwrap_err();
+    assert_eq!(
+        (refused.deadline, refused.seconds),
+        (Deadline::GuardDelay, 600 + 1200 + 60 + 120 + 30)
+    );
+    assert_eq!(
+        refused.because,
+        vec![
+            Because::Follow {
+                figure: follow(200, "c-8", NOV_21)
+            },
+            Because::ManagementReturn {
+                figure: figure(400, "c-9")
+            }
+        ]
+    );
+
     // Of several deadlines over the limit, the longest is the one named: a
     // 650 s figure makes the follow 1950 s, the guard's delay 2280 s and the
     // way home 3900 s.
