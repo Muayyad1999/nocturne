@@ -1,0 +1,93 @@
+[
+ {
+  "name": "the-vlans-printed-since-are-taken-for-none",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "    if decided(config) == decided(running) {\n        return None;\n    }",
+  "new": "    if decided(config) != decided(running) {\n        return None;\n    }",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "a-switch-is-armed-with-nothing-saved",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "let guard = wanted.clone().filter(|_| !nothing_saved);",
+  "new": "let guard = wanted.clone();",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a-rollback-cut-off-is-sent-again-whole",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "roll_back(&mut run, &mut cli, undo, failure.is_none())",
+  "new": "roll_back(&mut run, &mut cli, undo, true)",
+  "test": "cargo test -p nocturne-changes --test guard --test failed_rollback"
+ },
+ {
+  "name": "an-exact-configuration-forgets-what-is-apart",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "Some(apart::whole(config, apart.as_deref()))",
+  "new": "Some(apart::whole(config, apart.as_deref().filter(|_| false)))",
+  "test": "cargo test -p nocturne-changes --lib --test kept_apart"
+ },
+ {
+  "name": "several-vlans-on-a-line-pass-for-none",
+  "file": "crates/nocturne-changes/src/protect.rs",
+  "old": ".then(|| rest(bare, \"vlan \").and_then(parse_vlan_ranges))",
+  "new": ".then(|| rest(bare, \"vlan \").filter(|ids| !ids.contains(',')).and_then(parse_vlan_ranges))",
+  "test": "cargo test -p nocturne-changes --lib"
+ },
+ {
+  "name": "a-placeholder-in-what-is-apart-is-taken",
+  "file": "crates/nocturne-changes/src/rpc.rs",
+  "old": "                    .is_some_and(redact::has_numbered_placeholder)",
+  "new": "                    .is_some_and(|text| text.is_empty())",
+  "test": "cargo test -p nocturne-changes --lib --test secrets --test planning --test kept_apart"
+ },
+ {
+  "name": "any-longer-line-takes-a-no-line-back",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "|| command == \"ip address\" && other.text.starts_with(\"ip address \"))",
+  "new": "|| other.text.starts_with(&format!(\"{command} \")))",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ },
+ {
+  "name": "the-speed-of-a-port-is-not-about-shares",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "\"bandwidth\" | \"speed\" | \"priority\" | \"shape\" | \"service-policy\"",
+  "new": "\"bandwidth\" | \"priority\" | \"shape\" | \"service-policy\"",
+  "test": "cargo test -p nocturne-drivers --lib hier"
+ },
+ {
+  "name": "default-vlan-is-not-about-vlans",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "        .or_else(|| line.strip_prefix(\"default \"))\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib profile"
+ },
+ {
+  "name": "another-releases-saved-configuration-is-compared",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "if written_by(saved) != written_by(running) {",
+  "new": "if written_by(saved).is_none() {",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "somebody-elses-switch-is-drift-never",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "if left.armed.armed_at > plan.planned_at {",
+  "new": "if left.armed.armed_at < 0 {",
+  "test": "cargo test -p nocturne-changes --test guard"
+ },
+ {
+  "name": "a-failed-rollback-left-nothing",
+  "file": "ui/src/pages/changes/change.ts",
+  "old": "    result?.state === 'rollback_failed' ||\n    result?.state === 'guard_fired' ||",
+  "new": "    result?.state === 'guard_fired' ||",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ },
+ {
+  "name": "what-is-left-to-do-is-not-told",
+  "file": "ui/src/pages/changes/useChangeJob.ts",
+  "old": "...(left ? { detail: left } : {}),",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/changes"
+ }
+]
