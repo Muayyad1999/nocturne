@@ -86,15 +86,21 @@ fn synthetic(cores: usize, dists: usize, access: usize) -> Graph {
 fn the_same_graph_gives_the_same_picture() {
     let graph = synthetic(2, 6, 40);
     for algorithm in [Algorithm::Layered, Algorithm::Force, Algorithm::Radial] {
-        let once = layout::run(&graph, algorithm, &BTreeMap::new(), None);
-        let twice = layout::run(&graph, algorithm, &BTreeMap::new(), None);
+        let once = layout::run(&graph, algorithm, &BTreeMap::new(), &BTreeMap::new(), None);
+        let twice = layout::run(&graph, algorithm, &BTreeMap::new(), &BTreeMap::new(), None);
         assert_eq!(once, twice, "{algorithm:?} is not deterministic");
         assert_eq!(once.len(), graph.nodes.len());
         // The order the graph arrived in must not change where anything ends up.
         let mut reversed = graph.clone();
         reversed.nodes.reverse();
         reversed.links.reverse();
-        let shuffled = layout::run(&reversed, algorithm, &BTreeMap::new(), None);
+        let shuffled = layout::run(
+            &reversed,
+            algorithm,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+        );
         assert_eq!(once, shuffled, "{algorithm:?} depends on input order");
     }
 }
@@ -104,7 +110,8 @@ fn no_two_nodes_sit_on_top_of_each_other() {
     for (cores, dists, access) in [(2, 4, 20), (1, 1, 2), (3, 9, 60)] {
         let graph = synthetic(cores, dists, access);
         for algorithm in [Algorithm::Layered, Algorithm::Force, Algorithm::Radial] {
-            let positions = layout::run(&graph, algorithm, &BTreeMap::new(), None);
+            let positions =
+                layout::run(&graph, algorithm, &BTreeMap::new(), &BTreeMap::new(), None);
             assert_eq!(
                 layout::overlapping(&positions),
                 None,
@@ -117,7 +124,13 @@ fn no_two_nodes_sit_on_top_of_each_other() {
 #[test]
 fn ranks_put_the_core_at_the_top_and_the_access_layer_at_the_bottom() {
     let graph = synthetic(2, 4, 20);
-    let positions = layout::run(&graph, Algorithm::Layered, &BTreeMap::new(), None);
+    let positions = layout::run(
+        &graph,
+        Algorithm::Layered,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+    );
     let row = |prefix: &str| -> Vec<f64> {
         positions
             .iter()
@@ -188,7 +201,7 @@ fn pinned_nodes_do_not_move_and_nothing_lands_on_them() {
         ),
     ]);
     for algorithm in [Algorithm::Layered, Algorithm::Force, Algorithm::Radial] {
-        let positions = layout::run(&graph, algorithm, &pinned, None);
+        let positions = layout::run(&graph, algorithm, &pinned, &BTreeMap::new(), None);
         for (id, place) in &pinned {
             assert_eq!(
                 positions.get(id),
@@ -203,7 +216,13 @@ fn pinned_nodes_do_not_move_and_nothing_lands_on_them() {
 #[test]
 fn a_new_node_is_placed_next_to_its_neighbours() {
     let mut graph = synthetic(2, 4, 12);
-    let positions = layout::run(&graph, Algorithm::Layered, &BTreeMap::new(), None);
+    let positions = layout::run(
+        &graph,
+        Algorithm::Layered,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+    );
     graph.nodes.push(Node {
         id: "accNEW".into(),
         name: "ACC-NEW".into(),
@@ -241,7 +260,7 @@ fn a_node_with_no_links_still_gets_a_place_of_its_own() {
         ..Node::default()
     });
     for algorithm in [Algorithm::Layered, Algorithm::Force, Algorithm::Radial] {
-        let positions = layout::run(&graph, algorithm, &BTreeMap::new(), None);
+        let positions = layout::run(&graph, algorithm, &BTreeMap::new(), &BTreeMap::new(), None);
         assert!(positions.contains_key("lonely"), "{algorithm:?}");
         assert_eq!(layout::overlapping(&positions), None, "{algorithm:?}");
     }
@@ -249,6 +268,7 @@ fn a_node_with_no_links_still_gets_a_place_of_its_own() {
         layout::run(
             &Graph::default(),
             Algorithm::Layered,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             None
         )
@@ -268,7 +288,8 @@ fn five_hundred_nodes_lay_out_in_well_under_a_second() {
         let mut first = None;
         for _ in 0..3 {
             let started = Instant::now();
-            let positions = layout::run(&graph, algorithm, &BTreeMap::new(), None);
+            let positions =
+                layout::run(&graph, algorithm, &BTreeMap::new(), &BTreeMap::new(), None);
             best = best.min(started.elapsed());
             assert_eq!(positions.len(), 500);
             assert_eq!(layout::overlapping(&positions), None, "{algorithm:?}");

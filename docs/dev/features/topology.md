@@ -190,7 +190,9 @@ A view can be narrowed to labs, and the real network is then not on the
 drawing but still has its places in the view. Arranging or moving something
 there takes none of them away, and a lab without a place is put clear of
 them, so that it stands beside the real network when the whole view is shown
-again. Arranging a view that has the real network in it arranges all of the
+again. With something pinned in the lab, the rest of it is arranged around
+that, on top of nothing. A view whose filter finds nothing keeps every place
+when it is arranged. Arranging a view that has the real network in it arranges all of the
 view: places of what a filter hides are given anew.
 
 ## Other RPC (contract)
