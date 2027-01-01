@@ -1,0 +1,42 @@
+source: LAPI for cameras and recorders, NetworkInterfaceInfoList
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Network/Interfaces",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Num": 1,
+   "NetworkInterfaceList": [
+    {
+     "ID": 0,
+     "Name": "eth0",
+     "WorkMode": 1,
+     "IsInnerNIC": 0,
+     "MTU": 1500,
+     "MAC": "48ea63000042",
+     "NegotiationMode": 0,
+     "IPv4": {
+      "IPGetType": 0,
+      "AddressNum": 1,
+      "AddressList": [
+       {
+        "Address": "192.0.2.31",
+        "Netmask": "255.255.255.0",
+        "Gateway": "192.0.2.1"
+       }
+      ]
+     }
+    }
+   ],
+   "DefaultRouteNIC": 0,
+   "WorkMode": 0
+  }
+ }
+}

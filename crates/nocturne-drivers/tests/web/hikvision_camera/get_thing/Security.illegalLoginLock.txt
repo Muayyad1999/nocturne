@@ -1,0 +1,10 @@
+source: Intelligent Security API (General Application), XML_IllegalLoginLock
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<IllegalLoginLock version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <enabled>true</enabled>
+ <maxIllegalLoginTimes>5</maxIllegalLoginTimes>
+</IllegalLoginLock>

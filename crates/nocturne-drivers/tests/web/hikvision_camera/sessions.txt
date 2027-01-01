@@ -1,0 +1,17 @@
+source: IP Media Protocol 2.6, 8.9.23
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<OnlineUserList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <OnlineUser>
+  <id>1</id>
+  <name>admin</name>
+  <type>admin</type>
+  <loginTime>2026-12-25T09:51:03+01:00</loginTime>
+  <clientAddress>
+   <ipAddress>192.0.2.7</ipAddress>
+  </clientAddress>
+ </OnlineUser>
+</OnlineUserList>

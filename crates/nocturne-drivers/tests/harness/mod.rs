@@ -134,6 +134,11 @@ pub async fn run(registry: &Registry, root: &Path, only: Option<&str>) -> Report
         if platform.is_abstract() || only.is_some_and(|only| only != platform.id()) {
             continue;
         }
+        // A camera or a recorder has no command line: what it answers stands in
+        // `tests/web`, and `src/web/tests` tries it.
+        if platform.profile.web.is_some() {
+            continue;
+        }
         let dir = root.join(platform.id());
         if !dir.is_dir() {
             report.failures.push(format!(
