@@ -72,7 +72,7 @@ test('forty rows are read, answered once and written by keyboard alone, and Undo
   await page.keyboard.press('ControlOrMeta+Enter');
 
   // Two name a switch there is none of, and two cameras hang on those two.
-  await expect(page.getByRole('heading', { name: '36 new, 1 question' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '36 new, 4 wait for 1 answer' })).toBeVisible();
   await expect(page.getByRole('grid').locator('tbody tr')).toHaveCount(4);
   const answer = page.getByRole('button', { name: /Write “core” down as a new switch/ });
   for (let n = 0; n < 40 && !(await answer.evaluate((one) => one === document.activeElement)); n++) await page.keyboard.press('Tab');
@@ -97,6 +97,9 @@ test('forty rows are read, answered once and written by keyboard alone, and Undo
   await page.getByRole('button', { name: 'Undo' }).first().click();
   await expect(toast(page, 'Taken back')).toBeVisible();
   expect((await things()).filter((row) => /^(CAM|POE)-/.test(row.name))).toEqual([]);
+  // The page does not go on saying that it is written, and it can be written once more.
+  await expect(page.getByRole('heading', { name: '40 new' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Write 40' })).toBeEnabled();
   expect(console.messages).toEqual([]);
 });
 
@@ -110,10 +113,10 @@ test('what is left open waits for its hour, and the same list can be gone on wit
   expect(await named('POE-19')).toBeUndefined();
 
   await openApp(page, '/places', { backend });
-  await expect(page.getByRole('status').filter({ hasText: '4 rows with a question' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '4 rows wait for an answer' })).toBeVisible();
   await page.getByRole('button', { name: 'Paste a list' }).first().click();
   const waits = page.getByRole('list', { name: 'Lists that wait' });
-  await expect(waits).toContainText('4 rows with a question');
+  await expect(waits).toContainText('4 rows wait for an answer');
   await waits.getByRole('button', { name: 'Go on' }).click();
   await page.getByRole('textbox', { name: /Another/ }).or(page.getByRole('combobox', { name: /Another/ })).first().fill('SW-20');
   await page.getByRole('button', { name: 'Take it' }).click();
@@ -135,9 +138,41 @@ test('a column with passwords is held back: not on the page, not in the record',
   expect(await page.content()).not.toContain('not-a-real-9Kq7');
   await page.getByRole('button', { name: 'Write 1' }).click();
   await expect(toast(page, /written/)).toBeVisible();
-  for (const answer of [await things(), await steps(), await rpc('audit.list', {}).catch(() => null)]) {
+  for (const answer of [await things(), await steps(), await rpc('audit.list', {})]) {
     expect(JSON.stringify(answer)).not.toContain('not-a-real-9Kq7');
   }
+  expect(console.messages).toEqual([]);
+});
+
+test('a question leads to its row in a list of more than a thousand, in whatever part that is', async ({ page }) => {
+  const rows = ['Name\tType\tBuilding\tUplink'];
+  for (let n = 1; n <= 1300; n++) {
+    // Empty lines are no rows, and have their number all the same.
+    if (n % 20 === 0) rows.push('');
+    rows.push(`CAM-${n}\tcamera\tBuilding B\t${n === 1100 ? 'SW-99' : 'SW-01'}`);
+  }
+  await openApp(page, '/places/paste', { backend });
+  await page.getByRole('textbox', { name: 'The list' }).fill(rows.join('\n'));
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await expect(page.getByRole('heading', { name: /1 waits for 1 answer/ })).toBeVisible();
+  await page.getByRole('button', { name: /^Show all/ }).click();
+  await expect(page.getByRole('grid').locator('tbody tr')).toHaveCount(500);
+  await page.getByRole('button', { name: 'row 1156' }).click();
+  await expect(page.locator('[data-at="1156:-1"]')).toBeFocused();
+  expect(console.messages).toEqual([]);
+});
+
+test('a device that was said to need no place can be given back to those without one', async ({ page }) => {
+  const ref = `gear:dev:${campus.devices['SW-20']}`;
+  await rpc('places.set', { things: [ref], to: { nowhere: 'virtual' } });
+  await openApp(page, `/devices/${campus.devices['SW-20']}`, { backend });
+  await expect(page.getByText(/No place needed/)).toBeVisible();
+  await page.getByRole('button', { name: /^(Edit|More)/ }).first().click();
+  await page.getByRole('menuitem', { name: /^Edit/ }).or(page.getByRole('dialog')).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Clear the place' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).last().click();
+  await expect(page.getByText('Place not set')).toBeVisible();
+  expect(await of({ refs: [ref] })).not.toHaveProperty('nowhere');
   expect(console.messages).toEqual([]);
 });
 

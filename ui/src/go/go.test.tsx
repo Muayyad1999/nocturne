@@ -130,6 +130,27 @@ describe('Nocturne in one hand', () => {
     expect(text()).toContain('of Building B');
   });
 
+  it('marks in a list only what somebody has to see to, and says the rest in words on the page of the place', async () => {
+    const answer = backend.rpc.getMockImplementation();
+    const state = (word: string, n: number) => ({ ref: `gear:${word}${n}`, name: `${word}-${n}`, kind: 'switch', place: closet, state: { word }, keep_off: false, basis });
+    backend.rpc.mockImplementation(async (method, params) => {
+      if (method === 'places.list') return { places: campus().map((row) => (row.id === 'c' ? { ...row, worst: 'unknown' } : row)), without_place: 0, nowhere: 0 };
+      if (method === 'places.contents') {
+        const rows = [state('unknown', 1), state('unknown', 2), state('not_asked', 1), state('answers', 1)];
+        return { rows, total: rows.length };
+      }
+      return answer?.(method, params);
+    });
+    await open('/go/find?q=Closet');
+    const marked = [...document.querySelectorAll('[aria-label="Found"] li')].filter((one) => one.querySelector('[aria-label*="silent" i], [aria-label*="not known" i]'));
+    expect(marked.map((one) => one.textContent)).toEqual([expect.stringContaining('Closet 2A')]);
+    expect(text()).not.toContain('not known');
+    unmount();
+    await open('/go/p/b2a');
+    expect(text()).toContain('2 things in it: not known whether they answer.');
+    expect(text()).toContain('1 thing in it is not asked whether it answers.');
+  });
+
   it('says so when a place is gone', async () => {
     await open('/go/p/nobody');
     expect(text()).toContain('This place is gone');

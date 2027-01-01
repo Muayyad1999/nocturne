@@ -244,15 +244,20 @@ switches in two buildings, keyboard alone and mouse alone.
 
 **Paste a list.** A text or a file, and then its rows with what becomes of each:
 the counts, each question once with an answer for all the rows it is about, over
-each column what it was taken for, and the new places with their kinds, open where
-a kind was guessed. First there are only the rows somebody has to look at, then all
+each column what it was taken for, and the new places, one line a kind with one menu
+for all of them (*Each of them* opens the line). Every number counts rows: "4 wait
+for 1 answer" are the two the question is about and the two that hang on those, and
+the page says which. First there are only the rows somebody has to look at, then all
 of them. A cell is put right in its place (Enter), a row left out (Delete), both by
 keyboard alone. *Write 36, leave 4* is one step and one Undo; what is left waits for
 its hour, is offered by this page (*Go on*), and goes back as CSV. The list's id is
 in the address, so a page that is loaded again shows it. Did somebody write
 meanwhile, the list is read again and nothing is written until one has looked at it
 (`conflict`). A cell that reads like a password says so and shows nothing of it, and
-cannot be put right here. A long list comes in parts of 500 rows.
+cannot be put right here. A long list comes in parts of 500 rows, and a question
+leads to its row in whatever part that is. Once it is written, the page follows an
+Undo, wherever somebody made it; before that it is not read again while somebody
+looks at it. A vault that is unlocked elsewhere is noticed.
 
 **On other screens** (`ui/src/pages/places/at`, one line in each of theirs; nothing
 at all in a build without `places.of`):
@@ -265,7 +270,8 @@ at all in a build without `places.of`):
   devices (`devices.import`: `places: [{device_id, name, place}]`), for it knows no
   places; the screen shows beforehand which place that is and which is made, and
   writes them all in one step afterwards. A name that several places have is said
-  and left.
+  and left. So is that a simulated device gets no place (`lab` in a row of the
+  preview), and a device that stays as it is makes none.
 * Devices has the columns *Place* and *Hangs on* and *Place…* for the selection; a
   dash is "not written", "not read" is another thing. A device's page has the line
   *Where*.
@@ -284,7 +290,8 @@ of the way, and answers in the row: where it is, what it hangs on, [Set] where n
 wrote it. A MAC address in any way of writing it finds the thing somebody wrote it down
 for, and is looked for on the network too (`locate.host`), as is an IP address. A
 place shows notices, key, hours, rules, breaker, whom to call as the main button,
-what does not answer, what is in it and its things. Without a connection a strip says
+what does not answer, what is in it and its things, and in words of how many nobody
+knows whether they answer; the lists themselves mark only what somebody has to see to. Without a connection a strip says
 that what stands there is from before. At a width of a phone the pages of Places
 offer *Find, large*.
 

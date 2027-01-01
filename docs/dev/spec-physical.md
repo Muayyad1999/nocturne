@@ -1642,7 +1642,7 @@ Enter, is a scanner's code wherever the focus is, and never a verb.
 | **Places** `/places` | the tree; beside it tiles, trouble first, then favourites: at most three lines of trouble in words, numbers that open their list; *Without a place 6*; *Progress*, a row a closet with what is placed, written, photographed and when it was last walked, sorted by what is missing | first time: "Your 43 devices have no place yet": *Set buildings* (one row a switch), *Paste a list*, *Use the 3 names in Site*. Without devices: "No devices yet. Places shows where things are once Nocturne knows them": *Find devices*, *Write switches down* (the line of *Set buildings*, for those without any management), *Paste a list*, *Practise in a lab* |
 | **The place picker**, wherever a place is chosen | one field and a list: the last used first, the whole path under each, found by old names too; near names are offered before anything is made | last lines: "Make Building D / Floor 1", with the kind assumed for each level, changed with one key, and *It has no place (virtual, cloud, moves about)* |
 | **A place** `/places/p/:id` | on top always: the way to it, notices, key and holder, telephone, breaker, which cameras look at it. Tabs Now · Things · Racks · Floor plan · Photos · History · About | *Now*: trouble, findings, "37 ports in use, not written" [Write them down], tickets, devices, free ports and units, "since you were last here". What is chosen in *Things* has the menu it has in Devices: terminals, back up, *Quiet for…*. `N` makes what fits there: a rack, a box, on a room *Wall plate…*, which makes its jacks and their fixed cables in one step |
-| **A preview** of a paste or an import | the counts on top ("36 new, 2 changed, 4 questions"), below them only the rows with a question open; *Show all* | one answer for all rows alike, "Use SW-CORE for all 4"; a menu over each column; *Write 38, leave 2*. Left without writing, it waits for an hour: "Your list of 14:05, 4 questions" [Go on] |
+| **A preview** of a paste or an import | the counts on top, always of rows ("36 new, 2 changed, 4 wait for 1 answer"), below them only the rows that wait; *Show all*; the new places one line a kind, with one menu for all of them and *Each of them* for a single one | one answer for all rows alike, "Use SW-CORE for all 4"; a menu over each column; *Write 38, leave 2*. Left without writing, it waits for an hour: "Your list of 14:05, 4 rows wait for an answer" [Go on] |
 | **A rack** `/places/r/:id` | picture, list and card share one selection; a mini picture says where one is; bar *Not in the rack yet*; *Show*: name, address, model, asset, watts, two lines at most, with the sets Daily, Audit and Power; *Photo* behind the drawing; *Colour*: state, written, alerts, use, speed, network, power, owner, age, findings; under the picture a **legend** that names sign, letter, word and count of what is on the screen ("up 31, down 1, not written 12"), and a click on an entry lights those ports | locked until `E`; the wheel scrolls, `mod` zooms; at least 18 px a unit; Enter opens a device's face, arrows walk its ports as they lie, digits jump; two chosen: *Side by side*, both faces large with the cords between them; *Open beside…* puts another closet, or the photo, next to it |
 | **A device in the rack** | in the small picture it has a name and its state as a sign or a word; chosen, its face stands large beside the rack, cells of 24 px or more (a full one is about 820 px wide) | see "The slip" below |
 | **The card** `/places/x/:ref`: a drawer over lists, a column beside pictures, a page on a phone | in this order: "do not touch", if so · which port and where · who is on it, one's own note, who sits here · do record and network agree, with the remarks and the buttons · the way · what can be done · photo · next to it · folded: alerts, tickets, mentions, history | takes the place of the port drawer everywhere (`portView`); what cannot work is a sentence, not a dead button |
@@ -1680,7 +1680,7 @@ import hands the texts of that column back with the devices (`places` in the ans
 of `devices.import`), the screen shows what each of them is before anything is
 written and writes them in one step after it; a place follows the device that was
 saved, as a step with an Undo of its own. Nothing of it is offered for a device of
-a lab. The Overview says "31 of 40
+a lab, and the preview of an import says beforehand that it gets no place. The Overview says "31 of 40
 cameras have switch and building". Alerts gain *Leads to* and the photo, and a
 rule or a maintenance window may name a building; Devices the columns Place and
 Hangs on, *Place…* for the selection, *Unmanaged*; Topology draws a written and
@@ -1714,7 +1714,9 @@ here · Tickets*, a bar with torch, camera, scanner; over HTTPS the scanner is
 live, else it reads one photo. *Find* comes first, with a place behind a hit
 (`go/find`, `go/place`): it answers from `places.list`, `.contents`, `.of` and, for
 an address, `locate.host`, and from `places.search` as soon as there is one; its
-field is 16 px and nothing to press is lower than 48 px. While scanning or testing the screen stays on
+field is 16 px and nothing to press is lower than 48 px. In a list a mark stands only
+where somebody has to see to something; what is not known or not asked, the page of
+the place says in words. While scanning or testing the screen stays on
 where the browser can. What is typed stands in 16 px, or the phone zooms in. A
 phone reaches a server, or the desktop through its phone door
 (`access.phone_door`); with neither, the button says what would make it so.
@@ -2219,6 +2221,13 @@ What could have been otherwise, and why it is so.
     wrong**: a building is not known behind a crowded port, "seventh from the
     left" is not said of a face nobody checked, a port is not free because
     nobody looked.
+
+## Open
+
+* **Alerts on the phone** (piece `phone`). The pages of `/go` do not ring: a
+  telephone in a closet is no alarm. They must not be silent about it either:
+  while alerts need attention, one line at the top says how many ("3 alerts need
+  attention") and leads to Alerts; with none there is nothing.
 
 ## Build plan
 

@@ -53,7 +53,7 @@ left out for a reason stand under *Out* there.
 | EN-01 | Ranges in one line | D5 | On a panel or in the sheet: `SW-B2 1-24 to Panel A 1-24 blue 1m`. Shows 24 pairs, which are free, which not; Enter writes them as one step. |
 | EN-02 | Ranges that are not straight | D5 | Beside the line a choice: straight, reversed, pairs crossed, upper row then lower; `odd 1-24` in the text. The first four pairs are drawn while one types. |
 | EN-03 | Paste from a spreadsheet into the sheet | D5 | `mod+V` in the sheet: columns are recognised from their heads or their cells, shown in a menu above each, remembered for the next table with those heads. |
-| EN-04 | An import is shown before it is written | D1 | Counts on top, "36 new, 2 changed, 4 questions"; below them each questionable row with the cell marked and the reason beside it. *Write 38, leave 4*; the rest leaves as a CSV. |
+| EN-04 | An import is shown before it is written | D1 | Counts on top, "36 new, 2 changed, 4 wait for 1 answer"; below them each of the rows that wait with the cell marked and the reason beside it. *Write 38, leave 4*; the rest leaves as a CSV. |
 | EN-05 | A second import never doubles | D1 | The same sheet again: "38 same, 2 differ". What was empty is filled, what differs shows both values and stays unless *Take theirs* is ticked. |
 | EN-06 | The old tool comes along | D10 | *Import*: a NetBox export or its address, RackTables, openDCIM. Sites, racks, devices, cables and rear ports in one preview. |
 | EN-07 | Ports without typing | D3 | Open any read device: names, order, speed, state, descriptions, modules and who is on them stand there with the eye. |

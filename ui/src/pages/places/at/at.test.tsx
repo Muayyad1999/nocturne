@@ -22,8 +22,18 @@ import { type PlaceField, usePlaceField } from './usePlaceField';
 import { type Located, useWhereItem } from './Where';
 import { onTitle, whereText } from './words';
 
-const backend = vi.hoisted(() => ({ rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>() }));
-vi.mock('@/api/client', () => ({ rpc: backend.rpc, subscribe: () => () => undefined }));
+const backend = vi.hoisted(() => ({
+  rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
+  handlers: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+}));
+vi.mock('@/api/client', () => ({
+  rpc: backend.rpc,
+  subscribe: (topic: string, handler: (event: { payload: unknown }) => void) => {
+    const all = backend.handlers.get(topic) ?? new Set();
+    backend.handlers.set(topic, all.add(handler));
+    return () => void all.delete(handler);
+  },
+}));
 
 const basis = { mark: 'written', by: 'Sara', at: 1_700_000_000_000, how: 'typed' } as const;
 const PATH = [
@@ -169,6 +179,16 @@ describe('the columns Place and Hangs on', () => {
     expect(cells()[0]).toEqual(['SW-1', 'not read', 'not read']);
   });
 
+  it('call the switch something hangs on as it is called now', async () => {
+    of = [{ device_id: '1', on: core }];
+    await show(<Columns devices={devices} />);
+    of = [{ device_id: '1', on: { ...core, name: 'CORE-NEW' } }];
+    // It was renamed in the inventory; nothing of the places changed.
+    act(() => backend.handlers.get('devices.changed')?.forEach((handler) => handler({ payload: { ids: ['core'] } })));
+    await calm();
+    expect(cells()[0]?.[2]).toBe('CORE-NEW Gi1/0/5');
+  });
+
   it('say of a device that has just come that it is being read, not that it has no place', async () => {
     of = [inCloset('1')];
     let more = () => {};
@@ -255,6 +275,14 @@ describe('Place as a field of another form', () => {
     expect(asked<ApplyParams>('places.apply')[0]?.ops).toEqual([{ op: 'gear.save', ref: 'gear:dev:1', place: null }]);
   });
 
+  it('takes back that a device needs no place, which is not the same as having one', async () => {
+    of = [{ device_id: '1', nowhere: 'virtual' }];
+    await show(<Form device={{ id: '1', name: 'VM-1' }} />);
+    click(byName('button', 'Clear the place'));
+    await act(async () => void (await form.put([{ id: '1', name: 'VM-1' }])));
+    expect(asked<ApplyParams>('places.apply')[0]?.ops).toEqual([{ op: 'gear.save', ref: 'gear:dev:1', nowhere: null }]);
+  });
+
   it('is not offered for a simulated device', async () => {
     await show(<Form device={{ id: '1', name: 'R1', lab: { lab_id: 'demo' } }} />);
     expect(document.querySelector('input')).toBeNull();
@@ -299,6 +327,42 @@ describe('the places of a device import', () => {
     const result: ImportResult = { created: 2, updated: 0, skipped: [], places: [{ device_id: '1', name: 'SW-1', place: 'Building B' }, { device_id: '2', name: 'SW-2', place: 'Building D' }] };
     await act(async () => void (await hook?.put(result)));
     expect(asked('places.apply')).toHaveLength(1);
+  });
+});
+
+describe('what a device import says of places beforehand', () => {
+  type Row = Parameters<typeof useImportPlaces>[0] extends readonly (infer R)[] | undefined ? R : never;
+  let hook: ReturnType<typeof useImportPlaces>;
+  function Preview({ rows, updates }: { rows: Row[]; updates?: boolean }) {
+    hook = useImportPlaces(rows, updates);
+    return <Table aria-label="Rows" columns={hook.columns} rows={rows} rowKey={(row) => row.input.name ?? ''} empty="none" />;
+  }
+  const row = (name: string, place: string, more: Partial<Row> = {}): Row => ({ input: { name }, place, status: 'new', ...more }) as Row;
+
+  it('is that a simulated device gets none, and that nothing is made for it', async () => {
+    await show(<Preview rows={[row('R1', 'Building D', { status: 'update', lab: true }), row('SW-1', 'Building B')]} />);
+    expect(cells()).toEqual([['none: simulated'], ['HQ / Building B']]);
+    expect(hook.note).toBe('1 device of the list is simulated and gets no place.');
+  });
+
+  it('counts nothing of devices that stay as they are', async () => {
+    const rows = [row('SW-1', 'Building D', { status: 'update' })];
+    await show(<Preview rows={rows} updates={false} />);
+    expect(cells()).toEqual([['Building D']]);
+    expect(hook.note).toBeNull();
+    await show(<Preview rows={rows} updates />);
+    expect(hook.note).toBe('Makes 1 place: HQ / Building D.');
+  });
+
+  it('names the one device that was placed, and not one of which nobody can tell the place', async () => {
+    await show(<Preview rows={[row('SW-2', 'Building C')]} />);
+    const unclear = importOps([{ device_id: '1', name: 'SW-1', place: '' }, { device_id: '2', name: 'SW-2', place: 'Building C' }], placesOf({ places: campus() }));
+    expect(unclear.placed).toEqual(['SW-2']);
+    await act(
+      async () =>
+        void (await hook.put({ created: 2, updated: 0, skipped: [], places: [{ device_id: '1', name: 'SW-1', place: '' }, { device_id: '2', name: 'SW-2', place: 'Building C' }] })),
+    );
+    expect(useToasts.getState().toasts.map((toast) => toast.title)).toEqual(['SW-2 is in Building C']);
   });
 });
 
