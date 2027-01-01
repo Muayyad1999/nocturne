@@ -25,7 +25,7 @@ pub enum AiError {
 
 fn api_message(status: u16, kind: &str, message: &str) -> String {
     let hint = match status {
-        401 => " — the API key was rejected; check it in Settings → AI",
+        401 => " — the API key was rejected; check it under Assistant → Models",
         402 => " — the provider reports a billing problem on this account",
         403 => " — this key is not allowed to use that model or feature",
         404 => " — the model name is unknown to this provider (or not enabled for this key)",

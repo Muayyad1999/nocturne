@@ -444,10 +444,12 @@ and the type is not used.
 | `commit`, `abort` | For platforms with a candidate configuration. |
 | `save` | Commands that persist the running configuration. Empty means nothing needs saving — say so in a comment, so the next reader knows it is not an oversight. |
 | `running`, `startup` | Commands that print each configuration. Leave `running` empty for a platform that has no such thing. |
+| `no_startup` | Patterns for what `startup` answers when nothing was ever saved. That is an answer, not a read that failed: a guard that reloads such a device would bring it back empty, so the change pipeline arms none on it. |
 | `ignore` | Patterns for lines to drop from a fetched configuration. **This is what makes two fetches of an unchanged device compare equal**: timestamps, byte counts, "Last configuration change at …", RouterOS's dated export header, log lines a console printed into the listing. |
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |
 | `guard` | The platform's dead-man switch: `name`, `arm` (with `{minutes}`), `disarm`, `effect`. `reload in 5` on IOS, `commit confirmed` on Junos. If the platform has none that can be armed by sending a command, leave it out and say why — do not invent one. |
+| `apart` | Configuration the device keeps apart from the one `running` prints: the VLANs of an IOS switch, unless it is in VTP transparent mode. `what` names it in a sentence; `lines` are patterns for the first line of each of its sections (a running configuration that has one prints it after all); `moved_by` are patterns for other lines that decide whether it is printed; `fixed` are patterns for the sections every such device has and no configuration of it shows (VLAN 1), which no change may be about; `collect` is the collector that reads it, `always` lists expressions of which each is true for at least one of its rows (an answer without such a row is not the whole list, and never "it has none"), `when` which of its rows a configuration would speak of, and `write` the lines it would have for a row, each an expression that gives the line, or nothing. `shows` are patterns for the lines of a section that the rows say something about: a change to any other is refused, because nobody could tell whether it is there. Without `apart` the change pipeline takes the running configuration for all there is, and can neither check nor undo a change to what is not in it. |
 | `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. Where a collection quotes what a command printed (the line no parser could place, a row that did not fit), no other patterns are asked: have one for every secret a listing can print, and begin it with the word the device prints in front. `^` and `$` are the ends of a line there. |
 
 ### `policy`
@@ -609,6 +611,23 @@ it no longer does. Saving yours once, changed or not, takes it off the list.
 One that does not load any more stands there as well, and on the pages of its
 devices, with the place, the line and what to write instead; **Open** shows it
 as you wrote it.
+
+### `operations`
+
+What a person types on the device itself. Nocturne shows it and never sends
+it, so it does not have to be read-only under `policy`.
+
+| Key | Meaning |
+|---|---|
+| `host_key` | The command that prints the device's own SSH host key or its fingerprint. Shown when Nocturne has refused the key a device presented, for whoever has to find out whether it is really the device's. One line. |
+
+Name it only where you know what the device prints: the SHA-256 fingerprint
+(`SHA256:…`), the older MD5 one (`43:91:80:…`) or the key itself. All three can
+be pasted beside the key that was refused, and are compared there. Say in a
+comment which of them it is and where you know it from. Leave it out for a type
+that has no such command; the question is then asked without it. The command is
+for the console or the machine itself: read over the connection that is in
+doubt, the answer is worth as much as the connection.
 
 ### `collect`
 
@@ -1439,6 +1458,8 @@ anonymise and cite it.
       runs something is named with `does` or left out.
 - [ ] `config.ignore` makes two fetches of an untouched device compare equal.
 - [ ] `config.guard` is filled in, or its absence is explained in a comment.
+- [ ] `operations.host_key` names the command that prints the device's own SSH
+      key, where there is one.
 - [ ] Each collector checked against real output of several devices — a
       stack, a chassis, a port that is down, a sub-interface, an interface
       with no address, a VRF.

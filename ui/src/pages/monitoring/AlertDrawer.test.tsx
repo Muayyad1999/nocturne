@@ -4,11 +4,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { Alert } from '@/api/types/monitor';
+import { useHostKeyQuestions } from '@/app/HostKeyDialog/asked';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import { formatDateTime } from '@/lib/time';
 import { AlertDrawer } from './AlertDrawer';
 import { engine } from './engine.fixture';
-import { dialog, emit, page, words } from './pageKit.fixture';
+import { button, dialog, emit, page, press, words } from './pageKit.fixture';
 
 vi.mock('@/api/client', async (original) => {
   const { engine } = await import('./engine.fixture');
@@ -58,6 +59,28 @@ describe('which screens an alert rang on', () => {
     await show({ screens: ['wall', 'builtin.screens'] });
     expect(fact('Rang on')).toBe('2 screen channels, whose names could not be read');
   });
+});
+
+it.each([
+  ['a device', { device_id: 'd7', instance: null }],
+  ['an address two devices share', { device_id: null, device: null, instance: '192.0.2.7:22' }],
+])('leads from an alert about %s to its refused host key, whatever the alert is about', async (_, about) => {
+  useHostKeyQuestions.setState({ asked: [], kept: {}, sought: null });
+  engine.answers['app.methods'] = ['hostkeys.refused'];
+  engine.answers['hostkeys.refused'] = [
+    {
+      host: '192.0.2.7',
+      port: 22,
+      known: { algorithm: 'ssh-rsa', fingerprint: 'SHA256:old', first_seen: 1 },
+      presented: { algorithm: 'ssh-rsa', fingerprint: 'SHA256:new', openssh: 'ssh-rsa AAAA' },
+      since: 2,
+      at: 3,
+      devices: [{ id: 'd7', name: 'SW-7' }],
+    },
+  ];
+  await show(about);
+  await press(button('Look at the key…'));
+  expect(useHostKeyQuestions.getState().asked).toEqual(['192.0.2.7 22']);
 });
 
 it('what was read yesterday is not shown as if it were from this morning', async () => {

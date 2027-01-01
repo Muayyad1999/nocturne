@@ -358,6 +358,25 @@ pub fn trace_command(
 mod tests {
     use super::*;
 
+    /// Each alone, without a blank beside it: a name refused for its blank says
+    /// nothing about the sign that was meant.
+    #[test]
+    fn no_sign_that_a_command_line_reads_is_part_of_a_host_name() {
+        for host in ["core-sw1.example.net", "192.0.2.1", "2001:db8::1", "a_b"] {
+            assert_eq!(host_name(host).as_deref(), Ok(host));
+        }
+        for code in (0..=0x7f_u8).filter(|code| !code.is_ascii_alphanumeric()) {
+            let sign = char::from(code);
+            if !matches!(sign, '.' | '-' | '_' | ':') {
+                let host = format!("192.0.2.1{sign}reload");
+                assert!(host_name(&host).is_err(), "{host:?} passed");
+            }
+        }
+        for host in ["-f", "\u{ff11}92.0.2.1", "192.0.2.1\u{2028}reload"] {
+            assert!(host_name(host).is_err(), "{host:?} passed");
+        }
+    }
+
     #[test]
     fn a_family_comes_from_what_the_profile_says_about_itself() {
         assert_eq!(
