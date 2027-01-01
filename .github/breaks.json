@@ -1,0 +1,100 @@
+[
+ {
+  "name": "a camera that moved is back on its box when it falls silent",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "            || last.at <= on.at\n",
+  "new": "            || last.at > on.at\n",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "a named box is sure although another port has the camera too",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "let others = || all.iter().filter(|other| *other != seen);",
+  "new": "let others = || all.iter().filter(|other| *other != seen && other.at < 0);",
+  "test": "cargo test -p nocturne-cameras --test no_longer"
+ },
+ {
+  "name": "switches behind a box that nobody read are not spoken of",
+  "file": "crates/nocturne-cameras/src/place/rules.rs",
+  "old": "        (!unread.is_empty()).then(ids)",
+  "new": "        (unread.len() > 99).then(ids)",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "the first of two neighbours is the switch",
+  "file": "crates/nocturne-cameras/src/place/near.rs",
+  "old": "            Some(beyond) if beyond.len() > 1 => return None,\n            Some(beyond) if beyond.len() == 1 =>",
+  "new": "            Some(beyond) if !beyond.is_empty() =>",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "the third port is left out",
+  "file": "crates/nocturne-cameras/src/place/near.rs",
+  "old": "            && !third\n        {",
+  "new": "        {",
+  "test": "cargo test -p nocturne-cameras --test wrong_place"
+ },
+ {
+  "name": "an undo refuses the role a switch had",
+  "file": "crates/nocturne-cameras/src/save/mod.rs",
+  "old": "        \"kind\" if mode == Mode::PutBack => input.role = Some(text()?),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-cameras --test undo"
+ },
+ {
+  "name": "one refused delete keeps all the rest from being put back",
+  "file": "crates/nocturne-cameras/src/save/whole.rs",
+  "old": "    if !made.is_empty()\n        && let Err(err) = inventory::delete(app, &made)\n    {\n        tracing::error!(%err, \"what half a step had added stays\");\n    }\n",
+  "new": "    if !made.is_empty() {\n        inventory::delete(app, &made)?;\n    }\n",
+  "test": "cargo test -p nocturne-cameras --test cut_off"
+ },
+ {
+  "name": "the login behind an address is a name",
+  "file": "crates/nocturne-cameras/src/import/text.rs",
+  "old": "    let split = address.or(mac).unwrap_or(words.len());",
+  "new": "    let split = words.len();",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "held words are written in the remark",
+  "file": "crates/nocturne-cameras/src/import/mod.rs",
+  "old": "\"may be a login: {words} behind the address",
+  "new": "\"may be a login: {cell}, {words} behind the address",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "words nobody vouched for become a note",
+  "file": "crates/nocturne-cameras/src/import/mod.rs",
+  "old": "None if take.contains(line) =>",
+  "new": "None if !take.contains(line) =>",
+  "test": "cargo test -p nocturne-cameras --test import"
+ },
+ {
+  "name": "a row says again what its heading says",
+  "file": "crates/nocturne-cameras/src/place/line.rs",
+  "old": "    shown.under = under(&shown, &first, &hangs).map(|under| format!(\"{under}{doubt}\"));\n",
+  "new": "    let _ = under;\n",
+  "test": "cargo test -p nocturne-cameras --test place"
+ },
+ {
+  "name": "the small button is in every row",
+  "file": "ui/src/pages/cameras/frame/Place.tsx",
+  "old": "filter((offer) => offer.beside)",
+  "new": "filter(() => true)",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras"
+ },
+ {
+  "name": "the form forgets how the list was filtered",
+  "file": "ui/src/pages/cameras/offers.ts",
+  "old": "const search = new URLSearchParams(here.search);",
+  "new": "const search = new URLSearchParams();",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras"
+ },
+ {
+  "name": "the line is cut before the port",
+  "file": "ui/src/pages/cameras/words/place.ts",
+  "old": "return [text.slice(0, at), text.slice(at, end), text.slice(end)];",
+  "new": "return ['', text.slice(0, at), text.slice(at)];",
+  "test": "pnpm --dir ui exec vitest run src/pages/cameras"
+ }
+]
