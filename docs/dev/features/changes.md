@@ -662,8 +662,10 @@ but name. So `changes.rollback` sends nothing. It creates a change that:
   of the undo itself if it does not verify.
 
 Its plan says two things no other plan does, as warnings: that the device has
-changed since the original change left it (the lines added and removed since,
-named without their values), or that Nocturne kept no copy of the device as
+changed since the original change left it (first of all warnings, because it
+is somebody else's work that goes: the lines added and removed since, named
+without their values, and where they are more than four only the sections, so
+that six new VLANs are all named), or that Nocturne kept no copy of the device as
 the change left it and cannot tell; and, where the result can be predicted,
 that the commands do not put the device back exactly as it was. What it puts
 on a device is the engine's: `changes.update` refuses new `targets` for an
