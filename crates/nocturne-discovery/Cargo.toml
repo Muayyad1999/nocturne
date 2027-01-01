@@ -26,6 +26,9 @@ ipnet.workspace = true
 
 [dev-dependencies]
 nocturne-app = { workspace = true, features = ["testing"] }
+# Serves a fake device over SSH on loopback: the core's fakes are lab devices,
+# and a crawl must be tested from a device on the real network too.
+nocturne-transport.workspace = true
 pretty_assertions.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
