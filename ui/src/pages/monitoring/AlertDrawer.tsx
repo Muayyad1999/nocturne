@@ -229,10 +229,10 @@ function Facts({ alert }: { alert: Alert }) {
                 ? 'The rules could not be read, so what this one watches is not known.'
                 : 'Reading the rule…'
               : !rule
-              ? 'The rule behind this alert has been deleted, so there is no way to know what it watched.'
-              : globbed
-                ? `This rule watches every metric matching ${rule.condition.type === 'threshold' || rule.condition.type === 'no_data' ? rule.condition.metric : ''}, and the alert records where it fired but not which of them: there is no one series to draw.`
-                : 'This rule is about a state rather than a measurement, so there is no series to draw.'}
+                ? 'The rule behind this alert has been deleted, so there is no way to know what it watched.'
+                : globbed
+                  ? `This rule watches every metric matching ${rule.condition.type === 'threshold' || rule.condition.type === 'no_data' ? rule.condition.metric : ''}, and the alert records where it fired but not which of them: there is no one series to draw.`
+                  : 'This rule is about a state rather than a measurement, so there is no series to draw.'}
         </p>
       )}
     </>
