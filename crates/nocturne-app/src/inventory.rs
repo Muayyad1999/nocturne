@@ -711,6 +711,10 @@ pub struct ImportRow {
     /// Name of the credential to attach, resolved at commit time.
     #[serde(default)]
     pub credential_name: Option<String>,
+    /// What its column *Place* says: `Building B / Closet 2A`. The inventory
+    /// keeps no places; who does is told by the answer of the import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// `new`, `update` (a device with this name exists) or `invalid`.
     pub status: String,
     #[serde(default)]
@@ -792,6 +796,18 @@ pub struct ImportResult {
     pub created: usize,
     pub updated: usize,
     pub skipped: Vec<String>,
+    /// The devices that were written and have a place in the list. Nothing is
+    /// done with it here: a place is a record of its own, with its own Undo.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<ImportedPlace>,
+}
+
+/// Where a list says that one of its devices is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ImportedPlace {
+    pub device_id: String,
+    pub name: String,
+    pub place: String,
 }
 
 /// Commit an import: creates new devices and (optionally) updates existing ones by name.
@@ -818,6 +834,7 @@ pub fn import_apply(
                 .push(format!("{label}: {}", row.problem.unwrap_or_default()));
             continue;
         }
+        let place = row.place;
         let mut input = row.input;
         if let Some(name) = &row.credential_name {
             match credentials
@@ -859,6 +876,13 @@ pub fn import_apply(
                     result.created += 1;
                 } else {
                     result.updated += 1;
+                }
+                if let Some(place) = place {
+                    result.places.push(ImportedPlace {
+                        device_id: device.id.clone(),
+                        name: device.name.clone(),
+                        place,
+                    });
                 }
                 touched.push(device.id);
             }
@@ -954,13 +978,14 @@ fn parse_csv(text: &str) -> AppResult<Vec<ImportRow>> {
     ]);
     if name.is_none() && address.is_none() {
         return Err(AppError::invalid(
-            "the CSV needs a header row with at least a `name` or `address` column (others: profile, transport, port, site, role, tags, credential, notes)",
+            "the CSV needs a header row with at least a `name` or `address` column (others: profile, transport, port, site, place, role, tags, credential, notes)",
         ));
     }
     let profile = column(&["profile", "platform", "type", "device_type", "os"]);
     let transport = column(&["transport", "protocol", "method"]);
     let port = column(&["port"]);
     let site = column(&["site", "location"]);
+    let place = column(&["place", "building"]);
     let role = column(&["role"]);
     let tags = column(&["tags", "groups", "labels"]);
     let credential = column(&["credential", "credentials", "login"]);
@@ -994,6 +1019,7 @@ fn parse_csv(text: &str) -> AppResult<Vec<ImportRow>> {
                 ..DeviceInput::default()
             },
             credential_name: cell(credential).map(str::to_string),
+            place: cell(place).map(str::to_string),
             status: String::new(),
             problem: None,
         });
@@ -1037,6 +1063,7 @@ fn parse_ssh_config(text: &str) -> Vec<ImportRow> {
                             ..DeviceInput::default()
                         },
                         credential_name: None,
+                        place: None,
                         status: String::new(),
                         problem: None,
                     });
@@ -1178,6 +1205,7 @@ fn parse_ansible(text: &str) -> AppResult<Vec<ImportRow>> {
                 ..DeviceInput::default()
             },
             credential_name: None,
+            place: None,
             status: String::new(),
             problem: None,
         });
@@ -2186,6 +2214,50 @@ mod tests {
             app.rpc("devices.get", json!({"id": "sw2"})).await.unwrap()["port"],
             2222
         );
+    }
+
+    /// The inventory has no places, and does not swallow the column either:
+    /// whoever imports is told which device the list puts where.
+    #[tokio::test]
+    async fn a_place_in_the_list_comes_back_with_the_device_it_is_of() {
+        let app = app();
+        let there = add(&app, "sw1", "10.0.0.1", json!({"site": "HQ"})).await;
+        let csv = "Name,Address,Place\n\
+                   SW1,10.0.0.1,Building B / Closet 2A\n\
+                   sw2,10.0.0.2,Building C\n\
+                   sw3,10.0.0.3,\n\
+                   sw4,,Building D\n";
+        let preview = app
+            .rpc("devices.import_preview", json!({"text": csv}))
+            .await
+            .unwrap();
+        assert_eq!(preview["rows"][0]["place"], "Building B / Closet 2A");
+        assert_eq!(preview["rows"][2].get("place"), None, "{preview}");
+        let result = app
+            .rpc(
+                "devices.import",
+                json!({"text": csv, "update_existing": true}),
+            )
+            .await
+            .unwrap();
+        let two = app.rpc("devices.get", json!({"id": "sw2"})).await.unwrap();
+        // Not of the one that was refused: it is no device.
+        assert_eq!(
+            result["places"],
+            json!([
+                {"device_id": there["id"], "name": "SW1", "place": "Building B / Closet 2A"},
+                {"device_id": two["id"], "name": "sw2", "place": "Building C"},
+            ])
+        );
+        let one = app.rpc("devices.get", json!({"id": "sw1"})).await.unwrap();
+        assert_eq!(one["site"], "HQ", "a place is no site");
+
+        let without = "name,address\nsw7,10.0.0.7\n";
+        let result = app
+            .rpc("devices.import", json!({"text": without}))
+            .await
+            .unwrap();
+        assert_eq!(result.get("places"), None, "{result}");
     }
 
     #[tokio::test]
