@@ -20,6 +20,7 @@ src/model.rs       the record types, the observation type, the result types, the
 src/net.rs         the numeric form of what `nocturne-tools` returns (keys, host ranges, counts)
 src/db.rs          two tables: `ipam_address` (records) and `ipam_observation` (the newest evidence)
 src/holders.rs     two more: who had an address from when until when, and when each router was read
+src/clock.rs       whether this computer's clock can be believed, and what nobody decides while it cannot
 src/history.rs     `ipam.address.history`: the stays as an answer to a person's question
 src/identity.rs    a MAC's maker, its name, and the port it is on (`locate.host`, by name)
 src/taken.rs       what stored configurations speak for although nothing answers on it
@@ -33,13 +34,14 @@ src/reread.rs      `ipam.reread`: ask the devices, then `sync`, as a job that sa
 src/sync.rs        sync (evidence only), reconcile (reports, decides nothing), learn (preview first)
 src/vlans.rs       VLAN records merged with what the devices report, per device name
 src/portability.rs CSV import (preview then commit) and export
-src/api.rs         the 26 methods, the `ipam.changed` event, the debounced watcher
+src/api.rs         the 28 methods, the `ipam.changed` event, the debounced watcher
 tests/common/mod.rs      a real campus: the simulator's devices, collected through the real profile
 tests/common/network.rs  routers whose tables were read at a time the test chooses
 tests/rpc.rs         the surface and its failure modes (15)
 tests/arithmetic.rs  /31, /32, /30, /126, /127, /64, /0, splits, VLSM, next free (5)
 tests/reconcile.rs   reconciliation against genuinely configured devices (20)
 tests/holders.rs     hand-overs, quarrels, gaps, a wrong clock, who had it when, the alert, putting aside (31)
+tests/clock.rs       an empty battery, an hour back, a year ahead, confirmed and taken back (6)
 tests/taken.rs       HSRP, shut interfaces, pools, translations, reserving several, all at once, gone labs (15)
 tests/reread.rs      devices that answer, that do not, and that are not asked (7)
 tests/performance.rs 50,000 addresses in 200 prefixes, and the holders of a year, timed (2)

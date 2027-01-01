@@ -92,18 +92,13 @@ async fn history(network: &Network, ip: &str) -> Value {
         .await
 }
 
-fn audited(network: &Network, action: &str) -> usize {
-    network
-        .app
-        .store()
-        .with(|conn| {
-            conn.query_row(
-                "SELECT COUNT(*) FROM audit WHERE action = ?1",
-                [action],
-                |row| row.get::<_, i64>(0),
-            )
-        })
-        .expect("the store") as usize
+async fn audited(network: &Network, action: &str) -> usize {
+    let trail = network.ok("audit.list", json!({})).await;
+    let entries = trail["entries"].as_array().expect("the audit trail");
+    entries
+        .iter()
+        .filter(|entry| entry["source"] == action)
+        .count()
 }
 
 /// The battery is empty, and the computer starts in the year 2000.
@@ -339,7 +334,7 @@ async fn a_year_ahead_deletes_nothing_and_is_moved_back_when_somebody_says_so() 
         moved["by_ms"].as_i64() > Some(year - 2 * HOUR) && moved["holders"].as_u64() > Some(1),
         "{moved:#}"
     );
-    assert_eq!(audited(&network, "ipam.clock.confirm"), 1);
+    assert_eq!(audited(&network, "ipam.clock.confirm").await, 1);
     let summary = network.ok("ipam.summary", json!({})).await;
     assert_eq!(summary["clock"], Value::Null);
     assert_eq!(summary["clock_moved"], moved);
@@ -419,7 +414,7 @@ async fn what_was_confirmed_by_mistake_is_taken_back_to_the_letter() {
 
     network.ok("ipam.clock.undo", json!({})).await;
     assert_eq!(on_record(&network), before, "to the letter");
-    assert_eq!(audited(&network, "ipam.clock.undo"), 1);
+    assert_eq!(audited(&network, "ipam.clock.undo").await, 1);
     let summary = network.ok("ipam.summary", json!({})).await;
     assert_eq!(summary["clock_moved"], Value::Null);
     assert_eq!(summary["clock"]["can_confirm"], true, "as it was before");

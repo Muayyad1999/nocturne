@@ -27,6 +27,7 @@ AddressDetail.tsx    one address: conflicts, who has it, why it is spoken for,
 AddressHistory.tsx   those before, and "who had it then?"
 HolderCard.tsx       one holder: name, MAC, maker, port, from and until
 RereadStrip.tsx      reading the devices: progress, then who answered and who did not
+ClockStrip.tsx       the clock contradicts what is on record: which is wrong, and the way back
 KeepDialog.tsx       for how many days that is kept, where an answer was not
 NotRead.tsx          the devices whose configuration could not be asked, and the
                      networks whose DHCP leases nobody read

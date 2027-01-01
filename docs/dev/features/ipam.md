@@ -92,17 +92,19 @@ simulated device that names no lab is a network of its own.
 | `ipam.address.save` / `.delete` | `{ip, prefix_id?, status?, hostname?, description?, device_id?, interface?, mac?, tags?, scope?}` → `{address, created, warnings}` / `{ip, scope?}`. A status that is a finding (`taken`, `free`, `conflict`), a device the inventory does not have and a MAC that is none are refused with `details.field` |
 | `ipam.address.reserve` | `{prefix_id, ip?, count?: 1, hostname?, description?}` → `{address, addresses, created, warnings}`. Several are side by side, all of them or none, from `ip` on or in the first gap wide enough, and are called `<hostname>-1`, `<hostname>-2`, …. An address that is recorded or in use is a `conflict` naming who has it (`details.kind: duplicate_ip`), one that is taken a `conflict` saying by what (`details.kind: taken`), too narrow a block a `conflict` with `details: {field: "count", widest}` |
 | `ipam.search` | `{query, limit?: 200}` → `{prefixes, addresses, vlans}` — an IP finds its address record **and** the prefix containing it; a MAC or hostname fragment finds addresses. Each address carries its `scope` and its `prefix_id` |
-| `ipam.sync` | `{device_ids?}` → `{at, tables_new, oldest_table?, newest_table?, prefixes_added, prefixes_refreshed, addresses_updated, addresses_changed_hands, addresses_aged_out, addresses_withdrawn, vlans_updated, skipped_addresses, devices: [DeviceCoverage], conflicts}` — works through what was collected before (also runs, debounced, on `collect.updated`). It reads no device: `tables_new: 0` says that nothing in it is news, and the two times how old the tables are |
+| `ipam.sync` | `{device_ids?}` → `{at, clock?, tables_new, oldest_table?, newest_table?, prefixes_added, prefixes_refreshed, addresses_updated, addresses_changed_hands, addresses_aged_out, addresses_withdrawn, vlans_updated, skipped_addresses, devices: [DeviceCoverage], conflicts}` — works through what was collected before (also runs, debounced, on `collect.updated`). It reads no device: `tables_new: 0` says that nothing in it is news, and the two times how old the tables are |
 | `ipam.reread` | `{device_ids?}` → `{job_id}`; see "Reading the devices again" |
 | `ipam.reconcile` | `{site?}` → the plan and the network compared, with its coverage and with what it will not decide (`refused`). Writes nothing |
 | `ipam.learn` | `{device_ids?, dry_run?: true, include_arp?: false}` → what the network shows, as records: the one call that turns evidence into records, and a preview unless told otherwise. An address of an interface that is shut down is learned as `reserved` |
 | `ipam.conflicts` | `{include_dismissed?: false}` → `[Conflict]` |
 | `ipam.conflict.dismiss` | `{id, days?: 1–3650 (for good when left out), note?, by?}` → `Conflict` |
 | `ipam.conflict.reopen` | `{id}` → `{reopened}` |
+| `ipam.clock.confirm` | → `{at, by_ms, holders, readings, detail}`: "the clock is right now, the later times were wrong". `conflict` when no time on record is later, or when the clock is earlier than this version; see "A clock that is wrong" |
+| `ipam.clock.undo` | → the same, taken back; `not_found` when nothing was moved lately |
 | `ipam.vlans` / `ipam.vlan.save` / `.delete` | `{site?, query?}` → `[Vlan]` / `{id?, vid, name, site?, description?, prefix_ids?}` / `{id}` |
 | `ipam.import` | `{format: csv, text, kind: prefixes|addresses|vlans, dry_run?: true}` → preview/commit (same pattern as the device import in the core) |
 | `ipam.export` | `{kind, format: csv, include_observed?: false}` → `{text}` |
-| `ipam.summary` | → `{prefixes, prefixes_discovered, addresses, observations, vlans, utilisation: [{prefix, util_pct, …}] top 10, conflicts, conflicts_dismissed, oldest_table?, newest_table?, devices_never_collected, devices_total}` |
+| `ipam.summary` | → `{prefixes, prefixes_discovered, addresses, observations, vlans, utilisation: [{prefix, util_pct, …}] top 10, conflicts, conflicts_dismissed, oldest_table?, newest_table?, devices_never_collected, devices_total, clock?: {says, on_record?, can_confirm, detail}, clock_moved?}` |
 
 Events (contract): `ipam.changed {kinds: [prefixes|addresses|vlans|conflicts]}`.
 
@@ -162,10 +164,8 @@ that, or after somebody else, it is a second stay.
 * What does not change is not written: an entry that is still there costs
   nothing at the next reading. The readings of each router are kept as runs,
   so that a time without readings can be told from a time without hosts.
-* A reading from the future was written while the computer's clock was ahead.
-  Such a table says who is there and not since when. What is on record with
-  such times is moved to before the next true reading, as far apart as it was,
-  or nobody would be seen to come or go until that day is here.
+* A computer's clock can be wrong; what that does to all this is in "A clock
+  that is wrong" below.
 * Kept for 400 days (setting). A made-up ("private") MAC that was there for
   less than a day is kept for two: a phone that changes its MAC every visit
   would otherwise fill the table with holders nobody can ever name. What a
@@ -202,6 +202,36 @@ address, whoever held it. The migration keeps that time as what it is — "in us
 since then, and it was not kept by whom" (`before`) — and starts the newest
 holder at the last reading that showed it. Nothing is lost, and nobody is
 given a past.
+
+## A clock that is wrong
+
+An empty battery sends a computer to an old year, a mistyped date to a coming
+one. What is kept for some time is measured with that clock.
+
+* **Surely wrong** is a clock that says a time before this version was made
+  (`clock::MADE`, moved on with every release; a test holds it to the version
+  number), or more than a day before the newest reading on record. Until it is
+  right nothing is added to the history, moved in it or struck off, no stay
+  ends, no sighting grows old, no conflict that was put aside comes back and no
+  alert is raised or cleared. Tables read meanwhile say who is there and not
+  since when, also after the clock is right: their addresses are in use, and
+  their holders have no history until the next table. `ipam.sync` and
+  `ipam.summary` say it in one sentence (`clock`), and so does the screen.
+* **Up to a day back** (a correction over the network, a wrong time zone)
+  changes nothing and says nothing. The history goes on when the clock has
+  passed its newest reading again.
+* **More than a week ahead** of the last time it was believed is a jump. An
+  application that was closed for a month looks the same, so nothing grows old
+  by the new time until it has lasted a week: what is kept for some time goes
+  on as of the time before the jump.
+* **Behind now, or ahead before?** Both leave the same rows, and only a person
+  knows. Nothing moves by itself. `ipam.clock.confirm` says that the clock is
+  right and the later times were wrong: they move to before the next true
+  reading, or to now, as far apart as they were. What was there before is kept
+  for a week in which the clock runs on without another jump, and
+  `ipam.clock.undo` puts it back to the letter; what was read in between had
+  wrong times and goes. A clock earlier than this version cannot be confirmed.
+  Both are audited and neither is for the assistant.
 
 ## One address, two holders
 
@@ -385,3 +415,8 @@ block that a router serves by DHCP says that nobody read the leases; two
 reservations at the same moment get two addresses, and none asked for is
 refused. The export that is read for claims was recorded from a RouterOS 7.16.2.
 `tests/performance.rs` keeps 5,000 addresses that change hands every day.
+
+With a clock that is wrong (`tests/clock.rs`): three syncs in the year 2000 and
+then the right year again, an hour back, a year ahead and confirmed, confirmed
+by mistake and taken back to the letter, a router read for the first time
+meanwhile.
