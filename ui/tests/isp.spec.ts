@@ -310,8 +310,14 @@ test('dinars and dollars are each shown in their own currency, and no figure add
 
   // Owed, and not late, is kept apart from overdue — and the dinar invoice is
   // the overdue one. "Nothing due yet" is a sentence, not nought days.
-  await expect(iqd).toContainText(/\d+ days overdue/);
-  await expect(usd).toContainText('Nothing overdue');
+  await expect(iqd).toContainText(/Overdue\s*149\s*000\s*IQD/);
+  await expect(
+    page
+      .getByRole('table', { name: 'Who to ring' })
+      .getByRole('row')
+      .filter({ hasText: 'Zagros Net' }),
+  ).toContainText(/\d+ days overdue/);
+  await expect(usd).toContainText(/Overdue\s*0\.00\s*USD/);
   await expect(usd).toContainText('owed, and nobody is late');
 
   const text = await bodyText(page);
@@ -1351,10 +1357,10 @@ test('a month billed from the screens is the business’s month, from a browser 
   const paying = page.getByRole('dialog', { name: 'Record a payment' });
   await paying.getByLabel('Amount received').fill('1000');
   await paying.getByLabel('How it came in').fill('cash');
-  await expect(paying).toContainText(`(UTC+03:00); today is ${today}`);
-  await paying.getByLabel('When the money changed hands').fill(today);
+  await expect(paying).toContainText(`today is ${today} (UTC+03:00)`);
+  await paying.getByLabel('Day it was received').fill(today);
   await paying.getByRole('button', { name: 'Record it' }).click();
-  await expect(page.getByText(/1\s*000\s*IQD received, on account/)).toBeVisible();
+  await expect(page.getByText(/^R-\d{4}-\d{4}: 1\s000\sIQD received$/)).toBeVisible();
   const paid = await rpc<{ at: number }[]>('isp.payments', { customer_id: subscriber?.id });
   expect(paid).toHaveLength(1);
   expect(paid[0]?.at).toBe(Date.parse(`${today}T00:00:00Z`) - offset * 60_000);

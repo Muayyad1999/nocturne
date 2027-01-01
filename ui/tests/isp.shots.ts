@@ -29,7 +29,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { openApp, pageLoaded, settle, type Theme } from './support/app';
 import { startBackend, type Backend } from './support/backend';
-import { creditNoteNumber, yearIn } from '../src/pages/isp/seed-dates';
+import { creditNoteNumber, dayIn, yearIn } from '../src/pages/isp/seed-dates';
 import { seedIsp, seedManyCustomers, type Seeded } from './support/isp';
 
 const run = promisify(execFile);
@@ -92,6 +92,22 @@ test.beforeAll(async () => {
     customer_id: seeded.zagros,
     amount: { currency: 'IQD', minor: 9_000 },
     reason: 'Router swap took a week',
+  });
+  // Money held for a router, a price list, and somebody who named a day.
+  await rpc('isp.deposit.take', {
+    customer_id: seeded.zagros,
+    amount: { currency: 'IQD', minor: 50_000 },
+    held_for: 'Router',
+    method: 'cash',
+  });
+  await rpc('isp.charge.save', {
+    name: 'Installation',
+    price: { currency: 'IQD', minor: 30_000 },
+  });
+  await rpc('isp.customer.promise', {
+    id: seeded.zagros,
+    day: dayIn(Date.now() + 2 * 86_400_000, seeded.dates.offset),
+    note: 'after the salary',
   });
 });
 
@@ -192,11 +208,13 @@ for (const theme of THEMES) {
     const payment = page.getByRole('dialog', { name: 'Record a payment' });
     await payment.getByRole('combobox', { name: 'Customer' }).click();
     await page.getByRole('option', { name: /Tigris Trading/ }).click();
-    await payment.getByLabel('Against').selectOption({ index: 1 });
     await payment.getByLabel('Currency').selectOption('IQD');
+    await payment.getByLabel('Rate it was taken at').fill('1320');
     await payment.getByLabel('Amount received').fill('33000');
     await payment.getByLabel('How it came in').fill('cash');
-    await expect(payment.getByText(/Rate it was taken at/)).toBeVisible();
+    await expect(payment.getByRole('region', { name: 'Their unpaid bills' })).toContainText(
+      /leaves/,
+    );
     await shoot(page, theme, 'payment-conversion');
     await page.keyboard.press('Escape');
 
@@ -204,6 +222,11 @@ for (const theme of THEMES) {
     await openIsp(page, theme, 'payments');
     await expect(page.getByRole('table', { name: 'Payments' })).toContainText('R-1002');
     await shoot(page, theme, 'payments');
+
+    // ------------------------------------------------------------ the deposits
+    await openIsp(page, theme, 'deposits');
+    await expect(page.getByRole('table', { name: 'Deposits' })).toContainText('Router');
+    await shoot(page, theme, 'deposits');
 
     // ------------------------------------------------------- the credit notes
     await openIsp(page, theme, 'credits');
@@ -216,6 +239,7 @@ for (const theme of THEMES) {
     // ------------------------------------------------------------ the arrears
     await openIsp(page, theme, 'arrears');
     await expect(page.getByRole('region', { name: 'Owed in IQD' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Who to ring' })).toContainText('Zagros Net');
     await shoot(page, theme, 'arrears');
 
     // ------------------------------------------------------------ the reports
@@ -258,7 +282,7 @@ for (const theme of THEMES) {
     // ---------------------- the smallest window, navigation open, no dock
     // Every list's first columns fit, the billing state among them.
     await page.setViewportSize({ width: 1280, height: 720 });
-    for (const tab of ['invoices', 'payments', 'credits', 'reports']) {
+    for (const tab of ['invoices', 'payments', 'deposits', 'arrears', 'credits', 'reports']) {
       await openIsp(page, theme, tab);
       await pageLoaded(page);
       await shoot(page, theme, `${tab}-narrow`);
