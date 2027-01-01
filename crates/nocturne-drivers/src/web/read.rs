@@ -170,7 +170,11 @@ impl<'f> Place<'f> {
     }
 
     pub fn count(&self) -> u32 {
-        match self.is.as_u64().and_then(|number| u32::try_from(number).ok()) {
+        match self
+            .is
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+        {
             Some(number) => number,
             None => {
                 self.say("must be a whole number, 0 or more");
@@ -207,10 +211,7 @@ impl<'f> Place<'f> {
             None => {
                 if !text.is_empty() {
                     let known: Vec<&str> = words.iter().map(|(word, _)| *word).collect();
-                    self.say(format_args!(
-                        "`{text}` is not one of: {}",
-                        known.join(", ")
-                    ));
+                    self.say(format_args!("`{text}` is not one of: {}", known.join(", ")));
                 }
                 T::default()
             }

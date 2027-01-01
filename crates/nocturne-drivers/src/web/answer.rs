@@ -2,6 +2,8 @@
 //! a word in an answer that came with status 200, with an empty body, with a
 //! page for people. Which of them is which stands in the file.
 
+use std::fmt;
+
 use serde_json::Value;
 
 use super::spec::{Answers, Dialect, Done, Language, Login, Make, Request};
@@ -53,7 +55,7 @@ pub enum Outcome {
 }
 
 /// An answer, judged and read.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Heard {
     pub outcome: Outcome,
     /// In words, for everything but `Done`. May hold the device's own words.
@@ -63,6 +65,18 @@ pub struct Heard {
     pub text: Option<String>,
     /// Written, and it works after a restart.
     pub restart_needed: bool,
+}
+
+/// What a device answers may hold the passwords of its cameras: a line for a
+/// log says how it ended and not what was in it.
+impl fmt::Debug for Heard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Heard")
+            .field("outcome", &self.outcome)
+            .field("why", &self.why)
+            .field("restart_needed", &self.restart_needed)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Heard {
@@ -300,7 +314,10 @@ fn is_wrong_language(why: &Unreadable) -> bool {
 /// Which language it is, by its first sign: a make that answers in lines
 /// answers some questions in JSON.
 fn parse(dialect: &Dialect, reply: &Reply<'_>) -> Parsed {
-    let body = reply.body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(reply.body);
+    let body = reply
+        .body
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(reply.body);
     let body = body.trim_ascii();
     if body.is_empty() {
         return Parsed::Empty;
@@ -374,9 +391,11 @@ impl Look<'_> {
                 .into_iter()
                 .filter(|(path, _)| {
                     let name = path.rsplit('.').next().unwrap_or(path).to_lowercase();
-                    ["string", "msg", "message", "text", "detail", "error", "reason", "code"]
-                        .iter()
-                        .any(|word| name.contains(word))
+                    [
+                        "string", "msg", "message", "text", "detail", "error", "reason", "code",
+                    ]
+                    .iter()
+                    .any(|word| name.contains(word))
                 })
                 .filter_map(|(_, value)| said(value))
                 .filter(|text| !text.is_empty())

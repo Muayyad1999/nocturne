@@ -194,7 +194,12 @@ fn any_fits(entry: &Node, tests: &[(String, Value)]) -> bool {
 // ----------------------------------------------------------------- reading
 
 /// Reads a field. `None`: the answer does not have it.
-pub fn read(field: &Field, is: Is, spot: &Spot<'_>, others: &IndexMap<String, Field>) -> Option<Value> {
+pub fn read(
+    field: &Field,
+    is: Is,
+    spot: &Spot<'_>,
+    others: &IndexMap<String, Field>,
+) -> Option<Value> {
     let (one, text);
     match &field.at {
         At::One(path) if path == ROW => return Some(Value::from(spot.row? + 1)),
@@ -483,10 +488,7 @@ fn read_together(field: &Field, is: Is, spot: &Spot<'_>, paths: &[String]) -> Op
             _ => None,
         };
     }
-    let texts: Option<Vec<String>> = paths
-        .iter()
-        .map(|path| said(&spot.text(path)?))
-        .collect();
+    let texts: Option<Vec<String>> = paths.iter().map(|path| said(&spot.text(path)?)).collect();
     let texts = texts?;
     let row = field.table.as_ref()?.iter().find(|(_, row)| {
         row.len() == texts.len()
@@ -514,9 +516,10 @@ fn unique(texts: impl Iterator<Item = String>) -> Vec<Value> {
 
 fn is_size(text: &str) -> bool {
     text.split_once('x').is_some_and(|(width, height)| {
-        [width, height]
-            .iter()
-            .all(|side| side.parse::<u32>().is_ok_and(|side| (1..=32_768).contains(&side)))
+        [width, height].iter().all(|side| {
+            side.parse::<u32>()
+                .is_ok_and(|side| (1..=32_768).contains(&side))
+        })
     })
 }
 
@@ -572,13 +575,21 @@ fn read_form(field: &Field, form: Form, is: Is, spot: &Spot<'_>, text: &str) -> 
         ))),
         Form::Sizes => {
             let mut sizes = Vec::new();
-            for word in text.split(',').map(str::trim).filter(|word| !word.is_empty()) {
+            for word in text
+                .split(',')
+                .map(str::trim)
+                .filter(|word| !word.is_empty())
+            {
                 let size = match ours_of(field, word) {
                     Some(size) => size.to_string(),
                     None => word.replace(['*', 'X'], "x").replace(' ', ""),
                 };
                 // A name nobody has described is kept as the maker says it.
-                sizes.push(if is_size(&size) { size } else { word.to_string() });
+                sizes.push(if is_size(&size) {
+                    size
+                } else {
+                    word.to_string()
+                });
             }
             Some(Value::Array(unique(sizes.into_iter())))
         }
@@ -807,7 +818,12 @@ fn has_control(text: &str) -> bool {
 
 /// Our value in the maker's spelling, for one place. Used for a field of a
 /// document and for an argument of a request alike.
-pub fn write_one(field: &Field, want: &Value, old: Option<&str>, zone: Option<Zone>) -> Result<Value, String> {
+pub fn write_one(
+    field: &Field,
+    want: &Value,
+    old: Option<&str>,
+    zone: Option<Zone>,
+) -> Result<Value, String> {
     if let Some(number) = want.as_f64() {
         if field.min.is_some_and(|min| number < min) || field.max.is_some_and(|max| number > max) {
             return Err(format!(
@@ -868,7 +884,12 @@ pub fn write_one(field: &Field, want: &Value, old: Option<&str>, zone: Option<Zo
     })
 }
 
-fn write_form(form: Form, want: &Value, old: Option<&str>, zone: Option<Zone>) -> Result<String, String> {
+fn write_form(
+    form: Form,
+    want: &Value,
+    old: Option<&str>,
+    zone: Option<Zone>,
+) -> Result<String, String> {
     let moment = || {
         want.as_str()
             .and_then(|text| text.parse::<DateTime<Utc>>().ok())
@@ -1105,7 +1126,10 @@ fn write(
                         .ok_or(NOT_THERE)?;
                     let at = spot.path(at).ok_or(NOT_THERE)?;
                     let old = spot.root.text_at(&at).ok_or(NOT_THERE)?;
-                    Ok(vec![Put::One(at, as_there(&old, theirs)), one(path, field)?])
+                    Ok(vec![
+                        Put::One(at, as_there(&old, theirs)),
+                        one(path, field)?,
+                    ])
                 }
                 None => Err(NOT_THERE.into()),
             }
@@ -1115,7 +1139,12 @@ fn write(
 
 /// Which place a value of ours belongs to: an address where the two places are
 /// called `address` and `name`, else the one that holds it now.
-fn which(table: &[(String, Value)], want: &Value, spot: &Spot<'_>, at: &str) -> Result<String, String> {
+fn which(
+    table: &[(String, Value)],
+    want: &Value,
+    spot: &Spot<'_>,
+    at: &str,
+) -> Result<String, String> {
     let has = |word: &str| table.iter().any(|(ours, _)| ours == word);
     if has("address") && has("name") {
         let is_address = want
@@ -1159,7 +1188,12 @@ fn write_list(path: &Path, spot: &Spot<'_>, want: &Value) -> Result<Vec<Put>, St
     Ok(puts)
 }
 
-fn write_week_lines(field: &Field, spot: &Spot<'_>, path: &str, want: &Value) -> Result<Vec<Put>, String> {
+fn write_week_lines(
+    field: &Field,
+    spot: &Spot<'_>,
+    path: &str,
+    want: &Value,
+) -> Result<Vec<Put>, String> {
     let week = field.week.as_ref().ok_or(NOT_THERE)?;
     let path = spot.path(path).ok_or(NOT_THERE)?;
     let pieces = week.theirs(want)?;
@@ -1172,7 +1206,9 @@ fn write_week_lines(field: &Field, spot: &Spot<'_>, path: &str, want: &Value) ->
         if cells.is_empty() {
             return Err(NOT_THERE.into());
         }
-        let most = field.max.map_or(cells.len(), |max| (max as usize).min(cells.len()));
+        let most = field
+            .max
+            .map_or(cells.len(), |max| (max as usize).min(cells.len()));
         let today: Vec<&forms::Piece> = pieces.iter().filter(|piece| piece.day == *day).collect();
         if today.len() > most {
             return Err(format!("this device has room for {most} pieces a day"));
@@ -1188,7 +1224,12 @@ fn write_week_lines(field: &Field, spot: &Spot<'_>, path: &str, want: &Value) ->
     Ok(puts)
 }
 
-fn write_week_objects(field: &Field, spot: &Spot<'_>, path: &str, want: &Value) -> Result<Vec<Put>, String> {
+fn write_week_objects(
+    field: &Field,
+    spot: &Spot<'_>,
+    path: &str,
+    want: &Value,
+) -> Result<Vec<Put>, String> {
     let week = field.week.as_ref().ok_or(NOT_THERE)?;
     let path = spot.path(path).ok_or(NOT_THERE)?;
     let pieces = week.theirs(want)?;
@@ -1242,7 +1283,10 @@ fn write_week_objects(field: &Field, spot: &Spot<'_>, path: &str, want: &Value) 
             .iter()
             .map(|piece| {
                 let mut object = Map::new();
-                object.insert(week.from.clone(), Value::from(time::as_long_clock(piece.from)));
+                object.insert(
+                    week.from.clone(),
+                    Value::from(time::as_long_clock(piece.from)),
+                );
                 object.insert(week.to.clone(), Value::from(time::as_long_clock(piece.to)));
                 if let Some(kinds) = &week.kinds_at {
                     object.insert(kinds.clone(), Value::from(piece.kinds));

@@ -91,7 +91,10 @@ pub(crate) fn load(file: &Yaml, origin: Origin) -> Result<Arc<Make>, Vec<String>
 impl Make {
     /// Whether a field of this name holds a secret of the device.
     pub fn is_secret(&self, name: &str) -> bool {
-        self.api.secrets.iter().any(|pattern| pattern.is_match(name))
+        self.api
+            .secrets
+            .iter()
+            .any(|pattern| pattern.is_match(name))
     }
 
     /// An answer without what is on the list of secrets. Everything that is
@@ -108,7 +111,12 @@ impl Make {
             .api
             .requests
             .values()
-            .map(|request| (request.class, format!("{} {}", request.verb.as_str(), request.line)))
+            .map(|request| {
+                (
+                    request.class,
+                    format!("{} {}", request.verb.as_str(), request.line),
+                )
+            })
             .collect();
         for name in self.standards() {
             if let Some(operation) = standard::operation(&name) {
@@ -134,11 +142,11 @@ impl Make {
                 names.push(name.clone());
             }
         }
-        let ways = self
-            .settings
-            .values()
-            .map(Vec::as_slice)
-            .chain(self.operations.values().map(|operation| operation.ways.as_slice()));
+        let ways = self.settings.values().map(Vec::as_slice).chain(
+            self.operations
+                .values()
+                .map(|operation| operation.ways.as_slice()),
+        );
         for step in ways.flat_map(check::steps) {
             if let By::Standard(name) = &step.by {
                 names.extend(

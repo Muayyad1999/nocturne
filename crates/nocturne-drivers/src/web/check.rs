@@ -110,7 +110,10 @@ pub fn check(make: &Make, origin: Origin, problems: &Problems) {
 }
 
 fn told<const N: usize>(words: [&str; N]) -> BTreeMap<String, Option<Value>> {
-    words.into_iter().map(|word| (word.to_string(), None)).collect()
+    words
+        .into_iter()
+        .map(|word| (word.to_string(), None))
+        .collect()
 }
 
 fn with(
@@ -152,7 +155,11 @@ impl Check<'_> {
                     );
                 }
                 let recorder = make.kind == Kind::Recorder;
-                if identity.kind.iter().any(|k| (*k == Kind::Recorder) != recorder) {
+                if identity
+                    .kind
+                    .iter()
+                    .any(|k| (*k == Kind::Recorder) != recorder)
+                {
                     self.say(
                         "detect.identity.kind",
                         format_args!("does not go with `kind: {}`", make.kind.as_str()),
@@ -161,7 +168,12 @@ impl Check<'_> {
             }
             None => {}
         }
-        if let Some(watch) = make.new.first_password.as_ref().and_then(|p| p.watch.as_ref()) {
+        if let Some(watch) = make
+            .new
+            .first_password
+            .as_ref()
+            .and_then(|p| p.watch.as_ref())
+        {
             let finder = packs("finders")
                 .map(|line| line.split_whitespace().collect::<Vec<_>>())
                 .find(|words| words.first() == Some(&watch.finder.as_str()));
@@ -188,7 +200,10 @@ impl Check<'_> {
             }
         }
         if !make.proven.is_empty() && self.origin == Origin::User {
-            self.say("proven", "a file of one's own proves nothing by itself: hand in the recording");
+            self.say(
+                "proven",
+                "a file of one's own proves nothing by itself: hand in the recording",
+            );
         }
         for name in &make.proven {
             if self.origin != Origin::User && !RECORDED.contains(&name.as_str()) {
@@ -196,7 +211,10 @@ impl Check<'_> {
             }
         }
         if make.maturity == Maturity::Verified && make.proven.is_empty() {
-            self.say("maturity", "`verified` needs the recording that proves it, in `proven`");
+            self.say(
+                "maturity",
+                "`verified` needs the recording that proves it, in `proven`",
+            );
         }
         if !self.is_abstract && make.api.schemes.is_empty() && !make.api.requests.is_empty() {
             self.say("api.schemes", "is missing: http or https");
@@ -276,12 +294,19 @@ impl Check<'_> {
             {
                 self.say(&place, "sends a file with a verb that carries none");
             }
-            if matches!(request.body, Body::Part(_) | Body::File) && request.class != Class::Dangerous
+            if matches!(request.body, Body::Part(_) | Body::File)
+                && request.class != Class::Dangerous
             {
-                self.say(&place, "sends a file to the device and is not called dangerous");
+                self.say(
+                    &place,
+                    "sends a file to the device and is not called dangerous",
+                );
             }
             if request.answer != Answers::Words && request.class != Class::Use {
-                self.say(&place, "fetches a picture or a file and is not called a use");
+                self.say(
+                    &place,
+                    "fetches a picture or a file and is not called a use",
+                );
             }
             for (path, _) in request.done.iter().flatten() {
                 if path.contains("[*]") {
@@ -290,8 +315,16 @@ impl Check<'_> {
             }
         }
         for name in &api.read_only_docs {
-            if self.make.values.get("doc").is_some_and(|doc| !doc.is.is_match(name)) {
-                self.say("api.read_only_docs", format_args!("`{name}` does not fit `values.doc`"));
+            if self
+                .make
+                .values
+                .get("doc")
+                .is_some_and(|doc| !doc.is.is_match(name))
+            {
+                self.say(
+                    "api.read_only_docs",
+                    format_args!("`{name}` does not fit `values.doc`"),
+                );
             }
         }
     }
@@ -322,9 +355,9 @@ impl Check<'_> {
                         }
                     }
                     "secret" => {
-                        if !part.is_some_and(|part| {
-                            ["new", "old", "manager", "camera"].contains(&part)
-                        }) {
+                        if !part
+                            .is_some_and(|part| ["new", "old", "manager", "camera"].contains(&part))
+                        {
                             self.say(place, "{secret:…} is one of: new, old, manager, camera");
                         }
                         if n == 0 && self.make.api.dialect.encrypt.is_some() {
@@ -342,7 +375,10 @@ impl Check<'_> {
                         }
                     }
                     "typed" | "from" | "to" | "clock" => {
-                        self.say(place, format_args!("{{{name}}} does not stand in a request"));
+                        self.say(
+                            place,
+                            format_args!("{{{name}}} does not stand in a request"),
+                        );
                     }
                     other if !self.make.values.contains_key(other) => {
                         self.say(
@@ -372,10 +408,22 @@ impl Check<'_> {
         };
 
         if let Some(encrypt) = &make.api.dialect.encrypt {
-            name("api.dialect.encrypt.key".into(), &encrypt.key, Role::Look, told([]), &[]);
+            name(
+                "api.dialect.encrypt.key".into(),
+                &encrypt.key,
+                Role::Look,
+                told([]),
+                &[],
+            );
         }
         if let Some(tells) = &make.api.login.tells {
-            name("api.login.tells_tries_left".into(), &tells.request, Role::Look, told([]), &[]);
+            name(
+                "api.login.tells_tries_left".into(),
+                &tells.request,
+                Role::Look,
+                told([]),
+                &[],
+            );
         }
 
         let mut reads: Vec<(String, &Read)> = Vec::new();
@@ -401,17 +449,32 @@ impl Check<'_> {
                 match &step.by {
                     By::Doc(doc) => {
                         let Some(store) = store else {
-                            self.say(&step.place, "needs `api.store`: how documents are read and written");
+                            self.say(
+                                &step.place,
+                                "needs `api.store`: how documents are read and written",
+                            );
                             continue;
                         };
                         let known = told(["doc"]);
-                        let doc = [("doc".to_string(), Value::from(doc.replace("{channel}", "1")))];
+                        let doc = [(
+                            "doc".to_string(),
+                            Value::from(doc.replace("{channel}", "1")),
+                        )];
                         let mut writes = with(known, &doc);
-                        name(step.place.clone(), &store.read, Role::Look, writes.clone(), &[]);
+                        name(
+                            step.place.clone(),
+                            &store.read,
+                            Role::Look,
+                            writes.clone(),
+                            &[],
+                        );
                         writes.extend(told(["pairs", "thing"]));
                         name(step.place.clone(), &store.write, Role::Set, writes, &[]);
                     }
-                    By::Request { name: request, read } => {
+                    By::Request {
+                        name: request,
+                        read,
+                    } => {
                         let mut known = with(told([]), &step.with);
                         for field in step.keys.values() {
                             for path in field.at.paths() {
@@ -421,17 +484,28 @@ impl Check<'_> {
                         name(step.place.clone(), request, Role::Set, known, &[]);
                         match read {
                             Some(read) => {
-                                name(step.place.clone(), read, Role::Look, with(told([]), &step.with), &[]);
+                                name(
+                                    step.place.clone(),
+                                    read,
+                                    Role::Look,
+                                    with(told([]), &step.with),
+                                    &[],
+                                );
                             }
                             None => self.say(
                                 &step.place,
-                                format_args!("nothing reads {property} back: name the request, `read`"),
+                                format_args!(
+                                    "nothing reads {property} back: name the request, `read`"
+                                ),
                             ),
                         }
                     }
                     By::Standard(_) => {}
                     By::Upload { .. } => {
-                        self.say(&step.place, "a file is sent by an operation, not by a setting");
+                        self.say(
+                            &step.place,
+                            "a file is sent by an operation, not by a setting",
+                        );
                     }
                 }
             }
@@ -445,23 +519,44 @@ impl Check<'_> {
                     known.insert(each.clone(), None);
                 }
                 match &step.by {
-                    By::Request { name: request, read } => {
+                    By::Request {
+                        name: request,
+                        read,
+                    } => {
                         name(step.place.clone(), request, Role::Operate, known, secrets);
                         if let Some(read) = read {
                             name(step.place.clone(), read, Role::Look, told([]), &[]);
                         }
                     }
-                    By::Upload { open, name: request, .. } => {
-                        name(step.place.clone(), open, Role::Operate, known.clone(), secrets);
+                    By::Upload {
+                        open,
+                        name: request,
+                        ..
+                    } => {
+                        name(
+                            step.place.clone(),
+                            open,
+                            Role::Operate,
+                            known.clone(),
+                            secrets,
+                        );
                         known.extend(told(["task"]));
                         name(step.place.clone(), request, Role::Operate, known, secrets);
                     }
-                    By::Doc(_) => self.say(&step.place, "an operation names a request, not a document"),
+                    By::Doc(_) => {
+                        self.say(&step.place, "an operation names a request, not a document")
+                    }
                     By::Standard(_) => {}
                 }
             }
             if let Some(watch) = &is.watch {
-                name(format!("operations.{operation}.watch"), &watch.request, Role::Look, told(["task"]), &[]);
+                name(
+                    format!("operations.{operation}.watch"),
+                    &watch.request,
+                    Role::Look,
+                    told(["task"]),
+                    &[],
+                );
             }
         }
 
@@ -469,10 +564,22 @@ impl Check<'_> {
             for stream in ways {
                 match &stream.by {
                     StreamBy::Ask { request, .. } => {
-                        name(stream.place.clone(), request, Role::Look, with(told([]), &stream.with), &[]);
+                        name(
+                            stream.place.clone(),
+                            request,
+                            Role::Look,
+                            with(told([]), &stream.with),
+                            &[],
+                        );
                     }
                     StreamBy::Picture(request) => {
-                        name(stream.place.clone(), request, Role::Use, with(told([]), &stream.with), &[]);
+                        name(
+                            stream.place.clone(),
+                            request,
+                            Role::Use,
+                            with(told([]), &stream.with),
+                            &[],
+                        );
                         if kind != "still" {
                             self.say(&stream.place, "a single picture is the stream `still`");
                         }
@@ -530,7 +637,11 @@ impl Check<'_> {
                         }
                     }
                     if let Some(stop) = &way.stop_by {
-                        for code in if codes.is_empty() { vec![None] } else { codes.into_iter().map(Some).collect() } {
+                        for code in if codes.is_empty() {
+                            vec![None]
+                        } else {
+                            codes.into_iter().map(Some).collect()
+                        } {
                             let mut known = base.clone();
                             if let Some(code) = code {
                                 known.insert("code".into(), Some(code.clone()));
@@ -566,7 +677,13 @@ impl Check<'_> {
                     let span = told(["from", "to", "offset"]);
                     self.asks(&found.asks, &place, span.clone(), &mut name);
                     for days in &found.days {
-                        name(place.clone(), &days.request, Role::Look, told(["year", "month"]), &[]);
+                        name(
+                            place.clone(),
+                            &days.request,
+                            Role::Look,
+                            told(["year", "month"]),
+                            &[],
+                        );
                     }
                     if let Some(fetch) = &found.fetch {
                         name(place.clone(), fetch, Role::Use, told(["path"]), &[]);
@@ -587,7 +704,13 @@ impl Check<'_> {
         asks: &Asks,
         place: &str,
         known: BTreeMap<String, Option<Value>>,
-        name: &mut impl FnMut(String, &str, Role, BTreeMap<String, Option<Value>>, &'static [&'static str]),
+        name: &mut impl FnMut(
+            String,
+            &str,
+            Role,
+            BTreeMap<String, Option<Value>>,
+            &'static [&'static str],
+        ),
     ) {
         match asks {
             Asks::Request(request) => name(place.into(), request, Role::Look, known, &[]),
@@ -616,7 +739,10 @@ impl Check<'_> {
             let Some(request) = api.requests.get(&one.request) else {
                 self.say(
                     &one.place,
-                    format_args!("names the request `{}`, which is written nowhere", one.request),
+                    format_args!(
+                        "names the request `{}`, which is written nowhere",
+                        one.request
+                    ),
                 );
                 continue;
             };
@@ -647,7 +773,10 @@ impl Check<'_> {
                     missing = true;
                     self.say(
                         &one.place,
-                        format_args!("nobody says what stands for {{{hole}}} of `{}`", one.request),
+                        format_args!(
+                            "nobody says what stands for {{{hole}}} of `{}`",
+                            one.request
+                        ),
                     );
                 }
             }
@@ -685,7 +814,10 @@ impl Check<'_> {
         if request.class == Class::Read && fill::writes(&rendered) {
             self.say(
                 place,
-                format_args!("`{}` is called a read, and its line gives an order", request.name),
+                format_args!(
+                    "`{}` is called a read, and its line gives an order",
+                    request.name
+                ),
             );
             return;
         }
@@ -723,12 +855,18 @@ impl Check<'_> {
                 _ => false,
             };
             if !good {
-                self.say(place, format_args!("{{{name}}} does not stand in this address"));
+                self.say(
+                    place,
+                    format_args!("{{{name}}} does not stand in this address"),
+                );
             }
         }
         let typed = matches!(pieces.as_slice(), [Piece::Hole { name: "typed", .. }]);
         if !typed && (!address.starts_with('/') || address.starts_with("//")) {
-            self.say(place, "must be the part of the address that begins with one `/`");
+            self.say(
+                place,
+                "must be the part of the address that begins with one `/`",
+            );
         }
         if holds_login(address) {
             self.say(place, "a login never stands in an address");
@@ -747,7 +885,11 @@ impl Check<'_> {
             if !role.allows(operation.class) {
                 self.say(
                     place,
-                    format_args!("{}, and `{name}` is {}", role.words(), operation.class.as_str()),
+                    format_args!(
+                        "{}, and `{name}` is {}",
+                        role.words(),
+                        operation.class.as_str()
+                    ),
                 );
             }
             Some(operation)
@@ -772,7 +914,10 @@ impl Check<'_> {
                 if let Some(operation) = look(&step.place, name, Role::Set)
                     && !operation.sets.contains(&property.as_str())
                 {
-                    self.say(&step.place, format_args!("`{name}` does not set {property}"));
+                    self.say(
+                        &step.place,
+                        format_args!("`{name}` does not set {property}"),
+                    );
                 }
             }
         }
@@ -807,7 +952,11 @@ impl Check<'_> {
                     look(
                         &way.place,
                         name,
-                        if word == "presets" { Role::Look } else { Role::Use },
+                        if word == "presets" {
+                            Role::Look
+                        } else {
+                            Role::Use
+                        },
                     );
                 }
             }
@@ -831,7 +980,12 @@ impl Check<'_> {
                 }
             }
         }
-        for (name, field) in make.channels.iter().flat_map(|c| &c.steps).flat_map(|r| &r.map) {
+        for (name, field) in make
+            .channels
+            .iter()
+            .flat_map(|c| &c.steps)
+            .flat_map(|r| &r.map)
+        {
             if let Some(is) = camera::CHANNELS.field(name) {
                 self.field(field, is, false);
             }
@@ -862,11 +1016,17 @@ impl Check<'_> {
 
     fn chosen_by(&self, other: Option<&Field>, name: &str, field: &Field) {
         let Some(other) = other else {
-            self.say(&field.place, format_args!("by: `{name}` is not among the fields beside it"));
+            self.say(
+                &field.place,
+                format_args!("by: `{name}` is not among the fields beside it"),
+            );
             return;
         };
         let (At::Either(paths), Some(table)) = (&field.at, &other.table) else {
-            self.say(&field.place, format_args!("by: `{name}` needs a table, and this field its places by word"));
+            self.say(
+                &field.place,
+                format_args!("by: `{name}` needs a table, and this field its places by word"),
+            );
             return;
         };
         let (mut ours, mut places): (Vec<&str>, Vec<&str>) = (
@@ -878,7 +1038,11 @@ impl Check<'_> {
         if ours != places {
             self.say(
                 &field.place,
-                format_args!("by: `{name}` can be {}, and there are places for {}", ours.join(", "), places.join(", ")),
+                format_args!(
+                    "by: `{name}` can be {}, and there are places for {}",
+                    ours.join(", "),
+                    places.join(", ")
+                ),
             );
         }
     }
@@ -888,9 +1052,13 @@ impl Check<'_> {
         let several = match &field.at {
             At::One(path) => {
                 if path == ROW && (written || !place.ends_with(".index")) {
-                    self.say(place, "the number of the row is only the `index` of a reading");
+                    self.say(
+                        place,
+                        "the number of the row is only the `index` of a reading",
+                    );
                 }
-                if path.contains("[*]") && !matches!(is, Is::List | Is::Any) && field.form.is_none() {
+                if path.contains("[*]") && !matches!(is, Is::List | Is::Any) && field.form.is_none()
+                {
                     self.say(place, "names many places for one value");
                 }
                 None
@@ -898,23 +1066,40 @@ impl Check<'_> {
             At::All(paths) => Some(paths.len()),
             At::Either(_) => {
                 if field.chosen.is_none() {
-                    self.say(place, "several places need `by` or `which`: which of them holds the value");
+                    self.say(
+                        place,
+                        "several places need `by` or `which`: which of them holds the value",
+                    );
                 }
                 if let Some(Chosen::Which(_, table)) = &field.chosen {
                     let mut places = field_words(&field.at);
-                    let mut words: Vec<&str> = table.iter().map(|(word, _)| word.as_str()).collect();
+                    let mut words: Vec<&str> =
+                        table.iter().map(|(word, _)| word.as_str()).collect();
                     places.sort_unstable();
                     words.sort_unstable();
                     if places != words {
-                        self.say(place, "which: must have a value for each place, and a place for each value");
+                        self.say(
+                            place,
+                            "which: must have a value for each place, and a place for each value",
+                        );
                     }
-                    self.one_to_one(place, &table.iter().map(|(w, v)| (w.clone(), vec![v.clone()])).collect::<Vec<_>>(), false);
+                    self.one_to_one(
+                        place,
+                        &table
+                            .iter()
+                            .map(|(w, v)| (w.clone(), vec![v.clone()]))
+                            .collect::<Vec<_>>(),
+                        false,
+                    );
                 }
                 None
             }
         };
         if field.chosen.is_some() && !matches!(field.at, At::Either(_)) {
-            self.say(place, "`by` and `which` choose between places, and there is only one");
+            self.say(
+                place,
+                "`by` and `which` choose between places, and there is only one",
+            );
         }
         if let Some(paths) = several
             && field.table.is_none()
@@ -947,7 +1132,10 @@ impl Check<'_> {
         if let Some(paths) = several {
             for (ours, row) in table {
                 if row.len() != paths {
-                    self.say(place, format_args!("as: the row `{ours}` must fill all {paths} places"));
+                    self.say(
+                        place,
+                        format_args!("as: the row `{ours}` must fill all {paths} places"),
+                    );
                 }
             }
             self.rows_differ(place, table);
@@ -994,7 +1182,9 @@ impl Check<'_> {
             if theirs.is_empty() || (written && theirs.len() != 1) {
                 self.say(
                     place,
-                    format_args!("as: `{ours}` must have exactly one value of theirs, because it is written"),
+                    format_args!(
+                        "as: `{ours}` must have exactly one value of theirs, because it is written"
+                    ),
                 );
             }
             for value in theirs {
@@ -1007,7 +1197,9 @@ impl Check<'_> {
                 {
                     self.say(
                         place,
-                        format_args!("as: `{text}` is both `{other}` and `{ours}`: it could not be read back"),
+                        format_args!(
+                            "as: `{text}` is both `{other}` and `{ours}`: it could not be read back"
+                        ),
                     );
                 }
             }
@@ -1017,7 +1209,8 @@ impl Check<'_> {
     fn rows_differ(&self, place: &str, table: &[(String, Vec<Value>)]) {
         for (n, (ours, row)) in table.iter().enumerate() {
             let same = |other: &[Value]| {
-                other.iter().map(said).collect::<Vec<_>>() == row.iter().map(said).collect::<Vec<_>>()
+                other.iter().map(said).collect::<Vec<_>>()
+                    == row.iter().map(said).collect::<Vec<_>>()
             };
             if let Some((other, _)) = table[..n].iter().find(|(_, other)| same(other)) {
                 self.say(
@@ -1038,10 +1231,16 @@ impl Check<'_> {
                     self.known_by_name(&step.place, doc);
                 }
                 if let Some((each, _)) = &step.with_each {
-                    self.say(&step.place, format_args!("with.{each}: a setting sends no list"));
+                    self.say(
+                        &step.place,
+                        format_args!("with.{each}: a setting sends no list"),
+                    );
                 }
                 if let Some(limits) = &step.limits {
-                    let read = make.reads.get(limits).is_some_and(|reads| !reads.is_empty());
+                    let read = make
+                        .reads
+                        .get(limits)
+                        .is_some_and(|reads| !reads.is_empty());
                     if limits != "video_limits" || !read {
                         self.say(
                             &step.place,
@@ -1052,9 +1251,17 @@ impl Check<'_> {
                 let xml = make.api.dialect.answers == Language::Xml;
                 for field in step.keys.values() {
                     let list = field.at.paths().iter().any(|path| path.contains("[*]"));
-                    if xml && (list || matches!(field.form, Some(Form::WeekObjects | Form::WeekLines | Form::Rows18x22)))
+                    if xml
+                        && (list
+                            || matches!(
+                                field.form,
+                                Some(Form::WeekObjects | Form::WeekLines | Form::Rows18x22)
+                            ))
                     {
-                        self.say(&field.place, "a list inside an XML document cannot be written anew yet");
+                        self.say(
+                            &field.place,
+                            "a list inside an XML document cannot be written anew yet",
+                        );
                     }
                 }
             }
@@ -1066,13 +1273,21 @@ impl Check<'_> {
                     .iter()
                     .filter(|(name, _)| name == "doc")
                     .map(|(_, doc)| doc)
-                    .chain(step.with_each.iter().filter(|(name, _)| name == "doc").flat_map(|(_, docs)| docs));
+                    .chain(
+                        step.with_each
+                            .iter()
+                            .filter(|(name, _)| name == "doc")
+                            .flat_map(|(_, docs)| docs),
+                    );
                 for doc in docs.filter_map(said) {
                     self.known_by_name(&step.place, &doc);
                 }
                 for maker in &step.when.joins {
                     if !is_maker(maker) {
-                        self.say(&step.place, format_args!("when.joins: the packs know no maker `{maker}`"));
+                        self.say(
+                            &step.place,
+                            format_args!("when.joins: the packs know no maker `{maker}`"),
+                        );
                     }
                 }
             }
@@ -1080,7 +1295,11 @@ impl Check<'_> {
         if let Some(store) = &make.api.store {
             for (key, name, needs) in [
                 ("read", &store.read, None),
-                ("write", &store.write, Some(if store.whole { "thing" } else { "pairs" })),
+                (
+                    "write",
+                    &store.write,
+                    Some(if store.whole { "thing" } else { "pairs" }),
+                ),
             ] {
                 let Some(request) = make.api.requests.get(name) else {
                     self.say(
@@ -1092,7 +1311,10 @@ impl Check<'_> {
                 if let Some(needs) = needs
                     && !request.placeholders().iter().any(|hole| hole == needs)
                 {
-                    self.say(&format!("api.store.{key}"), format_args!("`{name}` has no {{{needs}}}"));
+                    self.say(
+                        &format!("api.store.{key}"),
+                        format_args!("`{name}` has no {{{needs}}}"),
+                    );
                 }
             }
         }
@@ -1130,7 +1352,10 @@ impl Check<'_> {
                 }
             }
             if request.may_hold_secrets && api.secrets.is_empty() {
-                self.say(&place, "may hold secrets, and `api.secrets` names nothing that takes them out");
+                self.say(
+                    &place,
+                    "may hold secrets, and `api.secrets` names nothing that takes them out",
+                );
             }
             if holds_login(&request.line) {
                 self.say(&place, "a login never stands in an address");
@@ -1141,7 +1366,12 @@ impl Check<'_> {
             .reads
             .values()
             .flatten()
-            .chain(self.make.channels.iter().flat_map(|channels| &channels.steps))
+            .chain(
+                self.make
+                    .channels
+                    .iter()
+                    .flat_map(|channels| &channels.steps),
+            )
             .flat_map(|read| read.map.values())
             .chain(
                 self.make
@@ -1157,14 +1387,20 @@ impl Check<'_> {
                 let secret = super::tree::Path::read(&names)
                     .is_ok_and(|path| path.names().any(|name| self.make.is_secret(&name)));
                 if secret {
-                    self.say(&field.place, "is on the list of secrets, which never reach a value");
+                    self.say(
+                        &field.place,
+                        "is on the list of secrets, which never reach a value",
+                    );
                 }
             }
         }
         if let Some(Done::Fields(tests)) = &api.dialect.done
             && tests.is_empty()
         {
-            self.say("api.dialect.done", "names nothing, so everything would be success");
+            self.say(
+                "api.dialect.done",
+                "names nothing, so everything would be success",
+            );
         }
     }
 }
@@ -1262,9 +1498,19 @@ fn holds_login(address: &str) -> bool {
     query.split('&').any(|pair| {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         let name = name.to_lowercase();
-        let login = ["user", "username", "password", "pwd", "passwd", "pass", "auth", "authbasic", "login"]
-            .iter()
-            .any(|word| name == *word);
+        let login = [
+            "user",
+            "username",
+            "password",
+            "pwd",
+            "passwd",
+            "pass",
+            "auth",
+            "authbasic",
+            "login",
+        ]
+        .iter()
+        .any(|word| name == *word);
         login && !value.starts_with('{')
     })
 }
@@ -1280,10 +1526,22 @@ mod tests {
 
     #[test]
     fn a_pattern_for_a_number_lets_nothing_else_through() {
-        for good in [r"^\d{1,5}$", r"^[124]$", r"^-?\d{1,4}(\.\d{1,4})?$", "^(1|20)$"] {
+        for good in [
+            r"^\d{1,5}$",
+            r"^[124]$",
+            r"^-?\d{1,4}(\.\d{1,4})?$",
+            "^(1|20)$",
+        ] {
             assert!(is_of_digits(good), "{good}");
         }
-        for bad in [r"^\w+$", "^.$", "^[0-9a-f]+$", "^[^a]$", r"^\d+ $", r"^\d+e\d$"] {
+        for bad in [
+            r"^\w+$",
+            "^.$",
+            "^[0-9a-f]+$",
+            "^[^a]$",
+            r"^\d+ $",
+            r"^\d+e\d$",
+        ] {
             assert!(!is_of_digits(bad), "{bad}");
         }
     }

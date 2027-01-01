@@ -194,11 +194,11 @@ impl<D: Device> Visit<'_, D> {
     /// moment ago, because it will be written back.
     async fn document(&mut self, doc: &str, target: Target, fresh: bool) -> Heard {
         let make = self.make;
-        let Some((store, doc)) = make
-            .api
-            .store
-            .as_ref()
-            .zip(address(make, doc, target.channel, None))
+        let Some((store, doc)) =
+            make.api
+                .store
+                .as_ref()
+                .zip(address(make, doc, target.channel, None))
         else {
             return Heard::of(Outcome::NotAsked, "there is no such camera on this device");
         };
@@ -384,7 +384,10 @@ impl<D: Device> Visit<'_, D> {
                 let (heard, before) = self.answered(step, property, target).await;
                 done(heard)?;
                 let mut after = before.clone();
-                after.extend(want.iter().map(|(name, value)| (name.clone(), value.clone())));
+                after.extend(
+                    want.iter()
+                        .map(|(name, value)| (name.clone(), value.clone())),
+                );
                 // Whether it can be written at all shows here and not later.
                 self.arguments(step, target, want)?;
                 let sends = match after == before {
@@ -398,7 +401,10 @@ impl<D: Device> Visit<'_, D> {
                 let heard = done(heard)?;
                 let before = common(&heard, property);
                 let mut after = before.clone();
-                after.extend(want.iter().map(|(name, value)| (name.clone(), value.clone())));
+                after.extend(
+                    want.iter()
+                        .map(|(name, value)| (name.clone(), value.clone())),
+                );
                 let sends = match after == before {
                     true => Vec::new(),
                     false => steps
@@ -669,7 +675,10 @@ impl<D: Device> Visit<'_, D> {
                         .iter()
                         .flat_map(|step| step.with.iter().cloned())
                         .collect();
-                    args.extend(want.iter().map(|(name, value)| (name.clone(), value.clone())));
+                    args.extend(
+                        want.iter()
+                            .map(|(name, value)| (name.clone(), value.clone())),
+                    );
                     let ops = steps
                         .iter()
                         .filter_map(|step| match &step.by {
@@ -759,9 +768,11 @@ impl<D: Device> Visit<'_, D> {
             return Err(format!("fps: this device gives at most {most}"));
         }
         let end = |name: &str| row.get("kbps")?.get(name)?.as_f64();
-        if let (Some(kbps), Some(low), Some(high)) =
-            (want.get("kbps").and_then(Value::as_f64), end("min"), end("max"))
-            && !(low..=high).contains(&kbps)
+        if let (Some(kbps), Some(low), Some(high)) = (
+            want.get("kbps").and_then(Value::as_f64),
+            end("min"),
+            end("max"),
+        ) && !(low..=high).contains(&kbps)
         {
             return Err(format!("kbps: this device takes {low} to {high}"));
         }

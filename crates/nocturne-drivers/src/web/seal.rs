@@ -108,7 +108,10 @@ pub(super) mod tests {
         let block = BigUint::from_bytes_be(&sealed).modpow(&d, &n).to_bytes_be();
         assert_eq!(block.len(), 127);
         assert_eq!(block[0], 2);
-        let end = block.iter().position(|byte| *byte == 0).expect("the end of the padding");
+        let end = block
+            .iter()
+            .position(|byte| *byte == 0)
+            .expect("the end of the padding");
         assert!(end >= 9, "at least eight bytes of padding");
         block[end + 1..].to_vec()
     }

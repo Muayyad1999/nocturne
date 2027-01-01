@@ -275,7 +275,13 @@ impl Listener<'_> {
         })
     }
 
-    fn event(&self, theirs: String, state: State, channel: Option<String>, at: Option<String>) -> Report {
+    fn event(
+        &self,
+        theirs: String,
+        state: State,
+        channel: Option<String>,
+        at: Option<String>,
+    ) -> Report {
         let EventsBy::Request { names, .. } = self.way else {
             return Report::Unreadable;
         };

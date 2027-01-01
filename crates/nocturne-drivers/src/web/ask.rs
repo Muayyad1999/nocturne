@@ -58,11 +58,7 @@ pub struct Standard {
 /// standard's engine is in our words ([`Heard::common`]): fields for one
 /// thing, a list for several.
 pub trait Device: Send {
-    fn ask(
-        &mut self,
-        question: Question,
-        purpose: Purpose,
-    ) -> impl Future<Output = Heard> + Send;
+    fn ask(&mut self, question: Question, purpose: Purpose) -> impl Future<Output = Heard> + Send;
 }
 
 /// Something that was asked and not learned.
@@ -773,9 +769,10 @@ fn merge(
             rows.first_mut()
         } else {
             match merge_on.or(topic.key) {
-                Some(key) => rows
-                    .iter_mut()
-                    .find(|row| row.get(key).is_some_and(|value| Some(value) == more.get(key))),
+                Some(key) => rows.iter_mut().find(|row| {
+                    row.get(key)
+                        .is_some_and(|value| Some(value) == more.get(key))
+                }),
                 None => None,
             }
         };

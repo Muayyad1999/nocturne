@@ -45,9 +45,8 @@ fn everything(id: &str) -> Value {
         channel: 1,
         ..Target::default()
     };
-    let rows = |rows: Vec<Map<String, Value>>| {
-        Value::Array(rows.into_iter().map(Value::Object).collect())
-    };
+    let rows =
+        |rows: Vec<Map<String, Value>>| Value::Array(rows.into_iter().map(Value::Object).collect());
     let mut all = Map::new();
     let mut reads = Map::new();
     for topic in TOPICS {
@@ -75,8 +74,7 @@ fn everything(id: &str) -> Value {
             }
             // Each way alone, also one that stands behind another.
             let mut one = (*make).clone();
-            one.settings
-                .insert(property.name.into(), vec![way.clone()]);
+            one.settings.insert(property.name.into(), vec![way.clone()]);
             let one = std::sync::Arc::new(one);
             let mut bench = Bench::new(one.clone());
             let mut visit = Visit::new(&one, &mut bench);
@@ -108,7 +106,10 @@ fn everything(id: &str) -> Value {
 /// written here by `NOCTURNE_WRITE_EXPECTED=1`.
 #[test]
 fn every_documented_answer_is_read_into_the_common_words() {
-    for id in FILES.iter().filter(|id| id.contains("hua_") || id.contains("vision_") || id.contains("view_")) {
+    for id in FILES
+        .iter()
+        .filter(|id| id.contains("hua_") || id.contains("vision_") || id.contains("view_"))
+    {
         let told = everything(id);
         if std::env::var_os("NOCTURNE_WRITE_EXPECTED").is_some() {
             let text = serde_json::to_string_pretty(&told).expect("JSON");
@@ -129,7 +130,9 @@ fn every_request_has_its_documented_answer_beside_it() {
         let make = make(id);
         for request in make.api.requests.values() {
             let docs: BTreeSet<Option<String>> = match &make.api.store {
-                Some(store) if store.read == request.name => docs(&make).into_iter().map(Some).collect(),
+                Some(store) if store.read == request.name => {
+                    docs(&make).into_iter().map(Some).collect()
+                }
                 _ => [None].into(),
             };
             for doc in docs {
@@ -137,7 +140,10 @@ fn every_request_has_its_documented_answer_beside_it() {
                 let answer = documented(id, &request.name, doc.as_deref())
                     .unwrap_or_else(|| panic!("{what} has no documented answer"));
                 assert!(answer.source.len() > 3, "{what}: where is it from?");
-                assert!(["doc", "std", "seen"].contains(&answer.mark.as_str()), "{what}");
+                assert!(
+                    ["doc", "std", "seen"].contains(&answer.mark.as_str()),
+                    "{what}"
+                );
                 let heard = make.judge(
                     request,
                     &super::super::Reply {
@@ -194,7 +200,11 @@ fn another(is: Is, old: &Value, choices: &[String]) -> Option<Value> {
         Is::Number => json!(old.as_f64()? + 5.0),
         Is::Percent => json!(if old.as_f64()? > 50.0 { 0 } else { 100 }),
         Is::Place => json!(0.5),
-        Is::Word(_) => json!(choices.iter().find(|word| Some(word.as_str()) != old.as_str())?),
+        Is::Word(_) => json!(
+            choices
+                .iter()
+                .find(|word| Some(word.as_str()) != old.as_str())?
+        ),
         Is::Text => json!("a&b=c d%<é>\"'+#"),
         Is::Address => json!("192.0.2.77"),
         Is::List => json!(["192.0.2.9", "192.0.2.10", "192.0.2.11"]),
@@ -235,7 +245,10 @@ fn every_field_is_written_and_read_back_as_it_was_promised() {
                 let mut one = (*make).clone();
                 one.settings.insert(name.clone(), vec![way.clone()]);
                 // What it can do is asked of another answer and tried elsewhere.
-                one.settings[name][0].steps.iter_mut().for_each(|step| step.limits = None);
+                one.settings[name][0]
+                    .steps
+                    .iter_mut()
+                    .for_each(|step| step.limits = None);
                 let one = std::sync::Arc::new(one);
                 let fields: Vec<(String, Vec<String>)> = property
                     .fields
@@ -289,9 +302,8 @@ fn every_field_is_written_and_read_back_as_it_was_promised() {
                     pretty_assertions::assert_eq!(after.ours, prepared.after, "{what}");
                     // One text holds the zone with its summer: without the one
                     // there are no hours for the other.
-                    let gone = name == "time.summer"
-                        && field == "enabled"
-                        && id.starts_with("hikvision");
+                    let gone =
+                        name == "time.summer" && field == "enabled" && id.starts_with("hikvision");
                     for (other, before) in &now_.ours {
                         // There the two kinds of rate have a number each, and
                         // the plan showed the other one.
@@ -341,7 +353,8 @@ fn an_order_is_shown_without_what_is_secret() {
             for name in request.placeholders() {
                 let (pattern, argument) = name.split_once(':').unwrap_or((&name, &name));
                 if let Some(known) = make.values.get(pattern) {
-                    ask.values.insert(argument.into(), known.like.clone().into());
+                    ask.values
+                        .insert(argument.into(), known.like.clone().into());
                 }
             }
             let rendered = make

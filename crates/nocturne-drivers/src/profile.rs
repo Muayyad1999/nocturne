@@ -1656,7 +1656,9 @@ impl Registry {
                     (false, true) => {
                         return Err(fail(
                             &id,
-                            format!("kind: `{parent}` describes a command line, and a camera cannot inherit from it"),
+                            format!(
+                                "kind: `{parent}` describes a command line, and a camera cannot inherit from it"
+                            ),
                         ));
                     }
                     (false, false) => {

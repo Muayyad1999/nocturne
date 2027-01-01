@@ -53,13 +53,14 @@ impl Zone {
 
     /// The offset at that moment, summer time with it.
     pub fn ahead_min(&self, utc: DateTime<Utc>) -> i32 {
-        self.offset_min + self.summer.map_or(0, |summer| {
-            if self.is_summer(summer, utc) {
-                summer.shift_min
-            } else {
-                0
-            }
-        })
+        self.offset_min
+            + self.summer.map_or(0, |summer| {
+                if self.is_summer(summer, utc) {
+                    summer.shift_min
+                } else {
+                    0
+                }
+            })
     }
 
     fn is_summer(&self, summer: Summer, utc: DateTime<Utc>) -> bool {
@@ -257,7 +258,11 @@ impl Posix {
             format!(",M{}.{}.{}/{hour}", turn.month, turn.week, turn.day)
         };
         let shift = if self.parts == 3 {
-            format!("{:02}:{:02}:00", summer.shift_min / 60, summer.shift_min % 60)
+            format!(
+                "{:02}:{:02}:00",
+                summer.shift_min / 60,
+                summer.shift_min % 60
+            )
         } else if summer.shift_min == 60 {
             String::new()
         } else {
@@ -411,7 +416,9 @@ mod tests {
     }
 
     fn central_europe() -> Zone {
-        Posix::read("CET-1CEST,M3.5.0,M10.5.0/3").expect("a zone").zone()
+        Posix::read("CET-1CEST,M3.5.0,M10.5.0/3")
+            .expect("a zone")
+            .zone()
     }
 
     #[test]
@@ -438,7 +445,9 @@ mod tests {
 
     #[test]
     fn summer_in_the_south_goes_over_the_new_year() {
-        let zone = Posix::read("AEST-10AEDT,M10.1.0,M4.1.0/3").expect("a zone").zone();
+        let zone = Posix::read("AEST-10AEDT,M10.1.0,M4.1.0/3")
+            .expect("a zone")
+            .zone();
         assert_eq!(zone.ahead_min(moment("2026-01-15T00:00:00Z")), 660);
         assert_eq!(zone.ahead_min(moment("2026-06-15T00:00:00Z")), 600);
         assert_eq!(zone.ahead_min(moment("2026-12-15T00:00:00Z")), 660);
@@ -474,7 +483,15 @@ mod tests {
 
     #[test]
     fn a_zone_that_is_none_is_not_guessed() {
-        for text in ["", "CST", "-8", "CST-99", "CST-8DST99,M4.1.0,M10.5.0", "CST-8DST,M13.1.0,M1.1.0", "CST-8DST,M1.1.0"] {
+        for text in [
+            "",
+            "CST",
+            "-8",
+            "CST-99",
+            "CST-8DST99,M4.1.0,M10.5.0",
+            "CST-8DST,M13.1.0,M1.1.0",
+            "CST-8DST,M1.1.0",
+        ] {
             assert_eq!(Posix::read(text), None, "{text}");
         }
         assert_eq!(gmt_text("GMT+08:00"), Some(480));

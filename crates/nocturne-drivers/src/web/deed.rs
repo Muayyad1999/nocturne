@@ -10,9 +10,7 @@ use super::answer::{Heard, Outcome, is_one_of};
 use super::ask::{Device, Gap, Question, Reading, Span, Standard, Visit};
 use super::field::{self, Target};
 use super::fill::{Ask, Piece, address, pieces};
-use super::spec::{
-    Arg, By, Clock, Look, Make, Step, Stream, StreamBy, Use, UseBy, Way, When,
-};
+use super::spec::{Arg, By, Clock, Look, Make, Step, Stream, StreamBy, Use, UseBy, Way, When};
 use super::time;
 use super::tree::{Path, said};
 use crate::camera::{Is, Purpose, Topic, Word};
@@ -65,7 +63,8 @@ pub enum Progress {
 }
 
 fn holds(when: &When, own_accounts: bool, joins: Option<&str>) -> bool {
-    when.own_onvif_accounts.is_none_or(|own| own == own_accounts)
+    when.own_onvif_accounts
+        .is_none_or(|own| own == own_accounts)
         && (when.joins.is_empty()
             || joins.is_some_and(|maker| when.joins.iter().any(|known| known == maker)))
 }
@@ -213,7 +212,12 @@ impl<D: Device> Visit<'_, D> {
     }
 
     /// Asks how far an operation is, where the file says how.
-    pub async fn progress(&mut self, name: &str, told: &Told, task: Option<&Value>) -> Option<Progress> {
+    pub async fn progress(
+        &mut self,
+        name: &str,
+        told: &Told,
+        task: Option<&Value>,
+    ) -> Option<Progress> {
         let watch = self.make.operations.get(name)?.watch.as_ref()?;
         let mut ask = Ask {
             name: watch.request.clone(),
@@ -332,7 +336,9 @@ impl Make {
                 return Err("speaking goes over the stream itself".into());
             };
             let start = self.standard_use(op, way, wish);
-            let end = (word == "move").then(|| self.end_of_move(way, wish)).flatten();
+            let end = (word == "move")
+                .then(|| self.end_of_move(way, wish))
+                .flatten();
             return Ok(Ready {
                 start: Question::Standard(start),
                 end,
@@ -388,6 +394,12 @@ impl Make {
             // What the file fixes beside the use stands above what was asked.
             ask.values.entry(name.clone()).or_insert(value);
         }
+        if word == "move" {
+            // Who pushes to one side alone says with it that the rest stays.
+            for axis in ["pan", "tilt", "zoom"] {
+                ask.values.entry(axis.into()).or_insert(json!(0));
+            }
+        }
         if !way.args.is_empty() {
             for n in 1..=4 {
                 let value = match way.args.get(n - 1) {
@@ -431,10 +443,14 @@ impl Make {
             return Err("does not say to which position".into());
         }
         if way.always_send_both
-            && let Some(missing) = ["focus", "zoom"].into_iter().find(|name| !ask.values.contains_key(*name))
+            && let Some(missing) = ["focus", "zoom"]
+                .into_iter()
+                .find(|name| !ask.values.contains_key(*name))
         {
             // With the one a make drives its motor to the end for the other.
-            return Err(format!("{missing}: is not known, and this device wants both"));
+            return Err(format!(
+                "{missing}: is not known, and this device wants both"
+            ));
         }
         Ok(Ready {
             start: Question::Ours(ask),
@@ -481,7 +497,9 @@ impl Make {
             word: Some(named.to_string()),
             values: BTreeMap::new(),
         };
-        self.ready("stop", stop, &wish).ok().map(|ready| ready.start)
+        self.ready("stop", stop, &wish)
+            .ok()
+            .map(|ready| ready.start)
     }
 }
 
@@ -498,7 +516,11 @@ fn speed(way: &Use, value: f64) -> f64 {
     if low > 0.0 {
         return (low + value.abs() * (high - low)).round();
     }
-    let speed = if value > 0.0 { value * high } else { -value * low };
+    let speed = if value > 0.0 {
+        value * high
+    } else {
+        -value * low
+    };
     if speed.abs() < 1.0 {
         speed.signum()
     } else {
@@ -650,7 +672,11 @@ impl<D: Device> Visit<'_, D> {
     /// Whether this device can do it: `None` where nothing says so.
     pub async fn can(&mut self, word: &str, channel: u32) -> Option<bool> {
         let make = self.make;
-        let look = make.uses.get(word)?.iter().find_map(|way| way.can.as_ref())?;
+        let look = make
+            .uses
+            .get(word)?
+            .iter()
+            .find_map(|way| way.can.as_ref())?;
         let (outcome, says) = self.look(look, channel).await;
         match (outcome, &look.at) {
             (Outcome::Done, Some(_)) => says.as_ref().and_then(as_yes),
@@ -663,7 +689,11 @@ impl<D: Device> Visit<'_, D> {
     /// Whether it is on now: `None` where nothing says so.
     pub async fn is_on(&mut self, word: &str, channel: u32) -> Option<bool> {
         let make = self.make;
-        let look = make.uses.get(word)?.iter().find_map(|way| way.state.as_ref())?;
+        let look = make
+            .uses
+            .get(word)?
+            .iter()
+            .find_map(|way| way.state.as_ref())?;
         self.forget();
         let (_, says) = self.look(look, channel).await;
         says.as_ref().and_then(as_yes)
@@ -715,7 +745,9 @@ pub struct Film {
 pub fn without_login(text: &str) -> Option<(String, bool)> {
     let text = text.trim();
     let plain = text.len() <= MAX_ADDRESS
-        && !text.chars().any(|sign| sign.is_control() || sign.is_whitespace());
+        && !text
+            .chars()
+            .any(|sign| sign.is_control() || sign.is_whitespace());
     let (scheme, rest) = text.split_once("://").filter(|_| plain)?;
     let scheme = scheme.to_ascii_lowercase();
     if !["rtsp", "rtsps", "http", "https"].contains(&scheme.as_str()) {
@@ -740,8 +772,17 @@ pub fn without_login(text: &str) -> Option<(String, bool)> {
     for pair in query.into_iter().flat_map(|query| query.split('&')) {
         let name = pair.split('=').next().unwrap_or(pair).to_ascii_lowercase();
         let of_login = [
-            "user", "username", "usr", "password", "passwd", "pass", "pwd", "auth", "authbasic",
-            "login", "token",
+            "user",
+            "username",
+            "usr",
+            "password",
+            "passwd",
+            "pass",
+            "pwd",
+            "auth",
+            "authbasic",
+            "login",
+            "token",
         ];
         if of_login.contains(&name.as_str()) {
             held = true;
@@ -778,7 +819,11 @@ impl<D: Device> Visit<'_, D> {
         after: usize,
     ) -> Result<(usize, From), Gap> {
         let make = self.make;
-        let mut gap = no(kind, Word::NotSupported, "this device type does not say how");
+        let mut gap = no(
+            kind,
+            Word::NotSupported,
+            "this device type does not say how",
+        );
         let ways = make.streams.get(kind).into_iter().flatten().enumerate();
         for (number, way) in ways.skip(after) {
             match self.from(way, channel, typed).await {
@@ -854,7 +899,11 @@ impl<D: Device> Visit<'_, D> {
     /// must be known where its addresses hold its own time.
     pub async fn playback(&mut self, channel: u32, span: &Span) -> Result<Film, Gap> {
         let make = self.make;
-        let mut gap = no("playback", Word::NotSupported, "this device type does not say how");
+        let mut gap = no(
+            "playback",
+            Word::NotSupported,
+            "this device type does not say how",
+        );
         for way in make.streams.get("playback").into_iter().flatten() {
             let from = match &way.by {
                 StreamBy::Address(template) => {

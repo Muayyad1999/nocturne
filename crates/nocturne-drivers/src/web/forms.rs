@@ -196,10 +196,9 @@ pub fn area_from_hex(text: &str) -> Option<Area> {
 pub fn area_as_hex(area: &Area) -> String {
     area.iter()
         .map(|row| {
-            let bits = row
-                .iter()
-                .enumerate()
-                .fold(0_u32, |bits, (block, on)| bits | u32::from(*on) << (23 - block));
+            let bits = row.iter().enumerate().fold(0_u32, |bits, (block, on)| {
+                bits | u32::from(*on) << (23 - block)
+            });
             format!("{bits:06x}")
         })
         .collect()
@@ -456,10 +455,7 @@ mod tests {
         let area = area_from_rows(&theirs).expect("an area");
         assert_eq!(
             area_as_ours(&area),
-            rows(&[
-                (1, "1100000000000000000000"),
-                (2, "1111111111111111111111")
-            ])
+            rows(&[(1, "1100000000000000000000"), (2, "1111111111111111111111")])
         );
         assert_eq!(area_as_rows(&area), theirs);
         theirs[0] = 1 << 22;
@@ -504,7 +500,11 @@ mod tests {
     fn form() -> WeekForm {
         WeekForm {
             line: "{kinds} {from}-{to}".into(),
-            kinds: vec![("always".into(), 1), ("motion".into(), 2), ("alarm".into(), 4)],
+            kinds: vec![
+                ("always".into(), 1),
+                ("motion".into(), 2),
+                ("alarm".into(), 4),
+            ],
             ..WeekForm::default()
         }
     }
@@ -512,13 +512,19 @@ mod tests {
     #[test]
     fn a_piece_for_something_unknown_is_not_left_out_in_silence() {
         let form = form();
-        let piece = form.read_line("mon", "6 08:00:00-23:59:59").expect("a piece");
+        let piece = form
+            .read_line("mon", "6 08:00:00-23:59:59")
+            .expect("a piece");
         assert_eq!(
             form.ours(std::slice::from_ref(&piece)),
-            Some(json!([{"day": "mon", "from": "08:00", "to": "24:00", "kinds": ["motion", "alarm"]}]))
+            Some(
+                json!([{"day": "mon", "from": "08:00", "to": "24:00", "kinds": ["motion", "alarm"]}])
+            )
         );
         assert_eq!(form.write_line(&piece), "6 08:00:00-23:59:59");
-        let strange = form.read_line("mon", "65 00:00:00-24:00:00").expect("a piece");
+        let strange = form
+            .read_line("mon", "65 00:00:00-24:00:00")
+            .expect("a piece");
         assert_eq!(form.ours(&[strange]), None);
         assert_eq!(form.read_line("mon", "1 08:00:00"), None);
         assert_eq!(form.read_line("mon", "1 08:00:00-25:00:00"), None);
@@ -540,15 +546,36 @@ mod tests {
     fn a_week_that_cannot_be_is_refused_in_words() {
         let form = form();
         let one = |piece: Value| form.theirs(&json!([piece])).expect_err("refused");
-        assert!(one(json!({"day": "mo", "from": "08:00", "to": "09:00", "kinds": ["always"]})).contains("no day"));
-        assert!(one(json!({"day": "mon", "from": "09:00", "to": "08:00", "kinds": ["always"]})).contains("before"));
-        assert!(one(json!({"day": "mon", "from": "8", "to": "09:00", "kinds": ["always"]})).contains("no time"));
-        assert!(one(json!({"day": "mon", "from": "08:00", "to": "09:00", "kinds": []})).contains("nothing"));
-        assert!(one(json!({"day": "mon", "from": "08:00", "to": "09:00", "kinds": ["motion_and_alarm"]})).contains("no piece"));
+        assert!(
+            one(json!({"day": "mo", "from": "08:00", "to": "09:00", "kinds": ["always"]}))
+                .contains("no day")
+        );
+        assert!(
+            one(json!({"day": "mon", "from": "09:00", "to": "08:00", "kinds": ["always"]}))
+                .contains("before")
+        );
+        assert!(
+            one(json!({"day": "mon", "from": "8", "to": "09:00", "kinds": ["always"]}))
+                .contains("no time")
+        );
+        assert!(
+            one(json!({"day": "mon", "from": "08:00", "to": "09:00", "kinds": []}))
+                .contains("nothing")
+        );
+        assert!(
+            one(
+                json!({"day": "mon", "from": "08:00", "to": "09:00", "kinds": ["motion_and_alarm"]})
+            )
+            .contains("no piece")
+        );
         let twice = json!([
             {"day": "mon", "from": "08:00", "to": "10:00", "kinds": ["always"]},
             {"day": "mon", "from": "09:00", "to": "11:00", "kinds": ["always"]},
         ]);
-        assert!(form.theirs(&twice).expect_err("refused").contains("overlap"));
+        assert!(
+            form.theirs(&twice)
+                .expect_err("refused")
+                .contains("overlap")
+        );
     }
 }

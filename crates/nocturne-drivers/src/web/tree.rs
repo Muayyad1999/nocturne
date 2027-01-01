@@ -385,9 +385,11 @@ impl Node {
             (What::List(list), At::Each) => {
                 list.iter().map(|(number, node)| (*number, node)).collect()
             }
-            (What::List(list), At::One(number)) => {
-                list.get(&number).map(|node| (row, node)).into_iter().collect()
-            }
+            (What::List(list), At::One(number)) => list
+                .get(&number)
+                .map(|node| (row, node))
+                .into_iter()
+                .collect(),
             (_, At::Each | At::One(0)) if self.span_or_beside() => vec![(0, self)],
             _ => Vec::new(),
         }
@@ -402,7 +404,10 @@ impl Node {
             .filter_map(|(field, node)| {
                 let digits = field.strip_prefix(name)?;
                 let plain = !digits.is_empty() && digits.bytes().all(|sign| sign.is_ascii_digit());
-                plain.then(|| digits.parse().ok()).flatten().map(|n| (n, node))
+                plain
+                    .then(|| digits.parse().ok())
+                    .flatten()
+                    .map(|n| (n, node))
             })
             .collect();
         found.sort_by_key(|(number, _)| *number);
@@ -984,11 +989,9 @@ pub fn xml(text: &str) -> Result<(String, Node), Unreadable> {
             Event::GeneralRef(entity) => {
                 let sign = match entity.resolve_char_ref() {
                     Ok(Some(sign)) => sign.to_string(),
-                    Ok(None) => {
-                        quick_xml::escape::resolve_predefined_entity(&entity)
-                            .ok_or(Unreadable::OwnEntities)?
-                            .to_string()
-                    }
+                    Ok(None) => quick_xml::escape::resolve_predefined_entity(&entity)
+                        .ok_or(Unreadable::OwnEntities)?
+                        .to_string(),
                     Err(_) => return Err(Unreadable::OwnEntities),
                 };
                 take(&mut open, &sign, |here| &mut here.text)?;

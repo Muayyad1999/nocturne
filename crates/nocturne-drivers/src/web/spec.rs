@@ -25,7 +25,11 @@ pub enum Source {
     Seen,
 }
 
-const FROM: [(&str, Source); 3] = [("doc", Source::Doc), ("std", Source::Std), ("seen", Source::Seen)];
+const FROM: [(&str, Source); 3] = [
+    ("doc", Source::Doc),
+    ("std", Source::Std),
+    ("seen", Source::Seen),
+];
 
 /// A regular expression that is equal to another when its text is.
 #[derive(Clone, Debug)]
@@ -810,7 +814,10 @@ pub struct Days {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Recordings {
     Ours(Box<Found>),
-    Standard { op: String, clock: Clock },
+    Standard {
+        op: String,
+        clock: Clock,
+    },
     /// A recorder that searches by itself.
     Search(Vec<Search>),
 }
@@ -895,13 +902,41 @@ pub struct Make {
 /// them; a test holds the two against each other.
 pub mod known {
     pub const FILE: &[&str] = &[
-        "id", "name", "vendor", "kind", "extends", "maturity", "proven", "description", "detect",
-        "new", "forgot", "page", "says", "values", "policy", "api", "reads", "settings",
-        "operations", "streams", "use", "events", "recordings", "channels", "limits",
+        "id",
+        "name",
+        "vendor",
+        "kind",
+        "extends",
+        "maturity",
+        "proven",
+        "description",
+        "detect",
+        "new",
+        "forgot",
+        "page",
+        "says",
+        "values",
+        "policy",
+        "api",
+        "reads",
+        "settings",
+        "operations",
+        "streams",
+        "use",
+        "events",
+        "recordings",
+        "channels",
+        "limits",
     ];
     pub const DETECT: &[&str] = &["identity"];
     pub const IDENTITY: &[&str] = &["builder", "speaks", "kind"];
-    pub const NEW: &[&str] = &["address", "dhcp", "first_login", "password", "first_password"];
+    pub const NEW: &[&str] = &[
+        "address",
+        "dhcp",
+        "first_login",
+        "password",
+        "first_password",
+    ];
     pub const PASSWORD: &[&str] = &["min", "max", "kinds", "of", "never"];
     pub const FIRST_PASSWORD: &[&str] = &["way", "watch", "by_itself"];
     pub const WATCHED: &[&str] = &["finder", "field", "becomes"];
@@ -910,13 +945,28 @@ pub mod known {
     pub const POLICY: &[&str] = &["read_only", "use"];
     pub const USE_LINE: &[&str] = &["line", "field", "is"];
     pub const API: &[&str] = &[
-        "schemes", "ports", "login", "pace", "channel", "dialect", "secrets", "store",
-        "read_only_docs", "requests",
+        "schemes",
+        "ports",
+        "login",
+        "pace",
+        "channel",
+        "dialect",
+        "secrets",
+        "store",
+        "read_only_docs",
+        "requests",
     ];
     pub const PORTS: &[&str] = &["http", "https", "rtsp", "maker"];
     pub const LOGIN: &[&str] = &[
-        "ways", "basic", "onvif_accounts", "refused", "refused_in_answer", "not_allowed",
-        "not_allowed_in_answer", "lock", "tells_tries_left",
+        "ways",
+        "basic",
+        "onvif_accounts",
+        "refused",
+        "refused_in_answer",
+        "not_allowed",
+        "not_allowed_in_answer",
+        "lock",
+        "tells_tries_left",
     ];
     pub const LOCK: &[&str] = &["tries", "minutes", "locks", "ask", "assumed"];
     pub const TRIES_LEFT: &[&str] = &["request", "tries", "unlock_s", "locked"];
@@ -924,35 +974,76 @@ pub mod known {
     pub const PACE: &[&str] = &["at_once", "gap_ms", "answer_s", "answer_kib"];
     pub const CHANNEL: &[&str] = &["asks_from", "tells_from"];
     pub const DIALECT: &[&str] = &[
-        "answers", "strip", "inside", "done", "refused", "absent", "restart_needed", "plain",
-        "empty_body_needs_length", "encrypt",
+        "answers",
+        "strip",
+        "inside",
+        "done",
+        "refused",
+        "absent",
+        "restart_needed",
+        "plain",
+        "empty_body_needs_length",
+        "encrypt",
     ];
     pub const ABSENT: &[&str] = &["status", "codes", "empty", "broken"];
     pub const ENCRYPT: &[&str] = &["key", "scheme", "encoding", "send_key_as"];
     pub const STORE: &[&str] = &["read", "write", "whole"];
     pub const REQUEST: &[&str] = &[
-        "get", "post", "put", "delete", "json", "xml", "file", "class", "login", "answer", "done",
-        "hide", "may_hold_secrets", "from",
+        "get",
+        "post",
+        "put",
+        "delete",
+        "json",
+        "xml",
+        "file",
+        "class",
+        "login",
+        "answer",
+        "done",
+        "hide",
+        "may_hold_secrets",
+        "from",
     ];
     pub const READ: &[&str] = &[
         "request", "onvif", "open", "next", "close", "with", "token", "login", "set", "rows",
         "map", "clock", "merge_on", "optional",
     ];
     pub const READ_FIELD: &[&str] = &[
-        "at", "form", "as", "scale", "upto", "after", "nothing_when", "from",
+        "at",
+        "form",
+        "as",
+        "scale",
+        "upto",
+        "after",
+        "nothing_when",
+        "from",
     ];
     pub const WAY: &[&str] = &[
         "doc", "request", "read", "onvif", "steps", "open", "task", "base", "keys", "with", "pick",
         "together", "limits", "then", "check", "clashes", "when", "only", "from",
     ];
     pub const THEN: &[&str] = &[
-        "cuts_off", "needs_restart", "may_restart", "breaks_streams", "answer_may_be_lost",
+        "cuts_off",
+        "needs_restart",
+        "may_restart",
+        "breaks_streams",
+        "answer_may_be_lost",
     ];
     pub const CHECK: &[&str] = &["within_s"];
     pub const WHEN: &[&str] = &["onvif_accounts", "joins"];
     pub const PICK: &[&str] = &["list", "inside", "where", "where_any", "nth"];
     pub const FIELD: &[&str] = &[
-        "at", "as", "by", "which", "scale", "grid", "form", "line_break", "only", "min", "max",
+        "at",
+        "as",
+        "by",
+        "which",
+        "scale",
+        "grid",
+        "form",
+        "line_break",
+        "only",
+        "min",
+        "max",
         "from",
     ];
     /// Beside `form: week_lines`.
@@ -963,20 +1054,57 @@ pub mod known {
     ];
     pub const WHICH: &[&str] = &["at", "as"];
     pub const OPERATION: &[&str] = &[
-        "ways", "only", "by_hand", "keeps", "way_back", "evidence", "back_within_s", "takes_min",
-        "assumed", "becomes", "then_try", "watch",
+        "ways",
+        "only",
+        "by_hand",
+        "keeps",
+        "way_back",
+        "evidence",
+        "back_within_s",
+        "takes_min",
+        "assumed",
+        "becomes",
+        "then_try",
+        "watch",
     ];
     pub const WATCH: &[&str] = &[
-        "request", "pick", "state", "percent", "good", "has_it", "ask_again", "bad", "says",
+        "request",
+        "pick",
+        "state",
+        "percent",
+        "good",
+        "has_it",
+        "ask_again",
+        "bad",
+        "says",
     ];
     pub const STREAM: &[&str] = &[
         "rtsp", "ask", "with", "at", "onvif", "request", "needs", "clock", "format", "speed",
         "only",
     ];
     pub const USE: &[&str] = &[
-        "request", "onvif", "rtsp_back", "code", "codes", "with", "args", "range", "grid",
-        "stops_itself", "always_send_both", "start", "stop", "state", "can", "ask_each_time",
-        "rows", "map", "codec", "rate", "only", "from",
+        "request",
+        "onvif",
+        "rtsp_back",
+        "code",
+        "codes",
+        "with",
+        "args",
+        "range",
+        "grid",
+        "stops_itself",
+        "always_send_both",
+        "start",
+        "stop",
+        "state",
+        "can",
+        "ask_each_time",
+        "rows",
+        "map",
+        "codec",
+        "rate",
+        "only",
+        "from",
     ];
     pub const LOOK: &[&str] = &["request", "at"];
     pub const EVENT: &[&str] = &[
@@ -985,14 +1113,35 @@ pub mod known {
     pub const EVENT_MAP: &[&str] = &["what", "state", "channel", "at"];
     pub const EVENT_STATE: &[&str] = &["at", "as"];
     pub const RECORDING: &[&str] = &[
-        "find", "open", "start", "next", "close", "token", "rows", "map", "clock", "sorted",
-        "read_until", "days", "fetch", "fetch_span", "container", "onvif", "search", "only",
+        "find",
+        "open",
+        "start",
+        "next",
+        "close",
+        "token",
+        "rows",
+        "map",
+        "clock",
+        "sorted",
+        "read_until",
+        "days",
+        "fetch",
+        "fetch_span",
+        "container",
+        "onvif",
+        "search",
+        "only",
     ];
     pub const UNTIL: &[&str] = &["at", "not"];
     pub const DAYS: &[&str] = &["request", "at", "as"];
     pub const SEARCH: &[&str] = &["by", "request", "with", "rows", "map", "clock"];
     pub const CHANNELS: &[&str] = &[
-        "steps", "states", "reasons", "power", "says_state", "own_network",
+        "steps",
+        "states",
+        "reasons",
+        "power",
+        "says_state",
+        "own_network",
     ];
     pub const OWN_NETWORK: &[&str] = &["addresses", "says_port"];
     pub const LIMITS: &[&str] = &["streams", "films", "users", "assumed"];
@@ -1090,12 +1239,18 @@ pub fn make(whole: &serde_yaml_ng::Value, problems: &Problems) -> Option<Make> {
         Some("community") => Maturity::Community,
         Some("experimental") | None => Maturity::Experimental,
         Some(other) => {
-            problems.say("maturity", format_args!("`{other}` is not one of: verified, community, experimental"));
+            problems.say(
+                "maturity",
+                format_args!("`{other}` is not one of: verified, community, experimental"),
+            );
             Maturity::Experimental
         }
     };
     let detect = file.get("detect").map(|place| place.keys(known::DETECT));
-    let identity = detect.as_ref().and_then(|keys| keys.get("identity")).map(identity);
+    let identity = detect
+        .as_ref()
+        .and_then(|keys| keys.get("identity"))
+        .map(identity);
     let make = Make {
         id: file.text("id").unwrap_or_default(),
         name: file.text("name").unwrap_or_default(),
@@ -1142,7 +1297,11 @@ pub fn make(whole: &serde_yaml_ng::Value, problems: &Problems) -> Option<Make> {
                             place.say("is no topic");
                             return None;
                         };
-                        let reads = place.list().iter().filter_map(|place| read(place, topic)).collect();
+                        let reads = place
+                            .list()
+                            .iter()
+                            .filter_map(|place| read(place, topic))
+                            .collect();
                         Some((name, reads))
                     })
                     .collect()
@@ -1159,7 +1318,11 @@ pub fn make(whole: &serde_yaml_ng::Value, problems: &Problems) -> Option<Make> {
                             place.say("is no word of ours");
                             return None;
                         }
-                        let ways = place.list().iter().map(|place| way(place, Some(&name))).collect();
+                        let ways = place
+                            .list()
+                            .iter()
+                            .map(|place| way(place, Some(&name)))
+                            .collect();
                         Some((name, ways))
                     })
                     .collect()
@@ -1193,7 +1356,11 @@ pub fn make(whole: &serde_yaml_ng::Value, problems: &Problems) -> Option<Make> {
                             place.say("is no stream there is");
                             return None;
                         }
-                        let ways = place.list().iter().filter_map(|place| stream(place, &name)).collect();
+                        let ways = place
+                            .list()
+                            .iter()
+                            .filter_map(|place| stream(place, &name))
+                            .collect();
                         Some((name, ways))
                     })
                     .collect()
@@ -1252,7 +1419,9 @@ fn identity(place: &Place<'_>) -> Identity {
         && speaks != "onvif"
         && speaks != "rtsp"
     {
-        place.say(format_args!("speaks: `{speaks}` is not one of: onvif, rtsp"));
+        place.say(format_args!(
+            "speaks: `{speaks}` is not one of: onvif, rtsp"
+        ));
     }
     let kinds: Vec<(&str, Option<Kind>)> = Kind::ALL
         .iter()
@@ -1308,7 +1477,9 @@ fn new(place: &Place<'_>) -> New {
             }
             for of in &rule.of {
                 if !["letters", "digits", "signs"].contains(&of.as_str()) {
-                    place.say(format_args!("of: `{of}` is not one of: letters, digits, signs"));
+                    place.say(format_args!(
+                        "of: `{of}` is not one of: letters, digits, signs"
+                    ));
                 }
             }
             rule
@@ -1409,12 +1580,17 @@ fn api(place: &Place<'_>) -> Api {
     let schemes = keys.texts("schemes");
     for scheme in &schemes {
         if scheme != "https" && scheme != "http" {
-            keys.say(format_args!("schemes: `{scheme}` is not one of: https, http"));
+            keys.say(format_args!(
+                "schemes: `{scheme}` is not one of: https, http"
+            ));
         }
     }
     let channel = keys.get("channel").map(|place| place.keys(known::CHANNEL));
     let from = |key: &str| {
-        let from = channel.as_ref().and_then(|keys| keys.count(key)).unwrap_or(1);
+        let from = channel
+            .as_ref()
+            .and_then(|keys| keys.count(key))
+            .unwrap_or(1);
         if from > 1 {
             keys.say(format_args!("channel.{key}: counts from 0 or from 1"));
         }
@@ -2164,9 +2340,9 @@ fn step(place: &Place<'_>, keys: &Keys<'_>, of: Option<&str>) -> Option<Step> {
             .map(|place| {
                 let keys = place.keys(known::WHEN);
                 When {
-                    own_onvif_accounts: keys
-                        .get("onvif_accounts")
-                        .and_then(|place| place.word(&[("same", Some(false)), ("own", Some(true))])),
+                    own_onvif_accounts: keys.get("onvif_accounts").and_then(|place| {
+                        place.word(&[("same", Some(false)), ("own", Some(true))])
+                    }),
                     joins: keys.texts("joins"),
                 }
             })
@@ -2257,7 +2433,9 @@ fn operation(place: &Place<'_>) -> Operation {
     let then_try = keys.texts("then_try");
     for what in &then_try {
         if !["web", "rtsp", "onvif"].contains(&what.as_str()) {
-            place.say(format_args!("then_try: `{what}` is not one of: web, rtsp, onvif"));
+            place.say(format_args!(
+                "then_try: `{what}` is not one of: web, rtsp, onvif"
+            ));
         }
     }
     Operation {
@@ -2346,7 +2524,9 @@ fn stream(place: &Place<'_>, name: &str) -> Option<Stream> {
     if let Some(needs) = &needs
         && property(needs).is_none_or(|property| property.field("enabled").is_none())
     {
-        place.say(format_args!("needs: `{needs}` is nothing that can be switched on"));
+        place.say(format_args!(
+            "needs: `{needs}` is nothing that can be switched on"
+        ));
     }
     Some(Stream {
         place: place.at.clone(),
@@ -2461,7 +2641,9 @@ fn events(place: &Place<'_>) -> Option<EventsBy> {
     match (keys.text("request"), keys.text("onvif")) {
         (None, Some(op)) => {
             if op != "PullPoint" {
-                place.say(format_args!("onvif: events come by `PullPoint`, not by `{op}`"));
+                place.say(format_args!(
+                    "onvif: events come by `PullPoint`, not by `{op}`"
+                ));
             }
             return Some(EventsBy::PullPoint);
         }
@@ -2485,18 +2667,24 @@ fn events(place: &Place<'_>) -> Option<EventsBy> {
     if parts == Parts::Xml && at("what").is_none() {
         place.say("map: must say `what` happened");
     }
-    let state = map.as_ref().and_then(|keys| keys.get("state")).and_then(|place| {
-        let keys = place.keys(known::EVENT_STATE);
-        let table = keys.get("as").map(|place| place.entries()).unwrap_or_default();
-        let of = |word: &str| {
-            table
-                .iter()
-                .find(|(ours, _)| ours == word)
-                .map(|(_, place)| place.values())
-                .unwrap_or_default()
-        };
-        Some((keys.get("at").map(path)?, of("start"), of("stop")))
-    });
+    let state = map
+        .as_ref()
+        .and_then(|keys| keys.get("state"))
+        .and_then(|place| {
+            let keys = place.keys(known::EVENT_STATE);
+            let table = keys
+                .get("as")
+                .map(|place| place.entries())
+                .unwrap_or_default();
+            let of = |word: &str| {
+                table
+                    .iter()
+                    .find(|(ours, _)| ours == word)
+                    .map(|(_, place)| place.values())
+                    .unwrap_or_default()
+            };
+            Some((keys.get("at").map(path)?, of("start"), of("stop")))
+        });
     Some(EventsBy::Request {
         name: keys.text("request").unwrap_or_default(),
         parts,
@@ -2594,10 +2782,12 @@ fn recordings(place: &Place<'_>) -> Option<Recordings> {
                 }
             }
         }
-        Some(place) => place.word(&[
-            ("found_none", Some(Until_::FoundNone)),
-            ("first_row_again", Some(Until_::FirstRowAgain)),
-        ])?.into(),
+        Some(place) => place
+            .word(&[
+                ("found_none", Some(Until_::FoundNone)),
+                ("first_row_again", Some(Until_::FirstRowAgain)),
+            ])?
+            .into(),
     };
     Some(Recordings::Ours(Box::new(Found {
         place: place.at.clone(),
@@ -2680,7 +2870,9 @@ fn channels(place: &Place<'_>) -> Channels {
             })
             .unwrap_or_default()
     };
-    let own = keys.get("own_network").map(|place| place.keys(known::OWN_NETWORK));
+    let own = keys
+        .get("own_network")
+        .map(|place| place.keys(known::OWN_NETWORK));
     Channels {
         steps: keys
             .get("steps")

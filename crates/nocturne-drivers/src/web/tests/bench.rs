@@ -49,7 +49,9 @@ impl Documented {
         Documented {
             source: says("source").expect("says where it is from"),
             mark: says("mark").expect("says how sure it is"),
-            status: says("status").and_then(|s| s.parse().ok()).expect("a status"),
+            status: says("status")
+                .and_then(|s| s.parse().ok())
+                .expect("a status"),
             kind: says("type").expect("a type"),
             body,
         }
@@ -71,8 +73,10 @@ fn family(id: &str) -> &'static [&'static str] {
 /// The name of a file for a document: `/Channels/{channel}/Media` is
 /// `Channels.channel.Media`, and a number is a channel there.
 fn is_of(stem: &str, doc: &str) -> bool {
-    let (stem, doc): (Vec<&str>, Vec<&str>) =
-        (stem.split('.').collect(), doc.trim_matches('/').split('/').collect());
+    let (stem, doc): (Vec<&str>, Vec<&str>) = (
+        stem.split('.').collect(),
+        doc.trim_matches('/').split('/').collect(),
+    );
     stem.len() == doc.len()
         && stem.iter().zip(&doc).all(|(stem, doc)| {
             stem == doc
@@ -92,7 +96,10 @@ pub fn documented(id: &str, request: &str, doc: Option<&str>) -> Option<Document
         }
         for entry in std::fs::read_dir(dir.join(request)).into_iter().flatten() {
             let path = entry.expect("an entry").path();
-            let stem = path.file_stem().and_then(|stem| stem.to_str()).expect("a name");
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .expect("a name");
             if doc.is_some_and(|doc| is_of(stem, doc)) {
                 let text = std::fs::read_to_string(&path).expect("readable");
                 return Some(Documented::read(&text));
@@ -152,6 +159,8 @@ pub struct Bench {
     /// What the standard's engine gives, by operation.
     pub common: BTreeMap<String, Value>,
     pub silent: Vec<String>,
+    /// It has none of the maker's own requests, as another make.
+    pub other: bool,
     /// What was written, by the line that reads it.
     kept: BTreeMap<String, Documented>,
     pub refused: Vec<String>,
@@ -178,6 +187,7 @@ impl Bench {
             says: BTreeMap::new(),
             common: BTreeMap::new(),
             silent: Vec::new(),
+            other: false,
             kept: BTreeMap::new(),
             refused: Vec::new(),
         }
@@ -191,15 +201,21 @@ impl Bench {
         } else {
             "text/plain"
         };
-        self.says.entry(request.to_string()).or_default().push(Fixed {
-            status,
-            kind: kind.to_string(),
-            body: body.to_string(),
-        });
+        self.says
+            .entry(request.to_string())
+            .or_default()
+            .push(Fixed {
+                status,
+                kind: kind.to_string(),
+                body: body.to_string(),
+            });
     }
 
     pub fn count(&self, request: &str) -> usize {
-        self.sent.iter().filter(|(name, _, _)| name == request).count()
+        self.sent
+            .iter()
+            .filter(|(name, _, _)| name == request)
+            .count()
     }
 
     fn judge(&self, request: &Request, answer: &Documented) -> Heard {
@@ -227,15 +243,25 @@ impl Bench {
         if self.silent.contains(&rendered.name) {
             return Heard::of(Outcome::Silent, "nothing came");
         }
+        if self.other {
+            return Heard::of(Outcome::Absent, "this device does not have it");
+        }
         if let Some(says) = self.says.get_mut(&rendered.name) {
-            let fixed = if says.len() > 1 { says.remove(0) } else { says[0].clone() };
-            return self.judge(request, &Documented {
-                source: String::new(),
-                mark: String::new(),
-                status: fixed.status,
-                kind: fixed.kind,
-                body: fixed.body.into_bytes(),
-            });
+            let fixed = if says.len() > 1 {
+                says.remove(0)
+            } else {
+                says[0].clone()
+            };
+            return self.judge(
+                request,
+                &Documented {
+                    source: String::new(),
+                    mark: String::new(),
+                    status: fixed.status,
+                    kind: fixed.kind,
+                    body: fixed.body.into_bytes(),
+                },
+            );
         }
         if rendered.name == "set_clock" {
             let time = query(&rendered.line).pop().expect("a time").1;

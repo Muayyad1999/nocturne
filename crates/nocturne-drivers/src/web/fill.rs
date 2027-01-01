@@ -156,7 +156,9 @@ pub enum Sent {
     },
     /// The caller puts the file here: as a part of a form under this name, or
     /// alone.
-    File { part: Option<String> },
+    File {
+        part: Option<String>,
+    },
 }
 
 /// A request that may go out.
@@ -460,7 +462,11 @@ impl Pen<'_> {
         if !matches!(name, "time" | "epoch" | "utc") {
             return Ok(text);
         }
-        let Some(moment) = text.parse::<DateTime<Utc>>().ok().filter(|_| text.contains('T')) else {
+        let Some(moment) = text
+            .parse::<DateTime<Utc>>()
+            .ok()
+            .filter(|_| text.contains('T'))
+        else {
             return Ok(text);
         };
         if !time::is_usable(moment) {
@@ -682,12 +688,7 @@ impl Make {
     /// Writes a request, or says why it may not go out. The class is looked at
     /// first and the finished line last: two checks that do not trust each
     /// other, because with two makes a question and an order both go by `GET`.
-    pub fn render(
-        &self,
-        purpose: Purpose,
-        ask: &Ask,
-        know: &Know,
-    ) -> Result<Rendered, Unasked> {
+    pub fn render(&self, purpose: Purpose, ask: &Ask, know: &Know) -> Result<Rendered, Unasked> {
         let request = self
             .request(&ask.name)
             .ok_or_else(|| Unasked::NoSuchRequest(ask.name.clone()))?;
@@ -945,10 +946,27 @@ mod tests {
 
     #[test]
     fn a_word_that_only_begins_like_an_order_is_none() {
-        for order in ["set", "setConfig", "Reboot", "resetSystemEx", "deleteUser", "format", "uploadFirmware", "set2"] {
+        for order in [
+            "set",
+            "setConfig",
+            "Reboot",
+            "resetSystemEx",
+            "deleteUser",
+            "format",
+            "uploadFirmware",
+            "set2",
+        ] {
             assert!(is_order(order), "{order}");
         }
-        for other in ["settings", "getConfig", "address", "additional", "formatted", "uploads", ""] {
+        for other in [
+            "settings",
+            "getConfig",
+            "address",
+            "additional",
+            "formatted",
+            "uploads",
+            "",
+        ] {
             assert!(!is_order(other), "{other}");
         }
     }
@@ -967,9 +985,15 @@ mod tests {
             pieces("/a{channel}01?x={num:1}"),
             Some(vec![
                 Piece::Plain("/a"),
-                Piece::Hole { name: "channel", part: None },
+                Piece::Hole {
+                    name: "channel",
+                    part: None
+                },
                 Piece::Plain("01?x="),
-                Piece::Hole { name: "num", part: Some("1") },
+                Piece::Hole {
+                    name: "num",
+                    part: Some("1")
+                },
             ])
         );
         for text in ["{", "}", "{}", "{a", "a}b", "{A}", "{a:}", "{a b}", "}{a}"] {
