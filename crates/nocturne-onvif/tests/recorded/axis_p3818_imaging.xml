@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" _xmlns:xsd="http://www.w3.org/2001/XMLSchema" _xmlns:c14n="http://www.w3.org/2001/10/xml-exc-c14n#" _xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" _xmlns:ds="http://www.w3.org/2000/09/xmldsig#" _xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" _xmlns:wsa5="http://www.w3.org/2005/08/addressing" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl" _xmlns:ter="http://www.onvif.org/ver10/error">
+  <Header xmlns="http://www.w3.org/2003/05/soap-envelope"></Header>
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetImagingSettingsResponse xmlns="http://www.onvif.org/ver20/imaging/wsdl">
+      <ImagingSettings xmlns="http://www.onvif.org/ver20/imaging/wsdl">
+        <Brightness xmlns="http://www.onvif.org/ver10/schema">50</Brightness>
+        <ColorSaturation xmlns="http://www.onvif.org/ver10/schema">50</ColorSaturation>
+        <Contrast xmlns="http://www.onvif.org/ver10/schema">50</Contrast>
+        <Exposure xmlns="http://www.onvif.org/ver10/schema">
+          <Mode xmlns="http://www.onvif.org/ver10/schema">AUTO</Mode>
+          <Priority xmlns="http://www.onvif.org/ver10/schema">FrameRate</Priority>
+          <MinExposureTime xmlns="http://www.onvif.org/ver10/schema">1</MinExposureTime>
+          <MaxExposureTime xmlns="http://www.onvif.org/ver10/schema">-1</MaxExposureTime>
+          <MinGain xmlns="http://www.onvif.org/ver10/schema">0</MinGain>
+          <MaxGain xmlns="http://www.onvif.org/ver10/schema">100</MaxGain>
+        </Exposure>
+        <IrCutFilter xmlns="http://www.onvif.org/ver10/schema">AUTO</IrCutFilter>
+        <Sharpness xmlns="http://www.onvif.org/ver10/schema">50</Sharpness>
+        <WideDynamicRange xmlns="http://www.onvif.org/ver10/schema">
+          <Mode xmlns="http://www.onvif.org/ver10/schema">ON</Mode>
+        </WideDynamicRange>
+        <WhiteBalance xmlns="http://www.onvif.org/ver10/schema">
+          <Mode xmlns="http://www.onvif.org/ver10/schema">AUTO</Mode>
+        </WhiteBalance>
+        <Extension xmlns="http://www.onvif.org/ver10/schema">
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <Extension xmlns="http://www.onvif.org/ver10/schema">
+              <ToneCompensation xmlns="http://www.onvif.org/ver10/schema">
+                <Mode xmlns="http://www.onvif.org/ver10/schema">ON</Mode>
+                <Level xmlns="http://www.onvif.org/ver10/schema">0.5</Level>
+              </ToneCompensation>
+            </Extension>
+          </Extension>
+        </Extension>
+      </ImagingSettings>
+    </GetImagingSettingsResponse>
+  </Body>
+</Envelope>
