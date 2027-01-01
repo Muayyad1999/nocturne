@@ -463,6 +463,8 @@ struct Words {
     places: HashMap<&'static str, (PlaceKind, &'static str)>,
     floors: HashMap<&'static str, &'static str>,
     things: HashMap<&'static str, GearKind>,
+    /// The words the program itself has for each kind of thing.
+    labels: HashMap<String, GearKind>,
 }
 
 fn by_word<T: Copy>(table: impl Iterator<Item = (T, &'static str)>) -> HashMap<&'static str, T> {
@@ -495,6 +497,12 @@ fn words() -> &'static Words {
             ),
             floors: by_word(FLOORS.iter().map(|(core, words)| (*core, *words))),
             things: by_word(THING_WORDS.iter().map(|(kind, words)| (*kind, *words))),
+            labels: GearKind::ALL
+                .iter()
+                .filter(|kind| **kind != G::Unknown)
+                .map(|kind| (fold(kind.label()).key, *kind))
+                .rev()
+                .collect(),
         }
     })
 }
@@ -1117,12 +1125,7 @@ pub fn thing_kind(text: &str) -> Option<GearKind> {
     let find = |key: &str| words().things.get(key).copied();
     let by_word = GearKind::from_word(text.trim())
         .filter(|kind| *kind != G::Unknown)
-        .or_else(|| {
-            GearKind::ALL
-                .iter()
-                .copied()
-                .find(|kind| *kind != G::Unknown && fold(kind.label()).key == folded.key)
-        });
+        .or_else(|| words().labels.get(&folded.key).copied());
     if let Some(kind) = by_word.or_else(|| folded.keys().find_map(find)) {
         return Some(kind);
     }
