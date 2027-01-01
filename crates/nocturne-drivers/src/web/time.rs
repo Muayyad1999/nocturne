@@ -68,14 +68,17 @@ impl Zone {
         let Some(standard) = utc.naive_utc().checked_add_signed(offset) else {
             return false;
         };
+        let shift = TimeDelta::minutes(i64::from(summer.shift_min));
         let (Some(from), Some(to)) = (
             summer.from.in_year(standard.year()),
-            summer.to.in_year(standard.year()),
+            // The end is said in summer time, as people read it off the wall.
+            summer
+                .to
+                .in_year(standard.year())
+                .and_then(|to| to.checked_sub_signed(shift)),
         ) else {
             return false;
         };
-        // The end is said in summer time, as people read it off the wall.
-        let to = to - TimeDelta::minutes(i64::from(summer.shift_min));
         if from <= to {
             from <= standard && standard < to
         } else {
@@ -490,6 +493,27 @@ mod tests {
                 .summer,
             Some(summer)
         );
+    }
+
+    #[test]
+    fn a_clock_at_the_beginning_of_time_is_no_fault_of_ours() {
+        for day in 0..7 {
+            let turn = |month| Turn {
+                month,
+                week: 1,
+                day,
+                hour: 0,
+            };
+            let zone = Zone {
+                offset_min: -600,
+                summer: Some(Summer {
+                    shift_min: 120,
+                    from: turn(10),
+                    to: turn(1),
+                }),
+            };
+            assert!(zone.utc(NaiveDateTime::MIN).is_some());
+        }
     }
 
     #[test]

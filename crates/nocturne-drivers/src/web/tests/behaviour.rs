@@ -500,6 +500,25 @@ fn channel_one_is_nought_where_the_make_counts_so() {
 }
 
 #[test]
+fn a_camera_with_the_highest_number_there_is_is_no_fault_of_ours() {
+    let make = make("dahua_recorder");
+    let mut bench = Bench::new(make.clone());
+    bench.answers(
+        "channel_names",
+        200,
+        "table.ChannelTitle[0].Name=Gate\ntable.ChannelTitle[4294967295].Name=Yard",
+    );
+    bench.answers(
+        "channel_state",
+        200,
+        r#"{"states": [{"channel": 0, "connectionState": "Connected"}, {"channel": 4294967295, "connectionState": "Connected"}]}"#,
+    );
+    let rows = now(Visit::new(&make, &mut bench).channels()).rows;
+    assert!(rows.iter().any(|row| row["index"] == 1), "{rows:?}");
+    assert!(rows.iter().all(|row| row["index"] != 0), "{rows:?}");
+}
+
+#[test]
 fn an_error_inside_a_good_answer_is_an_error() {
     let judge = |id: &str, request: &str, body: &str| {
         let make = make(id);
@@ -1599,6 +1618,11 @@ fn no_value_leads_a_request_to_another_place() {
     ] {
         assert!(write(value).is_err(), "{value}");
     }
+    // What is typed arrives as it was typed.
+    assert_eq!(
+        write(" gate ").expect("a question").line,
+        "/v1/%20gate%20/state?what=about"
+    );
     for value in [
         "x?a=b",
         "x&b=c",

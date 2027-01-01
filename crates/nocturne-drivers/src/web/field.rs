@@ -202,7 +202,7 @@ pub fn read(
 ) -> Option<Value> {
     let (one, text);
     match &field.at {
-        At::One(path) if path == ROW => return Some(Value::from(spot.row? + 1)),
+        At::One(path) if path == ROW => return spot.row?.checked_add(1).map(Value::from),
         At::One(path) => {
             let whole = spot.path(path)?;
             if let Some(form) = field.form
@@ -267,7 +267,8 @@ fn read_one(field: &Field, is: Is, spot: &Spot<'_>, text: &str) -> Option<Value>
     }
     if is == Is::Whole(1, 1_024) && matches!(&field.at, At::One(_)) && is_counted(field) {
         let theirs: u32 = text.parse().ok()?;
-        return Some(Value::from(theirs.checked_sub(spot.tells_from)? + 1));
+        let index = theirs.checked_sub(spot.tells_from)?;
+        return index.checked_add(1).map(Value::from);
     }
     typed(text, is)
 }
