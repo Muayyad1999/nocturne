@@ -507,6 +507,30 @@ fn a_route_is_in_the_main_table_whether_it_says_so_or_not() {
 }
 
 #[test]
+fn a_watched_host_is_not_looked_for_by_what_only_version_7_says_of_it() {
+    // Seen on 6.49.17: it has no `type`, so a find by it matches nothing.
+    let watched = "/tool netwatch add host=192.0.2.111\n";
+    let removed = way(watched, "").join("\n");
+    assert!(removed.contains("host=\"192.0.2.111\""), "{removed}");
+    assert!(!removed.contains("type="), "{removed}");
+}
+
+#[test]
+fn a_network_of_ospf_goes_to_another_area_and_is_not_made_twice() {
+    // 6.49.17: "configuration for this network already exists".
+    let areas = "/routing ospf area add area-id=0.0.0.2 name=far\n";
+    let to =
+        |area: &str| format!("{areas}/routing ospf network add area={area} network=10.20.1.0/24\n");
+    let commands = way(&to("far"), &to("backbone"));
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert!(
+        commands[0].starts_with("/routing ospf network set "),
+        "{commands:?}"
+    );
+    assert!(commands[0].ends_with(" area=backbone"), "{commands:?}");
+}
+
+#[test]
 fn an_export_that_is_broken_off_or_damaged_anywhere_is_still_read_and_kept() {
     for text in [PLAIN_7, TERSE_6] {
         for (at, letter) in text.char_indices().step_by(397) {

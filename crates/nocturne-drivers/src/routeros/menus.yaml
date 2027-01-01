@@ -355,7 +355,7 @@ menus:
 - menu: /ip ipsec mode-config
   kind: ipsec-mode
   key: [name]
-  defaults: {split-dns: '', system-dns: 'yes', split-include: ''}
+  defaults: {split-dns: '', system-dns: 'yes', address: '0.0.0.0', address-pool: none, split-include: ''}
   fixed:
     - item: '[ find default=yes ]'
       is: {name: request-only, responder: 'no', use-responder-dns: exclusively}
@@ -1430,7 +1430,7 @@ menus:
   defaults: {disabled: 'no', instance: default, poll-interval: 2m, priority: '0'}
 - menu: /routing ospf network
   seen_on: '6'
-  key: [network, area]
+  key: [network]
   defaults: {disabled: 'no'}
 - menu: /routing prefix-lists
   seen_on: '6'
@@ -1647,6 +1647,7 @@ menus:
   defaults: {enabled: 'yes'}
 - menu: /tool netwatch
   key: [host, type]
+  one_version: [type]
   filled: [name]
   defaults: {disabled: 'no', down-script: '', interval: 1m, timeout: 1s, up-script: '',
     accept-icmp-time-exceeded: ~, check-certificate: ~, dns-server: ~, http-codes: ~, packet-count: ~,
