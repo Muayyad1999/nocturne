@@ -1168,8 +1168,8 @@ impl Secrets {
             {
                 open.pop();
             }
-            // Without its lowest bit, the number of them: from any place in the
-            // longest row, a few dozen steps lead to any other.
+            // As many of them as their number without its lowest bit: with these
+            // two ways to go back, a few dozen steps cross the longest row.
             let far = open.len() & open.len().wrapping_sub(1);
             places.push((open.last().copied(), open.get(far).copied()));
             open.push(at);
