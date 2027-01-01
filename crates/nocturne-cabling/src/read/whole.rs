@@ -106,6 +106,9 @@ fn read_all(
     if matches!(choices.about, None | Some(About::Things)) {
         sections_in_lines(&grid, &mut layout, &near, choices.about.is_some());
     }
+    if let Some(behind) = behind.as_ref().filter(|behind| behind.is_a_building()) {
+        layout.are_titles(&grid, &near, behind.titles);
+    }
     let columns = Columns::of(&grid, &layout, around, choices);
     if columns.about == About::Connect && !by_lines {
         let choices = Choices {
