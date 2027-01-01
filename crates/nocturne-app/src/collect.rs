@@ -87,6 +87,8 @@ struct Reading {
     rows: Vec<Value>,
     unverified: bool,
     missing: Vec<String>,
+    /// When it was read, if that is not just now.
+    at: Option<i64>,
 }
 
 impl Reading {
@@ -105,6 +107,7 @@ impl Reading {
                         .map(|problem| problem.message.clone())
                         .take(MOST_MISSING)
                         .collect(),
+                    at: None,
                 })
             })
             .collect()
@@ -171,6 +174,7 @@ pub fn store_many(
             rows,
             unverified: false,
             missing: Vec::new(),
+            at: None,
         })
         .collect();
     store_readings(app, device_id, readings, source)
@@ -190,8 +194,20 @@ fn store_readings(
     let at = now_ms();
     let mut kinds = Vec::with_capacity(readings.len());
     for reading in readings {
+        let read_at = reading.at.unwrap_or(at);
+        // Somebody may have logged in and read the kind while a long table
+        // was on its way: what is stored never becomes older than it was. (A
+        // document from the future is a wrong clock's, and is replaced.)
+        if latest(app, device_id, reading.kind)?
+            .is_some_and(|stored| (read_at + 1..=at).contains(&stored.collected_at))
+        {
+            continue;
+        }
         kinds.push(reading.kind);
-        put(app, device_id, reading, source, at)?;
+        put(app, device_id, reading, source, read_at)?;
+    }
+    if kinds.is_empty() {
+        return Ok(());
     }
     app.publish(
         "collect.updated",
@@ -298,6 +314,23 @@ fn record_failures(
     Ok(())
 }
 
+/// Drop what is recorded of failures of `source` for the kinds it now says
+/// the device does not have. That is an answer, and with it the failure is
+/// over: nothing would ever be read for the kind that could end it.
+fn forgive(app: &App, device_id: &str, snapshot: &Snapshot, source: &str) -> AppResult<()> {
+    for problem in &snapshot.problems {
+        if problem.code != ProblemCode::Unsupported {
+            continue;
+        }
+        let collection = failed_collection(problem.kind);
+        let failure: Option<Failure> = app.store().get(&collection, device_id)?;
+        if failure.is_some_and(|failure| failure.source == source) {
+            app.store().delete(&collection, device_id)?;
+        }
+    }
+    Ok(())
+}
+
 /// The kinds a snapshot could not read although the device should have them.
 fn failed_in(snapshot: &Snapshot) -> Vec<(Kind, String)> {
     let mut failed: Vec<(Kind, String)> = Vec::new();
@@ -329,6 +362,13 @@ pub fn failures(app: &App, device_id: Option<&str>, kind: Option<Kind>) -> AppRe
             None => app.store().list(&failed_collection(each))?,
         };
         for mut failure in of_kind {
+            // An agent nobody asks any more has nothing to make good: with
+            // SNMP switched off for the device, its failures are history.
+            if failure.source == OVER_SNMP
+                && !inventory::get(app, &failure.device_id).is_ok_and(|device| has_agent(&device))
+            {
+                continue;
+            }
             failure.last_good_at =
                 latest(app, &failure.device_id, each)?.map(|stored| stored.collected_at);
             found.push(failure);
@@ -387,6 +427,7 @@ pub async fn run_on(app: &App, cli: &mut Cli, kinds: &[Kind]) -> AppResult<Snaps
     let source = over_a_command_line(&cli.device);
     store_readings(app, &cli.device.id, readings, source)?;
     record_failures(app, &cli.device.id, &failed, source)?;
+    forgive(app, &cli.device.id, &snapshot, source)?;
     Ok(snapshot)
 }
 
@@ -430,6 +471,9 @@ fn is_old(stored: &Stored) -> bool {
     let age = now_ms().abs_diff(stored.collected_at);
     u128::from(age) >= good_for(stored.kind).as_millis()
 }
+
+/// What a document an agent was asked for says it came from.
+const OVER_SNMP: &str = "snmp";
 
 /// What a document read over the device's command line says it came from.
 fn over_a_command_line(device: &Device) -> &'static str {
@@ -566,7 +610,10 @@ pub async fn run_within(
     if platform.is_none() && agent {
         // The agent says what the device is for one request, which spares the
         // command line the probing.
-        platform = snmp::identify(app, &device).await?;
+        // One that cannot be asked (no community, a host name for an address)
+        // is no reason to leave the command line alone: what is wrong with it
+        // is said where its own kinds are read.
+        platform = snmp::identify(app, &device).await.ok().flatten();
     }
 
     let wants = |kind: &Kind| kinds.is_empty() || kinds.contains(kind);
@@ -784,7 +831,6 @@ async fn over_snmp(
     trying: &[Kind],
     collected: &mut Collected,
 ) -> AppResult<()> {
-    const SOURCE: &str = "snmp";
     // An agent that has not answered once in this read is not waited for
     // another time.
     let read = match &collected.agent {
@@ -792,7 +838,10 @@ async fn over_snmp(
         _ => snmp::read(app, device, platform, kinds).await,
     };
     match read {
-        Ok(mut read) => {
+        Ok(snmp::Read {
+            snapshot: mut read,
+            began,
+        }) => {
             let without: Vec<Kind> = trying
                 .iter()
                 .filter(|kind| !read.has(**kind))
@@ -810,9 +859,14 @@ async fn over_snmp(
                     || known && problem.code == ProblemCode::Unsupported)
             });
             // The reader asks the standard MIBs, which no profile has a say in.
-            let readings = Reading::of(&read, |_| false);
-            store_readings(app, &device.id, readings, SOURCE)?;
-            record_failures(app, &device.id, &failed_in(&read), SOURCE)?;
+            let mut readings = Reading::of(&read, |_| false);
+            for reading in &mut readings {
+                let began = began.iter().find(|(kind, _)| *kind == reading.kind);
+                reading.at = began.map(|(_, at)| *at);
+            }
+            store_readings(app, &device.id, readings, OVER_SNMP)?;
+            record_failures(app, &device.id, &failed_in(&read), OVER_SNMP)?;
+            forgive(app, &device.id, &read, OVER_SNMP)?;
             collected.snapshot.absorb(read);
             collected.agent = Some(Ok(()));
         }
@@ -822,7 +876,7 @@ async fn over_snmp(
                 .filter(|kind| !trying.contains(kind))
                 .map(|kind| (*kind, err.message.clone()))
                 .collect();
-            record_failures(app, &device.id, &failed, SOURCE)?;
+            record_failures(app, &device.id, &failed, OVER_SNMP)?;
             collected.snapshot.problems.extend(as_problems(failed));
             collected.agent = Some(Err(err));
         }

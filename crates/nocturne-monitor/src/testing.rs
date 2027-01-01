@@ -587,9 +587,21 @@ impl Harness {
 
     /// The same, on a clock of the test's choosing.
     pub async fn with_clock(clock: Arc<dyn Clock>) -> Harness {
+        Harness::with(nocturne_app::testing::builder(), clock).await
+    }
+
+    /// The same, with its data in `dir`: a vault has to have a key file
+    /// before it can be locked and opened again.
+    pub async fn in_dir(dir: &std::path::Path) -> Harness {
+        let config = nocturne_app::AppConfig::at(dir);
+        let mut builder = nocturne_app::AppBuilder::new(config).expect("a new data directory");
+        nocturne_app::init(&mut builder);
+        Harness::with(builder, Arc::new(VirtualClock::new(epoch()))).await
+    }
+
+    async fn with(mut builder: nocturne_app::AppBuilder, clock: Arc<dyn Clock>) -> Harness {
         let probe = Arc::new(FakeProbe::default());
         let snmp = Arc::new(FakeSnmp::default());
-        let mut builder = nocturne_app::testing::builder();
         crate::init(&mut builder);
         // Replaces the state `init` registered: the same wiring, fake probes,
         // and no scheduler until a test asks for one.

@@ -103,7 +103,8 @@ collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind
                                                                    // missing (JSON: present only when not empty) = what the device said of itself that could not be read
                                                                    // into a row, in words ("the addresses of VLAN 7: …"): the rows are true and not all there are
 collect::failures(app, device_id?, Kind?) -> AppResult<Vec<Failure{device_id, kind, source, at, since, attempts, message, last_good_at?}>>
-                                                                   // the kinds whose last read failed. A failed read never replaces what is stored
+                                                                   // the kinds whose last read failed. A failed read never replaces what is stored. Over once the kind
+                                                                   // is read, or the same way says that the device has no such thing, or SNMP is switched off for it
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}

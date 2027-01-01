@@ -6,7 +6,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::testing::snmp::{COMMUNITY, Host, Mib, Network, collect};
+use crate::testing::snmp::{COMMUNITY, Host, Mib, Network, collect, device};
 use crate::testing::{FakeDevice, LAB_IOS, builder, lab};
 
 const CAMERA: &str = "3c:ef:8c:10:20:30";
@@ -620,4 +620,198 @@ async fn a_failed_read_over_a_command_line_is_recorded_and_announced_once() {
         .await
         .unwrap();
     assert_eq!(failures(app, None, None).unwrap(), []);
+}
+
+// ------------------------------------------- what happens while it is read
+
+/// An agent with this many addresses on its one port, and as many ARP
+/// entries.
+fn crowded(hosts: u32) -> Mib {
+    let mut mib = Mib::named("SW1", "Synthetic switch");
+    mib.port(1, "Gi0/1", "GigabitEthernet0/1")
+        .bridge(&[(1, 1)])
+        .vlan_database(1, 1);
+    for host in 0..hosts {
+        let [_, _, high, low] = host.to_be_bytes();
+        let mac = format!("00:80:77:00:{high:02x}:{low:02x}");
+        mib.learned(1, &mac, 1)
+            .arp(1, &format!("10.1.{high}.{low}"), &mac);
+    }
+    mib
+}
+
+async fn by_agent_alone(mib: &Mib) -> (App, Arc<Network>, Host, String) {
+    let app = builder().build();
+    let network = Network::of(&app);
+    let host = network.host("10.0.0.2", mib).await;
+    let id = device(&app, "SW1", "10.0.0.2", json!({"profile": "generic"})).await;
+    (app, network, host, id)
+}
+
+#[tokio::test]
+async fn a_switch_that_loses_every_tenth_answer_is_read_whole() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(2_500)).await;
+    app.state::<snmp::session::SnmpState>()
+        .set_timeout(Duration::from_millis(100));
+    host.line.lose_one_in(10);
+    let outcome = collect(&app, &id, json!(["mac_table"])).await;
+    assert_eq!(outcome["collected"], json!(["mac_table"]), "{outcome}");
+    let table = latest(&app, &id, Kind::MacTable).unwrap().unwrap();
+    assert_eq!(table.rows.len(), 2_500);
+    assert!(host.line.asked() > 100, "a hundred pages and those again");
+}
+
+#[tokio::test]
+async fn a_table_is_as_old_as_its_own_reading_and_not_as_the_last_one_beside_it() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(1_000)).await;
+    host.line.delay(Duration::from_millis(10));
+    let began = now_ms();
+    collect(&app, &id, json!(["mac_table", "arp"])).await;
+    let at = |kind| latest(&app, &id, kind).unwrap().unwrap().collected_at;
+    // Forty pages at ten milliseconds each lie between the two.
+    assert!(
+        began <= at(Kind::MacTable) && at(Kind::MacTable) + 300 <= at(Kind::Arp),
+        "{began}, {} and {}",
+        at(Kind::MacTable),
+        at(Kind::Arp)
+    );
+}
+
+#[tokio::test]
+async fn two_reads_of_one_device_follow_each_other() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(2_500)).await;
+    host.line.delay(Duration::from_millis(10));
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        collect(&app, &id, json!(["arp"])).await
+    };
+    let (first, second) = tokio::join!(collect(&app, &id, json!(["mac_table"])), second);
+    assert_eq!(first["collected"], json!(["mac_table"]), "{first}");
+    assert_eq!(second["collected"], json!(["arp"]), "{second}");
+    let at = |kind| latest(&app, &id, kind).unwrap().unwrap().collected_at;
+    // A hundred pages of the first at ten milliseconds each, and only then
+    // the first page of the second.
+    let apart = at(Kind::Arp) - at(Kind::MacTable);
+    assert!(apart >= 900, "{apart} ms apart");
+}
+
+#[tokio::test]
+async fn a_long_read_does_not_replace_what_somebody_has_read_meanwhile() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(1_000)).await;
+    host.line.delay(Duration::from_millis(10));
+    let row = json!({"mac": CAMERA, "interface": "Gi0/1", "kind": "dynamic"});
+    let logging_in = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        store(&app, &id, Kind::MacTable, vec![row.clone()], "cli").unwrap();
+    };
+    let (outcome, ()) = tokio::join!(collect(&app, &id, json!(["mac_table", "arp"])), logging_in);
+    assert_eq!(outcome["error"], Value::Null, "{outcome}");
+    let table = latest(&app, &id, Kind::MacTable).unwrap().unwrap();
+    assert_eq!((table.source.as_str(), table.rows), ("cli", vec![row]));
+    let arp = latest(&app, &id, Kind::Arp).unwrap().unwrap();
+    assert_eq!(arp.source, "snmp", "which nobody else has read");
+    assert_eq!(arp.rows.len(), 1_000);
+}
+
+#[tokio::test]
+async fn what_was_read_of_another_switchs_address_is_not_the_devices() {
+    let (app, network, host, id) = by_agent_alone(&crowded(1_000)).await;
+    let mut right = Mib::named("SW1", "Synthetic switch");
+    right
+        .port(1, "Gi0/1", "GigabitEthernet0/1")
+        .bridge(&[(1, 1)]);
+    let _right = network.host("10.0.0.3", &right).await;
+    host.line.delay(Duration::from_millis(20));
+    // Somebody sees that the device has a neighbour's address and mends it
+    // while the neighbour is being read.
+    let mending = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        app.rpc("devices.update", json!({"id": id, "address": "10.0.0.3"}))
+            .await
+            .unwrap();
+    };
+    let (outcome, ()) = tokio::join!(collect(&app, &id, json!(["mac_table"])), mending);
+    let error = outcome["error"].as_str().unwrap_or_default();
+    assert!(error.contains("was given another address"), "{outcome}");
+    assert_eq!(latest(&app, &id, Kind::MacTable).unwrap(), None);
+    collect(&app, &id, json!(["mac_table"])).await;
+    let table = latest(&app, &id, Kind::MacTable).unwrap().unwrap();
+    assert_eq!(table.rows, Vec::<Value>::new());
+    assert_eq!(failures(&app, None, None).unwrap(), []);
+}
+
+#[tokio::test]
+async fn an_agent_switched_off_in_the_middle_is_asked_no_more_and_has_not_failed() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(1_000)).await;
+    host.line.delay(Duration::from_millis(20));
+    let switching_off = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        app.rpc(
+            "devices.update",
+            json!({"id": id, "monitor": {"snmp": false}}),
+        )
+        .await
+        .unwrap();
+        host.line.asked()
+    };
+    let (outcome, asked) = tokio::join!(
+        collect(&app, &id, json!(["mac_table", "arp"])),
+        switching_off
+    );
+    assert!(host.line.asked() - asked < 3, "asked on and on");
+    assert_eq!(outcome["collected"], json!([]), "{outcome}");
+    let error = outcome["error"].as_str().unwrap_or_default();
+    assert!(error.contains("SNMP was switched off"), "{outcome}");
+    // Nothing would ever be read that could end the failure.
+    assert_eq!(failures(&app, Some(&id), None).unwrap(), []);
+    assert_eq!(failures(&app, None, None).unwrap(), []);
+}
+
+#[tokio::test]
+async fn an_agent_without_a_table_has_not_failed_to_read_it() {
+    let (app, _network, host, id) = by_agent_alone(&crowded(1)).await;
+    host.line.unplug(true);
+    app.state::<snmp::session::SnmpState>()
+        .set_timeout(Duration::from_millis(50));
+    let outcome = collect(&app, &id, json!(["neighbors"])).await;
+    // Whoever reads it is told where to look, and not with what it asks.
+    let error = outcome["error"].as_str().unwrap();
+    assert!(error.contains("the community or the user"), "{error}");
+    assert!(!error.contains(COMMUNITY), "{error}");
+    assert_eq!(failures(&app, None, None).unwrap().len(), 1);
+
+    host.line.unplug(false);
+    let outcome = collect(&app, &id, json!(["neighbors"])).await;
+    assert_eq!(outcome["problems"][0]["code"], "unsupported", "{outcome}");
+    assert_eq!(
+        failures(&app, None, None).unwrap(),
+        [],
+        "it has answered, and there is nothing to read"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_be_asked_does_not_keep_the_command_line_from_it() {
+    let both = Both::new().await;
+    // No type, so that the agent would be asked what the device is; and its
+    // credential has no community to ask with.
+    let bare = both
+        .app
+        .rpc(
+            "credentials.create",
+            json!({"name": "no community", "username": "x", "password": "y"}),
+        )
+        .await
+        .unwrap();
+    both.app
+        .rpc(
+            "devices.update",
+            json!({"id": both.id, "profile": "",
+                   "monitor": {"icmp": false, "snmp": true, "snmp_credential_id": bare["id"]}}),
+        )
+        .await
+        .unwrap();
+    let outcome = both.collect(json!(["facts"])).await;
+    assert_eq!(outcome["collected"], json!(["facts"]), "{outcome}");
+    assert_eq!(both.source(Kind::Facts).as_deref(), Some("cli"));
 }

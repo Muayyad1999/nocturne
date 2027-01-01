@@ -383,6 +383,8 @@ pub struct Line {
     delay_ms: AtomicU64,
     /// Lose every answer longer than this, in octets.
     longest: Mutex<Option<usize>>,
+    /// Lose one answer in so many; none when 0.
+    lost_one_in: AtomicUsize,
     /// Give every answer as if the agent had come to the end of what it has.
     unplugged: AtomicBool,
 }
@@ -408,6 +410,11 @@ impl Line {
         *self.longest.lock() = Some(octets);
     }
 
+    /// Lose one answer in every `many`.
+    pub fn lose_one_in(&self, many: usize) {
+        self.lost_one_in.store(many, Ordering::SeqCst);
+    }
+
     /// Lose everything from now on, or nothing any more.
     pub fn unplug(&self, unplugged: bool) {
         self.unplugged.store(unplugged, Ordering::SeqCst);
@@ -417,8 +424,12 @@ impl Line {
     }
 
     fn passes(&self) -> bool {
-        self.asked.fetch_add(1, Ordering::SeqCst);
+        let asked = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
         if self.unplugged.load(Ordering::SeqCst) {
+            return false;
+        }
+        let many = self.lost_one_in.load(Ordering::SeqCst);
+        if many > 0 && asked.is_multiple_of(many) {
             return false;
         }
         match &mut *self.answers_left.lock() {

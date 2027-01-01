@@ -1126,6 +1126,36 @@ async fn a_walk_goes_on_from_where_a_lost_answer_left_it() {
 }
 
 #[tokio::test]
+async fn an_agent_that_has_no_room_for_a_whole_row_is_asked_a_column_at_a_time() {
+    let mut full = sequence_agent(two_columns(30));
+    let agent = Responder::start(move |datagram| {
+        let pdu = request(datagram);
+        if pdu.varbinds.len() > 1 || pdu.error_index > 4 {
+            vec![reply(&pdu, 1, 0, Vec::new())]
+        } else {
+            full(datagram)
+        }
+    })
+    .await;
+    let mut client = v2c_client(&agent).await;
+    let table = step_through(&mut client, &oids(&[PORT_COLUMN, STATUS_COLUMN]), 1_000).await;
+    assert!(table.whole, "{:?}", table.ends);
+    assert_eq!(table.indexes(), (1..=30).collect::<Vec<_>>());
+    assert!(table.has_every_cell());
+    // Once it is known what it has room for, nothing longer is asked for.
+    let refused = agent
+        .requests()
+        .iter()
+        .filter(|pdu| pdu.varbinds.len() > 1 || pdu.error_index > 4)
+        .count();
+    assert_eq!(
+        refused,
+        5 + 3,
+        "25, 12, 6, 3 and 1 rows, then 25, 12, 6 cells"
+    );
+}
+
+#[tokio::test]
 async fn an_snmpv1_agent_that_does_not_say_which_column_ended_is_asked_about_each() {
     let list = two_columns(3);
     let agent = Responder::start(move |datagram| {

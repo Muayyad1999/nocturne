@@ -272,4 +272,12 @@ Rules they share:
   or a serial number is an agent kit's own row, and its maker and version are
   not taken for the device's.
 * **One session per agent,** shared with the monitor's polls and given back
-  after every page.
+  after every page, and opened anew when the credential has been saved since:
+  a device may take the old community for as long as the new one.
+* **Of the device as it is now.** Before every page the inventory is asked
+  whether the device is still there, still has SNMP switched on and still has
+  the address that is being read. If not, the read ends and nothing of it is
+  kept.
+* **As old as its own reading.** `collected_at` is when the reading of the
+  kind began, not when the last table of a long read was in. What somebody
+  has read by another way since then is kept instead.

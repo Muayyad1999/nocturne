@@ -104,8 +104,13 @@ rather than lasting for the size of the step.)
   the tables a quiet stretch in every round; it is never read twice at once,
   and no more than eight devices are read together, at a gate of their own
   so that a long table holds up no poll. A device that is down is not asked
-  until it is back, and then at once. A kind that has failed three times in
-  a row is asked for at the slower pace until it works.
+  until it is back, and then at once. A kind the agent has failed to bring three
+  times in a row is asked for at the slower pace until it works, or until
+  there is reason to think that it does: the agent answers a poll again after
+  it did not, or somebody has changed a device or a credential or unlocked the
+  vault. Then the next round asks for everything. Nothing is read, and no
+  device has failed, while the vault is locked; and a device that waits behind
+  others for its turn is looked at again before it is read.
   Where a device has a login and the profile reads the table over it, that
   is the source, asked every `cli_interval_s` (not at all with
   `tables_over_cli` off) — but not for the routing table, and not on a

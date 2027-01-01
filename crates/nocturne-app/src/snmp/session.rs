@@ -401,10 +401,13 @@ pub fn target(app: &App, device: &Device) -> AppResult<Target> {
             device.name, device.address
         ))
     })?;
-    // The version, the user and *which* secrets are set — never the secrets.
+    // Never a secret, nor anything made from one: that the community or a
+    // passphrase is another says the moment the credential was last saved.
+    // Without it a session would go on with the old community for as long as
+    // the device took both.
     let fingerprint = format!(
-        "{address}|{}|{}|{}|{}|{credential_id}",
-        access.version, access.user, access.auth_protocol, access.priv_protocol
+        "{address}|{}|{}|{}|{}|{credential_id}|{}",
+        access.version, access.user, access.auth_protocol, access.priv_protocol, stored.updated_at
     );
     Ok(Target {
         address,
@@ -501,6 +504,8 @@ pub fn oid(constant: &str) -> Oid {
 mod tests {
     use super::*;
     use crate::model::MonitorSpec;
+    use crate::testing::snmp::{Mib, Network, collect, device};
+    use nocturne_snmp::oids::{SYS_CONTACT, SYS_DESCR, SYS_LOCATION, SYS_NAME};
     use serde_json::json;
 
     fn access(version: &str) -> SnmpAccess {
@@ -615,5 +620,86 @@ mod tests {
         );
         assert!(target.fingerprint.contains("10.0.0.5:161"));
         assert!(matches!(target.auth, Auth::V2c { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_new_community_is_asked_with_although_the_old_one_still_works() {
+        let app = crate::testing::builder().build();
+        let network = Network::of(&app);
+        let host = network.host("10.0.0.2", &Mib::named("old", "")).await;
+        host.show_as("the-new-one", &Mib::named("new", ""));
+        let id = device(&app, "SW1", "10.0.0.2", json!({"profile": "generic"})).await;
+        let known = crate::inventory::get(&app, &id).unwrap();
+        let name = async || {
+            let target = target(&app, &known).unwrap();
+            let state = app.state::<SnmpState>();
+            let mut lease = state.acquire(&id, &target, TIMEOUT).await.unwrap();
+            let said = lease.session().get_each(&[oid(SYS_NAME)]).await.unwrap();
+            said[0].as_ref().and_then(Value::as_text)
+        };
+        assert_eq!(name().await.as_deref(), Some("old"));
+        // A credential is not saved twice in the same millisecond by a person.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        app.rpc(
+            "credentials.update",
+            json!({"id": known.monitor.snmp_credential_id, "snmp_community": "the-new-one"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(name().await.as_deref(), Some("new"));
+    }
+
+    #[tokio::test]
+    async fn over_snmpv1_an_object_the_agent_lacks_costs_only_itself() {
+        let app = crate::testing::builder().build();
+        let network = Network::of(&app);
+        let mut mib = Mib::named("SW1", "Synthetic switch");
+        mib.without(SYS_LOCATION).without(SYS_CONTACT);
+        let _host = network.host("10.0.0.2", &mib).await;
+        let auth = Auth::V1 {
+            community: crate::testing::snmp::COMMUNITY.into(),
+        };
+        let address = "10.0.0.2:161".parse().unwrap();
+        let mut session = network.open(address, auth, TIMEOUT).await.unwrap();
+        // SNMPv1 refuses the whole request and names one culprit at a time.
+        let wanted = [SYS_LOCATION, SYS_NAME, SYS_CONTACT, SYS_DESCR].map(oid);
+        let said = session.get_each(&wanted).await.unwrap();
+        let said: Vec<_> = said
+            .iter()
+            .map(|value| value.as_ref().and_then(Value::as_text))
+            .collect();
+        let has = |text: &str| Some(text.to_string());
+        assert_eq!(said, [None, has("SW1"), None, has("Synthetic switch")]);
+    }
+
+    #[tokio::test]
+    async fn a_device_deleted_while_it_is_read_is_asked_nothing_more_and_leaves_no_session() {
+        let app = crate::testing::builder().build();
+        let network = Network::of(&app);
+        let mut mib = Mib::named("SW1", "Synthetic switch");
+        mib.port(1, "Gi0/1", "GigabitEthernet0/1");
+        for host in 0..2_000u32 {
+            let [_, _, high, low] = host.to_be_bytes();
+            mib.arp(1, &format!("10.1.{high}.{low}"), "3c:ef:8c:10:20:30");
+        }
+        let host = network.host("10.0.0.2", &mib).await;
+        host.line.delay(Duration::from_millis(20));
+        let id = device(&app, "SW1", "10.0.0.2", json!({"profile": "generic"})).await;
+        let reading = collect(&app, &id, json!(["arp"]));
+        let deleting = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            app.rpc("devices.delete", json!({"ids": [id]}))
+                .await
+                .unwrap();
+            // What the monitor does when it hears of it.
+            app.state::<SnmpState>().forget(&id);
+            host.line.asked()
+        };
+        let (outcome, asked) = tokio::join!(reading, deleting);
+        assert_eq!(outcome["collected"], json!([]), "{outcome}");
+        assert!(asked > 5, "it was well under way: {asked}");
+        let after = host.line.asked() - asked;
+        assert!(after < 3, "asked {after} times more");
+        assert!(app.state::<SnmpState>().sessions.open.lock().is_empty());
     }
 }

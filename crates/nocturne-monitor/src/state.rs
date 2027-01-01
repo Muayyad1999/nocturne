@@ -56,6 +56,8 @@ pub struct DeviceRuntime {
     pub last_cli_mono: Option<i64>,
     /// Whether the last poll left the device declared down.
     pub down: bool,
+    /// Whether its agent left the last poll without an answer.
+    pub agent_silent: bool,
     /// When its tables were last read ([`crate::tables`]).
     pub tables: TablesRuntime,
     /// When the per-class QoS statistics were last asked for, and what that

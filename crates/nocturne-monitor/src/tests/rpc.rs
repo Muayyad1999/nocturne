@@ -988,13 +988,10 @@ async fn one_snmp_session_serves_many_polls_and_is_replaced_when_the_credential_
         "SNMPv3 discovery and key localisation are worth keeping"
     );
 
+    // The old community may well go on working, and is not to be used for that.
     harness.with_snmp_credential("different").await;
     harness.poll(&id).await;
-    assert_eq!(
-        harness.snmp.opens("10.0.0.1:161"),
-        1,
-        "the community changed but the fingerprint does not carry it"
-    );
+    assert_eq!(harness.snmp.opens("10.0.0.1:161"), 2);
 
     // A failed request throws the session away.
     harness.snmp.edit("10.0.0.1:161", |agent| {
@@ -1005,7 +1002,7 @@ async fn one_snmp_session_serves_many_polls_and_is_replaced_when_the_credential_
     harness.snmp.edit("10.0.0.1:161", |agent| agent.fail = None);
     tokio::time::sleep(MINUTE).await;
     harness.poll(&id).await;
-    assert_eq!(harness.snmp.opens("10.0.0.1:161"), 2);
+    assert_eq!(harness.snmp.opens("10.0.0.1:161"), 3);
 }
 
 #[tokio::test(start_paused = true)]
