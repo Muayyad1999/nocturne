@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-app --lib -- connect::try_snmp inventory store"], "tests": [], "keep": []}
