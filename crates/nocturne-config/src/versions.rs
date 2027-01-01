@@ -659,7 +659,8 @@ fn put(
     let by_date = store
         .config_latest(device_id, kind.as_str())?
         .map(|version| version.id);
-    let misdated = newest.filter(|newest| by_date.is_some_and(|id| id != newest.id));
+    // Only an older one: a newer one has just been stored by another backup.
+    let misdated = newest.filter(|newest| by_date.is_some_and(|id| id < newest.id));
     if let Some(newest) = misdated
         && store
             .config_get(newest.id)
@@ -670,7 +671,7 @@ fn put(
     let (stored, new) = store.config_insert(device_id, kind.as_str(), text, origin, "")?;
     // Back to what the misdated version holds: that is a version of its own.
     if !new
-        && misdated.is_some_and(|newest| newest.id > stored.id)
+        && misdated.is_some()
         && let Some(id) = db::again(store, stored.id, now_ms(), origin)?
     {
         return Ok((id, true));
