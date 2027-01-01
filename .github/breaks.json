@@ -1,0 +1,142 @@
+[
+ {
+  "name": "what a dead-man switch brings back is a hand on the console",
+  "file": "crates/nocturne-ops/src/coverage.rs",
+  "old": "if result.state == GUARD\n",
+  "new": "if result.state == \"never\"\n",
+  "test": "cargo test -p nocturne-ops --lib --test handover -- dead_man reload_that"
+ },
+ {
+  "name": "the switch that was left armed is not said of a change that is listed",
+  "file": "crates/nocturne-ops/src/sheet.rs",
+  "old": "if listed.contains(&by.id) && by.fate().is_empty() => continue",
+  "new": "if listed.contains(&by.id) => continue",
+  "test": "cargo test -p nocturne-ops --test handover -- reload_that"
+ },
+ {
+  "name": "windows cut an outage in the order of the list",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "    slots.sort_by_key(|(slot, _)| slot.agreed_from);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ops --lib -- planned"
+ },
+ {
+  "name": "a window for the core covers the access switches too",
+  "file": "crates/nocturne-ops/src/sources.rs",
+  "old": "            && named(&self.scope.roles, &device.role)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ops --lib -- sources"
+ },
+ {
+  "name": "a handover of an earlier version calls for somebody",
+  "file": "crates/nocturne-ops/src/model.rs",
+  "old": "self.taken_over.is_none() && self.data.get(\"happened\").is_some()",
+  "new": "self.taken_over.is_none()",
+  "test": "cargo test -p nocturne-ops "
+ },
+ {
+  "name": "what somebody wrote on an alert is not found",
+  "file": "crates/nocturne-ops/src/search.rs",
+  "old": "                    field(&alert.ack_note)\n",
+  "new": "                    field(&alert.rule)\n",
+  "test": "cargo test -p nocturne-ops --test notes_search"
+ },
+ {
+  "name": "an entry that only mentions an action is one of it",
+  "file": "crates/nocturne-ops/src/trail.rs",
+  "old": ".filter(|entry| entry.source == action)",
+  "new": ".filter(|entry| !entry.source.is_empty())",
+  "test": "cargo test -p nocturne-ops --lib -- trail"
+ },
+ {
+  "name": "a name may be as long as a page",
+  "file": "crates/nocturne-ops/src/text.rs",
+  "old": "    if length > MAX_NAME {",
+  "new": "    if length > MAX_NAME * 1_000 {",
+  "test": "cargo test -p nocturne-ops "
+ },
+ {
+  "name": "a line written after an incident was over goes into it",
+  "file": "crates/nocturne-ops/src/shiftlog.rs",
+  "old": "        && incident.resolved_at.is_none_or(|end| line.at <= end)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-ops "
+ },
+ {
+  "name": "a configuration nobody can explain is explained to an incident",
+  "file": "crates/nocturne-ops/src/timeline.rs",
+  "old": "explained_by_change: judged.made_by().is_some(),",
+  "new": "explained_by_change: true,",
+  "test": "cargo test -p nocturne-ops "
+ },
+ {
+  "name": "an unknown state of the changes is told as no changes",
+  "file": "crates/nocturne-ops/src/sheet.rs",
+  "old": "            Read::Missing(why) => missing.push((\"Changes\", why)),",
+  "new": "            Read::Missing(_) => self.nothing.push(\"changes\"),",
+  "test": "cargo test -p nocturne-ops "
+ },
+ {
+  "name": "the alert of any page is the alert a line is about",
+  "file": "ui/src/pages/ops/logLine.ts",
+  "old": "if (alert && pathname.startsWith('/monitoring'))",
+  "new": "if (alert)",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/logLine.test.ts"
+ },
+ {
+  "name": "words of another shift are kept as if of this one",
+  "file": "ui/src/pages/ops/shift.ts",
+  "old": "now - draft.typed_at > FORGOTTEN_MS",
+  "new": "now - draft.typed_at > 100 * FORGOTTEN_MS",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/shift.test.ts"
+ },
+ {
+  "name": "a browser that stores nothing says it keeps the words",
+  "file": "ui/src/pages/ops/kept.ts",
+  "old": "      setRefused(!stored);\n",
+  "new": "      setRefused(false);\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/ops/kept.test.tsx"
+ },
+ {
+  "name": "what the dead-man switch put back is not recognised",
+  "file": "crates/nocturne-ops/src/coverage.rs",
+  "old": "        .filter(|next| next.sha256 == was.sha256)\n",
+  "new": "        .filter(|_| false)\n",
+  "test": "cargo test -p nocturne-ops --test handover -- reload"
+ },
+ {
+  "name": "a deleted weekly window is a window of its first week",
+  "file": "crates/nocturne-ops/src/planned.rs",
+  "old": "                        == Some(\"weekly\"),\n",
+  "new": "                        == Some(\"never\"),\n",
+  "test": "cargo test -p nocturne-ops --test handover -- weekly"
+ },
+ {
+  "name": "a job that failed for some devices is not told",
+  "file": "crates/nocturne-ops/src/refs.rs",
+  "old": "job.state == JobState::Succeeded && !job.failed.is_empty()",
+  "new": "job.state == JobState::Succeeded && job.failed.len() > 1_000",
+  "test": "cargo test -p nocturne-ops --test handover -- job"
+ },
+ {
+  "name": "jobs that are not kept any more did not fail",
+  "file": "crates/nocturne-ops/src/handover.rs",
+  "old": "(finished.len() >= jobs::HISTORY)",
+  "new": "(finished.len() > jobs::HISTORY)",
+  "test": "cargo test -p nocturne-ops --test handover -- job"
+ },
+ {
+  "name": "the trail of a window does not say that it is weekly",
+  "file": "crates/nocturne-monitor/src/maintenance.rs",
+  "old": "                    \"recurring\": window.recurring,\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- the_trail_of_a_window"
+ },
+ {
+  "name": "the Overview does not count what failed for some",
+  "file": "ui/src/pages/overview/overview.ts",
+  "old": "if (failed === 0 && partly === 0) return",
+  "new": "if (failed === 0) return",
+  "test": "pnpm --dir ui exec vitest run src/pages/overview/overview.test.ts"
+ }
+]
