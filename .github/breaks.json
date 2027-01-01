@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a picture in pieces grows without end",
+  "file": "crates/nocturne-video/src/unpack.rs",
+  "old": "if fragment.len() > MAX_UNIT {",
+  "new": "if fragment.len() > 40 * MAX_UNIT {",
+  "test": "cargo test -p nocturne-video --lib -- unpack"
+ },
+ {
+  "name": "a film may ask for any amount of memory",
+  "file": "crates/nocturne-video/src/mp4/film.rs",
+  "old": "if size == 0 || size > MAX_UNIT as u64 {",
+  "new": "if size == 0 {",
+  "test": "cargo test -p nocturne-video --lib -- mp4::"
+ },
+ {
+  "name": "bits beyond the end of a set are passed over",
+  "file": "crates/nocturne-video/src/bits.rs",
+  "old": "(self.at <= self.bytes.len() * 8).then_some(())",
+  "new": "Some(())",
+  "test": "cargo test -p nocturne-video --lib -- bits::"
+ }
+]
