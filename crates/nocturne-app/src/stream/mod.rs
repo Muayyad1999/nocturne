@@ -185,7 +185,7 @@ pub(crate) async fn dial(
             AppError::new(
                 "tls",
                 format!(
-                    "`{}` does not speak HTTPS on port {port}: {why}",
+                    "`{}` does not answer over HTTPS on port {port}: {why}",
                     device.name
                 ),
             )

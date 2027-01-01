@@ -410,7 +410,7 @@ interface StoppedProps {
   onBasic: () => void;
 }
 
-/** Nothing that holds the login left Nocturne. After anything else it may have arrived. */
+/** Nothing that holds the login left Nocturne. After anything else it may have arrived (`full` is said by both). */
 const NOT_SENT = [
   'login_count',
   'login_locked',
@@ -419,7 +419,6 @@ const NOT_SENT = [
   'certificate',
   'no_https',
   'only_basic',
-  'full',
   'jump_host',
   'no_way_to_sign_in',
 ];

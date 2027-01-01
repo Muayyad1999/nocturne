@@ -570,11 +570,18 @@ fn over_http(device: &Device, reach: Reach, err: AppError) -> AppError {
     if !reach.tls || !nobody || err.details.is_some() {
         return err;
     }
+    let why = if err.code == "tls" {
+        err.message
+    } else {
+        format!(
+            "`{}` does not answer over HTTPS on port {} ({})",
+            device.name, reach.port, err.message
+        )
+    };
     AppError::new(
         err.code,
         format!(
-            "`{}` does not answer over HTTPS on port {} ({}). Nothing was sent. If it only speaks HTTP, say so: the password stays hidden there, everything else can be read on the way",
-            device.name, reach.port, err.message
+            "{why}. Nothing was sent. If it only speaks HTTP, say so: the password stays hidden there, and everything else can be read on the way"
         ),
     )
     .with_details(json!({"reason": "no_https", "device_id": device.id, "port": reach.port}))

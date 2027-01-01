@@ -155,7 +155,17 @@ pub(super) async fn handshake(
     let stream = TlsConnector::from(config())
         .connect(name, io)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| {
+            let not_tls = err
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+                .is_some_and(|inner| matches!(inner, rustls::Error::InvalidMessage(_)));
+            if not_tls {
+                "what answers there speaks no TLS".to_string()
+            } else {
+                err.to_string()
+            }
+        })?;
     let certificate = stream
         .get_ref()
         .1

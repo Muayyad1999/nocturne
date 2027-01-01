@@ -139,7 +139,7 @@ it('shows a refused login and how close it is to a lock, and tries nothing by be
   await open();
   expect(document.body.textContent).toContain('Refused or locked');
   expect(document.body.textContent).toContain('1 of 3 assumed');
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   expect(drawer()?.textContent).toContain('Nothing signs in with it by itself.');
   expect(drawer()?.textContent).toContain('The manual says 5');
   expect(tried()).toEqual([]);
@@ -147,7 +147,7 @@ it('shows a refused login and how close it is to a lock, and tries nothing by be
 
 it('lifts the stop on a word, and tries a login once for each press', async () => {
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   await press('Use it by itself again');
   expect(called('logins.forget')).toEqual([{ device_id: 'd1' }]);
   expect(tried()).toEqual([]);
@@ -168,7 +168,7 @@ it('lifts the stop on a word, and tries a login once for each press', async () =
 
 it('keeps a typed login nowhere, not even behind the closed drawer', async () => {
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   fill('Login', '');
   expect(button('Try it')?.disabled).toBe(true);
   fill('User name', 'guard');
@@ -178,7 +178,7 @@ it('keeps a typed login nowhere, not even behind the closed drawer', async () =>
   expect(drawer()?.textContent).toContain('It was not kept.');
 
   await press('Close');
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   fill('Login', '');
   expect(drawer()?.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('');
   expect(drawer()?.textContent).not.toContain('The login works');
@@ -188,7 +188,7 @@ it('asks over HTTP only when somebody says so', async () => {
   engine.answers['logins.try'] = (({ http }: { http?: boolean }) =>
     http ? worked({ reached: { tls: false, port: 80 } }) : stop('no_https', 'It does not answer over HTTPS.')()) as never;
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   await press('Try it');
   expect(drawer()?.textContent).toContain('The login was not sent');
   expect(drawer()?.textContent).toContain('It does not answer over HTTPS.');
@@ -201,7 +201,7 @@ it('asks over HTTP only when somebody says so', async () => {
 it('does not say that nothing was sent when that is not known', async () => {
   engine.answers['logins.try'] = stop('no_answer', 'It said nothing.');
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   await press('Try it');
   expect(drawer()?.textContent).toContain('Whether the login works is not known');
   expect(drawer()?.textContent).not.toContain('not sent');
@@ -213,7 +213,7 @@ it('sends the password itself only after a yes for this device, which keeps what
   engine.answers['logins.try'] = (({ http }: { http?: boolean }) =>
     !http ? stop('no_https')() : allowed ? worked() : stop('only_basic')()) as never;
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   await press('Try it');
   await press('Ask over HTTP');
   expect(called('logins.allow')).toEqual([]);
@@ -225,7 +225,7 @@ it('sends the password itself only after a yes for this device, which keeps what
 it('asks whether this is the device before its login goes to another address', async () => {
   engine.answers['logins.try'] = (({ this_one }: { this_one?: boolean }) => (this_one ? worked() : stop('other_device')())) as never;
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   await press('Try it');
   await press('This is Gate: try it');
   expect(tried().at(-1)).toEqual({ device_id: 'd1', credential_id: 'c1', this_one: true });
@@ -235,7 +235,7 @@ it('offers no try that could lock the login, and begins the count anew only wher
   const lock = { enabled: true, tries: 3, minutes: null, forgets_s: 0, read_at: 0 };
   logins = [login({ may_try: false, again_at: null, lock, lock_from: 'device', tries: 2, tries_left: 1 })];
   await open();
-  await press('Look at it… Gate');
+  await press('Look at it… Gate, Cameras');
   expect(button('Try it')?.disabled).toBe(true);
   expect(drawer()?.textContent).toContain('once it was unlocked at the device');
   await press('It was unlocked there…');
