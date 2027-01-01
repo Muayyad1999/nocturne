@@ -25,7 +25,7 @@ import { plural } from '@/lib/format';
 import { AmountField } from './AmountField';
 import { useCurrencies, useSaveTariff } from './data';
 import { digitsOf, formatMoney, parseAmount } from './money';
-import { AGREED_NOTE, PERIOD_WORDS, UNIT_WORDS } from './records';
+import { AGREED_NOTE, PERIOD_WORDS, UNIT_WORDS, uploadOf } from './records';
 import { Refused } from './Refused';
 import styles from './isp.module.css';
 
@@ -43,6 +43,7 @@ export function TariffDialog({ open, tariff, onClose }: TariffDialogProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [mbit, setMbit] = useState('');
+  const [upload, setUpload] = useState('');
   const [unit, setUnit] = useState<Unit>('flat');
   const [period, setPeriod] = useState<Period>('monthly');
   const [price, setPrice] = useState('');
@@ -53,6 +54,7 @@ export function TariffDialog({ open, tariff, onClose }: TariffDialogProps) {
     setName(tariff?.name ?? '');
     setDescription(tariff?.description ?? '');
     setMbit(tariff === null ? '' : String(tariff.mbit));
+    setUpload(tariff?.upload_mbit == null ? '' : String(tariff.upload_mbit));
     setUnit(tariff?.unit ?? 'flat');
     setPeriod(tariff?.period ?? 'monthly');
     setPrice(tariff?.price.text ?? '');
@@ -63,15 +65,17 @@ export function TariffDialog({ open, tariff, onClose }: TariffDialogProps) {
   const digits = digitsOf(currencies.data ?? [], currency);
   const parsed = digits === undefined ? null : parseAmount(price, currency, digits);
   const mbitValid = /^[1-9]\d*$/.test(mbit.trim());
-  const ready = name.trim() !== '' && mbitValid && parsed?.ok === true;
+  const up = uploadOf(upload);
+  const ready = name.trim() !== '' && mbitValid && up !== null && parsed?.ok === true;
 
   const submit = () => {
-    if (!parsed?.ok) return;
+    if (!parsed?.ok || up === null) return;
     const input: TariffInput = {
       ...(tariff ? { id: tariff.id } : {}),
       name: name.trim(),
       description: description.trim(),
       mbit: Number(mbit.trim()),
+      upload_mbit: up,
       unit,
       period,
       price: parsed.amount.input,
@@ -143,17 +147,32 @@ export function TariffDialog({ open, tariff, onClose }: TariffDialogProps) {
               placeholder="10"
             />
           </Field>
-          <Field label="Priced" hint={`A ${UNIT_WORDS[unit]} price.`}>
-            <Select
-              value={unit}
-              onChange={(event) => setUnit(event.target.value as Unit)}
-              options={[
-                { value: 'per_mbit', label: 'Per megabit' },
-                { value: 'flat', label: 'Flat, for the whole plan' },
-              ]}
+          <Field
+            label="Upload, Mbit/s"
+            hint="Empty is the same both ways."
+            error={up === null ? 'A whole number, or empty.' : undefined}
+          >
+            <Input
+              mono
+              inputMode="numeric"
+              value={upload}
+              invalid={up === null}
+              onChange={(event) => setUpload(event.target.value)}
+              placeholder={mbitValid ? mbit.trim() : undefined}
             />
           </Field>
         </div>
+
+        <Field label="Priced" hint={`A ${UNIT_WORDS[unit]} price.`}>
+          <Select
+            value={unit}
+            onChange={(event) => setUnit(event.target.value as Unit)}
+            options={[
+              { value: 'per_mbit', label: 'Per megabit' },
+              { value: 'flat', label: 'Flat, for the whole plan' },
+            ]}
+          />
+        </Field>
 
         <AmountField
           label={unit === 'per_mbit' ? 'Price for one megabit' : 'Price for the plan'}

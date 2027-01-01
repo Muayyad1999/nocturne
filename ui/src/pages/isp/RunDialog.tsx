@@ -142,18 +142,27 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
               confirmLabel: 'Create the drafts',
             },
       );
-      if (!ok) return;
-      run.mutate(
-        { month, dry_run: false, issue, suspended_ids: [...ticked] },
-        {
-          onSuccess: (written) => {
-            setResult(written);
-            toast.success(runOutcome(written).headline, { description: sentence(written.note) });
-          },
-        },
-      );
+      if (ok) send(issue);
     })();
   };
+
+  /** What was agreed to, and once more when the clock was asked about. */
+  const send = (issue: boolean, dateConfirmed = false) =>
+    run.mutate(
+      {
+        month,
+        dry_run: false,
+        issue,
+        suspended_ids: [...ticked],
+        ...(dateConfirmed ? { date_confirmed: true } : {}),
+      },
+      {
+        onSuccess: (written) => {
+          setResult(written);
+          toast.success(runOutcome(written).headline, { description: sentence(written.note) });
+        },
+      },
+    );
 
   const openInvoice = (id: string) => {
     onClose();
@@ -253,7 +262,11 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
           />
         </Field>
 
-        <Refused error={error} />
+        <Refused
+          error={error}
+          onDateRight={preview.error ? undefined : () => send(run.variables?.issue === true, true)}
+          pending={run.isPending}
+        />
 
         {result && outcome && (
           <div className={outcome.preview ? styles.preview : styles.written} role="status">

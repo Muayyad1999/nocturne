@@ -1,5 +1,15 @@
 /**
- * Who owes what, and for how long — one aged report per currency, side by
+ * Who owes what, for how long, and what to do about it: a list to work
+ * through with a telephone ({@link ToRing}), and beneath it the ages.
+ *
+ * The list is the engine's, in the order to work through it: a promise whose
+ * day has come, then the longest overdue, then what is not due yet, and at
+ * the end whoever named a day that is still to come. Everything ringing them
+ * takes is in the row: the phone, where they are, what is overdue, and the
+ * money of theirs we already hold, which stands beside what they owe and is
+ * never taken off it until somebody sets it against their bills.
+ *
+ * The ages are one report per currency, side by
  * side, because an amount owed in dinars and an amount owed in dollars are
  * two facts and adding them would be a third thing that is not true. The
  * engine returns them that way and has nowhere to put a total across them;
@@ -21,17 +31,24 @@
  * decision where it belongs.
  */
 
-import { Banknote } from 'lucide-react';
+import { Banknote, FileDown } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import type { AgedReport, FavourReport } from './ageing';
-import type { Bucket } from '@/api/types/isp';
+import type { Arrears as ArrearsData, Bucket, CustomerArrears } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
+import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Panel } from '@/design/Panel';
 import { ProgressBar } from '@/design/ProgressBar';
+import { SearchInput } from '@/design/SearchInput';
+import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
-import { plural } from '@/lib/format';
+import { Table, type TableColumn } from '@/design/Table';
+import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { download } from '@/lib/download';
+import { formatCount, plural } from '@/lib/format';
 import {
   bucketMeaning,
   bucketTone,
@@ -41,11 +58,27 @@ import {
   oldestTone,
   BOOKKEEPING_NOTE,
 } from './ageing';
-import { dayTimeText } from './calendar';
+import { dayText, dayTimeText } from './calendar';
 import { sentence } from './closing';
-import { useArrears, useCalendar } from './data';
-import { Amount, Words } from './Figures';
+import { useArrears, useCalendar, useCustomer } from './data';
+import { Amount, Figures, Words } from './Figures';
+import { InvoiceDrawer } from './InvoiceDrawer';
+import { moneySortKey } from './money';
+import { PaymentDialog } from './PaymentDialog';
+import { PromiseDialog, type PromiseTarget } from './PromiseDialog';
+import { SettleDialog, type SettleTarget } from './ReceiptDialogs';
 import { STATE_WORDS } from './records';
+import { StateDialog } from './StateDialog';
+import {
+  dialled,
+  EVERYBODY,
+  holdsOnAccount,
+  promiseWords,
+  towersOf,
+  workCsv,
+  worked,
+  type WorkChoice,
+} from './worklist';
 import styles from './isp.module.css';
 
 export interface ArrearsProps {
@@ -110,6 +143,7 @@ export function Arrears({ customerId, compact = false }: ArrearsProps) {
           <Words>nothing is owed: no issued invoice is short</Words>
         </p>
       )}
+      {!compact && arrears.data.customers.length > 0 && <ToRing arrears={arrears.data} />}
       <div className={styles.cards}>
         {reports.map((report) => (
           <CurrencyCard key={report.currency} report={report} compact={compact} />
@@ -125,8 +159,309 @@ export function Arrears({ customerId, compact = false }: ArrearsProps) {
   return compact ? body : <div className={styles.scrollPane}>{body}</div>;
 }
 
+/** Everybody who owes, a row each: who to ring next, and what to do when they answer. */
+function ToRing({ arrears }: { arrears: ArrearsData }) {
+  const calendar = useCalendar();
+  const [filter, setFilter] = useState(EVERYBODY);
+  const [paying, setPaying] = useState<CustomerArrears | null>(null);
+  const [promising, setPromising] = useState<PromiseTarget | null>(null);
+  const [settling, setSettling] = useState<SettleTarget | null>(null);
+  const [suspending, setSuspending] = useState<string | null>(null);
+  const [openInvoice, setOpenInvoice] = useState<string | null>(null);
+  // The row does not carry the whole record, and the dialog says what of it
+  // stays as it is, so it is read when it is asked for.
+  const suspended = useCustomer(suspending, 50);
+
+  const everybody = arrears.customers;
+  const rows = useMemo(() => worked(everybody, filter), [everybody, filter]);
+  const towers = useMemo(() => towersOf(everybody), [everybody]);
+
+  const columns: readonly TableColumn<CustomerArrears>[] = [
+    {
+      id: 'customer',
+      header: 'Customer',
+      required: true,
+      width: 180,
+      sortValue: (row) => row.customer_name.toLowerCase(),
+      cell: (row) => (
+        <span className={styles.wraps}>
+          <Link to={`/isp/customer/${row.customer_id}`}>{row.customer_name}</Link>
+          <span className={styles.rowSub}>
+            {row.code !== '' && `${row.code} `}
+            {row.state !== 'active' && (
+              <Badge tone={STATE_WORDS[row.state].tone} variant="outline">
+                {STATE_WORDS[row.state].label}
+              </Badge>
+            )}
+          </span>
+        </span>
+      ),
+    },
+    {
+      id: 'ring',
+      header: 'Phone and address',
+      cell: (row) => <Ring row={row} />,
+    },
+    {
+      id: 'owed',
+      header: 'Owed',
+      width: 150,
+      align: 'right',
+      sortValue: (row) => moneySortKey(row.outstanding),
+      cell: (row) => (
+        <span className={styles.amount}>
+          <Amount money={row.outstanding} />
+          <span className={styles.rowSub}>{plural(row.invoices, 'invoice')}</span>
+          <button
+            type="button"
+            className={styles.linkButton}
+            aria-label={`Record a payment from ${row.customer_name}`}
+            onClick={() => setPaying(row)}
+          >
+            Record a payment
+          </button>
+        </span>
+      ),
+    },
+    {
+      id: 'overdue',
+      header: 'Overdue',
+      width: 150,
+      align: 'right',
+      sortValue: (row) => row.oldest_days ?? -1,
+      cell: (row) =>
+        row.oldest_days === null ? (
+          <Words>{oldestText(null)}</Words>
+        ) : (
+          <span className={styles.amount}>
+            <Amount money={row.overdue} />
+            <span className={styles.rowSub}>
+              <Badge tone={oldestTone(row.oldest_days)} variant="outline">
+                {oldestText(row.oldest_days)}
+              </Badge>
+            </span>
+          </span>
+        ),
+    },
+    {
+      id: 'promise',
+      header: 'Promised',
+      width: 150,
+      sortValue: (row) => row.promise?.day ?? '',
+      cell: (row) => <PromiseCell row={row} onChange={() => setPromising(row)} />,
+    },
+    {
+      id: 'held',
+      header: 'We hold of theirs',
+      width: 160,
+      cell: (row) => (
+        <span className={styles.wraps}>
+          {row.on_account.length > 0 && (
+            <span className={styles.paysLine}>
+              <Figures totals={row.on_account} /> <span className={styles.words}>on account</span>
+            </span>
+          )}
+          {holdsOnAccount(row) && (
+            <button
+              type="button"
+              className={styles.linkButton}
+              aria-label={`Set ${row.customer_name}’s money against their bills`}
+              onClick={() => setSettling(row)}
+            >
+              Set against their bills
+            </button>
+          )}
+          {row.deposits.length > 0 && (
+            <span className={styles.paysLine}>
+              <Figures totals={row.deposits} /> <span className={styles.words}>deposit</span>
+            </span>
+          )}
+          {row.on_account.length === 0 && row.deposits.length === 0 && <Words>nothing</Words>}
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <Panel title="Who to ring" padding="none">
+      <Toolbar className={styles.toolbar}>
+        <SearchInput
+          className={styles.search}
+          aria-label="Find a customer who owes"
+          placeholder="Name, number, phone or address"
+          value={filter.search}
+          onChange={(search) => setFilter({ ...filter, search })}
+        />
+        <Select
+          className={styles.filter}
+          aria-label="Who owes"
+          value={filter.choice}
+          onChange={(event) =>
+            setFilter({ ...filter, choice: event.target.value as WorkChoice })
+          }
+          options={[
+            { value: 'all', label: 'Everybody who owes' },
+            { value: 'overdue', label: 'Overdue' },
+            { value: 'promised', label: 'Promised a day' },
+          ]}
+        />
+        {(towers.length > 1 || filter.tower !== '') && (
+          <Select
+            className={styles.filter}
+            aria-label="Tower"
+            value={filter.tower}
+            onChange={(event) => setFilter({ ...filter, tower: event.target.value })}
+            options={[{ value: '', label: 'Every tower' }, ...towers]}
+          />
+        )}
+        {arrears.by_currency.length > 1 && (
+          <Select
+            className={styles.filter}
+            aria-label="Currency"
+            value={filter.currency}
+            onChange={(event) => setFilter({ ...filter, currency: event.target.value })}
+            options={[
+              { value: '', label: 'Every currency' },
+              ...arrears.by_currency.map((one) => ({
+                value: one.currency,
+                label: `Owed in ${one.currency}`,
+              })),
+            ]}
+          />
+        )}
+        <ToolbarSpacer />
+        <span className={styles.count}>
+          {rows.length === everybody.length
+            ? plural(rows.length, 'row')
+            : `${formatCount(rows.length)} of ${formatCount(everybody.length)} rows`}
+        </span>
+        <Button
+          icon={FileDown}
+          disabled={rows.length === 0 || calendar === null}
+          onClick={() =>
+            download(
+              `arrears-${dayText(arrears.as_of, calendar)}.csv`,
+              workCsv(rows),
+              'text/csv;charset=utf-8',
+            )
+          }
+        >
+          Save as a file
+        </Button>
+      </Toolbar>
+      <Table
+        id="isp.arrears"
+        aria-label="Who to ring"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => `${row.customer_id} ${row.outstanding.currency}`}
+        maxHeight={560}
+        rowActions={(row) => [
+          { label: 'Record a payment…', onSelect: () => setPaying(row) },
+          {
+            label: row.promise ? 'Change the promise…' : 'They named a day…',
+            onSelect: () => setPromising(row),
+          },
+          ...(holdsOnAccount(row)
+            ? [
+                {
+                  label: 'Set their money against their bills…',
+                  onSelect: () => setSettling(row),
+                },
+              ]
+            : []),
+          ...(row.state === 'active'
+            ? [{ label: 'Mark suspended…', onSelect: () => setSuspending(row.customer_id) }]
+            : []),
+        ]}
+        empty={
+          <EmptyState
+            icon={Banknote}
+            size="compact"
+            title="Nobody like that owes anything"
+            description="Everybody who owes is hidden by the choices above."
+            action={<Button onClick={() => setFilter(EVERYBODY)}>Show everybody who owes</Button>}
+          />
+        }
+      />
+
+      <PaymentDialog
+        open={paying !== null}
+        onClose={() => setPaying(null)}
+        customerId={paying?.customer_id}
+        defaultCurrency={paying?.outstanding.currency}
+      />
+      <PromiseDialog target={promising} onClose={() => setPromising(null)} />
+      <SettleDialog target={settling} onClose={() => setSettling(null)} />
+      {suspending !== null && suspended.isError && (
+        <ErrorState
+          size="compact"
+          title="Their account could not be read"
+          error={suspended.error}
+          onRetry={() => void suspended.refetch()}
+        />
+      )}
+      <StateDialog
+        change={
+          suspending !== null && suspended.data
+            ? { customer: suspended.data.customer, to: 'suspended' }
+            : null
+        }
+        onClose={() => setSuspending(null)}
+        onOpenInvoice={setOpenInvoice}
+      />
+      <InvoiceDrawer
+        invoiceId={openInvoice}
+        onClose={() => setOpenInvoice(null)}
+        onOpenInvoice={setOpenInvoice}
+      />
+    </Panel>
+  );
+}
+
+/** How to reach them: the number, ready to dial, and where they are. */
+function Ring({ row }: { row: CustomerArrears }) {
+  const dial = dialled(row.phone);
+  const where = [row.address, row.tower ?? ''].filter((part) => part !== '').join(' · ');
+  return (
+    <span className={styles.wraps}>
+      {row.phone === '' ? (
+        <Words>no phone recorded</Words>
+      ) : dial === null ? (
+        <span dir="ltr">{row.phone}</span>
+      ) : (
+        <a href={dial} dir="ltr" className={styles.figure}>
+          {row.phone}
+        </a>
+      )}
+      <span className={styles.rowSub}>
+        {where === '' ? <Words>no address recorded</Words> : where}
+      </span>
+    </span>
+  );
+}
+
+function PromiseCell({ row, onChange }: { row: CustomerArrears; onChange: () => void }) {
+  const words = row.promise && promiseWords(row.promise);
+  return (
+    <span className={styles.wraps}>
+      <button
+        type="button"
+        className={styles.linkButton}
+        aria-label={`${words ? 'Change' : 'Write down'} the day ${row.customer_name} named`}
+        onClick={onChange}
+      >
+        {words ? words.label : 'write down a day'}
+      </button>
+      {row.promise && row.promise.note !== '' && (
+        <span className={styles.rowSub}>{row.promise.note}</span>
+      )}
+    </span>
+  );
+}
+
 function CurrencyCard({ report, compact }: { report: AgedReport; compact: boolean }) {
-  const { report: aged, customers } = report;
+  const { report: aged } = report;
   // On a customer's own page the figures are already above this, and the
   // customer is themselves: what is left to say is how old it is, so the
   // bands that have an invoice in them are the whole card.
@@ -161,45 +496,6 @@ function CurrencyCard({ report, compact }: { report: AgedReport; compact: boolea
             <BucketRow key={bucket.label} bucket={bucket} totalMinor={aged.total.minor} />
           ))}
         </ul>
-
-        {!compact && (
-          <table className={styles.lines}>
-            <thead>
-              <tr>
-                <th>Customer</th>
-                <th>Owed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {customers.length === 0 && (
-                <tr>
-                  <td colSpan={2}>
-                    <Words>nobody owes anything in this currency</Words>
-                  </td>
-                </tr>
-              )}
-              {customers.map((row) => (
-                <tr key={`${row.customer_id}-${row.outstanding.currency}`}>
-                  <td>
-                    <Link to={`/isp/customer/${row.customer_id}`}>{row.customer_name}</Link>
-                    <span className={styles.lineSubtitle}>
-                      {plural(row.invoices, 'invoice')} ·{' '}
-                      <Badge tone={STATE_WORDS[row.state].tone} variant="outline">
-                        {STATE_WORDS[row.state].label}
-                      </Badge>
-                    </span>
-                  </td>
-                  <td>
-                    <Amount money={row.outstanding} />
-                    <span className={styles.lineSubtitle} data-tone={oldestTone(row.oldest_days)}>
-                      {oldestText(row.oldest_days)}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
       </div>
     </Panel>
   );

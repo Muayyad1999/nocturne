@@ -1073,6 +1073,9 @@ pub struct Takings {
     /// nobody's income and has to be in the count all the same.
     pub deposits_taken: Totals,
     pub deposits_given_back: Totals,
+    /// What is held in deposits now, whenever it was left here. Not of the
+    /// window: what is still to be given back has no day.
+    pub deposits_held: Totals,
 }
 
 pub fn takings(app: &App, query: &db::PaymentQuery) -> AppResult<Takings> {
@@ -1124,6 +1127,10 @@ pub fn takings(app: &App, query: &db::PaymentQuery) -> AppResult<Takings> {
         }
         Ok(moved)
     };
+    let mut deposits_held = Totals::new();
+    for ((_, code), minor) in db::deposits_held(store, query.customer_id.as_deref())? {
+        deposits_held.add(Money::new(minor, Currency::of(&code)?))?;
+    }
     Ok(Takings {
         received,
         payments: u32::try_from(payments).unwrap_or(u32::MAX),
@@ -1132,6 +1139,7 @@ pub fn takings(app: &App, query: &db::PaymentQuery) -> AppResult<Takings> {
         kept_deposits,
         deposits_taken: moved(db::Drawer::In)?,
         deposits_given_back: moved(db::Drawer::Out)?,
+        deposits_held,
     })
 }
 

@@ -32,7 +32,13 @@
 import { ArrowLeft, FilePlus2, HandCoins, Pencil, Plus, ReceiptText } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { CreditNote, CustomerState, Payment, SubscriptionRow } from '@/api/types/isp';
+import type {
+  CreditNote,
+  CustomerState,
+  NextCharge,
+  Payment,
+  SubscriptionRow,
+} from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -63,26 +69,37 @@ import { AllocateCreditDialog, CreditDialog, VoidCreditDialog } from './CreditDi
 import { CreditNoteList } from './CreditNoteList';
 import { CustomerDialog } from './CustomerDialog';
 import {
+  useArrears,
   useCalendar,
   useCredits,
-  useCurrencies,
   useCustomer,
   useDeviceNamer,
   useIspInstalled,
   usePayments,
   useSettingsWatch,
+  useTakeOffNextBill,
 } from './data';
+import { DepositList } from './DepositList';
+import { TakeDepositDialog } from './DepositDialogs';
 import { DraftDialog } from './DraftDialog';
 import { EndPlanDialog } from './EndPlanDialog';
 import { Amount, Figures, Words } from './Figures';
 import { InvoiceDrawer } from './InvoiceDrawer';
-import { formatMoney, rateText as conversionText } from './money';
+import { formatMoney } from './money';
+import { NextBillDialog } from './NextBillDialog';
 import { PaymentDialog } from './PaymentDialog';
-import { VoidPaymentDialog } from './Payments';
+import { PaymentList } from './PaymentList';
+import { PromiseDialog, type PromiseTarget } from './PromiseDialog';
+import { SettleDialog, TakeBackDialog, VoidPaymentDialog, type SettleTarget } from './ReceiptDialogs';
+import { Refused } from './Refused';
 import { AGREED_NOTE, PERIOD_WORDS, STATE_WORDS, termsText } from './records';
 import { StateDialog } from './StateDialog';
 import { SubscriptionDialog } from './SubscriptionDialog';
+import { promiseWords } from './worklist';
 import styles from './isp.module.css';
+
+/** How many of their payments and credit notes are listed here. */
+const NEWEST = 200;
 
 const { label: areaLabel, path: areaPath } = destination('isp');
 
@@ -106,11 +123,12 @@ export default function CustomerRoute() {
 function Customer({ id }: { id: string }) {
   const navigate = useNavigate();
   const detail = useCustomer(id === '' ? null : id, 50);
-  const payments = usePayments(id === '' ? { limit: 1 } : { customer_id: id, limit: 200 });
-  const credits = useCredits({ customer_id: id, limit: 200 }, id !== '');
+  const payments = usePayments(id === '' ? { limit: 1 } : { customer_id: id, limit: NEWEST });
+  const credits = useCredits({ customer_id: id, limit: NEWEST }, id !== '');
   const calendar = useCalendar();
   useSettingsWatch();
-  const currencies = useCurrencies();
+  const takeOff = useTakeOffNextBill();
+  const arrears = useArrears(id === '' ? undefined : id);
   const deviceName = useDeviceNamer();
 
   const [editing, setEditing] = useState(false);
@@ -120,6 +138,11 @@ function Customer({ id }: { id: string }) {
   });
   const [paying, setPaying] = useState(false);
   const [crediting, setCrediting] = useState(false);
+  const [settling, setSettling] = useState<SettleTarget | null>(null);
+  const [takingBack, setTakingBack] = useState<Payment | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [charging, setCharging] = useState(false);
+  const [promising, setPromising] = useState<PromiseTarget | null>(null);
   const [voiding, setVoiding] = useState<Payment | null>(null);
   const [voidingCredit, setVoidingCredit] = useState<CreditNote | null>(null);
   const [allocating, setAllocating] = useState<CreditNote | null>(null);
@@ -161,9 +184,13 @@ function Customer({ id }: { id: string }) {
     );
   }
 
-  const { balance, billing, subscriptions, invoices, usage } = detail.data;
+  const { balance, billing, subscriptions, invoices, usage, next_bill, deposits } = detail.data;
   const state = STATE_WORDS[customer.state];
   const today = { now: Date.now(), offset: calendar };
+  const whose = { customer_id: customer.id, customer_name: customer.name };
+  const held = deposits.filter((deposit) => deposit.state === 'held');
+  // Only the arrears know whether any of what was promised is still unpaid.
+  const promised = arrears.data?.customers.find((row) => row.promise !== null)?.promise ?? null;
 
   return (
     <Page flush>
@@ -290,6 +317,12 @@ function Customer({ id }: { id: string }) {
                   <span className={styles.statLabel}>On account</span>
                   <Figures totals={balance.on_account} empty="nothing held on account" />
                   <span className={styles.quiet}>received, not yet against an invoice</span>
+                  {balance.on_account.some((money) => money.minor > 0) &&
+                    balance.invoices_outstanding > 0 && (
+                      <Button size="sm" onClick={() => setSettling(whose)}>
+                        Set against their bills…
+                      </Button>
+                    )}
                 </div>
                 <div className={styles.statGroup}>
                   <span className={styles.statLabel}>Credit on account</span>
@@ -310,6 +343,38 @@ function Customer({ id }: { id: string }) {
                     </span>
                   )}
                 </div>
+                {held.length > 0 && (
+                  <div className={styles.statGroup}>
+                    <span className={styles.statLabel}>Deposits</span>
+                    <ul className={styles.figures}>
+                      {held.map((deposit) => (
+                        <li key={deposit.id}>{formatMoney(deposit.amount)}</li>
+                      ))}
+                    </ul>
+                    <span className={styles.quiet}>their money, held for something of ours</span>
+                  </div>
+                )}
+                {balance.invoices_outstanding > 0 && (
+                  <div className={styles.statGroup}>
+                    <span className={styles.statLabel}>Promised</span>
+                    {promised ? (
+                      <>
+                        <span>{promiseWords(promised).label}</span>
+                        {promised.note !== '' && (
+                          <span className={styles.quiet}>{promised.note}</span>
+                        )}
+                      </>
+                    ) : (
+                      <Words>they named no day</Words>
+                    )}
+                    <Button
+                      size="sm"
+                      onClick={() => setPromising({ ...whose, promise: promised })}
+                    >
+                      {promised ? 'Change the day…' : 'Write down a day…'}
+                    </Button>
+                  </div>
+                )}
                 <div className={styles.statGroup}>
                   <span className={styles.statLabel}>Oldest due</span>
                   {balance.oldest_due_at === null ? (
@@ -433,6 +498,66 @@ function Customer({ id }: { id: string }) {
               </p>
             )}
             <p className={styles.quiet}>{AGREED_NOTE}</p>
+          </div>
+        </Panel>
+
+        <Panel
+          title="On their next bill, once"
+          padding="none"
+          actions={
+            <Button size="sm" icon={Plus} onClick={() => setCharging(true)}>
+              Charge something once
+            </Button>
+          }
+        >
+          <div className={styles.panelBody}>
+            <Refused error={takeOff.error} />
+            {next_bill.length === 0 ? (
+              <p className={styles.note}>
+                <Words>nothing waits for it besides their plans</Words>
+              </p>
+            ) : (
+              <table className={styles.lines}>
+                <thead>
+                  <tr>
+                    <th>What for</th>
+                    <th>Amount</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {next_bill.map((charge: NextCharge) => (
+                    <tr key={charge.id}>
+                      <td>
+                        <span className={styles.lineDescription}>{charge.description}</span>
+                        <span className={styles.lineSubtitle}>
+                          since {dayText(charge.added_at, calendar)}
+                        </span>
+                      </td>
+                      <td>
+                        <Amount money={charge.amount} />
+                      </td>
+                      <td>
+                        <Button
+                          size="sm"
+                          aria-label={`Take ${charge.description} off the next bill`}
+                          disabled={takeOff.isPending}
+                          onClick={() =>
+                            takeOff.mutate({ customer_id: customer.id, id: charge.id })
+                          }
+                        >
+                          Take off
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <p className={styles.quiet}>
+              An installation, a visit, a router. It goes on the next bill that is drafted for
+              them, and on that one only.
+            </p>
           </div>
         </Panel>
 
@@ -585,60 +710,56 @@ function Customer({ id }: { id: string }) {
           </div>
         </Panel>
 
-        <Panel title="Payments" padding="none">
+        <Panel
+          title="Payments"
+          padding="none"
+          actions={
+            <Button size="sm" icon={Plus} onClick={() => setPaying(true)}>
+              Record a payment
+            </Button>
+          }
+        >
           <div className={styles.panelBody}>
-            <table className={styles.lines}>
-              <thead>
-                <tr>
-                  <th>Received</th>
-                  <th>Settles</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {(payments.data ?? []).length === 0 && (
-                  <tr>
-                    <td colSpan={3}>
-                      <Words>nothing has been received from them yet</Words>
-                    </td>
-                  </tr>
-                )}
-                {(payments.data ?? []).map((payment) => (
-                  <tr key={payment.id}>
-                    <td>
-                      <span className={styles.lineDescription}>
-                        {formatMoney(payment.amount)} by {payment.method}
-                      </span>
-                      <span className={styles.lineSubtitle}>
-                        {dayText(payment.at, calendar)}
-                        {payment.reference === '' ? '' : ` · ${payment.reference}`}
-                        {payment.state === 'void' ? ` · void: ${payment.void_reason}` : ''}
-                      </span>
-                    </td>
-                    <td>
-                      {payment.settled ? (
-                        <Amount money={payment.settled} muted={payment.state === 'void'} />
-                      ) : (
-                        <Words title="Real money, not yet against an invoice.">on account</Words>
-                      )}
-                      {payment.conversion && (
-                        <span className={styles.lineSubtitle}>
-                          at {conversionText(payment.conversion, currencies.data ?? [])}, as it
-                          was quoted
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      {payment.state === 'recorded' && (
-                        <Button size="sm" onClick={() => setVoiding(payment)}>
-                          Void…
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {payments.isError ? (
+              <ErrorState
+                size="compact"
+                title="Their payments could not be read"
+                error={payments.error}
+                onRetry={() => void payments.refetch()}
+              />
+            ) : payments.isPending ? (
+              <Skeleton shape="block" height={60} />
+            ) : (
+              <PaymentList
+                payments={payments.data}
+                calendar={calendar}
+                onOpenInvoice={setOpenInvoice}
+                onSettle={(payment) => setSettling({ ...whose, payment })}
+                onTakeBack={setTakingBack}
+                onVoid={setVoiding}
+              />
+            )}
+            {payments.data && payments.data.length >= NEWEST && (
+              <p className={styles.quiet}>The newest {formatCount(NEWEST)} of theirs.</p>
+            )}
+          </div>
+        </Panel>
+
+        <Panel
+          title="Deposits"
+          padding="none"
+          actions={
+            <Button size="sm" icon={Plus} onClick={() => setLeaving(true)}>
+              Take a deposit
+            </Button>
+          }
+        >
+          <div className={styles.panelBody}>
+            <DepositList deposits={deposits} calendar={calendar} />
+            <p className={styles.quiet}>
+              Their money, held for something of ours they took home. It pays no bill and is in no
+              balance; it is given back, or kept with a reason.
+            </p>
           </div>
         </Panel>
       </div>
@@ -680,6 +801,15 @@ function Customer({ id }: { id: string }) {
         customerId={customer.id}
         defaultCurrency={customer.currency}
       />
+      <SettleDialog target={settling} onClose={() => setSettling(null)} />
+      <TakeBackDialog payment={takingBack} onClose={() => setTakingBack(null)} />
+      <TakeDepositDialog open={leaving} customer={customer} onClose={() => setLeaving(false)} />
+      <NextBillDialog
+        open={charging}
+        customer={customer}
+        onClose={() => setCharging(false)}
+      />
+      <PromiseDialog target={promising} onClose={() => setPromising(null)} />
       <VoidPaymentDialog payment={voiding} onClose={() => setVoiding(null)} />
       <CreditDialog
         open={crediting}

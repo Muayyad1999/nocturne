@@ -88,13 +88,31 @@ export const UNIT_PRICE_WORDS: Record<Unit, string> = {
   flat: 'Price of the plan',
 };
 
+/** A plan's speed: `10 Mbit/s`, and `10/2 Mbit/s` where it is slower from the customer. */
+export function speedText(row: { mbit: number; upload_mbit?: number | null }): string {
+  const up = row.upload_mbit == null ? '' : `/${formatCount(row.upload_mbit)}`;
+  return `${formatCount(row.mbit)}${up} Mbit/s`;
+}
+
+/**
+ * What the upload field holds, as the engine is told it: empty is the same
+ * both ways, which is said as `0`. Null for what is no whole number.
+ */
+export function uploadOf(text: string): number | null {
+  const typed = text.trim();
+  if (typed === '') return 0;
+  return /^[1-9]\d*$/.test(typed) ? Number(typed) : null;
+}
+
 /**
  * What a subscription sells, in words: the megabits and how the price was
  * quoted. The figures are the subscription's **own copy** of what was agreed,
  * never today's tariff.
  */
-export function termsText(row: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>): string {
-  return `${formatCount(row.mbit)} Mbit/s, ${UNIT_WORDS[row.unit]}, ${PERIOD_WORDS[row.period]}`;
+export function termsText(
+  row: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'> & { upload_mbit?: number | null },
+): string {
+  return `${speedText(row)}, ${UNIT_WORDS[row.unit]}, ${PERIOD_WORDS[row.period]}`;
 }
 
 /**
@@ -104,10 +122,10 @@ export function termsText(row: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>
  * engine's to work out.
  */
 export function agreedText(
-  terms: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>,
+  terms: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'> & { upload_mbit?: number | null },
   price: string,
 ): string {
-  return `${formatCount(terms.mbit)} Mbit/s ${
+  return `${speedText(terms)} ${
     terms.unit === 'flat' ? `for ${price}` : `at ${price} per megabit`
   } ${PERIOD_WORDS[terms.period]}`;
 }

@@ -37,6 +37,7 @@ import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
 import { isolated } from './bidi';
 import { invoiceName, invoicePeriod, lineSubtitle, stretchText } from './billing-rows';
+import { ChargeChoice } from './ChargeChoice';
 import { dayText } from './calendar';
 import { sentence } from './closing';
 import { useCurrencies, useCustomer, useDraftInvoice, useDraftPreview } from './data';
@@ -279,6 +280,13 @@ function Draft({
 
             {choice === CHARGE && (
               <>
+                <ChargeChoice
+                  currency={customer.currency}
+                  onChoose={(one) => {
+                    setDescription(one.name);
+                    setAmount(one.price.text);
+                  }}
+                />
                 <Field label="Description" required>
                   <Input
                     value={description}

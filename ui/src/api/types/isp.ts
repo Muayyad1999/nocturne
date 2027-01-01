@@ -1614,6 +1614,8 @@ export interface PaymentTotals {
   /** Customers' money that went into the drawer and out of it again. */
   deposits_taken: Totals;
   deposits_given_back: Totals;
+  /** What is held in deposits now, whenever it was left. */
+  deposits_held: Totals;
 }
 
 /** Which bills money is for. */

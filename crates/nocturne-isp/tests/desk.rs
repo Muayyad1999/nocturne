@@ -93,6 +93,7 @@ async fn a_deposit_is_in_no_balance_and_no_revenue_until_it_is_kept() {
     // But it is in the drawer, and everybody who looks is told.
     let cash = isp.ok("isp.payments.totals", lately.clone()).await;
     assert_eq!(cash["deposits_taken"], json!([iqd(50_000)]));
+    assert_eq!(cash["deposits_held"], json!([iqd(50_000)]));
     let detail = isp.ok("isp.customer.get", json!({"id": kawa})).await;
     assert_eq!(detail["deposits"][0]["number"], json!(number));
     let arrears = isp.ok("isp.arrears", json!({})).await;
@@ -202,6 +203,7 @@ async fn a_deposit_is_given_back_once_with_who_and_when() {
         .ok("isp.payments.totals", json!({"since": now() - 5 * DAY_MS}))
         .await;
     assert_eq!(cash["deposits_given_back"], json!([iqd(50_000)]));
+    assert_eq!(cash["deposits_held"], json!([]));
     assert_eq!(cash["deposits_taken"], json!([]));
     assert_eq!(cash["received"], json!([]));
     for (method, params) in [

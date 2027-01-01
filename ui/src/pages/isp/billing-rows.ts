@@ -199,10 +199,14 @@ export interface SettlementFigure {
  * favour, and is said that way.
  */
 export function settlement(
-  invoice: Pick<InvoiceView, 'total' | 'paid' | 'credited' | 'outstanding' | 'payments' | 'credits'>,
+  invoice: Pick<
+    InvoiceView,
+    'id' | 'total' | 'paid' | 'credited' | 'outstanding' | 'payments' | 'credits'
+  >,
 ): SettlementFigure[] {
-  const payments = invoice.payments.filter((payment) => payment.state === 'recorded').length;
-  const credits = invoice.credits.filter((credit) => credit.state === 'issued').length;
+  const stands = standing(invoice);
+  const payments = stands.payments.length;
+  const credits = stands.credits.length;
   const inFavour = invoice.outstanding.minor < 0;
   return [
     { label: 'Total', money: invoice.total, note: 'what was charged', muted: false },
@@ -250,10 +254,20 @@ export interface InvoiceActions {
   credit: boolean;
 }
 
-/** The payments and credit notes that still stand against an invoice. */
-function standing(invoice: Pick<InvoiceView, 'payments' | 'credits'>) {
+/**
+ * The payments and credit notes that still stand against an invoice. A
+ * payment that was taken off it again is still in its history and pays
+ * nothing of it.
+ */
+function standing(invoice: Pick<InvoiceView, 'id' | 'payments' | 'credits'>) {
   return {
-    payments: invoice.payments.filter((payment) => payment.state === 'recorded'),
+    payments: invoice.payments.filter(
+      (payment) =>
+        payment.state === 'recorded' &&
+        payment.settles.some(
+          (one) => one.invoice_id === invoice.id && one.state === 'standing',
+        ),
+    ),
     credits: invoice.credits.filter((credit) => credit.state === 'issued'),
   };
 }
@@ -298,7 +312,7 @@ export function invoiceActions(
  * and says so; this is the same explanation before the attempt.
  */
 export function voidBlockedReason(
-  invoice: Pick<InvoiceView, 'state' | 'payments' | 'credits'>,
+  invoice: Pick<InvoiceView, 'id' | 'state' | 'payments' | 'credits'>,
 ): string | null {
   if (invoice.state !== 'issued') return null;
   const { payments, credits } = standing(invoice);
@@ -308,7 +322,7 @@ export function voidBlockedReason(
       `${plural(
         payments.length,
         'payment',
-      )} recorded against this invoice. Voiding it would hide money that was actually received — void the payment first, with its own reason, if it was recorded in error.`,
+      )} recorded against this invoice. Voiding it would hide money that was actually received. Take the payment off this invoice first, and it stands on account; or void it, if the money never came.`,
     );
   }
   if (credits.length > 0) {

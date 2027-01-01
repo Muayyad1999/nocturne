@@ -36,7 +36,7 @@
 import { Ban, Plus, ReceiptText, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import type { CreditNote, InvoiceRef, InvoiceView } from '@/api/types/isp';
+import type { CreditNote, InvoiceRef, InvoiceView, Payment, Settlement } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
@@ -60,6 +60,7 @@ import {
   statusWords,
   voidBlockedReason,
 } from './billing-rows';
+import { ChargeChoice } from './ChargeChoice';
 import { dayStart, dayText, dayTimeText, offsetName } from './calendar';
 import { sentence } from './closing';
 import { CreditDialog, VoidCreditDialog } from './CreditDialogs';
@@ -77,6 +78,7 @@ import {
 import { Amount, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount, rateText } from './money';
 import { PaymentDialog } from './PaymentDialog';
+import { TakeBackDialog } from './ReceiptDialogs';
 import { Refused } from './Refused';
 import { RoundOffer } from './RoundOffer';
 import styles from './isp.module.css';
@@ -411,6 +413,7 @@ function Body({
 function Payments({ invoice }: { invoice: InvoiceView }) {
   const currencies = useCurrencies();
   const calendar = useCalendar();
+  const [takingOff, setTakingOff] = useState<{ payment: Payment; settlement: Settlement } | null>(null);
   if (invoice.payments.length === 0) {
     return (
       <p className={styles.note}>
@@ -425,43 +428,76 @@ function Payments({ invoice }: { invoice: InvoiceView }) {
     );
   }
   return (
-    <table className={styles.lines}>
-      <thead>
-        <tr>
-          <th>Payment</th>
-          <th>Settles</th>
-        </tr>
-      </thead>
-      <tbody>
-        {invoice.payments.map((payment) => (
-          <tr key={payment.id}>
-            <td>
-              <span className={styles.lineDescription}>
-                {formatMoney(payment.amount)} by {payment.method}
-              </span>
-              <span className={styles.lineSubtitle}>
-                {dayTimeText(payment.at, calendar)}
-                {payment.reference === '' ? '' : ` · ${payment.reference}`}
-                {payment.state === 'void' ? ` · void: ${payment.void_reason}` : ''}
-              </span>
-              {payment.conversion && (
-                <span className={styles.lineSubtitle}>
-                  taken at {rateText(payment.conversion, currencies.data ?? [])}, as it was quoted
-                  {payment.settled_exact ? '' : ' (what it settles was rounded)'}
-                </span>
-              )}
-            </td>
-            <td>
-              {payment.settled ? (
-                <Amount money={payment.settled} muted={payment.state === 'void'} />
-              ) : (
-                <Words>on account</Words>
-              )}
-            </td>
+    <>
+      <table className={styles.lines}>
+        <thead>
+          <tr>
+            <th>Payment</th>
+            <th>Settles of this invoice</th>
+            <th aria-label="Actions" />
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {invoice.payments.flatMap((payment) =>
+            // One receipt may pay several bills. This one's part is what is
+            // said here, and a part that was taken off again stays readable.
+            payment.settles
+              .filter((one) => one.invoice_id === invoice.id)
+              .map((one) => {
+                const stands = one.state === 'standing' && payment.state === 'recorded';
+                return (
+                  <tr key={one.id}>
+                    <td>
+                      <span className={styles.lineDescription}>
+                        {payment.number !== null && `${payment.number}: `}
+                        {formatMoney(payment.amount)} by {payment.method}
+                      </span>
+                      <span className={styles.lineSubtitle}>
+                        {dayText(payment.at, calendar)}
+                        {payment.reference === '' ? '' : ` · ${payment.reference}`}
+                        {payment.state === 'void' ? ` · void: ${payment.void_reason}` : ''}
+                      </span>
+                      {one.state === 'taken_back' && payment.state !== 'void' && (
+                        <span className={styles.lineSubtitle}>
+                          taken off on {dayText(one.taken_back_at, calendar)}: {one.reason}
+                        </span>
+                      )}
+                      {one.conversion && (
+                        <span className={styles.lineSubtitle}>
+                          at{' '}
+                          <span className={styles.day}>
+                            {rateText(one.conversion, currencies.data ?? [])}
+                          </span>
+                          {one.settled_exact ? '' : ' (what it settles was rounded)'}
+                        </span>
+                      )}
+                    </td>
+                    <td className={styles.right}>
+                      <Amount money={one.settled} muted={!stands} />
+                    </td>
+                    <td>
+                      {stands && (
+                        <Button
+                          size="sm"
+                          aria-label={`Take ${payment.number ?? 'this payment'} off this invoice`}
+                          onClick={() => setTakingOff({ payment, settlement: one })}
+                        >
+                          Take it off…
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              }),
+          )}
+        </tbody>
+      </table>
+      <TakeBackDialog
+        payment={takingOff?.payment ?? null}
+        settlement={takingOff?.settlement}
+        onClose={() => setTakingOff(null)}
+      />
+    </>
   );
 }
 
@@ -498,13 +534,14 @@ function IssueDialog({
   const unreadable =
     (due.trim() !== '' && dueAt === null) || (issued.trim() !== '' && issuedAt === null);
 
-  const submit = () => {
+  const submit = (dateConfirmed = false) => {
     if (unreadable) return;
     issue.mutate(
       {
         id: invoice.id,
         ...(dueAt === null ? {} : { due_at: dueAt }),
         ...(issuedAt === null ? {} : { issued_at: issuedAt }),
+        ...(dateConfirmed ? { date_confirmed: true } : {}),
       },
       {
         onSuccess: (issuedInvoice) => {
@@ -532,7 +569,7 @@ function IssueDialog({
             variant="primary"
             loading={issue.isPending}
             disabled={unreadable}
-            onClick={submit}
+            onClick={() => submit()}
           >
             Issue it
           </Button>
@@ -540,7 +577,7 @@ function IssueDialog({
       }
     >
       <div className={styles.form}>
-        <Refused error={issue.error} />
+        <Refused error={issue.error} onDateRight={() => submit(true)} pending={issue.isPending} />
         <Field
           label="Due date"
           hint={`Leave it empty for your payment terms (ISP → Settings). It may be the day of issue and not a day before it, and the invoice is overdue only once that day is over. A day of the invoice’s calendar (${offsetName(
@@ -717,6 +754,13 @@ function LineDialog({
     >
       <div className={styles.form}>
         <Refused error={add.error} />
+        <ChargeChoice
+          currency={invoice.currency}
+          onChoose={(charge) => {
+            setDescription(charge.name);
+            setAmount(charge.price.text);
+          }}
+        />
         <Field label="Description" required>
           <Input
             autoFocus

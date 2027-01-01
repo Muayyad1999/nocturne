@@ -149,7 +149,7 @@ export function CreditDialog({
     (row) => (creditRoom(row)?.minor ?? 0) > 0,
   );
 
-  const submit = () => {
+  const submit = (dateConfirmed = false) => {
     if (!parsed?.ok || customer === null) return;
     const input: CreditInput = {
       customer_id: customer,
@@ -158,6 +158,7 @@ export function CreditDialog({
       reason: reason.trim(),
       ...(note.trim() === '' ? {} : { note: note.trim() }),
       ...(agreedAt === null ? {} : { at: agreedAt }),
+      ...(dateConfirmed ? { date_confirmed: true } : {}),
     };
     issue.mutate(input, {
       onSuccess: (issued) => {
@@ -194,14 +195,14 @@ export function CreditDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={issue.isPending} disabled={!ready} onClick={submit}>
+          <Button variant="primary" loading={issue.isPending} disabled={!ready} onClick={() => submit()}>
             Issue the credit note
           </Button>
         </>
       }
     >
       <div className={styles.form}>
-        <Refused error={issue.error} />
+        <Refused error={issue.error} onDateRight={() => submit(true)} pending={issue.isPending} />
 
         {customerId === undefined && (
           <Field

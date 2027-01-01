@@ -110,19 +110,26 @@ function IssueDrafts({
         confirmLabel: 'Issue them',
         confirmText: 'issue',
       });
-      if (!ok) return;
-      issue.mutate(
-        { ...params, ids: ticked.map((row) => row.invoice_id), dry_run: false },
-        {
-          onSuccess: (result) => {
-            setIssued(result);
-            onIssued?.(result);
-            toast.success(issueHeadline(result), { description: sentence(result.note) });
-          },
-        },
-      );
+      if (ok) send();
     })();
   };
+
+  const send = (dateConfirmed = false) =>
+    issue.mutate(
+      {
+        ...params,
+        ids: ticked.map((row) => row.invoice_id),
+        dry_run: false,
+        ...(dateConfirmed ? { date_confirmed: true } : {}),
+      },
+      {
+        onSuccess: (result) => {
+          setIssued(result);
+          onIssued?.(result);
+          toast.success(issueHeadline(result), { description: sentence(result.note) });
+        },
+      },
+    );
 
   const openInvoice = (id: string) => {
     onClose();
@@ -217,7 +224,7 @@ function IssueDrafts({
       }
     >
       <div className={styles.form}>
-        <Refused error={issue.error} />
+        <Refused error={issue.error} onDateRight={() => send(true)} pending={issue.isPending} />
         <Refused error={chosen.error} />
 
         <Field

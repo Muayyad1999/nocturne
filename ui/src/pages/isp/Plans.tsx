@@ -1,10 +1,15 @@
 /**
- * What is for sale, and what it costs you: the tariffs and the links.
+ * What is for sale, and what it costs you: the tariffs, what is charged
+ * once, and the links.
  *
  * A **tariff** is a named plan — megabits, a price per megabit or a flat
  * figure, a currency and a period. Changing one does not change what anybody
  * already on it pays: a subscription copies the figures that were agreed, and
  * the save says how many running subscriptions it therefore left alone.
+ *
+ * A **single charge** is an installation, a visit, a router: a name and a
+ * price, offered where a plan is sold and where a line is added to a bill.
+ * What a bill took from it is the bill's own.
  *
  * A **link** is an upstream or a tower's feed: what it can carry, and what a
  * megabit on it costs wholesale. It is what makes oversubscription and margin
@@ -13,9 +18,9 @@
  * sold one.
  */
 
-import { Cable, Package, Plus } from 'lucide-react';
+import { Cable, Package, Plus, Wrench } from 'lucide-react';
 import { useState } from 'react';
-import type { Link as IspLink, TariffRow } from '@/api/types/isp';
+import type { Link as IspLink, PricedCharge, TariffRow } from '@/api/types/isp';
 import { Button } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
@@ -24,7 +29,16 @@ import { Panel } from '@/design/Panel';
 import { Table, type TableColumn } from '@/design/Table';
 import { toast } from '@/design/Toast';
 import { formatCount, plural } from '@/lib/format';
-import { useDeleteLink, useDeleteTariff, useDeviceNamer, useLinks, useTariffs } from './data';
+import { ChargeDialog } from './ChargeDialog';
+import {
+  useCharges,
+  useDeleteCharge,
+  useDeleteLink,
+  useDeleteTariff,
+  useDeviceNamer,
+  useLinks,
+  useTariffs,
+} from './data';
 import { Amount, Words } from './Figures';
 import { LinkDialog } from './LinkDialog';
 import { moneySortKey } from './money';
@@ -43,6 +57,12 @@ export function Plans() {
     open: false,
     tariff: null,
   });
+  const charges = useCharges();
+  const deleteCharge = useDeleteCharge();
+  const [chargeDialog, setChargeDialog] = useState<{
+    open: boolean;
+    charge: PricedCharge | null;
+  }>({ open: false, charge: null });
   const [linkDialog, setLinkDialog] = useState<{ open: boolean; link: IspLink | null }>({
     open: false,
     link: null,
@@ -68,7 +88,13 @@ export function Plans() {
       width: 110,
       align: 'right',
       sortValue: (row) => row.mbit,
-      cell: (row) => <span className={styles.amount}>{rateText(row.mbit)}</span>,
+      cell: (row) => (
+        <span className={styles.amount}>
+          {row.upload_mbit === null
+            ? rateText(row.mbit)
+            : `${formatCount(row.mbit)}/${formatCount(row.upload_mbit)} Mb/s`}
+        </span>
+      ),
     },
     {
       id: 'price',
@@ -189,6 +215,24 @@ export function Plans() {
     },
   ];
 
+  const chargeColumns: readonly TableColumn<PricedCharge>[] = [
+    {
+      id: 'name',
+      header: 'Charged once for',
+      required: true,
+      sortValue: (row) => row.name.toLowerCase(),
+      cell: (row) => <span className={styles.wraps}>{row.name}</span>,
+    },
+    {
+      id: 'price',
+      header: 'Price',
+      width: 160,
+      align: 'right',
+      sortValue: (row) => moneySortKey(row.price),
+      cell: (row) => <Amount money={row.price} />,
+    },
+  ];
+
   return (
     <div className={styles.scrollPane}>
       <Panel
@@ -257,6 +301,80 @@ export function Plans() {
                     onClick={() => setTariffDialog({ open: true, tariff: null })}
                   >
                     Add a tariff
+                  </Button>
+                }
+              />
+            }
+          />
+        )}
+      </Panel>
+
+      <Panel
+        title="Single charges"
+        padding="none"
+        actions={
+          <Button
+            size="sm"
+            icon={Plus}
+            onClick={() => setChargeDialog({ open: true, charge: null })}
+          >
+            Add a charge
+          </Button>
+        }
+      >
+        {charges.isError ? (
+          <ErrorState
+            size="compact"
+            title="The single charges could not be read"
+            error={charges.error}
+            onRetry={() => void charges.refetch()}
+          />
+        ) : (
+          <Table
+            id="isp.charges"
+            aria-label="Single charges"
+            columns={chargeColumns}
+            rows={charges.data ?? []}
+            rowKey={(row) => row.id}
+            loading={charges.isPending}
+            maxHeight={360}
+            onRowActivate={(row) => setChargeDialog({ open: true, charge: row })}
+            rowActions={(row) => [
+              { label: 'Edit…', onSelect: () => setChargeDialog({ open: true, charge: row }) },
+              {
+                label: 'Delete…',
+                tone: 'danger',
+                onSelect: () => {
+                  void (async () => {
+                    const ok = await confirm({
+                      title: `Delete ${row.name} from the price list?`,
+                      description:
+                        'It is not offered any more. Bills it is on, and charges that wait for a next bill, keep what they say.',
+                      confirmLabel: 'Delete',
+                      tone: 'danger',
+                    });
+                    if (!ok) return;
+                    deleteCharge.mutate(
+                      { id: row.id },
+                      { onSuccess: (gone) => toast.success(`${gone.name} was deleted`) },
+                    );
+                  })();
+                },
+              },
+            ]}
+            empty={
+              <EmptyState
+                icon={Wrench}
+                size="compact"
+                title="No single charges yet"
+                description="What is charged once: an installation, a visit, a router. It is offered when a plan is sold and when a line is added to a bill."
+                action={
+                  <Button
+                    variant="primary"
+                    icon={Plus}
+                    onClick={() => setChargeDialog({ open: true, charge: null })}
+                  >
+                    Add a charge
                   </Button>
                 }
               />
@@ -339,6 +457,11 @@ export function Plans() {
         open={tariffDialog.open}
         tariff={tariffDialog.tariff}
         onClose={() => setTariffDialog({ open: false, tariff: null })}
+      />
+      <ChargeDialog
+        open={chargeDialog.open}
+        charge={chargeDialog.charge}
+        onClose={() => setChargeDialog({ open: false, charge: null })}
       />
       <LinkDialog
         open={linkDialog.open}

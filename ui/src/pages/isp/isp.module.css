@@ -74,6 +74,25 @@
   font-size: var(--fs-12);
 }
 
+/* What the whole of a filtered list comes to, currency by currency. */
+.sums {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-20);
+  padding: var(--sp-6) var(--sp-12);
+  border-top: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.sum {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-8);
+}
+
 .count {
   color: var(--text-3);
   font-size: var(--fs-12);
@@ -154,6 +173,11 @@
   padding: var(--sp-4) 0;
   line-height: var(--lh-tight);
   white-space: normal;
+}
+
+/* One bill a receipt pays. The figure stays whole, the words may wrap. */
+.paysLine {
+  display: block;
 }
 
 .note,

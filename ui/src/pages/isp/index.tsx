@@ -1,7 +1,7 @@
 /**
  * The ISP edition: subscribers, bandwidth and money.
  *
- * Eight tabs over one feature crate (`crates/nocturne-isp`, specification
+ * Nine tabs over one feature crate (`crates/nocturne-isp`, specification
  * `docs/dev/features/isp.md`): who the customers are, what each was sold,
  * what each owes, what was written off and why, and whether what they are
  * using matches what they pay for.
@@ -49,6 +49,7 @@ import {
   ReceiptText,
   SlidersHorizontal,
   Users,
+  Vault,
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -64,6 +65,7 @@ import { isOffset } from './calendar';
 import { Credits } from './Credits';
 import { Customers } from './Customers';
 import { useIspInstalled, useIspSettings, useSettingsWatch } from './data';
+import { Deposits } from './Deposits';
 import { Invoices } from './Invoices';
 import { Payments } from './Payments';
 import { Plans } from './Plans';
@@ -77,6 +79,7 @@ const TABS: readonly TabItem[] = [
   { id: 'customers', label: 'Customers', icon: Users },
   { id: 'invoices', label: 'Invoices', icon: CreditCard },
   { id: 'payments', label: 'Payments', icon: HandCoins },
+  { id: 'deposits', label: 'Deposits', icon: Vault },
   { id: 'credits', label: 'Credit notes', icon: ReceiptText },
   { id: 'arrears', label: 'Arrears', icon: Banknote },
   { id: 'reports', label: 'Reports', icon: LineChart },
@@ -164,6 +167,22 @@ function Isp() {
         run: () => navigate(`${areaPath}/invoices?run=1`),
       }),
       registerCommand({
+        id: 'isp.payments',
+        title: 'Open the payments and the day’s cash',
+        group: areaLabel,
+        keywords: ['payment', 'cash', 'receipt', 'drawer', 'received', 'takings'],
+        icon: HandCoins,
+        run: () => navigate(`${areaPath}/payments`),
+      }),
+      registerCommand({
+        id: 'isp.deposits',
+        title: 'Open the deposits',
+        group: areaLabel,
+        keywords: ['deposit', 'router', 'held', 'given back'],
+        icon: Vault,
+        run: () => navigate(`${areaPath}/deposits`),
+      }),
+      registerCommand({
         id: 'isp.credits',
         title: 'Open the credit notes',
         group: areaLabel,
@@ -223,6 +242,7 @@ function Isp() {
           {current === 'customers' && <Customers />}
           {current === 'invoices' && <Invoices search={search} setSearch={setSearch} />}
           {current === 'payments' && <Payments />}
+          {current === 'deposits' && <Deposits />}
           {current === 'credits' && <Credits />}
           {current === 'arrears' && <Arrears />}
           {current === 'reports' && <Reports />}

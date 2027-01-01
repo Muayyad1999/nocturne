@@ -33,6 +33,7 @@ import { useState } from 'react';
 import type {
   Day,
   Period,
+  PricedCharge,
   SavedSubscription,
   Service,
   SubscriptionRow,
@@ -48,6 +49,7 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
 import { named } from './bidi';
+import { ChargeChoice } from './ChargeChoice';
 import { dayBefore, dayStart, dayText, offsetName } from './calendar';
 import { sentence, sentences } from './closing';
 import {
@@ -65,8 +67,10 @@ import {
   agreedText,
   AMEND_NOTE,
   PERIOD_WORDS,
+  speedText,
   UNIT_PRICE_WORDS,
   UNIT_WORDS,
+  uploadOf,
 } from './records';
 import { Refused } from './Refused';
 import styles from './isp.module.css';
@@ -109,6 +113,11 @@ function Terms({
   /** Empty: none chosen yet, or, for an amendment, the terms as agreed. */
   const [tariffId, setTariffId] = useState('');
   const [mbit, setMbit] = useState(subscription === null ? '' : String(subscription.mbit));
+  const [upload, setUpload] = useState(
+    subscription?.upload_mbit == null ? '' : String(subscription.upload_mbit),
+  );
+  /** What they pay once with it: on their next bill. */
+  const [charges, setCharges] = useState<PricedCharge[]>([]);
   const [price, setPrice] = useState(subscription?.unit_price.text ?? '');
   const [unit, setUnit] = useState<Unit | ''>('');
   const [period, setPeriod] = useState<Period | ''>('');
@@ -128,6 +137,7 @@ function Terms({
   const digits = digitsOf(currencies.data ?? [], currency);
   const parsedPrice =
     price.trim() === '' || digits === undefined ? null : parseAmount(price, currency, digits);
+  const up = uploadOf(upload);
   const mbitValid = /^[1-9]\d*$/.test(mbit.trim());
 
   /** How the price that stands in the field is quoted, and for how long. */
@@ -150,9 +160,11 @@ function Terms({
     subscription === null ||
     tariffId !== '' ||
     mbit.trim() !== String(subscription.mbit) ||
+    up !== (subscription.upload_mbit ?? 0) ||
     (parsedPrice?.ok === true && parsedPrice.amount.minor !== subscription.unit_price.minor);
   const ready =
     mbitValid &&
+    up !== null &&
     parsedPrice?.ok === true &&
     fromProblem === null &&
     changed &&
@@ -163,9 +175,11 @@ function Terms({
     const row = (tariffs.data ?? []).find((known) => known.id === id);
     if (row) {
       setMbit(String(row.mbit));
+      setUpload(row.upload_mbit === null ? '' : String(row.upload_mbit));
       setPrice(row.price.text);
     } else if (subscription) {
       setMbit(String(subscription.mbit));
+      setUpload(subscription.upload_mbit === null ? '' : String(subscription.upload_mbit));
       setPrice(subscription.unit_price.text);
     }
   };
@@ -185,15 +199,21 @@ function Terms({
         duration: null,
       });
     } else {
-      toast.success(title, { description: sentence(saved.note) });
+      toast.success(title, {
+        description:
+          saved.charges.length === 0
+            ? sentence(saved.note)
+            : `${saved.charges.map((one) => `${one.description}, ${formatMoney(one.amount)}`).join('; ')}: on their next bill.`,
+      });
     }
     onClose();
   };
 
   const submit = () => {
-    if (!ready || parsedPrice?.ok !== true) return;
+    if (!ready || parsedPrice?.ok !== true || up === null) return;
     const terms = {
       mbit: Number(mbit.trim()),
+      upload_mbit: up,
       price: parsedPrice.amount.input,
       ...(from.trim() === '' ? {} : { first_day: from.trim() }),
       ...(note.trim() === '' ? {} : { note: note.trim() }),
@@ -212,6 +232,14 @@ function Terms({
         ...(unit === '' ? {} : { unit }),
         ...(period === '' ? {} : { period }),
         ...terms,
+        ...(charges.length === 0
+          ? {}
+          : {
+              charges: charges.map((one) => ({
+                description: one.name,
+                amount: { currency: one.price.currency, minor: one.price.minor },
+              })),
+            }),
       },
       { onSuccess: done },
     );
@@ -257,7 +285,7 @@ function Terms({
                 value: row.id,
                 label: `${named(row.name)}${
                   row.id === subscription?.tariff_id ? ', as it is sold today' : ''
-                } — ${row.mbit} Mbit/s, ${formatMoney(row.period_price)} ${PERIOD_WORDS[row.period]}`,
+                } — ${speedText(row)}, ${formatMoney(row.period_price)} ${PERIOD_WORDS[row.period]}`,
                 // A tariff priced in another currency cannot be sold to
                 // this customer: every figure of theirs is in theirs.
                 disabled: row.price.currency !== currency,
@@ -280,16 +308,30 @@ function Terms({
               onChange={(event) => setMbit(event.target.value)}
             />
           </Field>
-          <AmountField
-            label={UNIT_PRICE_WORDS[quoted]}
-            required
-            value={price}
-            onChange={setPrice}
-            currency={currency}
-            currencies={currencies.data ?? []}
-            hint="A figure agreed with this customer belongs here, not on the tariff."
-          />
+          <Field
+            label="Upload, Mbit/s"
+            hint="Empty is the same both ways."
+            error={up === null ? 'A whole number, or empty.' : undefined}
+          >
+            <Input
+              mono
+              inputMode="numeric"
+              value={upload}
+              invalid={up === null}
+              onChange={(event) => setUpload(event.target.value)}
+              placeholder={mbitValid ? mbit.trim() : undefined}
+            />
+          </Field>
         </div>
+        <AmountField
+          label={UNIT_PRICE_WORDS[quoted]}
+          required
+          value={price}
+          onChange={setPrice}
+          currency={currency}
+          currencies={currencies.data ?? []}
+          hint="A figure agreed with this customer belongs here, not on the tariff."
+        />
 
         {!amending && (
           <div className={styles.pair}>
@@ -361,7 +403,7 @@ function Terms({
                 {named(chosen?.name ?? subscription.tariff_name)}:
               </strong>{' '}
               {agreedText(
-                { mbit: Number(mbit.trim()), unit: quoted, period: charged },
+                { mbit: Number(mbit.trim()), upload_mbit: up || null, unit: quoted, period: charged },
                 formatMoney(moneyLike(subscription.unit_price, parsedPrice.amount.minor)),
               )}
             </p>
@@ -375,13 +417,42 @@ function Terms({
           </p>
         )}
 
-        {subscription && mbitValid && Number(mbit.trim()) !== subscription.mbit && (
+        {subscription &&
+          mbitValid &&
+          up !== null &&
+          (Number(mbit.trim()) !== subscription.mbit || up !== (subscription.upload_mbit ?? 0)) && (
           <div>
             <p className={styles.note}>
               That is what the book will say. What their line carries is set on the router, and
               stays as it is until somebody changes it there.
             </p>
             <PortNote service={service} />
+          </div>
+        )}
+
+        {!amending && (
+          <div>
+            <ChargeChoice
+              currency={currency}
+              label="Charged once with it"
+              onChoose={(charge) => setCharges([...charges, charge])}
+            />
+            {charges.length > 0 && (
+              <ul className={styles.chips} aria-label="Charged once, on their next bill">
+                {charges.map((charge, index) => (
+                  <li key={`${charge.id} ${index}`} className={styles.inlineGroup}>
+                    {charge.name}, {formatMoney(charge.price)}, on their next bill
+                    <Button
+                      size="sm"
+                      aria-label={`Leave out ${charge.name}`}
+                      onClick={() => setCharges(charges.filter((_, other) => other !== index))}
+                    >
+                      Leave it out
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
