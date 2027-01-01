@@ -119,7 +119,10 @@ export default function ChangeList() {
   // showing them has them at hand.
   const nothingOpen =
     state === 'open' && search.trim() !== '' && changes.data !== undefined && rows.length === 0;
-  const all = useRpc<ChangeSummary[]>('changes.list', { state: undefined, limit: MOST }, { enabled: nothingOpen });
+  const all = useRpc<ChangeSummary[]>('changes.list', { state: undefined, limit: MOST }, {
+    enabled: nothingOpen,
+    invalidateOn: ['changes.changed'],
+  });
   const elsewhere = nothingOpen ? matching(all.data ?? [], search).length : 0;
   const nothingFound = {
     title: nothingOpen ? 'Nothing open matches' : 'No change matches',
