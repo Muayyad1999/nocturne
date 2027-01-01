@@ -38,7 +38,7 @@ impl Habits {
             help: Some('?'),
             quotes: false,
             escape: None,
-            longest: 254,
+            longest: 253,
         }
     }
 

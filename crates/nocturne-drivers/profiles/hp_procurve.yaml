@@ -71,6 +71,18 @@ detect:
   priority: 60
 
 cli:
+  # The Management and Configuration Guide, "CLI Control and Editing"
+  # (https://ftp.hp.com/pub/networking/software/2810-MgmtCfg-July2007-59914732.pdf)
+  # lists the editing keys (Ctrl+A, B, C, D, E, F, K, L, N, P, R, U, W, X) and
+  # none that makes the next key a letter, so a line with `?` in it is
+  # refused. It allows names and passwords "up to 16 printable ASCII
+  # characters" and says nothing of other letters or of the longest line: the
+  # strict reading stands for both.
+  typing:
+    characters: ascii
+    help_key: '?'
+    help_as: null
+    longest_line: 253
   # ACC-SW-01#              named switch, manager mode
   # ACC-SW-01>              operator mode
   # ACC-SW-01(config)#      configuration

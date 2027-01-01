@@ -42,6 +42,14 @@ detect:
   priority: 60
 
 cli:
+  typing:
+    # Ctrl+V. The same guide as in `_cli_ios_like`, "Designating a Keystroke
+    # as a Command Entry": "Ctrl-V or Esc, Q: Configures the system to accept
+    # the following keystroke as a user-configured command entry (rather than
+    # as an editing command)". For the question mark Cisco's support says so
+    # by name: press Ctrl and v before it
+    # (https://community.cisco.com/t5/networking-knowledge-base/bgp-regular-expression-with-the-character-is-not-configured/ta-p/3131019).
+    help_as: "\x16?"
   # Added to `_cli_ios_like`'s error patterns, which know a refusal by its
   # leading `%`. These refusals of IOS's QoS commands have none, so a line
   # that met one on a device was taken as applied and only the change's

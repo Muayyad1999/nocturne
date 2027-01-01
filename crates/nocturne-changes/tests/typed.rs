@@ -16,7 +16,7 @@ async fn create(lab: &Lab, lines: &[&str]) -> Result<Value, AppError> {
             "changes.create",
             json!({
                 "title": "a description",
-                "targets": [{"device_id": lab.id("SW1"), "intent": {"kind": "lines", "lines": lines}}],
+                "targets": [{"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": lines}}],
             }),
         )
         .await
@@ -66,7 +66,7 @@ async fn an_edit_that_brings_a_key_press_in_leaves_the_change_as_it_was() {
             json!({
                 "id": change["id"],
                 "title": "another title",
-                "targets": [{"device_id": lab.id("SW1"), "intent": {"kind": "lines", "lines": HIDDEN}}],
+                "targets": [{"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": HIDDEN}}],
             }),
         )
         .await
@@ -116,8 +116,8 @@ async fn a_change_stored_with_a_key_press_in_it_is_not_planned() {
 async fn a_preview_refuses_a_key_press_without_logging_in() {
     let lab = lab(&["SW1"]).await;
     for intent in [
-        json!({"kind": "lines", "lines": HIDDEN}),
-        json!({"kind": "intended", "config": HIDDEN.join("\n ")}),
+        json!({"type": "lines", "lines": HIDDEN}),
+        json!({"type": "intended", "config": HIDDEN.join("\n ")}),
     ] {
         let refused = lab
             .app
@@ -139,7 +139,7 @@ async fn a_tab_between_words_is_a_blank_in_the_plan_and_on_the_device() {
     let change = planned(
         &lab.app,
         &lab.id("SW1"),
-        json!({"kind": "lines", "lines": ["interface GigabitEthernet0/2", "\tdescription\ttill \t 4"]}),
+        json!({"type": "lines", "lines": ["interface GigabitEthernet0/2", "\tdescription\ttill \t 4"]}),
         json!({}),
     )
     .await;
