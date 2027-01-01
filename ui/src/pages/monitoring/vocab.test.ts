@@ -1,14 +1,23 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import type { Condition, Scope } from '@/api/types/monitor';
+import type { ChannelKind, Condition, Scope, ScreenSound } from '@/api/types/monitor';
 import {
+  ALERT_KEPT_DAYS,
+  CHANNEL_KINDS,
+  channelKindHelp,
+  channelKindLabel,
+  channelSecret,
   conditionMetric,
   conditionText,
   deviceStatus,
   metricFormat,
   metricLabel,
+  SCREEN_SOUNDS,
   scopeText,
   seriesLabel,
+  soundLabel,
   waitsForVault,
+  WEEKDAYS,
   worstSeverity,
 } from './vocab';
 
@@ -122,5 +131,39 @@ describe('a channel behind the locked vault', () => {
     expect(waitsForVault({ held: 0 })).toBe(`${WHY} What there is to say goes out by itself then.`);
     expect(waitsForVault({ held: 1 })).toBe(`${WHY} 1 notice waits and goes out by itself then.`);
     expect(waitsForVault({ held: 3 })).toBe(`${WHY} 3 notices wait and go out by themselves then.`);
+  });
+});
+
+test('a resolved alert is said to be kept as long as the engine keeps it', () => {
+  const scheduler = readFileSync(new URL('../../../../crates/nocturne-monitor/src/scheduler.rs', import.meta.url), 'utf8');
+  expect(/const ALERT_HISTORY_DAYS: i64 = (\d+);/.exec(scheduler)?.[1]).toBe(String(ALERT_KEPT_DAYS));
+});
+
+describe('channels in words', () => {
+  test('every channel kind and sound has words', () => {
+    const kinds: ChannelKind[] = ['webhook', 'slack', 'teams', 'discord', 'email', 'screen'];
+    expect([...CHANNEL_KINDS].sort()).toEqual([...kinds].sort());
+    for (const kind of kinds) {
+      // The name on the wire is not a word for a person.
+      expect(channelKindLabel(kind)).not.toBe(kind);
+      expect(channelKindHelp(kind)).toMatch(/\.$/);
+    }
+    expect(channelKindLabel('screen')).toBe('Screens');
+
+    const sounds: ScreenSound[] = ['siren', 'alarm', 'double', 'chime', 'none'];
+    expect(SCREEN_SOUNDS).toEqual(sounds);
+    expect(sounds.map(soundLabel)).toEqual(['Siren', 'Alarm', 'Double beep', 'Chime', 'None']);
+    expect(WEEKDAYS).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+  });
+
+  test('a secret is missing only where the channel cannot send without it', () => {
+    const email = { host: 'smtp.example.net', port: 587, starttls: 'auto', username: '', from: 'a@example.net', to: [] };
+    expect(channelSecret({ kind: 'screen', has_secret: false, email: null })).toBe('not_needed');
+    expect(channelSecret({ kind: 'slack', has_secret: false, email: null })).toBe('missing');
+    expect(channelSecret({ kind: 'slack', has_secret: true, email: null })).toBe('set');
+    // A mail server that asks for no log-in is sent to without one.
+    expect(channelSecret({ kind: 'email', has_secret: false, email })).toBe('not_needed');
+    expect(channelSecret({ kind: 'email', has_secret: false, email: { ...email, username: 'noc' } })).toBe('missing');
+    expect(channelSecret({ kind: 'email', has_secret: true, email })).toBe('set');
   });
 });

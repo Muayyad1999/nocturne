@@ -7,7 +7,7 @@
  * missing value is not a zero (`lib/format` renders that as a dash).
  */
 
-import type { ChannelRow, Condition, Severity } from '@/api/types/monitor';
+import type { ChannelKind, ChannelRow, Condition, ScreenSound, Severity, Weekday } from '@/api/types/monitor';
 import type { StatusTone, Tone } from '@/design/tone';
 import {
   formatCount,
@@ -18,6 +18,7 @@ import {
   plural,
   type Numeric,
 } from '@/lib/format';
+import { formatDateTime } from '@/lib/time';
 
 // ------------------------------------------------------------------ metrics
 
@@ -29,6 +30,12 @@ interface MetricInfo {
   max?: number;
   /** What the instance of this metric is, for a column heading. */
   instance?: string;
+  /**
+   * For a quantity of which zero says nothing (a frequency, a level in dBm):
+   * the axis follows the data, with this much room on either side. Drawn
+   * from zero, a move from 5745 to 5795 MHz is a flat line.
+   */
+  room?: number;
 }
 
 const MILLISECONDS = (value: Numeric) =>
@@ -58,6 +65,17 @@ const UP_DOWN = (value: Numeric) => {
   return '';
 };
 
+/**
+ * A figure read off a radio, in its unit. Without a thousands separator: a
+ * channel is written 5745. The tenth is for what a chart averages over a
+ * bucket; a radio itself prints whole numbers.
+ */
+const inUnit = (unit: string) => (value: Numeric) => {
+  if (value == null || !Number.isFinite(value)) return formatNumber(value);
+  const digits = Math.abs(value - Math.round(value)) < 0.05 ? 0 : 1;
+  return `${formatNumber(value, { digits }).replace(/\s/g, '')}\u00a0${unit}`;
+};
+
 const METRICS: Record<string, MetricInfo> = {
   'icmp.rtt_ms': { label: 'Round-trip time', format: MILLISECONDS },
   'icmp.loss_pct': { label: 'Packet loss', format: (value) => formatPercent(value), max: 100 },
@@ -82,6 +100,25 @@ const METRICS: Record<string, MetricInfo> = {
   'if.in_disc_ps': { label: 'Discards in', format: PER_SECOND, instance: 'Interface' },
   'if.out_disc_ps': { label: 'Discards out', format: PER_SECOND, instance: 'Interface' },
   'if.oper': { label: 'Line protocol', format: UP_DOWN, max: 1, instance: 'Interface' },
+  'radio.freq_mhz': { label: 'Frequency', format: inUnit('MHz'), instance: 'Radio', room: 10 },
+  'radio.width_mhz': { label: 'Channel width', format: inUnit('MHz'), instance: 'Radio' },
+  'radio.noise_dbm': { label: 'Noise floor', format: inUnit('dBm'), instance: 'Radio', room: 3 },
+  'radio.peers': { label: 'Registered peers', format: formatCount, instance: 'Radio' },
+  'radio.clock_ms': { label: 'Lab time at the sample', format: (value) => formatDateTime(value), instance: 'Radio' },
+  'radio.signal_dbm': { label: 'Signal', format: inUnit('dBm'), instance: 'Radio and peer', room: 3 },
+  'radio.remote_signal_dbm': { label: 'Signal at the peer', format: inUnit('dBm'), instance: 'Radio and peer', room: 3 },
+  'radio.snr_db': { label: 'Signal-to-noise', format: inUnit('dB'), instance: 'Radio and peer' },
+  'radio.quality_tx_pct': { label: 'Quality sending', format: (value) => formatPercent(value), max: 100, instance: 'Radio and peer' },
+  'radio.quality_rx_pct': { label: 'Quality receiving', format: (value) => formatPercent(value), max: 100, instance: 'Radio and peer' },
+  'radio.per_pct': { label: 'Packet error rate', format: (value) => formatPercent(value), instance: 'Radio and peer' },
+  'radio.tx_rate_bps': { label: 'Rate sending', format: formatRate, instance: 'Radio and peer' },
+  'radio.rx_rate_bps': { label: 'Rate receiving', format: formatRate, instance: 'Radio and peer' },
+  'radio.retry_pct': { label: 'Retries', format: (value) => formatPercent(value), instance: 'Radio and peer' },
+  'radio.peer_uptime_s': {
+    label: 'Registered for',
+    format: (value) => (value == null ? formatDuration(value) : formatDuration(value * 1000)),
+    instance: 'Radio and peer',
+  },
 };
 
 /** What a metric is called on screen. An unknown metric keeps its own name. */
@@ -99,6 +136,11 @@ export function metricMax(metric: string): number | undefined {
   return METRICS[metric]?.max;
 }
 
+/** Room to leave around the data where zero is no reference; `undefined`: the axis starts at zero. */
+export function metricRoom(metric: string): number | undefined {
+  return METRICS[metric]?.room;
+}
+
 /** What this metric's instance is, when it has one. */
 export function instanceLabel(metric: string): string {
   return METRICS[metric]?.instance ?? 'Instance';
@@ -106,7 +148,9 @@ export function instanceLabel(metric: string): string {
 
 /** A metric and its instance as one name: "Traffic in · Gi1/0/1". */
 export function seriesLabel(metric: string, instance: string): string {
-  return instance ? `${metricLabel(metric)} · ${instance}` : metricLabel(metric);
+  // A radio's peer is written `<interface>|<mac>` in the store.
+  const where = metric.startsWith('radio.') ? instance.replace('|', ' to ') : instance;
+  return where ? `${metricLabel(metric)} · ${where}` : metricLabel(metric);
 }
 
 // --------------------------------------------------------------- severities
@@ -164,6 +208,84 @@ export function worstSeverity(severities: readonly Severity[]): Severity | null 
     if (worst === null || severityRank(severity) < severityRank(worst)) worst = severity;
   }
   return worst;
+}
+
+/**
+ * As long as the engine keeps an alert once it has resolved. No method says
+ * it, so a test holds this to the engine's own `ALERT_HISTORY_DAYS`.
+ */
+export const ALERT_KEPT_DAYS = 90;
+
+// ---------------------------------------------------------------- channels
+
+/** What a kind of channel is called, and the line under the editor's title. */
+const CHANNEL_KIND: Record<ChannelKind, { label: string; help: string }> = {
+  webhook: { label: 'Webhook', help: 'A JSON POST of the alert itself.' },
+  slack: { label: 'Slack', help: 'An incoming webhook URL from a Slack app.' },
+  teams: { label: 'Microsoft Teams', help: 'An incoming webhook URL from a Teams connector.' },
+  discord: { label: 'Discord', help: 'A channel webhook URL from Discord.' },
+  email: { label: 'E-mail', help: 'SMTP submission, with STARTTLS where the server offers it.' },
+  screen: {
+    label: 'Screens',
+    help: 'A sound, a line across the top and a system notification, wherever Nocturne is open.',
+  },
+};
+
+/** Every kind, as the editor offers them. */
+export const CHANNEL_KINDS = Object.keys(CHANNEL_KIND) as ChannelKind[];
+
+export function channelKindLabel(kind: ChannelKind): string {
+  return CHANNEL_KIND[kind]?.label ?? kind;
+}
+
+export function channelKindHelp(kind: ChannelKind): string | undefined {
+  return CHANNEL_KIND[kind]?.help;
+}
+
+/** Why the built-in channel has no Delete, where its badge is pointed at. */
+export const BUILTIN_CHANNEL_HELP = 'Shipped with Nocturne: it can be changed, renamed or switched off, but not deleted';
+
+/**
+ * Whether the channel has the secret it needs. A screen channel sends nothing
+ * and has none; an e-mail channel needs a password only to log in with.
+ */
+export function channelSecret(channel: Pick<ChannelRow, 'kind' | 'has_secret' | 'email'>): 'set' | 'missing' | 'not_needed' {
+  if (channel.kind === 'screen') return 'not_needed';
+  if (channel.has_secret) return 'set';
+  return channel.kind === 'email' && !channel.email?.username ? 'not_needed' : 'missing';
+}
+
+/** The same words as Settings → This screen. */
+const SCREEN_SOUND: Record<ScreenSound, string> = {
+  siren: 'Siren',
+  alarm: 'Alarm',
+  double: 'Double beep',
+  chime: 'Chime',
+  none: 'None',
+};
+
+/** Every sound a screen makes, the most urgent first and silence last. */
+export const SCREEN_SOUNDS = Object.keys(SCREEN_SOUND) as ScreenSound[];
+
+export function soundLabel(sound: ScreenSound): string {
+  return SCREEN_SOUND[sound] ?? sound;
+}
+
+const WEEKDAY: Record<Weekday, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
+
+/** The week in the order the engine keeps it. */
+export const WEEKDAYS = Object.keys(WEEKDAY) as Weekday[];
+
+export function weekdayLabel(day: Weekday): string {
+  return WEEKDAY[day];
 }
 
 // --------------------------------------------------------------- conditions

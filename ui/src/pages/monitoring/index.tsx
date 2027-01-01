@@ -11,7 +11,8 @@
  * fail.
  */
 
-import { Activity, Bell, ChartLine, Network, SlidersHorizontal, Waves } from 'lucide-react';
+import { Activity, Bell, ChartLine, Network, RadioTower, SlidersHorizontal, Waves } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { destination } from '@/app/destinations';
 import { usePageHeader } from '@/app/Header';
@@ -34,6 +35,7 @@ import { DeviceView } from './Device';
 import { HealthTab } from './Health';
 import { InterfacesTab } from './Interfaces';
 import styles from './Monitoring.module.css';
+import { RadioLinkPage, RadioTab, useLinkName } from './radio';
 import { RulesTab } from './Rules';
 import { StatusStrip } from './StatusStrip';
 import { deviceStatus, severityTone, worstOpenSeverity } from './vocab';
@@ -45,6 +47,7 @@ const TABS: readonly TabItem[] = [
   { id: 'health', label: 'Health', icon: Activity },
   { id: 'interfaces', label: 'Interfaces', icon: Network },
   { id: 'charts', label: 'Charts', icon: ChartLine },
+  { id: 'radio', label: 'Radio links', icon: RadioTower },
   { id: 'rules', label: 'Rules', icon: SlidersHorizontal },
   // `docs/dev/spec-ui-pages.md` heads this section "Monitoring — monitor.md,
   // logs.md, insights.md": the checks belong here rather than at a route of
@@ -97,7 +100,10 @@ function Monitoring() {
   const current = TABS.some((entry) => entry.id === tab) ? (tab as string) : DEFAULT_TAB;
   const hasInsights = useHasMethod('insights.list');
   const hasLogs = useHasMethod('logs.query');
+  const hasRadio = useHasMethod('radio.status');
   const deviceId = search.get('device');
+  const linkId = current === 'radio' && hasRadio ? search.get('link') : null;
+  const linkName = useLinkName(linkId);
 
   const status = useMonitorStatus();
   const devices = useDevices();
@@ -150,9 +156,17 @@ function Monitoring() {
   // than in two places that would fight over it.
   const openDevice = deviceId ? devices.data?.find((device) => device.id === deviceId) : undefined;
   usePageHeader({
-    title: deviceId ? (openDevice?.name ?? 'Device') : areaLabel,
-    breadcrumbs: deviceId ? [{ label: areaLabel, to: `${areaPath}/${current}` }] : undefined,
+    title: deviceId ? (openDevice?.name ?? 'Device') : linkId ? (linkName ?? 'Radio link') : areaLabel,
+    breadcrumbs:
+      deviceId || linkId ? [{ label: areaLabel, to: `${areaPath}/${current}` }] : undefined,
   });
+
+  // On a narrow window the tabs scroll, and the one that is open has to be
+  // seen: again on the way back from a device or a link, when they are new.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bar.current?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current, deviceId, linkId]);
 
   if (deviceId) {
     return (
@@ -168,13 +182,28 @@ function Monitoring() {
     );
   }
 
+  if (linkId) {
+    return (
+      <RadioLinkPage
+        key={linkId}
+        id={linkId}
+        onBack={() => {
+          const next = new URLSearchParams(search);
+          next.delete('link');
+          setSearch(next);
+        }}
+      />
+    );
+  }
+
   // `!== false`, not `=== true`: a tab is left out only once the backend has
   // said the feature is absent, so neither tab flickers while `app.methods`
   // is still in flight.
   const tabs = TABS.filter(
     (entry) =>
       (entry.id !== 'insights' || hasInsights !== false) &&
-      (entry.id !== 'logs' || hasLogs !== false),
+      (entry.id !== 'logs' || hasLogs !== false) &&
+      (entry.id !== 'radio' || hasRadio !== false),
   ).map((entry) =>
     entry.id === 'alerts' && open > 0
       ? { ...entry, badge: <span className={styles.tabCount}>{formatCount(open)}</span> }
@@ -185,8 +214,9 @@ function Monitoring() {
     <Page>
       <StatusStrip status={status} devices={devices} summary={summary} />
 
-      <Toolbar>
+      <Toolbar ref={bar} className={styles.bar}>
         <Tabs
+          className={styles.tabs}
           id="monitoring"
           aria-label="Monitoring"
           tabs={tabs}
@@ -215,6 +245,7 @@ function Monitoring() {
         {current === 'health' && <HealthTab />}
         {current === 'interfaces' && <InterfacesTab />}
         {current === 'charts' && <ChartsTab />}
+        {current === 'radio' && <RadioTab />}
         {current === 'rules' && <RulesTab />}
         {current === 'insights' && <Insights />}
         {current === 'logs' && <Logs />}

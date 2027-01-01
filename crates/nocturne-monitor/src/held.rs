@@ -32,7 +32,7 @@ use crate::alerts::{self, AlertSpec, Late};
 use crate::checks::model::CheckKind;
 use crate::checks::store as checks;
 use crate::db::{channel_secret_id, collections::CHANNELS, collections::HELD};
-use crate::model::{Alert, Channel, Severity};
+use crate::model::{Alert, Channel, ChannelKind, Severity};
 use crate::notify::{self, Stage};
 use crate::poll;
 use crate::settings::MonitorSettings;
@@ -71,8 +71,11 @@ fn key(alert_id: &str, channel_id: &str) -> String {
 /// Whether nothing can be sent to a channel until the vault is opened.
 pub fn behind_the_lock(app: &App, channel: &Channel) -> AppResult<bool> {
     // Asked of the vault rather than of `has_secret`, which a channel saved
-    // before there was such a field does not have.
-    Ok(app.vault().is_locked() && app.vault().exists(&channel_secret_id(&channel.id))?)
+    // before there was such a field does not have. A screen needs no secret
+    // for its alarm, whatever an older build may have left under its id.
+    Ok(channel.kind != ChannelKind::Screen
+        && app.vault().is_locked()
+        && app.vault().exists(&channel_secret_id(&channel.id))?)
 }
 
 /// How many notices would be sent to each of these channels if the vault

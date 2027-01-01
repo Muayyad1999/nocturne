@@ -12,9 +12,10 @@ use tokio::net::{TcpListener, TcpStream};
 
 use super::notifications::{MINUTES, harness_with_a_channel, window};
 use crate::checks::model::CheckStatus;
-use crate::db::collections;
+use crate::db::{channel_secret_id, collections};
 use crate::held;
 use crate::model::{AlertState, DeviceRecord};
+use crate::notify::BUILTIN_SCREENS;
 use crate::scheduler;
 use crate::state::MonitorState;
 use crate::testing::{AgentData, AgentIf, Harness};
@@ -768,6 +769,54 @@ async fn a_test_of_a_channel_behind_the_lock_says_so_at_once() {
         the_channel(&harness).await["last_error"].is_null(),
         "nothing is written down against a channel nobody tried"
     );
+}
+
+#[tokio::test]
+async fn a_screen_rings_behind_the_lock_whatever_the_vault_has_under_its_id() {
+    // No method puts a secret there; taken for the channel's own, it would
+    // keep the one alarm that needs none waiting for the master password.
+    let harness = Harness::new().await;
+    harness
+        .app
+        .vault()
+        .put(
+            &channel_secret_id(BUILTIN_SCREENS),
+            "https://hooks.example.net/x",
+        )
+        .unwrap();
+    lock(&harness).await;
+    let alert = harness
+        .rpc(
+            "alerts.raise",
+            json!({"severity": "critical", "title": "Something", "dedup_key": "k1"}),
+        )
+        .await;
+    assert_eq!(alert["screens"], json!([BUILTIN_SCREENS]));
+    let channel = the_channel(&harness).await;
+    assert_eq!(channel["id"], BUILTIN_SCREENS);
+    assert_eq!(
+        (&channel["locked"], &channel["held"], &channel["refused"]),
+        (&json!(false), &json!(0), &Value::Null)
+    );
+    harness
+        .rpc("notify.channels.test", json!({"id": BUILTIN_SCREENS}))
+        .await;
+}
+
+#[tokio::test]
+async fn a_secret_that_cannot_be_read_is_said_of_its_channel_and_not_of_the_list() {
+    let (harness, _clock, _listener) = harness_with_a_channel().await;
+    harness
+        .app
+        .store()
+        .with(|conn| conn.execute("UPDATE secrets SET ciphertext = x'00'", []))
+        .unwrap();
+    let listed = harness.rpc("notify.channels.list", json!({})).await;
+    assert_eq!(listed.as_array().map(Vec::len), Some(2), "{listed}");
+    assert_eq!(listed[0]["locked"], false);
+    let why = listed[0]["refused"].as_str().expect("it says why");
+    assert!(why.contains("cannot be decrypted"), "{why}");
+    assert_eq!(listed[1]["refused"], Value::Null);
 }
 
 // ------------------------------------------------------------ the one alert
