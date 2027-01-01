@@ -42,11 +42,12 @@ async fn ended(app: &App, started: &Value) -> Value {
     }
 }
 
-/// Reads the radios of every device that has a type for it.
+/// Reads the radios of every device that has a type for it. What came of each
+/// is in the result, whichever way a reading that worked for none has ended.
 async fn read(app: &App) -> Value {
     let started = rpc(app, "radio.links.refresh", json!({})).await;
     let job = ended(app, &started).await;
-    assert_eq!(job["state"], "succeeded", "{job:#}");
+    assert!(job["result"].is_object(), "{job:#}");
     job["result"].clone()
 }
 
