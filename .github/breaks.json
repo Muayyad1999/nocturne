@@ -1,0 +1,23 @@
+[
+ {
+  "name": "four numbers in front say how deep",
+  "file": "crates/nocturne-cabling/src/read/outline.rs",
+  "old": "        && !lines.clone().all(begins_with_an_address);",
+  "new": "        && (lines.clone().count() > 1 || !lines.clone().all(begins_with_an_address));",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "a closet on a floor that was not read waits for an answer",
+  "file": "crates/nocturne-cabling/src/read/others.rs",
+  "old": "            None => Above::Stopped,",
+  "new": "            None => Above::Open,",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ },
+ {
+  "name": "one thing in several lines makes places of its fields",
+  "file": "crates/nocturne-cabling/src/read/whole.rs",
+  "old": "    fields.len() >= 2\n",
+  "new": "    fields.len() > grid.lines.len()\n",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ }
+]
