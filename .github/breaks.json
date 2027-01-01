@@ -1,0 +1,16 @@
+[
+ {
+  "name": "the socket is not told the time to live",
+  "file": "crates/nocturne-netprobe/src/ping/socket.rs",
+  "old": "Family::V4 => socket.set_ttl_v4(u32::from(ttl)),",
+  "new": "Family::V4 => socket.set_ttl_v4(u32::from(ttl).max(64)),",
+  "test": "sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" cargo test -p nocturne-netprobe --lib -- ping::socket"
+ },
+ {
+  "name": "the socket sends from any address",
+  "file": "crates/nocturne-netprobe/src/ping/socket.rs",
+  "old": ".bind(&SocketAddr::new(source, 0).into())",
+  "new": ".bind(&SocketAddr::new(if source.is_ipv4() { IpAddr::from([0, 0, 0, 0]) } else { source }, 0).into())",
+  "test": "sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" cargo test -p nocturne-netprobe --lib -- ping::socket"
+ }
+]
