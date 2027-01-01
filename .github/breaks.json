@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a firewall's refusal is asked about every time",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "if refused && self.knows(path, Instant::now()) {",
+  "new": "if !refused && self.knows(path, Instant::now()) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "only the English sentence of Windows is remembered",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "Err(ProbeError::Permission(_) | ProbeError::Unreachable(_)) if refused",
+  "new": "Err(ProbeError::Permission(_)) if refused",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "once is enough",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "const SURE: u32 = 2;",
+  "new": "const SURE: u32 = 1;",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "a time-out in between does not count",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "Ok(_) | Err(ProbeError::Timeout) => self.forget(echo)",
+  "new": "Ok(_) => self.forget(echo)",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "a reply that arrived is held back by an old refusal",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "matches!(unclear, ProbeError::Permission(_))",
+  "new": "matches!(unclear, ProbeError::Permission(_) | ProbeError::Protocol(_))",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "a refusal is remembered for ever",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "now.saturating_duration_since(self.last) < KEPT",
+  "new": "now.saturating_duration_since(self.last) < KEPT * 1000",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "it grows without a bound",
+  "file": "crates/nocturne-netprobe/src/ping/refused.rs",
+  "old": "if all.len() < MOST || all.contains_key(&path) {",
+  "new": "if all.len() < MOST * 9 || all.contains_key(&path) {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "an echo that gets out changes nothing",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "            Some(Ok(reply)) => {\n                refused.forget(echo);",
+  "new": "            Some(Ok(reply)) => {",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::refused"
+ },
+ {
+  "name": "no route is called a firewall",
+  "file": "crates/nocturne-netprobe/src/ping/route.rs",
+  "old": "    match way_out(echo.target, echo.source) {\n        Err(error) => error,\n        Ok(()) => {\n            ProbeError::from_network_io",
+  "new": "    match way_out(\"127.0.0.1\".parse().unwrap(), None) {\n        Err(error) => error,\n        Ok(()) => {\n            ProbeError::from_network_io",
+  "test": "cargo test -p nocturne-netprobe --lib -- ping::route"
+ },
+ {
+  "name": "what the kernel tells of the size is dropped",
+  "file": "crates/nocturne-netprobe/src/sys/linux.rs",
+  "old": "info: error.ee_info,",
+  "new": "info: error.ee_info.min(0),",
+  "test": "(command -v traceroute || sudo apt-get install -y -q traceroute) >/dev/null && sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" crates/nocturne-netprobe/tests/lab/run.sh"
+ },
+ {
+  "name": "an echo with a chosen time to live goes by the shared raw socket",
+  "file": "crates/nocturne-netprobe/src/ping/mod.rs",
+  "old": "if echo.ttl.is_none() && echo.source.is_none() {",
+  "new": "if echo.ttl.is_none() || echo.source.is_none() {",
+  "test": "(command -v traceroute || sudo apt-get install -y -q traceroute) >/dev/null && sudo -E env \"PATH=$PATH\" \"CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}\" crates/nocturne-netprobe/tests/lab/run.sh"
+ },
+ {
+  "name": "an address nothing could be sent to is silent",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "        if context.asks(candidate.address) {\n            found.say(",
+  "new": "        if candidate.address.is_ipv4() {\n            found.say(",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ }
+]
