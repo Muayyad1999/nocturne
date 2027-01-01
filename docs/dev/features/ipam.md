@@ -81,7 +81,7 @@ simulated device that names no lab is a network of its own.
 | Method | Params → Result |
 |---|---|
 | `ipam.prefixes` | `{site?, query?, parent_id?, flat?: false}` → `[PrefixRow]` as a containment tree in address order |
-| `ipam.prefix.get` | `{id, addresses?: true}` → `{prefix: PrefixRow, addresses: [Address], free_ranges: [{start, end, count, count_text}], free_child_prefixes: [cidr], grid, note, taken: [Taken], not_read: [NotRead], dhcp_not_read: [DhcpServed], coverage: [DeviceCoverage]}` — for a /24 or smaller (`grid_max_addresses`) the list is the whole block with unused ones as `free` (the classic grid, `grid: true`); larger prefixes list only known addresses |
+| `ipam.prefix.get` | `{id, addresses?: true}` → `{prefix: PrefixRow, addresses: [Address], free_ranges: [{start, end, count, count_text}], free_child_prefixes: [cidr], grid, note, taken: [Taken], not_read: [NotRead], dhcp_not_read: [DhcpServed], one_for_many: [{who: Holder, addresses, here}] (at most 8), coverage: [DeviceCoverage]}` — for a /24 or smaller (`grid_max_addresses`) the list is the whole block with unused ones as `free` (the classic grid, `grid: true`); larger prefixes list only known addresses |
 | `ipam.prefix.save` | `{id?, cidr?, name?, description?, site?, vlan_id?, role?, gateway?, dhcp?, tags?}` → `{prefix, warnings, created, adopted}`. Validates the CIDR (host bits set → `invalid` with the network in `details.corrected`), refuses exact duplicates within a site, warns (not refuses) on overlap that is not containment. Saving a discovered block adopts it |
 | `ipam.prefix.delete` | `{id}` → `{deleted, cidr, children_reparented, addresses_repointed}` |
 | `ipam.prefix.split` | `{id, new_len}` or `{id, sizes: [hosts..], p2p31?}` (VLSM), `dry_run?: false` → child prefixes created |
@@ -162,6 +162,10 @@ that, or after somebody else, it is a second stay.
 * What does not change is not written: an entry that is still there costs
   nothing at the next reading. The readings of each router are kept as runs,
   so that a time without readings can be told from a time without hosts.
+* A reading from the future was written while the computer's clock was ahead.
+  It says who is there and not since when, and what is on record with such a
+  time is brought back to before the next true reading, or the history would
+  stand still until that day is here.
 * Kept for 400 days (setting). A made-up ("private") MAC that was there for
   less than a day is kept for two: a phone that changes its MAC every visit
   would otherwise fill the table with holders nobody can ever name. What a
@@ -220,6 +224,11 @@ A MAC that answers for sixteen addresses or more in one router's table is a
 router or a firewall that answers for the hosts behind it (proxy ARP), whether
 it is in the inventory or not, and no holder of any of them. The same holds for
 a managed device with several addresses of its own that does not have this one.
+Somebody who pretends to be a whole network looks the same in every table, so
+it is not passed over in silence: `ipam.prefix.get` names each such MAC in
+`one_for_many`, with its maker or name, its port, for how many addresses it
+answers in that router's table and for how many of the block. Addresses it has
+itself do not count, so a router is not listed for its own.
 
 **A device entered twice** is one holder. Two entries of one network that share
 an address are one device when they report the same serial number **and** the

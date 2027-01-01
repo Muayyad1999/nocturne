@@ -463,6 +463,22 @@ pub struct DhcpServed {
     pub read_at: i64,
 }
 
+/// One MAC that answers for so many addresses that it is no holder of them.
+///
+/// A router or a firewall does that for the hosts behind it. So does a machine
+/// that pretends to be all of them, and from the tables alone nobody can tell
+/// the two apart: that is why it is shown.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OneForMany {
+    /// Who it is, as far as it is known. The times are those of one of the
+    /// addresses.
+    pub who: Holder,
+    /// For how many addresses it answers in the table of that router, and for
+    /// how many of this block.
+    pub addresses: u32,
+    pub here: u32,
+}
+
 /// The lab a namespace belongs to, by its name.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LabName {

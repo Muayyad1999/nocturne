@@ -37,6 +37,7 @@ import { dhcpText, rangeText } from './addresses';
 import { AddressGrid } from './AddressGrid';
 import { devicePath } from './HolderCard';
 import { DhcpNotRead, NotRead } from './NotRead';
+import { OneForMany } from './OneForMany';
 import styles from './PrefixPanel.module.css';
 import {
   claimedText,
@@ -223,6 +224,7 @@ export function PrefixPanel({
 
       <Panel title="Addresses" padding="md" actions={<AddRecord onAddRecord={onAddRecord} />}>
         <DhcpNotRead rows={detail.dhcp_not_read} />
+        <OneForMany rows={detail.one_for_many} inLab={isLab} />
         <AddressGrid
           detail={detail}
           selected={selectedAddress}

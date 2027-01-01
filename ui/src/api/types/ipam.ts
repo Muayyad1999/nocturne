@@ -332,6 +332,15 @@ export interface DhcpServed {
   read_at: number;
 }
 
+/** One MAC that answers for so many addresses that it is no holder of them. */
+export interface OneForMany {
+  /** Who it is. The times are those of one of the addresses. */
+  who: Holder;
+  /** For how many addresses in one router's table, and for how many of the block. */
+  addresses: number;
+  here: number;
+}
+
 /** A record and the network disagreeing about one field of one address. */
 export interface Disagreement {
   /** `device`, `interface` or `mac`. */
@@ -527,6 +536,7 @@ export interface PrefixDetail {
   not_read: NotRead[];
   /** The networks in here with DHCP: their leases are in no table that is read. */
   dhcp_not_read: DhcpServed[];
+  one_for_many: OneForMany[];
   /** The devices that could have seen anything in this block. */
   coverage: DeviceCoverage[];
 }

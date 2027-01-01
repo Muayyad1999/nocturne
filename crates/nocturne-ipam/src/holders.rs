@@ -507,6 +507,53 @@ fn still_there(
     Ok(somebody.is_none().then_some(id))
 }
 
+/// Bring what is said to have happened later than now back to `latest`, in one
+/// table of one device or, without `of`, in all there are.
+///
+/// A computer whose clock was ahead for a while (an empty battery, a wrong
+/// date) writes readings of next year. Every true one would come before them
+/// and be passed over as an old one, and nobody would be seen to come or go
+/// until that year is here. All that is known of such a reading is that it was
+/// before the true one that followed it.
+pub fn settle_the_clock(
+    store: &Store,
+    of: Option<(&str, ObservationKind)>,
+    latest: i64,
+    now: i64,
+) -> AppResult<()> {
+    let (device_id, kind) = of.map(|(id, kind)| (id, kind.as_str())).unzip();
+    let ahead: bool = store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM ipam_look
+              WHERE to_at > ?1 AND (?2 IS NULL OR device_id = ?2 AND kind = ?3))",
+        )?
+        .query_row(params![now, device_id, kind], |row| row.get(0))
+    })?;
+    if !ahead {
+        return Ok(());
+    }
+    store.transaction(|tx| {
+        tx.execute(
+            "UPDATE ipam_look SET from_at = MIN(from_at, ?4), to_at = ?4
+              WHERE to_at > ?1 AND (?2 IS NULL OR device_id = ?2 AND kind = ?3)",
+            params![now, device_id, kind, latest],
+        )?;
+        // A time that is not known stays unknown: the smaller of it and
+        // another is no time either.
+        tx.execute(
+            "UPDATE ipam_holder
+                SET first_seen = MIN(first_seen, ?4), last_seen = MIN(last_seen, ?4),
+                    until = MIN(until, ?4), absent_at = MIN(absent_at, ?4)
+              WHERE MAX(first_seen, COALESCE(last_seen, 0), COALESCE(until, 0),
+                        COALESCE(absent_at, 0)) > ?1
+                AND watch IN (SELECT id FROM ipam_watch
+                               WHERE ?2 IS NULL OR device_id = ?2 AND kind = ?3)",
+            params![now, device_id, kind, latest],
+        )?;
+        Ok(())
+    })
+}
+
 /// A device has left the inventory: nobody reads its tables any more. What
 /// they said stays, with the time they were last read and no word on when it
 /// ended.
@@ -879,6 +926,56 @@ pub fn answers_for(store: &Store, scope: &str, mac: &str, family: u8) -> AppResu
                  GROUP BY w.device_id)",
         )?
         .query_row(params![mac, scope, family], |row| row.get(0))
+    })
+}
+
+/// One MAC that answers for many addresses in the newest table of one router.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crowd {
+    /// One of the addresses it answers for in the block that was asked about.
+    pub stay: Stay,
+    /// How many there are in that router's table, and in the block.
+    pub addresses: u32,
+    pub here: u32,
+}
+
+/// The MACs that answer for at least `a_crowd` addresses that are not their
+/// own, and for one in this block: the largest first, each in the table that
+/// shows it with the most.
+pub fn crowds_in(store: &Store, scope: &str, block: &Net, a_crowd: u32) -> AppResult<Vec<Crowd>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT COUNT(DISTINCT h.ip_key) AS n,
+                    COUNT(DISTINCT CASE WHEN h.ip_key BETWEEN ?3 AND ?4 THEN h.ip_key END) AS here,
+                    MIN(CASE WHEN h.ip_key BETWEEN ?3 AND ?4 THEN h.id END)
+               FROM ipam_holder h JOIN ipam_watch w ON w.id = h.watch
+              WHERE h.last_seen IS NULL AND h.family = ?2 AND h.mac != ''
+                AND w.kind = 'arp' AND w.scope = ?1
+                AND NOT EXISTS (
+                    SELECT 1 FROM ipam_holder o JOIN ipam_watch v ON v.id = o.watch
+                     WHERE o.mac = h.mac AND o.family = h.family AND o.ip_key = h.ip_key
+                       AND o.last_seen IS NULL AND v.kind = 'interface' AND v.scope = w.scope)
+              GROUP BY h.mac, w.device_id HAVING n >= ?5 AND here > 0
+              ORDER BY n DESC, h.mac",
+        )?;
+        let rows = statement.query_map(
+            params![scope, block.family, block.key(), block.last_key(), a_crowd],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        let found: Vec<(u32, u32, i64)> = rows.collect::<rusqlite::Result<_>>()?;
+        let mut one = conn.prepare_cached(&format!("{STAY} WHERE h.id = ?1"))?;
+        let mut crowds: Vec<Crowd> = Vec::new();
+        for (addresses, here, id) in found {
+            let stay = one.query_row(params![id], stay_of)?;
+            if !crowds.iter().any(|known| known.stay.mac == stay.mac) {
+                crowds.push(Crowd {
+                    stay,
+                    addresses,
+                    here,
+                });
+            }
+        }
+        Ok(crowds)
     })
 }
 

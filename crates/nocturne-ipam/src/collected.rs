@@ -217,13 +217,14 @@ fn from_arp(
     if is_uninteresting(address.family, address.value) {
         return None;
     }
-    if entry.mac.trim().is_empty() {
-        // An entry nothing answered on is not a sighting.
-        return None;
-    }
+    // An entry nothing answered on is not a sighting, however a table says so:
+    // with nothing, with a word (`Incomplete`) or with zeros. Nor is the MAC
+    // of a group of machines (broadcast, multicast) anybody's. Each of them
+    // would be the second holder of an address that has one.
     let mac = nocturne_tools::mac::info(&entry.mac)
-        .map(|info| info.colon)
-        .unwrap_or_else(|_| entry.mac.clone());
+        .ok()
+        .filter(|mac| !mac.is_multicast && mac.bare != "000000000000")?
+        .colon;
     let age = age_of(&entry.age);
     Some(Observation {
         ip: address.text,
@@ -507,7 +508,23 @@ mod tests {
             interface: "Vlan10".into(),
             age: "-".into(),
         };
-        assert!(from_arp(&device(), &incomplete, 1, "cli").is_none());
+        for no_answer in [
+            "",
+            "Incomplete",
+            "(incomplete)",
+            "0000.0000.0000",
+            "ff:ff:ff:ff:ff:ff",
+            "0100.5e00.0001",
+        ] {
+            let entry = ArpEntry {
+                mac: no_answer.into(),
+                ..incomplete.clone()
+            };
+            assert!(
+                from_arp(&device(), &entry, 1, "cli").is_none(),
+                "{no_answer:?}"
+            );
+        }
         let answered = ArpEntry {
             mac: "0000.0c12.3456".into(),
             ..incomplete

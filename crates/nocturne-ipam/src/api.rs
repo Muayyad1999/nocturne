@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::addresses::{Reservation, Wanted};
-use crate::model::{Address, Conflict, DhcpServed, PrefixRow, Settings, Source, Taken, VlanRow};
+use crate::model::{
+    Address, Conflict, DhcpServed, OneForMany, PrefixRow, Settings, Source, Taken, VlanRow,
+};
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry, PrefixInput, SplitRequest};
 use crate::sync::SyncResult;
@@ -272,6 +274,9 @@ struct PrefixDetail {
     /// The networks in here a router hands out addresses in, whose leases are
     /// not read.
     dhcp_not_read: Vec<DhcpServed>,
+    /// The MACs that answer for so many addresses that they count as no
+    /// holder of any of them.
+    one_for_many: Vec<OneForMany>,
     /// The devices that could have seen anything in this block, and when they
     /// were last read.
     coverage: Vec<collected::DeviceCoverage>,
@@ -377,6 +382,27 @@ pub fn tell_sync(app: &App, result: &SyncResult) {
         );
     }
     changed(app, &["addresses", "prefixes", "vlans", "conflicts"]);
+}
+
+/// How many of them a block names, the largest first.
+const MOST_FOR_MANY: usize = 8;
+
+/// The MACs that answer for many addresses of a block, and where they are.
+async fn one_for_many(app: &App, entry: &Entry) -> AppResult<Vec<OneForMany>> {
+    let crowds = holders::crowds_in(app.store(), &entry.scope, &entry.net, conflicts::A_CROWD)?;
+    let deadline = Instant::now() + PORTS_AT_MOST;
+    let mut found = Vec::new();
+    for crowd in crowds.iter().take(MOST_FOR_MANY) {
+        let mut who = identity::holder(app.store(), &crowd.stay)?;
+        let holder = std::slice::from_mut(&mut who);
+        identity::find_ports(app, &entry.scope, holder, Some(deadline)).await;
+        found.push(OneForMany {
+            who,
+            addresses: crowd.addresses,
+            here: crowd.here,
+        });
+    }
+    Ok(found)
 }
 
 /// Look for the switch ports of the holders in some conflicts.
@@ -568,6 +594,7 @@ pub fn init(builder: &mut AppBuilder) {
                 taken: claims.list(),
                 not_read: taken::missing(&app, &addresses::devices_in(&app, entry)?)?,
                 dhcp_not_read: taken::dhcp_served(app.store(), &entry.scope, &entry.net)?,
+                one_for_many: one_for_many(&app, entry).await?,
                 coverage,
             })
         },

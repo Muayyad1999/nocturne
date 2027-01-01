@@ -158,7 +158,7 @@ pub struct Case<'a> {
 /// So many addresses in one table with one MAC are not one host's own: a
 /// router or a firewall answers for the hosts behind it. A server with a
 /// handful of addresses stays below it, and can have a conflict.
-const A_CROWD: u32 = 16;
+pub const A_CROWD: u32 = 16;
 
 /// The entries of the inventory that are one device, by what it says of itself.
 ///

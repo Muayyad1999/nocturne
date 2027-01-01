@@ -10,7 +10,8 @@ mod common;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use common::network::{DAY, HOUR, Network, minutes_ago, says_an_epoch};
+use common::network::{DAY, HOUR, LAB, Network, minutes_ago, says_an_epoch};
+use nocturne_drivers::model::Kind;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -1237,5 +1238,154 @@ async fn before_anybody_is_kept_is_not_a_time_when_nobody_had_it() {
     assert!(
         detail.contains("keep_holders_days") && detail.contains("19 days"),
         "of everybody, and not only of phones: {detail}"
+    );
+}
+
+/// The battery of the computer's clock was empty, and for a day it was a year
+/// ahead. What was written then must not stand in the way of what is true.
+#[tokio::test]
+async fn a_clock_that_was_a_year_ahead_does_not_stop_the_history() {
+    let network = the_hand_over().await;
+    // What that day left behind: readings and holders of next year, the marks
+    // of a tidying-up that thought it was next year, and its last table.
+    network
+        .app
+        .store()
+        .transaction(|tx| {
+            for (table, columns) in [
+                ("ipam_look", ["to_at", "from_at"].as_slice()),
+                (
+                    "ipam_holder",
+                    &["first_seen", "last_seen", "until", "absent_at"],
+                ),
+            ] {
+                for column in columns {
+                    tx.execute(
+                        &format!("UPDATE {table} SET {column} = {column} + ?1"),
+                        [365 * DAY],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .expect("the store");
+    let next_year = minutes_ago(0) + 365 * DAY;
+    for mark in ["ipam.holders.forgotten", "ipam.holders.private_pass"] {
+        let value = if mark.ends_with("pass") {
+            json!([next_year, next_year])
+        } else {
+            json!(next_year)
+        };
+        network.app.store().kv_set(mark, &value).expect("the store");
+    }
+    network
+        .arp("DS1", next_year, &[(ADDRESS, READER, "0")])
+        .await;
+
+    // The clock is right again, and somebody else has the address.
+    network
+        .arp("DS1", minutes_ago(3), &[(ADDRESS, THIRD, "0")])
+        .await;
+    network.arp("DS1", minutes_ago(1), &[]).await;
+    let asked = json!({"address": ADDRESS, "at": minutes_ago(2)});
+    let history = network.ok("ipam.address.history", asked).await;
+    let told = holders(&history);
+    assert_eq!(
+        told.iter()
+            .map(|(mac, _, _, until, current)| (mac.as_str(), until.is_some(), *current))
+            .collect::<Vec<_>>(),
+        [
+            (THIRD, true, false),
+            (READER, true, false),
+            (LAPTOP, true, false)
+        ],
+        "{history:#}"
+    );
+    assert_eq!((told[0].1, told[0].2), (minutes_ago(3), minutes_ago(3)));
+    let now = nocturne_app::util::now_ms();
+    for (mac, first, last, until, _) in &told {
+        assert!(
+            *first <= now && *last <= now && until.is_none_or(|until| until <= now),
+            "{mac} is of a time that has not come: {history:#}"
+        );
+    }
+
+    // Or "nobody had it" would be "not kept" for a year.
+    for mark in ["ipam.holders.forgotten", "ipam.holders.private_pass"] {
+        let value: Option<Value> = network.app.store().kv_get(mark).expect("the store");
+        let until = value
+            .as_ref()
+            .map(|value| &value[0])
+            .and_then(Value::as_i64);
+        let until = until.or(value.as_ref().and_then(Value::as_i64));
+        assert!(until.is_some_and(|until| until <= now), "{mark}: {value:?}");
+    }
+}
+
+/// Whoever answers for a whole network is no holder of any of it. That is a
+/// firewall, or somebody who pretends to be everybody: the block says so.
+#[tokio::test]
+async fn a_block_names_the_mac_that_answers_for_many_of_its_addresses() {
+    let mut network = Network::with(&["DS1", "CORE"]).await;
+    network.add("VDS1", Some(LAB)).await;
+    let save = json!({"cidr": "10.10.10.0/24", "name": "Cameras"});
+    let block = network.ok("ipam.prefix.save", save).await["prefix"]["id"].clone();
+    let save = json!({"cidr": "10.10.20.0/24", "name": "Offices"});
+    let elsewhere = network.ok("ipam.prefix.save", save).await["prefix"]["id"].clone();
+    let addresses: Vec<String> = (1..=15)
+        .map(|last| format!("10.10.10.{last}"))
+        .chain(["10.10.30.1".into(), "10.10.30.2".into()])
+        .collect();
+    let table = |mac: &'static str, count: usize| -> Vec<(&str, &str, &str)> {
+        let rows = addresses.iter().take(count);
+        rows.map(|ip| (ip.as_str(), mac, "0")).collect()
+    };
+    let named = async |id: &Value| {
+        let detail = network.ok("ipam.prefix.get", json!({"id": id})).await;
+        detail["one_for_many"].as_array().expect("a list").clone()
+    };
+
+    // Fifteen can still be a server with many addresses.
+    network
+        .arp("DS1", minutes_ago(20), &table(READER, 15))
+        .await;
+    assert_eq!(named(&block).await, Vec::<Value>::new());
+
+    network
+        .arp("DS1", minutes_ago(10), &table(READER, 17))
+        .await;
+    // The same in a lab is a lab's affair.
+    network.arp("VDS1", minutes_ago(9), &table(THIRD, 17)).await;
+    let found = named(&block).await;
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["who"]["mac"], READER);
+    assert_eq!(found[0]["who"]["vendor"], "Intel Corporate");
+    assert_eq!(
+        (&found[0]["addresses"], &found[0]["here"]),
+        (&json!(17), &json!(15)),
+        "of the table, and of this block"
+    );
+    assert_eq!(found[0]["who"]["seen_by"][0]["device"], "DS1");
+    assert_eq!(named(&elsewhere).await, Vec::<Value>::new());
+
+    // A router has its own addresses in its table, all with its own MAC. It
+    // answers for itself there and for nobody else.
+    let own: Vec<(String, String)> = (1..=17)
+        .map(|vlan| (format!("Vlan{vlan}"), format!("10.10.10.{vlan}/24")))
+        .collect();
+    let rows: Vec<Value> = own
+        .iter()
+        .map(|(name, cidr)| json!({"name": name, "mac": THIRD, "ipv4": [cidr], "admin_up": true, "oper_up": true}))
+        .collect();
+    network.store("CORE", Kind::Interfaces, minutes_ago(8), rows);
+    let entries: Vec<(&str, &str, &str)> = own
+        .iter()
+        .map(|(_, cidr)| (cidr.trim_end_matches("/24"), THIRD, "-"))
+        .collect();
+    network.arp("CORE", minutes_ago(7), &entries).await;
+    let found = named(&block).await;
+    assert!(
+        found.iter().all(|one| one["who"]["mac"] != THIRD),
+        "{found:#?}"
     );
 }

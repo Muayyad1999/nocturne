@@ -649,6 +649,78 @@ async fn two_people_who_reserve_at_one_moment_get_two_addresses() {
     assert_eq!(given.len(), 16, "one each: {given:?}");
 }
 
+/// A sync, a reservation, a block and a conflict each wait for one another in
+/// some place. Whoever waits twice, or in another order, waits for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everything_at_one_moment_comes_to_an_end() {
+    let network = Network::with(&["DS1", "DS2"]).await;
+    let cameras = documented(
+        &network.app,
+        json!({"cidr": "10.1.10.0/24", "name": "Cameras"}),
+    )
+    .await;
+    // One address on two routers: a conflict to put aside.
+    for name in ["DS1", "DS2"] {
+        network
+            .configured(name, minutes_ago(5), &[("Vlan10", "10.1.10.1/24")])
+            .await;
+    }
+    let quarrel = network.ok("ipam.conflicts", json!({})).await[0]["id"].clone();
+    assert!(quarrel.is_string());
+    let calls: Vec<(&str, Value)> = (0..12)
+        .flat_map(|round| {
+            [
+                ("ipam.sync", json!({})),
+                (
+                    "ipam.address.reserve",
+                    json!({"prefix_id": cameras, "count": 2}),
+                ),
+                (
+                    "ipam.prefix.save",
+                    json!({"cidr": format!("10.2.{round}.0/24"), "name": "Office"}),
+                ),
+                ("ipam.conflict.dismiss", json!({"id": quarrel})),
+                ("ipam.conflict.reopen", json!({"id": quarrel})),
+                ("ipam.prefix.get", json!({"id": cameras})),
+                ("ipam.learn", json!({"dry_run": false})),
+            ]
+        })
+        .collect();
+    let together = std::sync::Arc::new(tokio::sync::Barrier::new(calls.len()));
+    let running: Vec<_> = calls
+        .into_iter()
+        .map(|(method, params)| {
+            let (app, together) = (network.app.clone(), together.clone());
+            tokio::spawn(async move {
+                together.wait().await;
+                let answer = app.rpc(method, params).await;
+                (method, answer.map_err(|err| err.code))
+            })
+        })
+        .collect();
+    let all = async {
+        let mut given = std::collections::BTreeSet::new();
+        for call in running {
+            let (method, answer) = call.await.expect("nobody panics");
+            match (method, answer) {
+                ("ipam.address.reserve", Ok(answer)) => {
+                    for ip in each(&answer["addresses"], "ip") {
+                        assert!(given.insert(ip.clone()), "{ip} was given twice");
+                    }
+                }
+                // Put aside before, or taken up before: somebody was faster.
+                ("ipam.conflict.dismiss" | "ipam.conflict.reopen", _) | (_, Ok(_)) => {}
+                (method, Err(code)) => panic!("{method}: {code}"),
+            }
+        }
+        given.len()
+    };
+    let given = tokio::time::timeout(std::time::Duration::from_secs(60), all)
+        .await
+        .expect("nobody waits for ever");
+    assert_eq!(given, 24);
+}
+
 // ----------------------------------------------------------- labs that go
 
 /// The labs there are, for `labs.list` of the neighbour that keeps them.

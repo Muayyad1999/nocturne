@@ -106,7 +106,7 @@ impl Network {
     }
 
     /// Store a table as the collection that read it at `at` would have.
-    fn store(&self, name: &str, kind: Kind, at: i64, rows: Vec<Value>) {
+    pub fn store(&self, name: &str, kind: Kind, at: i64, rows: Vec<Value>) {
         let (store, id) = (self.app.store(), self.id(name));
         let (newest, before) = (
             format!("collected.{}", kind.as_str()),

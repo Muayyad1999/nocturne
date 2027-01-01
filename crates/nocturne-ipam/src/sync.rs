@@ -177,8 +177,9 @@ pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<
 }
 
 fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<SyncResult> {
-    let now = now_ms();
     let harvest = collected::harvest(app, device_ids)?;
+    // After the harvest: a table that has just been read is not from the future.
+    let now = now_ms();
     let tables = || {
         harvest
             .coverage
@@ -227,6 +228,8 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
             goes_on_from = goes_on_from.into_iter().chain(before).min();
         }
     }
+    // The devices whose tables are not here any more.
+    holders::settle_the_clock(app.store(), None, now, now)?;
     db::mark_left_over(app.store())?;
     let floor = prefixes::arp_floor(settings, now);
     result.addresses_aged_out = count_of(db::prune_stale_arp(app.store(), floor)?);
@@ -303,8 +306,14 @@ fn work_in(
         device: &device.device,
         scope: &device.scope,
     };
+    // A table of a time that is not here yet was read while the clock was
+    // wrong. Nobody knows when, so it says who is there and not since when.
+    let is_true = at <= result.at;
+    let table = Some((device.device_id.as_str(), kind));
+    let latest = if is_true { at - 1 } else { result.at };
+    holders::settle_the_clock(store, table, latest, result.at)?;
     let worked_through = holders::newest_reading_of(store, &device.device_id, kind)?;
-    let is_new = worked_through.is_none_or(|newest| newest < at);
+    let is_new = is_true && worked_through.is_none_or(|newest| newest < at);
     if is_new {
         // The table before this one, when it was never worked through: two
         // collections close together, or an application that was closed on
@@ -357,6 +366,7 @@ fn work_in(
                 .map(|(id, earlier)| {
                     let mut earlier = earlier.clone();
                     earlier.current = false;
+                    earlier.last_seen = earlier.last_seen.min(result.at);
                     (id.clone(), earlier)
                 })
                 .collect();
@@ -390,6 +400,12 @@ fn forget_old_holders(
     let days = |days: u32| now - i64::from(days) * DAY_MS;
     let private_floor = days(settings.keep_private_days);
     let (since, all_at): (i64, i64) = store.kv_get(PRIVATE_PASS)?.unwrap_or_default();
+    // A clock that was ahead has struck off everybody until now, and not
+    // those who are still to come.
+    let (since, forgotten) = (
+        since.min(now),
+        forgotten_before(app)?.unwrap_or_default().min(now),
+    );
     // Each pass looks at what has come of age since the last one, and at what
     // ended in the past just now: a router that was not read for a week still
     // had everybody of that day open. Once a day everything is looked at,
@@ -410,7 +426,7 @@ fn forget_old_holders(
     )?;
     store.kv_set(
         ALL_FORGOTTEN,
-        &days(settings.keep_holders_days).max(forgotten_before(app)?.unwrap_or(0)),
+        &days(settings.keep_holders_days).max(forgotten),
     )?;
     // Who was struck off does not come back when somebody has them kept for
     // longer from today on, so the mark only ever moves forward.
