@@ -37,6 +37,9 @@ Contents:
 | `collect` | Fill the common model: interfaces, neighbours, VLANs, MAC table, ARP, routes, health, inventory, per-class QoS statistics, radios and their peers |
 | `snmp` | Read CPU, memory and temperature without a login |
 
+A camera or a recorder has no command line, and its file has other blocks:
+see [the last chapter](#cameras-and-recorders-a-make-is-a-file).
+
 Everything is optional. A profile with nothing but a prompt and a read-only
 list already gives you a usable terminal with a safety net; you can add the
 collectors later.
@@ -1232,8 +1235,8 @@ request says which.
 
 **What works today:** the files are loaded and checked, their requests are
 written and the answers read, here and in the tests. The part that opens the
-connection to a camera is not in Nocturne yet; until it is, a device with such
-a type is listed and nothing is asked.
+connection to a camera is not in Nocturne yet; until it is, such a
+device is an address with a type, and no request of its file is sent.
 
 You write a twelfth without a line of Rust: 50 to 200 lines of YAML. What you
 get for it:
@@ -1877,7 +1880,7 @@ What the caller tells with a use, for `{num:…}` and `args`: `move` `pan`, `til
 The words of `codes`: for `move` `left`, `right`, `up`, `down`, `up_left`,
 `up_right`, `down_left`, `down_right`, `nearer`, `wider`; for `focus` `near`, `far`;
 for `iris` `open`, `close`, each also with `_stop`; for what is switched `start` and
-`stop`.
+`stop`; for `stop` `move`, `nearer`, `wider`; for `key_picture` `main`, `light`, `third`.
 
 Of the standard a file may name these, and the loader says what each one sets:
 `GetServices`, `GetDeviceInformation`, `GetSystemDateAndTime`, `GetHostname`,
