@@ -32,6 +32,7 @@ import type {
   AddressDetail,
   AddressHistory,
   AddressInput,
+  ClockMoved,
   Conflict,
   DeletedAddress,
   DeletedPrefix,
@@ -441,6 +442,21 @@ export function useReopenConflict() {
   return useRpcMutation<{ reopened: boolean }, { id: string }>('ipam.conflict.reopen', {
     invalidates: ['ipam.'],
     errorToast: 'It could not be taken up again',
+  });
+}
+
+/** "The clock is right now: the later times were wrong." */
+export function useConfirmClock() {
+  return useRpcMutation<ClockMoved, void>('ipam.clock.confirm', {
+    invalidates: ['ipam.'],
+    errorToast: 'The times were not moved',
+  });
+}
+
+export function useUndoClock() {
+  return useRpcMutation<ClockMoved, void>('ipam.clock.undo', {
+    invalidates: ['ipam.'],
+    errorToast: 'It could not be taken back',
   });
 }
 

@@ -79,7 +79,9 @@ import {
   useCanPing,
   useConflicts,
   useDeleteAddress,
+  useConfirmClock,
   useDeletePrefix,
+  useUndoClock,
   useDeleteVlan,
   useDevices,
   useDismissConflict,
@@ -115,6 +117,7 @@ import { PrefixTree, treeEmptyText } from './PrefixTree';
 import { PutAsideDialog } from './PutAsideDialog';
 import { asideText } from './put-aside';
 import { Reconcile } from './Reconcile';
+import { ClockStrip } from './ClockStrip';
 import { RereadStrip } from './RereadStrip';
 import { tablesText } from './reread';
 import { SearchPanel } from './SearchPanel';
@@ -265,6 +268,8 @@ function Ipam() {
 
   const savePrefix = useSavePrefix();
   const deletePrefix = useDeletePrefix();
+  const confirmClock = useConfirmClock();
+  const undoClock = useUndoClock();
   const splitPrefix = useSplitPrefix();
   const saveAddress = useSaveAddress();
   const reserveAddress = useReserveAddress();
@@ -772,6 +777,13 @@ function Ipam() {
   return (
     <Page flush>
       {toolbar}
+      <ClockStrip
+        doubt={summary.data?.clock}
+        moved={summary.data?.clock_moved}
+        busy={confirmClock.isPending || undoClock.isPending}
+        onConfirm={() => confirmClock.mutate()}
+        onUndo={() => undoClock.mutate()}
+      />
       <RereadStrip reading={reread} />
       {tabs}
 

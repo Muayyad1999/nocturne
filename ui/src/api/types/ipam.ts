@@ -848,6 +848,8 @@ export interface SyncParams {
 
 export interface SyncResult {
   at: number;
+  /** Why the clock is not believed, when it is not: nothing was added to the history then. */
+  clock?: ClockDoubt;
   /** Tables that had not been worked through before; 0 = nothing here is news. */
   tables_new: number;
   /** When the oldest and the newest of the tables were read from their devices. */
@@ -1172,6 +1174,37 @@ export interface Summary {
   /** Everything above is only as complete as this. */
   devices_never_collected: number;
   devices_total: number;
+  /** Why the clock of the computer Nocturne runs on is not believed, when it is not. */
+  clock?: ClockDoubt;
+  /** What was moved because somebody said the clock is right, while it can be taken back. */
+  clock_moved?: ClockMoved;
+}
+
+/**
+ * The clock says a time before this version was made, or more than a day
+ * before the newest reading on record. Nothing is added to the history, moved
+ * in it or struck off until it is right.
+ */
+export interface ClockDoubt {
+  /** The time it says it is. */
+  says: number;
+  /** The newest reading on record; null when there is none. */
+  on_record: number | null;
+  /** The clock may be right and the later times wrong: `ipam.clock.confirm` says so. */
+  can_confirm: boolean;
+  /** One sentence, with both days in it. */
+  detail: string;
+}
+
+/** The later times on record were moved to before `at`, as far apart as they were. */
+export interface ClockMoved {
+  at: number;
+  /** How far back the newest of it went. */
+  by_ms: number;
+  /** Stays whose times changed, and runs of readings. */
+  holders: number;
+  readings: number;
+  detail: string;
 }
 
 // ---------------------------------------------------------------- methods
@@ -1201,6 +1234,8 @@ export interface Summary {
  * | `ipam.conflicts` | {@link ConflictsParams} | {@link Conflict}[] |
  * | `ipam.conflict.dismiss` | {@link DismissConflictParams} | {@link Conflict} |
  * | `ipam.conflict.reopen` | `{id: string}` | `{reopened: boolean}` |
+ * | `ipam.clock.confirm` | | {@link ClockMoved} |
+ * | `ipam.clock.undo` | | {@link ClockMoved} |
  * | `ipam.vlans` | {@link VlansParams} | {@link VlanRow}[] |
  * | `ipam.vlan.save` | {@link VlanInput} | {@link VlanRow} |
  * | `ipam.vlan.delete` | `{id: string}` | {@link DeletedVlan} |
