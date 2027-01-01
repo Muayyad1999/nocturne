@@ -19,12 +19,12 @@
  * one new row in it.
  */
 
-import type { Job } from "@/api/types/core";
-import type { Found, Scan, ScanKind, ScanState } from "@/api/types/discovery";
-import type { StatusTone } from "@/design/tone";
-import { formatCount, plural } from "@/lib/format";
-import { compareIp } from "@/lib/net";
-import { findKey } from "./reading";
+import type { Job } from '@/api/types/core';
+import type { Found, Scan, ScanKind, ScanState } from '@/api/types/discovery';
+import type { StatusTone } from '@/design/tone';
+import { formatCount, plural } from '@/lib/format';
+import { compareIp } from '@/lib/net';
+import { findKey } from './reading';
 
 /**
  * The finds to show: the last read, plus what has streamed in since that the
@@ -32,10 +32,7 @@ import { findKey } from "./reading";
  * because a read has been checked against the inventory and the ignore list
  * as they are now.
  */
-export function mergeFinds(
-  read: readonly Found[],
-  streamed: readonly Found[],
-): Found[] {
+export function mergeFinds(read: readonly Found[], streamed: readonly Found[]): Found[] {
   const byKey = new Map<string, Found>();
   for (const host of streamed) byKey.set(findKey(host), host);
   for (const host of read) byKey.set(findKey(host), host);
@@ -47,10 +44,7 @@ export function mergeFinds(
  * the first of a burst at once, and all that ask while it is held back
  * together when the time is over. The last of a burst always counts.
  */
-export function paced(
-  run: () => void,
-  every: number,
-): { ask: () => void; stop: () => void } {
+export function paced(run: () => void, every: number): { ask: () => void; stop: () => void } {
   let earliest = 0;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   const go = () => {
@@ -75,22 +69,22 @@ export function paced(
 // ------------------------------------------------------------------ state
 
 export const STATE_LABEL: Record<ScanState, string> = {
-  running: "Running",
-  finished: "Finished",
-  cancelled: "Stopped",
-  failed: "Failed",
+  running: 'Running',
+  finished: 'Finished',
+  cancelled: 'Stopped',
+  failed: 'Failed',
 };
 
 export const STATE_TONE: Record<ScanState, StatusTone> = {
-  running: "info",
-  finished: "ok",
-  cancelled: "idle",
-  failed: "crit",
+  running: 'info',
+  finished: 'ok',
+  cancelled: 'idle',
+  failed: 'crit',
 };
 
 export const KIND_LABEL: Record<ScanKind, string> = {
-  sweep: "Sweep",
-  crawl: "Crawl",
+  sweep: 'Sweep',
+  crawl: 'Crawl',
 };
 
 /** The engine writes `state` as a string; anything it adds later reads as itself. */
@@ -99,7 +93,7 @@ export function stateLabel(state: string): string {
 }
 
 export function stateTone(state: string): StatusTone {
-  return (STATE_TONE as Record<string, StatusTone>)[state] ?? "idle";
+  return (STATE_TONE as Record<string, StatusTone>)[state] ?? 'idle';
 }
 
 export function kindLabel(kind: string): string {
@@ -117,9 +111,7 @@ export interface Progress {
 }
 
 /** Progress of a running scan: the job's, since the scan record is written at the end. */
-export function progressOf(
-  job: Pick<Job, "done" | "total" | "message"> | undefined,
-): Progress | null {
+export function progressOf(job: Pick<Job, 'done' | 'total' | 'message'> | undefined): Progress | null {
   if (!job) return null;
   return { done: job.done, total: job.total, message: job.message };
 }
@@ -130,14 +122,14 @@ export function progressOf(
  * far", because the total grows as the crawl meets more devices to read.
  */
 export function progressLine(kind: string, progress: Progress): string {
-  if (kind === "crawl") {
+  if (kind === 'crawl') {
     return progress.total > 0
-      ? `${formatCount(progress.done)} of ${plural(progress.total, "device")} asked so far`
-      : "Reading the first devices";
+      ? `${formatCount(progress.done)} of ${plural(progress.total, 'device')} asked so far`
+      : 'Reading the first devices';
   }
   return progress.total > 0
-    ? `${formatCount(progress.done)} of ${plural(progress.total, "address", "addresses")} probed`
-    : "Starting";
+    ? `${formatCount(progress.done)} of ${plural(progress.total, 'address', 'addresses')} probed`
+    : 'Starting';
 }
 
 // --------------------------------------------------------------- counters
@@ -155,56 +147,52 @@ export interface Counter {
  * the first write it holds zeroes that nothing counted.
  */
 export function countersOf(scan: Scan): Counter[] | null {
-  if (scan.state === "running") return null;
-  const crawl = scan.kind === "crawl";
+  if (scan.state === 'running') return null;
+  const crawl = scan.kind === 'crawl';
   const count = (label: string, value: number, detail: string): Counter => ({
     label,
     value: formatCount(value),
     detail,
   });
   const probed = count(
-    "Probed",
+    'Probed',
     scan.probed,
     crawl
-      ? "Addresses something was sent to. Nothing is sent to one that is in the inventory, inside a lab, or kept out by the settings."
-      : "Addresses probed before it ended.",
+      ? 'Addresses something was sent to. Nothing is sent to one that is in the inventory, inside a lab, or kept out by the settings.'
+      : 'Addresses probed before it ended.',
   );
   const rest = [
-    count("Identified", scan.identified, "Finds a device type was matched to."),
+    count('Identified', scan.identified, 'Finds a device type was matched to.'),
     count(
-      "New when it ran",
+      'New when it ran',
       scan.new,
-      "Could be added at the time: not in the inventory, not ignored, not only in a lab. The table says where each stands now.",
+      'Could be added at the time: not in the inventory, not ignored, not only in a lab. The table says where each stands now.',
     ),
-    count(
-      "Probes sent",
-      scan.probes_sent,
-      "Echo requests, TCP connections and SNMP requests actually sent.",
-    ),
+    count('Probes sent', scan.probes_sent, 'Echo requests, TCP connections and SNMP requests actually sent.'),
   ];
   if (!crawl) {
     return [
-      count("Planned", scan.planned, "Addresses the sweep set out to probe."),
+      count('Planned', scan.planned, 'Addresses the sweep set out to probe.'),
       probed,
       count(
-        "Answered",
+        'Answered',
         scan.found,
-        "Addresses that answered something. One that did not answer is not in the list.",
+        'Addresses that answered something. One that did not answer is not in the list.',
       ),
       ...rest,
     ];
   }
   const finds = count(
-    "Finds",
+    'Finds',
     scan.found,
-    "Addresses the devices read had in their tables, whether they answered or not. Where a long table was cut short is under “What it did”.",
+    'Addresses the devices read had in their tables, whether they answered or not. Where a long table was cut short is under “What it did”.',
   );
   // A crawl recorded before the engine counted them does not say how many.
   if (scan.devices_read === null) return [finds, probed, ...rest];
   const read = count(
-    "Devices read",
+    'Devices read',
     scan.devices_read,
-    "Devices whose neighbour, ARP or routing table was read. A table one of them did not show is named under “What it did”.",
+    'Devices whose neighbour, ARP or routing table was read. A table one of them did not show is named under “What it did”.',
   );
   return [read, finds, probed, ...rest];
 }
@@ -214,8 +202,8 @@ export function countersOf(scan: Scan): Counter[] | null {
  * finds are only what the devices it could read had in their tables.
  */
 export function unreadLine(scan: Scan): string | null {
-  if (scan.kind !== "crawl" || !scan.devices_failed) return null;
-  return `${plural(scan.devices_failed, "device")} could not be read, so what ${scan.devices_failed === 1 ? "it knows" : "they know"} is missing here. The reason is under “What it did”.`;
+  if (scan.kind !== 'crawl' || !scan.devices_failed) return null;
+  return `${plural(scan.devices_failed, 'device')} could not be read, so what ${scan.devices_failed === 1 ? 'it knows' : 'they know'} is missing here. The reason is under “What it did”.`;
 }
 
 /**
@@ -224,11 +212,9 @@ export function unreadLine(scan: Scan): string | null {
  * same. A scan that failed for it says so itself.
  */
 export function noEchoLine(scan: Scan): string | null {
-  if (!scan.no_echo || scan.state === "failed") return null;
+  if (!scan.no_echo || scan.state === 'failed') return null;
   const lost =
-    scan.kind === "crawl"
-      ? "is listed here without an answer"
-      : "is missing here";
+    scan.kind === 'crawl' ? 'is listed here without an answer' : 'is missing here';
   return `Echo requests could not be sent, so a host that answers only to ping ${lost}: ${scan.no_echo}.`;
 }
 
@@ -239,20 +225,18 @@ export function noEchoLine(scan: Scan): string | null {
  */
 export function beyondReachLine(scan: Scan): string | null {
   const more = scan.planned - scan.found;
-  if (scan.kind !== "crawl" || scan.state !== "finished" || more <= 0)
-    return null;
-  return `The devices read named ${plural(more, "more address", "more addresses")} than a crawl may probe. Nothing was sent to ${more === 1 ? "it, and it is" : "them, and they are"} not in this list: start from fewer devices, or go fewer levels out.`;
+  if (scan.kind !== 'crawl' || scan.state !== 'finished' || more <= 0) return null;
+  return `The devices read named ${plural(more, 'more address', 'more addresses')} than a crawl may probe. Nothing was sent to ${more === 1 ? 'it, and it is' : 'them, and they are'} not in this list: start from fewer devices, or go fewer levels out.`;
 }
 
 /** One line for the list of scans: what it found, as it ran. */
 export function scanLine(scan: Scan): string {
-  if (scan.state === "running") return "Running…";
-  if (scan.state === "failed" && scan.found === 0)
-    return "Failed before anything answered";
+  if (scan.state === 'running') return 'Running…';
+  if (scan.state === 'failed' && scan.found === 0) return 'Failed before anything answered';
   const answered =
-    scan.kind === "crawl"
-      ? `${plural(scan.found, "find")}`
-      : `${formatCount(scan.found)} of ${plural(scan.planned, "address", "addresses")} answered`;
+    scan.kind === 'crawl'
+      ? `${plural(scan.found, 'find')}`
+      : `${formatCount(scan.found)} of ${plural(scan.planned, 'address', 'addresses')} answered`;
   return `${answered} · ${formatCount(scan.new)} new then`;
 }
 
@@ -264,7 +248,7 @@ export function scanLine(scan: Scan): string {
  */
 export function coverageLine(shown: number, total: number): string | null {
   if (shown >= total) return null;
-  return `Showing ${formatCount(shown)} of ${plural(total, "find")}`;
+  return `Showing ${formatCount(shown)} of ${plural(total, 'find')}`;
 }
 
 /** The engine pages `scan_get` at most this many finds at a time. */
