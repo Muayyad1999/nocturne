@@ -227,22 +227,25 @@ export function DeviceTypes() {
           <strong>
             {plural(list.data?.problems.length ?? 0, 'device type')} could not be loaded.
           </strong>
-          <ul className={styles.kinds}>
-            {list.data?.problems.map((problem) => (
-              <li key={problem.id}>
-                <code className="mono">{problem.id}</code>: {problem.problems.join('; ')}{' '}
-                {problem.origin === 'user' && (
-                  <Button
-                    size="sm"
-                    icon={FileCode}
-                    onClick={() => setOpen({ id: problem.id, yaml: '' })}
-                  >
-                    Open {problem.id}
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
+          {list.data?.problems.map((problem) => (
+            <div key={problem.id}>
+              <code className="mono">{problem.id}</code>
+              <ul className={styles.wrong}>
+                {problem.problems.map((why) => (
+                  <li key={why}>{why}</li>
+                ))}
+              </ul>
+              {problem.origin === 'user' && (
+                <Button
+                  size="sm"
+                  icon={FileCode}
+                  onClick={() => setOpen({ id: problem.id, yaml: '' })}
+                >
+                  Open {problem.id}
+                </Button>
+              )}
+            </div>
+          ))}
         </div>
       )}
 

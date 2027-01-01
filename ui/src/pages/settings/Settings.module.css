@@ -331,6 +331,16 @@
   gap: var(--sp-4);
 }
 
+/* What is wrong with a device type: one line for each. */
+.wrong {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: var(--sp-4) 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* Badges inside a fixed-height table row: one line, cut rather than wrapped. */
 .rowBadges {
   display: flex;

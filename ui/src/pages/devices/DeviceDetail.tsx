@@ -218,7 +218,7 @@ export default function DeviceDetail({ id }: { id: string }) {
     {
       label: 'Device type',
       value: !profileId ? null : missingProfile ? (
-        <span className={styles.warnText}>{profileId} — not installed in this build</span>
+        <span className={styles.warnText}>{profileId} — {brokenProfile ? 'could not be loaded' : 'not installed in this build'}</span>
       ) : (
         `${profileName(profileId)}${effectiveProfile(data)?.detected ? ' (detected)' : ''}`
       ),
@@ -336,16 +336,20 @@ export default function DeviceDetail({ id }: { id: string }) {
       )}
 
       {brokenProfile && (
-        <p className={styles.error}>
+        <div className={styles.error}>
           <strong>
             {missingProfile
               ? 'Nothing can be read from it or changed on it:'
               : 'The built-in device type is used in place of yours:'}
           </strong>{' '}
-          the device type <span className="mono">{brokenProfile.id}</span> could not be loaded.{' '}
-          {brokenProfile.problems.join('; ')}.{' '}
+          the device type <span className="mono">{brokenProfile.id}</span> could not be loaded.
+          <ul className={styles.wrong}>
+            {brokenProfile.problems.map((why) => (
+              <li key={why}>{why}</li>
+            ))}
+          </ul>
           <Link to="/settings/device-types">Repair it under Settings, Device types</Link>
-        </p>
+        </div>
       )}
 
       <CollectBanner collection={collect} />

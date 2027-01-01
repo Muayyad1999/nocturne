@@ -190,6 +190,16 @@
   font-size: var(--fs-12);
 }
 
+/* What is wrong with a device type: one line for each. */
+.wrong {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: var(--sp-4) 0;
+  padding: 0;
+  list-style: none;
+}
+
 .gauges {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));

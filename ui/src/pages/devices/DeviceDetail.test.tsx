@@ -95,6 +95,7 @@ describe('a device whose type does not load', () => {
     const text = await render([problem], []);
     expect(text).toContain('Nothing can be read from it or changed on it');
     expect(text).toContain(WHY);
+    expect(text).not.toContain('not installed');
     expect(host?.querySelector('a[href="/settings/device-types"]')).not.toBeNull();
   });
 

@@ -144,7 +144,8 @@ pub(crate) fn check(profile: &Profile, policy: &Policy, problems: &mut Vec<Strin
                 _ => "use another command",
             };
             problems.push(format!(
-                "{place}: every backup sends this, so it has to be a read, and {}; {advice}",
+                "{place}: every backup sends `{}`, so it has to be a read, and {}; {advice}",
+                command.trim(),
                 verdict.reason
             ));
         }
