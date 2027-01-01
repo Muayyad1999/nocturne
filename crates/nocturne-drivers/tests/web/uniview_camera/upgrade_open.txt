@@ -1,0 +1,18 @@
+source: LAPI for cameras and recorders, System/Upgrade
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Upgrade",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "UpgradeTaskID": "2b188bd214ae1e2b0d96d5b7636d3bd0@1504663113"
+  }
+ }
+}

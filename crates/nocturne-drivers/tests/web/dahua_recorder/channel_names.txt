@@ -1,0 +1,7 @@
+source: HTTP API 3.35, 4.5.6
+mark: doc
+status: 200
+type: text/plain
+
+table.ChannelTitle[0].Name=Gate 3
+table.ChannelTitle[1].Name=Yard

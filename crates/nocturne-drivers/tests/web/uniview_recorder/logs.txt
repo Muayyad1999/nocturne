@@ -1,0 +1,31 @@
+source: LAPI for cameras and recorders, Log
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Logs",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Total": 1,
+   "Nums": 1,
+   "Logs": [
+    {
+     "Time": 1798185907,
+     "MainType": "alarm",
+     "SubType": "motionDetectionStart",
+     "ID": 101,
+     "LoginName": "admin",
+     "IP": "192.0.2.7",
+     "DetailInfo": "Gate 3",
+     "Result": 0
+    }
+   ]
+  }
+ }
+}

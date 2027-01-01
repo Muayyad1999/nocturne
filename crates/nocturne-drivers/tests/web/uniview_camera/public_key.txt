@@ -1,0 +1,19 @@
+source: answers printed by independent projects, RSA
+mark: seen
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Security/RSA",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "RSAPublicKeyN": "bea0df06dd207db021e80f85d282ba46caa213da4c38c2d1f35bcc7c698e2c6a0bfb885bba8940808e2777799b4b3660ade92befc1b152b1bdfbbfc2473e4ec5352fcf2d4ebff0547441a7404a08299bfd5c10c6228d15e8d0b401ab1951602d6d391d6df27769babe028cd0037365f2264206da384f8b4669ef1268c4d84579",
+   "RSAPublicKeyE": "010001"
+  }
+ }
+}

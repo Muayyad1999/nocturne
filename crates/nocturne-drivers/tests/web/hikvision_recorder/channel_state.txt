@@ -1,0 +1,24 @@
+source: Intelligent Security API (General Application), XML_InputProxyChannelStatusList
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<InputProxyChannelStatusList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <InputProxyChannelStatus version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+  <id>1</id>
+  <online>true</online>
+  <streamingProxyChannelIdList>
+   <streamingProxyChannelId>101</streamingProxyChannelId>
+  </streamingProxyChannelIdList>
+  <chanDetectResult>connect</chanDetectResult>
+ </InputProxyChannelStatus>
+ <InputProxyChannelStatus version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+  <id>2</id>
+  <online>false</online>
+  <streamingProxyChannelIdList>
+   <streamingProxyChannelId>201</streamingProxyChannelId>
+  </streamingProxyChannelIdList>
+  <chanDetectResult>ipAddrConflicWithIpc</chanDetectResult>
+ </InputProxyChannelStatus>
+</InputProxyChannelStatusList>
