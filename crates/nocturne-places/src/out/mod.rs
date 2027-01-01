@@ -165,3 +165,41 @@ fn build_error(app: &App, caller: &Caller, mut err: AppError) -> AppError {
     }
     err
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    /// "Two are called that: ..." lists rows as an answer does.
+    #[tokio::test]
+    async fn an_error_tells_no_more_about_people_than_an_answer() {
+        let mut builder = nocturne_app::testing::builder();
+        crate::init(&mut builder);
+        let app = builder.build();
+        let details = json!({
+            "near": [{"ref": "contact:a", "name": "Ann Miller"}, {"ref": "place:c", "name": "Closet 2"}],
+        });
+        let refused = || AppError::conflict("Two are called that").with_details(details.clone());
+        let everything = build_error(&app, &Caller::here(), refused());
+        assert_eq!(everything.details, Some(details.clone()));
+        let caller = Caller {
+            sees_people: false,
+            ..Caller::here()
+        };
+        let err = build_error(&app, &caller, refused());
+        assert_eq!(err.message, "Two are called that");
+        assert_eq!(
+            err.details,
+            Some(json!({
+                "near": [{"ref": "place:c", "name": "Closet 2"}],
+                "left_out": [{"what": "contacts", "right": "field", "count": 1}],
+            }))
+        );
+        // One that is about a person and nothing else has nothing left.
+        let about = AppError::conflict("Changed").with_details(json!({"ref": "contact:a"}));
+        assert_eq!(build_error(&app, &caller, about).details, None);
+        app.shutdown();
+    }
+}

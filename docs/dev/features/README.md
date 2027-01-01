@@ -12,6 +12,10 @@ Each feature has a spec in this directory (`places.md` is the short one of
 (RPC names, parameter and result shapes, events) are fixed — the UI and the
 assistant are written against them. Everything else is the author's call.
 
+One engine has its document here too, because features of cameras and a person
+who writes a device type both need it: `onvif.md` (`crates/nocturne-onvif`, the
+open standard of cameras). It is no feature: it has no `init` and no RPC.
+
 ## Shape of a feature crate
 
 ```

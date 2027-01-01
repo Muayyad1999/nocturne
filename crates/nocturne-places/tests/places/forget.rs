@@ -287,3 +287,30 @@ async fn a_name_that_came_with_a_merge_is_forgotten_with_its_record() {
     assert!(all.contains("Closet 2A"), "nothing else went");
     assert_eq!(world.get("Closet 2A").await["ref"], closet["ref"]);
 }
+
+/// Taken apart again they are two places, and only one of them is forgotten.
+#[tokio::test]
+async fn a_merge_that_was_taken_back_gives_no_name_away() {
+    let world = World::new();
+    world.campus().await;
+    let m = world
+        .one(json!({"op": "place.save", "name": "Block M", "kind": "building"}))
+        .await;
+    let merged = world
+        .write(json!([{"op": "place.merge", "keep": "Building B", "drop": "Block M"}]))
+        .await;
+    world
+        .ask("places.undo", json!({"step": merged["step"]}))
+        .await;
+    world
+        .ask(
+            "places.forget",
+            json!({"ref": "Building B", "what": "name"}),
+        )
+        .await;
+    assert_eq!(world.get("Block M").await["ref"], json!(m));
+    let of_m = world.titles(json!({"ref": m})).await;
+    assert_eq!(of_m.last().unwrap(), "Added Block M", "{of_m:?}");
+    let all = whole_history(&world).await + &kept_on_disk(&world);
+    assert!(!all.contains("Building B"), "{all}");
+}

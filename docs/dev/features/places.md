@@ -100,14 +100,13 @@ by kind and by time; with `step` it says what each row was before and after.
 `places.forget` takes a name, a note, who sits somewhere or an own field out of
 the record **and out of every step of the history**, for good; "removed on 25
 Dec 2026" stands there instead. The audit trail is never rewritten: where the
-text still stands is in the answer (`kept_in`). A place's name also goes from the
-Sites that were filled with it, in the history and in the inventory, and a
+text still stands is in the answer (`kept_in`). A place's name also goes from
+the Sites that were filled with it, in the history and in the inventory, and a
 thing's name from the loose ends of the cables that were plugged into it; with a
-place go the names of those that were merged into it. What
-somebody typed themselves, in a note or at the end of a cable of another record,
-is theirs and stays. The database
-does not scrub the pages it frees, so a file that is copied away at once can
-still hold the bytes.
+place go the names of those that were merged into it. What somebody typed
+themselves, in a note or at the end of a cable of another record, is theirs and
+stays. The database does not scrub the pages it frees, so a file that is copied
+away at once can still hold the bytes.
 
 ### Forty switches
 
@@ -238,9 +237,9 @@ preview already. What stands in a place that cannot be read can be changed.
 
 ## Limits and times
 
-20,000 operations a step, 200 characters a name, 64 KiB a note, 1,000 ports in a
-range and lines in a cable, 100 units, 20 levels. What is more is refused in
-words, with the number.
+20,000 operations a step and as many ports in the ranges of one of them, 1,000
+ports a thing and lines a cable, 200 characters a name, 64 KiB a note, 100 units,
+20 levels. What is more is refused in words, with the number.
 
 Measured with 500 devices, 25,000 ports and 20,000 cables, a release build on a
 machine of the test service (`cargo test --release -p nocturne-places --test
