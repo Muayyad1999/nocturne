@@ -3882,6 +3882,7 @@ dependencies = [
  "nocturne-netprobe",
  "nocturne-snmp",
  "nocturne-tools",
+ "nocturne-transport",
  "parking_lot",
  "pretty_assertions",
  "serde",
@@ -4320,7 +4321,10 @@ name = "nocturne-transport"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
+ "getrandom 0.3.4",
+ "md-5",
  "portable-pty",
  "pretty_assertions",
  "russh",
@@ -4328,11 +4332,13 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+ "sha2 0.11.1",
  "socket2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

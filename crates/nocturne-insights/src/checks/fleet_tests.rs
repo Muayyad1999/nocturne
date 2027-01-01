@@ -81,6 +81,62 @@ fn software_inconsistent_table() {
     assert_eq!(unknown.skips().count(), 1);
 }
 
+#[test]
+fn what_a_lab_runs_makes_no_real_switch_the_odd_one_out() {
+    const MODEL: &str = "WS-C2960-24TT-L";
+    let runs = |id: &str, version: &str| device(id, id).facts(facts(MODEL, version, 1_000));
+    let simulated = |id: &str, version: &str| runs(id, version).in_lab("campus");
+
+    // Four simulated switches on the next version, one real one on today's.
+    let ahead = run(
+        "software_inconsistent",
+        &world(vec![
+            runs("a", "15.2(4)E10"),
+            simulated("t1", "15.2(7)E7"),
+            simulated("t2", "15.2(7)E7"),
+            simulated("t3", "15.2(7)E7"),
+            simulated("t4", "15.2(7)E7"),
+        ]),
+    );
+    assert_eq!(subjects(&ahead), [] as [&str; 0]);
+    let skipped: Vec<_> = ahead.skips().collect();
+    assert_eq!(
+        skipped,
+        [("a", "no other device of this model to compare with")]
+    );
+
+    // And the other way round.
+    let behind = run(
+        "software_inconsistent",
+        &world(vec![
+            runs("a", "15.2(4)E10"),
+            runs("b", "15.2(4)E10"),
+            runs("c", "15.2(4)E10"),
+            simulated("t1", "15.2(7)E7"),
+        ]),
+    );
+    assert_eq!(subjects(&behind), [] as [&str; 0]);
+
+    // Within the lab the odd one is still found.
+    let odd = run(
+        "software_inconsistent",
+        &world(vec![
+            runs("a", "15.2(4)E10"),
+            simulated("t1", "15.2(7)E7"),
+            simulated("t2", "15.2(7)E7"),
+            simulated("t3", "15.2(4)E10"),
+        ]),
+    );
+    assert_eq!(subjects(&odd), ["t3:15.2(4)E10"]);
+    assert!(
+        odd.findings[0]
+            .title
+            .starts_with("campus/t3 runs 15.2(4)E10 while 2 of 2 other"),
+        "{}",
+        odd.findings[0].title
+    );
+}
+
 // --------------------------------------------------------------- uptime
 
 /// A device whose uptime was `was` at the previous collection, `minutes_ago`,
