@@ -1,0 +1,51 @@
+# The words that go on with a sentence behind "the password is".
+#
+# Somebody's note says `the password is hallway`, or it says `the password is
+# wrong`, and nothing but the word tells one from the other. What stands here
+# is read as the second; any other word is hidden. That hides a word too many
+# now and then, which costs a look at the device, where a password shown to a
+# model that runs somewhere else cannot be taken back. So a word is added here
+# when a sentence needs it and nobody would choose it for a password, and what
+# many do choose (admin, secret, cisco, welcome) never is.
+#
+# The small words every sentence has (`in`, `the`, `not`, `too`) are in
+# `PROSE` in rules.rs. The notes this is held to, twenty that give a password
+# away and twenty that only talk about one, stand under `[notes]` in
+# tests/secrets/corpus.txt and tests/secrets/ordinary.txt.
+
+# English
+about access-list accessible again ahead all allowed already also always
+another available base64 based being below beyond blank blocked broken cached
+case-sensitive changed checked cleared clear-text coming compromised
+configured default confirmed controlled copied correct current currently cut deleted
+denied deprecated derived different difficult disabled documented done due
+duplicate easy either empty enabled encrypted enforced entered equal even
+every exactly exposed expired expires expiring explained filed fine fixed
+forgotten found four from fully generated given going gone good handled
+handed hashed held hidden identical ignored inside insecure intentionally
+issued just kept known last left less like limited linked listed locked lost
+made maintained managed mandatory masked match matches matching mentioned
+missing mixed more most needed neither new next nowhere null obsolete off ok
+okay old one optional other our out outdated owned part pending per policy
+possible posted present printed protected provided published put read
+received recorded redacted rejected removed replaced requested required
+revoked right rotated safe same saved secure secured sent set shared short
+shown similar simple simply since somewhere still strong stronger stuck such
+supplied supposed synced taken temporary these this those through tied today
+typed unavailable unchanged undefined unique unknown unset unsupported up
+used useless valid verified visible waiting weak what where whatever who
+whose within working written wrong yet your my their her his its
+# after a colon or an equals sign
+access authentication n/a na tbd todo see ask unspecified mismatch sent
+received prompt required: user username login
+# German
+abgelaufen aktuell bekannt bei beim das dem den der die ein eine falsch
+geheim gesetzt geändert gespeichert gültig hinterlegt im in ist kein korrekt
+leer mit nicht noch notwendig nötig richtig ungültig unbekannt unter
+verschlüsselt von zu
+# Arabic
+التي الذي الذى انتهت بعد تغيرت تم تغيير خاطئة خاطئه خطأ داخل صحيحة صحيحه
+ضعيفة ضرورية عند عندي على غير فارغة فقط في فى قديمة قوية كما لا لدى لدي ليست
+ليس محفوظة محفوظه مجهولة مشفرة مشتركة مطلوبة مطلوبه مع معروفة مفقودة مكتوبة
+من منتهية موجودة موجوده نفس نفسها هي هو هنا أو او إلى الى عن سيتم يتم يجب
+مرفوضة مقبولة معطلة مفعلة ملغاة

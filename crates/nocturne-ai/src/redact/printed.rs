@@ -23,7 +23,9 @@ fn regex(pattern: &str) -> Regex {
 
 /// A property whose value is a secret, up to its `=`.
 static PROPERTY: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r"(?:password|passphrase|secret|psk|community|[a-z]-key|[a-z]-key-\d|\b(?:raw-)?value)=")
+    regex(
+        r"(?:password|passphrase|secret|psk|community|[a-z]-key|[a-z]-key-\d|\bcak|\b(?:raw-)?value)=",
+    )
 });
 
 /// What ends like one and is none: what everybody may know, the name of a key
@@ -119,8 +121,23 @@ pub(super) fn may_be_in(text: &str) -> bool {
         || COMMUNITY_OF_LIST.is_match(text)
 }
 
+/// One value asked for by its name: the name stands in the command, and the
+/// value alone on the next line.
+static ASKED_FOR: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?m):put \[[^\r\n]*\bget\b[^\r\n]*[ \t=](?:[a-z0-9-]*(?:password|passphrase|secret|psk)|(?:private|preshared|pre-shared|auth|authentication|encryption|tcp-md5)-key)[ \t]*\][ \t]*\r*\n(?P<secret>[^\r\n]+)",
+    )
+});
+
 pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
     properties(text, found);
+    if text.contains(":put [") {
+        for caps in ASKED_FOR.captures_iter(text) {
+            if let Some(value) = caps.name("secret") {
+                push(text, value.range(), found);
+            }
+        }
+    }
     values(text, found);
     if text.contains("security=") {
         for caps in COMMUNITY
@@ -169,8 +186,14 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
         }
         let line = &text[start..end];
         let list = line.trim_start().starts_with(".id=*");
-        // Of a DHCP option, and of nothing else, the value is hidden.
-        if named.ends_with("value") && !of_an_option {
+        // Of a DHCP option the value is hidden, and of a container's setting
+        // whose name asks for it.
+        if named.ends_with("value")
+            && !of_an_option
+            && !is_called_a_secret(
+                &text[boundary(text, name.start().saturating_sub(NEAR).max(start))..name.start()],
+            )
+        {
             continue;
         }
         let Some(first) = LINE
@@ -232,6 +255,18 @@ fn properties(text: &str, found: &mut Vec<Range<usize>>) {
     }
 }
 
+/// The setting whose `key=` stands last in `before`: is its value a secret?
+fn is_called_a_secret(before: &str) -> bool {
+    before
+        .rmatch_indices("key=")
+        .find(|(at, _)| before[..*at].ends_with([' ', '\t', ';']))
+        .is_some_and(|(at, key)| {
+            let name = before[at + key.len()..].trim_start_matches('"');
+            let end = name.find([' ', '\t', ';', '"']).unwrap_or(name.len());
+            NAMES_A_SECRET.is_match(&name[..end])
+        })
+}
+
 /// The last place a character begins at, up to `at`.
 fn boundary(text: &str, at: usize) -> usize {
     (0..=at)
@@ -284,12 +319,39 @@ fn values(text: &str, found: &mut Vec<Range<usize>>) {
         .iter()
         .any(|word| name.ends_with(word))
             && !NO_SECRET.iter().any(|public| name.ends_with(public));
+        // The settings of a container: the name of each stands above its value.
+        if *name == "value" && at > 0 && lines[at - 1].2 == "key" && together(at - 1, at) {
+            settings(text, lines[at - 1].3, *values, found);
+            continue;
+        }
         let follows = at + 1 < lines.len() && together(at, at + 1);
         let community = *name == "name" && follows && lines[at + 1].2 == "addresses";
         let in_a_list = follows || at > 0 && together(at - 1, at);
         if community || secret && in_a_list {
             let length = values.as_str().trim_end().len();
             push(text, values.start()..values.start() + length, found);
+        }
+    }
+}
+
+/// The cells of `values` that stand below the name of a secret.
+fn settings(
+    text: &str,
+    names: Option<regex::Match<'_>>,
+    values: regex::Match<'_>,
+    found: &mut Vec<Range<usize>>,
+) {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"\S+"));
+    let Some(names) = names else { return };
+    let mut names = NAME.find_iter(names.as_str()).peekable();
+    let length = values.as_str().chars().count();
+    while let Some(name) = names.next().filter(|name| name.start() < length) {
+        let next = names.peek().map(|next| next.start());
+        if NAMES_A_SECRET.is_match(name.as_str())
+            && let Some(cell) = cell(values.as_str(), name.start(), next)
+        {
+            let at = values.start();
+            push(text, at + cell.start..at + cell.end, found);
         }
     }
 }
@@ -346,7 +408,13 @@ fn table(text: &str, titles: Range<usize>, found: &mut Vec<Range<usize>>) {
         {
             continue;
         }
+        let length = row.chars().count();
         for (from, to, cut) in &secret {
+            // A title behind the end of the row has nothing under it, and
+            // there may be a great many.
+            if *from >= length {
+                break;
+            }
             let Some(cell) = cell(row, *from, *to) else {
                 continue;
             };

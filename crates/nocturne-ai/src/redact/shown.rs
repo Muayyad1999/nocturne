@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::printed::cell;
+use super::rules::{Sure, is_one};
 use super::spans::{already_masked, line_end};
 
 fn regex(pattern: &str) -> Regex {
@@ -41,12 +42,21 @@ static RULE: LazyLock<Regex> = LazyLock::new(|| regex(r"^[-=+| \t\r]*$"));
 /// The prompt, and the next command.
 static PROMPT: LazyLock<Regex> = LazyLock::new(|| regex(r"^[\w.:/@()-]+[#>](?:[ \t\r]|$|[a-z]+ )"));
 
-/// Huawei and H3C name the group of a community, which is called as it is.
+/// Huawei and H3C name the group of a community, which is called as it is, and
+/// IOS the index.
 static GROUP_NAME: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?m)^[ \t]*Community name[ \t]*:[ \t]*(?P<name>\S+)[ \t]*\r?\n(?:[^\r\n]*\r?\n)?[ \t]*Group name[ \t]*:[ \t]*(?P<secret>\S+)",
+        r"(?m)^[ \t]*Community name[ \t]*:[ \t]*(?P<name>\S+)[ \t]*\r?\n(?:[^\r\n]*\r?\n)?[ \t]*(?:Group name|Community Index)[ \t]*:[ \t]*(?P<secret>\S+)",
     )
 });
+
+/// A list of communities or keys in JSON, on one line or on one each.
+static LIST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r#""(?i:[\w-]*(?:communities|passwords|passphrases|secrets|tokens|psks|(?:private|shared|auth|priv|api)_?keys))"[ \t]*:[ \t]*\[(?P<items>[^\[\]{}]*)"#,
+    )
+});
+static ITEM: LazyLock<Regex> = LazyLock::new(|| regex(r#""(?P<secret>(?:[^"\\\r\n]|\\.)+)""#));
 
 pub(super) fn may_be_in(text: &str) -> bool {
     TITLES.is_match(text)
@@ -78,6 +88,20 @@ pub(super) fn find(text: &str, found: &mut Vec<Range<usize>>) {
             name,
             found,
         );
+    }
+    for caps in LIST.captures_iter(text) {
+        let Some(items) = caps.name("items") else {
+            continue;
+        };
+        for item in ITEM.captures_iter(items.as_str()) {
+            // The communities of a route are called so as well.
+            if let Some(value) = item.name("secret")
+                && is_one(Sure::Word, "", value.as_str(), false, "")
+            {
+                let at = items.start();
+                push(text, at + value.start()..at + value.end(), found);
+            }
+        }
     }
     for caps in GROUP_NAME.captures_iter(text) {
         let (Some(name), Some(group)) = (caps.name("name"), caps.name("secret")) else {
@@ -114,7 +138,8 @@ fn rows(
         }
         any = true;
         // The name of a person, which version 3 has in this place.
-        if name == "host" && !row.contains(" v1 ") && !row.contains(" v2c ") {
+        let version = |word: &str| matches!(word, "v1" | "v2c" | "1" | "2c");
+        if name == "host" && !row.split_whitespace().any(version) {
             continue;
         }
         let to = (column.end < usize::MAX).then_some(column.end);

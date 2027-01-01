@@ -465,6 +465,12 @@ fn a_group_that_is_called_like_its_community_is_hidden_with_it() {
         ));
         assert!(!shown.contains("hallway"), "{shown}");
         assert!(shown.contains("Group name: readers"), "{shown}");
+        // IOS calls the index as the community, and numbers those of a trunk.
+        let shown = Redactor::new().redact(&format!(
+            "Community name: {first}\nCommunity Index: hallway\nCommunity SecurityName: hallway\nstorage-type: nonvolatile\t active\n\nCommunity name: attic\nCommunity Index: cisco0\n"
+        ));
+        assert!(!shown.contains("hallway"), "{shown}");
+        assert!(shown.contains("Community Index: cisco0"), "{shown}");
     }
 }
 
