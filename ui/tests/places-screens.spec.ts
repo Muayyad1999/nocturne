@@ -4,6 +4,7 @@
  * the history and taking back.
  */
 
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { openApp, watchConsole, type ConsoleWatch } from './support/app';
 import { startBackend, type Backend } from './support/backend';
@@ -196,6 +197,13 @@ test.describe('a campus', () => {
     await openApp(page, pageOf('b2a', '?tab=history'), { backend });
     await expect(page.getByText('Elsewhere')).toHaveCount(0);
     await page.getByRole('button', { name: /Rename it/, expanded: false }).first().click();
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save as CSV' }).click();
+    const text = await readFile(await (await file).path(), 'utf8');
+    expect(text).toContain('Step,When,Who,What,How,Records,Taken back by step');
+    expect(text).toContain('Rename it');
+    expect(text).not.toContain('Elsewhere');
+
     const record = page.getByRole('region', { name: /Closet 2/ });
     await expect(record.getByRole('row', { name: /Name Closet 2A Closet 2\.14/ })).toBeVisible();
 

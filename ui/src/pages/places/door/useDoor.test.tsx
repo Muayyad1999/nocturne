@@ -159,6 +159,15 @@ describe('a step that is stopped', () => {
 });
 
 describe('what cannot be taken back', () => {
+  it('does not happen when it could not be found out whether something goes for good', async () => {
+    answers(new RpcError('unavailable', 'Nocturne does not answer'), applied(7));
+    const outcome = await door.apply({ ops: [move] }, { ...words, forGood: true });
+    expect(outcome.is).toBe('failed');
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]?.[1]).toMatchObject({ dry_run: true });
+    expect(lastToast()).toMatchObject({ tone: 'error', action: { label: 'Try again' } });
+  });
+
   it('is said before it is done', async () => {
     const look = applied(undefined, {
       ops: [{ i: 0, status: 'changed', problems: [{ level: 'look', code: 'for_good', text: 'The door code goes.' }] }],

@@ -128,6 +128,52 @@ merged. What is replaced or taken away is gone for good; whatever is removed
 takes its own along, a device that is deleted from the inventory too. Logins
 Nocturne itself uses are not among them.
 
+## The screens
+
+`ui/src/pages/places`, one entry in the rail (**Places**, group Operate) and one
+in the settings. They write through the door and nothing else (`door/useDoor`):
+at once, with *Undo* in the message; a write that did not arrive is sent again
+with the same `once`; what somebody else changed meanwhile is shown with who and
+when; what removes something for good is asked about first.
+
+| Address | What it is |
+|---|---|
+| `/places` | the tree and, beside it, every building with its worst; without any place, the ways to begin |
+| `/places/p/:id` | a place: on top what one needs at its door, also what the places above it say; the tabs *Now*, *Things*, *History*, *About* |
+| `/places/without`, `/places/nowhere` | what has no place yet, and what needs none |
+| `/places/set` | *Set buildings* |
+| `/places/history` | every step, filtered by who, what and since when |
+| `/places/review` | what disagrees; offered as soon as `review.list` is there |
+| Settings → Places | fields of one's own, the Site, when a mark fades, how long a step can be taken back, the letter keys |
+
+**Set buildings.** One row a switch. Type a building, Enter: the next row is
+offered the same one, so one building is one word and then Enter a row. With the
+mouse: the first row, the last with Shift, the building. What is not known yet is
+made from the picker; the line at the bottom writes down a switch nobody can read
+with its ports, its building and what it hangs on. *Save* is one step and one
+Undo. What was chosen and not saved is there again when the page is opened again.
+What one row stops holds nobody else back. Measured in a browser against the real
+server by `ui/tests/places-screens.spec.ts`, which fails above a minute: forty
+switches in two buildings, keyboard alone and mouse alone.
+
+**Keys.** `?` shows the letters that work where the focus is; they can be
+switched off in the settings. In the tree: arrows, `N` new, `E` or F2 the
+name, `M` move to, and with Alt and an arrow among its neighbours, into the one
+above or out of its place; the rest is in its menu (Shift+F10). In a list: Space and `mod+A` select, `P` puts what is selected
+somewhere. `mod+Z` and `mod+Shift+Z` take back and do again what this window did,
+but inside a text only the typing.
+
+**What moves.** Nothing moves under the pointer: what arrives while somebody
+points at a list or moves in it waits as "3 new". What the person wrote or took
+back is shown at once. A list that could not be read again stays, with "as of".
+
+**Pages, tabs and groups are found, not listed**: `*/page.ts`, `*/tab.ts` and
+`settings/*.group.tsx`. A later delivery adds a folder and touches no shared
+file; `requires` names the method without which a page is not offered.
+
+**A code** is fetched when somebody asks for it, and hides itself after thirty
+seconds or as soon as the window is behind another.
+
 ## Methods
 
 | Method | Parameters → result | Right | Reach |

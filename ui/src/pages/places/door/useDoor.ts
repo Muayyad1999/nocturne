@@ -194,6 +194,14 @@ export function useDoor(): Door {
       async apply(params, words) {
         if (words.forGood) {
           const look = await counted(() => write<Applied>('places.apply', { ...params, dry_run: true }));
+          if (look.is === 'failed') {
+            // Whether something goes for good is not known: then nothing goes.
+            toast.error(`Not saved: ${words.title}`, {
+              description: look.error.message,
+              action: { label: 'Try again', onSelect: () => void door.apply(params, words) },
+            });
+            return look;
+          }
           const texts =
             look.is === 'done'
               ? looksOf(look.applied)

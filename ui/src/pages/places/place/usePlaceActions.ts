@@ -107,7 +107,7 @@ export function usePlaceActions(): PlaceActions {
             ? {
                 title: `Close ${namesOf(places)}`,
                 done: `${namesOf(places)} ${places.length === 1 ? 'is' : 'are'} closed`,
-                more: () => 'It stands under Closed, with its history.',
+                more: () => `${places.length === 1 ? 'It stands' : 'They stand'} under Closed, with ${places.length === 1 ? 'its' : 'their'} history.`,
               }
             : { title: `Open ${namesOf(places)} again`, done: `${namesOf(places)} ${places.length === 1 ? 'is' : 'are'} open again` },
         ),
