@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a clip is never brought to the disk itself",
+  "file": "crates/nocturne-video/src/mp4/clip.rs",
+  "old": ">= SYNC_US",
+  "new": ">= i64::MAX",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "half a document of what a camera sees is handed on",
+  "file": "crates/nocturne-video/src/metadata.rs",
+  "old": "let begins = document.trim_ascii_start().first() == Some(&b'<');",
+  "new": "let begins = true;",
+  "test": "cargo test -p nocturne-video --lib"
+ },
+ {
+  "name": "marks to begin anew inside a JPEG are forgotten",
+  "file": "crates/nocturne-video/src/jpeg.rs",
+  "old": "            open.restart = Some(be16(restart));",
+  "new": "            let _ = be16(restart);",
+  "test": "cargo test -p nocturne-video --lib"
+ }
+]
