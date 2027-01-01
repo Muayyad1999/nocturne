@@ -126,7 +126,12 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
 * **The running answer and the stored one are one element.** The stored copy
   takes the other's place the moment the turn ends, under the same key and
   with the same parts in the same places. As two elements, a step or a thought
-  somebody had just opened closed itself then, and the focus was gone.
+  somebody had just opened closed itself then, and the focus was gone. A
+  thought goes by being the second thought, not the fourth block: the engine
+  leaves out of what it stores a text of nothing but line breaks.
+* **What was typed is not lost.** The field is emptied when Enter is pressed,
+  and gets the words back when the chat could not be made or `ai.send`
+  refused, above whatever was typed since.
 * **A deleted conversation is left.** For the newest one there is, and when it
   was the only one, for a new one. It used to stay open in that case, and
   every message written in it was refused.

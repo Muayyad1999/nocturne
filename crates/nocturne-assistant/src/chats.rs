@@ -345,7 +345,8 @@ pub fn repair_interrupted(app: &App) -> AppResult<()> {
             }
             Ok(_) => {}
             Err(err) => {
-                tracing::warn!(%err, chat = %chat.id, "the history of a chat cannot be read");
+                // Not in the error's own words: they can quote what was said.
+                tracing::warn!(code = err.code, chat = %chat.id, "the history of a chat cannot be read");
             }
         }
         append_ui(
