@@ -33,6 +33,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
 use nocturne_app::model::{Device, Transport, collections::DEVICES};
 use nocturne_app::{App, AppResult, collect, profiles, util};
 use nocturne_drivers::detect;
@@ -42,7 +43,7 @@ use serde_json::json;
 
 use crate::db;
 use crate::model::{Evidence, Found, OpenPort, ProfileFind, SnmpFind, Suggested};
-use crate::probe::{Probes, Rate};
+use crate::probe::{PortAnswer, Probes, Rate};
 use crate::snmp::Credential;
 use crate::targets;
 
@@ -80,6 +81,12 @@ impl Context {
 pub const SSH_PORT: u16 = 22;
 /// The Telnet port, which decides the suggested transport when SSH is closed.
 pub const TELNET_PORT: u16 = 23;
+/// TCP connections opened together on one address, and how many such groups
+/// may be under way there. A usual list is one group. `1-65535` is a list too:
+/// opened all at once it runs this machine out of sockets, and a port that
+/// could not be tried for that reason would be reported as one that is closed.
+const PORTS_TOGETHER: usize = 32;
+const PORT_GROUPS: usize = 8;
 /// How long a reverse lookup may take.
 const DNS_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -114,20 +121,7 @@ pub async fn probe_address(context: &Context, address: IpAddr) -> Found {
         );
     }
 
-    // One permit for each TCP connection the port check is about to open.
-    for _ in &context.ports {
-        context.rate.permit().await;
-    }
-    let answers = context
-        .probes
-        .ports(
-            address,
-            &context.ports,
-            context.timeout,
-            context.identify_ssh,
-        )
-        .await;
-    for answer in answers.into_iter().filter(|answer| answer.open) {
+    for answer in try_ports(context, address).await {
         if !found.alive {
             found.alive = true;
             found.via = format!("tcp/{}", answer.port);
@@ -166,6 +160,33 @@ pub async fn probe_address(context: &Context, address: IpAddr) -> Found {
 
     ask_snmp(context, address, &mut found).await;
     found
+}
+
+/// The ports of the list that are open, in its order. Each group waits for its
+/// own permits just before it is sent, so that a long list leaves at the scan's
+/// rate and not in one burst once it has waited for all of them.
+async fn try_ports(context: &Context, address: IpAddr) -> Vec<PortAnswer> {
+    let groups: Vec<Vec<u16>> = context
+        .ports
+        .chunks(PORTS_TOGETHER)
+        .map(<[u16]>::to_vec)
+        .collect();
+    let mut answers = futures::stream::iter(groups)
+        .map(|group| async move {
+            for _ in &group {
+                context.rate.permit().await;
+            }
+            context
+                .probes
+                .ports(address, &group, context.timeout, context.identify_ssh)
+                .await
+        })
+        .buffered(PORT_GROUPS);
+    let mut open = Vec::new();
+    while let Some(group) = answers.next().await {
+        open.extend(group.into_iter().filter(|answer| answer.open));
+    }
+    open
 }
 
 /// SNMP with the credentials the request named, in order, until one answers.
@@ -416,7 +437,7 @@ pub fn suggest(found: &mut Found, site: &str, role: &str, tried: &[u16]) {
 /// the device itself had to do with the answer. `sharing` is how many
 /// addresses of its scan reverse DNS gives that short name: a wildcard record
 /// or a provider's generic name says nothing about which of them is which, so
-/// the address stays part of it.
+/// the address stays part of it. `localhost` is nobody's name, whoever says it.
 fn name(found: &mut Found, sharing: usize) {
     let own = found
         .snmp
@@ -424,6 +445,11 @@ fn name(found: &mut Found, sharing: usize) {
         .and_then(|snmp| snmp.sys_name.as_deref())
         .map(one_line)
         .filter(|name| !name.is_empty());
+    // What an agent on a machine nobody has named says (`localhost.localdomain`).
+    let (unnamed, own) = match own {
+        Some(name) if is_localhost(&name) => (Some(name), None),
+        own => (None, own),
+    };
     let (name, source, detail) = match (own, given_name(found)) {
         (Some(name), _) => {
             let detail = format!("the device calls itself `{name}` (sysName)");
@@ -451,11 +477,14 @@ fn name(found: &mut Found, sharing: usize) {
         (None, None) => (
             found.address.clone(),
             "address",
-            match &found.hostname {
-                Some(name) => format!(
+            match (&unnamed, &found.hostname) {
+                (Some(name), _) => format!(
+                    "the device says only `{name}` (sysName), which every machine calls itself, so the address is the name"
+                ),
+                (None, Some(name)) => format!(
                     "reverse DNS says only `{name}`, which every machine calls itself, so the address is the name"
                 ),
-                None => "nothing named it, so the address is the name".to_string(),
+                (None, None) => "nothing named it, so the address is the name".to_string(),
             },
         ),
     };
@@ -488,24 +517,31 @@ pub fn name_together(hosts: &mut [Found]) {
     }
 }
 
-/// What reverse DNS calls the device at an address, in short. `localhost` is
-/// nobody's: it is what a machine calls itself, and what many resolvers
-/// answer for any address in 127.0.0.0/8 (RFC 6761, RFC 6303).
+/// What reverse DNS calls the device at an address, in short.
 fn given_name(found: &Found) -> Option<String> {
     found
         .hostname
         .as_deref()
         .map(short_name)
-        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("localhost"))
+        .filter(|name| !name.is_empty() && !is_localhost(name))
+}
+
+/// `localhost` is nobody's name: it is what a machine calls itself, and what
+/// many resolvers answer for any address in 127.0.0.0/8 (RFC 6761, RFC 6303).
+fn is_localhost(name: &str) -> bool {
+    short_name(name).eq_ignore_ascii_case("localhost")
 }
 
 /// A name that keeps the address it was found at, which is what tells two
-/// devices of one name apart. One that has it already stays as it is.
+/// devices of one name apart. One that has it already stays as it is, and a
+/// name of the greatest length gives way to the address rather than to pass it.
 pub fn with_address(name: &str, address: &str) -> String {
     if name == address || name.ends_with(&format!("({address})")) {
         return name.to_string();
     }
-    format!("{name} ({address})")
+    let address = format!(" ({address})");
+    let name: String = name.chars().take(LONGEST_NAME - address.len()).collect();
+    name + &address
 }
 
 /// The transport a find suggests, the source it rests on, and why.
@@ -811,7 +847,8 @@ fn normalise(address: &str) -> Option<String> {
         .map(|address| targets::canonical(address).to_string())
 }
 
-/// The longest name an agent may give itself (`sysName`, RFC 3418).
+/// The longest name a find gets: what an agent may give itself (`sysName`, RFC
+/// 3418).
 const LONGEST_NAME: usize = 255;
 
 /// A name as one line of a sane length. An agent may say anything: a line

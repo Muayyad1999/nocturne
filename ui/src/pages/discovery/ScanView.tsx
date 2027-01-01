@@ -87,6 +87,18 @@ function emptyFor(scan: Scan, filtered: boolean, onClear: () => void, onNewScan:
       />
     );
   }
+  // One that ended early says so first: that no device was read, or none named
+  // anybody, is then not what an empty list shows.
+  if (scan.kind === 'crawl' && scan.state !== 'finished') {
+    return (
+      <EmptyState
+        size="compact"
+        icon={Waypoints}
+        title={`${stateLabel(scan.state)} before it found anything`}
+        description="That says nothing about what the devices know. How far it got is under “What it did”."
+      />
+    );
+  }
   if (scan.kind === 'crawl') {
     return scan.devices_read === 0 ? (
       <EmptyState

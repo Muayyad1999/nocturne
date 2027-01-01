@@ -99,6 +99,8 @@ pub struct FakeProbes {
     delay: Mutex<Duration>,
     /// Echo requests waiting for their answer, now and at the most.
     waiting: Mutex<(usize, usize)>,
+    /// TCP connections waiting for their answer, now and at the most.
+    connecting: Mutex<(usize, usize)>,
     /// How long the resolver takes over an address it has no name for, and
     /// the reverse lookups waiting for it, now and at the most.
     resolver: Mutex<Duration>,
@@ -185,6 +187,11 @@ impl FakeProbes {
         self.waiting.lock().1
     }
 
+    /// The most TCP connections that were being opened at one moment.
+    pub fn most_connections_at_once(&self) -> usize {
+        self.connecting.lock().1
+    }
+
     pub fn sent_of(&self, kind: &str) -> Vec<Sent> {
         self.sent()
             .into_iter()
@@ -245,6 +252,11 @@ impl Probes for FakeProbes {
     ) -> Vec<PortAnswer> {
         let host = self.hosts.lock().get(&address.to_string()).cloned();
         let mut answers = Vec::new();
+        {
+            let mut connecting = self.connecting.lock();
+            connecting.0 += ports.len();
+            connecting.1 = connecting.1.max(connecting.0);
+        }
         for port in ports {
             self.record("tcp", address, *port, "");
             self.pause().await;
@@ -265,6 +277,7 @@ impl Probes for FakeProbes {
                 rtt_ms: is_open.then_some(2.0),
             });
         }
+        self.connecting.lock().0 -= ports.len();
         answers
     }
 

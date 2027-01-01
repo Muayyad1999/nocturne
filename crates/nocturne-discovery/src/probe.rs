@@ -136,7 +136,8 @@ impl Probes for RealProbes {
         let options = tcp::ScanOptions {
             timeout_ms: timeout.as_millis().max(1) as u64,
             // The sweep's own concurrency decides how many hosts are in
-            // flight; a host's handful of ports goes at once.
+            // flight; the ports named here, a handful, go at once
+            // (`identify::try_ports` cuts a long list up).
             concurrency: ports.len().max(1),
             grab_banners,
         };

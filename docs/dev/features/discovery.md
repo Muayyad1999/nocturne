@@ -106,7 +106,9 @@ showed none of the tables asked for was not read, though a login worked.
   (`sysDescr/sysObjectID/sysName/sysUpTime`) — asked of **every** address,
   so a host that filters ICMP and TCP but answers SNMP (printers, UPSes,
   switches behind an ACL) is found, `via: "snmp"`; each GET is a probe under
-  the scan's rate → SSH identification string when 22 is open → reverse DNS
+  the scan's rate, and so is each connection of the port check, where a long
+  list of ports goes out in parts, never more than 256 connections open to one
+  address → SSH identification string when 22 is open → reverse DNS
   for what answered → MAC from the workstation's neighbour table + OUI
   vendor. Each step failing is normal; the record says what is known and how.
   A scan with no echo requests, no ports and no SNMP credential is refused.
@@ -127,7 +129,7 @@ showed none of the tables asked for was not read, though a login worked.
   generic name): one that several finds of a scan have in reverse DNS gets the
   address appended on each of them, so does a number alone (the first label
   of `5.7.0.10.pool.example`), and `localhost`, which every machine calls
-  itself, is no name at all. The evidence says which it was.
+  itself, is no name at all, in DNS or as a sysName. The evidence says which it was.
 * `discovery.add`: creates devices through `inventory::create`, under the
   names above. Names in the inventory are unique: one that a device already
   has gets the address appended, and of several rows that would join under one
@@ -250,7 +252,7 @@ only; `device_id` matching by address and by collected interface IP, and
 never across the lab/real-network line; hosts known from ARP alone, and what
 answers ARP for a whole network; naming when a resolver gives many
 addresses one name, or `localhost`, and in a scan kept from before; limits
-that cannot be read; `discovery.add` naming, duplicates,
+that cannot be read; a long list of ports, tried in parts; `discovery.add` naming, duplicates,
 transport choice, monitor/SNMP wiring (and `monitor: false`), ignored
 addresses, an empty selection refused and `all: true`; evidence sources that
 never cite a probe that was not sent; crawl over three fake devices whose

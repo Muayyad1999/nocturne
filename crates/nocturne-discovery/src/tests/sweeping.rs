@@ -890,6 +890,42 @@ async fn the_probe_rate_is_what_the_scan_was_given() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_long_list_of_ports_is_tried_in_parts_at_the_rate_of_the_scan() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes.delay(Duration::from_millis(1)).host(
+        "10.0.0.5",
+        FakeHost::default().port(22, None).port(1999, None),
+    );
+    let started = tokio::time::Instant::now();
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.5", "icmp": false, "ports": "1-2000", "rate": 100}),
+    )
+    .await
+    .unwrap();
+
+    let sent = probes.sent_of("tcp");
+    let ports: std::collections::BTreeSet<u16> = sent.iter().map(|sent| sent.port).collect();
+    assert_eq!((sent.len(), ports.len()), (2000, 2000), "each of them once");
+    assert!(
+        probes.most_connections_at_once() <= 256,
+        "{} connections at once to one host",
+        probes.most_connections_at_once()
+    );
+    // At 100 a second the second half is not sent before ten seconds are over,
+    // and the first half does not wait for it.
+    let halfway = sent[999].at.duration_since(started);
+    assert!(
+        (Duration::from_secs(9)..Duration::from_secs(12)).contains(&halfway),
+        "the thousandth port was tried after {halfway:?}"
+    );
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let host = support::host_at(&hosts, "10.0.0.5");
+    assert_eq!(host["via"], "tcp/22", "the first of the list that is open");
+    assert_eq!(host["open_ports"][1]["port"], 1999);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_settings_bound_what_a_request_may_ask_for() {
     let (lab, probes) = support::lab(&[]).await;
     for last in 1..=6u8 {

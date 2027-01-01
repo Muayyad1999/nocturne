@@ -4,7 +4,7 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-119 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+121 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
@@ -104,6 +104,10 @@ Written in full at the top of `lib.rs`; in short:
   pacing exactly under `start_paused`. One permit = one echo, one TCP
   connection or one SNMP GET; reverse DNS is not counted (it goes to the
   resolver, not to the target) and `Scan.probes_sent` is the permit count.
+* **A long list of ports goes out in parts** (`identify::try_ports`). Ports may
+  be `1-65535`, and all of a host's ports used to be opened at once after
+  waiting for all of their permits: one burst at no rate at all, and more
+  sockets than a machine has, so that open ports were reported as closed.
 * **`discovery.found` is capped at 200 events per scan**; after that the job
   log says so and `discovery.progress {probed, found, streaming: false}`
   carries the counters while the finds stay in `discovery.scan_get`. The
@@ -253,7 +257,8 @@ Written in full at the top of `lib.rs`; in short:
   shared shows only among all of them): a shared reverse-DNS name carries the
   address on every one, so does a number alone (`5`, where a provider spells
   the address backwards: `5.7.0.10.pool.example`), and `localhost` is not a
-  name. What a device calls itself (sysName) stays the suggestion as it is; two
+  name, nor is it as a sysName (net-snmp on a Linux machine nobody named says
+  `localhost.localdomain`). What a device calls itself (sysName) stays the suggestion as it is; two
   devices that call themselves the same are told apart when they join.
 * **Only a find that is added takes a name** (`add::Names`, for an import and
   for a crawl that adds). Names in the inventory are unique, so one that

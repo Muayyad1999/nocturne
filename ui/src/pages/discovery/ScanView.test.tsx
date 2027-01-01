@@ -160,6 +160,23 @@ describe('a crawl that brought no finds', () => {
   });
 });
 
+describe('a crawl that ended before it found anything', () => {
+  const none: Scan = { ...CRAWL_SCAN, planned: 0, probed: 0, found: 0, identified: 0, new: 0, probes_sent: 0 };
+
+  it('says so, and nothing about devices it never asked', async () => {
+    // As the engine closes it when the application was closed meanwhile.
+    await open({ ...none, state: 'failed', error: 'Nocturne was closed', devices_read: null, devices_failed: null });
+    expect(host?.textContent).toContain('Failed before it found anything');
+    expect(host?.textContent).not.toContain('named nobody');
+  });
+
+  it('does not take a stop for devices that could not be read', async () => {
+    await open({ ...none, state: 'cancelled', devices_read: 0, devices_failed: 0 });
+    expect(host?.textContent).toContain('Stopped before it found anything');
+    expect(host?.textContent).not.toContain('could be read');
+  });
+});
+
 describe('a scan that is deleted in another window', () => {
   it('is not left standing as if it were still kept', async () => {
     engine.hosts = [SWEEP_NEW];

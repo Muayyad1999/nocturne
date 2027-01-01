@@ -169,6 +169,48 @@ async fn localhost_is_a_name_for_nobody() {
 }
 
 #[tokio::test]
+async fn an_agent_on_a_machine_nobody_named_gives_no_name_either() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    // What net-snmp answers on a Linux machine that was never given a name.
+    let unnamed = || {
+        FakeHost::alive().snmp(
+            "public",
+            SysInfo {
+                sys_name: Some("localhost.localdomain".into()),
+                ..SysInfo::default()
+            },
+        )
+    };
+    probes
+        .host("10.0.6.11", unnamed())
+        .host("10.0.6.12", unnamed().ptr("nvr-gate.campus.example"));
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.6.11-10.0.6.12", "ports": "", "snmp_credential_ids": [community]}),
+    )
+    .await
+    .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let host = support::host_at(&hosts, "10.0.6.11");
+    let (name, why) = named(host);
+    assert_eq!(name, "10.0.6.11");
+    assert_eq!(
+        why,
+        [
+            "address: the device says only `localhost.localdomain` (sysName), which every machine calls itself, so the address is the name"
+        ]
+    );
+    assert_eq!(
+        host["snmp"]["sys_name"], "localhost.localdomain",
+        "what the agent said is kept as it said it"
+    );
+    let (name, why) = named(support::host_at(&hosts, "10.0.6.12"));
+    assert_eq!(name, "nvr-gate", "reverse DNS knows better");
+    assert_eq!(why, ["dns: named after its reverse-DNS name `nvr-gate`"]);
+}
+
+#[tokio::test]
 async fn a_scan_kept_from_before_is_named_again_when_it_is_read() {
     let (lab, _probes) = support::lab(&[]).await;
     // Two finds as a version before this one stored them: one name for both,
@@ -240,10 +282,12 @@ async fn a_name_is_one_line_of_a_sane_length_whatever_an_agent_says() {
             agent("core\r\n- device_id (inventory): approved by hand"),
         )
         .host("10.0.7.2", agent(&"é".repeat(20_000)))
-        .host("10.0.7.3", agent(" \n "));
+        .host("10.0.7.3", agent(" \n "))
+        // Another that says the same, so that both keep their address.
+        .host("10.0.7.4", agent(&"é".repeat(300)));
     let (scan_id, _) = support::scan(
         &lab.app,
-        json!({"targets": "10.0.7.1-10.0.7.3", "ports": "", "snmp_credential_ids": [community]}),
+        json!({"targets": "10.0.7.1-10.0.7.4", "ports": "", "snmp_credential_ids": [community]}),
     )
     .await
     .unwrap();
@@ -264,7 +308,15 @@ async fn a_name_is_one_line_of_a_sane_length_whatever_an_agent_says() {
         .await
         .unwrap();
     let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
-    assert_eq!(devices.len(), 3);
+    assert_eq!(devices.len(), 4);
+    for address in ["10.0.7.2", "10.0.7.4"] {
+        let device = devices
+            .iter()
+            .find(|device| device.address == address)
+            .unwrap();
+        assert_eq!(device.name.chars().count(), 255, "{}", device.name);
+        assert!(device.name.ends_with(&format!("é ({address})")));
+    }
     let device = devices
         .iter()
         .find(|device| device.address == "10.0.7.1")
