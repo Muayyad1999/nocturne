@@ -1,0 +1,156 @@
+[
+ {
+  "name": "a list of VLANs without VLAN 1 is taken",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "            if !found {\n",
+  "new": "            if !found && rows.len() > 9000 {\n",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "VLAN40 is taken for the default name",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "if name != 'VLAN%04d'|format(id)",
+  "new": "if name is not matching('^VLAN0*' ~ id ~ '$')",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "blanks in a VLAN line hide it",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "if !line.starts_with(char::is_whitespace) && (line",
+  "new": "if line.len() > 9000 && (line",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "unknown VLANs are none for an undo",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "    if decided(config) == decided(running) {",
+  "new": "    if decided(config) == decided(running) || config.len() > 1 {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "VLANs kept though the same mode says there are none",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "    if decided(config) == decided(running) {",
+  "new": "    if decided(config) == decided(running) && config.is_empty() {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "VLAN 1 may be in a change",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "        self.apart_fixed\n            .iter()\n",
+  "new": "        self.apart_fixed\n            .iter()\n            .skip(1)\n",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "a VLAN suspended is not protected",
+  "file": "crates/nocturne-changes/src/protect.rs",
+  "old": "\"state suspend\" => \"suspending\",",
+  "new": "\"state suspended\" => \"suspending\",",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "an additive configuration wakes a VLAN",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "|| lower == \"state active\"",
+  "new": "|| lower == \"state activated\"",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "state active asked for is not sent",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        if tree.render() != before {\n            out.extend(sent);",
+  "new": "        if tree.render() != before && out.len() > 9000 {\n            out.extend(sent);",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "aaa new-model is sent unasked",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "|| (has(running, &open, &format!(\"no {line}\"))",
+  "new": "|| (has(running, &open, &format!(\"nope {line}\"))",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "a VLAN without lines is not made",
+  "file": "crates/nocturne-changes/src/plan.rs",
+  "old": "        if body > 0 || made {",
+  "new": "        if body > 0 || (made && body > 0) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "names are not given up first",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "for step in [free_vlan_names, shares_off, make_room]",
+  "new": "for step in [shares_off, make_room]",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "vtp mode server is a line of its own",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": "if syntax == Syntax::Ios && line == VTP_SERVER {",
+  "new": "if syntax == Syntax::Ios && line == VTP_SERVER && path.len() > 9 {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "the default name is a name",
+  "file": "crates/nocturne-drivers/src/hier.rs",
+  "old": ".is_ok_and(|vlan| name == format!(\"VLAN{vlan:04}\"))",
+  "new": ".is_ok_and(|vlan| name == format!(\"VLANS{vlan:04}\"))",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "an undo calls VLANs shown since added since",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "Some(_) => apart::without(&platform, &now),",
+  "new": "Some(_) => now.clone(),",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "an undo says it does not put back what it leaves",
+  "file": "crates/nocturne-changes/src/rollback.rs",
+  "old": "let before = untold.as_ref().unwrap_or(before);",
+  "new": "let before = untold.as_ref().filter(|text| text.is_empty()).unwrap_or(before);",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "only the first word of a name is read",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "Value VLAN_NAME (\\S(?:.*\\S)?)",
+  "new": "Value VLAN_NAME (\\S+)",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a partly failed read passes",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "if let Some(problem) = snapshot.problems_for(kind).next() {",
+  "new": "if let Some(problem) = snapshot.problems_for(kind).nth(9) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "the VLANs are not compared before the change",
+  "file": "crates/nocturne-changes/src/apply.rs",
+  "old": "|| found.apart != plan.apart {",
+  "new": "|| (found.apart != plan.apart && plan.apart.as_deref() == Some(\"x\")) {",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "an intended configuration is not read as the device reads it",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "            as_read(platform, vec![line.to_string()]).remove(0)",
+  "new": "            line.to_string()",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ },
+ {
+  "name": "a VTP client's refusal is not heard",
+  "file": "crates/nocturne-drivers/profiles/_cli_ios_like.yaml",
+  "old": "^VTP VLAN configuration not allowed",
+  "new": "^VTP VLAN configuration is not allowed",
+  "test": "cargo test -p nocturne-drivers --lib -- profile"
+ },
+ {
+  "name": "what nothing shows of a VLAN is sent",
+  "file": "crates/nocturne-changes/src/apart.rs",
+  "old": "            && !platform.shows_apart(line)",
+  "new": "            && !platform.shows_apart(line)\n            && line.len() > 9000",
+  "test": "cargo test -p nocturne-changes --test kept_apart"
+ }
+]
