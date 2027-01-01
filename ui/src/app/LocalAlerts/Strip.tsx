@@ -120,7 +120,10 @@ interface LineProps {
 function Line({ line, runtime, place, describedBy, opening, onLeave }: LineProps) {
   const navigate = useNavigate();
   const { alert } = line;
-  const guard = usePressGuard([place, line.key, line.kind, line.heldBack, line.silenced].join('|'), opening);
+  // Not whether sound waits: the press that turns it on may be one on these
+  // buttons, and counts. "Turn on sound here" stands where its coming and
+  // going moves none of them.
+  const guard = usePressGuard([place, line.key, line.kind, line.silenced].join('|'), opening);
   /** A resolved line's pill says it all; a test's title does, but for why this screen is silent. */
   const words = line.kind === 'ringing' ? line.status : line.silence;
 
@@ -159,7 +162,7 @@ function Line({ line, runtime, place, describedBy, opening, onLeave }: LineProps
       <span className={styles.actions} {...guard}>
         {/* Once, on the strip: one click turns sound on for every alert in the list. */}
         {line.heldBack && !opening && (
-          <Button size="sm" variant="primary" icon={Volume2} onClick={() => void turnOnSound()}>
+          <Button size="sm" variant="primary" icon={Volume2} className={styles.turnOn} onClick={() => void turnOnSound()}>
             Turn on sound here
           </Button>
         )}

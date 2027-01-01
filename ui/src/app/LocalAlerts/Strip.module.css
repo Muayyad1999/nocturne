@@ -294,6 +294,11 @@
     flex: 1 0 100%;
   }
 
+  /* Last, so that the click which turns sound on, and takes this away, moves no other button from under itself. */
+  .turnOn {
+    order: 1;
+  }
+
   .others {
     position: absolute;
     width: 1px;

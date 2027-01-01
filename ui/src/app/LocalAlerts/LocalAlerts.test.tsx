@@ -225,6 +225,18 @@ describe('local alerts in the shell', () => {
     expect(strip()?.textContent).toContain('Silenced here');
   });
 
+  it('the first click on a page counts where it lands as well: it turns sound on and does what its button says', async () => {
+    await openPage();
+    const alert = firing({ title: 'Core switch is not answering' });
+    await announce(alert);
+    await pass(3_000);
+    expect(button('Turn on sound here')).toBeDefined();
+    await click(button('Acknowledge…')!);
+    expect(soundItem()?.textContent).toBe('Sound on');
+    expect(button('Turn on sound here')).toBeUndefined();
+    expect(document.querySelector('[aria-modal="true"]')?.textContent).toContain('Core switch is not answering');
+  });
+
   it('what sounded here before the page was loaded again does not sound twice', async () => {
     await openPage();
     await click(document.body);
