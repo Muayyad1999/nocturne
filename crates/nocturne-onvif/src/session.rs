@@ -32,6 +32,10 @@ const CLOCK_GOOD_FOR: Duration = Duration::from_secs(300);
 /// has had thousands.
 const PULL_POINTS: usize = 64;
 
+/// After so many refusals that nobody waited out the next one stops the
+/// signing without being looked into.
+const GIVEN_UP: u8 = 1;
+
 /// A device that speaks the standard, over whatever [`Call`] reaches it.
 ///
 /// It signs with the one login the [`Call`] gives and never looks for another.
@@ -93,6 +97,8 @@ struct State {
     /// A refusal was put down to the camera's clock, and nothing was accepted
     /// since.
     excused: bool,
+    /// How many refusals nobody waited out: what they meant was never found.
+    given_up: u8,
     stopped: Option<Fault>,
 }
 
@@ -132,6 +138,7 @@ impl Device {
             doubt: false,
             unproven: false,
             excused: false,
+            given_up: 0,
             stopped: None,
         };
         Device {
@@ -165,6 +172,7 @@ impl Device {
         state.doubt = false;
         state.unproven = false;
         state.excused = false;
+        state.given_up = 0;
         state.clock_read = None;
     }
 
@@ -338,10 +346,30 @@ impl Device {
                     let state = self.state();
                     (by_token && state.moves != moves).then_some(state.moved_ms)
                 };
-                Err(match moved {
-                    Some(moved_ms) => Failure::ClockMoved { moved_ms },
-                    None => self.refused(about, said, by_token).await,
-                })
+                if let Some(moved_ms) = moved {
+                    return Err(Failure::ClockMoved { moved_ms });
+                }
+                // Whoever asked may leave while this is looked into: a screen is
+                // closed, and opened again. Counted before the first wait, or
+                // every opening would be one more wrong try.
+                let given_up = {
+                    let mut state = self.state();
+                    state.given_up += 1;
+                    state.given_up > GIVEN_UP
+                };
+                if given_up {
+                    self.state().stopped = Some(said.clone());
+                    return Err(Failure::Login {
+                        said,
+                        sure: false,
+                        worked_before: !self.state().accepted.is_empty(),
+                    });
+                }
+                let why = self.refused(about, said, by_token).await;
+                let mut state = self.state();
+                state.given_up = state.given_up.saturating_sub(1);
+                drop(state);
+                Err(why)
             }
             answered => {
                 if answered.is_ok() {
@@ -418,6 +446,7 @@ impl Device {
         state.doubt = false;
         state.unproven = false;
         state.excused = false;
+        state.given_up = 0;
         if state.proof.is_none() && request.class() == Class::Read {
             state.proof = Some(request.clone());
         }

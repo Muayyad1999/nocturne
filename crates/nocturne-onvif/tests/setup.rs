@@ -536,6 +536,9 @@ async fn without_a_gateway_only_its_own_network_reaches_it() {
     let away = json!({"address": "198.51.100.15", "gateway": null});
     let why = refusal(&device, "network.ipv4", &one(), away).await;
     assert!(why.contains("in the network of 198.51.100.15/24"), "{why}");
+    let ours = json!({"address": "192.0.2.200"});
+    let why = refusal(&device, "network.ipv4", &one(), ours).await;
+    assert!(why.contains("is the address of this computer"), "{why}");
     // One that had none is set up as it is, and it is said what that means.
     *shelf.lock().unwrap().only(Op::GetNetworkDefaultGateway) = element("<tt:NetworkGateway/>");
     for (address, notes) in [("198.51.100.15", 1), ("192.0.2.15", 0)] {

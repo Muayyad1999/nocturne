@@ -285,6 +285,11 @@ impl Property for Ipv4 {
                     .into());
             };
             a_host(want, "address", address, prefix)?;
+            if sheet.device.call().reached().from == Some(IpAddr::V4(address)) {
+                return Err(want
+                    .refuse("address", "is the address of this computer")
+                    .into());
+            }
             set_static(
                 sheet.is(&Key::Interface(told.token.clone()))?,
                 address,

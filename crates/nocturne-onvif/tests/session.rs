@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -239,6 +240,37 @@ async fn a_clock_that_never_stands_excuses_one_refusal_and_no_more() {
         .filter(|a| !a.signed.is_empty())
         .count();
     assert_eq!(signed, 2);
+}
+
+/// A screen that is closed while the refusal is looked into, and opened again,
+/// and again: the tries are counted although nobody waited for the answer.
+#[tokio::test]
+async fn a_refusal_nobody_waits_for_is_counted_all_the_same() {
+    let camera = Camera::new(Login::Token);
+    let device = Device::meet(camera.clone()).await;
+    camera.with(|state| state.password = "another".to_owned());
+    let signed = || {
+        let asked = camera.asked();
+        asked.iter().filter(|a| !a.signed.is_empty()).count()
+    };
+    for _ in 0..4 {
+        let before = signed();
+        let mut asking = Box::pin(read(&device, Op::GetUsers));
+        // Until the refusal is there and the clock is about to be looked at.
+        for _ in 0..40 {
+            if signed() > before {
+                break;
+            }
+            let once = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(asking.as_mut().poll(cx).is_ready())
+            });
+            if once.await {
+                break;
+            }
+        }
+    }
+    assert_eq!(signed(), 2);
+    assert!(device.stopped().is_some());
 }
 
 /// It tells its time only after it has refused: the login it refused was made

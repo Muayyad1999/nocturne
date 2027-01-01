@@ -81,7 +81,12 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
 * **The clock first.** A token holds the camera's time. It is read before the
   first login, again after five minutes, and when a login is refused although the
   clock has moved since: then the answer is `ClockMoved` and not "wrong password",
-  for every question that was on its way with the old time.
+  for every question that was on its way with the old time. It excuses one
+  refusal: a second one, with nothing accepted in between, counts as a refused
+  login, or a camera whose clock never stands would be tried for ever.
+* **A refusal is counted although nobody waited for it.** Whoever asks may drop the
+  question (a screen that is closed). The first refusal left like this is
+  forgiven, the next one stops the signing.
 * **Digest or token, never both**, and never a second login. After one refusal
   nothing is signed until `try_again`: cameras lock the account for everybody.
   Three questions that start together are one try.
@@ -89,7 +94,8 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
   something this account may not do. One question it was let in for before tells
   the two apart, once for all that were refused together, and meanwhile nothing
   new is signed. What may not be done is remembered by operation and by the lens,
-  stream or recording it was about: an account for the gate keeps the gate. When
+  stream or recording it was about: an account for the gate keeps the gate (of
+  pull points the last 64 are remembered, because every one is new). When
   the question that tells gets no answer, nobody knows, and the refusal comes back
   as the device said it; a second one in a row ends the signing.
 * **A new `Device` knows nothing of a refused login.** Whoever makes one for every
@@ -106,13 +112,23 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
 * **A write goes by the service that told the value**, Media 2 or Media 1, and is
   never sent by the other one after silence.
 * **A field the device did not tell cannot be changed**, because it could not be
-  put back. `null` is a field it told to be none.
+  put back. `null` is a field it told to be none. **What was told can be wanted**:
+  each value a sheet reads is accepted by `change`, so that a change can be taken
+  back. The one exception is an address the DHCP server gave: it goes back by
+  `dhcp: true` alone, and address, prefix and gateway beside that are refused.
+* **What cannot be read is not written over.** A text in a code nobody here can
+  read holds the mark U+FFFD; a request that holds one is refused, because whole
+  objects would carry it into the device. `NaN` and `INF` are words of XML for a
+  number and count as not told.
 * **Address and gateway**: name servers first; the gateway before the address when
   it lies in the old network, proven by reading before the address is sent; else
   the address, then the gateway from there. Refused when this computer is not in
   the new network, and when the gateway is to go that carries our own questions.
   A camera that leaves DHCP is sent its gateway too: the one it names may be the
-  DHCP server's.
+  DHCP server's. Of several interfaces the one is meant that has the address we
+  reached it by; where none has, the first is taken and a note says so. No gateway
+  at all is refused unless this computer is in the camera's own network.
+  Neither may it have the address of this computer.
 * **The port of HTTP or HTTPS, and the address, are two changes.** After either the
   device is somewhere else, and the other could not be sent. The list of who may
   talk to it goes out before a new port.
@@ -122,7 +138,13 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
 * **A pull point lives two minutes** and is heard from every ten seconds. It is
   renewed in time, on a stopwatch. After an error the next `hear` renews it and
   has the device say again how everything stands. What `Listening::kept` gives
-  has to be stored, or a crash leaves one of a camera's few places taken.
+  has to be stored, or a crash leaves one of a camera's few places taken. It
+  holds no login: one in the address is left out, and a secret of ours that stands
+  in the path is starred. Such a pull point cannot be ended after a crash and ends
+  by itself.
+* **Film ends at the device's own present.** A stretch that is still being filmed
+  has no end in the answer, and it is told until now, never until the end of the
+  day that was asked for.
 * **Makers' own topics are data.** `Names::with` takes them from a device type's
   file; no maker stands in this crate.
 
@@ -145,6 +167,8 @@ hostile` goes on for longer and begins elsewhere).
 * H.265 by the older media service: it has no word for it, and `Streams::unsure`
   says that the order of the list was believed.
 * Whether a relay is on: only its event says so (`Event::relay`).
+* What a dome can do, when it was not asked well: `Dome::unsure` is for a dome that
+  has no answer or refuses one. A line that broke is an error and no dome.
 * Whether a device kept a value it accepted. Cameras bend numbers to steps of
   their own; `Sheet::off` shows what was wanted and what is there.
 * `time.now` takes one word, `now`. A time typed into a plan is over when it is

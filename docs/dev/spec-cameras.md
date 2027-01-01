@@ -745,12 +745,12 @@ and is approved with them.
 |---|---|---|
 | `name.device` | `SetHostname` · `GetHostname` | `text`: `Name` |
 | `name.channel`, `text.name`, `text.clock`, `text.own` | `SetOSD`, and `CreateOSD`, `DeleteOSD` for `enabled` · `GetOSDs` | `text`: `TextString.PlainText`; `enabled`: the entry is there; `left`, `top`: `Position.Pos` (x, y from −1 to 1, y upwards); the clock is the entry of type `DateAndTime` |
-| `network.ipv4` | `SetNetworkInterfaces`, `SetNetworkDefaultGateway`, `SetDNS` · `GetNetworkInterfaces`, `GetNetworkDefaultGateway`, `GetDNS` | `dhcp`: `IPv4.Config.DHCP`; `address`, `prefix`: `IPv4.Config.Manual[0].{Address, PrefixLength}`; `gateway`: `IPv4Address[0]`; `dns1`, `dns2`: `DNSManual[0..1].IPv4Address` |
+| `network.ipv4` | `SetNetworkInterfaces`, `SetNetworkDefaultGateway`, `SetDNS` · `GetNetworkInterfaces`, `GetNetworkDefaultGateway`, `GetDNS` | `dhcp`: `IPv4.Config.DHCP`; `address`, `prefix`: `IPv4.Config.Manual[0].{Address, PrefixLength}`; `gateway`: `IPv4Address[0]`; `dns1`, `dns2`: `DNSManual[0..1]`. Name servers that came by DHCP are `null` with their addresses in a note, and both `null` with `dhcp` on is `FromDHCP`; a third one goes back as it was. To go back to DHCP send `dhcp: true` alone |
 | `network.ports` | `SetNetworkProtocols` · `GetNetworkProtocols` | `http`, `https`, `rtsp`: `Port[0]` of the entry of that name |
-| `network.allow` | `SetIPAddressFilter` · `GetIPAddressFilter` | `kind`: `Type` (`Allow` only, `Deny` never); the list: `IPv4Address[]`; `enabled`: the list has entries. The standard has no switch: *off* is written as `Deny` with an empty list, which holds nobody back, while `Allow` with an empty one could hold back everybody |
+| `network.allow` | `SetIPAddressFilter` · `GetIPAddressFilter` | `kind`: `Type` (`Allow` only, `Deny` never); the list: `IPv4Address[]`; `enabled`: the list has entries. The standard has no switch: *off* is written as `Deny` with an empty list, which holds nobody back, while `Allow` with an empty one could hold back everybody. `kind` is `null` while it is off; *on* needs a kind, and *off* takes neither a kind nor a list |
 | `network.search` | `SetDiscoveryMode` · `GetDiscoveryMode` | `enabled`: `Discoverable` |
-| `time.source` | `SetNTP`, `SetSystemDateAndTime` · `GetNTP`, `GetSystemDateAndTime` | `server`: `NTPManual[0].{IPv4Address\|DNSname}`; `kind`: `DateTimeType` (`NTP`, `Manual`) |
-| `time.zone`, `time.summer`, `time.now` | `SetSystemDateAndTime` · `GetSystemDateAndTime` | `TimeZone.TZ` (POSIX text: `posix_zone`, `posix_summer`), `DaylightSavings`, `UTCDateTime`. `time.now` takes the one word `now`, filled in when it is sent: a time typed into a plan is over when somebody approves it |
+| `time.source` | `SetNTP`, `SetSystemDateAndTime` · `GetNTP`, `GetSystemDateAndTime` | `server`: `NTPManual[0].{IPv4Address\|DNSname}`; `kind`: `DateTimeType` (`NTP`, `Manual`). `server: null` while it follows a server is the one the DHCP server names (`FromDHCP`) |
+| `time.zone`, `time.summer`, `time.now` | `SetSystemDateAndTime` · `GetSystemDateAndTime` | `TimeZone.TZ` (POSIX text: `posix_zone`, `posix_summer`), `DaylightSavings`, `UTCDateTime`. Summer time that is on without a rule in the zone is told as `enabled` with `null` for each part of the rule, and goes back the same way. `time.now` takes the one word `now`, filled in when it is sent: a time typed into a plan is over when somebody approves it |
 | `video.main`, `video.light` | `SetVideoEncoderConfiguration` · `GetVideoEncoderConfigurations` | `codec`: `Encoding`; `width`, `height`: `Resolution`; `fps`: `RateControl.FrameRateLimit`; `kbps`: `RateControl.BitrateLimit`; `rate`: `RateControl.ConstantBitRate`, where it is told; `quality`: `Quality`; `key_every`: `GovLength`. With another codec, what is kept has to fit its limits too |
 | `picture.look`, `.sharp`, `.backlight`, `.exposure`, `.daynight` | `SetImagingSettings` · `GetImagingSettings` | `Brightness`, `Contrast`, `ColorSaturation`, `Sharpness`, `BacklightCompensation` and `WideDynamicRange`, `Exposure`, `IrCutFilter` (`AUTO` auto, `ON` colour, `OFF` bw), all laid upon the range of `GetOptions` |
 | `picture.turn` · `picture.masks` | `SetVideoSourceConfiguration` · `GetVideoSourceConfigurations`; `SetMask`, `CreateMask`, `DeleteMask` · `GetMasks` | `Extension.Rotate` (a picture that turns itself, `AUTO`, is told as a sentence and not changed: it could not be put back); the corners of `Polygon`, a rectangle only |
@@ -763,6 +763,11 @@ of the port's speed is not set again.
 
 The test `the_standards_requests_are_one_list_in_both_engines` compares this
 table with the one in `nocturne-onvif` and the one the loader checks against.
+
+**What was read can be written back.** Each value the sheet tells, a `null`
+included, is accepted as a wish, or an *Undo* could not be made; the address a
+DHCP server gave is the exception above. A text in a code nobody can read (it
+holds U+FFFD) is not written over, and neither is the object it stands in.
 
 **An address by the standard** is three writes whose order decides whether the
 camera can still be reached. The order is a rule of the engine, with a test for
@@ -782,7 +787,7 @@ is refused for something new is asked once more for something it was let in for:
 only if that is refused too is it a refused login. Else this account may not do
 this one thing, for this one lens, and is not asked for it again. A device that
 refuses a login by token while its clock was unknown or moved is told apart as
-well.
+well; a moved clock excuses one refusal and not a second in a row.
 
 ### What the loader refuses
 
