@@ -1,0 +1,1 @@
+[{"name": "whoever pressed Stop waits for what the simulator is in the middle of", "file": "crates/nocturne-lab/src/runtime.rs", "old": "            () = cancel.cancelled() => None,\n", "new": "            () = std::future::pending() => None,\n", "test": "cargo test -p nocturne-lab --test busy"}]
