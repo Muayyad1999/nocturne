@@ -1,0 +1,31 @@
+source: LAPI for cameras and recorders, DSTCfgInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Time/DST",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Enabled": 1,
+   "BeginTime": {
+    "Month": 3,
+    "WeekNum": 5,
+    "WeekDay": 7,
+    "Hour": 2
+   },
+   "EndTime": {
+    "Month": 10,
+    "WeekNum": 5,
+    "WeekDay": 7,
+    "Hour": 3
+   },
+   "DSTBias": 60
+  }
+ }
+}

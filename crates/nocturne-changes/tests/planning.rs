@@ -550,3 +550,95 @@ async fn a_protected_line_cannot_hide_behind_a_section_change_or_a_negation() {
         );
     }
 }
+
+/// The rules for the order of QoS lines are about what is in force after each
+/// of them. On a device type that takes its lines as a candidate and commits
+/// them together (IOS XR), nothing on the way is: lines that IOS would refuse
+/// one by one are planned there as they were given, for the device to judge
+/// as a whole. A refusal at planning would leave no way to send them.
+#[tokio::test]
+async fn lines_whose_order_ios_would_refuse_are_planned_on_a_device_type_that_commits() {
+    let profile = format!(
+        "{}\nmaturity: verified\n",
+        nocturne_app::testing::LAB_IOS
+            .replace("id: test_ios", "id: test_ios_commits")
+            .replace("  exit: ['end']", "  commit: ['commit']\n  exit: ['end']")
+    );
+    assert!(
+        profile.contains("commit: ['commit']"),
+        "the fake's device type no longer has the shape this expects:\n{profile}"
+    );
+    let lab = lab_with(&["SW1"], &[profile]).await;
+    let app = &lab.app;
+    load(
+        &lab,
+        "SW1",
+        &format!(
+            "{BASE_CONFIG}policy-map P\n class class-default\ninterface GigabitEthernet0/3\n service-policy output P\n"
+        ),
+    );
+    let lines = json!({"type": "lines", "lines": [
+        "no policy-map P",
+        "interface GigabitEthernet0/3",
+        "no service-policy output P",
+        "exit",
+    ]});
+    let preview = || {
+        let params = json!({"device_id": lab.id("SW1"), "intent": lines});
+        async move { app.rpc("changes.preview", params).await }
+    };
+    let refused = preview().await.expect_err("in use when its line comes");
+    assert!(
+        refused.message.contains("`policy-map P` is attached"),
+        "{refused}"
+    );
+
+    app.rpc(
+        "devices.update",
+        json!({"id": lab.id("SW1"), "profile": "test_ios_commits"}),
+    )
+    .await
+    .expect("the device type");
+    let plan = preview().await.expect("one commit takes both");
+    assert_eq!(plan["commands"], lines["lines"], "in the order given");
+}
+
+/// A kbit/s share that does not fit in the rate the configuration gives is a
+/// warning — on a device that goes by that rate. One whose configuration does
+/// not fit in it already evidently goes by another, and is not warned about
+/// it with every change.
+#[tokio::test]
+async fn a_device_that_does_not_go_by_the_rate_it_gives_is_not_warned_about_it() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let holding = |kbps: u32| {
+        lab.fake("SW1").with(|state| {
+            state.outputs.insert(
+                "show running-config".into(),
+                format!(
+                    "{BASE_CONFIG}class-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  bandwidth {kbps}\ninterface GigabitEthernet0/3\n bandwidth 10000\n service-policy output P\nend\n"
+                ),
+            );
+        });
+    };
+    let raised = || {
+        let params = json!({"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": [
+            "policy-map P", "class BULK", "bandwidth 15000",
+        ]}});
+        async move {
+            let plan = app.rpc("changes.preview", params).await.expect("a preview");
+            plan["warnings"].to_string()
+        }
+    };
+    holding(5_000);
+    let warnings = raised().await;
+    assert!(
+        warnings.contains(
+            "By the rates the configuration gives, `policy-map P / class BULK / bandwidth 15000` needs 15000 kbit/s where `interface GigabitEthernet0/3 / bandwidth 10000` leaves 9900"
+        ),
+        "{warnings}"
+    );
+    holding(12_000);
+    let warnings = raised().await;
+    assert!(!warnings.contains("needs"), "{warnings}");
+}

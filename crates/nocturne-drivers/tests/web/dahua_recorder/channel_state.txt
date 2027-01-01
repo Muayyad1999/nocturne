@@ -1,0 +1,11 @@
+source: HTTP API 3.35, 4.6.28
+mark: doc
+status: 200
+type: application/json
+
+{
+  "states": [
+    {"channel": 0, "connectionState": "Connected"},
+    {"channel": 1, "connectionState": "Unconnect", "errorMessage": "UserOrPwdNotValid"}
+  ]
+}

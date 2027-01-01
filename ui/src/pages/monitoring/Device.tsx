@@ -30,13 +30,14 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { EMPTY, formatCount } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
-import { AlertDrawer } from './AlertDrawer';
 import { usePollNow } from './data';
 import { InterfaceTable } from './Interfaces';
 import { MetricChart } from './MetricChart';
 import styles from './Monitoring.module.css';
+import { OpenAlert } from './OpenAlert';
 import { DEFAULT_RANGE, range } from './series';
 import { RangePicker } from './RangePicker';
+import { Read } from './Read';
 import { DEVICE_STATUS, deviceStatus, metricFormat, metricLabel, severityLabel, severityTone } from './vocab';
 
 /** The device-level series worth a chart of their own, in this order. */
@@ -49,7 +50,7 @@ export interface DeviceViewProps {
 
 export function DeviceView({ deviceId, onBack }: DeviceViewProps) {
   const [rangeId, setRangeId] = useState(DEFAULT_RANGE);
-  const [openAlert, setOpenAlert] = useState<Alert | null>(null);
+  const [openAlert, setOpenAlert] = useState<string | null>(null);
   const poll = usePollNow();
 
   const device = useRpc<DeviceRow>('devices.get', { id: deviceId }, { invalidateOn: ['devices.changed'] });
@@ -156,7 +157,7 @@ export function DeviceView({ deviceId, onBack }: DeviceViewProps) {
             </p>
           </div>
           {cause && (
-            <Button size="sm" onClick={() => setOpenAlert(cause)}>
+            <Button size="sm" onClick={() => setOpenAlert(cause.id)}>
               Open the alert
             </Button>
           )}
@@ -191,25 +192,29 @@ export function DeviceView({ deviceId, onBack }: DeviceViewProps) {
 
         <Panel
           title="Open alerts"
-          actions={<span className={styles.count}>{formatCount(open.length)}</span>}
+          actions={alerts.data && <span className={styles.count}>{formatCount(open.length)}</span>}
         >
-          {open.length === 0 ? (
-            <p className={styles.hint}>Nothing is open for this device.</p>
-          ) : (
-            <ul className={styles.matches}>
-              {open.map((alert) => (
-                <li key={alert.id} className={styles.match}>
-                  <span className={styles.cell}>
-                    <Badge tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</Badge>
-                    <button type="button" className={styles.linkButton} onClick={() => setOpenAlert(alert)}>
-                      {alert.title}
-                    </button>
-                  </span>
-                  <TimeAgo at={alert.started_at} className={styles.muted} />
-                </li>
-              ))}
-            </ul>
-          )}
+          <Read query={alerts} what="open alerts">
+            {alerts.isPending ? (
+              <Skeleton shape="block" height={48} />
+            ) : open.length === 0 ? (
+              <p className={styles.hint}>Nothing is open for this device.</p>
+            ) : (
+              <ul className={styles.matches}>
+                {open.map((alert) => (
+                  <li key={alert.id} className={styles.match}>
+                    <span className={styles.cell}>
+                      <Badge tone={severityTone(alert.severity)}>{severityLabel(alert.severity)}</Badge>
+                      <button type="button" className={styles.linkButton} onClick={() => setOpenAlert(alert.id)}>
+                        {alert.title}
+                      </button>
+                    </span>
+                    <TimeAgo at={alert.started_at} className={styles.muted} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Read>
         </Panel>
       </div>
 
@@ -256,12 +261,7 @@ export function DeviceView({ deviceId, onBack }: DeviceViewProps) {
         <InterfaceTable deviceId={deviceId} compact />
       </Panel>
 
-      {openAlert && (
-        <AlertDrawer
-          alert={open.find((alert) => alert.id === openAlert.id) ?? openAlert}
-          onClose={() => setOpenAlert(null)}
-        />
-      )}
+      {openAlert !== null && <OpenAlert id={openAlert} listed={alerts} onClose={() => setOpenAlert(null)} />}
     </Page>
   );
 }

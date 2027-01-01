@@ -413,6 +413,17 @@ export interface HostKeyTrustParams extends HostKeyRef {
 
 /** `hostkeys.trust` {@link HostKeyTrustParams} → {@link KnownHost} */
 
+/** The key a host showed, in every form a device may print its own. */
+export interface PresentedHostKey {
+  algorithm: string;
+  /** `SHA256:…` */
+  fingerprint: string;
+  /** The older fingerprint, `aa:bb:…`: some switches print no other. */
+  md5?: string;
+  /** `<algorithm> <base64>`: the key itself, which is all IOS prints. */
+  openssh: string;
+}
+
 /** Payload of the `connect.host_key_changed` and `connect.host_key_unknown` events. */
 export interface HostKeyEvent {
   host: string;
@@ -423,11 +434,40 @@ export interface HostKeyEvent {
     fingerprint: string;
     first_seen: number;
   };
-  presented: {
-    algorithm: string;
-    fingerprint: string;
-    openssh: string;
-  };
+  presented: PresentedHostKey;
+  /**
+   * `true` when the connection went ahead all the same, because host key
+   * checking is switched off: there is nothing left to decide.
+   */
+  accepted?: boolean;
+}
+
+/** An inventory device reached at the address a key was refused at. */
+export interface HostKeyOwner {
+  id: string;
+  name: string;
+  /** The command that prints the key on the device itself, where its type names one. Text to copy; Nocturne does not send it. */
+  command?: string;
+}
+
+/** A host key that was refused, until somebody has decided about it. */
+export interface RefusedHostKey extends Omit<HostKeyEvent, 'accepted'> {
+  /** When this key was first refused here. */
+  since: number;
+  /** When it was refused last: a poll meets it again every minute. */
+  at: number;
+  /** More than one where devices share an address, none where no device has it. */
+  devices: HostKeyOwner[];
+}
+
+/** `hostkeys.refused` (no params) → {@link RefusedHostKey}[], the newest first. Not kept across a restart. */
+
+/** Payload of `hostkeys.changed`: what is trusted or refused for this host is not what it was. */
+export interface HostKeysChangedEvent {
+  host: string;
+  port: number;
+  /** Somebody trusted or forgot a key. Otherwise the host shows the right one again. */
+  decided: boolean;
 }
 
 // -------------------------------------------------------- collected data
@@ -883,7 +923,12 @@ export interface ProfileSummary {
   collects: Kind[];
   can_configure: boolean;
   syntax: Syntax;
+  /** Only on a camera's or a recorder's type: it has no command line. */
+  kind?: CameraKind;
 }
+
+/** What a type without a command line is for. */
+export type CameraKind = 'camera' | 'recorder' | 'encoder' | 'intercom';
 
 /** A row of `profiles.list`. */
 export interface ProfileRow extends ProfileSummary {
@@ -932,6 +977,28 @@ export interface Guard {
   effect: string;
 }
 
+/** Configuration a device keeps apart from the one it prints: a switch's VLANs. */
+export interface Apart {
+  /** What it is, as it is called in a sentence: `VLANs`. */
+  what: string;
+  /** Patterns for the first line of each of its sections. */
+  lines: string[];
+  /** Patterns for other lines that decide whether the running configuration has it. */
+  moved_by: string[];
+  /** Patterns for the sections every such device has and no configuration of it shows. */
+  fixed: string[];
+  /** The collector that reads it. */
+  collect: Kind | null;
+  /** Expressions, each true for one of the collector's rows at least: else the answer is not the whole list. */
+  always: string[];
+  /** An expression: which of the collector's rows a configuration would speak of. */
+  when: string | null;
+  /** Expressions: the lines it would have for a row. */
+  write: string[];
+  /** Patterns for the lines of a section that the rows say something about. */
+  shows: string[];
+}
+
 /** How configuration is read and written on a platform. */
 export interface ConfigSpec {
   syntax: Syntax;
@@ -944,10 +1011,13 @@ export interface ConfigSpec {
   /** The command that prints the running configuration. */
   running: string;
   startup?: string | null;
+  /** Patterns for what `startup` answers when nothing was ever saved. */
+  no_startup: string[];
   ignore: string[];
   errors: string[];
   answers: { prompt: string; answer: string }[];
   guard?: Guard | null;
+  apart?: Apart | null;
   secrets: string[];
 }
 
@@ -1059,6 +1129,16 @@ export interface Profile {
   /** Kind → the steps that collect it. A kind that is absent cannot be collected. */
   collect: Partial<Record<Kind, CollectStep[]>>;
   snmp: SnmpSpec;
+  /** Commands shown to a person to type on the device; Nocturne sends none of them. */
+  operations?: {
+    /** Prints the device's own SSH host key. */
+    host_key?: string;
+  };
+  /**
+   * Only on a camera's or a recorder's type. `cli`, `config` and `policy` are
+   * then nobody's: they hold what a type has that says nothing of its own.
+   */
+  kind?: CameraKind;
 }
 
 export interface ProfileDetail {
@@ -1191,6 +1271,25 @@ export interface AppInfo {
 
 export interface VaultStatus {
   state: VaultState;
+  /**
+   * Why no master password opens it as things are: the `vault.key` found at
+   * start is another vault's. Absent otherwise, and once it has been opened.
+   */
+  problem?: 'foreign_key';
+  /** When it came to be in this state. A vault locked anew has a new one. */
+  since: number;
+}
+
+/**
+ * The `details` of a refusal over the vault, whichever method met it.
+ * `vault_locked`: nothing can be read before somebody enters the master
+ * password. `foreign_key` (code `conflict`): the key file is another vault's.
+ * The other two answer a password that was tried.
+ */
+export interface VaultRefusal {
+  reason: 'vault_locked' | 'wrong_password' | 'busy' | 'foreign_key';
+  /** After several wrong passwords: how long the next one waits before it is looked at. */
+  retry_in_ms?: number;
 }
 
 /** `vault.state` (no params) → {@link VaultStatus} */
@@ -1203,12 +1302,21 @@ export interface VaultUnlockParams {
 
 /** `vault.lock` (no params) → {@link VaultStatus}; refused while no master password is set */
 
-export interface VaultSetPasswordParams {
-  /** Required when a master password is already set. */
+/** Sets the master password, or changes it. */
+export interface VaultNewPassword {
+  /** Required when a master password is already set. The right one works on a locked vault, too. */
   current?: string;
-  /** At least 8 characters. Absent or empty removes the master password. */
-  new?: string;
+  /** At least 8 characters. */
+  new: string;
 }
+
+/** Takes the master password away: only said out loud, never by leaving `new` out. */
+export interface VaultRemovePassword {
+  current: string;
+  remove: true;
+}
+
+export type VaultSetPasswordParams = VaultNewPassword | VaultRemovePassword;
 
 /** `vault.set_password` {@link VaultSetPasswordParams} → {@link VaultStatus} */
 
@@ -1355,5 +1463,6 @@ export interface SettingsChangedEvent {
  * | `jobs.changed` | {@link Job} (a summary, without the log) |
  * | `connect.host_key_changed` | {@link HostKeyEvent} |
  * | `connect.host_key_unknown` | {@link HostKeyEvent} |
+ * | `hostkeys.changed` | {@link HostKeysChangedEvent} |
  * | `audit.appended` | {@link LogEntry} |
  */

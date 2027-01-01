@@ -1,0 +1,32 @@
+source: LAPI for cameras and recorders, RecordList
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/Channels/1/Media/Video/Streams/0/Records",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Nums": 2,
+   "RecordInfos": [
+    {
+     "FileName": "Abc123",
+     "RecordType": 128,
+     "Begin": 1798186000,
+     "End": 1798189600
+    },
+    {
+     "FileName": "Abc124",
+     "RecordType": 4,
+     "Begin": 1798189600,
+     "End": 1798190000
+    }
+   ]
+  }
+ }
+}

@@ -223,7 +223,7 @@ async fn an_unknown_host_key_is_learned_and_a_changed_one_is_refused() {
     );
     assert_eq!(details["presented"]["fingerprint"], fingerprint.as_str());
     assert!(
-        refused.message.contains("Known hosts"),
+        refused.message.contains("Refused host keys"),
         "the refusal should say what to do: {refused}"
     );
     server.shutdown().await;
