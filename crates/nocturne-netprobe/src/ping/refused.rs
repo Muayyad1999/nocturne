@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use super::{Echo, PingReply};
 use crate::ProbeError;
 
-/// How long the program is not asked again about the same address. An echo that gets out ends it
-/// at once; the time is for the one thing that does not show by itself, a host that has become
-/// reachable and answers with more than it was sent.
+/// How long the program is not asked again about the same address. An echo that gets out where
+/// none did ends it at once, for every address; the time is for what does not show by itself, a
+/// host that has become reachable and answers with more than it was sent.
 const KEPT: Duration = Duration::from_secs(5 * 60);
 /// So often in a row the program has to have said it. Once may be chance: a host that was away
 /// for a moment between the two questions. What it says cannot tell them apart, because Windows
@@ -72,9 +72,14 @@ impl Refused {
         answered.map_err(|_| unclear)
     }
 
-    /// An echo got out: whatever held it back is gone.
+    /// An echo got out. Where it had been refused, the firewall has changed, and what is
+    /// remembered of every other address is as old as that.
     pub(super) fn forget(&self, echo: &Echo) {
-        self.lock().remove(&(echo.target, echo.source));
+        let mut all = self.lock();
+        let was = all.remove(&(echo.target, echo.source));
+        if was.is_some_and(|said| said.times >= SURE) {
+            all.clear();
+        }
     }
 
     fn knows(&self, path: Path, now: Instant) -> bool {
@@ -192,11 +197,15 @@ mod tests {
             let _ = refused.settled(&elsewhere, refusal(), program()).await;
             assert_eq!(started.get(), 481);
 
-            // One that got out ends it for that address and for no other.
+            // One that gets out and always did says nothing of the others.
+            refused.forget(&echo_to("10.0.9.9"));
+            let _ = refused.settled(&devices[1], refusal(), program()).await;
+            assert_eq!(started.get(), 481);
+            // One that gets out where none did: the rule is gone, so all are asked again.
             refused.forget(&devices[0]);
             let _ = refused.settled(&devices[0], refusal(), program()).await;
             let _ = refused.settled(&devices[1], refusal(), program()).await;
-            assert_eq!(started.get(), 482);
+            assert_eq!(started.get(), 483);
 
             // A reply that did arrive is no refusal, whatever was known before it.
             let arrived = ProbeError::protocol("more data than the echo request carried");

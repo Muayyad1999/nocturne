@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use nocturne_netprobe::ping::{self, PingOptions, Pinger};
-use nocturne_netprobe::tcp;
+use nocturne_netprobe::{ProbeError, tcp};
 
 /// The outcome of one burst of echo requests.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +29,28 @@ impl Echoes {
     }
 }
 
+/// Why no echo request was sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotSent {
+    pub reason: String,
+    /// It is this machine that does not send: a rule of its firewall, or no
+    /// way left to send one. That is no fault of the device, and no sign that
+    /// it is gone.
+    pub by_this_machine: bool,
+}
+
+impl From<ProbeError> for NotSent {
+    fn from(error: ProbeError) -> Self {
+        NotSent {
+            by_this_machine: matches!(
+                error,
+                ProbeError::Permission(_) | ProbeError::Unsupported(_)
+            ),
+            reason: error.to_string(),
+        }
+    }
+}
+
 /// Sending packets at a device to see whether it is there.
 ///
 /// `Err` means the probe could not be *attempted* (the name does not resolve,
@@ -36,7 +58,7 @@ impl Echoes {
 /// answer comes back as `Ok` with nothing received, which is a measurement.
 #[async_trait]
 pub trait Reachability: Send + Sync + 'static {
-    async fn ping(&self, address: &str, count: u32, timeout: Duration) -> Result<Echoes, String>;
+    async fn ping(&self, address: &str, count: u32, timeout: Duration) -> Result<Echoes, NotSent>;
 
     /// One TCP connect, as the fallback for devices that drop ICMP.
     /// `Ok` with the time to the handshake.
@@ -68,7 +90,7 @@ impl NetProbe {
 
 #[async_trait]
 impl Reachability for NetProbe {
-    async fn ping(&self, address: &str, count: u32, timeout: Duration) -> Result<Echoes, String> {
+    async fn ping(&self, address: &str, count: u32, timeout: Duration) -> Result<Echoes, NotSent> {
         let options = PingOptions {
             count: count.max(1),
             // Monitoring wants the three echoes over with, not spread over
@@ -77,9 +99,7 @@ impl Reachability for NetProbe {
             timeout_ms: timeout.as_millis().clamp(1, u64::MAX as u128) as u64,
             payload: 56,
         };
-        let report = ping::ping(&self.pinger, address, &options, None)
-            .await
-            .map_err(|err| err.to_string())?;
+        let report = ping::ping(&self.pinger, address, &options, None).await?;
         let replies: Vec<f64> = report
             .echoes
             .iter()
@@ -146,6 +166,25 @@ mod tests {
             .loss_pct(),
             25.0
         );
+    }
+
+    #[test]
+    fn a_firewall_of_this_machine_is_told_from_a_device_with_no_address() {
+        for (error, by_this_machine) in [
+            (ProbeError::Permission("a rule".into()), true),
+            (ProbeError::Unsupported("no way is left".into()), true),
+            (ProbeError::Resolve, false),
+            (ProbeError::Invalid("0.0.0.0 is nobody".into()), false),
+        ] {
+            let reason = error.to_string();
+            assert_eq!(
+                NotSent::from(error),
+                NotSent {
+                    reason,
+                    by_this_machine
+                }
+            );
+        }
     }
 
     #[test]

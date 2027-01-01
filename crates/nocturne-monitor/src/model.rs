@@ -644,6 +644,10 @@ pub struct DeviceRecord {
     pub failures: u32,
     /// The damped verdict: `true` once `down_after` polls in a row failed.
     pub down: bool,
+    /// Whether something else than an echo (its management port, SNMP)
+    /// answered at the last poll that found the device there. Where this
+    /// machine may send no echo, only the silence of that says it is gone.
+    pub answers_otherwise: bool,
     /// When the device was last declared up again after being down; `None`
     /// until that has happened. Whatever a service check found before this
     /// was found on a device that was not there, and says nothing about the

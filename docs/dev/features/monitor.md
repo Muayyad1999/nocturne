@@ -41,6 +41,17 @@ rather than lasting for the size of the step.)
   `DeviceState` (`inventory::update_state`: `reachable`, `rtt_ms`,
   `last_seen`, `last_checked`, `last_error`) — which publishes
   `devices.state` — and are recorded in the `event` log stream.
+* **An echo this machine did not send is no verdict.** Where its own firewall
+  refuses the echo requests, or it has no way left to send one, a poll that
+  nothing answered counts as failed only if something else than an echo (the
+  management port, SNMP) answered at the last poll that found the device
+  there: its silence is then a measurement. Otherwise nothing follows:
+  `failures`, `down` and the open alerts stay as they were, no `up` sample is
+  written, `reachable` is `null` (unless the device was down already), and
+  `last_error` says that this machine did not send. So a firewall rule here
+  never raises *Device down* for a device that only answers echoes, also not
+  while a refusal is remembered (`docs/dev/spec-netprobe.md`, `ping/refused.rs`).
+  `monitor.poll_now` counts such a device under `failed`, not `down`.
 * **SNMP** (`monitor.snmp`, credential from `monitor.snmp_credential_id` or
   the device credential's SNMP half; one long-lived `Client` per device):
   `sysUpTime`; IF-MIB `ifName/ifDescr/ifAlias/ifOperStatus/ifAdminStatus/

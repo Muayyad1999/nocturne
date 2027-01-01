@@ -350,8 +350,9 @@ Every options struct implements `Default` with the defaults noted and is `#[serd
     more data than was sent, as devices give that pad their packets: so, where there is a way to the address,
     its program is asked as well, with the whole waiting time once more, and only a reply it tells of
     counts. Where the program has twice in a row ended at once without a reply, it is not asked about that
-    address again for five minutes (`ping/refused.rs`), or until an echo gets out: behind a firewall that
-    refuses all echoes it would otherwise be started for every echo of every watched device. Its program, in IPv6, names the target
+    address again for five minutes (`ping/refused.rs`): behind a firewall that refuses all echoes it would
+    otherwise be started for every echo of every watched device. An echo that gets out to an address where none
+    did ends that for all addresses, because the rule is gone. Its program, in IPv6, names the target
     in the place of the router or nobody: there nobody is named. In another language than English the
     sentence of `ping.exe` stays as it is, but it is never taken for silence: the program has to have waited
     for the whole time before that is said.

@@ -55,6 +55,9 @@ pub struct Poll {
     pub at: i64,
     /// Whether anything answered at all.
     pub ok: bool,
+    /// Nothing answered, and nothing follows from it: this machine did not send
+    /// the echo requests, and nothing else is known to answer there.
+    pub unknown: bool,
     /// Which probe answered: `icmp`, `tcp/22`, `snmp`, `cli`, `sim`.
     pub via: Option<String>,
     pub error: Option<String>,
@@ -166,6 +169,7 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     // ---------------------------------------------------------- reachability
     let timeout = Duration::from_millis(settings.ping_timeout_ms);
     let mut rtt_ms: Option<f64> = None;
+    let mut refused_here = false;
     poll.sources.icmp.enabled = plan.icmp || plan.lab;
     if plan.lab {
         poll.sources.icmp.at = Some(at);
@@ -206,7 +210,8 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
                 // The probe could not even be sent: not a measurement, so no
                 // loss sample is written.
                 poll.sources.icmp.ok = Some(false);
-                poll.sources.icmp.error = Some(error);
+                poll.sources.icmp.error = Some(error.reason);
+                refused_here = error.by_this_machine;
             }
         }
         if !poll.ok {
@@ -471,9 +476,6 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         None => None,
     };
 
-    poll.measures
-        .push(Measure::new("up", "", if poll.ok { 1.0 } else { 0.0 }));
-
     // ------------------------------------------------------------- damping
     let mut record: DeviceRecord = app
         .store()
@@ -483,10 +485,28 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
             ..DeviceRecord::default()
         });
     let was_down = record.down;
+    poll.unknown = !poll.ok && refused_here && !record.answers_otherwise;
+    if !poll.unknown {
+        poll.measures
+            .push(Measure::new("up", "", if poll.ok { 1.0 } else { 0.0 }));
+    }
     if poll.ok {
         record.failures = 0;
         record.down = false;
         record.last_ok_at = Some(at);
+        record.answers_otherwise = poll.sources.snmp.ok == Some(true)
+            || poll
+                .via
+                .as_deref()
+                .is_some_and(|via| via.starts_with("tcp/"));
+    } else if poll.unknown {
+        // An echo that never left says nothing of the device: a rule of this
+        // machine's firewall must not raise the alert that it is down. What
+        // was measured before stays as it was.
+        poll.error = Some(format!(
+            "this machine did not send the echo requests, so whether the device is there is not known: {}",
+            poll.error.as_deref().unwrap_or("no reason was given")
+        ));
     } else {
         record.failures = record.failures.saturating_add(1);
         if record.failures >= settings.down_after {
@@ -525,7 +545,10 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     store_collected(app, &state, &device, &reading, &settings, tick)?;
 
     inventory::update_state(app, &device.id, |device_state| {
-        device_state.reachable = Some(!record.down);
+        device_state.reachable = match poll.unknown && !record.down {
+            true => None,
+            false => Some(!record.down),
+        };
         device_state.rtt_ms = rtt_ms;
         device_state.last_checked = Some(at);
         if poll.ok {
@@ -865,6 +888,18 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                     Ok(poll) if poll.ok => {
                         up += 1;
                         ctx.device(id, "info", format!("`{}` answered", poll.device));
+                    }
+                    Ok(poll) if poll.unknown => {
+                        failed += 1;
+                        ctx.device(
+                            id,
+                            "warn",
+                            format!(
+                                "`{}`: {}",
+                                poll.device,
+                                poll.error.as_deref().unwrap_or("not asked")
+                            ),
+                        );
                     }
                     Ok(poll) => {
                         down += 1;

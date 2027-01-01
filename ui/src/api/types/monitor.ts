@@ -877,7 +877,7 @@ export interface Sources {
 /** `nocturne_app::model::DeviceState`, as the inventory keeps it. */
 export interface DeviceState {
   device_id: string;
-  /** `null` until the first check. */
+  /** `null` until the first check, and while this machine cannot ask the device. */
   reachable: boolean | null;
   rtt_ms: number | null;
   last_seen: number | null;
