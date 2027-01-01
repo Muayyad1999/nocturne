@@ -11,12 +11,13 @@ use crate::identity::{Family, Question};
 use crate::rule::{Hit, Rule, Test, arcs, is_under};
 use crate::spelling::{company, plain};
 
+/// Fewer patterns than this are quicker tried one by one.
+const SET_FROM: usize = 4;
+
 /// How large the common automaton of one field's patterns may grow. The
 /// longest list of the bundled packs, what devices write about themselves over
 /// SNMP, takes a twentieth of it. A person's pack that would need more is
 /// still used, pattern by pattern.
-/// Fewer patterns than this are quicker tried one by one.
-const SET_FROM: usize = 4;
 const SET_MAX: usize = 256 * 1024 * 1024;
 
 /// How much of it is kept worked out, so that a text is read letter by letter
