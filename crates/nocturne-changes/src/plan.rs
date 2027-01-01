@@ -193,24 +193,55 @@ fn validate_lines(
 /// Drop the commands that remove configuration, keeping the sections that
 /// still have something to do. This is what makes an `Intended` change
 /// additive: the configuration must be *present*, not exclusive.
-fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
-    let kept: Vec<&String> = commands
-        .iter()
-        .filter(|line| {
-            let lower = line.trim().to_ascii_lowercase();
-            !(lower.starts_with("no ")
-                // How a suspended VLAN is no longer one: nobody asked for that
-                // by not saying that it is suspended (`asked_anyway`).
-                || lower == "state active"
-                || lower.starts_with("undo ")
-                || lower.starts_with("default interface ")
-                || lower.starts_with("delete ")
-                || lower.contains("switchport trunk allowed vlan remove "))
-        })
-        .collect();
-
-    // A section that has nothing left to do in it is not worth entering.
+///
+/// `running` is what the device has, `config` what has to be present.
+fn strip_removals(
+    commands: &[String],
+    running: &ConfigTree,
+    config: &ConfigTree,
+    syntax: Syntax,
+) -> Vec<String> {
     let leaves = |line: &str| matches!(line.trim(), "exit" | "quit" | "end" | "return");
+    let has = |tree: &ConfigTree, path: &[&str], line: &str| {
+        let path: Vec<&str> = path.iter().copied().chain([line]).collect();
+        tree.find(&path).is_some()
+    };
+    let mut open: Vec<&str> = Vec::new();
+    let mut kept: Vec<&String> = Vec::new();
+    for command in commands {
+        let line = command.trim();
+        let lower = line.to_ascii_lowercase();
+        if leaves(line) {
+            open.pop();
+            kept.push(command);
+            continue;
+        }
+        let removes = lower.starts_with("no ")
+            || lower.starts_with("undo ")
+            || lower.starts_with("default interface ")
+            || lower.starts_with("delete ")
+            || lower.contains("switchport trunk allowed vlan remove ")
+            // How a suspended VLAN is no longer one: nobody asked for that by
+            // not saying that it is suspended (`asked_anyway`).
+            || lower == "state active"
+            // `aaa new-model` takes back the `no aaa new-model` a device
+            // prints. That `config` does not repeat the one does not ask for
+            // the other.
+            || (has(running, &open, &format!("no {line}")) && !has(config, &open, line));
+        if removes {
+            continue;
+        }
+        if hier::opens_section(line, syntax) {
+            if !hier::opens_nested(line, syntax) {
+                open.clear();
+            }
+            open.push(line);
+        }
+        kept.push(command);
+    }
+
+    // A section that has nothing left to do in it is not worth entering,
+    // unless entering it is what makes it: `vlan 40` has no other line.
     let mut out: Vec<String> = Vec::new();
     let mut index = 0;
     while index < kept.len() {
@@ -232,7 +263,8 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
             body += 1;
             end += 1;
         }
-        if body > 0 {
+        let made = !hier::opens_nested(line, syntax) && !has(running, &[], line.trim());
+        if body > 0 || made {
             out.push(line.clone());
             index += 1;
             continue;
@@ -369,12 +401,13 @@ pub async fn plan_on(
             let commands = if *exact {
                 remediation.commands
             } else {
-                let mut commands = strip_removals(&remediation.commands, syntax);
+                let mut commands = strip_removals(
+                    &remediation.commands,
+                    &ConfigTree::parse(&running, syntax),
+                    &ConfigTree::parse(&config, syntax),
+                    syntax,
+                );
                 let asked = asked_anyway(&running, &config, &commands, syntax);
-                // A section left open would take the next line for its own.
-                if !asked.is_empty() && commands.last().is_some_and(|last| last != "exit") {
-                    commands.push("exit".into());
-                }
                 commands.extend(asked);
                 commands
             };
@@ -1136,7 +1169,15 @@ mod tests {
             "no vlan 20",
         ]);
         assert_eq!(
-            strip_removals(&commands, Syntax::Ios),
+            strip_removals(
+                &commands,
+                &ConfigTree::parse(
+                    "interface GigabitEthernet0/1\ninterface GigabitEthernet0/2\n description x\nvlan 20\n",
+                    Syntax::Ios
+                ),
+                &ConfigTree::parse("vlan 30\n name Voice\n", Syntax::Ios),
+                Syntax::Ios
+            ),
             vec![
                 "vlan 30",
                 "name Voice",
@@ -1145,6 +1186,31 @@ mod tests {
                 "switchport trunk allowed vlan add 30",
                 "exit",
             ]
+        );
+    }
+
+    /// A device prints some things it does not do: `no aaa new-model`, `no ip
+    /// address`. A configuration that only had to be present, and did not
+    /// repeat them, switched AAA on.
+    #[test]
+    fn additive_intent_takes_back_no_negation_and_makes_a_section_without_lines() {
+        let running = "no aaa new-model\nno ip http server\ninterface Vlan1\n no ip address\n shutdown\nvlan 20\n";
+        let additive = |config: &str| {
+            strip_removals(
+                &hier::remediate(running, config, Syntax::Ios).commands,
+                &ConfigTree::parse(running, Syntax::Ios),
+                &ConfigTree::parse(config, Syntax::Ios),
+                Syntax::Ios,
+            )
+        };
+        assert_eq!(
+            additive("interface Vlan1\n description x\n"),
+            ["interface Vlan1", "description x", "exit"]
+        );
+        assert_eq!(additive("ip http server\n"), ["ip http server"]);
+        assert_eq!(
+            additive("vlan 20\nvlan 40,41\n"),
+            ["vlan 40", "exit", "vlan 41", "exit"]
         );
     }
 }

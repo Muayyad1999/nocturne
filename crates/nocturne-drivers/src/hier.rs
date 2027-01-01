@@ -231,7 +231,7 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
                 // Shares that change unit are taken off before anything takes
                 // one in the other, and what a share is carved from grows
                 // before the share does.
-                for step in [shares_off, make_room] {
+                for step in [free_vlan_names, shares_off, make_room] {
                     let first = step(&running.roots, &intended.roots, &mut out.warnings);
                     if !first.is_empty() {
                         running.apply(&first, syntax);
@@ -1342,6 +1342,34 @@ fn every_vlan_is(header: &str, line: &str) -> bool {
             list.parse::<u16>()
                 .is_ok_and(|vlan| name == format!("VLAN{vlan:04}"))
         })
+}
+
+/// A switch refuses a name that another of its VLANs has ("VLAN name printers
+/// is already in use"). Where a name moves from one VLAN to another, the one
+/// that has it gives it up first, whether it stays, takes another or goes: two
+/// that change names have no other order.
+fn free_vlan_names(running: &[Node], intended: &[Node], _: &mut Vec<String>) -> Vec<String> {
+    let name_of = |node: &Node| -> Option<String> {
+        node.text.strip_prefix("vlan ")?;
+        let named = |line: &&Node| line.text.starts_with("name ");
+        node.children
+            .iter()
+            .find(named)
+            .map(|line| line.text.clone())
+    };
+    let wanted: HashMap<String, &str> = intended
+        .iter()
+        .filter_map(|node| Some((name_of(node)?, node.text.as_str())))
+        .collect();
+    let mut out = Vec::new();
+    for node in running {
+        if let Some(name) = name_of(node)
+            && wanted.get(&name).is_some_and(|vlan| *vlan != node.text)
+        {
+            out.extend([node.text.clone(), "no name".into(), "exit".into()]);
+        }
+    }
+    out
 }
 
 /// Whether a configuration that has `line` (in `section`, or at the top level)
@@ -3663,6 +3691,56 @@ end
                 remediate(bare, &own, Syntax::Ios).commands,
                 ["vlan 20", &format!("name {name}"), "exit"]
             );
+        }
+    }
+
+    /// No two VLANs of a switch have one name, so it is free before it is given
+    /// to another: also where two change names, and where the first one goes.
+    #[test]
+    fn a_name_is_taken_from_one_vlan_before_another_gets_it() {
+        let (one, other) = (
+            "vlan 30\n name printers\nvlan 40\n name cameras\n",
+            "vlan 30\n name cameras\nvlan 40\n name printers\n",
+        );
+        for (from, to, sent) in [
+            (
+                one,
+                other,
+                &[
+                    "vlan 30",
+                    "no name",
+                    "exit",
+                    "vlan 40",
+                    "no name",
+                    "exit",
+                    "vlan 30",
+                    "name cameras",
+                    "exit",
+                    "vlan 40",
+                    "name printers",
+                    "exit",
+                ][..],
+            ),
+            (
+                "vlan 30\n name old\nvlan 40\n name printers\n",
+                "vlan 30\n name printers\n",
+                &[
+                    "vlan 40",
+                    "no name",
+                    "exit",
+                    "vlan 30",
+                    "name printers",
+                    "exit",
+                    "no vlan 40",
+                ],
+            ),
+            // The name stays where it is: nothing is given up.
+            (one, "vlan 30\n name printers\n", &["no vlan 40"]),
+        ] {
+            let commands = remediate(from, to, Syntax::Ios).commands;
+            assert_eq!(commands, sent);
+            let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+            assert_eq!(apply_to(from, &commands), to);
         }
     }
 

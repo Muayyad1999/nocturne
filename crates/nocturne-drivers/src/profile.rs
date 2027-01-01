@@ -2283,6 +2283,22 @@ config:
         }
     }
 
+    /// A switch that takes its VLANs from another one refuses them in a sentence
+    /// without the percent sign that every other refusal starts with.
+    #[test]
+    fn a_vtp_client_that_refuses_a_vlan_is_heard() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        for said in [
+            "VTP VLAN configuration not allowed when device is in CLIENT mode.",
+            "VTP VLAN configuration not allowed when device is in client mode.",
+        ] {
+            assert_eq!(ios.find_error(said, true), Some(said));
+        }
+        let fine = "Setting device to VTP CLIENT mode.";
+        assert_eq!(ios.find_error(fine, true), None);
+    }
+
     /// What a Catalyst in VTP server mode does not print in its running
     /// configuration is written the way one in transparent mode prints it.
     #[test]

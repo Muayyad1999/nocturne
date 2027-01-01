@@ -721,3 +721,36 @@ async fn to_suspend_a_vlan_in_use_is_as_protected_as_to_remove_it() {
         assert_eq!(plan(&change)["protected_hits"], json!([]), "{line}");
     }
 }
+
+/// No two VLANs of a switch have one name. The way back gave VLAN 30 its name
+/// while VLAN 40 still had it, was refused, and the switch stayed half way.
+#[tokio::test]
+async fn a_name_that_moved_to_another_vlan_is_back_where_it_was() {
+    let lab = office_switch().await;
+    let change = planned_lines(
+        &lab,
+        &["vlan 30", "name old", "vlan 40", "name printers"],
+        doomed(),
+    )
+    .await;
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "rolled_back", "{}", story(&after));
+    assert_eq!(
+        vlans(&lab, "SW1"),
+        named(&[(20, "VLAN0020"), (30, "printers")])
+    );
+}
+
+/// A configuration that has to be present on a switch as it comes out of the
+/// box, which prints `no aaa new-model`: what it does not speak of is left
+/// alone, and a VLAN without a name is made all the same.
+#[tokio::test]
+async fn a_vlan_that_has_to_be_there_is_all_that_is_sent() {
+    let lab = office_switch().await;
+    let intent = json!({"type": "intended", "config": "vlan 20,40\n", "exact": false});
+    let change = planned(lab.app(), &lab.id("SW1"), intent, json!({})).await;
+    assert_eq!(commands(&change), ["vlan 40", "exit"]);
+    assert_eq!(plan(&change)["risk"]["level"], "low");
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+}
