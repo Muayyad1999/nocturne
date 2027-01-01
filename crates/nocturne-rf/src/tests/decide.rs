@@ -960,6 +960,106 @@ fn four_evaluations_of_one_survey_are_not_persistence() {
 }
 
 #[test]
+fn harm_held_against_what_was_only_assumed_of_a_neighbour_says_so() {
+    // T8 (b), whose proposal nothing holds, with another of the operator's
+    // links on 5825/20, edge to edge with 5795/40 and out of reach of the
+    // channel in use. Its master scanned, and decoded a stranger on its channel
+    // who may never send. Counted as sending all the time he leaves that link
+    // nothing to lose, and the move beside it comes out as harming nobody.
+    let three_days = |end: End| {
+        vec![
+            t1_survey(end, 49, false, qualified(ch(5795, 40))),
+            t1_survey(end, 25, false, qualified(ch(5795, 40))),
+            t1_survey(end, 1, true, None),
+        ]
+    };
+    let mut input = t1();
+    input.achieved = achieving(0.58, 360e6);
+    input.link.master.surveys = three_days(End::Master);
+    input.link.slave.surveys = three_days(End::Slave);
+    let scanned = |networks| {
+        let walked = [5805, 5825];
+        fresh(scan(
+            "l2",
+            End::Master,
+            &walked,
+            -95,
+            ch(5825, 20),
+            networks,
+        ))
+    };
+    let stranger = || vec![network("4C:5E:0C:11:22:33", 5825, 20, -50)];
+    let mut l2 = link(
+        ch(5825, 20),
+        Vec::new(),
+        vec![usage("l2-s", End::Slave, &[])],
+    )
+    .link;
+    l2.id = "link-2".to_string();
+    l2.master.surveys = vec![scanned(stranger())];
+    input.others = vec![OtherLink {
+        link: l2,
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    let assumed = |input: &EngineInput, what: &[&str]| {
+        let outcome = evaluate(input);
+        assert_eq!(outcome.best, Some(ch(5795, 40)));
+        assert_eq!(outcome.decision, Decision::Proposal);
+        assert!(outcome.held_by.is_empty(), "{:?}", outcome.held_by);
+        let named: Vec<String> = what
+            .iter()
+            .map(|what| format!("the harm to link link-2: {what}"))
+            .collect();
+        assert_eq!(outcome.assumed, named);
+        assert_eq!(outcome.trial, !what.is_empty());
+        // Staying harms nobody, and rests on nothing of that link.
+        assert!(outcome.current.unwrap().assumed.is_empty());
+        scored(&evaluate(input), ch(5795, 40)).harm
+    };
+    assert_eq!(assumed(&input, &["occupancy at the master"]), 0.0);
+
+    // Everything else that is assumed of such a link counts as well: the
+    // floor its radio did not report, and what a radio beside it was never
+    // measured at.
+    let master = &mut input.others[0].link.master;
+    master.surveys[0].survey.noise_floor_dbm = None;
+    master.own = vec![crate::OwnRadio {
+        name: "MAST/L3".to_string(),
+        addresses: Vec::new(),
+        channel: ch(5845, 20),
+        coupled_dbm: None,
+        synchronised: false,
+    }];
+    let need = &mut input.others[0].link.need;
+    need.committed_down_bps = Some(10e6);
+    need.committed_up_bps = Some(10e6);
+    assumed(
+        &input,
+        &[
+            "coupling of MAST/L3",
+            "noise floor at the master",
+            "occupancy at the master",
+            "the airtime split",
+        ],
+    );
+
+    // Measured all round, with a need it has room for, it loses nothing and
+    // the proposal rests on nothing.
+    let l2 = &mut input.others[0].link;
+    l2.need.p95_down_bps = Some(5e6);
+    l2.need.p95_up_bps = Some(5e6);
+    l2.master.own.clear();
+    l2.master.surveys = vec![fresh(usage("l2-m", End::Master, &[]))];
+    assert_eq!(assumed(&input, &[]), 0.0);
+}
+
+#[test]
 fn what_is_not_offered_is_listed_with_the_best_first() {
     // Channels of 20 MHz beside a link of 40: shown and never offered, so that
     // a person sees what each would give. T6's strangers at the master are on

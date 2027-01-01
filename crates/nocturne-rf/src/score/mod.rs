@@ -325,6 +325,8 @@ struct Other<'a> {
     from: &'a Channel,
     arith: Arith<'a>,
     need: Result<(f64, f64), String>,
+    /// An even split of the airtime stood in for a measured one in that need.
+    split_assumed: bool,
     master: EndEvidence<'a>,
     slave: EndEvidence<'a>,
     /// This link's radios at that link's ends, on the channel this link is on
@@ -335,6 +337,8 @@ struct Other<'a> {
     fault: Option<String>,
     /// That link's `Q` as things are.
     now: Result<f64, String>,
+    /// What an assumption stood in for in it, wherever this link goes.
+    assumed: Vec<String>,
 }
 
 impl<'a> Other<'a> {
@@ -356,8 +360,9 @@ impl<'a> Other<'a> {
             policy.headroom,
             policy.mac_efficiency,
             link.rates.top_bps(link.current.width_mhz, link.nss),
-        )
-        .and_then(|need| {
+        );
+        let split_assumed = need.as_ref().is_ok_and(Need::split_assumed);
+        let need = need.and_then(|need| {
             need.used().ok_or_else(|| {
                 "its need is not known and its table has no rate at its width".into()
             })
@@ -412,13 +417,16 @@ impl<'a> Other<'a> {
             from: &input.link.current,
             arith: arith(link, policy),
             need,
+            split_assumed,
             master,
             slave,
             couplings,
             fault,
             now: Err(String::new()),
+            assumed: Vec::new(),
         };
         model.now = model.share_with(model.from);
+        model.assumed = model.own_assumed();
         model
     }
 
@@ -445,10 +453,42 @@ impl<'a> Other<'a> {
         Ok((now - self.share_with(c)?).max(0.0))
     }
 
+    /// What that link's own figures rest on that nobody measured. Each of
+    /// them can hide what this link would take from it: a stranger its scan
+    /// decoded, counted as always sending, leaves it nothing to lose, and a
+    /// channel beside it reads as one that harms nobody.
+    ///
+    /// Of an end with a survey only: one without has its present figures, and
+    /// they were read on the channel they are used for.
+    fn own_assumed(&self) -> Vec<String> {
+        let current = &self.link.current;
+        let case = Case {
+            channel: current,
+            present: current,
+            power_term: 0.0,
+            beside: &[],
+            beside_now: &[],
+        };
+        let mut assumed: Vec<String> = [&self.master, &self.slave]
+            .into_iter()
+            .filter(|evidence| evidence.observed)
+            .filter_map(|evidence| evidence.figures(&case, &self.arith).ok())
+            .flat_map(|figured| figured.assumed)
+            .collect();
+        if self.split_assumed {
+            assumed.push("the airtime split".to_string());
+        }
+        assumed
+    }
+
     /// What the loss it would have with this link on `c` rests on that
-    /// nobody measured.
+    /// nobody measured. `c` is in reach of it.
     fn rests_on(&self, c: &Channel) -> Vec<String> {
-        let mut assumed = Vec::new();
+        let mut assumed: Vec<String> = self
+            .assumed
+            .iter()
+            .map(|what| format!("the harm to link {}: {what}", self.link.id))
+            .collect();
         for (at, source) in self.reaching(c) {
             if source.assumed {
                 assumed.push(format!(
