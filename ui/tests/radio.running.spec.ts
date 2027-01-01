@@ -77,7 +77,7 @@ async function readNow(page: Page): Promise<void> {
     (await rpc<{ kind: string; state: string }[]>('jobs.list', {})).filter(({ kind, state }) => kind === 'radio.refresh' && state !== 'running')
       .length;
   const before = await ended();
-  await page.getByRole('button', { name: 'Read the radios…' }).first().click();
+  await page.getByRole('button', { name: 'Read the radios…' }).first().click({ timeout: 10_000 });
   await page.getByRole('button', { name: 'Read now' }).click();
   await expect.poll(ended).toBe(before + 1);
 }
@@ -164,6 +164,8 @@ test('with the vault locked the links are there, and the reading says what it wa
   await rpc('vault.set_password', { new: MASTER_PASSWORD });
   await rpc('vault.lock');
   await open(page);
+  // Nocturne asks for the password first, and lets a person go on without it.
+  await page.getByRole('button', { name: 'Carry on without it' }).click();
   await expect(page.getByRole('link', { name: 'TOWER-A – HOUSE-7' })).toBeVisible();
   await readNow(page);
   const failed = page.getByRole('table', { name: 'Devices whose radios were not read' });

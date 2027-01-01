@@ -111,8 +111,11 @@ for (const theme of ['dark', 'light'] as const) {
       await rpc('vault.lock');
       await readRadios(rpc);
       await open();
+      const goOn = page.getByRole('button', { name: 'Carry on without it' });
+      await goOn.click();
       await shoot(page, theme, 'vault-locked');
       await open('/settings/device-types', 'Radio console');
+      await goOn.click();
       await shoot(page, theme, 'device-types');
     } finally {
       for (const console of consoles) await console.stop();
