@@ -1,0 +1,121 @@
+[
+ {
+  "name": "two a person keeps apart are joined",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": ".any(|(a, b)| members.contains(a) && members.contains(b))",
+  "new": ".any(|(a, b)| a == b && members.contains(a))",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "what a switch read of it is no key",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "let said = |seen: &&Observation| seen.state == State::Value;",
+  "new": "let said = |seen: &&Observation| {\n        seen.state == State::Value && seen.asked != crate::observation::Asked::Told\n    };",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the shared address of the second HSRP is a box",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "    \"00:00:0c:9f:f\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the model's name is a host's name",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "|| identity.model.values().iter().any(is_model);",
+  "new": "|| identity.model.values().iter().any(is_model) && host.is_empty();",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "one certificate beside many numbers joins",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "(0..heads.len()).filter(|at| heads[*at] == *at).count()",
+  "new": "heads.len().min(1)",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "nonsense is kept whole under every question",
+  "file": "crates/nocturne-identify/src/say.rs",
+  "old": "value: kept(&seen.value),",
+  "new": "value: if false { kept(&seen.value) } else { seen.value.clone() },",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a name is proposed from a kind that is only possible",
+  "file": "crates/nocturne-identify/src/name.rs",
+  "old": "self.kind.word >= Word::Likely",
+  "new": "self.kind.word >= Word::Possible",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a refused pack is kept for the next",
+  "file": "crates/nocturne-identify/src/packs/shelf.rs",
+  "old": "        let mut used = Arc::clone(&self.bundled);\n        for pack in &fresh {",
+  "new": "        *own = fresh.clone();\n        let mut used = Arc::clone(&self.bundled);\n        for pack in &fresh {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a person cannot settle the care",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "if kind.by.is_some() {",
+  "new": "if kind.by.is_some() && !all.careful {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the oldest word of a person wins",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": ".max_by(|a, b| {\n                (a.claim.seen.at",
+  "new": ".min_by(|a, b| {\n                (a.claim.seen.at",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a refusal is read as an answer",
+  "file": "crates/nocturne-identify/src/finder/mod.rs",
+  "old": "if (200..300).contains(&status)",
+  "new": "if (200..500).contains(&status)",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a login with a zero behind every letter goes out",
+  "file": "crates/nocturne-identify/src/packs/read.rs",
+  "old": "carries_a_login(&plain).or_else(|| carries_a_login(&narrow))",
+  "new": "carries_a_login(&plain).or_else(|| carries_a_login(&narrow).filter(|_| false))",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a trace of a brand names the builder",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "claim.question == Question::Brand && claim.strength <= Strength::B",
+  "new": "claim.question == Question::Brand && claim.strength <= Strength::D",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the next step is to sign in although nobody asked",
+  "file": "crates/nocturne-identify/src/next.rs",
+  "old": "if let Some(seen) = silent(State::NotAsked) {",
+  "new": "if let Some(seen) = silent(State::NotAsked).filter(|_| silent(State::NeedsLogin).is_none()) {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a device type is offered on a possible kind",
+  "file": "crates/nocturne-identify/src/device_type.rs",
+  "old": "if kind.word < Word::Likely {",
+  "new": "if kind.word < Word::Possible {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "Hikvision's web server is a recorder",
+  "file": "crates/nocturne-identify/data/rules/recog.yaml",
+  "old": "  - {id: recog_server_c325a35f, see: http.server, re: '^(?:Hikvision|DNVRS|DVRDVS)-Webs$',\n     gives: {builder: hikvision, kind: [camera, recorder]}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from Hikvision',\n     match: ['Hikvision-Webs', 'DVRDVS-Webs', 'DNVRS-Webs']}",
+  "new": "  - {id: recog_server_c325a35f, see: http.server, re: '^(?:Hikvision|DNVRS|DVRDVS)-Webs$',\n     gives: {builder: hikvision, kind: recorder}, strength: C, from: recog, note: 'Web server found on DVR and webcam servers sourced from Hikvision',\n     match: ['Hikvision-Webs', 'DVRDVS-Webs', 'DNVRS-Webs']}",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a new board of RouterOS is nothing",
+  "file": "crates/nocturne-identify/data/rules/things.yaml",
+  "old": "gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge], model: '${model}'}",
+  "new": "gives: {brand: mikrotik, model: '${model}'}",
+  "test": "cargo test -p nocturne-identify"
+ }
+]
