@@ -1,0 +1,23 @@
+[
+ {
+  "name": "days on no terms are passed over",
+  "file": "ui/src/pages/isp/EndPlanDialog.tsx",
+  "old": "if (answer.between) setBetween(answer.between);\n          else onClose();",
+  "new": "onClose();",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/EndPlanDialog.test.tsx"
+ },
+ {
+  "name": "a sum that no notes make is not noticed",
+  "file": "ui/src/pages/isp/records.ts",
+  "old": "total.minor % note !== 0",
+  "new": "total.minor < note",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/records.test.ts"
+ },
+ {
+  "name": "terms that only got days back are said to go on",
+  "file": "ui/src/pages/isp/EndPlanDialog.tsx",
+  "old": "answer.state === 'ended'",
+  "new": "answer.state === 'active'",
+  "test": "pnpm --dir ui exec vitest run src/pages/isp/EndPlanDialog.test.tsx"
+ }
+]
