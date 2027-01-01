@@ -1,0 +1,156 @@
+[
+ {
+  "name": "crawl: the addresses of the devices it reads stay unknown",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    if own_unknown {\n        kinds.push",
+  "new": "    if false {\n        kinds.push",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: a device that hides its own addresses is not mentioned",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "if own_unknown && snapshot.interfaces.is_none()",
+  "new": "if false && snapshot.interfaces.is_none()",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: what it never looked at is not counted",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "record.planned = self.met.len() as u32;",
+  "new": "record.planned = self.found as u32;",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "crawl: finds are announced without end",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "if self.found <= FOUND_EVENTS {",
+  "new": "if self.found <= FOUND_EVENTS * 1000 {",
+  "test": "cargo test -p nocturne-discovery --lib -- crawling"
+ },
+ {
+  "name": "db: a closed program leaves a scan that counts nothing",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "            scan.count(&kept.hosts);\n",
+  "new": "            let _ = &kept;\n",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "db: a scan that is running is pruned like the others",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "        .filter(|scan| scan.state != \"running\")\n        .collect();\n    if finished",
+  "new": "        .collect();\n    if finished",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "scan: an old find of a lab device is offered as a real one",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "        inside_a_lab(&known, host);\n",
+  "new": "        let _ = inside_a_lab;\n",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "scan: a whole scan is handed over in one piece",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "unwrap_or(1_000).clamp(1, 5_000)",
+  "new": "unwrap_or(1_000).clamp(1, 5_000_000)",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "scan: a sweep without any way to find something starts",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "if !request.icmp && ports.is_empty() && request.snmp_credential_ids.is_empty()",
+  "new": "if false && ports.is_empty() && request.snmp_credential_ids.is_empty()",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "add: what exists only in a lab joins the real inventory",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "} else if found.lab_id.is_some() {",
+  "new": "} else if false {",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "add: one address named twice is two rows",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "if !named.insert(wanted) {",
+  "new": "if !named.insert(wanted) && false {",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "suggest: the gateways are not offered",
+  "file": "crates/nocturne-discovery/src/suggest.rs",
+  "old": ".filter(|route| !route.gateway.is_empty())",
+  "new": ".filter(|route| route.gateway.is_empty())",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "settings: a rate past the ceiling is taken as it is",
+  "file": "crates/nocturne-discovery/src/settings.rs",
+  "old": "rate: stored.rate.clamp(1, RATE_LIMIT)",
+  "new": "rate: stored.rate.max(1)",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "targets: an unspecified or multicast address is swept",
+  "file": "crates/nocturne-discovery/src/targets.rs",
+  "old": "if let Some(reason) = unprobeable(address) {",
+  "new": "if let Some(reason) = unprobeable(address).filter(|_| false) {",
+  "test": "cargo test -p nocturne-discovery --lib"
+ },
+ {
+  "name": "AddDialog: each letter typed asks for a preview",
+  "file": "ui/src/pages/discovery/AddDialog.tsx",
+  "old": "const settled = useSettled(defaults);",
+  "new": "const settled = defaults;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "AddDialog: the devices can be added from a preview of other choices",
+  "file": "ui/src/pages/discovery/AddDialog.tsx",
+  "old": "const stale = settled !== defaults;",
+  "new": "const stale = false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "IgnoreDialog: the note of the last address is kept for the next",
+  "file": "ui/src/pages/discovery/IgnoreDialog.tsx",
+  "old": "    setNote('');\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "ScanDrawer: a crawl that adds says that nothing joins",
+  "file": "ui/src/pages/discovery/ScanDrawer.tsx",
+  "old": "kind === 'crawl' && crawl.add\n          ? 'Nothing is scanned",
+  "new": "kind !== kind && crawl.add\n          ? 'Nothing is scanned",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "reading: a round trip too short to show is no time at all",
+  "file": "ui/src/pages/discovery/reading.ts",
+  "old": "  if (ms < 0.05) return '<0.1 ms';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "live: a running scan shows counters that nothing counted",
+  "file": "ui/src/pages/discovery/live.ts",
+  "old": "  if (scan.state === 'running') return null;\n  const crawl",
+  "new": "  const crawl",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "data: finds of the last scan are shown in the next one",
+  "file": "ui/src/pages/discovery/data.ts",
+  "old": "    if (payload.scan_id !== scanId) return;\n    setStreamed",
+  "new": "    setStreamed",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "FindDrawer: what was not sent reads as unanswered",
+  "file": "ui/src/pages/discovery/FindDrawer.tsx",
+  "old": "const asked = live.kind !== 'not_probed';",
+  "new": "const asked = true;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ }
+]
