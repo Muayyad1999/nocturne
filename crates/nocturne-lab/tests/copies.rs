@@ -987,6 +987,9 @@ async fn what_a_twin_will_be_and_whom_it_signs_in_to_is_known_before_it_is_built
     .await
     .unwrap();
     assert!(foretold(&app, &[&north]).await[0].2, "it has no backup");
+    // Without a single interface it was not read right, whenever that was.
+    collect::store_many(&app, &south, vec![(Kind::Interfaces, vec![])], "cli").unwrap();
+    assert!(foretold(&app, &[&south]).await[0].2, "it has no interfaces");
 
     // By its type: the language the simulator speaks, a dialect of it,
     // another one, and none that is known yet.
