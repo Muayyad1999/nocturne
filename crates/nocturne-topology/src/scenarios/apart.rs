@@ -1370,6 +1370,9 @@ async fn with_only_a_lab_nothing_is_different() {
     let without_times = |answer: Value| {
         let mut answer = translated(answer);
         answer["network"] = Value::Null;
+        if let Some(at) = answer.get_mut("mac_at") {
+            *at = Value::Null;
+        }
         for location in answer["locations"].as_array_mut().into_iter().flatten() {
             location["seen_at"] = Value::Null;
         }
