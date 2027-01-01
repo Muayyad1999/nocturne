@@ -343,7 +343,7 @@ pub(crate) struct ConnectOptions {
 }
 
 impl ConnectOptions {
-    fn new(params: &SshParams, verifier: Arc<dyn HostKeyVerifier>) -> Self {
+    pub(crate) fn new(params: &SshParams, verifier: Arc<dyn HostKeyVerifier>) -> Self {
         Self {
             timeout: Duration::from_millis(params.connect_timeout_ms.max(1)),
             keepalive: (params.keepalive_s > 0).then(|| Duration::from_secs(params.keepalive_s)),

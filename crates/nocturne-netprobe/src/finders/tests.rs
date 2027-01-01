@@ -15,6 +15,7 @@ fn card(last: u8) -> Card {
         name: if last == 1 { "lo" } else { "lo2" }.to_owned(),
         address: Ipv4Addr::new(127, 0, 0, last).into(),
         prefix: 8,
+        tunnel: false,
     }
 }
 

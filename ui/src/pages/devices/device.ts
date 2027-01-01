@@ -65,6 +65,12 @@ export function effectiveProfile(device: DeviceRow): { id: string; detected: boo
   return detected ? { id: detected, detected: true } : null;
 }
 
+/** Whether a sign-in looks at the device from outside first: nobody has said yet what it is. */
+export function looksFirst(device: DeviceRow): boolean {
+  const onTheNetwork = device.transport === 'ssh' || device.transport === 'telnet';
+  return onTheNetwork && !device.lab && effectiveProfile(device) === null;
+}
+
 /** The collected kinds, in the order the detail page shows them. */
 export const KIND_LABEL: Record<Kind, string> = {
   facts: 'Facts',

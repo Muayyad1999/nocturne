@@ -575,7 +575,10 @@ pub(crate) async fn knock(
             Err(fail) => match fail.state {
                 State::Closed => knocked.closed.push(port),
                 State::NotAsked => knocked.left.push(port),
-                _ if hurried().contains(&port) => knocked.hurried.push(port),
+                // A jump host tells of both with the same words.
+                _ if fail.end != End::Silent || hurried().contains(&port) => {
+                    knocked.hurried.push(port);
+                }
                 _ => knocked.silent.push(port),
             },
         }

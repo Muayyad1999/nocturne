@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo clippy -p nocturne-transport -p nocturne-netprobe -p nocturne-app -p nocturne-suite --all-targets -- -D warnings", "cargo test --no-fail-fast -p nocturne-netprobe --lib", "cargo test --no-fail-fast -p nocturne-transport", "cargo test --no-fail-fast -p nocturne-app --lib connect"], "tests": [], "keep": []}

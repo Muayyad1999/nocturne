@@ -1068,6 +1068,65 @@ async fn jump_host_failures_say_where_they_happened() {
     assert_eq!(error.code(), "unsupported", "{error}");
 }
 
+#[tokio::test]
+async fn a_port_is_looked_at_through_a_jump_host_and_nobody_signs_in_behind_it() {
+    let (bastion, _) = server_with(config(&[("jumper", "hop")]), jump_host()).await;
+    let (target, lab) = server(&[("admin", "secret")]).await;
+    let params = SshParams {
+        jump: vec![hop(&bastion, "jumper", password("hop"))],
+        ..params(&target, "admin", password("never sent"))
+    };
+    let verifier = Arc::new(MemoryKnownHosts::new());
+    let hosts = soon(JumpHosts::connect(&params, verifier.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    let port = target.local_addr().port();
+    let mut stream = soon(hosts.tcp("127.0.0.1", port)).await.unwrap();
+    let mut greeting = [0; 8];
+    soon(stream.read_exact(&mut greeting)).await.unwrap();
+    assert_eq!(&greeting, b"SSH-2.0-");
+    assert_eq!(
+        verifier.entries().len(),
+        1,
+        "only the jump host was signed in to"
+    );
+    assert_eq!(lab.opened.load(Ordering::Acquire), 0);
+
+    // Closed, or no answer: a jump host says no more than that.
+    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = free.local_addr().unwrap().port();
+    drop(free);
+    let error = soon(hosts.tcp("127.0.0.1", closed)).await.err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::Other, "{error}");
+    assert!(error.to_string().contains("could not connect"), "{error}");
+    drop(stream);
+    soon(hosts.close()).await;
+
+    let (strict, _) = server(&[("jumper", "hop")]).await;
+    let params = SshParams {
+        jump: vec![hop(&strict, "jumper", password("hop"))],
+        ..params
+    };
+    let hosts = soon(JumpHosts::connect(&params, verifier))
+        .await
+        .unwrap()
+        .unwrap();
+    let error = soon(hosts.tcp("127.0.0.1", port)).await.err().unwrap();
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "{error}"
+    );
+
+    let direct = SshParams {
+        jump: Vec::new(),
+        ..params
+    };
+    let none = JumpHosts::connect(&direct, Arc::new(MemoryKnownHosts::new())).await;
+    assert!(none.unwrap().is_none());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bulk_traffic_both_ways_on_several_shells_through_a_jump_host() {
     let (bastion, _) = server_with(config(&[]), jump_host()).await;

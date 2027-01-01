@@ -133,6 +133,8 @@ async fn a_page_is_cut_at_its_limit_and_a_redirect_leaves_no_host() {
 
     for elsewhere in [
         "http://192.0.2.11/login",
+        "http://127.0.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
         "//192.0.2.11/",
         "http://intranet.example/",
         "https://[2001:db8::1]/",

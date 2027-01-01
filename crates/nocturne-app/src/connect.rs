@@ -464,6 +464,9 @@ pub struct Cli {
     /// How the profile was worked out, when it was. `profile_id` is `generic`
     /// when nothing identified the device, and `evidence` then says what was tried.
     pub detection: Option<Detection>,
+    /// Why nobody could see what the device is before the login was sent, when
+    /// its type was not known.
+    pub not_seen: Option<&'static str>,
     session: CliSession,
     transcript: UnboundedReceiver<Transcript>,
     _permit: OwnedSemaphorePermit,
@@ -560,16 +563,25 @@ fn which_platform(app: &App, device: &Device) -> AppResult<Option<Arc<Platform>>
 pub async fn cli(app: &App, device_id: &str, options: CliOptions) -> AppResult<Cli> {
     cli_staged(app, device_id, options)
         .await
-        .map_err(|(_, err)| err)
+        .map_err(|failed| failed.error)
 }
 
-/// [`cli`], with failures tagged by how far the attempt got: `connect` or `login`.
-async fn cli_staged(
-    app: &App,
-    device_id: &str,
-    options: CliOptions,
-) -> Result<Cli, (&'static str, AppError)> {
-    let connecting = |err: AppError| ("connect", err);
+/// An attempt that came to nothing.
+struct Failed {
+    /// How far it got: `connect` or `login`.
+    stage: &'static str,
+    error: AppError,
+    /// As in [`Cli`].
+    not_seen: Option<&'static str>,
+}
+
+/// [`cli`], with failures that tell how far the attempt got.
+async fn cli_staged(app: &App, device_id: &str, options: CliOptions) -> Result<Cli, Failed> {
+    let connecting = |err: AppError| Failed {
+        stage: "connect",
+        error: err,
+        not_seen: None,
+    };
     let device = inventory::find(app, device_id).map_err(connecting)?;
     // Before anything is opened: to a camera a login typed at a prompt is one
     // of the few tries after which it locks the account for everybody.
@@ -596,17 +608,26 @@ async fn cli_staged(
 
     let credential = resolved_credential(app, &device).map_err(connecting)?;
     let known = which_platform(app, &device).map_err(connecting)?;
+    let mut not_seen = None;
     if known.is_none() {
-        contact::before_signing_in(app, &device)
+        let contact = contact::before_signing_in(app, &device)
             .await
             .map_err(connecting)?;
+        not_seen = contact.and_then(|contact| contact.not_seen);
     }
     let connection = open(app, &device, &OpenOptions::default())
         .await
-        .map_err(connecting)?;
+        .map_err(|err| Failed {
+            not_seen,
+            ..connecting(err)
+        })?;
     let info = connection.info().clone();
 
-    let logging_in = |err: AppError| ("login", err);
+    let logging_in = |err: AppError| Failed {
+        stage: "login",
+        error: err,
+        not_seen,
+    };
     let driver_credentials = Credentials {
         username: Some(credential.username.clone()).filter(|name| !name.is_empty()),
         password: credential
@@ -672,6 +693,7 @@ async fn cli_staged(
         info,
         detected,
         detection,
+        not_seen,
         session,
         transcript,
         _permit: permit,
@@ -730,6 +752,7 @@ pub async fn test(app: &App, device_id: &str) -> AppResult<ConnectionTest> {
     {
         Ok(session) => {
             let mut warnings: Vec<String> = session.session.warnings().to_vec();
+            warnings.extend(session.not_seen.map(str::to_owned));
             if session.info.legacy_crypto {
                 warnings.push(
                     "Connected with legacy SSH algorithms that modern clients refuse; the device's SSH configuration or software should be updated.".into(),
@@ -750,17 +773,17 @@ pub async fn test(app: &App, device_id: &str) -> AppResult<ConnectionTest> {
             session.close().await;
             Ok(result)
         }
-        Err((stage, err)) => Ok(ConnectionTest {
+        Err(failed) => Ok(ConnectionTest {
             ok: false,
-            failed_at: Some(stage),
-            error: Some(err),
+            failed_at: Some(failed.stage),
+            error: Some(failed.error),
             elapsed_ms: elapsed(started),
             info: None,
             hostname: None,
             profile: None,
             profile_detected: false,
             detection: None,
-            warnings: Vec::new(),
+            warnings: failed.not_seen.map(str::to_owned).into_iter().collect(),
         }),
     }
 }

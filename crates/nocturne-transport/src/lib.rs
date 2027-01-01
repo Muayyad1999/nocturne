@@ -94,8 +94,8 @@ pub use serial::{
     FlowControl, Parity, SerialParams, SerialPortInfo, connect_serial, list_serial_ports,
 };
 pub use ssh::{
-    AcceptAnyHostKey, ExecOutput, HostKeyVerifier, KeyKind, LegacyCrypto, MemoryKnownHosts,
-    PresentedKey, Sftp, SftpEntry, SshAuth, SshHop, SshParams, SshSession, connect_ssh,
-    generate_keypair,
+    AcceptAnyHostKey, ExecOutput, HostKeyVerifier, JumpHosts, KeyKind, LegacyCrypto,
+    MemoryKnownHosts, PresentedKey, Sftp, SftpEntry, SshAuth, SshHop, SshParams, SshSession,
+    connect_ssh, generate_keypair,
 };
 pub use telnet::{TelnetParams, connect_telnet};

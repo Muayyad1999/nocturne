@@ -67,6 +67,7 @@ import {
   KIND_DESCRIPTION,
   KIND_LABEL,
   KIND_PLURAL,
+  looksFirst,
   TRANSPORT_LABEL,
 } from './device';
 import { DeviceDrawer } from './DeviceDrawer';
@@ -350,7 +351,7 @@ export default function DeviceDetail({ id }: { id: string }) {
         <TabPanel tabs="device" value="summary" className={styles.tabBody}>
           {runTest.isPending && (
             <div className={styles.testSlot}>
-              <TestResultPending />
+              <TestResultPending looksFirst={data !== undefined && looksFirst(data)} />
             </div>
           )}
           {!runTest.isPending && test && (

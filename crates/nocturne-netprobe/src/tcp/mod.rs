@@ -46,7 +46,8 @@ pub struct PortResult {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct ScanOptions {
-    /// How long to wait for each connection.
+    /// How long to wait for each connection. Windows is given two and a half seconds to tell that
+    /// a port is closed, however little this is.
     pub timeout_ms: u64,
     /// How many ports are probed at the same time.
     pub concurrency: usize,
@@ -244,12 +245,46 @@ pub(crate) async fn connect(address: SocketAddr) -> std::io::Result<TcpStream> {
     }
 }
 
+/// Windows asks a port that refuses four times, half a second apart, and only then says that it is
+/// closed. Whoever waits less takes every closed port for a silent one, and a host that only
+/// refuses for no host.
+const REFUSED_WITHIN: Duration = match cfg!(windows) {
+    true => Duration::from_millis(2_500),
+    false => Duration::ZERO,
+};
+
+/// Knocks at one port. `None` when nothing came back within `timeout`; on Windows a refusal, and
+/// nothing else, is waited for a little longer.
+pub(crate) async fn knock(
+    address: SocketAddr,
+    timeout: Duration,
+) -> Option<std::io::Result<TcpStream>> {
+    answer(connect(address), timeout, REFUSED_WITHIN).await
+}
+
+async fn answer<T>(
+    connecting: impl Future<Output = std::io::Result<T>>,
+    timeout: Duration,
+    refused_within: Duration,
+) -> Option<std::io::Result<T>> {
+    let mut connecting = std::pin::pin!(connecting);
+    if let Ok(result) = tokio::time::timeout(timeout, &mut connecting).await {
+        return Some(result);
+    }
+    let more = refused_within.saturating_sub(timeout);
+    match tokio::time::timeout(more, connecting).await {
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => Some(Err(error)),
+        // One that opens after the time a person allowed is as late as it ever was.
+        _ => None,
+    }
+}
+
 async fn probe(address: IpAddr, port: u16, timeout: Duration, grab_banner: bool) -> PortResult {
     let started = Instant::now();
-    let attempt = tokio::time::timeout(timeout, connect(SocketAddr::new(address, port))).await;
+    let attempt = knock(SocketAddr::new(address, port), timeout).await;
     let rtt_ms = Some(millis(started.elapsed()));
     let (state, rtt_ms, banner) = match attempt {
-        Ok(Ok(stream)) => {
+        Some(Ok(stream)) => {
             let banner = if grab_banner {
                 let wait = BANNER_WAIT.min(timeout);
                 tokio::time::timeout(wait, read_banner(stream, port))
@@ -260,11 +295,11 @@ async fn probe(address: IpAddr, port: u16, timeout: Duration, grab_banner: bool)
             };
             (PortState::Open, rtt_ms, banner)
         }
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+        Some(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
             (PortState::Closed, rtt_ms, None)
         }
         // Timeouts, ICMP unreachable / prohibited, and local refusals to send.
-        Ok(Err(_)) | Err(_) => (PortState::Filtered, None, None),
+        Some(Err(_)) | None => (PortState::Filtered, None, None),
     };
     PortResult {
         port,
@@ -372,6 +407,39 @@ fn mysql_version(data: &[u8]) -> Option<&str> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_port_windows_is_slow_to_call_closed_is_closed_and_a_late_one_is_not_open() {
+        use std::io::{Error, ErrorKind};
+        let limit = Duration::from_millis(800);
+        let windows = Duration::from_millis(2_500);
+        let after = |ms: u64, result: Result<(), ErrorKind>| async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            result.map_err(Error::from)
+        };
+        let refused = || after(2_030, Err(ErrorKind::ConnectionRefused));
+        let said = answer(refused(), limit, windows).await.unwrap();
+        assert_eq!(said.unwrap_err().kind(), ErrorKind::ConnectionRefused);
+        // Elsewhere a refusal comes at once, and nobody waits for a late one.
+        assert!(answer(refused(), limit, Duration::ZERO).await.is_none());
+        assert!(answer(after(2_030, Ok(())), limit, windows).await.is_none());
+        let other = after(2_030, Err(ErrorKind::HostUnreachable));
+        assert!(answer(other, limit, windows).await.is_none());
+        assert!(answer(after(100, Ok(())), limit, windows).await.is_some());
+        // Nobody who allows more is made to wait longer than that.
+        let started = tokio::time::Instant::now();
+        let allowed = Duration::from_secs(4);
+        assert!(
+            answer(
+                std::future::pending::<std::io::Result<()>>(),
+                allowed,
+                windows
+            )
+            .await
+            .is_none()
+        );
+        assert_eq!(started.elapsed(), allowed);
+    }
 
     #[test]
     fn port_expressions() {

@@ -13,6 +13,7 @@ mod rekey;
 mod sftp;
 
 pub use client::{ExecOutput, SshSession, connect_ssh};
+pub use jump::JumpHosts;
 pub use keys::{
     AcceptAnyHostKey, HostKeyVerifier, KeyKind, MemoryKnownHosts, PresentedKey, generate_keypair,
 };

@@ -87,6 +87,7 @@ mod tests {
             "jobs.list",
             "profiles.list",
             "settings.all",
+            "system.licences",
             "vault.state",
             "collect.run",
             "devices.test",

@@ -13,6 +13,7 @@ fn heard(from: &str, bytes: &[u8]) -> Heard {
             name: "eth0".into(),
             address: "192.168.12.5".parse().unwrap(),
             prefix: 24,
+            tunnel: false,
         },
         at: 7,
     }
@@ -592,4 +593,53 @@ fn an_endless_name_is_kept_no_longer_than_anybody_looks_at_it() {
     let seen = read(Common::Ssdp, "192.168.12.40:1900", answer.as_bytes()).unwrap();
     let server = field(&seen.seen, "ssdp.server").as_str().unwrap();
     assert_eq!(server, "ü".repeat(max / 2));
+}
+
+#[test]
+fn an_answer_that_unfolds_into_gigabytes_is_refused_at_once() {
+    let mut bomb = String::from("<?xml version=\"1.0\"?><!DOCTYPE a [<!ENTITY a0 \"ha\">");
+    for nth in 1..40 {
+        let before = nth - 1;
+        bomb += &format!("<!ENTITY a{nth} \"&a{before};&a{before};\">");
+    }
+    let bomb = HIKVISION
+        .replace(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            &format!("{bomb}]>"),
+        )
+        .replace("DFI6256TE", "&a39;");
+    let began = std::time::Instant::now();
+    for common in [Common::Onvif, Common::Ssdp] {
+        let _ = read(common, "192.168.12.123:3702", bomb.as_bytes()).is_ok_and(|read| {
+            panic!("{read:?}");
+        });
+    }
+    assert!(wsd::read_description(bomb.as_bytes(), 0, "").is_err());
+    assert!(ssdp::read_description(bomb.as_bytes(), 0, "").is_err());
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn a_thousand_names_in_one_answer_are_cut_and_do_no_harm() {
+    let mut message = Message::new();
+    for nth in 0..1_000 {
+        message = message.pointer(
+            "_services._dns-sd._udp.local",
+            &format!("_s{nth}._tcp.local"),
+        );
+    }
+    let bytes = message.bytes();
+    let began = std::time::Instant::now();
+    if let Ok(read) = read(Common::Mdns, "192.168.12.40:5353", &bytes) {
+        for seen in &read.seen {
+            let length = seen.value.as_array().map_or(0, Vec::len);
+            assert!(length <= nocturne_identify::LIST_MAX, "{seen:?}");
+        }
+    }
+    let asked = question(Common::Mdns, NUMBER);
+    let again = asked.next(&[heard("192.168.12.40:5353", &bytes)]);
+    for question in again {
+        assert!(question.packet.bytes.len() <= nocturne_identify::finder::QUESTION_MAX);
+    }
+    assert!(began.elapsed() < std::time::Duration::from_secs(2));
 }

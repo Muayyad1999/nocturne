@@ -193,14 +193,21 @@ export function TestResult({ result, profileName }: TestResultProps) {
 }
 
 /** The same box while the test is still running, so the layout does not jump. */
-export function TestResultPending() {
+export function TestResultPending({ looksFirst }: { looksFirst: boolean }) {
   return (
     <div className={styles.result} aria-busy="true">
       <div className={styles.head}>
         <Skeleton width={16} height={16} shape="circle" />
         <Skeleton width={180} height={14} />
       </div>
-      <Skeleton width="80%" height={12} />
+      {looksFirst ? (
+        <p className={styles.hint}>
+          Looking at what it is first, which takes up to 12 seconds. No login is sent to a camera: a
+          few wrong ones would lock it.
+        </p>
+      ) : (
+        <Skeleton width="80%" height={12} />
+      )}
       <Skeleton width="55%" height={12} />
     </div>
   );
