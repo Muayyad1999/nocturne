@@ -150,7 +150,7 @@ test('Devices says where each one is, and puts a selection into a place', async 
   for (const name of ['SW-15', 'SW-16']) await row(name).getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Place…' }).click();
   await pick(page, 'Closet 2B');
-  await page.getByRole('dialog').getByRole('button', { name: /^Place }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Place/ }).click();
   await expect(row('SW-16')).toContainText('Closet 2B');
   expect(way(await of({ device_ids: [campus.devices['SW-15']] }))).toBe('HQ / Building B / Floor 2 / Closet 2B');
   expect(console.messages).toEqual([]);

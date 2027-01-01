@@ -504,6 +504,11 @@
 
 /* Worth a look, and written all the same. */
 .problem[data-level='look'] {
+  color: var(--warn);
+}
+
+/* Said of every switch nobody reads: where all rows warn, none does. */
+.problem[data-code='port_not_read'] {
   color: var(--text-3);
 }
 

@@ -65,7 +65,7 @@ export function usePlaceColumns<T extends Row>(devices: readonly T[]): TableColu
       {
         id: 'hangs_on',
         header: 'Hangs on',
-        width: 150,
+        width: 170,
         compare: (a, b) => {
           const [one, other] = [rows?.get(a.id)?.on, rows?.get(b.id)?.on];
           return byText(one ? onText(one) : '', other ? onText(other) : '');

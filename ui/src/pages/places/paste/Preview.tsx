@@ -379,8 +379,11 @@ function Rest({ id, count }: { id: string; count: number }) {
   if (count === 0) return null;
   return (
     <Button icon={Download} loading={busy} aria-label={`The other ${formatCount(count)} as CSV`} onClick={() => void save()}>
-      <span className={styles.wide}>The other </span>
-      {formatCount(count)} as CSV
+      {/* One text: the parts of a button stand apart. */}
+      <span>
+        <span className={styles.wide}>The other </span>
+        {formatCount(count)} as CSV
+      </span>
     </Button>
   );
 }

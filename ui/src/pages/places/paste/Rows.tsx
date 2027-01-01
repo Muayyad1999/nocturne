@@ -289,8 +289,8 @@ function What({
           {row.say}
         </span>
       </span>
-      {problems.map(({ text, level }) => (
-        <span key={text} className={styles.problem} data-level={level} dir="auto">
+      {problems.map(({ text, level, code }) => (
+        <span key={text} className={styles.problem} data-level={level} data-code={code} dir="auto">
           {text}
         </span>
       ))}
