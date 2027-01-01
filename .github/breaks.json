@@ -1,0 +1,170 @@
+[
+ {
+  "name": "own text: the shorter of two names that begin alike is taken",
+  "file": "crates/nocturne-config/src/own.rs",
+  "old": "let Some(length) = mine.max(theirs)",
+  "new": "let Some(length) = mine.or(theirs)",
+  "test": "cargo test -p nocturne-config --lib own::"
+ },
+ {
+  "name": "the newest goes although a pinned one stays",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if !whole || kept.contains(&row.kind) {",
+  "new": "if !whole {",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "unsaved lines are numbered in the cleaned text",
+  "file": "crates/nocturne-config/src/scope.rs",
+  "old": "            kept.push_str(platform.clean_config(line).trim_end_matches('\\n'));\n            kept.push('\\n');",
+  "new": "            let line = platform.clean_config(line);\n            if line.trim().is_empty() { continue; }\n            kept.push_str(line.trim_end_matches('\\n'));\n            kept.push('\\n');",
+  "test": "cargo test -p nocturne-config --test versions -- unsaved"
+ },
+ {
+  "name": "the body of a banner is numbered as one line",
+  "file": "crates/nocturne-config/src/outline.rs",
+  "old": "line.no + offset));",
+  "new": "line.no));",
+  "test": "cargo test -p nocturne-config --lib outline::"
+ },
+ {
+  "name": "a successor deleted later ends the version before it",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "INSERT OR IGNORE INTO config_spans",
+  "new": "INSERT OR REPLACE INTO config_spans",
+  "test": "cargo test -p nocturne-config --test versions a_version_lasts"
+ },
+ {
+  "name": "a deleted device leaves its count behind",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "        tx.execute(\n            \"DELETE FROM config_counters WHERE device_id NOT IN",
+  "new": "        tx.execute(\n            \"DELETE FROM config_counters WHERE 1 = 0 AND device_id NOT IN",
+  "test": "cargo test -p nocturne-config"
+ },
+ {
+  "name": "the whole text is asked for with a query that reads secrets again on focus",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "refetchOnWindowFocus: !revealed(queryKey)",
+  "new": "refetchOnWindowFocus: true",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "every backup reads the secrets again",
+  "file": "ui/src/pages/config/data.ts",
+  "old": ".startsWith('config.') && !revealed(queryKey)",
+  "new": ".startsWith('config.')",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "another device's backup reads the secrets again",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "if (!matters(event.payload)) return;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "what is looked for among secrets goes into the address",
+  "file": "ui/src/pages/config/WholeText.tsx",
+  "old": "revealed ? { line: null } : { find, line: null }",
+  "new": "{ find, line: null }",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/WholeText.test.tsx"
+ },
+ {
+  "name": "the last line of a text cannot be opened",
+  "file": "ui/src/pages/config/find.ts",
+  "old": "(line > 1 && from >= text.length)",
+  "new": "(line > 1 && text.indexOf(\"\\n\", from) < 0)",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/find.test.ts"
+ },
+ {
+  "name": "a page of a full hundred is taken for the last",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "page.length < HISTORY_PAGE ? undefined",
+  "new": "page.length <= HISTORY_PAGE ? undefined",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "the plus of two devices says added",
+  "file": "ui/src/pages/config/Compare.tsx",
+  "old": "sides={{ added: `only on ${otherName}`, removed: `only on ${deviceName}` }}",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Compare.test.tsx"
+ },
+ {
+  "name": "a lot of lines is cut without a word",
+  "file": "ui/src/pages/config/VersionDiff.tsx",
+  "old": "{total > rows && (",
+  "new": "{total > rows * 100 && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/VersionDiff.test.tsx"
+ },
+ {
+  "name": "a day that does not exist rolls over",
+  "file": "ui/src/pages/config/wording.ts",
+  "old": "if (start.getFullYear() !== year || start.getMonth() !== month - 1 || start.getDate() !== date) return null;",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/wording.test.ts"
+ },
+ {
+  "name": "a link drops the other device",
+  "file": "ui/src/pages/config/place.ts",
+  "old": "if (at.other) params.set('with', at.other);",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/place.test.ts"
+ },
+ {
+  "name": "a long history is counted before it is listed",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "_ if counts < COUNTED_AT_ONCE => {",
+  "new": "_ => {",
+  "test": "cargo test -p nocturne-config --test versions a_long_history"
+ },
+ {
+  "name": "nobody hears that the rest is counted",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "app.publish(\"config.counted\", &json!({\"device_ids\": device_ids}));",
+  "new": "",
+  "test": "cargo test -p nocturne-config --test versions a_long_history"
+ },
+ {
+  "name": "the newest goes although one was pinned meanwhile",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "if newest.contains(id) && others {",
+  "new": "if false && others {",
+  "test": "cargo test -p nocturne-config --lib db::"
+ },
+ {
+  "name": "a router is said to be unknown where nothing can be unsaved",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "return Ok(Saved::ByItself);",
+  "new": "",
+  "test": "cargo test -p nocturne-config --test versions nothing_is_said"
+ },
+ {
+  "name": "the log passes over the startup copy",
+  "file": "crates/nocturne-config/src/backup.rs",
+  "old": "if stored.saved_copy {",
+  "new": "if false {",
+  "test": "cargo test -p nocturne-config --test versions the_copy_a_change_saved"
+ },
+ {
+  "name": "the page of a router speaks of unsaved lines",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "const place = alone && asked.view === 'unsaved' ?",
+  "new": "const place = alone && false ?",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "lines of a key over several lines are counted raw",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "Ok(redaction.text(&app.store().config_get(id)?.1))",
+  "new": "Ok(app.store().config_get(id)?.1)",
+  "test": "cargo test -p nocturne-config --test versions the_list_counts"
+ },
+ {
+  "name": "one damaged text takes the list along",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "if err.code != \"not_found\" {",
+  "new": "if err.code != \"not_found\" { panic!(\"damaged\");",
+  "test": "cargo test -p nocturne-config --test versions damaged"
+ }
+]
