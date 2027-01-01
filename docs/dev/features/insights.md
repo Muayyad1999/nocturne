@@ -129,9 +129,12 @@ Layer 2
   a switch whose uplink trunks do not carry it (hosts black-holed).
 * `unused_vlan` (info), `vlan_name_inconsistent` — the same VLAN id named
   differently across switches. `unused_vlan` is skipped where it is not
-  known of any port which VLAN it is in.
+  known of any port which VLAN it is in. Lines to type are offered for a name
+  only where the device has a command line that was read.
 * `mac_flapping` — the same MAC learned on different ports between
-  collections on the same switch (possible loop).
+  collections on the same switch (possible loop). Skipped where nothing says
+  whether another switch is behind the two ports: no neighbours were read and
+  the agent does not say what the ports carry.
 * `stp_root_unexpected` — root bridge for a VLAN is an access-role device.
 
 Layer 3
@@ -163,7 +166,9 @@ Fleet
   versions (lists the outliers against the majority). Versions read over SNMP
   are only compared with each other: one release is spelled two ways.
 * `uptime_reset` — uptime went backwards since the last collection
-  (unexpected reboot), with the reboot reason when collected.
+  (unexpected reboot), with the reboot reason when collected. Skipped when
+  one of the two was read over SNMP and the other over the command line; a
+  finding from SNMP says that it may be the agent alone that started anew.
 * `high_cpu`, `high_memory`, `high_temperature` sustained (samples).
 
 Quality of service (contract: `docs/dev/spec-qos.md`, "Insights")
