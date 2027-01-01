@@ -123,6 +123,17 @@ fn a_scan_lists_its_own_peer() {
     assert_eq!(state(&mut lab, station), "up");
     let printed = exec(&mut lab, root, "radio Dot11Radio0 scan rounds 1");
     assert_eq!(printed, HEADER);
+
+    // The root sends what its channel allows and not what it is set to: 30 dBm
+    // are 20 on 5180, and that is what arrives.
+    set(&mut lab, root, &["tx-power 30", "channel 5180"]);
+    set(&mut lab, station, &["scan-list 5180"]);
+    let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
+    assert_eq!(
+        rows(&printed),
+        [("5180".into(), -58, -95, "TOWER-A".into())],
+        "{printed}"
+    );
 }
 
 #[test]
@@ -1027,11 +1038,8 @@ fn speeds<const N: usize>(lab: &Lab, nodes: [NodeId; N]) -> [u64; N] {
     })
 }
 
-/// How several stations share the air is not modelled: what goes out of their
-/// root is held to what its best station receives, and the radios of all of
-/// them show that station's speed.
-#[test]
-fn a_far_station_costs_a_near_one_of_the_same_root_nothing() {
+/// A root with two stations, a near one and a far one.
+fn near_and_far() -> (Lab, NodeId, NodeId, NodeId) {
     let (mut lab, root, near, _) = pair("5745");
     set(&mut lab, root, &["max-stations 2"]);
     let far = radio(&mut lab, "TOWER-C");
@@ -1046,6 +1054,15 @@ fn a_far_station_costs_a_near_one_of_the_same_root_nothing() {
             "scan-list 5745",
         ],
     );
+    (lab, root, near, far)
+}
+
+/// How several stations share the air is not modelled: what goes out of their
+/// root is held to what its best station receives, and the radios of all of
+/// them show that station's speed.
+#[test]
+fn a_far_station_costs_a_near_one_of_the_same_root_nothing() {
+    let (lab, root, near, far) = near_and_far();
     // From the host behind the root to the one behind the near station.
     let (mut lab, _) = with_hosts(lab, near, root, 100_000_000);
     let rates = [near, far].map(|node| peer(&mut lab, node).unwrap().rx);
@@ -1061,6 +1078,28 @@ fn a_far_station_costs_a_near_one_of_the_same_root_nothing() {
     lab.advance(10 * SECOND);
     assert_eq!(state(&mut lab, far), "searching");
     assert_eq!(peer(&mut lab, near).unwrap().uptime, joined + 10);
+}
+
+#[test]
+fn what_a_root_sends_to_one_station_is_not_lost_in_the_noise_at_another() {
+    let (lab, root, near, far) = near_and_far();
+    let (mut lab, _) = with_hosts(lab, near, root, 1);
+    let third = lab.add_node("pc", Some("PC-C"), 0.0, 0.0).unwrap();
+    lab.set_host_config(third, host("10.0.0.30", "255.255.255.0", None))
+        .unwrap();
+    lab.add_link(third, "Ethernet0", far, "GigabitEthernet0", CableKind::Auto)
+        .unwrap();
+    lab.advance(20 * SECOND);
+    let sender = lab.node_by_name("PC-B").unwrap();
+    // The host behind the near station, and the one behind the far one.
+    let hosts = ["10.0.0.10", "10.0.0.30"].map(|ip| ip.parse().unwrap());
+    let reached = |lab: &mut Lab| hosts.map(|ip| lab.probe_ping(sender, ip).ok);
+    assert_eq!(reached(&mut lab), [true, true]);
+    for (loud_at, still) in [("TOWER-B", [false, true]), ("TOWER-C", [true, false])] {
+        let noise = interferer(&mut lab, source(loud_at, 5745, 20, -50.0, 1.0));
+        assert_eq!(reached(&mut lab), still, "{loud_at}");
+        lab.clear_fault(noise);
+    }
 }
 
 #[test]
