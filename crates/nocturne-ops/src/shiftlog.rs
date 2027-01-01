@@ -29,6 +29,9 @@ const WHAT: &str = "line of the shift log";
 /// A line, not a page. What is longer belongs in an incident or in a note.
 pub const MAX_CHARS: usize = 2_000;
 
+/// The most lines one answer of `ops.log.list` holds.
+const MAX_PAGE: usize = 1_000;
+
 /// The clock of the browser that sent `at` may be a little ahead of ours.
 const AHEAD_MS: i64 = 120_000;
 
@@ -319,7 +322,7 @@ pub fn list(app: &App, params: &ListParams) -> AppResult<Value> {
             since: params.since,
             until: params.until,
             cursor: params.cursor.clone(),
-            limit: params.limit.unwrap_or(100).clamp(1, 500),
+            limit: params.limit.unwrap_or(100).clamp(1, MAX_PAGE),
             ..Query::default()
         },
     )?;

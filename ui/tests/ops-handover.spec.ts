@@ -412,6 +412,46 @@ test('two people who change one handover see both texts, and it stays its writer
   expect(console.messages.filter((message) => !message.includes('409'))).toEqual([]);
 });
 
+test('a handover somebody saves while I write does not take my night from me', async ({
+  page,
+  request,
+}) => {
+  const console = watchConsole(page);
+  const rpc = rpcFor(request, backend);
+  const sara = await rpc<SavedHandover>('handover.get', { id: written.sara });
+
+  await sitsDown(page, 'Omar');
+  await openApp(page, '/ops/handover', { backend });
+  await notesBox(page).fill('B-SW05 flaps.');
+  const sheet = page.getByTestId('handover-sheet');
+  await expect(sheet).toBeVisible({ timeout: 30_000 });
+  const later = page.getByTestId('handover-later');
+  await expect(later).toHaveCount(0);
+
+  const alis = await rpc<SavedHandover>('handover.save', {
+    since: sara.period.until,
+    author: 'Ali',
+  });
+  await expect(later).toContainText('Ali saved a handover while you were writing', { timeout: 30_000 });
+  const since = `From today ${clock(sara.period.until)}`;
+  await later.getByRole('button', { name: /^Begin today .*, as before$/ }).click();
+  await expect(later).toHaveCount(0);
+  await expect(page.getByText(since)).toBeVisible();
+  await expect(notesBox(page)).toHaveValue('B-SW05 flaps.');
+
+  // What goes out begins there, to the millisecond, although the page shows minutes.
+  await page.getByRole('button', { name: 'Save handover' }).click();
+  await expect(page.getByRole('heading', { name: 'Handover from Omar' })).toBeVisible({
+    timeout: 30_000,
+  });
+  const [omars] = await handovers(rpc);
+  expect(omars).toMatchObject({ author: 'Omar', period: { since: sara.period.until } });
+
+  await rpc('handover.delete', { id: omars?.id });
+  await rpc('handover.delete', { id: alis.id });
+  expect(console.messages).toEqual([]);
+});
+
 test('the Overview asks until somebody has taken over, by name', async ({ page, request }) => {
   const console = watchConsole(page);
   const rpc = rpcFor(request, backend);

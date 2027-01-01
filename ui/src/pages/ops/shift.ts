@@ -25,7 +25,10 @@ export interface Draft {
   typed_at: number | null;
   /** {@link LAST}, {@link EXACTLY} or one of the periods everybody has. */
   choice: string;
-  /** The beginning that was chosen. {@link LAST} asks for its own. */
+  /**
+   * The beginning that was chosen. {@link LAST} asks for its own; with it this
+   * is where the shift began when its first word was typed, and 0 before that.
+   */
   since: number;
   /** `null`: it goes on until it is saved. */
   until: number | null;
@@ -70,6 +73,35 @@ export function choose(draft: Draft, choice: string, now: number): Draft {
  * last eight hours are not today's.
  */
 const CHOICE_HOLDS_MS = 12 * HOUR;
+
+/** Words this old were written on another shift. */
+const FORGOTTEN_MS = 12 * HOUR;
+
+/** They were typed that long ago and never saved. */
+export function isForgotten(draft: Draft, now: number): boolean {
+  return draft.typed_at !== null && now - draft.typed_at > FORGOTTEN_MS;
+}
+
+/** The draft with other words. `began` is where the shift on the page begins. */
+export function written(draft: Draft, notes: string, began: number, now: number): Draft {
+  const first = draft.choice === LAST && draft.notes === '';
+  return { ...draft, notes, typed_at: now, ...(first ? { since: began } : {}) };
+}
+
+/**
+ * Where the shift began when the first word was typed, if somebody else has
+ * saved a handover since and it therefore begins later now. Either may be
+ * right, so the person is asked: two people who write about the same night
+ * want all of it, and whoever takes over wants what comes after.
+ */
+export function beganBefore(
+  draft: Draft,
+  last: HandoverHead | null | undefined,
+  now: number,
+): number | null {
+  if (draft.choice !== LAST || draft.notes === '' || draft.since === 0 || !last) return null;
+  return last.period.until > draft.since && !isForgotten(draft, now) ? draft.since : null;
+}
 
 /** The draft as it is when the page is opened again. */
 export function reopened(draft: Draft, now: number): Draft {

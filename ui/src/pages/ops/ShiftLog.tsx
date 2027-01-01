@@ -28,6 +28,9 @@ import styles from './ShiftLog.module.css';
 
 const PAGE = 100;
 
+/** The most the engine answers at once (`shiftlog.rs`). */
+const MOST = 1_000;
+
 export function ShiftLog({ since, until }: { since: number; until: number | null }) {
   const [limit, setLimit] = useState(PAGE);
   const log = useShiftLog(until === null ? { since, limit } : { since, until, limit });
@@ -69,11 +72,20 @@ export function ShiftLog({ since, until }: { since: number; until: number | null
             ))}
           </ul>
         )}
-        {log.data?.next_cursor && (
-          <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 2 * PAGE)}>
-            Show older lines
-          </Button>
-        )}
+        {log.data?.next_cursor &&
+          (limit < MOST ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setLimit(Math.min(MOST, limit + 2 * PAGE))}
+            >
+              Show older lines
+            </Button>
+          ) : (
+            <p className={styles.none}>
+              These are the {formatCount(MOST)} newest. The handover has all of them.
+            </p>
+          ))}
       </div>
     </Panel>
   );

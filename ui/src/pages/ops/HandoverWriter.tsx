@@ -38,22 +38,22 @@ import { instant, refLink } from './ops';
 import { SavedHandovers } from './SavedHandovers';
 import {
   EXACTLY,
+  beganBefore,
   choices,
   choose,
   freshDraft,
   isDraft,
+  isForgotten,
   reopened,
   shiftOf,
   titleOf,
+  written,
   type Draft,
 } from './shift';
 import { ShiftLog } from './ShiftLog';
 
 /** Where the draft is kept; the reader begins one here too. */
 export const DRAFT = 'ops.handover.draft';
-
-/** Words this old were written on another shift. */
-const FORGOTTEN_MS = 12 * 3_600_000;
 
 export function HandoverWriter() {
   const navigate = useNavigate();
@@ -115,11 +115,22 @@ export function HandoverWriter() {
   };
 
   const write = (notes: string) =>
-    draft.keep((now) => ({ ...now, notes, typed_at: Date.now() }));
+    draft.keep((now) => written(now, notes, shift?.since ?? 0, Date.now()));
+  const before = beganBefore(draft.value, newest, Date.now());
 
   return (
     <>
       {newest?.waiting && <Waiting head={newest} />}
+      {newest && before !== null && (
+        <Later
+          head={newest}
+          before={before}
+          onBefore={() =>
+            draft.keep((now) => ({ ...choose(now, EXACTLY, Date.now()), since: before }))
+          }
+          onLater={() => draft.keep((now) => ({ ...now, since: newest.period.until }))}
+        />
+      )}
 
       <Toolbar>
         <Select
@@ -283,6 +294,34 @@ function Waiting({ head }: { head: HandoverHead }) {
   );
 }
 
+/** Somebody saved theirs while this one was being written. */
+function Later({
+  head,
+  before,
+  onBefore,
+  onLater,
+}: {
+  head: HandoverHead;
+  before: number;
+  onBefore: () => void;
+  onLater: () => void;
+}) {
+  return (
+    <p className={styles.waiting} role="status" data-testid="handover-later">
+      <span>
+        <b>{head.author === '' ? 'Somebody' : head.author} saved a handover while you were writing.</b>{' '}
+        Yours now begins where that one ends, {dayAndClock(head.period.until)}.
+      </span>
+      <Button size="sm" onClick={onBefore}>
+        Begin {dayAndClock(before)}, as before
+      </Button>
+      <Button size="sm" variant="ghost" onClick={onLater}>
+        Leave it so
+      </Button>
+    </p>
+  );
+}
+
 function Exactly({
   since,
   until,
@@ -339,7 +378,7 @@ function KeptHere({
       </p>
     );
   }
-  const old = draft.typed_at !== null && Date.now() - draft.typed_at > FORGOTTEN_MS;
+  const old = isForgotten(draft, Date.now());
   return (
     <p className={old ? styles.forgotten : styles.quiet} role={old ? 'status' : undefined}>
       {old

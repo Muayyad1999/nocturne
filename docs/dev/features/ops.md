@@ -259,7 +259,9 @@ addresses. `/ops/handover` writes: the period begins as *Since the last
 handover (today 07:02)* and goes on until it is saved, the shift log stands
 above the notes, and what is written stays in this browser (`kept.ts`), over
 a look at an alert, another page, another window and a reload, until the
-engine has answered that it has it. `/ops/handover?saved=<id>` reads one as
+engine has answered that it has it. When somebody saves a handover while this
+one is being written, the page says that its period begins later now and
+offers the beginning it had. `/ops/handover?saved=<id>` reads one as
 it was that night: [I have taken over], [Write mine from there on] starts a
 new one at its end, *Change it…* is in its menu and opens a form of its own
 (`&change=1`), where a `conflict` shows both texts and nothing is lost.

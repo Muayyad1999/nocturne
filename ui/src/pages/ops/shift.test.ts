@@ -8,6 +8,7 @@ import type { HandoverHead } from '@/api/types/ops';
 import {
   EXACTLY,
   LAST,
+  beganBefore,
   choices,
   choose,
   freshDraft,
@@ -16,6 +17,7 @@ import {
   reopened,
   shiftOf,
   titleOf,
+  written,
 } from './shift';
 import type { SavedHandover } from '@/api/types/ops';
 
@@ -77,6 +79,29 @@ describe('the period of a handover that is being written', () => {
       until: 9,
       choice: EXACTLY,
     });
+  });
+});
+
+describe('a handover somebody else saves while this one is written', () => {
+  const MINUTE = 60_000;
+  const before = { ...last, period: { since: SEVEN - 16 * HOUR, until: SEVEN - 8 * HOUR } };
+  const theirs = last;
+  const typing = written(freshDraft(), 'B-SW05 flaps', before.period.until, NOW);
+
+  it('moves the beginning, and the page can say where it was', () => {
+    expect(beganBefore(typing, before, NOW)).toBeNull();
+    expect(shiftOf(typing, theirs, NOW)?.since).toBe(SEVEN);
+    expect(beganBefore(typing, theirs, NOW)).toBe(SEVEN - 8 * HOUR);
+    // More words do not move what is remembered of it.
+    const more = written(typing, 'B-SW05 flaps again', SEVEN, NOW + MINUTE);
+    expect(beganBefore(more, theirs, NOW + MINUTE)).toBe(SEVEN - 8 * HOUR);
+  });
+
+  it('asks nobody who has written nothing, chose the hours, or wrote it on another day', () => {
+    expect(beganBefore(freshDraft(), theirs, NOW)).toBeNull();
+    expect(beganBefore(choose(typing, '8h', NOW), theirs, NOW)).toBeNull();
+    expect(beganBefore(choose(typing, LAST, NOW), theirs, NOW)).toBeNull();
+    expect(beganBefore(typing, theirs, NOW + 13 * HOUR)).toBeNull();
   });
 });
 
