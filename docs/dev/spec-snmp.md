@@ -279,4 +279,5 @@ Rules they share:
   the address that is being read. If not, the read ends and nothing of it is
   kept.
 * **As old as its own reading.** `collected_at` is when the reading of the
-  kind began, not when the last table of a long read was in.
+  kind began, not when the last table of a long read was in. What somebody
+  has read by another way since then is kept instead.
