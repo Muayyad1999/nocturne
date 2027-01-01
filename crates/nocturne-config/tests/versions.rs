@@ -1297,7 +1297,7 @@ async fn what_was_in_force_after_the_day_can_still_be_looked_up() {
 const DAY: i64 = 86_400_000;
 
 fn now() -> i64 {
-    nocturne_app::now_ms()
+    nocturne_app::util::now_ms()
 }
 
 /// The computer's clock was a year ahead for an hour, and two backups fell into it.
