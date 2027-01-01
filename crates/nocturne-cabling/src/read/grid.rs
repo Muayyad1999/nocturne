@@ -101,10 +101,10 @@ impl Grid {
             ));
         }
         let mut text = without_stamps(&plain_lines(text)).replace('\u{2212}', "-");
-        if matches!(wanted, None | Some(Separator::Comma)) && parts_with_arabic_commas(&text) {
+        if matches!(wanted, None | Some(Separator::Comma)) && parts_with_arabic(&text, '،') {
             text = text.replace('،', ",");
         }
-        if matches!(wanted, None | Some(Separator::Semicolon)) && !text.contains(';') {
+        if matches!(wanted, None | Some(Separator::Semicolon)) && parts_with_arabic(&text, '؛') {
             text = text.replace('؛', ";");
         }
         let (said, text) = said_separator(&text);
@@ -162,15 +162,15 @@ fn plain_lines(text: &str) -> String {
         .replace(['\u{B}', '\u{C}'], " ")
 }
 
-/// `سويتش 1، مبنى 3`: the comma of an Arabic keyboard, where no other parts
-/// the cells. In a single remark it stays what it is.
-fn parts_with_arabic_commas(text: &str) -> bool {
+/// `سويتش 1، مبنى 3`: the comma or the semicolon of an Arabic keyboard, where
+/// no other parts the cells. In a single remark it stays what it is.
+fn parts_with_arabic(text: &str, sign: char) -> bool {
     let lines = || {
         text.lines()
             .filter(|line| !line.trim().is_empty())
             .take(300)
     };
-    let with = lines().filter(|line| line.contains('،')).count();
+    let with = lines().filter(|line| line.contains(sign)).count();
     with > 0
         && with * 100 >= lines().count() * 60
         && !lines().any(|line| line.contains([',', ';', '\t', '|']))

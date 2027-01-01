@@ -255,8 +255,17 @@ fn is_for_programs(text: &str) -> bool {
     after('[').is_some_and(|rest| rest.starts_with(['{', '"']))
         || after('{').is_some_and(|rest| rest.starts_with('"'))
         || after('<').is_some_and(|rest| {
-            rest.starts_with(|ch: char| ch.is_ascii_alphabetic() || matches!(ch, '!' | '?'))
-                && text.contains("</")
+            // What a page or the source of a table begins with. A name may have
+            // any other sign in it, and is plain text.
+            let tag: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '!' | '?'))
+                .collect();
+            let begins_a_page = matches!(
+                tag.to_lowercase().as_str(),
+                "!doctype" | "!" | "?xml" | "html" | "head" | "meta" | "body" | "div" | "table"
+            );
+            begins_a_page && text.contains("</")
         })
 }
 

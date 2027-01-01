@@ -812,6 +812,7 @@ fn what_is_no_list_of_rows_is_refused_and_says_what_would_be_read() {
             "Name;Building\nSW-1;B\n\nName;Building\nSW-2;C\n",
             json!({}),
         ),
+        ("<script>alert(1)</script>;B\nSW-2;B\n", json!({})),
     ] {
         read_in(&campus(), text, choices).unwrap();
     }
