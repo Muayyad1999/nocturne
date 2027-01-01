@@ -1,0 +1,13 @@
+about units | cells parted by line | no headings
+ASKS [thing:ups1] Nothing is called “UPS 1” yet. (Write “UPS 1” down as a new UPS | Leave it out) rows [3]
+rows: 1 ask, 2 changed
+
+1 changed: SW-B2 in unit 42
+    "SW-B2 42" means "SW-B2", is gear:b2
+  > gear.put at={"u":82,"h":2,"face":"front"} ref="gear:b2" place="place:r1"
+
+2 changed: PP-A in unit 40
+    "PP-A 40" means "PP-A", is gear:ppa
+  > gear.put at={"u":78,"h":2,"face":"front"} ref="gear:ppa" place="place:r1"
+
+3 ask: Waits for an answer

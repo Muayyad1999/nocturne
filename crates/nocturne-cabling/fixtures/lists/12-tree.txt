@@ -1,0 +1,11 @@
+North campus
+    Building N
+        Floor 1
+            Closet N1
+            Room 101
+            Room 102
+        Floor 2
+            Closet N2
+    Sports hall
+        Ground floor
+    Gate

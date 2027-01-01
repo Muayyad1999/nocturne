@@ -1,0 +1,34 @@
+about things | cells parted by semicolon | headings in row 2
+column "Device Name" is name
+column "Device Type" is kind
+column "Uplink Switch" is hangs_on
+column "Uplink Port" is hangs_on_port
+column "Location" is place
+rows: 3 new, 2 skipped
+makes 2 x switch
+makes 1 x camera
+makes 3 cables
+
+1 skipped: The headings
+
+2 skipped: The headings
+
+3 new: New switch in Building C, SW-CORE Gi1/0/11 to UM-41
+    "8 port switch" means "8"
+    "SW-CORE" is gear:core
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g1" name="UM-41" kind="switch" ports="8"
+  > cable.connect b="tmp:g1" a="port:core|f|Gi1/0/11"
+
+4 new: New switch in Building C, SW-CORE Gi1/0/12 to UM-42
+    "5 port switch" means "5"
+    "SW-CORE" is gear:core
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g2" name="UM-42" kind="switch" ports="5"
+  > cable.connect b="tmp:g2" a="port:core|f|Gi1/0/12"
+
+5 new: New camera in Building C, UM-41 3 to CAM-42
+    "Dome camera" means "camera"
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g3" name="CAM-42" kind="camera"
+  > cable.connect b="tmp:g3" a="tmp:g1 3"
