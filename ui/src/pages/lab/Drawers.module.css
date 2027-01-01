@@ -1,0 +1,133 @@
+/* The drawers about traffic and about faults: a list of what there is, and
+   under it the form that adds to it. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin-bottom: var(--sp-8);
+}
+
+.body h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+}
+
+.quiet {
+  display: flex;
+  gap: var(--sp-6);
+  align-items: center;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.rows > li {
+  display: flex;
+  gap: var(--sp-8);
+  align-items: flex-start;
+  padding: var(--sp-8) var(--sp-12);
+}
+
+.rows > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.fault,
+.flow {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.fault b,
+.flow b {
+  color: var(--text-1);
+  font-weight: var(--fw-medium);
+}
+
+.fault b {
+  font-size: var(--fs-13);
+}
+
+.flowState {
+  display: flex;
+  padding-top: 1px;
+  color: var(--ok);
+}
+
+.flowState[data-state='part'] {
+  color: var(--warn);
+}
+
+.flowState[data-state='none'] {
+  color: var(--crit);
+}
+
+.rates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-16);
+}
+
+.rates [data-short] b {
+  color: var(--warn);
+}
+
+.reason {
+  color: var(--crit);
+}
+
+.path {
+  color: var(--text-3);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding-top: var(--sp-16);
+  border-top: 1px solid var(--line);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-12);
+  align-items: start;
+}
+
+.refused {
+  margin: 0;
+  color: var(--crit);
+  font-size: var(--fs-12);
+}

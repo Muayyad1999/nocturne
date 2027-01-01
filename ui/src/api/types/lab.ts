@@ -113,6 +113,8 @@ export interface FlowSpec {
   bps: number;
   pattern: FlowPattern;
   enabled: boolean;
+  /** The marking the traffic carries, 0 to 63; left out where it states none (it goes out as 0). */
+  dscp?: number;
 }
 
 export type FlowPattern =
@@ -124,8 +126,12 @@ export type FlowPattern =
 export interface FlowState {
   /** The path currently delivers the traffic. */
   active: boolean;
+  /** What it offers right now. */
   current_bps: number;
+  /** What arrived since it was added. */
   delivered_octets: number;
+  /** What arrives of it right now, after what devices and cables on the way held back. */
+  delivered_bps: number;
   /** Node names along the path, source first. */
   path: string[];
   /** Why it is not delivering; empty when `active`. */
@@ -873,6 +879,22 @@ export interface PacketPage {
    * asked with when nothing is newer.
    */
   next_seq: number;
+  /** How many events are kept at most ({@link LabSettings.capture_events}). */
+  capacity: number;
+  /** How many had to make room for newer ones since the recording began. */
+  forgotten: number;
+  /** Everything is being recorded. Without it only traced packets are. */
+  capture: boolean;
+  /** How the latest traces ended, oldest first, for who missed `labs.trace_done`. */
+  traces: TraceEnd[];
+}
+
+/** How one trace ended. */
+export interface TraceEnd {
+  trace_id: number;
+  ok: boolean;
+  /** The simulator's own sentence. */
+  summary: string;
 }
 
 /** One hop of one frame, with the device's reasoning in words. */
@@ -925,7 +947,8 @@ export interface LayerInfo {
 
 export interface LabsFlowAddParams {
   lab_id: string;
-  flow: FlowSpec;
+  /** What is left out has its default; a flow without a name is called after its two ends. */
+  flow: Pick<FlowSpec, 'src' | 'dst_ip' | 'bps'> & Partial<FlowSpec>;
 }
 
 /** What `labs.flow.add` answers. */
@@ -942,6 +965,7 @@ export interface LabsFlowRemoveParams {
 
 /** What `labs.flow.remove` answers. */
 export interface FlowRemoved {
+  /** `false` when it was not there any more. */
   removed: boolean;
 }
 
@@ -968,7 +992,9 @@ export type Fault =
   | { flapping: { link: number; period_s: number } }
   | { high_cpu: { node: number; percent: number } }
   | { power_off: { node: number } }
-  | { duplex_mismatch: { link: number } };
+  | { duplex_mismatch: { link: number } }
+  /** A practice radio knows many more; the lab names each in words ({@link FaultRow}). */
+  | { [kind: string]: Record<string, unknown> };
 
 export interface LabsFaultInjectParams {
   lab_id: string;
@@ -978,18 +1004,19 @@ export interface LabsFaultInjectParams {
 /** What `labs.fault.inject` answers. */
 export interface FaultInjected {
   fault_id: number;
+  /** There was one of this kind at this place, and this one took its place. */
+  replaced: boolean;
 }
 
 /** `labs.fault.inject` {@link LabsFaultInjectParams} → {@link FaultInjected} */
 
-export interface LabsFaultClearParams {
-  lab_id: string;
-  fault_id: number;
-}
+export type LabsFaultClearParams = { lab_id: string } & ({ fault_id: number } | { all: true });
 
 /** What `labs.fault.clear` answers. */
 export interface FaultCleared {
+  /** `false` when there was nothing to repair any more. */
   cleared: boolean;
+  count: number;
 }
 
 /** `labs.fault.clear` {@link LabsFaultClearParams} → {@link FaultCleared} */
@@ -998,6 +1025,10 @@ export interface FaultCleared {
 export interface FaultRow {
   id: number;
   fault: Fault;
+  /** Where, in words: `the cable AS1 Gi1/0/24 – DS1 Gi1/0/3`, or a device. */
+  at: string;
+  /** What, in words: `30 % of what crosses it is lost`. */
+  what: string;
 }
 
 /** `labs.fault.list` {@link LabsLabParams} → {@link FaultRow}[] */
@@ -1282,6 +1313,8 @@ export interface LabsPacketsEvent {
   events: PacketEvent[];
   /** The last event's `seq`: what `labs.packets` takes as `after_seq` to carry on. */
   next_seq: number;
+  /** As in {@link PacketPage}. */
+  forgotten: number;
 }
 
 /** `labs.trace_done` — one traced PDU reached its end, or died on the way. */

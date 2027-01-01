@@ -1,0 +1,424 @@
+/* ------------------------------------------------- the packet that is sent */
+
+.test {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 196px;
+  padding: 10px;
+  overflow-y: auto;
+  background: var(--bg-1);
+  border-right: 1px solid var(--line);
+}
+
+.test h2,
+.head h2 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+}
+
+.refused {
+  margin: 0;
+  color: var(--crit);
+  font-size: var(--fs-11);
+}
+
+/* ------------------------------------------------------------ the recording */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 10px 12px;
+  overflow: hidden;
+  background: var(--bg-1);
+  border-left: 1px solid var(--line);
+}
+
+.head {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
+.close {
+  margin-left: auto;
+}
+
+.recording {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+.recording::before {
+  width: 7px;
+  height: 7px;
+  background: var(--crit);
+  border-radius: 50%;
+  content: '';
+}
+
+.recording[data-paused]::before {
+  background: var(--idle);
+}
+
+.chosen,
+.filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.chosen {
+  padding: 6px 8px;
+  font-size: var(--fs-12);
+  background: var(--bg-2);
+  border-radius: 6px;
+}
+
+.chosen b {
+  flex: 1 1 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filters > div {
+  flex: 1 1 110px;
+  width: auto;
+}
+
+/* What is pressed narrows the list, and must be seen to. */
+.filters [aria-pressed='true'],
+.chosen [aria-pressed='true'],
+.detail [aria-pressed='true'] {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.note {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--fs-12);
+}
+
+.verdict {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  max-height: 96px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  background: var(--bg-2);
+  border-radius: 6px;
+}
+
+.verdict b {
+  color: var(--text-1);
+}
+
+.verdict p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.verdict svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.verdict[data-ok='true'] svg {
+  color: var(--ok);
+}
+
+.verdict[data-ok='false'] svg {
+  color: var(--crit);
+}
+
+/* ----------------------------------------------------------------- the list */
+
+.listFrame {
+  position: relative;
+  display: flex;
+  flex: 1 1 120px;
+  flex-direction: column;
+  min-height: 110px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.listHead,
+.row {
+  display: grid;
+  grid-template-columns: 10.5ch minmax(0, 9ch) minmax(0, 7ch) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 0 8px;
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+.listHead {
+  flex: none;
+  height: 22px;
+  color: var(--text-3);
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.scroller:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.rows {
+  position: relative;
+  width: 100%;
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 24px;
+  cursor: pointer;
+}
+
+.row > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row:hover {
+  background: var(--bg-3);
+}
+
+.row[aria-selected='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.row[data-kind='dropped'] b {
+  color: var(--crit);
+}
+
+.row[data-kind='delivered'] b {
+  color: var(--ok);
+}
+
+.row b {
+  font-weight: var(--fw-medium);
+}
+
+.time {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.protocol {
+  color: var(--text-2);
+}
+
+.what {
+  color: var(--text-2);
+}
+
+.empty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 14px 12px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.empty p {
+  margin: 0;
+}
+
+.newest {
+  position: absolute;
+  right: 14px;
+  bottom: 8px;
+  box-shadow: var(--shadow-float);
+}
+
+.count {
+  flex: none;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+/* -------------------------------------------------------------- playing them */
+
+.player {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+}
+
+.pace {
+  width: 72px;
+  margin-left: 6px;
+}
+
+.position {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  flex: none;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.spoken {
+  position: absolute;
+  overflow: hidden;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+}
+
+/* ------------------------------------------------------------- one of them */
+
+.detail {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 90px;
+  max-height: 46%;
+  padding-top: 8px;
+  overflow-y: auto;
+  font-size: var(--fs-12);
+  border-top: 1px solid var(--line);
+}
+
+.detailHead {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.detailHead h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+}
+
+.detailHead[data-kind='dropped'] {
+  color: var(--crit);
+}
+
+.detailHead[data-kind='delivered'] svg {
+  color: var(--ok);
+}
+
+.summary,
+.decision {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.summary {
+  color: var(--text-2);
+}
+
+.decision {
+  padding: 6px 8px;
+  background: var(--bg-2);
+  border-left: 2px solid var(--accent);
+  border-radius: 2px;
+}
+
+.decision[data-kind='dropped'] {
+  background: var(--crit-soft);
+  border-left-color: var(--crit);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-3);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.layers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.layers h4 {
+  margin: 0;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.layerNumber {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+.layers ul {
+  margin: 2px 0 0;
+  padding: 0 0 0 10px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  list-style: none;
+  border-left: 1px solid var(--line-strong);
+}
+
+.layers ul li {
+  overflow-wrap: anywhere;
+}

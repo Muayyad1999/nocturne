@@ -1,0 +1,60 @@
+.way {
+  pointer-events: none;
+}
+
+.way line {
+  stroke: var(--accent);
+  stroke-width: 6;
+  stroke-linecap: round;
+  opacity: 0.3;
+}
+
+.way line[data-now] {
+  opacity: 0.85;
+}
+
+.mark {
+  --mark: var(--accent);
+  pointer-events: none;
+}
+
+.mark[data-kind='delivered'] {
+  --mark: var(--ok);
+}
+
+.mark[data-kind='dropped'] {
+  --mark: var(--crit);
+}
+
+.halo {
+  fill: none;
+  stroke: var(--mark);
+  stroke-width: 3;
+}
+
+.packet circle {
+  fill: var(--mark);
+  stroke: var(--bg-0);
+  stroke-width: 2;
+}
+
+.packet svg {
+  color: var(--text-on-solid);
+}
+
+.moving {
+  animation: walk var(--walk) ease-in-out;
+}
+
+@keyframes walk {
+  from {
+    transform: var(--from);
+  }
+}
+
+/* A jump instead of a walk: it is where it came in, and the cable is lit. */
+@media (prefers-reduced-motion: reduce) {
+  .moving {
+    animation: none;
+  }
+}

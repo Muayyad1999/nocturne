@@ -39,6 +39,7 @@ pub(crate) struct FlowRuntime {
     reason: String,
     pub(crate) delivered_octets: u64,
     current_bps: u64,
+    delivered_bps: u64,
     /// Fractions of octets and packets not yet credited, forward and return.
     carry: [f64; 4],
 }
@@ -57,6 +58,7 @@ impl FlowRuntime {
             reason: "not resolved yet".to_string(),
             delivered_octets: 0,
             current_bps: 0,
+            delivered_bps: 0,
             carry: [0.0; 4],
         }
     }
@@ -70,6 +72,11 @@ impl FlowRuntime {
                 0
             },
             delivered_octets: self.delivered_octets,
+            delivered_bps: if self.spec.enabled && self.ok {
+                self.delivered_bps
+            } else {
+                0
+            },
             path: self
                 .path
                 .iter()
@@ -652,6 +659,7 @@ pub(crate) fn tick(world: &mut World) {
         }
         if let Some(flow) = world.flows.get_mut(&chain.flow) {
             flow.carry = carry;
+            flow.delivered_bps = if chain.ok { delivered as u64 } else { 0 };
             if chain.ok {
                 // A flow to the node's own address crosses no port, so no
                 // port's speed bounds it: whatever rate was asked for must
