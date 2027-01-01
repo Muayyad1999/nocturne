@@ -470,6 +470,12 @@ fn is_lab(device: &Device) -> bool {
 #[derive(Clone, Debug)]
 struct Look {
     now: i64,
+    /// What a notice that goes out on this look is dated. The clock as the
+    /// look begins and not `now`, which for a poll's evaluation is when the
+    /// poll set out: a switch too busy to answer its CLI quickly takes
+    /// minutes, and the screens count the repeats from this moment and take a
+    /// notice dated two minutes ago for one that was missed, in silence.
+    sent_at: i64,
     /// A maintenance window covers the alert's device.
     in_maintenance: bool,
     /// The alert is about a lab device and those are not being announced.
@@ -487,6 +493,7 @@ impl Look {
     fn at(app: &App, device: Option<&Device>, now: i64) -> AppResult<Look> {
         Ok(Look {
             now,
+            sent_at: app.state::<MonitorState>().now(),
             in_maintenance: maintenance::covers(app, device, now)?,
             // The setting is only read for the devices it is about.
             quiet_lab: device.is_some_and(is_lab) && !MonitorSettings::load(app).notify_for_lab,
@@ -542,7 +549,7 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
     if held {
         return false;
     }
-    alert.notified_at = Some(look.now);
+    alert.notified_at = Some(look.sent_at);
     alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), &look.screens);
     true
 }
@@ -810,6 +817,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
         });
         let look = Look {
             now,
+            sent_at: state.now(),
             in_maintenance: maintenance::covers_among(&windows, device.as_ref(), now),
             quiet_lab: (owing.lab || device.as_ref().is_some_and(is_lab))
                 && !settings.notify_for_lab,
