@@ -25,6 +25,7 @@ pub mod tray;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Instant;
 
 use nocturne_suite::{App, AppError};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, UserAttentionType, WindowEvent};
@@ -91,13 +92,13 @@ impl notify::Window for MainWindow {
         }
     }
 
-    fn ask_for_attention(&self, wanted: UserAttentionType) {
+    fn ask_for_attention(&self, wanted: UserAttentionType, heard: Instant) {
         // Decided on the main thread, where the window's focus is heard of
         // (see `attention::Attention`).
         let (handle, state) = (self.handle.clone(), self.state.clone());
         let _ = self.handle.run_on_main_thread(move || {
             if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
-                state.attention.ask(&window, wanted);
+                state.attention.ask(&window, wanted, heard);
             }
         });
     }

@@ -80,8 +80,9 @@ pub struct Attention {
 #[derive(Clone, Copy, Debug)]
 struct Standing {
     wanted: UserAttentionType,
-    /// When an alert last asked, whether or not it changed the request.
-    asked_at: Instant,
+    /// When the shell heard of the alert that last asked, whether or not it
+    /// changed the request.
+    heard: Instant,
 }
 
 impl Attention {
@@ -91,24 +92,26 @@ impl Attention {
     }
 
     /// An alert was announced: ask, unless the person is looking at it.
-    pub fn ask(&self, taskbar: &impl Taskbar, wanted: UserAttentionType) {
+    ///
+    /// `heard` is when the shell heard of it, and not when this runs: the
+    /// main thread may have been busy for longer than the alert lasted.
+    pub fn ask(&self, taskbar: &impl Taskbar, wanted: UserAttentionType, heard: Instant) {
         if self.focused() || !taskbar.has_a_button() {
             return;
         }
         // On Windows a request replaces the one before it: the few flashes
         // of a medium alert would end the flashing a critical one asked for,
         // which is to go on until somebody comes.
-        let asked_at = Instant::now();
         {
             let mut standing = self.standing.lock();
             if let Some(stands) = standing.as_mut()
                 && stands.wanted == UserAttentionType::Critical
                 && wanted == UserAttentionType::Informational
             {
-                stands.asked_at = asked_at;
+                stands.heard = heard;
                 return;
             }
-            *standing = Some(Standing { wanted, asked_at });
+            *standing = Some(Standing { wanted, heard });
         }
         taskbar.request_user_attention(Some(wanted));
     }
@@ -124,16 +127,18 @@ impl Attention {
     /// How many alerts needed attention at `read_at`: with none, nobody has
     /// to come.
     ///
-    /// Not for an alert that asked after that moment. One incident can end as
+    /// Not for an alert heard of after that moment. One incident can end as
     /// the next begins, and the zero between them, read before the second was
     /// there, may arrive after it has asked. Its own event has the number
-    /// read again.
+    /// read again. One heard of before is in the number, because the engine
+    /// stores an alert before it announces it: zero then says that it is over,
+    /// however late it asked, and nothing may come after it to say so again.
     pub fn count(&self, taskbar: &impl Taskbar, firing: u64, read_at: Instant) {
-        let asked_since = self
+        let heard_since = self
             .standing
             .lock()
-            .is_some_and(|stands| stands.asked_at >= read_at);
-        if firing == 0 && !asked_since {
+            .is_some_and(|stands| stands.heard > read_at);
+        if firing == 0 && !heard_since {
             self.take_back(taskbar);
         }
     }
@@ -256,56 +261,76 @@ mod tests {
     fn a_lesser_alert_does_not_end_the_flashing_a_critical_one_asked_for() {
         let (attention, taskbar) = (Attention::default(), Asked::default());
 
-        attention.ask(&taskbar, urgency("medium"));
+        attention.ask(&taskbar, urgency("medium"), Instant::now());
         assert_eq!(taskbar.since(), [INFORMATIONAL]);
-        attention.ask(&taskbar, urgency("critical"));
+        attention.ask(&taskbar, urgency("critical"), Instant::now());
         assert_eq!(taskbar.since(), [CRITICAL], "a worse one asks more");
         for lesser in ["high", "medium", "low", "info"] {
-            attention.ask(&taskbar, urgency(lesser));
+            attention.ask(&taskbar, urgency(lesser), Instant::now());
         }
         assert_eq!(
             taskbar.since(),
             [],
             "Windows replaces one request with the next, and four flashes are not until somebody comes"
         );
-        attention.ask(&taskbar, urgency("critical"));
+        attention.ask(&taskbar, urgency("critical"), Instant::now());
         assert_eq!(taskbar.since(), [CRITICAL]);
 
         // Once the person has been here, a lesser alert may ask again.
         attention.focus_changed(&taskbar, true);
         attention.focus_changed(&taskbar, false);
         assert_eq!(taskbar.since(), [None]);
-        attention.ask(&taskbar, urgency("high"));
+        attention.ask(&taskbar, urgency("high"), Instant::now());
         assert_eq!(taskbar.since(), [INFORMATIONAL]);
     }
 
     #[test]
     fn a_count_read_before_an_alert_came_does_not_take_its_request_back() {
         let (attention, taskbar) = (Attention::default(), Asked::default());
+        // Two moments of the clock, and not one it is too coarse to tell apart.
+        let later = || {
+            std::thread::sleep(Duration::from_millis(2));
+            Instant::now()
+        };
         // An interface's alert ends as its device's begins: none was firing
         // when the number was read, and one is by the time it arrives.
         let read_at = Instant::now();
-        attention.ask(&taskbar, urgency("critical"));
+        attention.ask(&taskbar, urgency("critical"), later());
         attention.count(&taskbar, 0, read_at);
         assert_eq!(taskbar.since(), [CRITICAL]);
         // A lesser one changes nothing on the taskbar, and still asks.
         let read_at = Instant::now();
-        attention.ask(&taskbar, urgency("high"));
+        attention.ask(&taskbar, urgency("high"), later());
         attention.count(&taskbar, 0, read_at);
         assert_eq!(taskbar.since(), []);
 
         // Read after both, zero is zero.
-        std::thread::sleep(Duration::from_millis(2));
-        attention.count(&taskbar, 0, Instant::now());
+        attention.count(&taskbar, 0, later());
         assert_eq!(taskbar.since(), [None]);
+    }
+
+    /// The main thread was busy while an alert came and went: the request and
+    /// the number that is zero again are carried out one after the other, and
+    /// no number comes after it. The button would flash until somebody came,
+    /// for nothing.
+    #[test]
+    fn a_request_carried_out_late_is_taken_back_by_the_number_read_before_it_ran() {
+        let (attention, taskbar) = (Attention::default(), Asked::default());
+        let heard = Instant::now();
+        std::thread::sleep(Duration::from_millis(2));
+        let read_at = Instant::now();
+        std::thread::sleep(Duration::from_millis(2));
+        attention.ask(&taskbar, urgency("critical"), heard);
+        attention.count(&taskbar, 0, read_at);
+        assert_eq!(taskbar.since(), [CRITICAL, None]);
     }
 
     #[test]
     fn a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing() {
         let (attention, taskbar) = (Attention::default(), Asked::default());
         taskbar.hidden.store(true, Ordering::SeqCst);
-        attention.ask(&taskbar, urgency("critical"));
-        attention.ask(&taskbar, urgency("high"));
+        attention.ask(&taskbar, urgency("critical"), Instant::now());
+        attention.ask(&taskbar, urgency("high"), Instant::now());
         assert_eq!(taskbar.since(), []);
 
         taskbar.hidden.store(false, Ordering::SeqCst);
@@ -315,7 +340,7 @@ mod tests {
 
         // Minimised it has its button, and is asked like any other.
         attention.focus_changed(&taskbar, false);
-        attention.ask(&taskbar, urgency("high"));
+        attention.ask(&taskbar, urgency("high"), Instant::now());
         assert_eq!(taskbar.since(), [INFORMATIONAL]);
     }
 
@@ -325,7 +350,7 @@ mod tests {
     #[test]
     fn a_request_is_taken_back_before_the_program_brings_the_window_forward() {
         let (attention, taskbar) = (Attention::default(), Asked::default());
-        attention.ask(&taskbar, urgency("high"));
+        attention.ask(&taskbar, urgency("high"), Instant::now());
         attention.take_back(&taskbar);
         assert_eq!(taskbar.since(), [INFORMATIONAL, None]);
         attention.focus_changed(&taskbar, true);
@@ -357,7 +382,7 @@ mod tests {
             assert_eq!(attention.focused(), focused);
         }
         // And in front, an alert asks for nothing: the strip is right there.
-        attention.ask(&taskbar, urgency("critical"));
+        attention.ask(&taskbar, urgency("critical"), Instant::now());
         assert_eq!(taskbar.since(), []);
     }
 }

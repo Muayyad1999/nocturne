@@ -47,8 +47,8 @@ impl Window for Arc<FakeWindow> {
         self.shown.lock().push(notification);
     }
 
-    fn ask_for_attention(&self, wanted: UserAttentionType) {
-        self.attention.ask(&**self, wanted);
+    fn ask_for_attention(&self, wanted: UserAttentionType, heard: Instant) {
+        self.attention.ask(&**self, wanted, heard);
     }
 }
 

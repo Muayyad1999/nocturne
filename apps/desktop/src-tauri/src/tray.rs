@@ -38,6 +38,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
 use crate::notify::need_attention;
+use crate::rpc;
 
 /// The settings section and key, as the core declares them.
 pub const SECTION: &str = "general";
@@ -97,7 +98,7 @@ pub async fn follow(
             apply(on);
         }
     };
-    let ask = || app.rpc("settings.get", json!({ "section": SECTION }));
+    let ask = || rpc::call(&app, "settings.get", Some(json!({ "section": SECTION })));
     match ask().await {
         Ok(section) => read(section),
         Err(err) => tracing::warn!(
@@ -216,7 +217,7 @@ fn can_change_the_count(event: &Event) -> bool {
 /// How many alerts are firing — not acknowledged, not resolved — on a screen
 /// channel that is switched on.
 async fn firing_on_screens(app: &App) -> Result<u64, AppError> {
-    let summary = app.rpc("alerts.summary", json!({})).await?;
+    let summary = rpc::call(app, "alerts.summary", Some(json!({}))).await?;
     summary["on_screens"]["firing"].as_u64().ok_or_else(|| {
         AppError::internal("alerts.summary does not say how many alerts the screens have")
     })
@@ -897,6 +898,32 @@ mod tests {
         store("ALTER TABLE out_of_reach RENAME TO monitor_alerts");
         tokio::time::sleep(ASK_AGAIN).await;
         assert_eq!(*counts.lock(), [1, 1]);
+    }
+
+    /// A panic in the engine is an answer like any other refusal. Were it the
+    /// end of the counting, the tray would say the same number for ever.
+    #[tokio::test(start_paused = true)]
+    async fn a_count_the_engine_died_over_is_asked_for_again() {
+        let mut builder = nocturne_app::AppBuilder::new(AppConfig::in_memory()).unwrap();
+        let asked = Arc::new(AtomicU64::new(0));
+        let times = asked.clone();
+        builder.router.add(
+            "alerts.summary",
+            move |_: App, _: nocturne_app::NoParams| {
+                let first = times.fetch_add(1, Ordering::SeqCst) == 0;
+                async move {
+                    assert!(!first, "a fault in the engine");
+                    Ok(json!({"on_screens": {"firing": 2, "worst": "high"}}))
+                }
+            },
+        );
+        let app = builder.build();
+        let counts = counted(&app);
+        tokio::time::sleep(READ_EVERY * 2).await;
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(*counts.lock(), [], "not read is not zero");
+        tokio::time::sleep(ASK_AGAIN).await;
+        assert_eq!(*counts.lock(), [2]);
     }
 
     #[tokio::test]

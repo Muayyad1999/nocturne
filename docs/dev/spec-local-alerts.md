@@ -840,8 +840,10 @@ the same things: the alert's `screens` and the channels.
   the few flashes of any other would go on in front of the person who has
   just clicked the notification. It is taken back too when the count below
   reads zero: what somebody else has acknowledged, or what is over, is
-  nothing to come for — unless an alert has asked since that number was
-  read: it is not in it, and has it read again. While a critical alert's
+  nothing to come for — unless the shell has heard of an alert since that
+  number was read: it is not in it, and has it read again. What counts is
+  when the alert was heard of, not when the busy main thread came to ask for
+  it: an alert that came and went meanwhile would flash for ever. While a critical alert's
   request stands, a lesser alert makes none: on Windows a request replaces
   the one before it, and its few flashes would end the flashing that was to
   go on until somebody comes. A window hidden in the tray has no taskbar
@@ -1205,6 +1207,7 @@ the window behind a small trait, as `src/events.rs` puts the windows:
 * `a_request_is_taken_back_before_the_program_brings_the_window_forward`
 * `the_window_stops_asking_once_somebody_has_every_alert_or_it_is_over`
 * `a_count_read_before_an_alert_came_does_not_take_its_request_back`
+* `a_request_carried_out_late_is_taken_back_by_the_number_read_before_it_ran`
 * `a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing`
 * `the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels`
 * `the_marked_icons_differ_from_the_plain_ones_only_in_their_mark`

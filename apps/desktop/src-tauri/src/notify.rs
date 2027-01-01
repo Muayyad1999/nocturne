@@ -32,6 +32,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
 use crate::attention::urgency;
+use crate::rpc;
 
 /// The shortest gap between two notifications about alerts, and between two
 /// about tests. An operations tool that interrupts its user for everything
@@ -60,8 +61,9 @@ pub trait Window: Send + Sync + 'static {
     fn focused(&self) -> bool;
     /// Have the system show a notification.
     fn show(&self, notification: Notification);
-    /// Point at the window, unless it is in front (`attention.rs`).
-    fn ask_for_attention(&self, wanted: UserAttentionType);
+    /// Point at the window, unless it is in front (`attention.rs`), for an
+    /// alert heard of at `heard`.
+    fn ask_for_attention(&self, wanted: UserAttentionType, heard: std::time::Instant);
 }
 
 // ------------------------------------------------------------------ the words
@@ -232,7 +234,7 @@ impl Channels {
     /// Ask the engine for the list. `false` when this build has no
     /// monitoring, and so neither channels nor alerts.
     async fn read(&mut self) -> bool {
-        let listed = match self.app.rpc("notify.channels.list", json!({})).await {
+        let listed = match rpc::call(&self.app, "notify.channels.list", Some(json!({}))).await {
             Ok(listed) => serde_json::from_value::<Vec<Channel>>(listed)
                 .inspect_err(|err| {
                     tracing::warn!(%err, "the shell does not understand the list of notification channels");
@@ -373,9 +375,10 @@ impl<W: Window> Notices<W> {
     }
 
     async fn hear(&mut self, event: Event) {
+        let heard = std::time::Instant::now();
         match event.topic.as_str() {
             "alerts.changed" => match serde_json::from_value::<Changed>(event.payload) {
-                Ok(changed) => self.changed(changed, event.at).await,
+                Ok(changed) => self.changed(changed, event.at, heard).await,
                 Err(err) => {
                     tracing::warn!(%err, "a change to an alert could not be read, and was not shown");
                 }
@@ -386,7 +389,7 @@ impl<W: Window> Notices<W> {
         }
     }
 
-    async fn changed(&mut self, changed: Changed, at: i64) {
+    async fn changed(&mut self, changed: Changed, at: i64, heard: std::time::Instant) {
         let Changed {
             alert,
             notification,
@@ -407,7 +410,8 @@ impl<W: Window> Notices<W> {
         let Some(screen) = self.channels.of(&alert.screens).await else {
             return;
         };
-        self.window.ask_for_attention(urgency(&alert.severity));
+        self.window
+            .ask_for_attention(urgency(&alert.severity), heard);
         if !screen.shows(self.window.focused()) {
             return;
         }
@@ -1158,6 +1162,34 @@ mod tests {
         assert_eq!(window.shown(), []);
     }
 
+    /// Nor does a panic in the engine, which would otherwise be the end of
+    /// every notification until Nocturne is started again.
+    #[tokio::test(start_paused = true)]
+    async fn a_channel_list_the_engine_died_over_does_not_end_the_notifications() {
+        let mut builder = nocturne_app::AppBuilder::new(AppConfig::in_memory()).unwrap();
+        builder.router.add(
+            "notify.channels.list",
+            |_: App, _: nocturne_app::NoParams| async {
+                let broken: Option<Value> = None;
+                Ok(broken.expect("a fault in the engine"))
+            },
+        );
+        let app = builder.build();
+        let window = Arc::new(FakeWindow::default());
+        tokio::spawn(watch(&app, "Nocturne".into(), window.clone()));
+        settle().await;
+        app.publish(
+            "alerts.changed",
+            &json!({"notification": "firing", "alert": {
+                "id": "a", "severity": "critical", "state": "firing",
+                "rule_name": "Device down", "screens": [crate::testing::BUILTIN],
+            }}),
+        );
+        settle().await;
+        assert_eq!(window.shown(), [words("Critical alert", "Device down")]);
+        assert_eq!(window.asked().len(), 1);
+    }
+
     #[tokio::test]
     async fn a_build_without_monitoring_has_nothing_to_announce() {
         let app = without_monitoring();
@@ -1427,7 +1459,7 @@ mod tests {
             ".body(notification.body)",
             ".show()",
             "run_on_main_thread(",
-            "state.attention.ask(&window, wanted)",
+            "state.attention.ask(&window, wanted, heard)",
         ] {
             assert!(
                 window.contains(needed),
