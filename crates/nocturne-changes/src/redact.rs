@@ -508,6 +508,13 @@ impl Hider {
         for check in &mut result.verification {
             check.detail = self.text(&check.detail);
         }
+        for line in result
+            .difference
+            .iter_mut()
+            .flat_map(|diff| &mut diff.lines)
+        {
+            line.text = self.line(&line.text);
+        }
         result.transcript = self.transcript(&result.transcript);
     }
 }

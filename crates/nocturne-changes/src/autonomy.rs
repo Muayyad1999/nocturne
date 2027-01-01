@@ -67,9 +67,8 @@ pub fn decide(app: &App, change: &Change) -> Result<String, AppError> {
             return Err(refuse(
                 change,
                 format!(
-                    "the change touches protected resources on `{}` ({}), which always needs a human to confirm it by name.",
-                    device.name,
-                    crate::protect::subjects(&plan.protected_hits)
+                    "the change {}, which always needs a human to confirm it by name.",
+                    crate::protect::why_confirm(&plan.protected_hits, &device.name)
                 ),
             ));
         }

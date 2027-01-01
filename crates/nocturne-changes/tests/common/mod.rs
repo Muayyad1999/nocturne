@@ -605,6 +605,51 @@ pub async fn impatient(app: &App) {
     .expect("settings");
 }
 
+/// Why nothing is worked out for `test_routeros`.
+pub const BY_HAND: &str = "Nocturne cannot work out by itself how to bring this router to a given configuration. Type the lines you want, or compare the two versions and do it by hand.";
+
+/// The device type `test_routeros` for the fake switch: the RouterOS grammar
+/// of a type that says nothing worked out is to be sent to it, as somebody's
+/// own type may say of any platform. What is saved is as the built-in RouterOS
+/// type says. No dead-man switch.
+pub fn routeros_profile() -> String {
+    let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+    let platform = registry.get("mikrotik_routeros").expect("built in");
+    let config = &platform.profile.config;
+    assert!(config.saves_itself && config.save.is_empty() && config.guard.is_none());
+    assert_eq!(config.why_not_computed(), None);
+    let said = format!(
+        "  save: []\n  saves_itself: true\n  computed: false\n  computed_why: \"{BY_HAND}\"\n  ordered: ['^/ip firewall filter add\\b']\n"
+    );
+    let yaml = styled_profile("test_routeros", "routeros", "mikrotik_routeros")
+        .replace("  save: ['write memory']\n", &said);
+    // The fake knows no menus: its `ping` has no slash.
+    let ping = platform.profile.cli.ping.trim_start_matches('/');
+    let yaml = yaml.replacen("cli:\n", &format!("cli:\n  ping: {ping}\n"), 1);
+    assert!(yaml.contains("count="), "{yaml}");
+    let (start, rest) = yaml.split_once("  guard:\n").expect("a guard to take out");
+    let (_, end) = rest.split_once("policy:\n").expect("what follows it");
+    let yaml = format!("{start}policy:\n{end}");
+    assert!(yaml.contains("saves_itself: true"), "{yaml}");
+    yaml
+}
+
+/// Fake devices driven as RouterOS, holding `config`.
+pub async fn routers(names: &[&str], config: &str) -> Lab {
+    let lab = lab_with(names, &[routeros_profile()]).await;
+    for name in names {
+        lab.app
+            .rpc(
+                "devices.update",
+                json!({"id": lab.id(name), "profile": "test_routeros"}),
+            )
+            .await
+            .expect("the RouterOS device type");
+        load(&lab, name, config);
+    }
+    lab
+}
+
 // ------------------------------------------------ what a change says of itself
 
 /// Every step of the first target with its detail, for a failure message.

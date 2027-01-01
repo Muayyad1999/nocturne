@@ -249,7 +249,11 @@ impl Remediation {
 }
 
 /// Compute the commands that transform `running` into `intended`.
-pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
+///
+/// Not public: a caller outside this crate asks the device type
+/// (`ConfigSpec::remediate`), which knows whether what comes out of here may
+/// be used on it.
+pub(crate) fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
     match syntax {
         Syntax::Ios | Syntax::Vrp => {
             let grammar = Grammar::for_syntax(syntax);
@@ -299,7 +303,7 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
 /// The commands after which everything `wanted` says is there, and nothing that
 /// it does not mention is gone. `None` where a grammar has no answer of its own
 /// to that, and [`remediate`]'s has to be gone through for what it removes.
-pub fn remediate_additions(running: &str, wanted: &str, syntax: Syntax) -> Option<Remediation> {
+pub(crate) fn remediate_additions(running: &str, wanted: &str, syntax: Syntax) -> Option<Remediation> {
     (syntax == Syntax::Routeros)
         .then(|| of_way(routeros::work_out(running, wanted, routeros::Mode::Present)))
 }

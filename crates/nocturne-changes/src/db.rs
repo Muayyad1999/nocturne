@@ -16,6 +16,7 @@ use crate::model::{
     Change, ChangeState, ChangeSummary, DeviceSummary, GuardPlan, Origin, RiskLevel, Step, Target,
     TargetState,
 };
+use crate::protect;
 
 pub const COLLECTION: &str = "changes";
 
@@ -156,7 +157,7 @@ pub fn summary(app: &App, change: &Change) -> ChangeSummary {
             protected_hits: target
                 .plan
                 .as_ref()
-                .map(|plan| plan.protected_hits.len())
+                .map(|plan| protect::touched(&plan.protected_hits))
                 .unwrap_or(0),
             commands: target
                 .plan
@@ -371,10 +372,22 @@ pub(crate) fn interrupted(app: &App, change_id: &str, target: &mut Target, how: 
         at: now_ms(),
     });
     result.finished_at = Some(now_ms());
-    let check = format!(
-        "{how}, while it was working on `{device}`: check it, its configuration may be half-changed, and nothing says that it was saved"
+    // A device type nothing is worked out for is offered no way back.
+    let why_not = target
+        .plan
+        .as_ref()
+        .map(|plan| plan.no_way_back.as_str())
+        .filter(|why| !why.is_empty());
+    let mut check = format!(
+        "{how}, while it was working on `{device}`: check it, its configuration may be half-changed"
     );
+    if why_not.is_none() {
+        check.push_str(", and nothing says that it was saved");
+    }
     let back = match result.before_version_id {
+        Some(id) if why_not.is_some() => format!(
+            ". Nothing was sent to undo it. What it held before is kept as version {id}: compare that with what it holds now"
+        ),
         Some(id) => format!(
             ". What it held before is kept as version {id}: \"Roll back…\" on this change works out the way back from what it holds now"
         ),
@@ -382,6 +395,8 @@ pub(crate) fn interrupted(app: &App, change_id: &str, target: &mut Target, how: 
     };
     result.state = if armed.is_some() {
         TargetState::GuardFired
+    } else if why_not.is_some() {
+        TargetState::LeftAsIs
     } else {
         TargetState::Failed
     };

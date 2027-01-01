@@ -109,13 +109,13 @@ Baseline: 61 unit tests green, clippy clean, fmt clean (before any change).
 - `cli.unsolicited` patterns (new, optional): log lines a console prints by itself.
 - Neighbor.remote_interface is NOT canonicalised (another device's port; compare with ifname::same).
 - IOS speed_bps only from the negotiated speed (never the BW figure); `reload cancel` is a change.
-- RouterOS: no `guard` (Safe Mode is interactive only), `newline: "\r"`, pager key `d` (dump),
+- RouterOS: no `guard` (Safe Mode is interactive only), `newline: "\r"`, pager key space (`d`, "dump", writes a file on the router),
   username suffix `+ct511w4098h` must be appended by the transport for SSH (app layer!).
 - RouterOS listings are read with the `kv`/`colon` parsers, not ntc-templates: the bundled
   mikrotik templates match one release's `Flags:` legend and `^. -> Error` on anything else,
   while kv copes with v6 and v7 and keeps every property.
-- RouterOS config is `/export terse` (needs 6.43+): the RouterOS diff/remediation in hier.rs
-  only understands one self-contained command per line, which plain `/export` does not give.
+- RouterOS config is `/export terse` (needs 6.43+): one self-contained command per
+  line. What a change needs is worked out in `src/routeros/`, which reads the plain form as well.
 - Linux: `ip -json`/`bridge -json` everywhere (no text parsing); no `config.running` (a Linux
   host has no single configuration to print); `policy.shell: true`; read as the login user,
   never through sudo. No cpu_pct: /proc has no instantaneous CPU figure, and calling the load

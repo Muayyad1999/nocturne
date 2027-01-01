@@ -1407,10 +1407,10 @@ async fn a_record_written_before_values_were_hidden_is_read_without_them() {
 /// every configuration in this file.
 ///
 /// Two of these grammars are not modelled, so a change to them cannot be
-/// predicted and the configuration check fails by design; on a router somebody
-/// adds a line in between, and it fails for that. The engine derives a
-/// rollback from the device, and on the fake (which keeps a `remove` or a
-/// `delete` as a line of its own) that rollback cannot finish. So every one
+/// predicted. Each is made to fail after its lines were taken: where commands
+/// are worked out for the device type, the engine derives a rollback from the
+/// device, and on the fake (which keeps a `remove` or a `delete` as a line of
+/// its own) that rollback cannot finish; where none are, nothing is sent back. So every one
 /// of them ends with a report of the lines that are still different — and a
 /// value of a flat configuration may have ` / ` in it, which is also what
 /// separates a line from its section in such a report.
@@ -1421,10 +1421,10 @@ struct Style {
     secrets_of: &'static str,
     config: &'static str,
     lines: &'static [&'static str],
-    /// What somebody else adds while the change is being applied.
-    meanwhile: Option<&'static str>,
-    /// A line the rollback's report must still name, its value hidden.
+    /// A line the report must still name, its value hidden.
     named: &'static str,
+    /// How it ends: whether anything is worked out for the device type.
+    ends: &'static str,
     /// Every value in the configuration and in the change, and each half of
     /// the ones with a ` / ` in them.
     secrets: &'static [&'static str],
@@ -1445,10 +1445,8 @@ const ROUTEROS_STYLE: Style = Style {
         r#"/interface wifi security add name=sec1 passphrase="qqhome / qqoffice""#,
         "/snmp community add addresses=10.1.0.0/16 name=R0sNewComm42",
     ],
-    meanwhile: Some(
-        r#"/ppp secret add comment="other / one" name=u9 password="wwvv / yykk" service=pppoe"#,
-    ),
     named: r#"/ppp secret add comment="vpn / roaming" name=u1 password="<hidden>" service=pppoe"#,
+    ends: "rollback_failed",
     secrets: &[
         "R0sBaseComm7",
         "r0sbase",
@@ -1456,8 +1454,6 @@ const ROUTEROS_STYLE: Style = Style {
         "R0sBaseIpsec1",
         "qqvv",
         "zzkk",
-        "wwvv",
-        "yykk",
         "qqhome",
         "qqoffice",
         "R0sNewComm42",
@@ -1479,8 +1475,8 @@ set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.2/24
         r#"set snmp community "jjqq / kkww" authorization read-only"#,
         r#"set protocols bgp group ext authentication-key "$9$J0sNewBgpKey3""#,
     ],
-    meanwhile: None,
     named: r#"set snmp community "<hidden>" authorization read-only"#,
+    ends: "rollback_failed",
     secrets: &[
         "JnBase01",
         "BaseRootHashAbCdEf0123",
@@ -1511,11 +1507,11 @@ token=L1nBaseTok9
         "api_key = LnNewApiKey77",
         "secret: lnnewsecret",
     ],
-    meanwhile: None,
     // The Linux type's rule for `secret: …` reads the engine's own marker
     // as one, and takes the closing quote with it; nothing of the value is
     // left either way.
     named: r#"psk="<hidden>"#,
+    ends: "rollback_failed",
     secrets: &[
         "L1nBasePw01",
         "l1nbase",
@@ -1546,6 +1542,8 @@ async fn nothing_secret_leaves_a_change_written_in(style: &Style) {
     .await
     .expect("the device type");
     load(&lab, "SW1", style.config);
+    lab.fake("SW1")
+        .with(|state| state.unreachable.push("192.0.2.7".into()));
     let outside = Outside::watch(app);
     let intent = json!({"type": "lines", "lines": style.lines});
 
@@ -1562,7 +1560,7 @@ async fn nothing_secret_leaves_a_change_written_in(style: &Style) {
         app,
         &lab.id("SW1"),
         intent,
-        json!({"guard_minutes": 0, "verify": {"neighbors": false, "interfaces": false}}),
+        json!({"guard_minutes": 0, "verify": {"neighbors": false, "interfaces": false, "pings": ["192.0.2.7"]}}),
     )
     .await;
     let id = change["id"].as_str().unwrap().to_string();
@@ -1587,12 +1585,6 @@ async fn nothing_secret_leaves_a_change_written_in(style: &Style) {
         )
         .await
         .expect("approve");
-    if let Some(line) = style.meanwhile {
-        let fake = lab.fake("SW1").clone();
-        when_step(app, "apply", move || {
-            fake.with(|state| state.apply(&[line]).expect("somebody else's line"));
-        });
-    }
     let job = outside.job(app, "changes.apply", json!({"id": id})).await;
     assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
     let after = outside
@@ -1606,23 +1598,35 @@ async fn nothing_secret_leaves_a_change_written_in(style: &Style) {
         assert!(seen.contains(&line.to_string()), "`{line}` was not sent");
     }
     // …and the report of what is left still names them, without the value.
-    assert_eq!(target_state(&after), "rollback_failed", "{after:#}");
-    let steps: Vec<&str> = after["targets"][0]["result"]["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|step| step["detail"].as_str())
-        .collect();
-    assert!(
-        steps
+    assert_eq!(target_state(&after), style.ends, "{after:#}");
+    let result = &after["targets"][0]["result"];
+    let report: Vec<&str> = if style.ends == "left_as_is" {
+        result["difference"]["lines"]
+            .as_array()
+            .unwrap()
             .iter()
-            .any(|detail| detail.contains("still not what it was")
-                || detail.contains("no further commands")),
-        "{steps:#?}"
-    );
+            .filter(|line| line["tag"] == "+")
+            .filter_map(|line| line["text"].as_str())
+            .collect()
+    } else {
+        let steps: Vec<&str> = result["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|step| step["detail"].as_str())
+            .collect();
+        assert!(
+            steps
+                .iter()
+                .any(|detail| detail.contains("still not what it was")
+                    || detail.contains("no further commands")),
+            "{steps:#?}"
+        );
+        steps
+    };
     assert!(
-        steps.iter().any(|detail| detail.contains(style.named)),
-        "the rollback's report no longer names `{}`: {steps:#?}",
+        report.iter().any(|said| said.contains(style.named)),
+        "the report no longer names `{}`: {report:#?}",
         style.named
     );
 

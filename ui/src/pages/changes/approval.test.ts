@@ -3,6 +3,7 @@ import type { Change, Plan, Target } from '@/api/types/changes';
 import {
   approvalRequest,
   binding,
+  confirmationReason,
   namedTargets,
   needsConfirmation,
   pruneReview,
@@ -193,5 +194,30 @@ describe('pruneReview', () => {
     const kept = pruneReview({ seen: new Set(['h1']), declared: true }, targets);
     expect([...kept.seen]).toEqual(['h1']);
     expect(kept.declared).toBe(true);
+  });
+});
+
+describe('confirmationReason', () => {
+  const typed = (hash: string, hits = 0): Plan => {
+    const made = plan(hash, hits);
+    made.protected_hits.push({ kind: 'no_dead_man_switch', subject: 'r1', command: '', why: '' });
+    return made;
+  };
+
+  it('asks for the name of a device that nothing takes a typed line back from', () => {
+    const targets = namedTargets(change([target('d1', typed('h1'))]), NAMES);
+    expect(needsConfirmation(targets)).toHaveLength(1);
+    const why = confirmationReason(targets);
+    expect(why).toContain('no dead-man switch on this device type');
+    expect(why).toContain('cannot be taken back from here');
+    expect(why).not.toContain('protected');
+  });
+
+  it('gives every reason there is, and only for the devices it is true of', () => {
+    const both = namedTargets(change([target('d1', typed('h1', 1)), target('d2', plan('h2', 1))]), NAMES);
+    expect(confirmationReason(both)).toContain('protected resources');
+    expect(confirmationReason(both)).toContain('Some of these devices');
+    const touching = namedTargets(change([target('d1', plan('h1', 1))]), NAMES);
+    expect(confirmationReason(touching)).not.toContain('dead-man');
   });
 });

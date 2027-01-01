@@ -258,3 +258,55 @@ async fn the_status_method_says_which_mode_is_in_force() {
     let status = harness.app().rpc("ai.status", json!({})).await.unwrap();
     assert_eq!(status["autonomy"], "draft");
 }
+
+/// Nothing predicted is not "nothing changes", a check that was not made is
+/// not a passed one, and a device that kept part of a change did not get rid
+/// of it: the model says to a person what it reads here.
+#[tokio::test]
+async fn the_model_reads_what_is_not_known_about_a_change_as_not_known() {
+    let harness = harness_with("draft", vec!["SW1"]).await;
+    harness
+        .app()
+        .state::<common::stubs::Changes>()
+        .records
+        .lock()
+        .push(json!({
+            "id": "c1", "title": "guest queue", "description": "", "origin": "user",
+            "state": "partially_applied", "created_at": 1, "updated_at": 2, "created_by": "user",
+            "targets": [{
+                "device_id": "d1", "device_name": "R1", "intent": {"type": "lines", "lines": []},
+                "plan": {
+                    "commands": ["/queue simple add name=a", "/queue simple add name=b"],
+                    "rollback": [], "predicted_sha256": "",
+                    "diff": {"added": 0, "removed": 0, "lines": []},
+                    "risk": {"level": "high", "reasons": []},
+                    "protected_hits": [], "warnings": [],
+                },
+                "result": {
+                    "state": "left_as_is",
+                    "error": "the device rejected line 2",
+                    "steps": [], "sent": [],
+                    "verification": [{"name": "configuration", "ok": true, "not_run": true,
+                                      "detail": "not checked against a prediction"}],
+                    "difference": {"added": 1, "removed": 0, "lines": [
+                        {"tag": "+", "text": "/queue simple add name=a"},
+                    ]},
+                },
+            }],
+        }));
+    harness.script(vec![
+        Step::tool("get_change", json!({"id": "c1"})),
+        Step::text("read"),
+    ]);
+    harness.send("what happened to the guest queue?").await;
+    let sent = harness.sent_to_model();
+    for part in [
+        "what these lines change is not known",
+        "left_as_is",
+        "+/queue simple add name=a",
+        "check configuration: not run: not checked against a prediction",
+    ] {
+        assert!(sent.contains(part), "`{part}` is not in: {sent}");
+    }
+    assert!(!sent.contains("predicted difference: +0"), "{sent}");
+}

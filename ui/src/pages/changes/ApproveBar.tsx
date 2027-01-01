@@ -23,8 +23,9 @@ import { Checkbox } from '@/design/Checkbox';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { plural } from '@/lib/format';
-import { RISK_LABEL } from './change';
+import { RISK_LABEL, touchedHits, withoutSwitch } from './change';
 import {
+  confirmationReason,
   needsConfirmation,
   readiness,
   typedConfirmationOk,
@@ -88,9 +89,7 @@ export function ApproveBar({
           <div className={styles.confirms}>
             <p className={styles.confirmLead}>
               <ShieldAlert size={14} aria-hidden />
-              {confirmations.length === 1
-                ? 'This change touches a protected resource. Type the device’s name to confirm you mean it.'
-                : 'This change touches protected resources on these devices. Type each name to confirm you mean it.'}
+              {confirmationReason(confirmations)}
             </p>
             {confirmations.map((entry) => {
               const value = typed.get(entry.deviceId) ?? '';
@@ -102,7 +101,12 @@ export function ApproveBar({
                   hint={
                     ok
                       ? 'Confirmed.'
-                      : `${plural(entry.plan?.protected_hits.length ?? 0, 'protected resource')} on this device.`
+                      : [
+                          ...(touchedHits(entry.plan).length > 0
+                            ? [`${plural(touchedHits(entry.plan).length, 'protected resource')} on this device.`]
+                            : []),
+                          ...(withoutSwitch(entry.plan) ? ['No dead-man switch on this device.'] : []),
+                        ].join(' ')
                   }
                   error={value !== '' && !ok ? `That is not ${entry.name}.` : undefined}
                 >

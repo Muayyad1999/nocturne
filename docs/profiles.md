@@ -407,9 +407,10 @@ identifies it just as well. If nothing matches, the session stays on
 | `enable` | `command` and `password_prompt`, where the platform has a privileged mode. |
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
 | `init` | Commands sent once after login. |
-| `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
+| `pager` | `pattern` of the "more" prompt and the `key` that continues (` `, the next page, on most). |
 | `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
+| `ping` | The command that has the device ping `{address}`, in a form that **ends by itself** and that the policy allows: `ping {address}` by default, `/ping {address} count=4` on RouterOS, where a bare one never stops. A change that expects a ping to answer uses it. |
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
 | `unsolicited` | Lines the device prints by itself — console log messages. A prompt followed only by these still counts as the prompt. |
@@ -422,7 +423,11 @@ identifies it just as well. If nothing matches, the session stays on
 | `syntax` | `ios`, `vrp`, `set`, `routeros` or `flat`. Decides how the configuration is parsed into blocks and how a difference becomes commands. For `routeros` what each menu is like (what makes an item itself, whether order counts, what is a secret) is data of its own: `crates/nocturne-drivers/src/routeros/menus.yaml`. |
 | `enter`, `exit` | Commands that enter and leave configuration mode. Empty means the platform has none, and lines are applied at the prompt. |
 | `commit`, `abort` | For platforms with a candidate configuration. |
-| `save` | Commands that persist the running configuration. Empty means nothing needs saving — say so in a comment, so the next reader knows it is not an oversight. |
+| `save` | Commands that persist the running configuration. Empty means there is no command for it; say why in a comment, so the next reader knows it is not an oversight. |
+| `saves_itself` | `true` when the device writes every line away by itself as it accepts it (RouterOS), or when nothing takes effect before a commit that also saves it (Junos, IOS XR). A change then says so instead of leaving the reader to wonder whether a restart loses it. Counts only with an empty `save`. |
+| `computed` | Whether commands Nocturne **works out** from two configurations may be sent to this platform: an intended configuration, a restore, a fix of drift, an undo, and the way back after a failure. `false` refuses all of them; lines a person typed still go through. Left out, it is allowed wherever `syntax` has a modelled grammar. Say `false` for every platform whose results were never compared with what a real device ends up with. |
+| `computed_why` | The sentence a person reads when `computed` is `false`: that it cannot be done, and what they can do instead. Required with it. |
+| `ordered` | Patterns for lines whose order among themselves means something (a firewall's rules). The same lines in another order are then a difference: no comparison calls the device in step with the configuration it was compared with. Lines are otherwise compared as a set, because devices print things in an order of their own. `routeros` needs none: the order of its menus is in `menus.yaml`. |
 | `running`, `startup` | Commands that print each configuration. Leave `running` empty for a platform that has no such thing. |
 | `no_startup` | Patterns for what `startup` answers when nothing was ever saved. That is an answer, not a read that failed: a guard that reloads such a device would bring it back empty, so the change pipeline arms none on it. |
 | `ignore` | Patterns for lines to drop from a fetched configuration. **This is what makes two fetches of an unchanged device compare equal**: timestamps, byte counts, "Last configuration change at …", RouterOS's dated export header, log lines a console printed into the listing. |
@@ -1327,6 +1332,11 @@ anonymise and cite it.
       read-only; nothing that changes state does. Destructive commands are in
       `dangerous`; commands that take the device off the air while they run
       without changing anything (a radio survey) are in `disruptive`.
+- [ ] `config.save` is filled in, or `saves_itself` says why it is empty.
+- [ ] `config.computed` is `false`, with a `computed_why`, unless what Nocturne
+      works out for this platform was applied to a real device and the
+      configuration read back afterwards.
+- [ ] `config.ordered` names every list the device works through in order.
 - [ ] `config.ignore` makes two fetches of an untouched device compare equal.
 - [ ] `config.guard` is filled in, or its absence is explained in a comment.
 - [ ] `operations.host_key` names the command that prints the device's own SSH

@@ -17,7 +17,7 @@ use nocturne_app::util::now_ms;
 use nocturne_drivers::hier::{self, ApplyReport, ConfigTree, Syntax};
 use nocturne_drivers::model::{Interface, Kind, Neighbor};
 use nocturne_drivers::policy::CommandClass;
-use nocturne_drivers::profile::Platform;
+use nocturne_drivers::profile::{ConfigSpec, Platform};
 use nocturne_drivers::session::DriverError;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ use crate::apart::{self, Running};
 use crate::apply;
 use crate::compare;
 use crate::db;
-use crate::model::{GuardPlan, Intent, Options, Plan, RiskLevel};
+use crate::model::{GuardPlan, Intent, Options, Plan, ProtectedHit, RiskLevel};
 use crate::names;
 use crate::protect;
 use crate::redact::{self, Hider};
@@ -195,6 +195,32 @@ fn taken_away(device: &str, gone: &[String]) -> Option<String> {
     ))
 }
 
+/// Whether the commands of an approved plan are still what is worked out for
+/// what it asks for, on the configuration it was made against.
+///
+/// Asked for RouterOS only. Its configurations were once compared as lines of
+/// text, and a plan made and approved then finds and removes other entries
+/// than the ones it shows. An approval is for the commands, not for the way
+/// they were found, so such a plan is made again rather than sent.
+pub(crate) fn still_worked_out(
+    spec: &ConfigSpec,
+    before: &str,
+    intent: &Intent,
+    plan: &Plan,
+) -> bool {
+    let Intent::Intended { config, exact, .. } = intent else {
+        return true;
+    };
+    if spec.syntax != Syntax::Routeros {
+        return true;
+    }
+    let way = (!*exact)
+        .then(|| spec.remediate_additions(before, config))
+        .flatten()
+        .unwrap_or_else(|| spec.remediate(before, config));
+    way.commands == plan.commands
+}
+
 /// The commands a change means on this device, and why they are or are not
 /// safe. The session is used to read; nothing is written.
 pub async fn plan_on(
@@ -205,8 +231,15 @@ pub async fn plan_on(
 ) -> AppResult<Plan> {
     let device = cli.device.clone();
     let platform = cli.platform.clone();
-    let syntax = platform.profile.config.syntax;
+    let spec = &platform.profile.config;
+    let syntax = spec.syntax;
     let settings = Settings::read(app);
+    let by_hand = spec.why_not_computed();
+    // Asked first: where nothing is worked out there is nothing to read for
+    // it, and the sentence is all there is to say.
+    if let (Intent::Intended { .. }, Some(why)) = (intent, by_hand) {
+        return Err(AppError::invalid(why));
+    }
 
     // Everything this plan says about its lines — a refusal, a warning, a
     // reason — goes through this, taught the configuration it is about.
@@ -279,11 +312,10 @@ pub async fn plan_on(
             // A grammar that knows its items says itself what has to be added;
             // of the others, what removes is taken out of the whole way.
             let additions = (!*exact)
-                .then(|| hier::remediate_additions(&running, &config, syntax))
+                .then(|| spec.remediate_additions(&running, &config))
                 .flatten();
             let itself = additions.is_some();
-            let mut remediation =
-                additions.unwrap_or_else(|| hier::remediate(&running, &config, syntax));
+            let mut remediation = additions.unwrap_or_else(|| spec.remediate(&running, &config));
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
                     "Nocturne cannot work out the difference between two configurations on `{}` ({}). {} Give the exact commands to send instead.",
@@ -468,6 +500,28 @@ pub async fn plan_on(
     let base_render = base.render();
     let (predicted_tree, report) = predict(&running, &commands, syntax);
     let predicted = predicted_tree.render();
+    let guard_spec = platform.profile.config.guard.clone();
+    // Whoever asks for one counts on it. A plan without it would be the
+    // change they did not ask for.
+    if guard_spec.is_none() && options.guard_minutes.is_some_and(|minutes| minutes > 0) {
+        return Err(AppError::new(
+            "unsupported",
+            format!(
+                "This change asks for a dead-man switch, and there is none on this device type ({}): a line that cuts Nocturne off from `{}` cannot be taken back from here. Plan it without one if that is acceptable.",
+                platform.profile.name, device.name
+            ),
+        ));
+    }
+    if guard_spec.is_none() && !commands.is_empty() {
+        // Before everything else there is to say about this plan.
+        warnings.insert(
+            0,
+            format!(
+                "There is no dead-man switch on this device type ({}): a line that cuts Nocturne off from `{}` cannot be taken back from here.",
+                platform.profile.name, device.name
+            ),
+        );
+    }
     warnings.extend(report.warnings.clone());
     for line in &report.unmodelled {
         warnings.push(format!(
@@ -511,11 +565,15 @@ pub async fn plan_on(
     // checked by applying it to the prediction.
     let mut rollback = Vec::new();
     let mut rollback_ok = commands.is_empty();
-    if prediction_supported && !commands.is_empty() {
+    if let Some(why) = by_hand {
+        warnings.push(format!(
+            "If a line is refused or a check fails, nothing is sent to undo this change: what the device accepted stays on it, and the record shows what is different. {why}"
+        ));
+    } else if prediction_supported && !commands.is_empty() {
         // (A port that only the prediction says something about is emptied line
         // by line.)
         let to = names::with_the_ports_of(&predicted_tree, &base_render);
-        let back = hier::remediate(&predicted, &to, syntax);
+        let back = spec.remediate(&predicted, &to);
         rollback = back.commands;
         if !back.supported {
             warnings.push(
@@ -581,7 +639,7 @@ pub async fn plan_on(
             .retain(|note| !note.starts_with(protect::NO_NEIGHBORS_NOTE));
     }
     warnings.extend(survey.notes.clone());
-    let protected_hits = protect::detect(&device, &survey, &commands, syntax);
+    let mut protected_hits = protect::detect(&device, &survey, &commands, syntax);
 
     let guard_spec = platform.profile.config.guard.clone();
     let mut risk = risk::assess(&risk::Inputs {
@@ -703,8 +761,24 @@ pub async fn plan_on(
             ),
             Some(_) => "This change touches the management path and no dead-man switch will be armed; set `guard_minutes` so the device undoes the change by itself if it cuts the session.".into(),
             None => format!(
-                "`{}` has no dead-man switch, and this change touches the way Nocturne reaches `{}`: if it cuts the session, the device will not undo it by itself.",
-                platform.profile.name, device.name
+                "This change touches the way Nocturne reaches `{}`: if it cuts the session, the device will not undo it by itself.",
+                device.name
+            ),
+        });
+    }
+    // Lines somebody typed, on a device type with nothing to take them back:
+    // the name is typed out for every one of them, because `detect` does not
+    // know every line that can cut the way in. Not a part of the risk, which
+    // is about what these lines do; whether there is a switch is counted
+    // there on its own.
+    if platform.profile.config.guard.is_none() && matches!(intent, Intent::Lines { .. }) {
+        protected_hits.push(ProtectedHit {
+            kind: protect::NO_DEAD_MAN_SWITCH.into(),
+            subject: device.name.clone(),
+            command: String::new(),
+            why: format!(
+                "there is no dead-man switch on this device type: a line that cuts Nocturne off from `{}` cannot be taken back from here",
+                device.name
             ),
         });
     }
@@ -736,6 +810,7 @@ pub async fn plan_on(
             String::new()
         },
         guard,
+        no_way_back: by_hand.unwrap_or_default().to_string(),
         planned_at: now_ms(),
         profile: platform.profile.id.clone(),
         maturity: platform.profile.maturity.as_str().to_string(),
@@ -925,6 +1000,15 @@ pub fn platform_of(app: &App, device: &Device) -> Option<std::sync::Arc<Platform
 mod tests {
     use super::*;
 
+    /// What is worked out for a device of the IOS grammar.
+    fn remediate_ios(running: &str, intended: &str) -> Vec<String> {
+        let ios = nocturne_drivers::profile::ConfigSpec {
+            syntax: Syntax::Ios,
+            ..Default::default()
+        };
+        ios.remediate(running, intended).commands
+    }
+
     fn lines(lines: &[&str]) -> Vec<String> {
         lines.iter().map(|line| line.to_string()).collect()
     }
@@ -1037,7 +1121,7 @@ mod tests {
         let running = "no aaa new-model\nno ip http server\ninterface Vlan1\n no ip address\n shutdown\nvlan 20\n";
         let additive = |config: &str| {
             strip_removals(
-                &hier::remediate(running, config, Syntax::Ios).commands,
+                &remediate_ios(running, config),
                 &ConfigTree::parse(running, Syntax::Ios),
                 &ConfigTree::parse(config, Syntax::Ios),
                 Syntax::Ios,

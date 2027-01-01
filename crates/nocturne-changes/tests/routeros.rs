@@ -193,3 +193,30 @@ async fn a_change_the_router_breaks_off_is_taken_back_item_by_item() {
     assert_eq!(target_state(&applied), "rolled_back", "{applied:#}");
     holds(&r1, ROUTER);
 }
+
+/// Plans are kept, and so are approvals. One that was worked out when a
+/// configuration was still compared as lines of text is made again.
+#[tokio::test]
+async fn an_approved_plan_that_would_be_worked_out_otherwise_today_is_not_sent() {
+    let (app, id, r1) = router("R1", ROUTER).await;
+    let wanted = ROUTER.replace("max-limit=10M/20M", "max-limit=10M/50M");
+    let change = planned(&app, &id, exactly(&wanted), options()).await;
+    common::approve(&app, &change).await.expect("approve");
+    let change_id = change["id"].as_str().unwrap();
+    let mut stored: Value = app.store().get("changes", change_id).unwrap().unwrap();
+    stored["targets"][0]["plan"]["commands"] = json!([
+        "/queue simple remove [find name=q1]",
+        "/queue simple add max-limit=10M/50M name=q1 target=10.20.10.0/24"
+    ]);
+    app.store().put("changes", change_id, &stored).unwrap();
+
+    common::run_job(&app, "changes.apply", json!({"id": change_id})).await;
+    let after = app
+        .rpc("changes.get", json!({"id": change_id}))
+        .await
+        .unwrap();
+    assert_eq!(target_state(&after), "failed", "{after:#}");
+    let said = common::error_of(&after);
+    assert!(said.contains("Plan again"), "{said}");
+    holds(&r1, ROUTER);
+}

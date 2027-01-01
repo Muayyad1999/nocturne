@@ -7,7 +7,7 @@ use nocturne_app::inventory::{self, DeviceFilter};
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppResult, profiles};
 use nocturne_drivers::hier::Syntax;
-use nocturne_drivers::profile::Platform;
+use nocturne_drivers::profile::{ConfigSpec, Platform};
 
 /// A device together with the device type it is driven with.
 #[derive(Clone, Debug)]
@@ -26,6 +26,18 @@ impl Target {
     pub fn syntax(&self, app: &App) -> Syntax {
         self.platform(app)
             .map_or(Syntax::Flat, |platform| platform.profile.config.syntax)
+    }
+
+    /// What the device type says about its configuration; nothing at all for
+    /// a type that is unknown.
+    pub fn config(&self, app: &App) -> ConfigSpec {
+        self.platform(app).map_or_else(
+            || ConfigSpec {
+                syntax: Syntax::Flat,
+                ..ConfigSpec::default()
+            },
+            |platform| platform.profile.config.clone(),
+        )
     }
 
     /// The profile and those it extends, nearest first.

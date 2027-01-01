@@ -353,6 +353,142 @@ async fn drift_on_a_device_type_whose_grammar_is_unknown_is_shown_but_not_derive
     assert!(changes.calls().is_empty());
 }
 
+const ROUTER: &str = "\
+# 2026-12-31 12:00:00 by RouterOS 7.16.2
+/interface bridge add name=bridge1
+/ip address add address=192.168.88.1/24 interface=bridge1
+/ip firewall filter add action=accept chain=input src-address=10.0.0.0/8
+/ip firewall filter add action=drop chain=input
+";
+
+/// A RouterOS whose type says that nothing worked out is to be sent to it, as
+/// somebody's own type may say of any platform, and which of its lists have an
+/// order.
+const BY_HAND: &str = r"
+id: router_by_hand
+name: A router changed by hand
+extends: mikrotik_routeros
+config:
+  computed: false
+  computed_why: Nocturne works nothing out for this router. Type the lines you want.
+  ordered: ['^/ip firewall filter add\b']
+";
+
+/// Such a device that was backed up with `config`, and its version.
+async fn router(app: &nocturne_app::App, name: &str, config: &str) -> (String, i64) {
+    app.rpc("profiles.save", json!({"yaml": BY_HAND}))
+        .await
+        .expect("the device type");
+    let device = app
+        .rpc(
+            "devices.create",
+            json!({"name": name, "address": "10.0.0.9", "profile": "router_by_hand"}),
+        )
+        .await
+        .expect("the device is created");
+    let id = device["id"].as_str().unwrap().to_string();
+    let (version, _) = app
+        .store()
+        .config_insert(&id, "running", config, "import", "")
+        .expect("a stored configuration");
+    (id, version.id)
+}
+
+#[tokio::test]
+async fn nothing_is_handed_over_for_a_device_type_nocturne_works_nothing_out_for() {
+    let (lab, changes) = lab_with_changes(&["SW1"]).await;
+    let (id, version) = router(&lab.app, "R1", ROUTER).await;
+    lab.app
+        .rpc(
+            "config.intended.set",
+            json!({"device_id": &id, "text": "/ip dns set servers=10.0.0.53\n"}),
+        )
+        .await
+        .expect("the intended configuration is stored");
+
+    let drift = lab
+        .app
+        .rpc("config.drift", json!({"device_id": &id}))
+        .await
+        .expect("the drift");
+    assert_eq!(drift["in_sync"], false);
+    assert_eq!(drift["supported"], false);
+    assert_eq!(drift["commands"], json!([]), "none is offered either");
+    assert_eq!(drift["diff"]["added"], 1);
+    assert!(
+        drift["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("Type the lines you want"),
+        "{drift}"
+    );
+
+    for (method, params) in [
+        ("config.drift.fix", json!({"device_id": &id})),
+        ("config.restore", json!({"version_id": version})),
+    ] {
+        let err = lab.app.rpc(method, params).await.expect_err(method);
+        assert_eq!(err.code, "unsupported", "{method}");
+        assert_eq!(
+            err.message, "Nocturne works nothing out for this router. Type the lines you want.",
+            "{method}"
+        );
+    }
+    assert!(changes.calls().is_empty(), "no change is left lying about");
+    assert!(audits(&lab.app, "config.restore").is_empty());
+}
+
+#[tokio::test]
+async fn firewall_rules_in_another_order_are_not_in_step() {
+    let lab = lab(&["SW1"]).await;
+    let (id, _) = router(&lab.app, "R1", ROUTER).await;
+    let drift = async |text: String, exact: bool| {
+        lab.app
+            .rpc(
+                "config.intended.set",
+                json!({"device_id": &id, "text": text, "exact": exact}),
+            )
+            .await
+            .expect("the intended configuration is stored");
+        lab.app
+            .rpc("config.drift", json!({"device_id": &id}))
+            .await
+            .expect("the drift")
+    };
+    let accept = "/ip firewall filter add action=accept chain=input src-address=10.0.0.0/8\n";
+    let drop = "/ip firewall filter add action=drop chain=input\n";
+    let rest = "/interface bridge add name=bridge1\n/ip address add address=192.168.88.1/24 interface=bridge1\n";
+
+    for (text, exact) in [
+        (format!("{drop}{accept}"), false),
+        (format!("{rest}{drop}{accept}"), true),
+    ] {
+        let found = drift(text, exact).await;
+        assert_eq!(found["in_sync"], false, "{found:#}");
+        let warnings = found["warnings"].to_string();
+        assert!(
+            warnings.contains("The order of the `/ip firewall filter add` lines"),
+            "{warnings}"
+        );
+        assert_eq!(found["diff"]["added"], 1, "the line that moved: {found:#}");
+        assert_eq!(found["diff"]["removed"], 1, "{found:#}");
+    }
+
+    // In the order asked for, whatever stands between them.
+    for (text, exact) in [
+        (format!("{accept}{drop}"), false),
+        (format!("{rest}{accept}{drop}"), true),
+    ] {
+        let found = drift(text, exact).await;
+        assert_eq!(found["in_sync"], true, "{found:#}");
+        assert_eq!(
+            found["warnings"],
+            json!([]),
+            "there is nothing to do by hand"
+        );
+    }
+}
+
 /// A router's configuration is items: two firewall rules that changed places
 /// let other traffic through, and a value written another way does nothing.
 #[tokio::test]

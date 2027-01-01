@@ -99,8 +99,9 @@ pub(crate) fn forget(app: &App, device_id: &str) -> AppResult<()> {
 struct Drift {
     device_id: String,
     name: String,
-    /// False when the device type's configuration grammar is not modelled:
-    /// the difference is shown, the commands cannot be derived.
+    /// False when no commands are worked out for this device type (its
+    /// grammar is not modelled, or the type says they are not to be used):
+    /// the difference is shown, and `warnings` says why.
     supported: bool,
     /// Nothing would have to be sent and nothing is left unexplained.
     in_sync: bool,
@@ -127,11 +128,16 @@ struct Computed {
     /// The two texts whose difference shows the drift.
     before: String,
     after: String,
+    /// Lists whose order decides what they do and that the device has in
+    /// another order than intended.
+    order: Vec<String>,
 }
 
 impl Computed {
     fn in_sync(&self, diff: &TextDiff) -> bool {
-        if self.remediation.supported {
+        if !self.order.is_empty() {
+            false
+        } else if self.remediation.supported {
             !self.changes && self.remediation.warnings.is_empty()
         } else {
             diff.added == 0 && diff.removed == 0
@@ -143,18 +149,21 @@ fn compute(app: &App, target: &Target, intended: &Intended) -> AppResult<Compute
     let version =
         versions::require_latest(app, &target.device.name, &target.device.id, Kind::Running)?;
     let (version, running) = versions::read(app, version.id)?;
-    let syntax = target.syntax(app);
+    let config = target.config(app);
+    let syntax = config.syntax;
     let wanted = &intended.text;
     let have = ConfigTree::parse(&running, syntax);
 
-    if syntax == Syntax::Routeros {
+    if syntax == Syntax::Routeros && config.why_not_computed().is_none() {
         // Items are where they belong whatever line they were written on, so
         // the two texts do not show what differs. What the commands make of the
         // running configuration does.
         let remediation = if intended.exact {
-            hier::remediate(&running, wanted, syntax)
+            config.remediate(&running, wanted)
         } else {
-            hier::remediate_additions(&running, wanted, syntax).unwrap_or_default()
+            config
+                .remediate_additions(&running, wanted)
+                .unwrap_or_default()
         };
         let mut then = have.clone();
         then.apply(&remediation.commands, syntax);
@@ -166,34 +175,45 @@ fn compute(app: &App, target: &Target, intended: &Intended) -> AppResult<Compute
             remediation,
             before,
             after,
+            order: Vec::new(),
         });
     }
 
     let want = ConfigTree::parse(wanted, syntax);
+    let order = config.order_differs(wanted, &running);
     Ok(if intended.exact {
-        let remediation = hier::remediate(&running, wanted, syntax);
+        let remediation = config.remediate(&running, wanted);
         Computed {
             version,
             changes: !remediation.commands.is_empty(),
             remediation,
             before: have.render(),
             after: want.render(),
+            order,
         }
     } else {
         // What the device should look like when nothing may be removed: itself, plus what is missing.
         let goal = ConfigTree {
             roots: outline::merged(&have.roots, &want.roots),
         };
+        // What of it the device has: in the order it was asked for, and where
+        // that order matters and is another one, in the device's own, so that
+        // the line that moved stands in the difference.
         let already = ConfigTree {
-            roots: outline::present(&want.roots, &have.roots),
+            roots: if order.is_empty() {
+                outline::present(&want.roots, &have.roots)
+            } else {
+                outline::present(&have.roots, &want.roots)
+            },
         };
-        let remediation = hier::remediate(&running, &goal.render(), syntax);
+        let remediation = config.remediate(&running, &goal.render());
         Computed {
             version,
             changes: !remediation.commands.is_empty(),
             remediation,
             before: already.render(),
             after: want.render(),
+            order,
         }
     })
 }
@@ -203,8 +223,21 @@ fn drift(app: &App, target: &Target, context: usize, redact: bool) -> AppResult<
     let computed = compute(app, target, &intended)?;
     let diff = hier::text_diff(&computed.before, &computed.after, Some(context));
     let in_sync = computed.in_sync(&diff);
+    let mut said: Vec<String> = computed
+        .order
+        .iter()
+        .map(|start| {
+            format!(
+                "The order of the `{start}` lines is not the intended one. The device goes through them from the first to the last, so the same lines in another order do something else."
+            )
+        })
+        .collect();
+    // Why no commands are worked out matters only where there is something to
+    // do.
+    if computed.remediation.supported || !in_sync {
+        said.extend(computed.remediation.warnings.clone());
+    }
     // What a person should know about the comparison, whatever its outcome.
-    let mut said = computed.remediation.warnings.clone();
     said.extend(computed.remediation.notes.iter().cloned());
     let (commands, warnings, diff) = if redact {
         let redaction = Redaction::for_profiles(app, [target.profile.as_str()]);
@@ -252,7 +285,18 @@ fn when(ms: i64) -> String {
     )
 }
 
+/// Nothing that would have to be worked out is handed to the change pipeline
+/// for a device type that says it is not to be used: the plan would be refused,
+/// and a change that can never be planned would be left lying about.
+fn refuse_computed(app: &App, target: &Target) -> AppResult<()> {
+    match target.config(app).why_not_computed() {
+        Some(why) => Err(AppError::new("unsupported", why)),
+        None => Ok(()),
+    }
+}
+
 async fn fix(app: &App, target: &Target) -> AppResult<String> {
+    refuse_computed(app, target)?;
     let intended = stored(app, target)?;
     let computed = compute(app, target, &intended)?;
     let name = &target.device.name;
@@ -322,6 +366,7 @@ async fn fix(app: &App, target: &Target) -> AppResult<String> {
 async fn restore(app: &App, version_id: i64) -> AppResult<String> {
     let (version, text) = versions::read(app, version_id)?;
     let target = scope::target(app, &version.device_id)?;
+    refuse_computed(app, &target)?;
     let name = &target.device.name;
     let kind = if version.kind == Kind::Startup.as_str() {
         Kind::Startup

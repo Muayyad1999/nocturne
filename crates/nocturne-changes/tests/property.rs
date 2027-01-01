@@ -10,7 +10,8 @@
 mod common;
 
 use common::*;
-use nocturne_drivers::hier::{self, Syntax};
+use nocturne_drivers::hier::Syntax;
+use nocturne_drivers::profile::ConfigSpec;
 use serde_json::json;
 
 /// A tiny deterministic generator: the seed is printed with any failure, so a
@@ -118,7 +119,11 @@ fn configuration(rng: &mut Rng) -> String {
 /// "Nothing left to do to turn `actual` into `wanted`" — the engine's own
 /// definition of two configurations being the same.
 fn equals(actual: &str, wanted: &str) -> Result<(), Vec<String>> {
-    let remaining = hier::remediate(actual, wanted, Syntax::Ios);
+    let engine = ConfigSpec {
+        syntax: Syntax::Ios,
+        ..ConfigSpec::default()
+    };
+    let remaining = engine.remediate(actual, wanted);
     if remaining.commands.is_empty() {
         Ok(())
     } else {

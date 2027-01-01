@@ -569,7 +569,7 @@ async fn a_check_the_device_type_cannot_run_is_reported_not_assumed() {
     );
 }
 
-/// On a grammar the engine cannot apply commands to (Junos `set` here), nothing
+/// On a grammar the engine cannot apply commands to (Junos `set` lines here), nothing
 /// predicts what a change's lines do, so its configuration check used to fail
 /// every time. A change that names the configuration the device must end up
 /// with — a restore, the undo of a change — is checked against that instead.
@@ -590,12 +590,12 @@ async fn an_exact_configuration_nothing_can_predict_is_checked_against_itself() 
     load(
         &lab,
         "R1",
-        "set system host-name R1\nset interfaces lo0 unit 0 family inet address 10.0.0.2/32\n",
+        "set system host-name R1\nset interfaces ge-0/0/0 unit 0 family inet address 10.0.0.2/24\n",
     );
     // What the device holds, as the engine reads it: a preview stores it.
     app.rpc(
         "changes.preview",
-        json!({"device_id": lab.id("R1"), "intent": {"type": "lines", "lines": ["set system domain-name lab"]}}),
+        json!({"device_id": lab.id("R1"), "intent": {"type": "lines", "lines": ["set system services ssh"]}}),
     )
     .await
     .unwrap();
