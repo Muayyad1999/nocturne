@@ -1,0 +1,100 @@
+[
+ {
+  "name": "X01 a page for people is an answer",
+  "file": "crates/nocturne-drivers/src/web/tree.rs",
+  "old": "    begins(\"<!doctype html\") || begins(\"<html\")",
+  "new": "    begins(\"<!doctype html\") && begins(\"<html\")",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X02 an answer without the data and without the word for done is an empty one",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "None if says_done => Heard::of(Outcome::Empty",
+  "new": "None if says_done || true => Heard::of(Outcome::Empty",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X03 pieces behind the number of pieces are read",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "            slots.truncate(count);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X04 a plan that came in part is shown as whole",
+  "file": "crates/nocturne-drivers/src/web/field.rs",
+  "old": "if count > slots.len() {",
+  "new": "if count > slots.len() + 9 {",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X05 the passwords of all cameras are asked for in the body",
+  "file": "crates/nocturne-drivers/src/web/fill.rs",
+  "old": "        Sent::Text { text, .. } => text.as_str(),\n        _ => \"\",",
+  "new": "        Sent::Text { .. } => \"\",\n        _ => \"\",",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X06 a dome nobody can stop loads",
+  "file": "crates/nocturne-drivers/src/web/check.rs",
+  "old": "if !stops && !is_told && !self.is_abstract {",
+  "new": "if !stops && !is_told && self.is_abstract {",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X07 a field beside doc writes a document known by name only",
+  "file": "crates/nocturne-drivers/src/web/check.rs",
+  "old": "let begins = step.base.as_deref().unwrap_or(name);",
+  "new": "let begins = step.base.as_deref().unwrap_or(doc);let _ = name;",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X08 still here is an event",
+  "file": "crates/nocturne-drivers/src/web/events.rs",
+  "old": "&& self.is_beat(&theirs, says)",
+  "new": "&& !self.is_beat(&theirs, says) && false",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X09 the end of summer time is an hour late",
+  "file": "crates/nocturne-drivers/src/web/time.rs",
+  "old": ".and_then(|to| to.checked_sub_signed(shift)),",
+  "new": ".and_then(|to| to.checked_sub_signed(shift - shift)),",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X10 an answer may define entities of its own",
+  "file": "crates/nocturne-drivers/src/web/tree.rs",
+  "old": "Event::DocType(_) => return Err(Unreadable::OwnEntities),",
+  "new": "Event::DocType(_) => {}",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X11 a name without a camera is a camera",
+  "file": "crates/nocturne-drivers/src/web/ask.rs",
+  "old": "            None if merge_on.is_some() => {}\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X12 a restart by the standard is a use",
+  "file": "crates/nocturne-drivers/src/web/standard.rs",
+  "old": "of(\"SystemReboot\", Class::Disruptive)",
+  "new": "of(\"SystemReboot\", Class::Use)",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X13 a dome that goes on is said to stop by itself",
+  "file": "crates/nocturne-drivers/profiles/hikvision_camera.yaml",
+  "old": "range: [-100, 100], stops_itself: false",
+  "new": "range: [-100, 100], stops_itself: true",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ },
+ {
+  "name": "X14 an answer in another language is read all the same",
+  "file": "crates/nocturne-drivers/src/web/answer.rs",
+  "old": "Language::Xml => (language != Language::Xml).then_some(\"XML\"),",
+  "new": "Language::Xml => None,",
+  "test": "cargo test -p nocturne-drivers --lib web::"
+ }
+]
