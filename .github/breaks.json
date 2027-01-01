@@ -1,0 +1,37 @@
+[
+ {
+  "name": "a name is proposed from a kind that is only possible",
+  "file": "crates/nocturne-identify/src/name.rs",
+  "old": "self.kind.word >= Word::Likely",
+  "new": "self.kind.word >= Word::Possible",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a refused pack is kept for the next",
+  "file": "crates/nocturne-identify/src/packs/shelf.rs",
+  "old": "        let mut used = Arc::clone(&self.bundled);\n        for pack in &fresh {",
+  "new": "        *own = fresh.clone();\n        let mut used = Arc::clone(&self.bundled);\n        for pack in &fresh {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a person cannot settle the care",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "if kind.by.is_some() {",
+  "new": "if kind.by.is_some() && !all.careful {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a trace of a brand names the builder",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "claim.question == Question::Brand && claim.strength <= Strength::B",
+  "new": "claim.question == Question::Brand && claim.strength <= Strength::D",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the next step is to sign in although nobody asked",
+  "file": "crates/nocturne-identify/src/next.rs",
+  "old": "if let Some(seen) = silent(State::NotAsked) {",
+  "new": "if let Some(seen) = silent(State::NotAsked).filter(|_| silent(State::NeedsLogin).is_none()) {",
+  "test": "cargo test -p nocturne-identify"
+ }
+]
