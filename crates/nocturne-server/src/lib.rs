@@ -34,8 +34,8 @@
 #![forbid(unsafe_code)]
 
 mod auth;
-pub mod data_dir;
 mod calls;
+pub mod data_dir;
 mod envelope;
 mod events;
 mod guard;
