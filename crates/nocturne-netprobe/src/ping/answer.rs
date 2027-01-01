@@ -227,8 +227,9 @@ pub(crate) fn words(family: Family, status: u32) -> Option<&'static str> {
 /// Why an echo was not answered: `status` is the number Windows gave, `by` who reported it.
 pub(crate) fn failure(status: u32, by: Option<IpAddr>, echo: &Echo) -> EchoError {
     let family = Family::of(echo.target);
-    // Silence is nobody's report, whatever the buffer was left with.
-    if by.is_some() && status != TIMED_OUT {
+    // Silence is nobody's report, and a reply that does not fit is none of a failure, whatever the
+    // buffer was left with.
+    if by.is_some() && !matches!(status, TIMED_OUT | BUFFER_TOO_SMALL) {
         return ProbeError::Unreachable(reported(family, status, by, echo.payload)).into();
     }
     let error = match status {
@@ -589,7 +590,9 @@ mod tests {
         }
         // Every other number names itself; none of them is silence or passes for a reply.
         for status in 11_000..=11_255 {
-            if status == TIMED_OUT || table.iter().any(|(known, ..)| *known == status) {
+            if matches!(status, TIMED_OUT | BUFFER_TOO_SMALL)
+                || table.iter().any(|(known, ..)| *known == status)
+            {
                 continue;
             }
             assert_eq!(
@@ -680,6 +683,12 @@ mod tests {
             told(11_010, Some("192.0.2.1"), &echo),
             "timed out waiting for a reply",
             "an address left in the buffer does not make a report of silence"
+        );
+        assert_eq!(
+            told(11_001, Some("127.0.0.1"), &echo),
+            "unclear: protocol error: 127.0.0.1 answered with more data than the echo request \
+             carried",
+            "nor an undeliverable echo of a reply that does not fit"
         );
         // An error of Windows that is none of the call's own keeps its number for the callers
         // that try again when the machine is out of memory.

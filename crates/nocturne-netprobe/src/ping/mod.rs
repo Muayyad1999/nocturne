@@ -291,7 +291,6 @@ impl Pinger {
 
     async fn send(&self, echo: Echo) -> Result<PingReply, ProbeError> {
         echo.check()?;
-        let started = Instant::now();
         let ways = self.inner.method.before_the_program(cfg!(windows));
         let echo = &echo;
         let answered = first_open(ways, |way| async move {
@@ -306,13 +305,11 @@ impl Pinger {
         match answered {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(EchoError::Probe(error))) => Err(error),
+            // With all of the time once more, not with what is left of it: a reply that was on its
+            // way for most of that time takes as long again. An echo that was not sent is known at
+            // once, so nobody waits twice for that.
             Some(Err(EchoError::Unclear(error))) => {
-                // Known at once as a rule, so this is as good as all of the time.
-                let left = Echo {
-                    timeout: echo.timeout.saturating_sub(started.elapsed()),
-                    ..*echo
-                };
-                settled(error, self.inner.system.echo(&left)).await
+                settled(error, self.inner.system.echo(echo)).await
             }
             Some(Err(EchoError::Denied)) | None => self.inner.system.echo(echo).await,
         }
