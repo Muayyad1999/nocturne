@@ -30,6 +30,7 @@ RereadStrip.tsx      reading the devices: progress, then who answered and who di
 KeepDialog.tsx       for how many days that is kept, where an answer was not
 NotRead.tsx          the devices whose configuration could not be asked, and the
                      networks whose DHCP leases nobody read
+OneForMany.tsx       a MAC that answers for many addresses of the block, and where it is
 PingIt.tsx           one ping, from here or from a router
 Conflicts.tsx        findings with their evidence, those put aside, and no resolve button
 Reconcile.tsx        coverage first, then the refusals, then what was found
