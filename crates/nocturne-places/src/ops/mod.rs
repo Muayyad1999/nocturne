@@ -65,6 +65,9 @@ pub struct Outcome {
     pub problems: Vec<Problem>,
     /// Rows that are not what they were when the operation was made.
     pub moved: Vec<Ref>,
+    /// What is there already and keeps it from being done, and the sentence
+    /// about it: a cable in the same socket.
+    pub in_the_way: Vec<(Ref, String)>,
     /// Texts of the vault that go from one record to another.
     pub secrets: Vec<SecretMove>,
     /// The place that went, and the one it is part of now.
@@ -106,7 +109,7 @@ pub fn run(
     whys: &BTreeMap<usize, String>,
     moment: &Moment,
 ) -> Ran {
-    let mut out: HashMap<usize, Vec<Problem>> = HashMap::new();
+    let mut out: HashMap<usize, Vec<Contradiction>> = HashMap::new();
     for round in 1.. {
         let mut ran = once_through(picture, items, whys, moment, &out);
         let contradictions = at_the_end(&ran.draft, picture, moment);
@@ -115,13 +118,13 @@ pub fn run(
             return ran.done();
         }
         let mut found = 0;
-        for Contradiction { between, problem } in contradictions {
+        for wrong in contradictions {
             // The last one that touched any of them; without one, nothing in
             // this list is to blame and it was like that before.
-            let Some(blame) = between.iter().filter_map(|of| ran.by.get(of)).max() else {
+            let Some(blame) = wrong.between.iter().filter_map(|of| ran.by.get(of)).max() else {
                 continue;
             };
-            out.entry(*blame).or_default().push(problem);
+            out.entry(*blame).or_default().push(wrong);
             found += 1;
         }
         if found == 0 {
@@ -131,11 +134,15 @@ pub fn run(
         if round == ROUNDS {
             for i in 0..items.len() {
                 out.entry(i).or_insert_with(|| {
-                    vec![Problem::new(
+                    let problem = Problem::new(
                         Code::NeedsAnother,
                         "Too many of these operations depend on one another and on one that is \
                          stopped. Send fewer of them at once.",
-                    )]
+                    );
+                    vec![Contradiction {
+                        between: Vec::new(),
+                        problem,
+                    }]
                 });
             }
         }
@@ -167,7 +174,7 @@ fn once_through(
     items: &[Item],
     whys: &BTreeMap<usize, String>,
     moment: &Moment,
-    out: &HashMap<usize, Vec<Problem>>,
+    out: &HashMap<usize, Vec<Contradiction>>,
 ) -> Pass {
     let mut pass = Pass {
         draft: Draft::of(picture),
@@ -187,11 +194,13 @@ fn once_through(
             moves: Vec::new(),
             merged: None,
         };
+        let mut in_the_way = Vec::new();
         let result = match out.get(&i) {
             None => doing.one(&item.op),
             // It is not done again, so its row has a problem each and once.
-            Some(problems) => {
-                doing.said.clone_from(problems);
+            Some(wrong) => {
+                doing.said = wrong.iter().map(|wrong| wrong.problem.clone()).collect();
+                in_the_way = were_there(picture, wrong);
                 Ok(Vec::new())
             }
         };
@@ -238,11 +247,26 @@ fn once_through(
             of,
             problems: said,
             moved,
+            in_the_way,
             secrets: moves,
             merged,
         });
     }
     pass
+}
+
+/// Of what contradicts each other the part that no operation of this list made.
+fn were_there(picture: &Picture, wrong: &[Contradiction]) -> Vec<(Ref, String)> {
+    wrong
+        .iter()
+        .flat_map(|wrong| {
+            wrong
+                .between
+                .iter()
+                .filter(|of| picture.records.row(of).is_some())
+                .map(|of| (of.clone(), wrong.problem.text.clone()))
+        })
+        .collect()
 }
 
 /// *New* where what it is about was not there, *same* where nothing says

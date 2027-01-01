@@ -139,6 +139,8 @@ enum Did {
     AddedGear,
     ChangedGear,
     Put,
+    Nowhere,
+    OutOfPlace,
     Retired,
     RemovedGear,
     WrotePorts,
@@ -166,13 +168,14 @@ fn what(op: &Op, status: Status) -> Option<Did> {
         Op::Gear(GearOp::Save(op)) if op.of.is_none() => Did::AddedGear,
         Op::Gear(GearOp::Save(op)) => {
             let only = |field: &str| matches!(field, "place" | "at" | "nowhere");
+            let says = |field: &str| op.set.get(field).map(|value| !value.is_null());
             if op.set.0.keys().all(|field| only(field)) {
-                Did::Put
+                put(says("place"), says("nowhere")).unwrap_or(Did::ChangedGear)
             } else {
                 Did::ChangedGear
             }
         }
-        Op::Gear(GearOp::Put(_)) => Did::Put,
+        Op::Gear(GearOp::Put(op)) => put(Some(op.place.is_some()), Some(op.nowhere.is_some()))?,
         Op::Gear(GearOp::Retire(_)) => Did::Retired,
         Op::Gear(GearOp::Remove(_)) => Did::RemovedGear,
         Op::Port(PortOp::Write(_)) => Did::WrotePorts,
@@ -185,6 +188,16 @@ fn what(op: &Op, status: Status) -> Option<Did> {
         Op::Remark(_) => Did::Remarked,
         _ => return None,
     })
+}
+
+/// Whether each was named, and whether it was given or taken away.
+fn put(place: Option<bool>, nowhere: Option<bool>) -> Option<Did> {
+    match (place, nowhere) {
+        (Some(true), _) => Some(Did::Put),
+        (_, Some(true)) => Some(Did::Nowhere),
+        (Some(false), _) => Some(Did::OutOfPlace),
+        _ => None,
+    }
 }
 
 /// A sentence for the list: "Put 40 things into Building B", "Added Closet 2A
@@ -247,7 +260,12 @@ impl Says<'_> {
     fn one(&self, did: Did, all: &[&Ref]) -> String {
         let one = |word: &str| self.these(all, word);
         match did {
-            Did::AddedPlace => format!("Added {}{}", one("place"), self.whereabouts(all, " in ")),
+            // Building, floors and closets in one go are in as many places as
+            // they are themselves.
+            Did::AddedPlace => match self.places(all).as_slice() {
+                [Some(place)] => format!("Added {} in {}", one("place"), self.after.name(place)),
+                _ => format!("Added {}", one("place")),
+            },
             Did::ChangedPlace => format!("Changed {} of {}", self.fields(all), one("place")),
             Did::MovedPlace => format!("Moved {}{}", one("place"), self.whereabouts(all, " to ")),
             Did::Merged => format!("Merged into {}", one("place")),
@@ -257,15 +275,11 @@ impl Says<'_> {
             Did::RemovedContact => format!("Removed {}", people(all)),
             Did::AddedGear => format!("Added {}{}", one("thing"), self.whereabouts(all, " in ")),
             Did::ChangedGear => format!("Changed {} of {}", self.fields(all), one("thing")),
-            Did::Put => match self.whereabouts(all, " into ") {
-                place if place.is_empty() && self.is_nowhere(all) => {
-                    format!("Said that {} has no place", one("thing"))
-                }
-                place if place.is_empty() => {
-                    format!("Took {} out of its place", one("thing"))
-                }
-                place => format!("Put {}{place}", one("thing")),
-            },
+            Did::Put => format!("Put {}{}", one("thing"), self.whereabouts(all, " into ")),
+            Did::Nowhere if all.len() == 1 => format!("Said that {} has no place", one("thing")),
+            Did::Nowhere => format!("Said that {} have no place", one("thing")),
+            Did::OutOfPlace if all.len() == 1 => format!("Took {} out of its place", one("thing")),
+            Did::OutOfPlace => format!("Took {} out of their places", one("thing")),
             Did::Retired => format!("Took {} out of service", one("thing")),
             Did::RemovedGear => format!("Removed what was written about {}", one("thing")),
             Did::WrotePorts => format!("Changed {} of {}", self.fields(all), self.ports(all)),
@@ -311,12 +325,17 @@ impl Says<'_> {
         }
     }
 
-    /// Where they went, if that is one place; how many it is otherwise.
-    fn whereabouts(&self, all: &[&Ref], word: &str) -> String {
+    /// The places they are in, each once; `None` for what is in none.
+    fn places(&self, all: &[&Ref]) -> Vec<Option<Ref>> {
         let mut places: Vec<Option<Ref>> = all.iter().map(|of| self.after.inside(of)).collect();
         places.sort();
         places.dedup();
-        match places.as_slice() {
+        places
+    }
+
+    /// Where they went, if that is one place; how many it is otherwise.
+    fn whereabouts(&self, all: &[&Ref], word: &str) -> String {
+        match self.places(all).as_slice() {
             [Some(place)] => format!("{word}{}", self.after.name(place)),
             [] | [None] => String::new(),
             several => format!(
@@ -324,14 +343,6 @@ impl Says<'_> {
                 counted(several.iter().flatten().count(), "place")
             ),
         }
-    }
-
-    fn is_nowhere(&self, all: &[&Ref]) -> bool {
-        all.iter().all(|of| {
-            self.after
-                .gear(of)
-                .is_some_and(|gear| gear.nowhere.is_some())
-        })
     }
 
     /// Which fields, where that can still be read.

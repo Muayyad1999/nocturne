@@ -116,7 +116,8 @@ pub fn of(app: &App, params: &OfParams) -> AppResult<Rows<OfRow>> {
                 ..row(&view, of.as_ref())
             }
         } else {
-            let found = ident::find(&view, text, Wanted::of(&[RefKind::Gear])).ok();
+            let found = ident::mac(text)
+                .and_then(|mac| ident::find(&view, &mac, Wanted::of(&[RefKind::Gear])).ok());
             OfRow {
                 mac: Some(text.clone()),
                 ..row(&view, found.as_ref().map(|found| &found.of))

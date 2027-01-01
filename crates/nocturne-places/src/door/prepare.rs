@@ -56,6 +56,8 @@ pub(crate) struct Prepared {
     pub for_good: Option<String>,
     /// Rows that are not what they were when the operations were made.
     pub moved: Vec<Ref>,
+    /// Rows that keep one of them from being done, with the sentence about it.
+    pub in_the_way: Vec<(Ref, String)>,
     /// The word in the audit trail.
     pub action: &'static str,
     pub answer: Applied,
@@ -97,6 +99,7 @@ impl Prepared {
             about: Vec::new(),
             for_good: None,
             moved: Vec::new(),
+            in_the_way: Vec::new(),
             action: "places.step",
             answer: Applied::default(),
             also: Map::new(),
@@ -232,6 +235,10 @@ pub(super) async fn list(
     prepared.moved = outcomes
         .iter()
         .flat_map(|outcome| outcome.moved.clone())
+        .collect();
+    prepared.in_the_way = outcomes
+        .iter()
+        .flat_map(|outcome| outcome.in_the_way.clone())
         .collect();
     prepared.merged = outcomes
         .iter()

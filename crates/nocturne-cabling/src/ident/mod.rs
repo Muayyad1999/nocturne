@@ -7,6 +7,7 @@
 
 mod fold;
 mod kind;
+mod mac;
 mod names;
 mod near;
 mod order;
@@ -18,6 +19,7 @@ mod sockets;
 pub use fold::{Folded, door_name, fold, same_name};
 pub(crate) use fold::{in_ascii, is_invisible};
 pub use kind::guess_kind;
+pub use mac::mac;
 pub use names::{By, Known, Names, PortName, Ports};
 pub use near::{Form, Nearest};
 pub use order::{InOrder, in_order};

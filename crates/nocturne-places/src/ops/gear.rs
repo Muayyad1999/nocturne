@@ -191,13 +191,15 @@ impl Doing<'_> {
 
     fn values_fit(&self, gear: &mut Gear) -> Result<(), Stop> {
         for mac in &mut gear.macs {
-            let plain = nocturne_drivers::expr::normalize_mac(mac);
-            if plain.chars().filter(char::is_ascii_hexdigit).count() != 12 {
+            let Some(plain) = ident::mac(mac) else {
                 return Err(stop(
                     Code::WrongValue,
-                    format!("“{mac}” is no MAC address: it has twelve digits."),
+                    format!(
+                        "“{mac}” is no MAC address. One is written 00:1a:2b:3c:4d:5e, \
+                         001a.2b3c.4d5e or 00-1A-2B-3C-4D-5E."
+                    ),
                 ));
-            }
+            };
             *mac = plain;
         }
         gear.macs.sort();
