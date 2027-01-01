@@ -79,6 +79,11 @@ export function useDoor(): Door {
       wroteMyself();
     };
 
+    /** Known to `mod+Z` from the moment it is written, not when the lists are read again. */
+    const note = (applied: Applied, title: string) => {
+      if (applied.step !== undefined) steps.made({ step: applied.step, title });
+    };
+
     const say = <A extends Applied>(applied: A, words: Words<A>) => {
       const step = applied.step;
       if (step === undefined) {
@@ -86,7 +91,6 @@ export function useDoor(): Door {
         toast.info('Nothing to change', { description: words.title });
         return;
       }
-      steps.made({ step, title: words.title });
       const said = typeof words.done === 'function' ? words.done(applied) : (words.done ?? words.title);
       const looks = looksOf(applied).filter((problem) => CODES_TO_SAY.has(problem.code));
       const more = [words.more?.(applied), looks[0]?.text].filter((text) => text).join(' ');
@@ -106,6 +110,7 @@ export function useDoor(): Door {
           onSelect: () =>
             void counted(outcome.again).then(async (next) => {
               if (next.is === 'done') {
+                note(next.applied, words.title);
                 await refresh();
                 say(next.applied, words);
               } else if (next.is === 'failed') failed(next, words);
@@ -142,6 +147,7 @@ export function useDoor(): Door {
       settled();
       if (outcome.is === 'done') {
         outcome = { ...outcome, sent };
+        note(outcome.applied, words.title);
         await refresh();
         say(outcome.applied, words);
       } else if (outcome.is === 'failed' && !words.quiet) failed(outcome, words);
@@ -252,6 +258,7 @@ export function useDoor(): Door {
       async send(method, params, words) {
         const outcome = await counted(() => write<Applied>(method, params));
         if (outcome.is === 'done') {
+          note(outcome.applied, words.title);
           await refresh();
           say(outcome.applied, words);
         } else if (outcome.is === 'failed') failed(outcome, words);

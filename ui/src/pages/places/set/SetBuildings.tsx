@@ -13,7 +13,7 @@
  */
 
 import { ListChecks, Plus, Router as RouterIcon } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import type { Candidate, Op } from '@/api/types/places/door';
 import { usePageHeader } from '@/app/Header';
@@ -148,8 +148,13 @@ export function SetBuildings() {
   const saveRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   /** What to do with the field once its row is drawn. */
-  const wanted = useRef<'focus' | 'open' | null>(null);
+  const wanted = useRef<'focus' | 'open' | 'save' | null>(null);
   useLayoutEffect(() => {
+    if (wanted.current === 'save') {
+      wanted.current = null;
+      saveRef.current?.focus();
+      return;
+    }
     if (wanted.current === null || !pickerRef.current) return;
     if (wanted.current === 'open') pickerRef.current.open();
     else pickerRef.current.focus();
@@ -407,17 +412,16 @@ export function SetBuildings() {
     { key: 'n', label: 'A switch nobody can read', run: () => boxRef.current?.focus() },
   ]);
 
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  const onKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
-    const { nativeEvent } = event;
-    if (matchesShortcut(nativeEvent, 'mod+enter')) {
+    if (matchesShortcut(event, 'mod+enter')) {
       event.preventDefault();
       if (!event.repeat) setWantsSave((times) => times + 1);
-    } else if (matchesShortcut(nativeEvent, 'mod+z') && canUndo && isOwnField(event.target)) {
+    } else if (matchesShortcut(event, 'mod+z') && canUndo && isOwnField(event.target)) {
       event.preventDefault();
       undo();
     } else if (
-      (matchesShortcut(nativeEvent, 'mod+shift+z') || matchesShortcut(nativeEvent, 'mod+y')) &&
+      (matchesShortcut(event, 'mod+shift+z') || matchesShortcut(event, 'mod+y')) &&
       canRedo &&
       isOwnField(event.target)
     ) {
@@ -425,6 +429,16 @@ export function SetBuildings() {
       redo();
     }
   };
+  // After a press on an empty spot nothing has the focus: the keys of the
+  // sheet are meant all the same, before the steps that are saved already.
+  const keysOf = useSteady({ onKey });
+  useEffect(() => {
+    const onBody = (event: KeyboardEvent) => {
+      if (event.target === document.body && !document.getElementById('root')?.inert) keysOf.onKey(event);
+    };
+    document.addEventListener('keydown', onBody);
+    return () => document.removeEventListener('keydown', onBody);
+  }, [keysOf]);
 
   // ------------------------------------------------------------------- page
 
@@ -449,11 +463,16 @@ export function SetBuildings() {
   const put = (choice: Choice | null) => {
     change((now) => choose(now, marked.map(rowOf), choice));
     setSelected(new Set());
+    // What was pressed is gone with the selection, and the focus with it: it
+    // goes on to the next row that has no place, else to saving.
+    const after = keys.slice(keys.indexOf(marked.at(-1) ?? '') + 1).find((key) => placeOf(sheet, rowOf(key)) === null);
+    if (after !== undefined) activate(after);
+    else wanted.current = 'save';
     if (choice) setSaid(`${plural(marked.length, 'thing')}: ${choiceText(choice, places)}`);
   };
 
   return (
-    <Page className={styles.page} onKeyDown={onKeyDown}>
+    <Page className={styles.page} onKeyDown={(event) => onKey(event.nativeEvent)}>
       <Toolbar>
         <SearchInput
           ref={searchRef}
@@ -654,7 +673,7 @@ export function SetBuildings() {
 }
 
 /** A field with a text of its own takes back its own text. */
-function isOwnField(target: EventTarget): boolean {
+function isOwnField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLInputElement)) return true;
   return target.closest('[data-row]') !== null || target.type === 'checkbox';
 }

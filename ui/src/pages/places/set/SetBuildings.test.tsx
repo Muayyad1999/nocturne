@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
@@ -243,6 +244,35 @@ describe('with the mouse', () => {
     expect(placeText('SW-11')).not.toBe('HQ / Building C');
     // Done with them: the next press must not carry them along.
     expect(document.querySelectorAll('[data-selected]')).toHaveLength(0);
+  });
+
+  it('goes on by keyboard from there: the next row stands ready, and after the last one Save', async () => {
+    without = things(4);
+    await open();
+    click(rowOf('SW-01').querySelector('[class*="name"]'));
+    click(rowOf('SW-02').querySelector('[class*="name"]'), { shiftKey: true });
+    click(byName('button', 'Building C', byName('[role="region"]', 'Several at once')));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Place of SW-03');
+    click(rowOf('SW-03').querySelector('[class*="name"]'));
+    click(rowOf('SW-04').querySelector('[class*="name"]'), { shiftKey: true });
+    click(byName('button', 'Building C', byName('[role="region"]', 'Several at once')));
+    expect(document.activeElement).toBe(button(/^Save/));
+  });
+
+  it('hears its keys with the focus nowhere, and takes back what is on the sheet first', async () => {
+    await open();
+    click(rowOf('SW-01').querySelector('[class*="name"]'));
+    click(rowOf('SW-02').querySelector('[class*="name"]'), { shiftKey: true });
+    click(byName('button', 'Building C', byName('[role="region"]', 'Several at once')));
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    press(document.body, 'z', { ctrlKey: true });
+    await settle();
+    expect(button(/^Save/).textContent).toBe('Save');
+    press(document.body, 'z', { ctrlKey: true, shiftKey: true });
+    press(document.body, 'Enter', { ctrlKey: true });
+    await settle();
+    expect(saves()).toHaveLength(1);
   });
 
   it('opens the list with one press on a place', async () => {

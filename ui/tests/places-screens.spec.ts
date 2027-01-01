@@ -184,6 +184,7 @@ test.describe('a campus', () => {
     await expect(page.getByRole('link', { name: 'SW-01' })).toHaveCount(0);
     const placeOf = async (name: string) => (await contents(rpc)).find((row) => row.name === name)?.place?.name;
     expect([await placeOf('SW-01'), await placeOf('SW-02'), await placeOf('SW-03')]).toEqual(['Building C', 'Closet 2A', 'Building C']);
+    await expect(dialog(page)).toHaveCount(0);
     await page.keyboard.press('ControlOrMeta+z');
     await expect(page.getByRole('link', { name: 'SW-01' })).toBeVisible();
     expect(await placeOf('SW-03')).toBe('Closet 2A');
@@ -227,6 +228,7 @@ test.describe('a campus', () => {
     await page.keyboard.press('Enter');
     await expect(tree.getByRole('treeitem', { name: /Cellar/ })).toBeVisible();
     // What was made is where the cursor is, and its old name is selected.
+    await expect(tree).toBeFocused();
     await page.keyboard.press('F2');
     await expect(page.getByRole('textbox', { name: 'Name of Cellar' })).toBeFocused();
     await page.keyboard.type('Basement');
