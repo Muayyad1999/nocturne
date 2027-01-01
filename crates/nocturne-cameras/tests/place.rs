@@ -83,6 +83,16 @@ async fn the_row_says_where_it_hangs_or_why_that_is_not_known() {
     );
     assert_eq!(row["where"]["exact"], false);
 
+    // Most small switches cannot be asked. The second offer opens the form
+    // that writes one down, with the switch and the port in it.
+    let between = &row["where"]["offers"][1];
+    assert_eq!(between["label"], "A small switch stands between: name it");
+    assert_eq!(
+        between["does"]["go"],
+        format!("/cameras?box={b2}&port=7"),
+        "{between:#}"
+    );
+
     // The offer beside it is the whole call: pressing it proves the port.
     let offer = &row["where"]["offers"][0];
     assert_eq!(offer["label"], "Plugged in directly");

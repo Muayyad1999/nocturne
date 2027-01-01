@@ -31,8 +31,17 @@ pub struct Before {
     pub logins: Vec<String>,
 }
 
+/// A step that was refused on the way: put everything back, and let go of it
+/// whatever comes of that. At the next start others will have written in these
+/// devices, and that must not be put back with it.
+pub fn give_up(app: &App, step: &str, before: &Before) {
+    if let Err(err) = take_back(app, before).and(db::finished(app, step)) {
+        tracing::error!(%err, "what a refused step had written could not all be put back");
+    }
+}
+
 /// Put everything back as it was before.
-pub fn take_back(app: &App, before: &Before) -> AppResult<()> {
+fn take_back(app: &App, before: &Before) -> AppResult<()> {
     let world = World::load(app)?;
     let names: HashSet<String> = before
         .makes

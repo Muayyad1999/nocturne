@@ -1391,7 +1391,7 @@ fn take_in(
         outcome,
     } = planner.plan(rows);
     let mut before = Before {
-        at,
+        at: now_ms(),
         devices: fills
             .iter()
             .filter_map(|fill| world.device(&fill.device_id).cloned())
@@ -1419,10 +1419,11 @@ fn take_in(
         outcome,
     };
     let made = work.make(app, ctx, plan, links, &mut before);
-    if made.is_err() {
-        whole::take_back(app, &before)?;
+    // A list that gave nothing has no step either, and a password that was put
+    // into the vault for it belongs to nobody.
+    if made.as_ref().map_or(true, |outcome| outcome.step.is_none()) {
+        whole::give_up(app, &work.step, &before);
     }
-    db::finished(app, &work.step)?;
     made
 }
 

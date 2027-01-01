@@ -156,6 +156,8 @@ async fn a_step_that_ended_leaves_nothing_to_put_back() {
         .await;
     let gate = list["added"][0]["device_id"].as_str().unwrap().to_string();
     let saved = net.save(&gate, json!({"name": "Main gate"})).await;
+    let again = json!({"rows": [{"name": "Main gate"}]});
+    assert!(net.add(again).await.get("step").is_none(), "it is here");
     let taken: Value = json!({"device_id": gate, "set": {"number": "fourteen"}});
     net.refused("cameras.save", json!({"rows": [taken]})).await;
     for step in [&saved["step"], &list["step"]] {

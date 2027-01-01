@@ -471,8 +471,7 @@ pub fn write(
     let written = write_devices(app, &changed, names, &mut kept)
         .and_then(|()| db::commit(app, &step, &edits, &kept));
     if let Err(err) = written {
-        whole::take_back(app, &before)?;
-        db::finished(app, &step.id)?;
+        whole::give_up(app, &step.id, &before);
         return Err(err);
     }
 
