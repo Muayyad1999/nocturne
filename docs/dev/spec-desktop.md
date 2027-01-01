@@ -589,6 +589,12 @@ the free edition's identifier and name.
      the focus. The toolkit puts that icon back with the words it has just
      then, so it keeps them for its name until it is hidden or Nocturne is
      started again.
+   * a critical alert while the window is minimised or behind another one: the
+     button flashes, and goes on while one of two alerts is left. As soon as
+     somebody has acknowledged the last of them, or it is resolved, the button
+     is as it was before, within about a second, and the next alert makes it
+     flash again. Until then it had gone on, for an alert a colleague had
+     long taken.
    The parts that need no window are ordinary unit tests: the startup error
    and its log line (`src/startup.rs`), the late log file (`src/logging.rs`),
    which folder a second launch asked for and which arguments are refused
