@@ -27,7 +27,7 @@ pub struct Cleaned {
 /// fields with it and a password may hold one.
 static LOGIN_PAIR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?P<lead>^|[/?&;_])(?P<name>user(?:name)?|usr|login|account|pass(?:word|wd)?|pwd|psw|auth|token)=(?P<value>[^&;/?#_]*(?:_[^&;/?#_=]*)*?)(?P<end>$|[&;/?#]|_[a-z0-9]+=)",
+        r"(?i)(?P<lead>^|[/?&;_])(?P<name>user(?:name)?|usr|login(?:use|pass?)?|account|pass(?:word|wd)?|pwd|psw|pw|auth|token)=(?P<value>[^&;/?#_]*(?:_[^&;/?#_=]*)*?)(?P<end>$|[&;/?#]|_[a-z0-9]+=)",
     )
     .expect("the expression is a constant")
 });
@@ -104,9 +104,9 @@ pub fn login_in(text: &str) -> Option<(String, Zeroizing<String>)> {
     while let Some(found) = LOGIN_PAIR.captures_at(rest, from) {
         let value = found.name("value")?;
         let name = found["name"].to_ascii_lowercase();
-        if name.starts_with('p') {
+        if name.starts_with('p') || name.starts_with("loginpa") {
             password = Some(Zeroizing::new(decoded(value.as_str())));
-        } else if name.starts_with('u') || name == "login" || name == "account" {
+        } else if name.starts_with('u') || name.starts_with("login") || name == "account" {
             user = Some(decoded(value.as_str()));
         }
         // From the end of the value: what ends one pair begins the next.
@@ -140,19 +140,22 @@ fn decoded(text: &str) -> String {
 }
 
 /// Whether a typed stream address is one a stream can come from.
+///
+/// None of these reasons repeats what was typed. What cannot be read as an
+/// address may be a login that was written in an unusual way, and a reason is
+/// shown, kept in the result of a job and logged.
 pub fn check_stream(text: &str) -> Result<(), String> {
     let Some((scheme, rest)) = text.split_once("://") else {
-        return Err(format!(
-            "`{text}` is not a stream address: it begins with rtsp://, rtsps://, http:// or https://"
-        ));
+        return Err(
+            "it is not a stream address: one begins with rtsp://, rtsps://, http:// or https://"
+                .into(),
+        );
     };
     if !["rtsp", "rtsps", "http", "https"]
         .iter()
         .any(|known| scheme.eq_ignore_ascii_case(known))
     {
-        return Err(format!(
-            "a stream comes by rtsp, rtsps, http or https, not by `{scheme}`"
-        ));
+        return Err("a stream comes by rtsp, rtsps, http or https".into());
     }
     if text.len() > 2_048 {
         return Err("the stream address is longer than 2048 characters".into());
@@ -160,11 +163,12 @@ pub fn check_stream(text: &str) -> Result<(), String> {
     if text.chars().any(char::is_whitespace) {
         return Err("the stream address holds a space".into());
     }
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, _) = split_port(authority)?;
     if host.is_empty() {
         return Err("the stream address names no host".into());
     }
-    Ok(())
+    check_host(&host)
 }
 
 /// What somebody typed where an address belongs.
@@ -198,16 +202,7 @@ pub fn typed(text: &str) -> Result<Typed, String> {
     if host.is_empty() {
         return Err("no address in it".into());
     }
-    let good = host.parse::<IpAddr>().is_ok()
-        || (host.len() <= 253
-            && host
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-            // `192.0.2` and `10.0.0.300` are mistyped addresses, not names.
-            && !host.chars().all(|c| c.is_ascii_digit() || c == '.'));
-    if !good {
-        return Err(format!("`{host}` is neither an IP address nor a host name"));
-    }
+    check_host(&host)?;
     typed.host = host;
     match scheme.as_str() {
         "rtsp" | "rtsps" => {
@@ -217,9 +212,24 @@ pub fn typed(text: &str) -> Result<Typed, String> {
         }
         "https" => typed.https = port.filter(|port| *port != 443),
         "" | "http" => typed.http = port.filter(|port| *port != 80),
-        other => return Err(format!("`{other}://` is not how a camera is reached")),
+        _ => return Err("a camera is reached by http, https or rtsp".into()),
     }
     Ok(typed)
+}
+
+fn check_host(host: &str) -> Result<(), String> {
+    let good = host.parse::<IpAddr>().is_ok()
+        || (host.len() <= 253
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            // `192.0.2` and `10.0.0.300` are mistyped addresses, not names.
+            && !host.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    if good {
+        Ok(())
+    } else {
+        Err("it is neither an IP address nor a host name".into())
+    }
 }
 
 fn split_port(authority: &str) -> Result<(String, Option<u16>), String> {
@@ -228,11 +238,11 @@ fn split_port(authority: &str) -> Result<(String, Option<u16>), String> {
             .ok()
             .filter(|port| *port != 0)
             .map(Some)
-            .ok_or_else(|| format!("`{text}` is not a port (1 to 65535)"))
+            .ok_or_else(|| "what stands after the colon is not a port (1 to 65535)".to_string())
     };
     if let Some(rest) = authority.strip_prefix('[') {
         let Some((host, after)) = rest.split_once(']') else {
-            return Err(format!("`{authority}` has a bracket that is never closed"));
+            return Err("a bracket in it is never closed".into());
         };
         return match after.strip_prefix(':') {
             Some(text) => Ok((host.to_string(), port(text)?)),
@@ -271,6 +281,10 @@ mod tests {
             ),
             (
                 "rtsp://192.0.2.14:554/user=admin_password=geheim_channel=1_stream=0.sdp",
+                Some(("admin", "geheim")),
+            ),
+            (
+                "http://192.0.2.14/cgi/snap?loginuse=admin&loginpas=geheim&n=1",
                 Some(("admin", "geheim")),
             ),
             // A user alone is no login.
@@ -316,6 +330,10 @@ mod tests {
             (
                 "rtsp://192.0.2.14:554/user=admin_password=geheim_channel=1_stream=0.sdp",
                 "rtsp://192.0.2.14:554/channel=1_stream=0.sdp",
+            ),
+            (
+                "http://192.0.2.14/cgi/snap?loginuse=admin&loginpas=geheim&n=1",
+                "http://192.0.2.14/cgi/snap?n=1",
             ),
             (
                 "rtsp://192.0.2.14/live?token=geheim",
@@ -385,6 +403,26 @@ mod tests {
             "[2001:db8::14",
         ] {
             assert!(typed(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    /// Whatever it is taken for, it is not repeated: the reason goes into the
+    /// result of a job and onto a screen.
+    #[test]
+    fn a_reason_never_repeats_what_may_be_a_password() {
+        for text in [
+            "admin:geheim",
+            "admin:geheim%40192.0.2.14",
+            "rtsp://admin:geheim%40192.0.2.14/live",
+            "geheim!",
+            "geheim://192.0.2.14",
+            "[geheim",
+            "http://admin:geheim",
+        ] {
+            let why = typed(text).unwrap_err();
+            assert!(!why.contains("geheim"), "{text}: {why}");
+            let why = check_stream(text).unwrap_err();
+            assert!(!why.contains("geheim"), "{text}: {why}");
         }
     }
 }

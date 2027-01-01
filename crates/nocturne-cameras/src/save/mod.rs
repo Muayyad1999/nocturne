@@ -256,6 +256,11 @@ pub fn write(
     let writing = app.state::<Writing>();
     let _one_at_a_time = writing.0.lock();
     let world = World::load(app)?;
+    if let Some(undoes) = &undoes
+        && db::step(app, undoes)?.is_some_and(|step| step.undone.is_some())
+    {
+        return Err(taken_back());
+    }
     let by = who(app);
     let newest = rows
         .iter()
@@ -289,6 +294,8 @@ pub fn write(
             ));
         }
         let before = world.kept(&row.device_id);
+        // Whether it is asked follows from the address written in this row.
+        let mut with_address = false;
         if mode == Mode::Typed {
             if let Some(field) = row.set.keys().find(|field| {
                 !RECORD_FIELDS.contains(&field.as_str()) && !DEVICE_FIELDS.contains(&field.as_str())
@@ -307,20 +314,27 @@ pub fn write(
             if take_apart(&mut row, &before)? {
                 saved.login_left_out.push(row.device_id.clone());
             }
-            // Two lists of people who watch it would be one too many: what was
-            // not asked because it had no address is asked once it has one.
-            if device.address.is_empty()
-                && !device.monitor.enabled
-                && row
-                    .set
-                    .get("address")
-                    .and_then(Value::as_str)
-                    .is_some_and(|address| !address.is_empty())
+            // What was not asked because it had no address is asked once it has
+            // one. Without one nothing is asked, and the inventory switches it
+            // off: that is written down here, or *Undo* could not switch it on.
+            let address = match row.set.get("address") {
+                Some(Value::String(address)) => Some(address.trim().is_empty()),
+                Some(Value::Null) => Some(true),
+                _ => None,
+            };
+            let watched = match address {
+                Some(true) if device.monitor.enabled => Some(false),
+                Some(false) if device.address.is_empty() && !device.monitor.enabled => Some(true),
+                _ => None,
+            };
+            if let Some(enabled) = watched
+                && !row.set.contains_key("monitor")
             {
+                with_address = true;
                 row.set.insert(
                     "monitor".into(),
                     json!(MonitorSpec {
-                        enabled: true,
+                        enabled,
                         ..device.monitor.clone()
                     }),
                 );
@@ -391,6 +405,13 @@ pub fn write(
                 who: by.clone(),
             });
         }
+        let refused = |conflict: &Conflict| {
+            conflict.device_id == row.device_id && conflict.field == "address"
+        };
+        if with_address && saved.conflicts.iter().any(refused) {
+            draft.edits.retain(|edit| edit.field != "monitor");
+            undo_draft(&mut draft, "monitor")?;
+        }
         drafts.push(draft);
     }
     check_references(&world, &drafts)?;
@@ -420,8 +441,6 @@ pub fn write(
         ..Step::default()
     };
 
-    // The records first: if a device then refuses, which the checks above
-    // leave to a full disk, the record of it can be put back from the step.
     let mut kept: Vec<Kept> = Vec::new();
     for draft in &changed {
         let mut after = draft.after.clone();
@@ -429,29 +448,20 @@ pub fn write(
         after.camera.rev = at;
         kept.push(after);
     }
-    for (device_id, name) in names {
-        inventory::update(
-            app,
-            &device_id,
-            DeviceInput {
-                name: Some(name),
-                ..DeviceInput::default()
-            },
-        )?;
-    }
-    for (draft, kept) in changed.iter().zip(&mut kept) {
-        let mut input = draft.input.clone();
-        input.name = None;
-        if input != DeviceInput::default() {
-            inventory::update(app, &draft.device.id, input)?;
-        }
-        kept.device_at = inventory::get(app, &draft.device.id)?.updated_at;
-    }
     let edits: Vec<Edit> = changed
         .iter()
         .flat_map(|draft| draft.edits.iter().cloned())
         .collect();
-    db::commit(app, &step, &edits, &kept)?;
+    // The inventory writes device by device and may refuse the tenth (a vault
+    // entry that is gone, an address a device cannot be without). Then the
+    // nine before it are put back: a step is done whole or not at all.
+    let mut touched: Vec<&Device> = Vec::new();
+    let written = write_devices(app, &changed, names, &mut kept, &mut touched)
+        .and_then(|()| db::commit(app, &step, &edits, &kept));
+    if let Err(err) = written {
+        put_devices_back(app, &touched);
+        return Err(err);
+    }
 
     let ids: Vec<String> = changed
         .iter()
@@ -480,6 +490,79 @@ pub fn write(
     );
     saved.step = Some(step.id);
     Ok(saved)
+}
+
+fn write_devices<'a>(
+    app: &App,
+    changed: &[&'a Draft],
+    names: Vec<(String, String)>,
+    kept: &mut [Kept],
+    touched: &mut Vec<&'a Device>,
+) -> AppResult<()> {
+    let mut update = |draft: &'a Draft, input: DeviceInput| {
+        if !touched.iter().any(|device| device.id == draft.device.id) {
+            touched.push(&draft.device);
+        }
+        inventory::update(app, &draft.device.id, input).map_err(|err| {
+            let details = json!({"device_id": draft.device.id});
+            AppError::new(err.code, format!("{}: {}", draft.device.name, err.message))
+                .with_details(details)
+        })
+    };
+    for (device_id, name) in names {
+        let draft = changed
+            .iter()
+            .find(|draft| draft.device.id == device_id)
+            .expect("only these are given names");
+        let input = DeviceInput {
+            name: Some(name),
+            ..DeviceInput::default()
+        };
+        update(draft, input)?;
+    }
+    for (draft, kept) in changed.iter().zip(kept) {
+        let input = DeviceInput {
+            name: None,
+            ..draft.input.clone()
+        };
+        if input != DeviceInput::default() {
+            update(draft, input)?;
+        }
+        kept.device_at = inventory::get(app, &draft.device.id)?.updated_at;
+    }
+    Ok(())
+}
+
+fn put_devices_back(app: &App, touched: &[&Device]) {
+    // Two that had changed names with each other are in each other's way, so
+    // every name is free before the first is given back.
+    let aside = touched.iter().map(|device| {
+        let input = DeviceInput {
+            name: Some(format!("{} ({})", device.name, new_id())),
+            ..DeviceInput::default()
+        };
+        (device, input)
+    });
+    let back = touched.iter().map(|device| (device, as_it_was(device)));
+    for (device, input) in aside.chain(back) {
+        if let Err(err) = inventory::update(app, &device.id, input) {
+            tracing::error!(device = %device.id, %err, "a device could not be put back");
+        }
+    }
+}
+
+/// Everything of a device that can be written here.
+fn as_it_was(device: &Device) -> DeviceInput {
+    DeviceInput {
+        name: Some(device.name.clone()),
+        address: Some(device.address.clone()),
+        port: Some(device.port.unwrap_or_default()),
+        notes: Some(device.notes.clone()),
+        tags: Some(device.tags.clone()),
+        role: Some(device.role.clone()),
+        monitor: Some(device.monitor.clone()),
+        ..DeviceInput::default()
+    }
 }
 
 /// A record with a field as it once stood there.
@@ -530,7 +613,7 @@ fn after_input(device: &Device, input: &DeviceInput, field: &str, value: &Value)
             // As the inventory cleans them.
             let mut tags: Vec<String> = Vec::new();
             for tag in input.tags.iter().flatten() {
-                let tag = tag.trim().to_string();
+                let tag = tag.trim().trim_start_matches('#').to_string();
                 if !tag.is_empty() && !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
                     tags.push(tag);
                 }
@@ -768,7 +851,7 @@ struct UndoParams {
 fn undo(app: &App, step: &str) -> AppResult<Saved> {
     let done = db::step(app, step)?.ok_or_else(|| AppError::not_found("this step"))?;
     if done.undone.is_some() {
-        return Err(AppError::conflict("this step has been taken back already"));
+        return Err(taken_back());
     }
     let mut rows: BTreeMap<String, Write> = BTreeMap::new();
     let mut conflicts = Vec::new();
@@ -807,8 +890,21 @@ fn undo(app: &App, step: &str) -> AppResult<Saved> {
         }
     }
 
+    // What was written goes back first, as one step that is done or is not.
+    // Only then is anything deleted: the other way round, a refusal here would
+    // leave the cameras gone and the rest of the step standing.
+    let undoes = done.id.clone();
+    let mut saved = write(
+        app,
+        rows.into_values().collect(),
+        Some(format!("Taken back: {}", done.title)),
+        Some(undoes),
+        Mode::PutBack,
+    )?;
+    saved.conflicts.append(&mut conflicts);
+
     // What the step added and nobody has touched since goes again.
-    let (mut removed, mut kept) = (Vec::new(), Vec::new());
+    let world = World::load(app)?;
     for one in &done.added {
         match world.device(&one.device_id) {
             Some(device)
@@ -816,37 +912,36 @@ fn undo(app: &App, step: &str) -> AppResult<Saved> {
                     && world.camera(&one.device_id).rev <= done.at
                     && !hung_on(&world, &one.device_id, &added) =>
             {
-                removed.push(one.device_id.clone());
+                saved.removed.push(one.device_id.clone());
             }
-            Some(_) => kept.push(one.device_id.clone()),
+            Some(_) => saved.kept.push(one.device_id.clone()),
             None => {}
         }
     }
-    if !removed.is_empty() {
-        inventory::delete(app, &removed)?;
+    if !saved.removed.is_empty()
+        && let Err(err) = inventory::delete(app, &saved.removed)
+    {
+        // It refuses all of them or none.
+        tracing::warn!(%err, "what a step had added stays");
+        saved.kept.append(&mut saved.removed);
     }
-    let mut saved = write(
-        app,
-        rows.into_values().collect(),
-        Some(format!("Taken back: {}", done.title)),
-        Some(done.id),
-        Mode::PutBack,
-    )?;
-    saved.conflicts.append(&mut conflicts);
-    saved.removed = removed;
-    saved.kept = kept;
     Ok(saved)
 }
 
-/// Whether a camera that stays is written on this box.
+fn taken_back() -> AppError {
+    AppError::conflict("this step has been taken back already")
+}
+
+/// Whether something that stays hangs on this device: a camera written on the
+/// box or behind the recorder, or whatever is signed in to through it.
 fn hung_on(world: &World, device_id: &str, going: &HashSet<&str>) -> bool {
-    world.cameras().any(|row| {
-        !going.contains(row.device.id.as_str())
-            && world
-                .camera(&row.device.id)
-                .on_box
-                .as_ref()
-                .is_some_and(|on| on.device == device_id)
+    world.rows.iter().any(|row| {
+        !going.contains(row.device.id.as_str()) && {
+            let camera = world.camera(&row.device.id);
+            let box_of = camera.on_box.as_ref().map(|on| on.device.as_str());
+            let recorder = camera.through.as_ref().map(|by| by.recorder.as_str());
+            [row.device.jump_device_id.as_deref(), box_of, recorder].contains(&Some(device_id))
+        }
     })
 }
 

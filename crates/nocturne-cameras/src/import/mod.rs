@@ -277,12 +277,13 @@ fn rows(
             row: *line,
             ..NewRow::default()
         };
+        let problems = &mut read.problems;
         for (column, cell) in read.columns.iter().zip(cells) {
             let cell = cell.trim();
             let Some(field) = column.field else {
                 continue;
             };
-            if cell.is_empty() {
+            if cell.is_empty() || (field != Field::Password && says_nothing(cell)) {
                 continue;
             }
             let text = Some(cell.to_string());
@@ -295,7 +296,7 @@ fn rows(
                     {
                         row.number = Some(number as u32);
                     }
-                    _ => read.problems.push(Problem {
+                    _ => problems.push(Problem {
                         row: *line,
                         field: Some(field),
                         why: format!("`{}` is not a number", shortened(cell)),
@@ -307,18 +308,32 @@ fn rows(
                     if cleaned.held_a_login {
                         in_address = in_address.or_else(|| address::login_in(cell));
                     }
-                    row.address = Some(cleaned.address);
+                    row.address = readable(cleaned);
+                    if row.address.is_none() {
+                        problems.push(Problem {
+                            row: *line,
+                            field: Some(field),
+                            why: "it cannot be read as an address and was left out".into(),
+                        });
+                    }
                 }
                 Field::Stream => {
                     let cleaned = address::without_login(cell);
                     if cleaned.held_a_login {
                         in_address = in_address.or_else(|| address::login_in(cell));
                     }
-                    row.stream = Some(cleaned.address);
+                    row.stream = readable(cleaned);
+                    if row.stream.is_none() {
+                        problems.push(Problem {
+                            row: *line,
+                            field: Some(field),
+                            why: "it cannot be read as an address and was left out".into(),
+                        });
+                    }
                 }
                 Field::Mac => match mac(cell) {
                     Some(mac) => row.mac = Some(mac),
-                    None => read.problems.push(Problem {
+                    None => problems.push(Problem {
                         row: *line,
                         field: Some(field),
                         why: format!("`{}` is not a MAC address", shortened(cell)),
@@ -377,6 +392,26 @@ fn rows(
         )));
     }
     Ok((rows, read, logins))
+}
+
+/// What programs and people write where they have nothing to write. Taken for
+/// a value, forty cameras would have the serial number `N/A`, and the second
+/// one would be refused for having the same as the first.
+fn says_nothing(cell: &str) -> bool {
+    cell.chars().all(|c| matches!(c, '-' | '–' | '—' | '?' | '.' | '*'))
+        || ["n/a", "none", "null", "nil", "unknown", "0.0.0.0", "::"]
+            .iter()
+            .any(|word| cell.eq_ignore_ascii_case(word))
+        // Six times nothing, in whatever way it is written.
+        || (cell.len() >= 12 && cell.chars().all(|c| matches!(c, '0' | ':' | '-' | '.')))
+}
+
+/// An address out of a list, without its login; none where it cannot be read
+/// and may be a login in an unusual form, which is then a password in the
+/// answer. `10.0.0.300` is only mistyped, and is shown as it stands.
+fn readable(cleaned: address::Cleaned) -> Option<String> {
+    let text = cleaned.address;
+    (!text.contains([':', '%', '@']) || address::typed(&text).is_ok()).then_some(text)
 }
 
 /// A cell in a message: never more of it than one can read.

@@ -456,3 +456,151 @@ async fn a_login_that_only_stands_in_an_address_can_go_into_the_vault_too() {
         "as the camera wants it, not as an address has to write it"
     );
 }
+
+/// What cannot be read as an address may be a login nobody here has seen
+/// written that way. It is in no answer, whether its row is taken in or not.
+#[tokio::test]
+async fn a_login_written_in_an_unusual_way_is_in_no_answer_either() {
+    let net = net();
+    let text = format!(
+        "Name;Address;Camera password (admin)\n\
+         Gate;admin:{MARKED};{MARKED}\n\
+         Yard;rtsp://admin:{MARKED}%40192.0.2.15/live;\n\
+         Roof;http://192.0.2.16/snap?loginuse=admin&loginpas={MARKED};\n\
+         Door;10.0.0.300;\n"
+    );
+    let read = net.rpc("cameras.import.read", json!({"text": text})).await;
+    assert!(!read.to_string().contains(MARKED), "{read:#}");
+    assert_eq!(read["columns"][2]["field"], "password");
+    assert_eq!(read["problems"][0]["row"], 2);
+    assert_eq!(read["problems"][0]["field"], "address");
+    // Only mistyped: shown, so that it can be found and put right.
+    assert_eq!(read["rows"][3]["address"], "10.0.0.300");
+
+    // The same typed by hand, where it comes as it was written.
+    let outcome = net
+        .add(json!({"rows": [
+            {"name": "A", "address": format!("admin:{MARKED}")},
+            {"name": "B", "stream": format!("rtsp://admin:{MARKED}%40192.0.2.15/live")},
+            {"name": "C", "stream": MARKED},
+        ]}))
+        .await;
+    assert_eq!(outcome["refused"].as_array().unwrap().len(), 3);
+    assert!(!outcome.to_string().contains(MARKED), "{outcome:#}");
+    for method in ["jobs.list", "audit.list"] {
+        let answer = net.rpc(method, json!({})).await.to_string();
+        assert!(!answer.contains(MARKED), "{method}: {answer}");
+    }
+}
+
+/// The tick says that the passwords go into the vault, and means those of the
+/// cameras that are taken in.
+#[tokio::test]
+async fn a_row_that_is_not_taken_in_leaves_no_password_behind() {
+    let net = net();
+    net.camera(json!({"name": "Gate", "mac": mac(14)})).await;
+    net.camera(json!({"name": "Yard"})).await;
+    let text = format!(
+        "Name,MAC,User,Password\nHere,{},a,{MARKED}1\nYard,,b,{MARKED}2\nRoof,,c,{MARKED}3\n",
+        mac(14)
+    );
+    let read = net.rpc("cameras.import.read", json!({"text": text})).await;
+    assert_eq!(read["passwords"], 3);
+    let outcome = net
+        .add(json!({"rows": read["rows"], "how": "import", "logins": read["logins"]}))
+        .await;
+    assert_eq!(outcome["logins"], 1, "{outcome:#}");
+    let vault = net.rpc("credentials.list", json!({})).await;
+    assert_eq!(vault.as_array().unwrap().len(), 1);
+    assert_eq!(vault[0]["username"], "c");
+    assert!(
+        outcome["remarks"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("its login stays as it is"),
+        "{outcome:#}"
+    );
+}
+
+/// Forty times `N/A` is not forty cameras with one serial number.
+#[tokio::test]
+async fn a_cell_that_says_nothing_is_an_empty_one() {
+    let net = net();
+    let text = "Name,Serial,MAC,Address,Switch,Password\n\
+                Gate,N/A,00:00:00:00:00:00,0.0.0.0,-,-\n\
+                Yard,n/a,00-00-00-00-00-00,,?,\n";
+    let read = net.rpc("cameras.import.read", json!({"text": text})).await;
+    assert_eq!(read["problems"], json!([]), "{read:#}");
+    assert_eq!(read["rows"][1], json!({"row": 3, "name": "Yard"}));
+    assert_eq!(read["passwords"], 1, "a password may be a line");
+    let outcome = net
+        .add(json!({"rows": read["rows"], "how": "import"}))
+        .await;
+    assert_eq!(outcome["added"].as_array().unwrap().len(), 2, "{outcome:#}");
+}
+
+/// The name of one switch is often the beginning of the name of another one.
+#[tokio::test]
+async fn a_camera_is_written_on_no_switch_that_is_only_called_alike() {
+    let net = net();
+    net.switch("SW-HQ", "Headquarters").await;
+    net.switch("Attic", "Attic").await;
+    let copy = net.switch("SW-LAB", "Lab room").await;
+    net.into_lab(&copy, "twin");
+    for cell in [
+        "SW-HQ-2 port 3",
+        "SW-HQ_B",
+        "Attic east port 3",
+        "SW-LAB port 1",
+    ] {
+        let outcome = net
+            .add(json!({"rows": [{"hangs_on": cell, "name": cell}]}))
+            .await;
+        assert_eq!(outcome["boxes"][0]["known"], false, "{cell}: {outcome:#}");
+        assert_eq!(outcome["remarks"][0]["field"], "hangs_on", "{cell}");
+        let id = outcome["added"][0]["device_id"].as_str().unwrap();
+        let place = net.row(id).await["where"].clone();
+        assert!(place["building"].is_null(), "{cell}: {place:#}");
+    }
+    let id = net
+        .camera(json!({"name": "Gate", "hangs_on": "sw-hq.campus.example Gi1/0/7"}))
+        .await;
+    assert_eq!(net.row(&id).await["where"]["switch"]["port"], "Gi1/0/7");
+}
+
+#[tokio::test]
+async fn a_list_that_disagrees_about_a_camera_that_is_here_is_heard() {
+    let net = net();
+    net.switch("SW-B2", "Building B").await;
+    net.switch("SW-C1", "Building C").await;
+    let gate = net
+        .camera(
+            json!({"name": "Gate", "serial": "S1", "mac": mac(14), "model": "X-100",
+                       "hangs_on": "SW-B2 port 7"}),
+        )
+        .await;
+    let outcome = net
+        .add(json!({"how": "import", "rows": [
+            {"row": 2, "serial": "S1", "mac": mac(15), "model": "X-200", "hangs_on": "SW-C1 port 3"},
+            {"row": 3, "mac": mac(14), "hangs_on": "SW-B2 port 8"},
+        ]}))
+        .await;
+    assert_eq!(
+        outcome["joined"][0]["differs"],
+        json!([
+            {"field": "model", "here": "X-100", "list": "X-200"},
+            {"field": "mac", "here": mac(14), "list": mac(15)},
+            {"field": "hangs_on", "here": "SW-B2 port 7", "list": "SW-C1 port 3"},
+        ]),
+        "{outcome:#}"
+    );
+    assert_eq!(
+        outcome["joined"][1]["differs"],
+        json!([{"field": "port", "here": "7", "list": "8"}])
+    );
+    let outcome = net
+        .add(json!({"rows": [{"serial": "S1", "hangs_on": "SW-9 port 1"}]}))
+        .await;
+    assert_eq!(outcome["remarks"][0]["field"], "hangs_on", "{outcome:#}");
+    assert_eq!(net.row(&gate).await["where"]["switch"]["port"], "7");
+}

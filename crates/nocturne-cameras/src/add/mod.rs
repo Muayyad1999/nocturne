@@ -268,31 +268,51 @@ struct Plan {
 }
 
 /// A switch or box and a port on it, out of one cell: the longest name that is
-/// known, and what is left of the text.
+/// known, and what is left of the text. `None` where the cell is another
+/// device's name, or where what is left cannot be a port: `SW-HQ-2` is not
+/// `SW-HQ`, and `Attic east` is not a port `east` of `Attic`.
+///
+/// Only devices of the real network: a list is about the cameras there.
 pub fn hangs_on<'a>(
     world: &'a World,
     boxes: &'a [NewBox],
     cell: &str,
 ) -> Option<(Carrier<'a>, Option<String>)> {
     let cell = cell.trim();
-    let lowered = cell.to_lowercase();
     let known = world
         .rows
         .iter()
-        .filter(|row| Kind::of(&row.device).is_none_or(|kind| kind == Kind::Recorder))
-        .map(|row| (row.device.name.as_str(), Carrier::Device(&row.device)))
+        .map(|row| &row.device)
+        .filter(|device| device.network().is_none())
+        .filter(|device| Kind::of(device).is_none_or(|kind| kind == Kind::Recorder))
+        .map(|device| (device.name.as_str(), Carrier::Device(device)))
         .chain(boxes.iter().map(|one| (one.name.trim(), Carrier::New(one))));
-    let (length, carrier) = known
-        .filter(|(name, _)| {
-            lowered.starts_with(&name.to_lowercase())
-                // `SW-B2` is not the beginning of `SW-B21`.
-                && !cell
-                    .get(name.len()..)
-                    .is_none_or(|rest| rest.starts_with(|c: char| c.is_alphanumeric()))
+    known
+        .filter_map(|(name, carrier)| {
+            let rest = after_name(cell, name)?;
+            Some((name.len(), carrier, port_in(rest)?))
         })
-        .map(|(name, carrier)| (name.len(), carrier))
-        .max_by_key(|(length, _)| *length)?;
-    Some((carrier, port_in(&cell[length..])))
+        .max_by_key(|(length, ..)| *length)
+        .map(|(_, carrier, port)| (carrier, port))
+}
+
+/// What follows a device's name, if the cell begins with it and the name ends
+/// there. A domain behind it is part of the name.
+fn after_name<'c>(cell: &'c str, name: &str) -> Option<&'c str> {
+    let begins = cell.get(..name.len())?;
+    if name.is_empty() || begins.to_lowercase() != name.to_lowercase() {
+        return None;
+    }
+    let mut rest = &cell[name.len()..];
+    if let Some(domain) = rest.strip_prefix('.')
+        && domain.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        rest = domain.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || ".-".contains(c));
+    }
+    rest.chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || "/:,(#;".contains(c))
+        .then_some(rest)
 }
 
 #[derive(Clone, Copy)]
@@ -301,25 +321,40 @@ pub enum Carrier<'a> {
     New(&'a NewBox),
 }
 
-/// `port 7`, `/ Gi1/0/7`, `: 7`, `(7)`.
-fn port_in(text: &str) -> Option<String> {
-    let text = text.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '/' | ':' | ',' | '-' | '–' | '(' | ')' | '#')
-    });
+/// `port 7`, `/ Gi1/0/7`, `: 7`, `(7)`: the port. `Some(None)` where nothing
+/// is said of one, `None` where the text is something else.
+fn port_in(text: &str) -> Option<Option<String>> {
+    let around = |c: char| c.is_whitespace() || "/:,;-–()#".contains(c);
+    let text = text.trim();
+    // A sign or a word before it says that a port follows, whatever its name.
+    let mut said = text.starts_with(|c: char| !c.is_whitespace() && around(c));
+    let mut text = text.trim_matches(around);
     let lowered = text.to_lowercase();
-    let text = ["port", "interface", "if"]
-        .iter()
-        .find_map(|word| {
-            lowered
-                .strip_prefix(word)
-                .filter(|rest| rest.starts_with(|c: char| !c.is_alphabetic()))
-                // By the length of the word: what follows it may grow when it
-                // is lowered (`İ`), and a count from the end would miss.
-                .and_then(|_| text.get(word.len()..))
-        })
-        .unwrap_or(text)
-        .trim_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '#' | '.'));
-    (!text.is_empty()).then(|| ifname::short(text))
+    for word in ["port", "interface", "if"] {
+        // By the length of the word: what follows it may grow when it is
+        // lowered (`İ`), and a count from the end would miss.
+        if lowered
+            .strip_prefix(word)
+            .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
+            && let Some(rest) = text.get(word.len()..)
+        {
+            text = rest;
+            said = true;
+            break;
+        }
+    }
+    let text = text.trim_matches(|c: char| c.is_whitespace() || ":#.".contains(c));
+    if text.is_empty() {
+        return Some(None);
+    }
+    let port = ifname::short(text);
+    let one = !text.contains(char::is_whitespace);
+    // `GigabitEthernet 1/0/7`: known by its being written shorter.
+    let interface = ifname::short(&text.split_whitespace().collect::<String>()) != text
+        && port.contains(|c: char| c.is_ascii_digit())
+        && !port.contains(char::is_whitespace);
+    (one && (said || text.contains(|c: char| c.is_ascii_digit())) || interface)
+        .then_some(Some(port))
 }
 
 /// The box of a port somebody wrote, as the record keeps it.
@@ -335,8 +370,10 @@ fn on_box(device_id: String, port: Option<String>, how: How, by: &str, at: i64) 
 
 /// Stands for a box that is made with the same press, until it has an id.
 fn to_come(name: &str) -> String {
-    format!("new:{}", name.trim().to_lowercase())
+    format!("{TO_COME}{}", name.trim().to_lowercase())
 }
+
+const TO_COME: &str = "new:";
 
 struct Planner<'a> {
     world: &'a World,
@@ -447,9 +484,10 @@ impl<'a> Planner<'a> {
         for (at, row) in rows.iter().enumerate() {
             let line = if row.row == 0 { at + 1 } else { row.row };
             let mut remarks = Vec::new();
-            let became = match self.known(row, line) {
+            let became = match self.known(row, line, &mut remarks) {
                 Ok(Some((joined, fill))) => {
                     plan.outcome.joined.push(joined);
+                    plan.outcome.remarks.append(&mut remarks);
                     plan.fills.extend(fill);
                     continue;
                 }
@@ -518,8 +556,11 @@ impl<'a> Planner<'a> {
                 )
             });
             entry.0.rows += 1;
-            if entry.0.building != building {
-                entry.1 = false;
+            // A row that names none does not disagree.
+            match (&entry.0.building, building) {
+                (None, Some(building)) => entry.0.building = Some(building),
+                (Some(known), Some(building)) if *known != building => entry.1 = false,
+                _ => {}
             }
         }
         named
@@ -538,6 +579,7 @@ impl<'a> Planner<'a> {
         &mut self,
         row: &NewRow,
         line: usize,
+        remarks: &mut Vec<Remark>,
     ) -> Result<Option<(Joined, Option<Fill>)>, Wrong> {
         let serial = row
             .serial
@@ -581,7 +623,7 @@ impl<'a> Planner<'a> {
             (None, Some(id)) => (*id, "mac"),
             (None, None) => return Ok(None),
         };
-        Ok(Some(self.join(id, by, row, line, given)))
+        Ok(Some(self.join(id, by, row, line, given, remarks)))
     }
 
     /// Two makers may give the same number; two writings of one maker are not
@@ -610,6 +652,7 @@ impl<'a> Planner<'a> {
         row: &NewRow,
         line: usize,
         mac: Option<String>,
+        remarks: &mut Vec<Remark>,
     ) -> (Joined, Option<Fill>) {
         let device = &self.world.row(id).expect("it was found there").device;
         let camera = self.world.camera(id);
@@ -624,6 +667,15 @@ impl<'a> Planner<'a> {
             }
         };
         note("name", &device.name, row.name.trim());
+        let list = |cell: &Option<String>| filled(cell).unwrap_or_default();
+        note("building", &device.site, &list(&row.building));
+        if let Some(label) = &camera.label {
+            let here = |said: &Option<String>| said.clone().unwrap_or_default();
+            note("maker", &here(&label.maker), &list(&row.maker));
+            note("model", &here(&label.model), &list(&row.model));
+            note("serial", &here(&label.serial), &list(&row.serial));
+            note("mac", &here(&label.mac), mac.as_deref().unwrap_or_default());
+        }
         let mut typed = row
             .address
             .as_deref()
@@ -708,24 +760,55 @@ impl<'a> Planner<'a> {
             edit("label", json!(next.label), json!(label));
             next.label = Some(label);
         }
-        if next.on_box.is_none()
-            && next.through.is_none()
-            && let Some(cell) = filled(&row.hangs_on)
-            && let Some((carrier, port)) = hangs_on(self.world, &self.params.boxes, &cell)
-        {
-            let port = port.or_else(|| filled(&row.port).map(|port| ifname::short(&port)));
-            let on = on_box(
-                match carrier {
-                    Carrier::Device(device) => device.id.clone(),
-                    Carrier::New(new) => to_come(&new.name),
-                },
-                port,
-                self.params.how,
-                &self.by,
-                self.at,
-            );
-            edit("on_box", Value::Null, json!(on));
-            next.on_box = Some(on);
+        if let Some(cell) = filled(&row.hangs_on) {
+            let said = hangs_on(self.world, &self.params.boxes, &cell).map(|(carrier, port)| {
+                let port = port.or_else(|| filled(&row.port).map(|port| ifname::short(&port)));
+                on_box(
+                    match carrier {
+                        Carrier::Device(device) => device.id.clone(),
+                        Carrier::New(new) => to_come(&new.name),
+                    },
+                    port,
+                    self.params.how,
+                    &self.by,
+                    self.at,
+                )
+            });
+            match (said, &next.on_box) {
+                (None, _) => remarks.push(Remark {
+                    row: line,
+                    field: "hangs_on",
+                    why: format!(
+                        "no device is called `{cell}`, and {} is here already: nothing was \
+                         written of it",
+                        device.name
+                    ),
+                }),
+                (Some(on), None) if next.through.is_none() => {
+                    edit("on_box", Value::Null, json!(on));
+                    next.on_box = Some(on);
+                }
+                (Some(on), Some(here)) if here.device == on.device => {
+                    let port = |on: &OnBox| on.port.clone().unwrap_or_default();
+                    note("port", &port(here), &port(&on));
+                }
+                (Some(_), Some(here)) => {
+                    let name = self.called(&here.device);
+                    note(
+                        "hangs_on",
+                        &place::line::at(name, here.port.as_deref()),
+                        &cell,
+                    );
+                }
+                (Some(_), None) => {}
+            }
+        }
+        if row.login.is_some() && self.params.logins.is_some() {
+            remarks.push(Remark {
+                row: line,
+                field: "password",
+                why: format!("{} is here already; its login stays as it is", device.name),
+            });
         }
         // An address is filled into a camera that had none. One that has one
         // keeps it: a list is no proof that it moved.
@@ -1084,7 +1167,19 @@ pub fn unknown_box(cell: &str) -> (String, Option<String>) {
             && lowered.len() == cell.len()
         {
             let (name, rest) = cell.split_at(at);
-            return (name.trim().to_string(), port_in(&rest[between.len()..]));
+            let port = port_in(&rest[between.len()..]).flatten();
+            return (name.trim().to_string(), port);
+        }
+    }
+    // `SW-9 Gi1/0/7`: no name of a device ends in numbers between strokes.
+    if let Some((name, last)) = cell.rsplit_once(char::is_whitespace) {
+        let numbers = last.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        if numbers.contains('/')
+            && numbers
+                .split('/')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return (name.trim().to_string(), Some(ifname::short(last)));
         }
     }
     (cell.to_string(), None)
@@ -1186,8 +1281,8 @@ async fn add(app: App, mut params: Params) -> AppResult<Value> {
         return Ok(serde_json::to_value(outcome)?);
     }
 
-    let logins = match params.logins.take() {
-        Some(token) => import::take_logins(&app, &token).ok_or_else(|| {
+    let logins = match &params.logins {
+        Some(token) => import::take_logins(&app, token).ok_or_else(|| {
             AppError::not_found(
                 "the passwords of this list (they wait ten minutes, and once); read it again",
             )
@@ -1281,14 +1376,25 @@ fn take_in(
     logins: &[Login],
     links: &mut Vec<(String, Value)>,
 ) -> AppResult<Outcome> {
-    // First, and before anything is written: a locked vault refuses, and then
-    // nothing has happened yet.
-    let used: HashSet<usize> = rows.iter().filter_map(|row| row.login).collect();
+    let writing = app.state::<Writing>();
+    let _one_at_a_time = writing.0.lock();
+    let world = World::load(app)?;
+    let at = now_ms();
+    let by = who(app);
+    let mut planner = Planner::new(&world, params, pattern::of(app)?, by.clone(), at);
+    let Plan {
+        drafts,
+        fills,
+        mut outcome,
+    } = planner.plan(rows);
+    // Before anything else is written: a locked vault refuses, and then nothing
+    // has happened yet. Only those a camera is taken in with: a row that was
+    // refused, or whose camera is here, leaves no password behind.
     let mut vault: HashMap<usize, String> = HashMap::new();
-    for (at, login) in logins.iter().enumerate() {
-        if !used.contains(&at) {
+    for at in drafts.iter().filter_map(|draft| draft.login) {
+        let Some(login) = logins.get(at).filter(|_| !vault.contains_key(&at)) else {
             continue;
-        }
+        };
         let entry = credentials::create(
             app,
             credentials::CredentialInput {
@@ -1303,25 +1409,13 @@ fn take_in(
         )?;
         vault.insert(at, entry.id);
     }
-
-    let writing = app.state::<Writing>();
-    let _one_at_a_time = writing.0.lock();
-    let world = World::load(app)?;
-    let at = now_ms();
-    let by = who(app);
-    let mut planner = Planner::new(&world, params, pattern::of(app)?, by.clone(), at);
-    let Plan {
-        drafts,
-        fills,
-        mut outcome,
-    } = planner.plan(rows);
     outcome.logins = vault.len();
     outcome.added.clear();
 
     let mut added: Vec<Added> = Vec::new();
     let mut boxes: HashMap<String, String> = HashMap::new();
     for one in &params.boxes {
-        let device = inventory::create(
+        let made = inventory::create(
             app,
             DeviceInput {
                 name: Some(one.name.trim().to_string()),
@@ -1331,8 +1425,16 @@ fn take_in(
                 site: filled(&one.building),
                 ..DeviceInput::default()
             },
-        )?
-        .device;
+        );
+        // Those before it are there already, and the step that takes them back
+        // has to be written all the same.
+        let device = match made {
+            Ok(row) => row.device,
+            Err(err) => {
+                ctx.warn(format!("{}: {}", one.name.trim(), err.message));
+                continue;
+            }
+        };
         if let Some(cell) = filled(&one.hangs_on)
             && let Some((Carrier::Device(above), port)) = hangs_on(&world, &[], &cell)
         {
@@ -1354,9 +1456,12 @@ fn take_in(
     // A box that was to come is there now.
     let settle = |camera: &mut Camera| {
         if let Some(on) = &mut camera.on_box
-            && let Some(id) = boxes.get(&on.device)
+            && on.device.starts_with(TO_COME)
         {
-            on.device.clone_from(id);
+            match boxes.get(&on.device) {
+                Some(id) => on.device.clone_from(id),
+                None => camera.on_box = None,
+            }
         }
     };
 
@@ -1516,6 +1621,22 @@ pub fn init(builder: &mut AppBuilder) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_name_that_goes_on_is_the_name_of_another_switch() {
+        for (cell, rest) in [
+            ("SW-B2", Some("")),
+            ("sw-b2 port 7", Some(" port 7")),
+            ("SW-B2: 7", Some(": 7")),
+            ("SW-B2.campus.example Gi1/0/7", Some(" Gi1/0/7")),
+            ("SW-B2-EAST", None),
+            ("SW-B2_7", None),
+            ("SW-B21", None),
+            ("SW-B", None),
+        ] {
+            assert_eq!(after_name(cell, "SW-B2"), rest, "{cell}");
+        }
+    }
+
     /// `İ` is longer when it is lowered, and a spreadsheet may hold any text.
     #[test]
     fn a_letter_that_grows_when_lowered_breaks_no_port() {
@@ -1532,14 +1653,27 @@ mod tests {
             (": 7", Some("7")),
             (" (7)", Some("7")),
             ("", None),
-            (" port", Some("port")),
+            (" port", None),
+            (" port uplink east", None),
+            (" ether5", Some("ether5")),
+            (" GigabitEthernet 1/0/7", Some("Gi1/0/7")),
+            (" / wan", Some("wan")),
         ] {
-            assert_eq!(port_in(text).as_deref(), port, "{text:?}");
+            assert_eq!(port_in(text).flatten().as_deref(), port, "{text:?}");
+        }
+        // No port at all: the name of the device went on.
+        for text in [" east", " east port 3", " (east wing)"] {
+            assert_eq!(port_in(text), None, "{text:?}");
         }
         assert_eq!(
             unknown_box("ATTIC-B port 3"),
             ("ATTIC-B".into(), Some("3".into()))
         );
         assert_eq!(unknown_box("Attic east"), ("Attic east".into(), None));
+        assert_eq!(
+            unknown_box("SW-9 Gi1/0/7"),
+            ("SW-9".into(), Some("Gi1/0/7".into()))
+        );
+        assert_eq!(unknown_box("SW-9 24p"), ("SW-9 24p".into(), None));
     }
 }

@@ -121,7 +121,7 @@ async fn two_boxes_in_a_chain_give_the_building_of_the_first_only_to_what_is_on_
         .find(|row| row["name"] == "SHED")
         .unwrap()["device_id"]
         .clone();
-    net.save(&camera, json!({"on_box": {"device": shed, "port": "2"}}))
+    net.save(&camera, json!({"on_box": {"box": shed, "port": "2"}}))
         .await;
     let place = net.row(&camera).await["where"].clone();
     assert_eq!(place["building"]["name"], "Shed");

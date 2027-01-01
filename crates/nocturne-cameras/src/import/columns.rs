@@ -223,6 +223,18 @@ fn named(heading: &str) -> Option<Field> {
         .iter()
         .find(|(_, words)| words.contains(&plain.as_str()))
         .map(|(field, _)| *field)
+        // `Camera password`, `Password (admin)`: whatever else it says, what
+        // stands below it must not be taken for a name or a note.
+        .or_else(|| {
+            plain
+                .split(' ')
+                .any(|word| {
+                    ["passw", "passcode", "pwd"]
+                        .iter()
+                        .any(|start| word.starts_with(start))
+                })
+                .then_some(Field::Password)
+        })
 }
 
 pub struct Recognised {
