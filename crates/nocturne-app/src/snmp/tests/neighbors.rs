@@ -210,7 +210,7 @@ async fn a_port_the_lldp_table_leaves_out_is_taken_from_the_makers_own() {
             .missing("neighbors")
             .await
             .to_string()
-            .contains("2 of its LLDP neighbours")
+            .contains("2 LLDP neighbours are listed without a word about the interface")
     );
 }
 

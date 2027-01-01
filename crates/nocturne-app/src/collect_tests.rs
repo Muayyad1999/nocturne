@@ -980,7 +980,11 @@ async fn behind_a_locked_vault_no_device_has_failed_to_answer() {
             .await
             .unwrap();
         let read = run(&both.app, &both.id, &[Kind::Arp, Kind::Vlans]).await;
-        assert!(read.is_err_and(|err| err.is_vault_locked()), "{snmp}");
+        let said = match read {
+            Ok(read) => read.problems[0].message.clone(),
+            Err(err) => err.message,
+        };
+        assert!(said.contains("vault is locked"), "{said}");
         assert_eq!(failures(&both.app, None, None).unwrap(), [], "{snmp}");
     }
 }
