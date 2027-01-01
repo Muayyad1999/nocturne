@@ -301,7 +301,7 @@ impl Element {
 }
 
 /// Its name and no more. What a device wrote into it may be a login; whoever
-/// wants to see all of it writes it out with [`write`] and knows why.
+/// wants to see all of it writes it out with [`write()`] and knows why.
 impl fmt::Debug for Element {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "<{}>", self.local)

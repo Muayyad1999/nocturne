@@ -17,7 +17,7 @@ pub struct Fault {
     /// The standard's codes from the outside in, without their prefixes:
     /// `Action/IncompleteConfiguration`. Empty when the device gave none.
     pub code: String,
-    /// The device's own reason, at most [`MAX_SAID`] signs of it.
+    /// The device's own reason, at most `MAX_SAID` signs of it.
     pub said: String,
 }
 
