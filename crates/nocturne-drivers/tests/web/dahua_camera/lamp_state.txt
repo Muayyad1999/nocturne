@@ -1,0 +1,7 @@
+source: HTTP API 3.35, 8.5.2
+mark: doc
+status: 200
+type: text/plain
+
+status.whitelight=on
+status.speaker=off

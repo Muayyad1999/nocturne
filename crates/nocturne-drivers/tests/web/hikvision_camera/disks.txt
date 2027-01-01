@@ -1,0 +1,17 @@
+source: Intelligent Security API (General Application), XML_hddList
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<hddList version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema" size="1">
+ <hdd>
+  <id>1</id>
+  <hddName>hdda</hddName>
+  <hddType>SATA</hddType>
+  <status>ok</status>
+  <capacity>61035</capacity>
+  <freeSpace>30517</freeSpace>
+  <property>RW</property>
+ </hdd>
+</hddList>

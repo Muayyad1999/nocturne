@@ -1,0 +1,18 @@
+source: LAPI for cameras and recorders, SyncModeInfo
+mark: doc
+status: 200
+type: application/json
+
+{
+ "Response": {
+  "ResponseURL": "/LAPI/V1.0/System/Time/SyncMode",
+  "CreatedID": -1,
+  "ResponseCode": 0,
+  "ResponseString": "Succeed",
+  "StatusCode": 0,
+  "StatusString": "Succeed",
+  "Data": {
+   "Mode": 3
+  }
+ }
+}

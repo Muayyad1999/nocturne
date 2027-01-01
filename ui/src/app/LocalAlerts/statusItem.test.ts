@@ -5,7 +5,7 @@ import { soundItem, type SoundItemInput } from './statusItem';
 
 /** The item in one state, without its icon, which every state has: the words are never a colour's alone. */
 function item(patch: Partial<SoundItemInput>) {
-  const shown = soundItem({ state: 'on', connected: true, reason: null, prefs: { muted_until: null }, quiet: [], ...patch });
+  const shown = soundItem({ state: 'on', desktop: false, connected: true, reason: null, prefs: { muted_until: null }, quiet: [], ...patch });
   if (!shown) return null;
   const { icon, ...words } = shown;
   expect(icon, words.label).toBeDefined();
@@ -37,6 +37,17 @@ describe("the sound item's words", () => {
       label: 'Sound waits for a click: this browser does not allow sound before a click here',
       tone: 'warn',
       detail: click,
+    });
+
+    // The desktop application is no browser to the person in front of it.
+    expect(item({ state: 'unavailable', desktop: true })).toEqual({
+      label: 'No sound in this window',
+      detail: 'This computer’s web view cannot play sound. Alerts are shown either way.',
+    });
+    expect(item({ state: 'waiting_for_click', reason: 'click', desktop: true })).toEqual({
+      label: 'Sound waits for a click',
+      tone: 'warn',
+      detail: 'This window can play sound only after you click or press a key in it. Alerts are shown either way.',
     });
 
     // Every channel is quiet: until the first of them ends. One of two is: sound is on, and the detail names it.

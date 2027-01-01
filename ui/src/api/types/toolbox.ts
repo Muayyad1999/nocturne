@@ -845,7 +845,7 @@ export interface PingParams extends TargetParams {
 }
 
 /** How the echo requests were actually sent. */
-export type PingMethod = 'icmp_datagram' | 'icmp_raw' | 'system_command';
+export type PingMethod = 'icmp_datagram' | 'icmp_raw' | 'icmp_helper' | 'system_command';
 
 export interface PingEcho {
   /** 1 for the first echo. */

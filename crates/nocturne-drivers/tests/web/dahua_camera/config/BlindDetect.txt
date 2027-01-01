@@ -1,0 +1,7 @@
+source: HTTP API 3.35, 4.9.8
+mark: doc
+status: 200
+type: text/plain
+
+table.BlindDetect[0].Enable=true
+table.BlindDetect[0].Level=3

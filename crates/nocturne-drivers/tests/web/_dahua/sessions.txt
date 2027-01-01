@@ -1,0 +1,10 @@
+source: HTTP API 3.35, 4.7.3
+mark: doc
+status: 200
+type: text/plain
+
+users[0].name=admin
+users[0].ip=192.0.2.7
+users[0].group=admin
+users[0].clienttype=web3.0
+users[0].logintime=2026-12-25 08:51:03

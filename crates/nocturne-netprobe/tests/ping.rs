@@ -1,13 +1,24 @@
-//! Loopback tests of the pinger with whatever method this machine allows, plus a forced run
-//! through the system `ping` program.
+//! Loopback tests of the pinger with whatever method this machine allows, of every way of sending
+//! against the others, and of an address nobody has.
 
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use nocturne_netprobe::ProbeError;
-use nocturne_netprobe::ping::{self, Method, PingEcho, PingOptions, Pinger};
+use nocturne_netprobe::ping::{self, EchoOptions, Method, PingEcho, PingOptions, Pinger};
 
 const LOCALHOST: &str = "127.0.0.1";
+/// 198.51.100.0/24 (TEST-NET-2) is never assigned; depending on the network an echo to it is
+/// dropped silently, or a router or this machine itself says that it cannot be delivered.
+const NOBODY: &str = "198.51.100.203";
+/// Every way of sending. One that this system does not have or this process may not use hands the
+/// echo on, down to the `ping` program, so whichever is asked for has to give the same answer.
+const WAYS: [Method; 4] = [
+    Method::IcmpHelper,
+    Method::IcmpDatagram,
+    Method::IcmpRaw,
+    Method::SystemCommand,
+];
 
 /// The timeout every single echo below is given.
 ///
@@ -425,4 +436,257 @@ async fn dropping_a_ping_in_flight_releases_everything() {
         .await
         .unwrap();
     assert_eq!(reply.bytes, 64);
+}
+
+#[tokio::test]
+async fn every_way_carries_every_size_in_both_families_and_tells_the_same() {
+    for target in [LOCALHOST, "::1"] {
+        if target == "::1" && !ipv6_available() {
+            eprintln!("skipping {target}: this machine has no IPv6");
+            continue;
+        }
+        let mut told = Vec::new();
+        for way in WAYS {
+            let pinger = Pinger::with_method(way);
+            // Nothing; what `ping.exe` sends by itself; what one packet of a usual network
+            // holds; and the most `ping.exe` can send.
+            for payload in [0usize, 32, 1472, 65_500] {
+                let Some(reply) = echo_or_skip(&pinger, target, payload).await else {
+                    break;
+                };
+                assert_eq!(reply.bytes, payload + 8, "{way:?}, {target}");
+                assert!(
+                    reply.rtt_ms >= 0.0 && reply.rtt_ms <= ECHO_TIMEOUT_MS,
+                    "{way:?}, {target}: {reply:?}"
+                );
+                told.push((way, payload, reply.ttl));
+            }
+        }
+        let Some((.., ttl)) = told.first() else {
+            continue;
+        };
+        assert!(
+            told.iter().all(|(.., other)| other == ttl),
+            "the time to live of the same machine's reply: {told:?}"
+        );
+        if target == LOCALHOST {
+            assert!(ttl.is_some_and(|ttl| ttl >= 32), "{ttl:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chosen_time_to_live_and_source_are_no_obstacle_on_the_way_to_this_machine() {
+    let options = EchoOptions {
+        timeout_ms: 2_000,
+        payload: 32,
+        // Enough: nobody is on the way.
+        ttl: Some(1),
+        source: Some(LOCALHOST.parse().unwrap()),
+    };
+    for way in WAYS {
+        let pinger = Pinger::with_method(way);
+        match pinger.echo(LOCALHOST.parse().unwrap(), &options).await {
+            Ok(reply) => assert_eq!(reply.bytes, 40, "{way:?}"),
+            Err(ProbeError::Unsupported(reason)) => eprintln!("skipping {way:?}: {reason}"),
+            Err(error) => panic!("{way:?}: {error}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_address_nobody_has_is_silent_after_its_time() {
+    const TIMEOUT: Duration = Duration::from_millis(700);
+    for way in WAYS {
+        let pinger = Pinger::with_method(way);
+        let started = Instant::now();
+        let result = pinger.ping_once(NOBODY.parse().unwrap(), TIMEOUT, 32).await;
+        let took = started.elapsed();
+        match result {
+            Err(ProbeError::Timeout) => {
+                assert!(took >= TIMEOUT, "{way:?} gave up after {took:?}");
+            }
+            Err(ProbeError::Unreachable(reason)) => eprintln!("{way:?}: {reason}"),
+            Err(ProbeError::Unsupported(reason)) => eprintln!("skipping {way:?}: {reason}"),
+            other => panic!("{way:?}: expected silence or a reason, got {other:?}"),
+        }
+        assert!(took < TIMEOUT + Duration::from_secs(5), "{way:?}: {took:?}");
+    }
+}
+
+#[tokio::test]
+async fn two_hundred_echoes_are_out_at_once() {
+    let pinger = Pinger::new();
+    if pinger.method() == Method::SystemCommand {
+        eprintln!("skipping: only the ping program can be used here, one process per echo");
+        return;
+    }
+    // Nobody answers, so each of them waits for its whole time: one after the other 200 seconds,
+    // as many at once as there may be `ping` programs six.
+    let started = Instant::now();
+    let mut echoes = tokio::task::JoinSet::new();
+    for index in 0..200u8 {
+        let pinger = pinger.clone();
+        let target = IpAddr::from([198, 51, 100, index]);
+        echoes.spawn(async move { pinger.ping_once(target, Duration::from_secs(1), 32).await });
+    }
+    let mut finished = 0;
+    while let Some(result) = echoes.join_next().await {
+        match result.unwrap() {
+            // The first of them is the address of the network, which some systems refuse.
+            Err(ProbeError::Timeout | ProbeError::Unreachable(_) | ProbeError::Permission(_)) => {
+                finished += 1
+            }
+            other => panic!("nobody has this address: {other:?}"),
+        }
+    }
+    let took = started.elapsed();
+    assert_eq!(finished, 200);
+    assert!(took < Duration::from_secs(4), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn five_hundred_echoes_to_this_machine_are_back_within_a_second() {
+    let pinger = Pinger::new();
+    if pinger.method() == Method::SystemCommand || cfg!(target_os = "macos") {
+        eprintln!("skipping: one process per echo, or a system that limits them itself");
+        return;
+    }
+    // A machine that is busy with other tests may take longer once; the claim is about the
+    // pinger, so the quickest of a few attempts counts.
+    let mut attempts = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        let mut echoes = tokio::task::JoinSet::new();
+        for _ in 0..500 {
+            let pinger = pinger.clone();
+            echoes.spawn(async move {
+                pinger
+                    .ping_once(LOCALHOST.parse().unwrap(), Duration::from_secs(1), 32)
+                    .await
+                    .is_ok()
+            });
+        }
+        let answered = echoes.join_all().await.into_iter().filter(|ok| *ok).count();
+        attempts.push((answered, started.elapsed()));
+        if answered == 500 && started.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+    }
+    panic!("{:?}: {attempts:?}", pinger.method());
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    const ALONE: &str = "NOCTURNE_NETPROBE_WITHOUT_PROGRAMS";
+
+    /// The thread, the process and the console window of a `ping.exe` for every echo are what
+    /// this is about, so the echo is sent where no program can be found.
+    #[test]
+    fn an_echo_starts_no_program() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "windows::an_echo_in_a_process_that_finds_no_program",
+                "--nocapture",
+            ])
+            .env("PATH", "")
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{said}");
+        assert!(said.contains("answered without a program"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn an_echo_in_a_process_that_finds_no_program() {
+        if std::env::var_os(ALONE).is_none() {
+            return;
+        }
+        // It cannot be found, and whoever has no other way is told so and what to look at.
+        let error = Pinger::with_method(Method::SystemCommand)
+            .ping_once(LOCALHOST.parse().unwrap(), ECHO_TIMEOUT, 32)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "not supported: this program may not send echo requests itself, and the system's \
+             `ping` program was not found. Look whether the System32 folder of Windows is in the \
+             PATH this program was started with and still holds ping.exe, or start this program \
+             as an administrator"
+        );
+
+        let pinger = Pinger::new();
+        assert_eq!(pinger.method(), Method::IcmpHelper);
+        for target in [LOCALHOST, "::1"] {
+            let reply = pinger
+                .ping_once(target.parse().unwrap(), ECHO_TIMEOUT, 32)
+                .await
+                .unwrap();
+            assert_eq!(reply.bytes, 40, "{target}");
+        }
+        eprintln!("answered without a program");
+    }
+
+    /// Windows counts its own waiting time in half seconds and may be up to two of them short,
+    /// depending on when it is asked.
+    #[tokio::test]
+    async fn windows_does_not_give_up_before_the_time_is_over() {
+        for way in [Method::IcmpHelper, Method::SystemCommand] {
+            let mut echoes = tokio::task::JoinSet::new();
+            for index in 0..24u32 {
+                let pinger = Pinger::with_method(way);
+                echoes.spawn(async move {
+                    // At any moment of a tick, with any rest of one.
+                    tokio::time::sleep(Duration::from_millis(u64::from(index) * 47)).await;
+                    let timeout = Duration::from_millis(300 + u64::from(index) * 31);
+                    let started = Instant::now();
+                    let result = pinger.ping_once(NOBODY.parse().unwrap(), timeout, 32).await;
+                    (timeout, started.elapsed(), result)
+                });
+            }
+            for (timeout, took, result) in echoes.join_all().await {
+                match result {
+                    Err(ProbeError::Timeout) => {
+                        assert!(took >= timeout, "{way:?}: {timeout:?}, {took:?}");
+                    }
+                    Err(ProbeError::Unreachable(reason)) => eprintln!("{way:?}: {reason}"),
+                    other => panic!("{way:?}: nobody has this address: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// Nobody could change these addresses into anything an echo can be sent to, and Windows
+    /// waits for an answer of some of them.
+    #[tokio::test]
+    async fn what_has_no_way_out_is_told_at_once_in_the_same_words() {
+        // Class E and the documentation's IPv6 network: no route on any machine, unless its
+        // administrator made one.
+        for target in ["240.0.0.1", "2001:db8::1"] {
+            let mut told = Vec::new();
+            for way in WAYS {
+                let started = Instant::now();
+                let error = Pinger::with_method(way)
+                    .ping_once(target.parse().unwrap(), Duration::from_secs(4), 32)
+                    .await
+                    .unwrap_err();
+                told.push((way, error.to_string(), started.elapsed()));
+            }
+            if told.iter().any(|(_, words, _)| words.contains("timed out")) {
+                eprintln!("skipping {target}: this machine has a route there: {told:?}");
+                continue;
+            }
+            for (way, words, took) in &told {
+                assert_eq!(
+                    words, "destination unreachable: the network is unreachable from this machine",
+                    "{way:?}, {target}"
+                );
+                assert!(*took < Duration::from_secs(4), "{way:?}: {took:?}");
+            }
+        }
+    }
 }

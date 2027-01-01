@@ -1,0 +1,13 @@
+source: Intelligent Security API (General Application), XML_userCheck
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<userCheck version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <statusValue>401</statusValue>
+ <statusString>Unauthorized</statusString>
+ <isActivated>true</isActivated>
+ <lockStatus>unlock</lockStatus>
+ <retryLoginTime>4</retryLoginTime>
+</userCheck>

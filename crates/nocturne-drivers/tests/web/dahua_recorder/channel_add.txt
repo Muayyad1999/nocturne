@@ -1,0 +1,6 @@
+source: HTTP API 3.35, 4.6.23
+mark: doc
+status: 200
+type: application/json
+
+{"group": [{"deviceID": "uuid:4848", "cameras": [{"uniqueChannel": 3, "failedCode": 0}]}]}
