@@ -851,7 +851,8 @@ async fn a_first_reading_that_read_nothing_is_done_again_at_the_next_start() {
         .await
         .unwrap();
     };
-    let reads = async |wanted: usize| {
+    // How each reading ended: one that read no device has failed.
+    let reads = async |wanted: [usize; 2]| {
         until_rpc(
             &app,
             Duration::from_secs(60),
@@ -860,7 +861,9 @@ async fn a_first_reading_that_read_nothing_is_done_again_at_the_next_start() {
             json!({"kind": "labs.first_read"}),
             |jobs| {
                 jobs.as_array().is_some_and(|jobs| {
-                    jobs.len() == wanted && jobs.iter().all(|job| job["state"] == "succeeded")
+                    let ended = |state: &str| jobs.iter().filter(|job| job["state"] == state);
+                    jobs.len() == wanted.iter().sum::<usize>()
+                        && ["failed", "succeeded"].map(|state| ended(state).count()) == wanted
                 })
             },
         )
@@ -870,12 +873,12 @@ async fn a_first_reading_that_read_nothing_is_done_again_at_the_next_start() {
     // Switched off, it answers nobody.
     power(false).await;
     app.rpc("labs.start", json!({"id": id})).await.unwrap();
-    reads(1).await;
+    reads([1, 0]).await;
     app.rpc("labs.stop", json!({"id": id})).await.unwrap();
 
     power(true).await;
     let started = app.rpc("labs.start", json!({"id": id})).await.unwrap();
-    reads(2).await;
+    reads([1, 1]).await;
     let copy = started["devices"]["SOUTH-CORE"].as_str().unwrap();
     assert!(
         collect::latest(&app, copy, Kind::Interfaces)
@@ -884,7 +887,7 @@ async fn a_first_reading_that_read_nothing_is_done_again_at_the_next_start() {
     );
     app.rpc("labs.stop", json!({"id": id})).await.unwrap();
     app.rpc("labs.start", json!({"id": id})).await.unwrap();
-    reads(2).await;
+    reads([1, 1]).await;
 }
 
 #[tokio::test]

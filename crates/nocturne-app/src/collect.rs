@@ -7,7 +7,7 @@
 //! the assistant) reads it back from here. The previous generation is kept so
 //! that "what changed since last time" can be answered.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use nocturne_drivers::collect::Collector;
@@ -69,7 +69,7 @@ impl Stored {
     pub fn typed<T: DeserializeOwned>(&self) -> Vec<T> {
         self.rows
             .iter()
-            .filter_map(|row| serde_json::from_value(row.clone()).ok())
+            .filter_map(|row| T::deserialize(row).ok())
             .collect()
     }
 }
@@ -174,6 +174,22 @@ pub fn previous(app: &App, device_id: &str, kind: Kind) -> AppResult<Option<Stor
 /// One kind across every device that has it.
 pub fn latest_all(app: &App, kind: Kind) -> AppResult<Vec<Stored>> {
     app.store().list(&collection(kind))
+}
+
+/// When each device's `kind` was read, by device id. Without the rows: the
+/// address tables of two hundred switches are hundreds of thousands of them,
+/// and most questions are only how old they are.
+pub fn read_at_all(app: &App, kind: Kind) -> AppResult<HashMap<String, i64>> {
+    #[derive(Deserialize)]
+    struct ReadAt {
+        device_id: String,
+        collected_at: i64,
+    }
+    let all: Vec<ReadAt> = app.store().list(&collection(kind))?;
+    Ok(all
+        .into_iter()
+        .map(|one| (one.device_id, one.collected_at))
+        .collect())
 }
 
 /// Drop everything collected from a device (when it is deleted).
@@ -550,7 +566,17 @@ mod tests {
             latest(app, &id, Kind::Interfaces).unwrap().unwrap().source,
             "snmp"
         );
-        assert_eq!(latest_all(app, Kind::Interfaces).unwrap().len(), 1);
+        let all = latest_all(app, Kind::Interfaces).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            read_at_all(app, Kind::Interfaces).unwrap(),
+            HashMap::from([(id.clone(), all[0].collected_at)])
+        );
+        assert_eq!(
+            read_at_all(app, Kind::MacTable).unwrap(),
+            HashMap::new(),
+            "what was never read has no time"
+        );
 
         let status = app
             .rpc("collect.status", json!({"id": "sw1"}))
