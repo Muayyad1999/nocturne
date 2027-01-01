@@ -1,0 +1,44 @@
+[
+ {
+  "name": "a station says it is as wide as it is set to",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "Some(assoc) => (\"up\", Some(assoc.channel), Some(assoc.width)),",
+  "new": "Some(assoc) => (\"up\", Some(assoc.channel), self.radio_settings(*radio).map(|s| s.width)),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "what was heard at a node that is gone is kept",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "        self.forget_listener(id);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the bar goes with the fault that brought it",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "            Fault::InterfaceErrors { .. } | Fault::Radar { .. } | Fault::ScanNeverEnds { .. } => {}",
+  "new": "            Fault::Radar { node, .. } => { if let Some(n) = self.nodes.get_mut(&node) { n.radar_bars.clear(); } }\n            Fault::InterfaceErrors { .. } | Fault::ScanNeverEnds { .. } => {}",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a new air is solved for links and not for searches",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                Look::Never => {}",
+  "new": "                Look::Never => { search.look_again_at = earlier(search.look_again_at, Some(since)); search.find = None; }",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a link between two stations of one root is called lost by the root's name of the station",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "        let Some((_, name)) = self.peer_side(root) else {\n            return;\n        };\n        self.with_node(station.0",
+  "new": "        let Some((_, name)) = self.peer_side(station) else {\n            return;\n        };\n        self.with_node(station.0",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan is not stopped when the line closes under another session",
+  "file": "crates/nocturne-netsim/src/device/cli/mod.rs",
+  "old": "            world.stop_job(self.node, proc);\n        }\n        if let Some(node)",
+  "new": "            if self.key == 0 { world.stop_job(self.node, proc); }\n        }\n        if let Some(node)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
