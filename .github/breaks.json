@@ -1,0 +1,1 @@
+[{"name": "every lost neighbour was meant", "file": "crates/nocturne-changes/src/verify.rs", "old": ".partition(|neighbor| switched_off.contains(&key(&neighbor.local_interface)))", "new": ".partition(|neighbor| !switched_off.is_empty() && !neighbor.device.is_empty())", "test": "cargo test -p nocturne-changes --lib -- verify::"}]
