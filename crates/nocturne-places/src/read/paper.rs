@@ -31,6 +31,13 @@ pub struct Paper {
     pub choices: Choices,
 }
 
+impl Paper {
+    /// How long it is, with what it was decoded from.
+    pub fn bytes(&self) -> usize {
+        self.text.len() + self.bytes.as_ref().map_or(0, |bytes| bytes.len())
+    }
+}
+
 impl std::fmt::Debug for Paper {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

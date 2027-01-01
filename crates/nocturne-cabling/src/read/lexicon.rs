@@ -833,11 +833,14 @@ pub fn place_name(text: &str) -> Option<PlaceName> {
             })
             .collect()
     };
-    let core = rest
+    let mut core = rest
         .iter()
         .map(|word| without_ordinal(&fold(word).key).to_owned())
         .collect::<Vec<_>>()
         .join("-");
+    if kind == P::Floor && is_below(text) {
+        core.insert(0, '-');
+    }
     Some(PlaceName {
         kind,
         core,
@@ -890,11 +893,30 @@ fn without_ordinal(word: &str) -> &str {
 /// What a name is compared by where no word in it says what it is: `2nd` is
 /// `2`, and `B-12` is `b-12`.
 pub fn core(text: &str) -> String {
-    text.split(|ch: char| !ch.is_alphanumeric())
+    let words = text
+        .split(|ch: char| !ch.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(|word| without_ordinal(&fold(word).key).to_owned())
         .collect::<Vec<_>>()
-        .join("-")
+        .join("-");
+    format!("{}{words}", if is_below(text) { "-" } else { "" })
+}
+
+/// `-1`, `Floor -2`: below the ground. Names are compared without their
+/// dashes, and this one is no dash: two floors would be one.
+pub fn is_below(text: &str) -> bool {
+    let mut before = ' ';
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if matches!(ch, '-' | '\u{2212}' | '\u{2013}')
+            && before.is_whitespace()
+            && chars.peek().is_some_and(|next| next.is_numeric())
+        {
+            return true;
+        }
+        before = ch;
+    }
+    false
 }
 
 /// Short forms that are written out in the name of a new place.

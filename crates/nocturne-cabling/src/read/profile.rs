@@ -20,6 +20,8 @@ pub(super) struct Profile {
     pub filled: usize,
     /// How many of them are not the same as another.
     pub distinct: usize,
+    /// The first text, where there is no other.
+    pub only: Option<String>,
     pub address: usize,
     pub mac: usize,
     /// Names of things there are.
@@ -43,6 +45,14 @@ pub(super) struct Profile {
     pub yes_no: usize,
     /// Letters, digits and signs mixed as nobody names a thing.
     pub password: usize,
+    /// Who logs in where nobody has a name of their own: `admin`.
+    pub user_name: usize,
+    /// `admin/hunter2`, `bob: hunter2`.
+    pub user_and_word: usize,
+    /// … with such a user name.
+    pub usual_user_and_word: usize,
+    /// How many ports a switch has, and hardly ever which building.
+    pub sure_ports: usize,
     /// Three to eight digits and nothing else.
     pub pin: usize,
     pub long: usize,
@@ -81,6 +91,9 @@ impl Profile {
             profile.look(names, text, number, key.keys());
         }
         profile.distinct = distinct.len();
+        profile.only = (distinct.len() == 1)
+            .then(|| distinct.into_iter().next())
+            .flatten();
         profile.counts_up = profile.filled >= 3 && steps + 1 == profile.filled;
         profile
     }
@@ -149,7 +162,18 @@ impl Profile {
             words <= 5 && thing_kind(text).is_some(),
         );
         add(&mut self.yes_no, yes_no(text).is_some());
+        add(
+            &mut self.sure_ports,
+            matches!(number, Some(8 | 16 | 24 | 28 | 48 | 52)),
+        );
         add(&mut self.password, is_like_a_password(text));
+        add(&mut self.user_name, is_a_usual_user(text));
+        let login = user_and_word(text);
+        add(&mut self.user_and_word, login.is_some());
+        add(
+            &mut self.usual_user_and_word,
+            login.is_some_and(|(user, _)| is_a_usual_user(user)),
+        );
         add(
             &mut self.pin,
             (3..=8).contains(&text.len())
@@ -300,6 +324,22 @@ pub(super) fn is_like_a_password(text: &str) -> bool {
     let is_mail =
         text.contains('@') && text.rsplit('@').next().is_some_and(|end| end.contains('.'));
     has_sign && sorts >= 2 && !is_mail
+}
+
+/// The names that a device comes with, or that everybody uses together.
+fn is_a_usual_user(text: &str) -> bool {
+    matches!(
+        text.trim().to_lowercase().as_str(),
+        "admin" | "administrator" | "root" | "user" | "ubnt" | "operator" | "viewer" | "guest"
+    )
+}
+
+/// `admin/hunter2`, `admin : hunter2`: who logs in, and with what.
+pub(super) fn user_and_word(text: &str) -> Option<(&str, &str)> {
+    let (user, word) = text.split_once(['/', ':', '|'])?;
+    let (user, word) = (user.trim(), word.trim());
+    let is_one_word = |text: &str| !text.is_empty() && !text.contains(char::is_whitespace);
+    (is_one_word(user) && is_one_word(word) && !word.starts_with('/')).then_some((user, word))
 }
 
 /// `SW-CORE Gi1/0/5`: a thing there is, and something after it.

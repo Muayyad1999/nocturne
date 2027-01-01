@@ -10,6 +10,7 @@
 
 mod around;
 mod asks;
+mod behind;
 pub mod bytes;
 pub mod cell;
 mod columns;
@@ -34,6 +35,7 @@ mod types;
 mod whole;
 
 pub use around::{Around, Device, Records};
+pub use behind::said_of_the_blank;
 pub use bytes::{Decoded, OTHERS, decode};
 pub use cell::Day;
 pub use role::{About, Plain, Role, SECRET_NAME};

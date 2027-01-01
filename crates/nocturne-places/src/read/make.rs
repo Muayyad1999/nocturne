@@ -238,11 +238,30 @@ fn hear(reading: &mut Reading, applied: Option<&Applied>) {
     reading.count();
 }
 
+/// What a list is compared with besides the records: the devices of the
+/// inventory with what they are found by. Two of these are only ever compared
+/// with each other.
+pub(super) fn inventory(base: &Picture) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    // They come in no order.
+    base.readings.devices().fold(0, |all: u64, seen| {
+        let mut one = DefaultHasher::new();
+        (&seen.id, &seen.name, &seen.address, &seen.model).hash(&mut one);
+        (&seen.serial, &seen.lab, seen.gone.is_some()).hash(&mut one);
+        for name in seen.names() {
+            name.text.hash(&mut one);
+        }
+        all.wrapping_add(one.finish())
+    })
+}
+
 /// Whether a list that was read a while ago still does the same.
 ///
-/// It was compared with the records of that moment. If somebody wrote
-/// something since, it is read again, silently: two windows with the same
-/// list would else write every thing of it twice.
+/// It was compared with the records and the inventory of that moment. If
+/// somebody wrote something since, or a device came to the inventory or was
+/// called otherwise, it is read again, silently: two windows with the same
+/// list would else write every thing of it twice, and a switch that was found
+/// in the meantime would stand there a second time as a box of its own.
 pub(crate) async fn does_the_same(
     app: &App,
     caller: &Caller,
@@ -256,7 +275,7 @@ pub(crate) async fn does_the_same(
     let Some(paper) = &sheet.paper else {
         return Ok(());
     };
-    if base.records.step == sheet.step {
+    if base.records.step == sheet.step && inventory(base) == sheet.inventory {
         return Ok(());
     }
     let reading = read_on(app, base, &caller.who, paper).await?;
@@ -267,8 +286,8 @@ pub(crate) async fn does_the_same(
         return Ok(());
     }
     Err(AppError::conflict(
-        "Something was written since this list was read, and the list would do something else \
-         now. Look at it again before you write.",
+        "Something was written since this list was read, or the inventory has changed, and the \
+         list would do something else now. Look at it again before you write.",
     ))
 }
 

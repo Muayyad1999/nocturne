@@ -15,7 +15,7 @@ use crate::rules::{clean_name, listing};
 use super::around::{Around, Near};
 use super::asks::{Asks, NEW, NONE};
 use super::cell::one_line;
-use super::lexicon::{self, core, place_name, word_for};
+use super::lexicon::{self, core, is_below, place_name, word_for};
 use super::profile::is_bare;
 use super::types::{Choices, Free, NewPlace, Question, Shared};
 
@@ -69,6 +69,9 @@ pub(super) struct NewOne {
 }
 
 type Memo = (Got<Spot>, Vec<String>);
+/// What a place is called, and whether that is below the ground, where a
+/// dash counts.
+type Called = (Option<Spot>, String, bool, Option<PlaceKind>);
 
 pub(super) struct Book<'a> {
     around: &'a Around<'a>,
@@ -80,7 +83,7 @@ pub(super) struct Book<'a> {
     new_at: HashMap<(Option<Spot>, PlaceKind, String), usize>,
     /// Places that are there, by what their names come down to.
     there: HashMap<(PlaceKind, String), Vec<Ref>>,
-    memo: HashMap<(Option<Spot>, String, Option<PlaceKind>), Memo>,
+    memo: HashMap<Called, Memo>,
     sites: Vec<Ref>,
 }
 
@@ -210,7 +213,7 @@ impl<'a> Book<'a> {
     ) -> Memo {
         let text = one_line(text);
         let text = text.trim_end_matches([':', ',']).trim();
-        let key = (parent.cloned(), fold(text).key, hint.kind);
+        let key = (parent.cloned(), fold(text).key, is_below(text), hint.kind);
         if let Some((got, asked)) = self.memo.get(&key) {
             for ask in asked {
                 asks.also(ask, n);
@@ -290,6 +293,7 @@ impl<'a> Book<'a> {
             .filter(|key| !key.is_empty())
             .flat_map(|key| self.near.called(key))
             .filter(|known| known.of.is(RefKind::Place))
+            .filter(|known| is_below(&known.text) == is_below(text))
             .collect();
         // One that is closed, or was called that once, only where no other is.
         for passes in [

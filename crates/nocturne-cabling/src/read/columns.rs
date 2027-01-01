@@ -12,13 +12,14 @@ use crate::model::{GearKind, PlaceKind};
 use crate::rules::{heading_is_secret, looks_like_a_secret};
 
 use super::around::Around;
+use super::asks::NONE;
 use super::cell::{Says, one_line, says};
 use super::grid::{Grid, Separator};
 use super::layout::Layout;
 use super::lexicon::{self, Sense, Senses, thing_kind};
 use super::profile::Profile;
 use super::role::{About, Plain, Role, SECRET_NAME};
-use super::types::{Because, Choices, Field, FieldKind, ReadColumn, count};
+use super::types::{Because, Choices, Field, FieldKind, Question, ReadColumn, count};
 
 pub(super) struct Column {
     pub heading: Option<String>,
@@ -30,6 +31,11 @@ pub(super) struct Column {
     pub secret: Option<String>,
     pub field: Option<Field>,
     pub note: Option<String>,
+    /// Its cells have a user name and a password in one.
+    pub has_logins: bool,
+    /// Numbers that say as little as `8` in every row: how many ports, or
+    /// which building. A person says.
+    pub either: Option<Question>,
     senses: Senses,
     profile: Profile,
 }
@@ -275,11 +281,15 @@ impl Columns {
                 secret: None,
                 field: None,
                 note: None,
+                has_logins: false,
+                either: None,
                 profile: Profile::of(around.records, cells()),
             };
+            column.has_logins = has_logins(&column);
             column.secret = is_secret(&column, cells());
             all.push(column);
         }
+        behind_a_user_name(&mut all);
         let mut columns = Columns {
             about: About::Things,
             all,
@@ -290,7 +300,7 @@ impl Columns {
         columns.about = choices
             .about
             .unwrap_or_else(|| columns.what_about(grid, layout, around));
-        columns.settle(around);
+        columns.settle(around, choices);
         columns.once_each(choices);
         columns
     }
@@ -532,7 +542,7 @@ impl Columns {
     }
 
     /// Give every column that has none its role in this list.
-    fn settle(&mut self, around: &Around<'_>) {
+    fn settle(&mut self, around: &Around<'_>, choices: &Choices) {
         let guesses = self.guesses();
         match self.about {
             About::Things => self.settle_things(&guesses),
@@ -545,7 +555,7 @@ impl Columns {
             About::Connect | About::Units | About::Rack => {}
         }
         self.own_fields(around);
-        self.settle_by_cells();
+        self.settle_by_cells(choices);
         self.not_known(&guesses);
     }
 
@@ -932,7 +942,7 @@ impl Columns {
         !self.is_settled(index) && column.profile.filled > 0 && !column.senses.sure
     }
 
-    fn settle_by_cells(&mut self) {
+    fn settle_by_cells(&mut self, choices: &Choices) {
         let open: Vec<usize> = (0..self.all.len())
             .filter(|index| self.is_silent(*index))
             .collect();
@@ -1009,7 +1019,7 @@ impl Columns {
             };
             self.give(index, plain, Because::Cells);
         }
-        self.names_and_the_rest(left);
+        self.names_and_the_rest(left, choices);
     }
 
     /// `admin` right before a password: one word in many rows, and nothing
@@ -1039,7 +1049,7 @@ impl Columns {
 
     /// … and then the names: those of things there are, else the first column
     /// with a different text in every row.
-    fn names_and_the_rest(&mut self, mut left: Vec<usize>) {
+    fn names_and_the_rest(&mut self, mut left: Vec<usize>, choices: &Choices) {
         // A list with one column is a list of names, whatever they look like.
         if let ([only], 1) = (left.as_slice(), self.all.len()) {
             self.give(*only, Plain::Name, Because::Cells);
@@ -1094,6 +1104,16 @@ impl Columns {
                 && has_place
             {
                 Plain::Ports
+            } else if !has_place && self.could_be_either(index) {
+                let (question, answer) = ports_or_building(index, profile, choices);
+                self.all[index].either = Some(question);
+                let (plain, because) = match answer.as_deref() {
+                    Some("ports") => (Plain::Ports, Because::You),
+                    Some("building") => (Plain::Building, Because::You),
+                    _ => (Plain::Leave, Because::Nothing),
+                };
+                self.give(index, plain, because);
+                continue;
             } else if !has_place
                 && !profile.counts_up
                 && (profile.mostly(profile.bare, 60) || !profile.mostly(profile.digit, 60))
@@ -1113,13 +1133,26 @@ impl Columns {
         }
     }
 
+    /// Whether a column without a heading has numbers that are as good as
+    /// nothing said: the same in every row, or only such as switches have
+    /// ports.
+    fn could_be_either(&self, index: usize) -> bool {
+        let profile = &self.all[index].profile;
+        let says_no_more =
+            self.all.len() >= 3 && profile.filled >= 2 && profile.mostly(profile.whole, 100);
+        self.all[index].heading.is_none()
+            && !self.has(Plain::Ports)
+            && (profile.mostly(profile.sure_ports, 100) || says_no_more && profile.distinct == 1)
+    }
+
     /// Say of the columns that are left out why, and what they could become.
     fn not_known(&mut self, guesses: &[Option<Guess>]) {
         for (index, guess) in guesses.iter().enumerate() {
             self.addresses_are_only_looked_for(index);
             let is_left = self.all[index].role == Role::LEAVE
                 && !matches!(self.all[index].because, Because::You | Because::Remembered)
-                && self.all[index].profile.filled > 0;
+                && self.all[index].profile.filled > 0
+                && self.all[index].either.is_none();
             if !is_left {
                 continue;
             }
@@ -1305,14 +1338,74 @@ fn of_kind(kind: PlaceKind) -> Plain {
     }
 }
 
+/// "The number of ports, or the building?", and what was answered.
+fn ports_or_building(
+    index: usize,
+    profile: &Profile,
+    choices: &Choices,
+) -> (Question, Option<String>) {
+    let ask = format!("number:{index}");
+    let text = match &profile.only {
+        Some(only) if profile.distinct == 1 && profile.filled > 1 => {
+            format!("{only} stands in every row: the number of ports, or the building?")
+        }
+        _ => format!(
+            "The numbers in column {}: how many ports, or which building?",
+            index + 1
+        ),
+    };
+    let question = Question::new(text)
+        .or("ports", "The number of ports")
+        .or("building", "The building")
+        .or(NONE, "Neither: leave it out")
+        .at(Some(count(index)));
+    let answer = choices.answers.get(&ask).cloned();
+    (question, answer)
+}
+
+/// Whether a column has `admin/hunter2` in it: under *Login*, *Access* or
+/// nothing at all.
+fn has_logins(column: &Column) -> bool {
+    let profile = &column.profile;
+    let is_about_it =
+        column.senses.has(Sense::Login) || column.heading.as_deref().is_some_and(heading_is_secret);
+    profile.mostly(profile.usual_user_and_word, 50)
+        || is_about_it && profile.mostly(profile.user_and_word, 50)
+}
+
+/// What stands behind a column of nothing but `admin` is the password, however
+/// plain a word it is: `Summer2024` would be a building else.
+fn behind_a_user_name(all: &mut [Column]) {
+    for at in 1..all.len() {
+        let [.., before, column] = &mut all[..=at] else {
+            continue;
+        };
+        let (user, own) = (&before.profile, &column.profile);
+        let is_something_else = own.place + own.thing + own.address + own.mac + own.path > 0
+            || own.mostly(own.yes_no, 50)
+            || own.mostly(own.thing_word, 50)
+            || own.mostly(own.long, 50);
+        if before.heading.is_none()
+            && column.heading.is_none()
+            && user.mostly(user.user_name, 90)
+            && own.filled > 0
+            && !is_something_else
+        {
+            column.secret.get_or_insert_with(|| "a password".to_owned());
+        }
+    }
+}
+
 /// Why a column is held back: by its heading, or by what is in it.
 fn is_secret<'t>(column: &Column, cells: impl Iterator<Item = &'t str>) -> Option<String> {
     let heading = column.heading.as_deref().unwrap_or_default();
-    if heading_is_secret(heading) && !column.senses.has(Sense::Login) {
-        return Some(
-            looks_like_a_secret(&format!("{heading}: 4711"))
-                .map_or_else(|| "a password or a code".to_owned(), str::to_owned),
-        );
+    if column.has_logins {
+        return Some("a user name and a password".into());
+    }
+    let named = looks_like_a_secret(&format!("{heading}: 4711"));
+    // *Login* is who, *Login / password* is both.
+    if heading_is_secret(heading) && (!column.senses.has(Sense::Login) || named.is_some()) {
+        return Some(named.map_or_else(|| "a password or a code".to_owned(), str::to_owned));
     }
     let profile = &column.profile;
     // Serial numbers look like passwords; under a heading that says what they

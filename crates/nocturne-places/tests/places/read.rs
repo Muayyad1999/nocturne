@@ -530,6 +530,56 @@ async fn the_same_list_in_two_windows_is_written_once() {
     world.get("UM-3").await;
 }
 
+#[tokio::test]
+async fn a_switch_that_is_found_while_its_list_waits_is_not_made_a_second_time() {
+    let world = World::new();
+    world.campus().await;
+    let reading = world.read("SW-77;Building B\n", json!({})).await;
+    assert_eq!(counts(&reading), is(&[("new", 1)]));
+    // The search of the network finds it, and no step of Places is written.
+    let id = world.device("SW-77").await;
+    let err = world
+        .refused(
+            "places.apply",
+            json!({"reading": {"id": reading["id"]}, "hash": reading["hash"]}),
+        )
+        .await;
+    assert_eq!(err.code, "conflict", "{err}");
+    let again = world.ask("places.read", json!({"id": reading["id"]})).await;
+    assert_eq!(counts(&again), is(&[("changed", 1)]));
+    world.write_reading(&again).await;
+    assert_eq!(world.path(&format!("gear:dev:{id}")).await, "Building B");
+    let all = world.ask("places.contents", json!({})).await;
+    assert_eq!(all["total"], 1, "{all}");
+}
+
+#[tokio::test]
+async fn what_was_said_of_the_blank_holds_for_the_next_list_from_the_phone() {
+    let world = World::new();
+    world.campus().await;
+    let blank = |reading: &Value| {
+        let all = reading["questions"].as_array().unwrap();
+        let of = |one: &&Value| one["ask"] == "behind the blank";
+        all.iter().find(of).cloned().unwrap_or_default()
+    };
+    let reading = world.read("UM-1 B\nUM-2 B\nUM-3 C\n", json!({})).await;
+    assert_eq!(counts(&reading), is(&[("ask", 3)]));
+    assert!(reading.get("hash").is_none(), "{reading}");
+    assert_eq!(blank(&reading)["count"], 3);
+    let said = json!({
+        "id": reading["id"],
+        "answers": {"behind the blank": "building"},
+    });
+    let answered = world.ask("places.read", said).await;
+    assert_eq!(counts(&answered), is(&[("new", 3)]));
+    world.write_reading(&answered).await;
+    assert_eq!(world.path("UM-3").await, "Building C");
+
+    let next = world.read("UM-4 C\nUM-5 C\n", json!({})).await;
+    assert_eq!(blank(&next)["taken"], "building");
+    assert_eq!(counts(&next), is(&[("new", 2)]));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_same_list_written_at_the_same_moment_is_written_once() {
     let world = World::new();

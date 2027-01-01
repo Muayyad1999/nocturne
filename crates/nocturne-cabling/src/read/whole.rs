@@ -1,6 +1,6 @@
 //! A text from its first byte to its rows.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::escape::csv_row;
 use crate::ident::Names;
@@ -8,9 +8,12 @@ use crate::op::Op;
 use crate::rules::{Code, Problem, looks_like_a_secret};
 
 use super::around::{Around, Near};
+use super::behind::Behind;
 use super::columns::Columns;
 use super::grid::{Grid, Line, MAX_COLUMNS, Separator, without_bullet};
-use super::layout::{Layout, Section, Skip, could_be_a_heading, is_a_place};
+use super::layout::{
+    Layout, Section, Skip, could_be_a_heading, has_a_column_a_place, is_a_place, two_tables,
+};
 use super::outline::{self, entries};
 use super::reader::{Item, Reader, Work, names_in, plain_row, shown};
 use super::role::{About, Plain};
@@ -35,6 +38,13 @@ fn read_all(
         && near.canonical(within).is_none()
     {
         return Err("There is no such place any more. Choose another one.".into());
+    }
+    if is_for_programs(text) {
+        return Err(
+            "This is written for programs (JSON, or the source of a web page) and no list. Open it \
+             where it comes from, mark the table there and copy it, or save it as CSV."
+                .into(),
+        );
     }
     let by_lines = matches!(
         choices.about,
@@ -63,6 +73,26 @@ fn read_all(
              SW-1, B."
                 .into(),
         );
+    }
+    if choices.about.is_none() && choices.header.is_none() && has_a_column_a_place(&grid) {
+        return Err(
+            "This text has a column for each place, with what is in it below. That cannot be read \
+             yet. Write one line for each thing and its place beside it: SW-1, Building B."
+                .into(),
+        );
+    }
+    if !by_lines
+        && choices.header.is_none()
+        && let Some((first, other)) = two_tables(&grid)
+    {
+        return Err(format!(
+            "There are two tables in this text: row {other} has other headings than row {first}. \
+             Send them one after the other."
+        ));
+    }
+    let behind = Behind::of(&grid, around, choices).filter(|_| !by_lines);
+    if behind.as_ref().is_some_and(Behind::is_a_building) {
+        super::behind::apart(&mut grid);
     }
     let corrected = correct(&mut grid, choices);
     let mut layout = if by_lines {
@@ -104,6 +134,12 @@ fn read_all(
         } else {
             reader.fill(line, *section, is_left)
         };
+        if let Some(behind) = behind.as_ref().filter(|_| !is_left) {
+            let make = || behind.question();
+            let answer = reader.asks.ask(&near, super::behind::ASK, n, make);
+            work.asked(None, super::behind::ASK);
+            work.waits |= answer.is_none();
+        }
         if is_left {
             if is_outline {
                 super::others::leave(&outline[i], &mut above);
@@ -209,6 +245,19 @@ fn read_all(
     };
     reading.count();
     Ok((reading, grid, layout))
+}
+
+/// `[{"name": "SW-1"}]` or `<table><tr>`: cut at its commas it would make the
+/// strangest buildings.
+fn is_for_programs(text: &str) -> bool {
+    let text = text.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{FEFF}');
+    let after = |sign: char| text.strip_prefix(sign).map(str::trim_start);
+    after('[').is_some_and(|rest| rest.starts_with(['{', '"']))
+        || after('{').is_some_and(|rest| rest.starts_with('"'))
+        || after('<').is_some_and(|rest| {
+            rest.starts_with(|ch: char| ch.is_ascii_alphabetic() || matches!(ch, '!' | '?'))
+                && text.contains("</")
+        })
 }
 
 /// `Switch: SW-1`, `Building: B`, `Ports: 8`, and then the next switch: the
@@ -538,29 +587,41 @@ fn needs_rows<'o>(
 /// A row that names what another one makes waits with it, and is stopped
 /// where that one is.
 fn hang_together(rows: &mut [ReadRow], makes: &HashMap<String, u32>) {
-    loop {
-        let status: HashMap<u32, RowStatus> = rows.iter().map(|row| (row.n, row.status)).collect();
-        let mut is_settled = true;
-        for row in rows.iter_mut().filter(|row| row.status.writes()) {
-            let missing: Vec<u32> = row
-                .rows
-                .iter()
-                .copied()
-                .filter(|n| status.get(n).is_none_or(|status| !status.writes()))
-                .collect();
-            let Some(first) = missing.first().copied() else {
-                continue;
-            };
-            is_settled = false;
-            if let Some(waits) = missing
-                .iter()
-                .find(|n| status.get(n) == Some(&RowStatus::Ask))
-            {
-                row.status = RowStatus::Ask;
-                row.say = format!("Waits for row {waits}");
-                row.writes_nothing();
-                continue;
-            }
+    // Whom a row takes along, so that a long chain is gone through once and
+    // not once for each of its rows.
+    let mut hang_on: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (at, row) in rows.iter().enumerate() {
+        for n in &row.rows {
+            hang_on.entry(*n).or_default().push(at);
+        }
+    }
+    let mut status: HashMap<u32, RowStatus> = rows.iter().map(|row| (row.n, row.status)).collect();
+    let is_missing_row = |status: &HashMap<u32, RowStatus>, n: &u32| {
+        status.get(n).is_none_or(|status| !status.writes())
+    };
+    let mut open: VecDeque<usize> = (0..rows.len()).collect();
+    while let Some(at) = open.pop_front() {
+        let row = &mut rows[at];
+        if !row.status.writes() {
+            continue;
+        }
+        let missing: Vec<u32> = row
+            .rows
+            .iter()
+            .copied()
+            .filter(|n| is_missing_row(&status, n))
+            .collect();
+        let Some(first) = missing.first().copied() else {
+            continue;
+        };
+        if let Some(waits) = missing
+            .iter()
+            .find(|n| status.get(n) == Some(&RowStatus::Ask))
+        {
+            row.status = RowStatus::Ask;
+            row.say = format!("Waits for row {waits}");
+            row.writes_nothing();
+        } else {
             let is_missing = |op: &Op| {
                 needs_rows(std::iter::once(op), makes, row.n)
                     .iter()
@@ -573,16 +634,15 @@ fn hang_together(rows: &mut [ReadRow], makes: &HashMap<String, u32>) {
                 row.after.retain(|op| !is_missing(op));
                 row.rows = needs_rows(row.ops.iter().chain(&row.after), makes, row.n);
                 row.say = format!("{}, without its cable: row {first} is not written", row.say);
-            } else {
-                row.status = RowStatus::Stopped;
-                row.say.clone_from(&why);
-                row.problems.push(Problem::new(Code::NotFound, why));
-                row.writes_nothing();
+                continue;
             }
+            row.status = RowStatus::Stopped;
+            row.say.clone_from(&why);
+            row.problems.push(Problem::new(Code::NotFound, why));
+            row.writes_nothing();
         }
-        if is_settled {
-            break;
-        }
+        status.insert(row.n, row.status);
+        open.extend(hang_on.get(&row.n).into_iter().flatten());
     }
 }
 

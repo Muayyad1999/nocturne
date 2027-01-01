@@ -1,0 +1,4 @@
+Hi Jo, here are the switches:
+SW-1 Building B
+SW-2 in Building C
+ATTIC-B 10.0.0.9 Building C

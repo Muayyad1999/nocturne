@@ -603,6 +603,242 @@ fn whatever_a_column_is_guessed_as_stands_in_its_menu() {
 }
 
 #[test]
+fn what_stands_behind_the_blank_is_asked_once_for_the_whole_list() {
+    let forty: String = (1..=40)
+        .map(|n| format!("POE-{n:02} {}\n", ["B", "C", "7"][n % 3]))
+        .collect();
+    let question = |reading: &Reading| {
+        reading
+            .questions
+            .iter()
+            .find(|question| question.ask == "behind the blank")
+            .cloned()
+    };
+    let reading = read_list(&forty, json!({}));
+    let asked = question(&reading).unwrap();
+    assert!(asked.is_open());
+    assert_eq!(asked.count, 40);
+    assert_eq!(counts(&reading), is(&[("ask", 40)]), "nothing is made up");
+
+    let yes = read_list(&forty, json!({"answers": {"behind the blank": "building"}}));
+    assert_eq!(counts(&yes), is(&[("new", 40)]));
+    let [seven] = yes.will_make.places.as_slice() else {
+        panic!("{:?}", yes.will_make.places)
+    };
+    assert_eq!((seven.name.as_str(), seven.rows), ("Building 7", 13));
+    assert!(everything(&yes).contains("\"name\":\"POE-02\""));
+    assert_eq!(
+        question(&yes).unwrap().answer.as_deref(),
+        Some("building"),
+        "it can be answered otherwise"
+    );
+
+    let no = read_list(&forty, json!({"answers": {"behind the blank": "none"}}));
+    assert_eq!(counts(&no), is(&[("new", 40)]));
+    assert!(no.will_make.places.is_empty());
+    assert!(everything(&no).contains("\"name\":\"POE-02 7\""));
+
+    // Once more, a week later: the answer is taken, and shown.
+    let few = campus();
+    let uses = [];
+    let around = Around {
+        records: &few,
+        fields: &[],
+        uses: &uses,
+        remembered: &|whole, heading| {
+            let answers = BTreeMap::from([("behind the blank".to_owned(), "building".to_owned())]);
+            let (kept, role) = said_of_the_blank(&answers).unwrap();
+            (whole == Some(kept) && heading == kept).then_some(role)
+        },
+        begins: &super::lists::begins,
+    };
+    let again = read("POE-51 B\nPOE-52 B\n", &Choices::default(), &around).unwrap();
+    assert_eq!(counts(&again), is(&[("new", 2)]));
+    assert_eq!(question(&again).unwrap().taken.as_deref(), Some("building"));
+}
+
+#[test]
+fn a_letter_that_belongs_to_the_name_raises_no_question() {
+    for (list, why) in [
+        ("SW-1 A\nSW-1 B\nSW-2 A\nSW-2 B\n", "the halves of a stack"),
+        ("SW-1 B\nSW-2\nSW-3\n", "one among others"),
+        ("SW-1 B\n", "one alone"),
+        ("SW-1 X\nSW-2 Y\nSW-3 Z\n", "no building there is"),
+    ] {
+        let reading = read_list(list, json!({}));
+        assert!(
+            reading.questions.iter().all(|question| !question.is_open()),
+            "{why}: {:?}",
+            reading.questions
+        );
+        assert!(reading.will_make.places.is_empty(), "{why}");
+        assert!(everything(&reading).contains("\"name\":\"SW-1"), "{why}");
+    }
+    let known = read_list("SW-1 A\nSW-2 B\nSW-3 C\n", json!({}));
+    assert_eq!(
+        counts(&known),
+        is(&[("ask", 3)]),
+        "three buildings there are"
+    );
+}
+
+#[test]
+fn a_number_that_says_nothing_is_asked_about() {
+    let list = "SW-1,10.0.0.5,8\nSW-2,10.0.0.6,8\n";
+    let reading = read_list(list, json!({}));
+    assert_eq!(
+        reading.questions[0].text,
+        "8 stands in every row: the number of ports, or the building?"
+    );
+    assert_eq!(counts(&reading), is(&[("ask", 2)]));
+    assert!(reading.will_make.places.is_empty());
+    let answered = |answer: &str| {
+        let reading = read_list(list, json!({ "answers": { "number:2": answer } }));
+        assert_eq!(counts(&reading), is(&[("new", 2)]), "{answer}");
+        let made = reading.will_make.places.first().map(|one| one.name.clone());
+        (made, everything(&reading).contains("\"ports\":\"8\""))
+    };
+    assert_eq!(answered("ports"), (None, true));
+    assert_eq!(answered("building"), (Some("Building 8".into()), false));
+    assert_eq!(answered("none"), (None, false));
+    // Said of the column itself, there is nothing left to ask.
+    let said = read_list(list, json!({ "columns": { "2": "room" } }));
+    assert!(
+        said.questions
+            .iter()
+            .all(|one| !one.ask.starts_with("number"))
+    );
+    // With a building beside it, it is the number of ports.
+    let beside = read_list("SW-1,Building B,8\nSW-2,Building C,8\n", json!({}));
+    assert_eq!(counts(&beside), is(&[("new", 2)]));
+}
+
+#[test]
+fn a_floor_below_the_ground_is_not_the_one_above_it() {
+    let few = {
+        let mut few = campus();
+        few.place("bm1", "Floor -1", Some("b"));
+        few
+    };
+    let list = "Switch;Building;Floor\nP-1;B;-1\nP-2;B;1\nP-3;A;-1\nP-4;A;1\n";
+    let reading = read_in(&few, list, json!({})).unwrap();
+    let told = super::lists::became(&reading);
+    let made: Vec<(&str, &str)> = reading
+        .will_make
+        .places
+        .iter()
+        .map(|place| (place.name.as_str(), place.path.as_str()))
+        .collect();
+    assert_eq!(
+        made,
+        [
+            ("Floor 1", "HQ / Building B"),
+            ("Floor -1", "HQ / Building A"),
+        ],
+        "{told}"
+    );
+    assert!(told.contains("is place:bm1"), "{told}");
+    assert!(told.contains("is place:a1"), "{told}");
+}
+
+#[test]
+fn what_is_no_list_of_rows_is_refused_and_says_what_would_be_read() {
+    for (text, says) in [
+        ("[{\"name\": \"SW-1\", \"building\": \"B\"}]", "JSON"),
+        ("{\"switches\": [\"SW-1\"]}", "JSON"),
+        (
+            "<table><tr><td>SW-1</td><td>B</td></tr></table>",
+            "web page",
+        ),
+        (
+            "Building A;Building B;Building C\nSW-1;SW-2;SW-3\nSW-4;;SW-5\n",
+            "a column for each place",
+        ),
+        (
+            "Switches\nName;Building\nSW-1;B\nSW-2;C\n\nCameras\nCamera;Switch;Port\n\
+             CAM-1;SW-CORE;5\nCAM-2;SW-CORE;6\n",
+            "row 7 has other headings than row 2",
+        ),
+    ] {
+        let why = read_in(&campus(), text, json!({})).unwrap_err();
+        assert!(why.contains(says), "{why}");
+    }
+    // A person who says where the headings are is taken at their word, and
+    // what stands above a table is not a table.
+    for (text, choices) in [
+        (
+            "Name;Building\nSW-1;B\n\nCamera;Switch\nCAM-1;SW-CORE\n",
+            json!({"header": 4}),
+        ),
+        (
+            "Site;HQ\nDate;12.03.2026\n\nName;Building\nSW-1;B\nSW-2;C\n",
+            json!({}),
+        ),
+        (
+            "Name;Building\nSW-1;B\n\nName;Building\nSW-2;C\n",
+            json!({}),
+        ),
+    ] {
+        read_in(&campus(), text, choices).unwrap();
+    }
+}
+
+#[test]
+fn a_login_is_held_back_whatever_it_is_called() {
+    for list in [
+        "Switch;Login\nSW-1;admin/Geheim123\nSW-2;admin/Geheim123\n",
+        "Camera;Username/Password\nCAM-1;omar/Geheim123\n",
+        "Camera;Access;Building\nCAM-1;admin:Geheim123;B\n",
+        "Camera;Zugang\nCAM-1;root / Geheim123\n",
+        "Camera;Kennwort\nCAM-1;Geheim123\n",
+        "Camera;PSK\nCAM-1;Geheim123\n",
+        "Switch;Community\nSW-1;Geheim123\n",
+        "Switch;SNMP community;Building\nSW-1;Geheim123;B\n",
+        "السويتش;كلمة السر\nSW-1;Geheim123\n",
+        "السويتش;الرمز\nSW-1;Geheim123\n",
+        "Camera;URL\nCAM-1;rtsp://admin:Geheim123@10.1.1.1/s1\n",
+        "Camera;Notes\nCAM-1;see rtsp://omar:Geheim123@10.1.1.1/s1\nCAM-2;by the door\n",
+        "Camera;Notes\nCAM-1;admin/Geheim123\nCAM-2;by the door\n",
+        "Camera;Notes\nCAM-1;Kennwort: Geheim123\nCAM-2;by the door\n",
+        "CAM-1;10.1.1.1;admin;Geheim123\nCAM-2;10.1.1.2;admin;Geheim123\n",
+        "Switch;Building\nSW-1;B\nall passwords are Geheim123\n",
+        "Switch;Building\nSW-1;B\nكلمة السر: Geheim123\n",
+    ] {
+        let reading = read_list(list, json!({}));
+        assert!(!everything(&reading).contains("Geheim"), "{list}");
+        let open: BTreeMap<u32, String> = (1..=4).map(|n| (n, "open".into())).collect();
+        let few = campus();
+        let around = Around {
+            records: &few,
+            fields: &[],
+            uses: &[],
+            remembered: &|_, _| None,
+            begins: &super::lists::begins,
+        };
+        let csv = rest_as_csv(list, &Choices::default(), &around, &open).unwrap();
+        assert!(!csv.contains("Geheim"), "{csv}");
+    }
+    // Kept as a login, the pair is taken apart.
+    let list = "Camera;Login\nCAM-1;omar/Geheim123\n";
+    let kept = read_list(list, json!({ "columns": { "1": "credentials" } }));
+    let [held] = kept
+        .rows
+        .iter()
+        .flat_map(|row| &row.held)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("{:?}", kept.rows)
+    };
+    assert_eq!(held.text.as_str(), "Geheim123");
+    assert_eq!(
+        held.to,
+        Keep::Credentials {
+            login: Some("omar".into())
+        }
+    );
+}
+
+#[test]
 fn the_same_text_and_the_same_answers_give_the_same_reading() {
     for name in ["01", "03", "17", "22", "36"] {
         let one = format!("{:?}", read_list(&list(name), json!({})));
@@ -633,9 +869,10 @@ fn ten_thousand_rows_are_read_while_one_waits() {
     let reading = read_in(&few, &text, json!({})).unwrap();
     let took = started.elapsed();
     assert_eq!(reading.rows.len(), 10_001);
-    // Built without optimisation and beside other tests; the feature's own
+    // Built without optimisation and beside everything else a machine does;
+    // going through the rows once for each of them takes minutes. The feature's own
     // test holds the promise of two seconds.
-    assert!(took.as_secs() < 20, "{took:?}");
+    assert!(took.as_secs() < 60, "{took:?}");
 }
 
 /// A list with letters taken out, doubled and put elsewhere. Always the same

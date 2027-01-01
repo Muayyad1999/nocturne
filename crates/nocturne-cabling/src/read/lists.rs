@@ -310,6 +310,7 @@ fn said_with(name: &str) -> Value {
     match &name[..2] {
         "35" => json!({ "as": "units", "in": "place:r1" }),
         "36" => json!({ "as": "connect" }),
+        "53" => json!({ "answers": { "behind the blank": "building" } }),
         _ => json!({}),
     }
 }

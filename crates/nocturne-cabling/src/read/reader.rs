@@ -357,6 +357,13 @@ impl<'a> Reader<'a> {
             }
             work.cells.push(cell);
             let Some(value) = value else { continue };
+            if let Some(question) = &self.columns.all[column].either {
+                let ask = format!("number:{column}");
+                let make = || question.clone();
+                let answer = self.asks.ask(self.near, &ask, work.n, make);
+                work.asked(Some(at), &ask);
+                work.waits |= answer.is_none();
+            }
             let role = self.role(column).clone();
             self.take(&mut work, at, index, role, value);
         }
@@ -435,7 +442,9 @@ impl<'a> Reader<'a> {
                 return;
             }
         }
-        let headless = self.layout.header.is_none()
+        // A heading over a single column says nothing about what else stands in
+        // its lines: `Switches:`, and below it `SW-1 Building B`.
+        let headless = (self.layout.header.is_none() || self.grid.columns == 1)
             && !self.choices.columns.contains_key(&column)
             && self.columns.about == About::Things;
         if headless && self.take_apart(work, at, column, &role, &value) {
@@ -818,11 +827,21 @@ impl<'a> Reader<'a> {
             .filter(|login| !login.is_empty());
         for (column, _, text) in std::mem::take(&mut work.secrets) {
             let role = self.role(column as usize);
+            // `admin/hunter2` is who and with what, and only the second is the
+            // password.
+            let pair = Some(&text)
+                .filter(|_| {
+                    role.is(Plain::Credentials) && self.columns.all[column as usize].has_logins
+                })
+                .and_then(|text| super::profile::user_and_word(text))
+                .map(|(user, word)| (user.to_owned(), word.to_owned()));
+            let (login, text) = match pair {
+                Some((user, word)) => (Some(user), word),
+                None => (login.clone(), text),
+            };
             let to = match role {
                 Role::Vault(name) => Keep::Vault(name.clone()),
-                Role::Plain(Plain::Credentials) => Keep::Credentials {
-                    login: login.clone(),
-                },
+                Role::Plain(Plain::Credentials) => Keep::Credentials { login },
                 // A column of remarks with a secret in one of them, which
                 // somebody wants in the vault.
                 Role::Plain(Plain::Leave) => continue,

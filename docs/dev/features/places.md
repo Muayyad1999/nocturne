@@ -137,12 +137,14 @@ a heading need no question at all. The fields are in
 * **The list is sent once.** After that the `id` and what changed: `columns`,
   `answers`, `cells`, `kinds`, `leave`, `take`. Every answer is read anew
   against the records of that moment. It waits an hour, in memory only
-  (`places.readings`), and belongs to whoever pasted it.
+  (`places.readings`), and belongs to whoever pasted it: ten of one person,
+  256 MB of all together.
 * **Never twice.** A row finds its thing by code, inventory name, serial, asset
   number, then name within its place; empty fields are filled, what differs is
   shown and stays unless `take` says otherwise. If somebody wrote something
-  since the list was read, it is read again before it is written, and refused
-  with `conflict` where it would do something else.
+  since the list was read, or the inventory has changed, it is read again
+  before it is written, and refused with `conflict` where it would do something
+  else.
 * **No password as text.** A column or a cell that looks like one is left out,
   or goes to the vault or to Credentials when a person says so. It is in no
   answer, error, event, step or file on the disk.

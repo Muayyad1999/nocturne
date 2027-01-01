@@ -24,8 +24,13 @@ use crate::read::{Line, Paper};
 
 /// How long a text that was read waits to be written.
 pub const KEPT_MS: i64 = 3_600_000;
-/// How many wait at once. The oldest goes first.
-const AT_MOST: usize = 50;
+/// How many lists of one person wait at once. The oldest of their own goes
+/// first: nobody can push out what somebody else has not finished.
+const OF_ONE: usize = 10;
+/// What all lists together may take, in bytes: 256 MB. Ten thousand rows come
+/// to less than twenty. Beyond it the person whose lists take the most gives
+/// up their oldest.
+const TOGETHER: usize = 256 * 1024 * 1024;
 
 /// One row of a text, and what it would do.
 #[derive(Clone, Debug, Default)]
@@ -57,6 +62,8 @@ pub struct Sheet {
     pub step: i64,
     /// Rows the door stopped.
     pub without: HashSet<u32>,
+    /// What the inventory said then ([`crate::read::does_the_same`]).
+    pub inventory: u64,
     /// What the list of those that wait says of it.
     pub line: Option<Line>,
 }
@@ -69,6 +76,24 @@ pub(crate) struct Items {
 }
 
 impl Sheet {
+    /// What it takes in memory, near enough to be counted.
+    fn weight(&self) -> usize {
+        let ops = |ops: &[Op]| std::mem::size_of_val(ops);
+        let rows: usize = self
+            .rows
+            .values()
+            .map(|row| {
+                size_of::<SheetRow>()
+                    + ops(&row.ops)
+                    + ops(&row.after)
+                    + row.quote.as_ref().map_or(0, String::len)
+            })
+            .sum();
+        // The words stand in the text, and once more in what is made of it.
+        let words = self.paper.as_ref().map_or(0, |paper| paper.bytes()) * 2;
+        rows + self.shared.len() * size_of::<Shared>() + words
+    }
+
     /// The rows of a reading that write something, but for those in `without`.
     pub fn of(reading: &Reading, without: &HashSet<u32>) -> Sheet {
         let rows = reading
@@ -177,11 +202,50 @@ struct Kept {
     at: i64,
     until: i64,
     step: Option<i64>,
+    weight: usize,
     sheet: Arc<Sheet>,
 }
 
 #[derive(Default)]
 pub struct Shelf(Mutex<HashMap<String, Kept>>);
+
+/// Let lists go until the rest may stay. Never `new`, which is being looked
+/// at: a list that somebody has just pasted is not gone at once.
+fn make_room(shelf: &mut HashMap<String, Kept>, new: &str, together: usize) {
+    let oldest_of = |shelf: &HashMap<String, Kept>, who: &str| {
+        shelf
+            .iter()
+            .filter(|(id, kept)| kept.of == who && *id != new)
+            .min_by_key(|(id, kept)| (kept.until, (*id).clone()))
+            .map(|(id, _)| id.clone())
+    };
+    let Some(who) = shelf.get(new).map(|kept| kept.of.clone()) else {
+        return;
+    };
+    while shelf.values().filter(|kept| kept.of == who).count() > OF_ONE {
+        let Some(oldest) = oldest_of(shelf, &who) else {
+            break;
+        };
+        shelf.remove(&oldest);
+    }
+    while shelf.values().map(|kept| kept.weight).sum::<usize>() > together {
+        let mut of_each: BTreeMap<&str, usize> = BTreeMap::new();
+        for (id, kept) in &*shelf {
+            // Whoever has nothing but the new one has nothing to give.
+            if id != new {
+                *of_each.entry(&kept.of).or_insert(0) += kept.weight;
+            }
+        }
+        if let Some(own) = of_each.get_mut(who.as_str()) {
+            *own += shelf.get(new).map_or(0, |kept| kept.weight);
+        }
+        let most = of_each.into_iter().max_by_key(|(_, weight)| *weight);
+        let Some(oldest) = most.and_then(|(who, _)| oldest_of(shelf, who)) else {
+            break;
+        };
+        shelf.remove(&oldest);
+    }
+}
 
 /// The rows of a reading that a person changed or left out.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -208,25 +272,17 @@ impl Shelf {
         let now = now_ms();
         let mut shelf = self.0.lock();
         shelf.retain(|_, kept| kept.until > now);
-        while shelf.len() >= AT_MOST {
-            let Some(oldest) = shelf
-                .iter()
-                .min_by_key(|(_, kept)| kept.until)
-                .map(|(id, _)| id.clone())
-            else {
-                break;
-            };
-            shelf.remove(&oldest);
-        }
         let until = now + KEPT_MS;
         let kept = Kept {
             of: who.id.clone(),
             at: now,
             until,
             step: None,
+            weight: sheet.weight(),
             sheet: Arc::new(sheet),
         };
         shelf.insert(id.clone(), kept);
+        make_room(&mut shelf, &id, TOGETHER);
         (id, until)
     }
 
@@ -238,9 +294,12 @@ impl Shelf {
             .get_mut(id)
             .filter(|kept| kept.of == who.id)
             .ok_or_else(gone)?;
+        kept.weight = sheet.weight();
         kept.sheet = Arc::new(sheet);
         kept.until = now_ms() + KEPT_MS;
-        Ok(kept.until)
+        let until = kept.until;
+        make_room(&mut shelf, id, TOGETHER);
+        Ok(until)
     }
 
     pub fn get(&self, who: &Who, id: &str) -> AppResult<Waiting> {
@@ -350,15 +409,57 @@ mod tests {
     }
 
     #[test]
-    fn a_shelf_that_is_full_lets_the_oldest_go() {
+    fn a_shelf_that_is_full_lets_the_oldest_of_the_same_person_go() {
         let shelf = Shelf::default();
-        let ana = who("ana");
+        let (ana, ben) = (who("ana"), who("ben"));
+        let (of_ben, _) = shelf.keep(&ben, Sheet::default());
+        shelf.age(1_000);
         let (first, _) = shelf.keep(&ana, Sheet::default());
         shelf.age(1_000);
-        for _ in 0..AT_MOST {
+        for _ in 0..OF_ONE {
             shelf.keep(&ana, Sheet::default());
         }
         assert!(shelf.get(&ana, &first).is_err());
-        assert_eq!(shelf.waiting(&ana).len(), AT_MOST);
+        assert_eq!(shelf.waiting(&ana).len(), OF_ONE);
+        assert!(shelf.get(&ben, &of_ben).is_ok(), "older, and not hers");
+    }
+
+    #[test]
+    fn whoever_takes_the_most_room_gives_up_their_oldest() {
+        let kept = |of: &str, until: i64, weight: usize| Kept {
+            of: of.into(),
+            at: 0,
+            until,
+            step: None,
+            weight,
+            sheet: Arc::default(),
+        };
+        let names = |shelf: &HashMap<String, Kept>| {
+            let mut all: Vec<String> = shelf.keys().cloned().collect();
+            all.sort();
+            all.join(" ")
+        };
+        let mut shelf = HashMap::from([
+            ("a1".to_owned(), kept("ana", 3, 30)),
+            ("a2".to_owned(), kept("ana", 4, 30)),
+            ("b1".to_owned(), kept("ben", 1, 20)),
+            ("b2".to_owned(), kept("ben", 5, 20)),
+        ]);
+        make_room(&mut shelf, "b2", 100);
+        assert_eq!(names(&shelf), "a1 a2 b1 b2", "there is room");
+        make_room(&mut shelf, "b2", 75);
+        assert_eq!(names(&shelf), "a2 b1 b2");
+        make_room(&mut shelf, "b2", 35);
+        assert_eq!(names(&shelf), "b2", "what was just pasted stays");
+        make_room(&mut shelf, "b2", 5);
+        assert_eq!(names(&shelf), "b2");
+    }
+
+    #[test]
+    fn a_list_weighs_more_with_every_row() {
+        let mut sheet = Sheet::default();
+        let empty = sheet.weight();
+        sheet.rows.insert(1, SheetRow::default());
+        assert!(sheet.weight() > empty);
     }
 }

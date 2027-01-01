@@ -100,7 +100,7 @@ impl Grid {
                 MAX_BYTES / (1024 * 1024)
             ));
         }
-        let mut text = plain_lines(text);
+        let mut text = without_stamps(&plain_lines(text)).replace('\u{2212}', "-");
         if matches!(wanted, None | Some(Separator::Comma)) && parts_with_arabic_commas(&text) {
             text = text.replace('،', ",");
         }
@@ -216,7 +216,13 @@ fn guess(text: &str) -> Separator {
         (Separator::Comma, ',', 60),
     ] {
         if share(&|line| parts_with(line, letter)) >= least {
-            return separator;
+            // `Building B: SW-1, SW-2, SW-3`: what is in it stands behind the
+            // sign, and the commas are between the switches.
+            let holds = |sign| share(&|line| names_what_holds(line, sign, letter)) >= 60;
+            return [Separator::Arrow, Separator::Equals, Separator::Colon]
+                .into_iter()
+                .find(|sign| holds(*sign))
+                .unwrap_or(separator);
         }
     }
     for separator in [
@@ -237,6 +243,51 @@ fn guess(text: &str) -> Separator {
         }
     }
     Separator::Line
+}
+
+/// Whether the name of a place and a sign stand before the first letter that
+/// parts cells.
+fn names_what_holds(line: &str, sign: Separator, letter: char) -> bool {
+    let line = without_bullet(line.trim());
+    let head = &line[..line.find(letter).unwrap_or(line.len())];
+    first_gap(head, sign).is_some_and(|(at, _)| {
+        super::lexicon::place_name(&head[..at]).is_some_and(|name| !name.core.is_empty())
+    })
+}
+
+/// What a chat puts in front of a message when it is copied, who wrote it and
+/// when: `[14:22, 01/03/2026] Omar: ` and `01/03/2026, 14:22 - Omar: `.
+fn without_stamps(text: &str) -> String {
+    if !text.contains("] ") && !text.contains(" - ") {
+        return text.to_owned();
+    }
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| behind_a_stamp(line).unwrap_or(line))
+        .collect();
+    lines.join("\n")
+}
+
+fn behind_a_stamp(line: &str) -> Option<&str> {
+    let begin =
+        line.trim_start_matches(|ch: char| ch.is_whitespace() || crate::ident::is_invisible(ch));
+    let (stamp, rest) = match begin.strip_prefix('[') {
+        Some(inside) => inside.split_once("] ")?,
+        None => begin.split_once(" - ")?,
+    };
+    let digits = |text: &str| text.chars().filter(|ch| ch.is_numeric()).count();
+    // A day and a time of day, and nothing else but `PM`.
+    let is_a_stamp = stamp.chars().count() <= 30
+        && stamp.contains(':')
+        && stamp.contains([',', ' ', '،'])
+        && stamp.contains(['/', '.', '-'])
+        && digits(stamp) >= 6
+        && stamp.chars().filter(|ch| ch.is_alphabetic()).count() <= 4;
+    if !is_a_stamp {
+        return None;
+    }
+    let (who, said) = rest.split_once(": ")?;
+    (who.chars().count() <= 60).then(|| said.trim_start())
 }
 
 /// Whether a letter parts cells in this line: outside quotation marks, and

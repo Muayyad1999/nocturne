@@ -403,8 +403,13 @@ A reading is its own person's, is kept for an hour in memory, and each
 are not written or have something open, for *Go on*. `places.read.rest {id,
 leave?}` is the CSV of what is not written, with what is open in its last
 column; it can be pasted again. If somebody wrote something since a list was
-read, it is read again before it is written, and refused with `conflict` if it
-would do something else by now: one list in two windows is written once.
+read, or a device came to the inventory or is called otherwise there, it is
+read again before it is written, and refused with `conflict` if it would do
+something else by now: one list in two windows is written once, and a switch
+found in the meantime is not made a second time. Ten lists of one person wait
+at once, and all lists together take 256 MB at most: the eleventh list pushes
+out the oldest of the same person, and where memory is short, whoever's lists
+take the most give up their oldest.
 
 * **Ports**: `1-24`, `24-1`, `1-47/2`, `odd 1-24`, `1,3,7-12`, `Gi1/0/[1-24]`,
   with `rear`; labels `A-[101-124]`. A bare number is the one printed on the
@@ -432,13 +437,29 @@ would do something else by now: one list in two windows is written once.
   address or a MAC address and the place behind it; an address by which nothing
   is found is said to be one, and is not written. One thing in several lines
   (`Switch: SW-1`, below it `Building: B`) is refused until D10, in words that
-  say which shape is read. 48 lists and what becomes of each are kept in
+  say which shape is read; so are two tables with different headings in one
+  text, a column for each building with its switches below, JSON and the source
+  of a web page. `Building B: SW-1, SW-2` is a place and what it holds. What a
+  chat puts in front of a line (day, time, who) is taken off. A floor `-1` is
+  never floor 1. 56 lists and what becomes of each are kept in
   `crates/nocturne-cabling/fixtures/lists`. From D10 on a workbook is read
   whole: each sheet is a table, a sheet named like a place is the place of its
   rows, a merged cell counts for every row it covers, and a front drawn in
   cells (a row of numbers, names above or below it) is read as ports.
+* **Two things are asked because nothing in the text can say them.** `POE-01 B`,
+  `POE-02 B`, `POE-03 C`, as somebody types forty switches into a phone: where
+  every line but a title has one blank with a letter or a number behind it, and
+  that comes again in the list or is a building there is, one question (`behind
+  the blank`) asks whether it is the building; the answer is remembered for the
+  next such list, as what is said of columns is. A single such line among others
+  is a name, and so are `SW-1 A`, `SW-1 B`. And a column without a heading in
+  which the same number stands in every row, or only such as switches have
+  ports (8, 16, 24, 48), and with no place beside it (`number:<column>`): how
+  many ports, or which building.
 * **A column that looks like a secret is never taken as text**, by its heading
-  (password, PIN, code, key, community) or by its cells. `offers` has what can
+  (password, PIN, code, key, community, and their Arabic, German, French and
+  Spanish words) or by its cells; `admin/…`, an address with a login in it
+  (`rtsp://user:…@`) and whatever stands behind a column of `admin` count too. `offers` has what can
   become of it: `vault:<name>`, a code kept with its place or thing,
   `credentials`, a login of Nocturne (with the right `logins`, once people sign
   in), or `leave`, which is what happens when nobody chooses. A note or a field

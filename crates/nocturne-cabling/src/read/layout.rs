@@ -171,6 +171,20 @@ impl Layout {
                 places > 0 && places * 2 >= cells().count()
             })
             .collect();
+        // Where the building is merged over its switches, a switch stands alone
+        // in its row, and the last one is as little a remark as the others.
+        let is_usual: Vec<bool> = (0..grid.columns)
+            .map(|column| {
+                let wide = || {
+                    lines[first..]
+                        .iter()
+                        .filter(|line| line.filled().count() > 1)
+                };
+                let filled = wide().filter(|line| line.cell(column).is_some()).count();
+                filled > 0 && filled * 10 >= wide().count() * 8
+            })
+            .collect();
+        let mut stood_alone = vec![false; grid.columns];
         let mut section = None;
         if !has_places.contains(&true)
             && let Some(above) = self.place_above(lines, names, first)
@@ -209,10 +223,13 @@ impl Layout {
                     continue;
                 }
                 let is_sentence = text.split_whitespace().count() >= 4;
-                if i > last_wide && (is_sentence || column > 0 || text.starts_with('*')) {
+                let is_a_remark = is_sentence || !is_usual[column] || text.starts_with('*');
+                let is_like_others = column > 0 && stood_alone[column];
+                if i > last_wide && !is_like_others && is_a_remark {
                     self.skipped.push((i, Skip::Foot));
                     continue;
                 }
+                stood_alone[column] = true;
             }
             self.rows.push((i, section));
         }
@@ -386,6 +403,56 @@ pub(super) fn could_be_a_heading(cell: &str) -> bool {
         .char_indices()
         .filter(|(at, ch)| *at == 0 || ch.is_whitespace())
         .any(|(at, _)| is_which(cell[at..].trim_start()))
+}
+
+/// The rows with the headings of two tables, one below the other, that have
+/// not the same: the first would be taken for a title, or the second for more
+/// rows of the first.
+pub(super) fn two_tables(grid: &Grid) -> Option<(u32, u32)> {
+    let lines = &grid.lines;
+    let mut first: Option<&Line> = None;
+    let mut has_rows = false;
+    for (at, line) in lines.iter().enumerate() {
+        let width = line.filled().count();
+        if width < 2 {
+            continue;
+        }
+        let is_header = at + 1 < lines.len()
+            && line
+                .filled()
+                .all(|(_, cell)| could_be_a_heading(cell) && lexicon::senses(cell).sure);
+        // A new table begins behind a gap, or below its own title.
+        let begins = at
+            .checked_sub(1)
+            .map(|above| &lines[above])
+            .is_none_or(|above| above.n + 1 < line.n || above.filled().count() == 1);
+        match first {
+            _ if !is_header => has_rows = first.is_some(),
+            None => first = Some(line),
+            Some(first) if has_rows && begins && !are_the_same(first, line) => {
+                return Some((first.n, line.n));
+            }
+            Some(_) => {}
+        }
+    }
+    None
+}
+
+/// `Building A`, `Building B`, `Building C` beside each other, and below each
+/// what is in it.
+pub(super) fn has_a_column_a_place(grid: &Grid) -> bool {
+    let is_named = |cell: &str| place_name(cell).is_some_and(|name| !name.core.is_empty());
+    let Some((first, rest)) = grid.lines.split_first() else {
+        return false;
+    };
+    let below = || rest.iter().flat_map(Line::filled);
+    let places = below().filter(|(_, cell)| is_named(cell)).count();
+    first.filled().count() >= 2
+        && first.filled().all(|(_, cell)| is_named(cell))
+        && places * 5 <= below().count()
+        && first
+            .filled()
+            .all(|(column, _)| rest.iter().any(|line| line.cell(column).is_some()))
 }
 
 fn find_header(grid: &Grid) -> Option<usize> {

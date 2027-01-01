@@ -20,7 +20,8 @@ use std::sync::Arc;
 use nocturne_app::{App, AppBuilder, AppResult};
 use nocturne_cabling::op::Right;
 use nocturne_cabling::read::{
-    About, Choices, OTHERS, Plain, ReadRow, Reading, RowStatus, rest_as_csv, signature,
+    About, Choices, OTHERS, Plain, ReadRow, Reading, RowStatus, Signature, rest_as_csv,
+    said_of_the_blank, signature,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -227,6 +228,7 @@ async fn read(app: &App, caller: &Caller, mut params: Map<String, Value>) -> App
     let sheet = Sheet {
         paper: Some(paper.clone()),
         step: base.records.step,
+        inventory: make::inventory(&base),
         line: Some(Line::of(&paper, &reading)),
         ..sheet
     };
@@ -439,6 +441,17 @@ pub(crate) fn was_written(app: &App, caller: &Caller, sheet: &Sheet) {
     let Some(paper) = sheet.paper.as_deref() else {
         return;
     };
+    if let Some((heading, role)) = said_of_the_blank(&paper.choices.answers) {
+        // Such a list has no headings, so it stands for all of its kind.
+        let signature = Signature {
+            whole: heading.to_owned(),
+            headings: vec![heading.to_owned()],
+        };
+        let chosen = BTreeMap::from([(0, role)]);
+        if let Err(err) = remember::keep(app, &caller.who, &signature, &chosen) {
+            tracing::warn!("what was said of the blank in a list was not kept: {err}");
+        }
+    }
     if paper.choices.columns.is_empty() {
         return;
     }
