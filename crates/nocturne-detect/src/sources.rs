@@ -135,7 +135,7 @@ pub struct Change {
 pub struct ChangeDevice {
     pub device_id: String,
     /// `pending`, `applying`, `applied`, `failed`, `rolled_back`,
-    /// `rollback_failed`, `skipped` or `guard_fired`; absent before an apply.
+    /// `rollback_failed`, `skipped`, `guard_fired` or `left_as_is`; absent before an apply.
     pub state: Option<String>,
     pub protected_hits: u64,
 }

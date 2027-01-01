@@ -594,8 +594,8 @@ pub fn register(builder: &mut AppBuilder) {
                         let hide = Hider::for_profiles(&app, std::slice::from_ref(&plan.profile));
                         let hits = hide.hits(&plan.protected_hits);
                         return Err(AppError::forbidden(format!(
-                            "this change touches protected resources on `{name}` ({}). To approve it, type the device's name exactly: `{name}`.",
-                            crate::protect::subjects(&hits)
+                            "this change {}. To approve it, type the device's name exactly: `{name}`.",
+                            crate::protect::why_confirm(&hits, &name)
                         ))
                         .with_details(json!({
                             "device_id": target.device_id,

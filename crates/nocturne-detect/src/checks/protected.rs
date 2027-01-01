@@ -69,7 +69,7 @@ fn open_around(window: &Window, at: i64, slack_ms: i64) -> bool {
 fn touched(state: Option<&str>) -> bool {
     matches!(
         state,
-        Some("applied" | "rolled_back" | "rollback_failed" | "guard_fired")
+        Some("applied" | "rolled_back" | "rollback_failed" | "guard_fired" | "left_as_is")
     )
 }
 
@@ -259,7 +259,13 @@ mod tests {
 
     #[test]
     fn only_a_device_the_pipeline_sent_something_to_was_touched() {
-        for state in ["applied", "rolled_back", "rollback_failed", "guard_fired"] {
+        for state in [
+            "applied",
+            "rolled_back",
+            "rollback_failed",
+            "guard_fired",
+            "left_as_is",
+        ] {
             assert!(touched(Some(state)), "{state}");
         }
         for state in ["pending", "skipped", "applying", "failed"] {

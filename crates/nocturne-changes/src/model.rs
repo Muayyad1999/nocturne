@@ -164,6 +164,10 @@ pub struct Plan {
     pub predicted_sha256: String,
     /// The dead-man switch that will be armed, if any.
     pub guard: Option<GuardPlan>,
+    /// Set where Nocturne sends nothing by itself if the change goes wrong
+    /// half-way: why, and what a person can do instead (the words of the
+    /// device type). Empty: a failed change is undone.
+    pub no_way_back: String,
     /// sha256 over device, commands, rollback, base_sha256 and options.
     pub plan_hash: String,
     pub planned_at: i64,
@@ -335,6 +339,10 @@ pub struct TargetResult {
     pub error: Option<String>,
     pub before_version_id: Option<i64>,
     pub after_version_id: Option<i64>,
+    /// What the device showed of its configuration before and after, as read,
+    /// where there was no prediction to hold it against. `None`: predicted,
+    /// or the configuration was not read afterwards. The values are hidden.
+    pub difference: Option<TextDiff>,
     pub verification: Vec<Check>,
     /// The session transcript, with the values in it hidden.
     pub transcript: String,
@@ -358,6 +366,10 @@ pub enum TargetState {
     Skipped,
     /// The device could not be reached again and its dead-man switch will fire.
     GuardFired,
+    /// The change did not go through, part or all of it is on the device (or
+    /// may be: the result says which), and nothing was sent to undo it,
+    /// because on this device type Nocturne cannot work out how.
+    LeftAsIs,
 }
 
 impl TargetState {
@@ -371,6 +383,7 @@ impl TargetState {
             TargetState::RollbackFailed => "rollback_failed",
             TargetState::Skipped => "skipped",
             TargetState::GuardFired => "guard_fired",
+            TargetState::LeftAsIs => "left_as_is",
         }
     }
 }

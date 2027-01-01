@@ -20,12 +20,16 @@ use nocturne_app::connect::Cli;
 use nocturne_drivers::hier::{ConfigTree, Syntax};
 use nocturne_drivers::ifname;
 use nocturne_drivers::model::{Direction, Interface, Kind, Neighbor, QosClass, Route};
+use nocturne_drivers::profile::ConfigSpec;
 use regex::Regex;
 use std::sync::LazyLock;
 
 use crate::compare;
 use crate::model::{Check, Intent, Plan, Verify};
 use crate::redact::Hider;
+
+/// The name of the check of the running configuration.
+pub const CONFIGURATION: &str = "configuration";
 
 /// What the device looked like before the change.
 #[derive(Clone, Debug, Default)]
@@ -98,23 +102,9 @@ fn shut_down_by(plan: &Plan, syntax: Syntax) -> BTreeSet<String> {
         .collect()
 }
 
-/// The configuration a device must equal after the change, when the change
-/// says so in as many words: an exact intended configuration (a restore, an
-/// undo). Anything else only says what to send.
-pub fn exact_configuration(intent: &Intent) -> Option<String> {
-    match intent {
-        Intent::Intended {
-            config,
-            exact: true,
-        } => Some(config.clone()),
-        _ => None,
-    }
-}
-
 /// Run every check the options ask for. `before` is the configuration the
 /// drift check confirmed the plan was computed against, `after` is the one
-/// the device shows now (both already fetched by the caller). `exact` is
-/// [`exact_configuration`] of the change's intent.
+/// the device shows now (both already fetched by the caller).
 ///
 /// A check's detail is kept in the change, published and logged: every one
 /// of them leaves here through `hide`, whatever it quotes — configuration
@@ -124,18 +114,20 @@ pub async fn run_checks(
     app: &App,
     cli: &mut Cli,
     plan: &Plan,
-    exact: Option<&str>,
+    intent: &Intent,
     verify: &Verify,
     baseline: &Baseline,
     before: &str,
     after: &str,
-    syntax: Syntax,
     hide: &Hider,
 ) -> Vec<Check> {
+    let platform = cli.platform.clone();
+    let config = &platform.profile.config;
+    let syntax = config.syntax;
     let mut checks = Vec::new();
 
     if verify.config {
-        checks.push(config_check(plan, exact, before, after, syntax, hide));
+        checks.push(config_check(plan, intent, config, before, after, hide));
     }
     if let Some(check) = qos_check(app, cli, plan, before, syntax).await {
         checks.push(check);
@@ -170,6 +162,7 @@ pub async fn run_checks(
             baseline,
             now.as_ref(),
             &shut_down_by(plan, syntax),
+            plan.predicted_sha256.is_empty(),
         ));
     }
     if verify.routes {
@@ -185,65 +178,88 @@ pub async fn run_checks(
 /// it would be?
 fn config_check(
     plan: &Plan,
-    exact: Option<&str>,
+    intent: &Intent,
+    config: &ConfigSpec,
     before: &str,
     after: &str,
-    syntax: Syntax,
     hide: &Hider,
 ) -> Check {
+    let syntax = config.syntax;
+    let check = |ok: bool, detail: String| Check {
+        name: CONFIGURATION.into(),
+        ok,
+        detail,
+        not_run: false,
+    };
     if plan.predicted_sha256.is_empty() {
         // On a grammar the engine cannot apply commands to (RouterOS, Junos
         // `set`) nothing predicts what the lines do. A change that names the
-        // configuration the device must end up with is checked against that
-        // instead: an undo there used to be held to the configuration from
-        // before, and it still is.
-        if let Some(wanted) = exact {
+        // configuration the device must end up with (a restore, an undo) is
+        // checked against that instead: an undo there used to be held to the
+        // configuration from before, and it still is.
+        if let Intent::Intended {
+            config: wanted,
+            exact: true,
+        } = intent
+        {
             let differences = compare::differences_of(wanted, after, syntax);
-            return if differences.is_empty() {
-                Check {
-                    name: "configuration".into(),
-                    ok: true,
-                    detail: "the running configuration is exactly the intended configuration (the result of the commands could not be predicted, so the device was compared with that)".into(),
-                    not_run: false,
-                }
-            } else {
-                Check {
-                    name: "configuration".into(),
-                    ok: false,
-                    detail: format!(
+            let order = config.order_differs(wanted, after);
+            return if !differences.is_empty() {
+                check(
+                    false,
+                    format!(
                         "the running configuration is not the intended configuration — {}",
                         differences.describe(6, hide)
                     ),
-                    not_run: false,
-                }
+                )
+            } else if !order.is_empty() {
+                check(
+                    false,
+                    format!(
+                        "the running configuration has the lines of the intended configuration in another order: {}",
+                        order
+                            .iter()
+                            .map(|start| format!("`{start}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+            } else {
+                check(true, "the running configuration is exactly the intended configuration (the result of the commands could not be predicted, so the device was compared with that)".into())
             };
         }
+        // Nothing to hold the device against is no fault of the change: the
+        // device took the lines, and what it shows for them is on record.
         return Check {
-            name: "configuration".into(),
-            ok: false,
-            detail: "the result of this change could not be predicted, so the configuration cannot be checked against it".into(),
-            not_run: false,
+            not_run: true,
+            ..check(
+                true,
+                format!(
+                    "not checked against a prediction: the lines were accepted one by one, and {}",
+                    if before == after {
+                        "the configuration reads the same as before them"
+                    } else {
+                        "what is different in the configuration is shown with this record"
+                    }
+                ),
+            )
         };
     }
     let (predicted, _) = crate::plan::predict(before, &plan.commands, syntax);
     let differences = compare::differences(&predicted, &ConfigTree::parse(after, syntax));
     if differences.is_empty() {
-        Check {
-            name: "configuration".into(),
-            ok: true,
-            detail: "the running configuration is exactly what the plan predicted".into(),
-            not_run: false,
-        }
+        check(
+            true,
+            "the running configuration is exactly what the plan predicted".into(),
+        )
     } else {
-        Check {
-            name: "configuration".into(),
-            ok: false,
-            detail: format!(
+        check(
+            false,
+            format!(
                 "the running configuration is not what the plan predicted — {}",
                 differences.describe(6, hide)
             ),
-            not_run: false,
-        }
+        )
     }
 }
 
@@ -588,6 +604,7 @@ fn interface_check(
     baseline: &Baseline,
     now: Option<&collect::Snapshot>,
     expected_down: &BTreeSet<String>,
+    unpredicted: bool,
 ) -> Check {
     let name = "interfaces".to_string();
     let (Some(before), Some(after)) = (
@@ -601,16 +618,17 @@ fn interface_check(
             not_run: true,
         };
     };
-    let state_now: std::collections::HashMap<String, Option<bool>> = after
+    let state_now: std::collections::HashMap<String, &Interface> = after
         .iter()
         .map(|interface| {
             (
                 ifname::long(&interface.name).to_ascii_lowercase(),
-                interface.oper_up,
+                interface,
             )
         })
         .collect();
     let mut down: Vec<String> = Vec::new();
+    let mut disabled: Vec<String> = Vec::new();
     for interface in before
         .iter()
         .filter(|interface| interface.oper_up == Some(true))
@@ -619,7 +637,19 @@ fn interface_check(
         if expected_down.contains(&key) {
             continue;
         }
-        if state_now.get(&key) == Some(&Some(false)) {
+        let Some(now) = state_now.get(&key) else {
+            continue;
+        };
+        if now.oper_up != Some(false) {
+            continue;
+        }
+        // Where nothing predicts what the lines do, nothing says which
+        // interfaces they switch off either. The device does: one that was
+        // switched on a moment ago and is switched off now did not go down by
+        // itself.
+        if unpredicted && interface.admin_up == Some(true) && now.admin_up == Some(false) {
+            disabled.push(interface.name.clone());
+        } else {
             down.push(interface.name.clone());
         }
     }
@@ -627,11 +657,18 @@ fn interface_check(
         Check {
             name,
             ok: true,
-            detail: match expected_down.len() {
-                0 => "every interface that was up is still up".into(),
-                shut => format!(
-                    "every interface that was up is still up (apart from the {shut} this change shuts down)"
-                ),
+            detail: if disabled.is_empty() {
+                match expected_down.len() {
+                    0 => "every interface that was up is still up".into(),
+                    shut => format!(
+                        "every interface that was up is still up (apart from the {shut} this change shuts down)"
+                    ),
+                }
+            } else {
+                format!(
+                    "every interface that was up is still up, apart from what was switched off during this change: {}",
+                    disabled.join(", ")
+                )
             },
             not_run: false,
         }
@@ -790,26 +827,46 @@ mod tests {
         }
     }
 
+    fn typed() -> Intent {
+        Intent::Lines { lines: Vec::new() }
+    }
+
+    fn routeros() -> ConfigSpec {
+        ConfigSpec {
+            syntax: Syntax::Routeros,
+            ordered: vec!["^/ip firewall filter add\\b".into()],
+            ..ConfigSpec::default()
+        }
+    }
+
     #[test]
     fn what_nothing_predicts_is_checked_against_the_configuration_the_change_names() {
         let hide = Hider::for_patterns(&[]);
+        let intended = |config: &str, exact: bool| Intent::Intended {
+            config: config.into(),
+            exact,
+        };
         let wanted = "/interface bridge add name=bridge\n/ip dns static add name=printer.lab address=10.0.0.40\n";
         let plan = unpredicted();
+        let held_to = |intent: &Intent, after: &str| {
+            config_check(&plan, intent, &routeros(), BEFORE, after, &hide)
+        };
 
         // The order a device prints its lines in is not a difference.
         let reached = "/ip dns static add name=printer.lab address=10.0.0.40\n/interface bridge add name=bridge\n";
-        let check = config_check(
-            &plan,
-            Some(wanted),
-            BEFORE,
-            reached,
-            Syntax::Routeros,
-            &hide,
-        );
-        assert!(check.ok, "{}", check.detail);
+        let check = held_to(&intended(wanted, true), reached);
+        assert!(check.ok && !check.not_run, "{}", check.detail);
+
+        // Unless it is a list the device goes through from the top.
+        let rules = "/ip firewall filter add action=accept chain=input\n/ip firewall filter add action=drop chain=input\n";
+        let swapped = "/ip firewall filter add action=drop chain=input\n/ip firewall filter add action=accept chain=input\n";
+        assert!(held_to(&intended(rules, true), rules).ok);
+        let check = held_to(&intended(rules, true), swapped);
+        assert!(!check.ok);
+        assert!(check.detail.contains("another order"), "{}", check.detail);
 
         let missed = "/interface bridge add name=bridge\n/ip dns static add name=other.lab address=10.0.0.9\n";
-        let check = config_check(&plan, Some(wanted), BEFORE, missed, Syntax::Routeros, &hide);
+        let check = held_to(&intended(wanted, true), missed);
         assert!(!check.ok);
         assert!(
             check.detail.contains("printer.lab") && check.detail.contains("other.lab"),
@@ -817,14 +874,69 @@ mod tests {
             check.detail
         );
 
-        // A change that only says what to send still cannot be checked.
-        let check = config_check(&plan, None, BEFORE, reached, Syntax::Routeros, &hide);
-        assert!(!check.ok);
+        // A change that only says what to send (or what must be there, among
+        // whatever else is) has nothing to be held to. That is no failure, and
+        // it is not a check that passed either.
+        for intent in [typed(), intended(wanted, false)] {
+            let check = held_to(&intent, reached);
+            assert!(check.ok && check.not_run, "{check:?}");
+            assert!(
+                check.detail.starts_with("not checked against a prediction"),
+                "{}",
+                check.detail
+            );
+        }
         assert!(
-            check.detail.contains("could not be predicted"),
+            held_to(&typed(), BEFORE)
+                .detail
+                .contains("reads the same as before"),
+        );
+    }
+
+    #[test]
+    fn an_interface_switched_off_by_lines_nobody_can_predict_is_meant_to_be_down() {
+        let interface = |name: &str, admin: bool, oper: bool| Interface {
+            name: name.into(),
+            admin_up: Some(admin),
+            oper_up: Some(oper),
+            ..Interface::default()
+        };
+        let baseline = Baseline {
+            interfaces: Some(vec![
+                interface("vlan20", true, true),
+                interface("ether1", true, true),
+            ]),
+            ..Baseline::default()
+        };
+        let after = |rows: Vec<Interface>| collect::Snapshot {
+            interfaces: Some(rows),
+            ..collect::Snapshot::default()
+        };
+        let switched_off = after(vec![
+            interface("vlan20", false, false),
+            interface("ether1", true, true),
+        ]);
+        let none = BTreeSet::new();
+        let check = interface_check(&baseline, Some(&switched_off), &none, true);
+        assert!(check.ok, "{}", check.detail);
+        assert!(
+            check
+                .detail
+                .ends_with("switched off during this change: vlan20"),
             "{}",
             check.detail
         );
+        // Where the lines are understood, the lines say which ones.
+        assert!(!interface_check(&baseline, Some(&switched_off), &none, false).ok);
+
+        // One that is still switched on and has gone down was not meant to.
+        let lost = after(vec![
+            interface("vlan20", false, false),
+            interface("ether1", true, false),
+        ]);
+        let check = interface_check(&baseline, Some(&lost), &none, true);
+        assert!(!check.ok);
+        assert!(check.detail.ends_with(": ether1"), "{}", check.detail);
     }
 
     #[test]
@@ -833,6 +945,7 @@ mod tests {
         // pass it; but the device would now give video the first look at
         // every packet, and voice what is left.
         let hide = Hider::for_patterns(&[]);
+        let ios = ConfigSpec::default();
         let before = "hostname R1\nclass-map match-any VOICE\n match dscp ef\nclass-map match-any VIDEO\n match dscp af41\n";
         let commands: Vec<String> = [
             "policy-map WAN",
@@ -853,12 +966,12 @@ mod tests {
         let as_predicted = format!(
             "{before}policy-map WAN\n class VOICE\n  priority percent 10\n class VIDEO\n  bandwidth percent 20\n"
         );
-        let check = config_check(&plan, None, before, &as_predicted, Syntax::Ios, &hide);
+        let check = config_check(&plan, &typed(), &ios, before, &as_predicted, &hide);
         assert!(check.ok, "{}", check.detail);
         let swapped = format!(
             "{before}policy-map WAN\n class VIDEO\n  bandwidth percent 20\n class VOICE\n  priority percent 10\n"
         );
-        let check = config_check(&plan, None, before, &swapped, Syntax::Ios, &hide);
+        let check = config_check(&plan, &typed(), &ios, before, &swapped, &hide);
         assert!(!check.ok);
         assert!(
             check
@@ -866,32 +979,6 @@ mod tests {
                 .contains("`policy-map WAN / classes in the order VOICE, VIDEO`"),
             "{}",
             check.detail
-        );
-    }
-
-    #[test]
-    fn only_an_exact_intended_configuration_names_what_the_device_must_be() {
-        let config = "hostname SW1\n".to_string();
-        assert_eq!(
-            exact_configuration(&Intent::Intended {
-                config: config.clone(),
-                exact: true
-            }),
-            Some(config.clone())
-        );
-        assert_eq!(
-            exact_configuration(&Intent::Intended {
-                config,
-                exact: false
-            }),
-            None,
-            "an additive configuration says what must be present, not all there is"
-        );
-        assert_eq!(
-            exact_configuration(&Intent::Lines {
-                lines: vec!["hostname SW1".into()]
-            }),
-            None
         );
     }
 }

@@ -251,6 +251,11 @@ pub fn change_entries(change: &ChangeDetail, devices: &Devices, now: i64) -> Vec
                     "The dead-man guard fired on {name} during `{}`",
                     change.title
                 ),
+                "left_as_is" => format!(
+                    "Applying `{}` failed on {name}, and what it took was left on it: {}",
+                    change.title,
+                    result.error.as_deref().unwrap_or("no reason recorded")
+                ),
                 "failed" => format!(
                     "Applying `{}` failed on {name}: {}",
                     change.title,

@@ -48,6 +48,11 @@ pub const QOS_ON_MANAGEMENT: &str = "qos_on_management";
 /// The same on an uplink: it holds back every device behind it.
 pub const QOS_ON_UPLINK: &str = "qos_on_uplink";
 
+/// Nothing in particular is touched, but the device type has nothing that
+/// takes a change back by itself when a line of it cuts Nocturne off, and the
+/// lines are a person's own.
+pub const NO_DEAD_MAN_SWITCH: &str = "no_dead_man_switch";
+
 /// What is worth protecting on one device, read off its running configuration
 /// and its collected data.
 #[derive(Clone, Debug, Default)]
@@ -650,6 +655,29 @@ pub fn detect(
     }
     hits.dedup_by(|a, b| a.kind == b.kind && a.subject == b.subject && a.command == b.command);
     hits
+}
+
+/// Why the name of `device` has to be typed out, as the rest of a sentence
+/// that begins with "this change" or "the change".
+pub fn why_confirm(hits: &[ProtectedHit], device: &str) -> String {
+    let touched: Vec<ProtectedHit> = hits
+        .iter()
+        .filter(|hit| hit.kind != NO_DEAD_MAN_SWITCH)
+        .cloned()
+        .collect();
+    let mut why = Vec::new();
+    if !touched.is_empty() {
+        why.push(format!(
+            "touches protected resources on `{device}` ({})",
+            subjects(&touched)
+        ));
+    }
+    if touched.len() < hits.len() {
+        why.push(format!(
+            "sends lines to `{device}` that nothing can take back if one of them cuts Nocturne off, because there is no dead-man switch on this device type"
+        ));
+    }
+    why.join(" and ")
 }
 
 /// What the hits are about, each once and in order, for a sentence: one line

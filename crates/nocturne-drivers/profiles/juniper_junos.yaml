@@ -143,6 +143,7 @@ config:
   abort: [rollback 0]
   # Nothing to save: `commit` is what writes the configuration to disk.
   save: []
+  saves_itself: true
   running: show configuration | display set
   # Junos has no startup configuration. The committed configuration *is* what
   # comes back after a reboot; previous ones are `rollback 1` … `rollback 49`.
