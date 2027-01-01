@@ -436,7 +436,7 @@ async fn a_dangerous_command_spread_over_two_lines_is_refused_at_planning() {
     let app = &lab.app;
     app.rpc(
         "profiles.save",
-        json!({"yaml": "id: with_menus\nname: With menus\nextends: test_ios\nconfig: {syntax: flat}\npolicy:\n  dangerous: ['^/?user\\s+remove\\b']\n  line:\n    path: '/'\n    menus: {user: , note: }\n"}),
+        json!({"yaml": "id: with_menus\nname: With menus\nextends: test_ios\nconfig: {syntax: flat}\npolicy:\n  read_only: ['^/ (?:show|ping|traceroute|terminal) ']\n  dangerous: ['^/?user\\s+remove\\b']\n  line:\n    path: '/'\n    menus: {user: , note: }\n"}),
     )
     .await
     .unwrap();
