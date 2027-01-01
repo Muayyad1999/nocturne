@@ -1030,6 +1030,8 @@ mod tests {
             source: "cli".into(),
             rows,
             unverified: false,
+            missing: Vec::new(),
+            kept: Vec::new(),
         };
         let device = Read::from([(
             Kind::Vlans,
