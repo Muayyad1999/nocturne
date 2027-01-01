@@ -966,9 +966,8 @@ mod tests {
         session.ask();
         tokio::time::sleep(Duration::from_millis(100)).await;
         pulse.answered();
-        session.heartbeat().await;
-        let waited = session.started.elapsed();
-        assert!(waited < Duration::from_millis(6_700), "{waited:?}");
+        let answer = tokio::time::timeout(Duration::from_millis(1_100), session.heartbeat()).await;
+        assert!(answer.is_ok(), "the page has taken the stream for dead");
     }
 
     #[tokio::test(start_paused = true)]
