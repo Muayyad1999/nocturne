@@ -831,6 +831,7 @@ fn sight(app: &App, link: &mut LinkRecord, seen: Sighting) -> AppResult<Option<S
     };
     let step = Step {
         link_id: link.id.clone(),
+        number: link.moves,
         at,
         from: before.cloned(),
         to: seen.clone(),
@@ -842,6 +843,7 @@ fn sight(app: &App, link: &mut LinkRecord, seen: Sighting) -> AppResult<Option<S
     // Written down before the link remembers it: whatever goes wrong in
     // between, the move is found again, and is the same row.
     link.last_move = Some(history::record(app, &step, reason)?);
+    link.moves += 1;
     link.on = Some(seen);
     Ok(step.from.is_some().then_some(step))
 }

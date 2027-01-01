@@ -808,6 +808,28 @@ async fn a_digital_twin_pairs_with_its_twin_and_never_with_the_real_radio() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_simulated_device_of_no_lab_pairs_with_nobody() {
+    let net = Net::start().await;
+    let simulated = json!({"transport": "sim"});
+    let tower = net.add("SIM-TOWER", simulated.clone()).await;
+    let house = net.add("SIM-HOUSE", simulated).await;
+    let real = net.device("HOUSE-7").await;
+    for _ in 0..4 {
+        net.read(&house, &[slave("wlan1", B, A)], &[]).await;
+        net.read(&real, &[slave("wlan1", B, A)], &[]).await;
+        let station = [peer("wlan1", B, "house")];
+        net.read(&tower, &[access_point("wlan1", A)], &station)
+            .await;
+    }
+    assert_eq!(net.links().await, Vec::<Value>::new());
+    for other in [&house, &real] {
+        let ends = json!([{"device_id": tower}, {"device_id": other}]);
+        let refused = net.refused("radio.link.save", json!({"ends": ends})).await;
+        assert!(refused.message.contains("in one world"), "{refused:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_address_printed_two_ways_is_one_address() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;
@@ -1907,6 +1929,28 @@ async fn the_station_of_one_link_makes_no_other() {
     assert_eq!(
         net.unpaired("TOWER-B", "wlan1").await,
         "its station, HOUSE-7 wlan1, is an end of TOWER-A – HOUSE-7"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_master_with_the_address_of_a_linked_radio_says_so() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    // A repeater: on top of the station an access point, which goes by the
+    // station's own address and has one station itself.
+    let on_top = with(master("relay", B), json!({"virtual_of": "wlan1"}));
+    let radios = [slave("wlan1", B, A), on_top];
+    for _ in 0..4 {
+        let peers = [peer("wlan1", A, "TOWER"), peer("relay", C, "barn")];
+        net.read(&pair.slave, &radios, &peers).await;
+    }
+    assert_eq!(net.link().await["name"], "TOWER-A – HOUSE-7");
+    assert_eq!(
+        net.unpaired("HOUSE-7", "relay").await,
+        format!(
+            "its own address, {}, is that of an end of TOWER-A – HOUSE-7",
+            B.to_lowercase()
+        )
     );
 }
 

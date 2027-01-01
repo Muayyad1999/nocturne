@@ -146,6 +146,10 @@ pub struct LinkRecord {
     /// The latest row of its history, for the list.
     #[serde(default)]
     pub last_move: Option<Move>,
+    /// How many rows were ever written to its history: the number of the
+    /// next one.
+    #[serde(default)]
+    pub moves: u64,
     /// The state and the reasons as last announced.
     #[serde(default)]
     pub state: LinkState,
@@ -186,6 +190,7 @@ impl LinkRecord {
             policy: LinkPolicy::default(),
             on: None,
             last_move: None,
+            moves: 0,
             state: LinkState::Observing,
             held_by: Vec::new(),
             created_at: now,
@@ -200,6 +205,7 @@ impl LinkRecord {
             accepted_at: 0,
             on: None,
             last_move: None,
+            moves: 0,
             state: LinkState::Observing,
             held_by: Vec::new(),
             updated_at: 0,

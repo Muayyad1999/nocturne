@@ -58,6 +58,8 @@ pub struct Sighting {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub link_id: String,
+    /// Which row of the link's history it is.
+    pub number: u64,
     /// When the link was first seen there.
     pub at: i64,
     pub from: Option<Sighting>,
@@ -168,7 +170,9 @@ pub fn again(before: &Sighting, seen: Sighting) -> Sighting {
     // The configuration is kept as it was at the beginning: one that has
     // changed since and shows its effect only now is what moved it.
     Sighting {
-        since: before.since,
+        // Where the machine's clock was put back in between, what ran from
+        // here on is dated by the clock as it is now.
+        since: before.since.min(seen.since),
         channel: seen.channel.or(before.channel),
         configured_frequency: before
             .configured_frequency
@@ -251,6 +255,13 @@ pub async fn explain(
             change_id: None,
             note: Some("the radio's configuration did not change".to_string()),
         };
+    }
+    // Which of Nocturne's changes ran between two reads is told by their
+    // times, and these two are not of one clock.
+    if to.last < from.last {
+        return Reason::unknown(
+            "the clock of this machine was put back between the two reads that show it",
+        );
     }
     let changes = match silent.clone() {
         Some(gap) => Err(gap),
@@ -376,7 +387,7 @@ fn own_doing(
 
 // ----------------------------------------------------------------- the store
 
-/// A move as it is kept; the id sorts by time.
+/// A move as it is kept; the ids sort in the order the rows were written.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Entry {
     id: String,
@@ -384,11 +395,13 @@ struct Entry {
     step: Move,
 }
 
-/// A link is on one channel at a time, so the moment says which row it is.
-/// A step that is found a second time, because Nocturne stopped before the
-/// link remembered it, is then written over itself and not listed twice.
-fn entry_id(at: i64) -> String {
-    format!("{at:013}")
+/// Rows go by their number and not by their time: the machine's clock can be
+/// put back, and what was seen last is listed first all the same. A step that
+/// is found a second time, because Nocturne stopped before the link
+/// remembered it, has the same number. It is then written over itself and not
+/// listed twice.
+fn entry_id(number: u64) -> String {
+    format!("{number:013}")
 }
 
 /// Write a step down, or write it again with what explains it.
@@ -409,7 +422,7 @@ pub fn record(app: &App, step: &Step, reason: Reason) -> AppResult<Move> {
     };
     let moves = Collection::Moves(&step.link_id);
     let entry = Entry {
-        id: entry_id(step.at),
+        id: entry_id(step.number),
         step: row.clone(),
     };
     moves.put(app, &entry.id, &entry)?;

@@ -774,6 +774,16 @@ impl Seeking<'_> {
             let link = &link.title;
             return Err(format!("its station, {station}, is an end of {link}"));
         }
+        // An access point on top of a linked station may carry its address,
+        // and a radio can have been moved to this device from another one.
+        if let Some(own) = address
+            && let Some(link) = self.rules.taken.address(self.world, own)
+        {
+            let link = &link.title;
+            return Err(format!(
+                "its own address, {own}, is that of an end of {link}"
+            ));
+        }
         let slave = self.other_end(mac, &station)?;
         let slave = EndRecord {
             mac: Some(mac),

@@ -75,8 +75,9 @@ alerts, `radio.status`).
   fall between two of its own.
 * **A move is written before it is explained**, and before the link remembers
   it. The explanation asks the change engine; a stop in between leaves a row
-  that says so. The id of a row is its moment, so a move that is found again
-  after a stop is the same row.
+  that says so. A row goes by its number, which the link counts
+  (`LinkRecord::moves`): a move that is found again after a stop is the same
+  row, and a clock that is put back does not change the order.
 * **What came over the air is not text of ours** (`text::one_line`): a name
   goes into titles, the audit trail and announcements, and its sender may be
   anybody.

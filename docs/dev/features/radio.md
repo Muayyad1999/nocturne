@@ -65,7 +65,8 @@ time.
 
 **One world.** Two radios are only ever compared when both are in the real
 network or both in the same lab: a digital twin carries the addresses of the
-devices it was made from. An end that is only an address is in the world of
+devices it was made from. A simulated device that names no lab is in a world
+of its own. An end that is only an address is in the world of
 the other end. When the last device of a lab link leaves the inventory the
 link goes with it, because the world it was in is gone; a link of the real
 network is held and says which device is missing.
@@ -205,8 +206,10 @@ channel. `at` is the time of that read, so the move happened no later than
 that. A width that was not read is not a width that changed. The first row
 says where the link was first seen and has no `from`. A link that a person
 puts between two other radios goes on with such a row, which is no older than
-the naming: where those two were before is not in its past. A thousand rows
-are kept for each link, and they go with it.
+the naming: where those two were before is not in its past. Rows are in the
+order they were written, whatever their times say: after the clock of the
+machine was put back, what was seen last is still listed first. A thousand
+rows are kept for each link, and they go with it.
 
 The channel is the master's. When only the slave can be read it is the
 slave's, as long as it is connected: a slave that is looking for its master
@@ -229,7 +232,7 @@ channel is the master's: what a slave is set to moves nothing.
 | `device` | the master's configured channel is what it was before: it went by itself, as it does for radar or on `auto` |
 | `person` | one of Nocturne's own channel changes of the master explains it (`change_id`): it names the new channel and ran since the link came to the old one, or it did not stay and was at work between the two reads. That holds for a move only the slave has shown as well |
 | `outside` | the configured channel changed, and no change of Nocturne's was at work on the device |
-| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, more of them ran at the time than are looked at (the last twenty), the change engine did not answer, or only the slave has shown the move |
+| `unknown` | the facts do not decide it: the configured channel was not read, another kind of change of Nocturne's was at work, more of them ran at the time than are looked at (the last twenty), the change engine did not answer, the machine's clock was put back between the two reads, or only the slave has shown the move |
 
 A move is written down before it is explained, so none is lost when Nocturne
 stops in between; it then stays `unknown` and says why.
@@ -294,7 +297,8 @@ feature's, which has the rows. `held` is the monitor's.
 is an end of a link. `unpaired` has every other radio that is no end of one,
 with the reason: how many of the reads that make a pair there have been, one
 station that nobody knows on an access point that may serve many, a station
-that is on two devices, a pair a person took apart, a radio that is switched
+that is on two devices, a master with the address of a radio that is linked
+already, a pair a person took apart, a radio that is switched
 off, what keeps the master a slave is connected to from being its other end.
 An access point on top of a radio is left out while nobody is on it.
 

@@ -785,7 +785,8 @@ async fn the_oldest_moves_go_when_there_are_more_than_a_thousand() {
     let link = net.link().await;
     let collection = format!("radio.moves.{}", link["id"].as_str().expect("an id"));
     let store = net.app.store();
-    let id = |number: u32| format!("{number:013}-earlier");
+    // Before the first row of the link's own.
+    let id = |number: u32| format!("-{number:012}");
     for number in 0..1_000 {
         let row = json!({"id": id(number), "at": number, "to_mhz": 5180, "by": "device"});
         store.put(&collection, &id(number), &row).expect("stored");
@@ -911,6 +912,86 @@ async fn a_move_that_is_found_again_after_a_stop_is_listed_once() {
         ]
     );
     assert_eq!(again.links().await[0]["last_move"], rows[0]);
+}
+
+/// What Nocturne leaves behind on a machine whose clock was an hour ahead
+/// until this instant: all that is stored of the one link is dated by it.
+fn an_hour_ahead(dir: &std::path::Path, net: &Net, link: &Value) -> tempfile::TempDir {
+    let hour = 3_600_000;
+    let later = |at: &Value| json!(at.as_i64().expect("a time") + hour);
+    let store = net.app.store();
+    let id = link["id"].as_str().expect("an id");
+    let mut kept: Value = store.require("radio.links", id, "the link").expect("it");
+    for at in ["since", "last"] {
+        kept["on"][at] = later(&kept["on"][at]);
+    }
+    kept["last_move"]["at"] = later(&kept["last_move"]["at"]);
+    store.put("radio.links", id, &kept).expect("stored");
+    let moves = format!("radio.moves.{id}");
+    for mut row in store.list::<Value>(&moves).expect("its history") {
+        row["at"] = later(&row["at"]);
+        let id = row["id"].as_str().expect("an id").to_string();
+        store.put(&moves, &id, &row).expect("stored");
+    }
+    crash_copy(dir)
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_seen_last_is_listed_first_by_a_clock_that_was_put_back_as_well() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.tuned(&pair, 5500, "5180").await;
+    let link = net.link().await;
+    let left = an_hour_ahead(dir.path(), &net, &link);
+    let again = Net::on(left.path()).await;
+    // Seen where it was by the clock as it is now, and then moved.
+    again.tuned(&pair, 5500, "5180").await;
+    let began = now_ms();
+    let own = retune("c1", "applied", &pair, 5745, (began, now_ms()));
+    again.others.change(own);
+    again.tuned(&pair, 5745, "5745").await;
+
+    let rows = again.history(&link).await;
+    let way: Vec<_> = rows.iter().map(|row| &row["to_mhz"]).collect();
+    assert_eq!(way, [&json!(5745), &json!(5500), &json!(5180)]);
+    let read_at = &again.detail(&link).await["ends"][0]["read_at"];
+    assert_eq!(rows[0]["at"], *read_at, "the time is that of the read");
+    assert!(rows[0]["at"].as_i64() < rows[1]["at"].as_i64());
+    assert_eq!(again.links().await[0]["last_move"], rows[0]);
+    assert_eq!(
+        (&rows[0]["by"], &rows[0]["change_id"]),
+        (&json!("person"), &json!("c1")),
+        "a change by the clock as it is now is not overlooked"
+    );
+    // The pages go by the same order.
+    let page = json!({"link_id": link["id"], "limit": 1});
+    let first = again.call("radio.history", page.clone()).await;
+    let next = with(page, json!({"cursor": first["next_cursor"]}));
+    let second = again.call("radio.history", next).await;
+    assert_eq!(second["rows"][0], rows[1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_is_named_for_a_move_while_the_clock_was_put_back() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    let set = json!({"frequency_mhz": 5745, "configured_frequency": "5745"});
+    let radios = [with(master("wlan1", A), set)];
+    net.read_unseen(&pair.master, &radios, &[peer("wlan1", B, "HOUSE")]);
+    let left = an_hour_ahead(dir.path(), &net, &link);
+    let again = Net::on(left.path()).await;
+    let moved = again.latest().await;
+    assert_eq!(
+        (&moved["to_mhz"], &moved["by"], &moved["note"]),
+        (
+            &json!(5745),
+            &json!("unknown"),
+            &json!("the clock of this machine was put back between the two reads that show it")
+        )
+    );
 }
 
 #[tokio::test(start_paused = true)]
