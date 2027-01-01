@@ -264,6 +264,9 @@ pub struct Alert {
     /// What the last person to take it wrote.
     #[serde(default, deserialize_with = "name")]
     pub ack_note: Option<String>,
+    /// Who that was, in a build whose monitor keeps it.
+    #[serde(default, deserialize_with = "name")]
+    pub acked_by: Option<String>,
     /// Quiet until then.
     #[serde(default)]
     pub snoozed_until: Option<i64>,

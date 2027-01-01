@@ -18,6 +18,8 @@
 //!   possibly missing. Gaps are identified by source and reason, so a source
 //!   that keeps failing leaves one mark, not one per attempt.
 
+use std::collections::{BTreeMap, HashSet};
+
 use nocturne_app::App;
 use nocturne_app::store::{LogEntry, LogQuery};
 use serde_json::json;
@@ -25,9 +27,11 @@ use serde_json::json;
 use crate::configs::{self, ConfigChange};
 use crate::coverage::{self, MadeBy};
 use crate::model::{Entry, EntryKind, Incident, Provenance};
-use crate::refs::{Devices, Period, Ref};
+use crate::propose;
+use crate::refs::{DeviceRef, Devices, Period, Ref};
 use crate::shiftlog;
 use crate::sources::{self, Alert, ChangeDetail, Gap, Unavailable};
+use crate::trail;
 
 /// What one pass over the sources produced.
 #[derive(Debug, Default)]
@@ -36,6 +40,9 @@ pub struct Gathered {
     pub entries: Vec<Entry>,
     /// Entries of kind `gap`, one per source that could not be read.
     pub gaps: Vec<Entry>,
+    /// What the linked alerts and changes are called, by `alert:<id>` and
+    /// `change:<id>`.
+    pub titles: BTreeMap<String, String>,
 }
 
 impl Gathered {
@@ -76,19 +83,92 @@ pub async fn gather(app: &App, incident: &Incident, devices: &Devices, now: i64)
     out
 }
 
+/// The ids of the lines that are on the timeline only because of these
+/// devices: their configurations and what the trail has filed under them. A
+/// device that was added by mistake takes them with it. What people wrote
+/// stays.
+pub fn brought_by(app: &App, incident: &Incident, device_ids: &[String]) -> HashSet<String> {
+    let only = Incident {
+        device_ids: device_ids.to_vec(),
+        ..incident.clone()
+    };
+    let mut out = Gathered::default();
+    configs_of(app, &only, &Devices::empty(), 0, &mut out);
+    audit_of(app, &only, &Devices::empty(), 0, &mut out);
+    out.entries.into_iter().map(|entry| entry.id).collect()
+}
+
 // ------------------------------------------------------------------- alerts
 
-/// The entries one alert contributes: it fired, it was acknowledged, it
-/// resolved. Only the times the alert itself carries.
-pub fn alert_entries(alert: &Alert, devices: &Devices, now: i64) -> Vec<Entry> {
+/// Somebody took an alert, or ended it by hand, as the trail has it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Act {
+    /// The audit entry.
+    pub id: i64,
+    pub at: i64,
+    pub by: String,
+    pub note: String,
+}
+
+/// How far the time on a record and the time of its audit entry may lie
+/// apart and still be the same act: the trail is written right after it.
+const SAME_ACT_MS: i64 = 5_000;
+
+fn same_act(a: i64, b: i64) -> bool {
+    (a - b).abs() <= SAME_ACT_MS
+}
+
+/// Every act of one kind on one of these alerts since `since`, by alert and
+/// oldest first. The alert keeps only the last note; the trail has each.
+fn acts_on(
+    app: &App,
+    action: &str,
+    since: i64,
+    now: i64,
+) -> nocturne_app::AppResult<Vec<(String, Act)>> {
+    let period = Period {
+        since,
+        until: now.saturating_add(SAME_ACT_MS),
+    };
+    let mut acts: Vec<(String, Act)> = trail::entries(app.store(), action, Some(period))?
+        .iter()
+        .filter_map(|entry| {
+            let field = |name: &str| Some(entry.body.as_ref()?.get(name)?.as_str()?.trim());
+            Some((
+                field("alert_id")?.to_string(),
+                Act {
+                    id: entry.id,
+                    at: entry.ts,
+                    by: field("author").unwrap_or_default().to_string(),
+                    note: field("note").unwrap_or_default().to_string(),
+                },
+            ))
+        })
+        .collect();
+    acts.sort_by_key(|(_, act)| (act.at, act.id));
+    Ok(acts)
+}
+
+/// The entries one alert contributes: it fired, somebody took it, it
+/// resolved. Only the times the alert and the trail carry; each act is one
+/// entry, with what was written at it.
+pub fn alert_entries(
+    alert: &Alert,
+    taken: &[Act],
+    ended_by_hand: &[Act],
+    devices: &Devices,
+    now: i64,
+) -> Vec<Entry> {
     // The inventory's name is the current one; the alert's own is what it
-    // recorded at the time, and is used when the device is gone.
+    // recorded at the time, and is used when the device is gone. A title that
+    // says it already does not need it twice.
     let on = alert
         .device_id
         .as_deref()
         .and_then(|id| devices.get(id).map(|row| row.device.name.clone()))
         .or_else(|| alert.device.clone())
         .or_else(|| alert.device_id.clone())
+        .filter(|name| !alert.title.contains(name.as_str()))
         .map(|name| format!(" on {name}"))
         .unwrap_or_default();
     let rule = alert
@@ -96,6 +176,10 @@ pub fn alert_entries(alert: &Alert, devices: &Devices, now: i64) -> Vec<Entry> {
         .as_deref()
         .map(|rule| format!(" [rule: {rule}]"))
         .unwrap_or_default();
+    let said = |note: &str| match note.trim() {
+        "" => String::new(),
+        note => format!(": {note}"),
+    };
     let reference = Some(Ref::new("alert", alert.id.clone()));
     let mut entries = vec![Entry {
         id: format!("alert:{}:fired", alert.id),
@@ -114,33 +198,153 @@ pub fn alert_entries(alert: &Alert, devices: &Devices, now: i64) -> Vec<Entry> {
             now,
         ),
     }];
-    if let Some(at) = alert.acked_at {
+    for act in taken {
+        entries.push(Entry {
+            id: format!("alert:{}:taken:{}", alert.id, act.id),
+            ts: act.at,
+            kind: EntryKind::Alert,
+            text: format!("Alert taken: {}{on}{}", alert.title, said(&act.note)),
+            reference: reference.clone(),
+            author: act.by.clone(),
+            source: Provenance::read(
+                "store.logs",
+                format!(
+                    "audit entry {} (`alert.ack`) of alert `{}`",
+                    act.id, alert.id
+                ),
+                now,
+            ),
+        });
+    }
+    // The trail is cleared after a while, and an alert can come with its own
+    // history from elsewhere: then the alert's own words are what there is.
+    if let Some(at) = alert
+        .acked_at
+        .filter(|at| !taken.iter().any(|act| same_act(act.at, *at)))
+    {
         entries.push(Entry {
             id: format!("alert:{}:acknowledged", alert.id),
             ts: at,
             kind: EntryKind::Alert,
-            text: format!("Alert acknowledged: {}{on}", alert.title),
+            text: format!(
+                "Alert taken: {}{on}{}",
+                alert.title,
+                said(alert.ack_note.as_deref().unwrap_or_default())
+            ),
             reference: reference.clone(),
-            author: String::new(),
-            source: Provenance::read("alerts.get", format!("alert `{}`: acked_at", alert.id), now),
+            author: alert.acked_by.clone().unwrap_or_default(),
+            source: Provenance::read(
+                "alerts.get",
+                format!("alert `{}`: acked_at, ack_note", alert.id),
+                now,
+            ),
         });
     }
     if let Some(at) = alert.resolved_at {
+        let by_hand = ended_by_hand.iter().find(|act| same_act(act.at, at));
         entries.push(Entry {
             id: format!("alert:{}:resolved", alert.id),
             ts: at,
             kind: EntryKind::Alert,
-            text: format!("Alert resolved: {}{on}", alert.title),
+            text: match by_hand {
+                Some(act) => format!(
+                    "Alert ended by hand: {}{on}{}",
+                    alert.title,
+                    said(&act.note)
+                ),
+                None => format!("Alert resolved: {}{on}", alert.title),
+            },
             reference,
-            author: "nocturne".into(),
+            author: by_hand.map_or_else(|| "nocturne".into(), |act| act.by.clone()),
             source: Provenance::read(
                 "alerts.get",
-                format!("alert `{}`: resolved_at", alert.id),
+                match by_hand {
+                    Some(act) => format!(
+                        "alert `{}`: resolved_at; audit entry {} (`alert.resolve`)",
+                        alert.id, act.id
+                    ),
+                    None => format!("alert `{}`: resolved_at", alert.id),
+                },
                 now,
             ),
         });
     }
     entries
+}
+
+/// Take off what is on the timeline twice: the trail's line about something
+/// the record tells itself. Returns how many there were.
+///
+/// Versions before this one gathered both, and [`gather`] still does for
+/// what it cannot know beforehand, so this is done wherever an incident is
+/// read and wherever something is added to it.
+pub fn tell_once(incident: &mut Incident) -> usize {
+    let ids: HashSet<&str> = incident
+        .timeline
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    let alert_told = |id: &str, what: &str, at: i64| {
+        let start = format!("alert:{id}:{what}");
+        incident
+            .timeline
+            .iter()
+            .any(|entry| entry.id.starts_with(&start) && same_act(entry.ts, at))
+    };
+    let change_told = |id: &str, ends: &[&str]| {
+        let start = format!("change:{id}:");
+        ids.iter().any(|known| {
+            known
+                .strip_prefix(&start)
+                .is_some_and(|rest| ends.iter().any(|end| rest.ends_with(end)))
+        })
+    };
+    let twice = |entry: &Entry| -> bool {
+        // Read from the alert before its line in the trail was.
+        if let Some(alert) = entry
+            .id
+            .strip_prefix("alert:")
+            .and_then(|rest| rest.strip_suffix(":acknowledged"))
+        {
+            return alert_told(alert, "taken:", entry.ts);
+        }
+        let Some(action) = audit_action(entry) else {
+            return false;
+        };
+        if action.starts_with("ops.log.") {
+            return true;
+        }
+        let Some(reference) = &entry.reference else {
+            return false;
+        };
+        let id = reference.id.as_str();
+        match (reference.kind.as_str(), action) {
+            ("alert", "alert.ack") => {
+                alert_told(id, "taken:", entry.ts) || alert_told(id, "acknowledged", entry.ts)
+            }
+            ("alert", "alert.resolve" | "alert.clear") => alert_told(id, "resolved", entry.ts),
+            ("change", "changes.create") => change_told(id, &["created"]),
+            ("change", "changes.approve") => change_told(id, &["approved"]),
+            ("change", "changes.apply") => {
+                change_told(id, &[":started", ":applied", ":failed", ":rolled_back"])
+            }
+            ("change", "changes.rollback") => {
+                change_told(id, &[":rolled_back", ":rollback_failed"])
+            }
+            ("evidence", action) if action.starts_with("evidence.") => {
+                ids.contains(format!("evidence:{id}").as_str())
+            }
+            _ => false,
+        }
+    };
+    let twice: HashSet<String> = incident
+        .timeline
+        .iter()
+        .filter(|entry| twice(entry))
+        .map(|entry| entry.id.clone())
+        .collect();
+    incident.timeline.retain(|entry| !twice.contains(&entry.id));
+    twice.len()
 }
 
 async fn alerts_of(
@@ -150,9 +354,10 @@ async fn alerts_of(
     now: i64,
     out: &mut Gathered,
 ) {
+    let mut alerts: Vec<Alert> = Vec::new();
     for id in &incident.alert_ids {
         match sources::alert(app, id).await {
-            Ok(Some(alert)) => out.entries.extend(alert_entries(&alert, devices, now)),
+            Ok(Some(alert)) => alerts.push(alert),
             // The alert is linked but the monitor no longer has it. That is a
             // hole in the evidence and is said so, at the time of the read.
             Ok(None) => out.gaps.push(Entry {
@@ -160,7 +365,8 @@ async fn alerts_of(
                 ts: now,
                 kind: EntryKind::Gap,
                 text: format!(
-                    "Alert `{id}` is linked to this incident but the alert store no longer has it, so when it fired and resolved cannot be shown."
+                    "{} is linked to this incident but the alert store no longer has it, so when it fired and resolved cannot be shown.",
+                    named(incident, "alert", id)
                 ),
                 reference: Some(Ref::new("alert", id.clone())),
                 author: String::new(),
@@ -172,6 +378,49 @@ async fn alerts_of(
                 break;
             }
         }
+    }
+    let Some(since) = alerts.iter().map(|alert| alert.started_at).min() else {
+        return;
+    };
+    let mut acts = |action: &str| match acts_on(app, action, since, now) {
+        Ok(acts) => acts,
+        Err(err) => {
+            out.gap(
+                "store.logs",
+                "The audit trail",
+                &Gap::failed(err.message),
+                now,
+            );
+            Vec::new()
+        }
+    };
+    let (taken, ended) = (acts("alert.ack"), acts("alert.resolve"));
+    let of = |acts: &[(String, Act)], alert: &Alert| -> Vec<Act> {
+        acts.iter()
+            .filter(|(id, _)| *id == alert.id)
+            .map(|(_, act)| act.clone())
+            .collect()
+    };
+    for alert in &alerts {
+        out.titles
+            .insert(format!("alert:{}", alert.id), alert.title.clone());
+        out.entries.extend(alert_entries(
+            alert,
+            &of(&taken, alert),
+            &of(&ended, alert),
+            devices,
+            now,
+        ));
+    }
+}
+
+/// A linked record as a sentence begins with it: its name when it was ever
+/// read, and never its id.
+fn named(incident: &Incident, kind: &str, id: &str) -> String {
+    match (incident.titles.get(&format!("{kind}:{id}")), kind) {
+        (Some(title), _) => format!("The {kind} “{title}”"),
+        (None, "alert") => "An alert".to_string(),
+        (None, _) => format!("A {kind}"),
     }
 }
 
@@ -309,13 +558,18 @@ async fn changes_of(
 ) {
     for id in &incident.change_ids {
         match sources::change(app, id).await {
-            Ok(Some(change)) => out.entries.extend(change_entries(&change, devices, now)),
+            Ok(Some(change)) => {
+                out.titles
+                    .insert(format!("change:{}", change.id), change.title.clone());
+                out.entries.extend(change_entries(&change, devices, now));
+            }
             Ok(None) => out.gaps.push(Entry {
                 id: format!("gap:change:{id}"),
                 ts: now,
                 kind: EntryKind::Gap,
                 text: format!(
-                    "Change `{id}` is linked to this incident but the change pipeline no longer has it, so what it did and when cannot be shown."
+                    "{} is linked to this incident but the change pipeline no longer has it, so what it did and when cannot be shown.",
+                    named(incident, "change", id)
                 ),
                 reference: Some(Ref::new("change", id.clone())),
                 author: String::new(),
@@ -581,8 +835,9 @@ pub fn note_entry(id: &str, text: &str, author: &str, ts: i64, now: i64) -> Entr
     }
 }
 
-/// The incident itself moved.
-pub fn status_entry(id: &str, text: &str, author: &str, at: i64) -> Entry {
+/// The incident itself moved: `at` is when it did, `now` when somebody wrote
+/// that down.
+pub fn status_entry(id: &str, text: &str, author: &str, at: i64, now: i64) -> Entry {
     Entry {
         id: format!("status:{id}"),
         ts: at,
@@ -590,7 +845,7 @@ pub fn status_entry(id: &str, text: &str, author: &str, at: i64) -> Entry {
         text: text.to_string(),
         reference: None,
         author: author.to_string(),
-        source: Provenance::operator("recorded by the operations record itself", at),
+        source: Provenance::operator("recorded by the operations record itself", now),
     }
 }
 
@@ -603,6 +858,9 @@ pub struct Suggestions {
     pub alerts: Vec<crate::refs::AlertRef>,
     pub changes: Vec<crate::refs::ChangeRef>,
     pub config_changes: Vec<SuggestedConfig>,
+    /// What stopped answering together with one of its devices and is not on
+    /// it.
+    pub devices: Vec<DeviceRef>,
     pub unavailable: Vec<Unavailable>,
 }
 
@@ -724,6 +982,12 @@ pub async fn suggest(
             message: err.message,
         }),
     }
+    match propose::together(app, devices, &incident.device_ids, incident.started_at).await {
+        Ok(together) => out.devices = together,
+        Err(err) => out
+            .unavailable
+            .push(Gap::failed(err.message).for_section("devices")),
+    }
     out
 }
 
@@ -746,6 +1010,7 @@ mod tests {
             acked_at: Some(2_000),
             resolved_at: Some(5_000),
             ack_note: None,
+            acked_by: None,
             snoozed_until: None,
             state: Some("resolved".into()),
             device_id: Some("d1".into()),
@@ -758,7 +1023,7 @@ mod tests {
 
     #[test]
     fn an_alert_contributes_one_entry_per_time_it_carries() {
-        let entries = alert_entries(&alert("a1"), &devices(), 9_000);
+        let entries = alert_entries(&alert("a1"), &[], &[], &devices(), 9_000);
         assert_eq!(
             entries
                 .iter()
@@ -773,9 +1038,10 @@ mod tests {
         assert!(
             entries[0]
                 .text
-                .contains("critical alert fired: SW1 is down on SW1")
+                .contains("critical alert fired: SW1 is down [rule: Device down]"),
+            "the device is named once: {}",
+            entries[0].text
         );
-        assert!(entries[0].text.contains("[rule: Device down]"));
         assert_eq!(entries[0].source.from, "alerts.get");
         assert_eq!(
             entries[0].source.evidence,
@@ -794,7 +1060,7 @@ mod tests {
             resolved_at: None,
             ..alert("a2")
         };
-        assert_eq!(alert_entries(&firing, &devices(), 9_000).len(), 1);
+        assert_eq!(alert_entries(&firing, &[], &[], &devices(), 9_000).len(), 1);
     }
 
     #[test]
