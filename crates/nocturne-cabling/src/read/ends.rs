@@ -90,6 +90,34 @@ pub(super) struct Cells<'t> {
     pub port: Option<(usize, &'t str)>,
 }
 
+/// The question whether the numbers behind a name are its ports.
+fn its_ports(thing: &str) -> String {
+    format!("ports:{}", fold(thing).key)
+}
+
+/// Its ports are counted from one, and people write the number behind it.
+fn has_numbered_ports(kind: GearKind) -> bool {
+    matches!(
+        kind,
+        GearKind::Panel
+            | GearKind::Switch
+            | GearKind::UnmanagedSwitch
+            | GearKind::Router
+            | GearKind::Firewall
+    )
+}
+
+/// `Panel A`, `SW-9` and `PP-HALL` are names, and a number behind them is
+/// something else. `Patch panel` and `Core switch` are words: with a number
+/// behind them they are one.
+fn has_a_name_of_its_own(text: &str) -> bool {
+    let last = text.split_whitespace().next_back().unwrap_or_default();
+    last.chars().count() == 1
+        || last
+            .chars()
+            .any(|ch| ch.is_numeric() || matches!(ch, '-' | '_'))
+}
+
 impl Reader<'_> {
     /// The thing and the ports that a text means, or a text and its port.
     pub fn end(&mut self, work: &mut Work, at: Cells<'_>, otherwise: Otherwise) -> Got<End> {
@@ -159,6 +187,10 @@ impl Reader<'_> {
                     let Got::Is(End::Thing(who)) = self.named(work, cell, thing, otherwise) else {
                         break;
                     };
+                    let ask = its_ports(thing);
+                    if self.asks.also(&ask, work.n) {
+                        work.asked(Some(cell), &ask);
+                    }
                     return self.with_ports(work, cell, who, port, Side::Front);
                 }
                 // `SW-NEW Gi1/0/5`: a name that nothing has, and a port.
@@ -305,7 +337,34 @@ impl Reader<'_> {
             .or_else(|| thing_kind(text))
             .unwrap_or(usual);
         if near.is_empty() && matches!(otherwise, Otherwise::Make(_)) {
-            return self.write_down(work, text, kind);
+            let of_several = port.filter(|(thing, _)| {
+                has_numbered_ports(kind) && has_a_name_of_its_own(thing.trim())
+            });
+            let Some((thing, number)) = of_several else {
+                return self.write_down(work, text, kind);
+            };
+            // Twenty-four rows from "Panel A 1" to "Panel A 24" are one panel.
+            let thing = thing.trim();
+            let ask = its_ports(thing);
+            let column = work.cells[cell].column;
+            let answer = self.asks.ask(self.near, &ask, work.n, || {
+                Question::new(format!(
+                    "Nothing is called “{thing}” yet. What is the number in “{text}”?"
+                ))
+                .about(text, Some(column))
+                .or(
+                    PORT,
+                    format!(
+                        "Its port. “{thing}” is written down as a new {}",
+                        kind.label()
+                    ),
+                )
+                .or(NEW, "A part of its name. Each is a thing of its own")
+                .or(NONE, "Leave these ends out")
+                .taken(PORT)
+            });
+            work.asked(Some(cell), &ask);
+            return self.end_answered(work, cell, answer, text, kind, Some((thing, number)));
         }
         let ask = format!("thing:{}", fold(text).key);
         let column = work.cells[cell].column;

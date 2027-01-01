@@ -167,11 +167,14 @@ impl<'a> Asks<'a> {
         question.answer.clone().or_else(|| question.taken.clone())
     }
 
-    /// A question that was asked for another row is this row's too.
-    pub fn also(&mut self, key: &str, n: u32) {
-        if let Some(at) = self.at.get(key) {
-            self.counts(*at, n);
+    /// A question that was asked for another row is this row's too. Whether
+    /// there is one.
+    pub fn also(&mut self, key: &str, n: u32) -> bool {
+        let at = self.at.get(key).copied();
+        if let Some(at) = at {
+            self.counts(at, n);
         }
+        at.is_some()
     }
 
     fn counts(&mut self, at: usize, n: u32) {

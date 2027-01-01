@@ -345,3 +345,25 @@ pub(super) fn counts(reading: &Reading) -> BTreeMap<String, u32> {
         .map(|(status, count)| (erased::Word::word(status), *count))
         .collect()
 }
+
+#[test]
+fn a_number_behind_the_name_of_a_panel_is_its_port() {
+    let few = campus();
+    let list = "SW-B2 7 -> Panel A 7\nSW-B2 8 -> Panel A 8\nSW-B2 9 -> Patch panel 9\n";
+    let reading = read_in(&few, list, json!({})).unwrap();
+    let told = became(&reading);
+    assert!(told.contains("makes 2 x patch panel"), "{told}");
+    let question = &reading.questions[0];
+    assert_eq!(
+        (question.ask.as_str(), question.count),
+        ("ports:panela", 2),
+        "{told}"
+    );
+    assert_eq!(reading.rows[1].asks, ["ports:panela"], "{told}");
+    assert!(told.contains("b=\"tmp:x1 8\""), "{told}");
+
+    // Whoever calls them so can say it, once for all.
+    let answers = json!({"answers": {"ports:panela": "new"}});
+    let told = became(&read_in(&few, list, answers).unwrap());
+    assert!(told.contains("makes 3 x patch panel"), "{told}");
+}
