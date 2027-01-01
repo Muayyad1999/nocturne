@@ -106,6 +106,7 @@ pub fn choose<'a>(
     }
     // One that knows the maker's firmware reads more than one that knows only
     // what every make speaks.
+    let several_builders = !by_builder.is_empty() && builder.value.is_none();
     let mut offered = if by_builder.is_empty() {
         by_protocol
     } else {
@@ -114,7 +115,7 @@ pub fn choose<'a>(
     offered.sort_by(|a, b| a.id.cmp(&b.id));
     let one_kind = kind.value.is_some();
     let chosen = match offered.as_slice() {
-        [one] if one_kind => Some(one.id.clone()),
+        [one] if one_kind && !several_builders => Some(one.id.clone()),
         _ => None,
     };
     let open = match (&chosen, offered.len()) {
@@ -129,6 +130,17 @@ pub fn choose<'a>(
             Some(format!(
                 "it is {}; signing in tells which",
                 list(&kinds, "or")
+            ))
+        }
+        (None, _) if several_builders => {
+            let builders: Vec<&str> = builder
+                .values()
+                .iter()
+                .map(|one| packs.name_of(Question::Builder, one))
+                .collect();
+            Some(format!(
+                "it was built by {}; signing in tells which",
+                list(&builders, "or")
             ))
         }
         (None, _) => Some("several device types are made for it".to_owned()),

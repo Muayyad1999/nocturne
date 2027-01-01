@@ -20,7 +20,7 @@ crate is laid out, why, and what to do when something in it has to change.
 | `join.rs` | when two sightings are one thing |
 | `device_type.rs`, `name.rs` | which device type is chosen; which name is proposed |
 | `packs/` | `sheet.rs` (YAML with lines, for mistakes) → `read.rs` (makes the parts) → `check.rs` (tries every example) → `index.rs` (finds the rules for a field) → `mod.rs`, `shelf.rs` (the packs in use) |
-| `data/` | the packs; `cases/plan.yaml` was thought up with the rules, `cases/published.yaml` was recorded by others |
+| `data/` | the packs; `cases/plan.yaml` was thought up with the rules, `cases/published.yaml` was published by others |
 
 ## Decisions that are not obvious
 

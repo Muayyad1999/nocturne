@@ -107,6 +107,28 @@ fn one_that_knows_the_firmware_stands_before_one_that_knows_the_protocol() {
     assert_eq!(chosen(&nobodys).chosen.as_deref(), Some("onvif_camera"));
 }
 
+/// There is a file for one of the two that may have built it. That it is the
+/// only file is no reason to take it.
+#[test]
+fn one_of_two_builders_is_not_chosen_because_the_other_has_no_file() {
+    let packs = Packs::built_in();
+    let all = [
+        seen("person.kind", "camera"),
+        seen("rtsp.sdp", "s=Media Server\na=packetization-supported:DH"),
+    ];
+    let mut identity = packs.identify(&all, NOW);
+    let types = types();
+    let given = || types.iter().map(|(id, meant)| (*id, meant));
+    let one = choose(&packs, &identity, &all, given());
+    assert_eq!(one.chosen.as_deref(), Some("dahua_camera"));
+    identity.builder.value = None;
+    identity.builder.or = Some(vec!["dahua".to_owned(), "hikvision".to_owned()]);
+    let two = choose(&packs, &identity, &all, given());
+    assert_eq!(two.chosen, None);
+    assert_eq!(offered(&two), ["dahua_camera"]);
+    assert!(two.open.unwrap().contains("Dahua or Hikvision"));
+}
+
 #[test]
 fn two_that_fit_equally_are_offered_and_none_is_chosen() {
     let camera = [
