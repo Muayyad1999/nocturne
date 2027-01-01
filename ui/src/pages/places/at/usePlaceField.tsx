@@ -73,7 +73,7 @@ export function usePlaceField({ device, names = [], hint }: PlaceFieldOptions = 
       if (devices.length === 0) return true;
       const things = devices.map((one) => ({ ref: refOfDevice(one.id), name: one.name }));
       const ids = new Set(devices.map((one) => one.id));
-      const found = canJoin ? await writtenOf((one) => ids.has(one.id), places) : null;
+      const found = canJoin ? await writtenOf((one) => ids.has(one.id)) : null;
       if (found && found.size > 0) {
         const made = new NewPlaces();
         const to = !chosen ? null : chosen.is === 'nowhere' ? { nowhere: chosen.nowhere } : { place: made.said(chosen) };

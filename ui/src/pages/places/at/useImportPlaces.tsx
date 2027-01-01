@@ -161,7 +161,7 @@ export function useImportPlaces<Row extends ImportRow>(rows: readonly Row[] | un
     async put(result) {
       if (offered !== true) return;
       const names = new Set(added.map((name) => name.toLowerCase()));
-      const are = canJoin && result.created > 0 ? await writtenOf((device) => names.has(device.name.toLowerCase()), places) : new Map();
+      const are = canJoin && result.created > 0 ? await writtenOf((device) => names.has(device.name.toLowerCase())) : new Map();
       const said = result.places ?? [];
       if (said.length > 0 && !choices) {
         toast.warning(`${plural(said.length, 'device')} without the place the list says`, {

@@ -10,11 +10,11 @@ import { toRpcError } from '@/api/errors';
 import { useHasMethod } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
 import type { Op } from '@/api/types/places/door';
-import type { ThingRow } from '@/api/types/places/tree';
+import type { PlaceList, ThingRow } from '@/api/types/places/tree';
 import { toast } from '@/design/Toast';
 import { plural } from '@/lib/format';
 import { doorName } from '../shared/fold';
-import type { Places } from '../shared/places';
+import { type Places, placesOf } from '../shared/places';
 import { apart, listed } from '../shared/text';
 import { allRows, useAllRows } from '../shared/usePlaces';
 
@@ -56,13 +56,14 @@ export function useCanJoin(): boolean {
  * By device id, what the devices that were just added are. Asked when they are
  * there, and not remembered from before: somebody can have written since.
  */
-export async function writtenOf(isMeant: (device: DeviceRow) => boolean, places: Places): Promise<ReadonlyMap<string, ThingRow>> {
+export async function writtenOf(isMeant: (device: DeviceRow) => boolean): Promise<ReadonlyMap<string, ThingRow>> {
   try {
-    const [devices, ...rows] = await Promise.all([
+    const [devices, list, ...rows] = await Promise.all([
       rpc<DeviceRow[]>('devices.list'),
+      rpc<PlaceList>('places.list', {}),
       ...ALL.map((params) => allRows<ThingRow>('places.contents', params)),
     ]);
-    const known = byHand(rows.flat(), places);
+    const known = byHand(rows.flat(), placesOf(list));
     const own = devices.filter((device) => !device.lab && isMeant(device));
     const count = new Map<string, number>();
     for (const { name } of own) count.set(doorName(name), (count.get(doorName(name)) ?? 0) + 1);
