@@ -89,7 +89,7 @@ function One({ placed }: { placed: Placed }) {
         )
       }
     >
-      <p className={parts.quiet}>
+      <p className={parts.way}>
         {PLACE_KINDS[placed.row.kind].label}
         {placed.parent && <bdi> · {wayAbove(placed)}</bdi>}
         {placed.closed && ' · closed'}

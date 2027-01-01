@@ -262,6 +262,13 @@
   gap: var(--sp-6);
 }
 
+.makes summary {
+  width: fit-content;
+  margin-bottom: var(--sp-6);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
 .tree {
   display: flex;
   flex-direction: column;
@@ -285,6 +292,12 @@
 
 .newName {
   overflow-wrap: anywhere;
+}
+
+/* A field takes the whole line unless it is told otherwise. */
+.newKind {
+  flex: none;
+  width: 130px;
 }
 
 .looks {

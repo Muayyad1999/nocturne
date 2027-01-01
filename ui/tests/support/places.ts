@@ -104,3 +104,21 @@ export async function seedCampus(rpc: Rpc): Promise<Campus> {
   await rpc('places.mine', { set: { favourites: [places.b2a, places.c] } });
   return { devices, places };
 }
+
+/**
+ * The list somebody keeps in a workbook: forty rows, switches nobody can read
+ * and the cameras behind them, as it comes out of the clipboard. Two rows name
+ * a switch there is no switch of.
+ */
+export function listOfTheAttics(): string {
+  const rows = [['Name', 'Type', 'Building', 'Room', 'Uplink', 'Port', 'Remark']];
+  for (let n = 1; n <= 20; n++) {
+    const building = n % 2 === 0 ? 'Building C' : 'Building B';
+    rows.push([`POE-${String(n).padStart(2, '0')}`, 'unmanaged switch', building, `Attic ${n}`, n > 18 ? 'core' : `SW-${String(n).padStart(2, '0')}`, `Gi1/0/${n}`, '']);
+  }
+  for (let n = 1; n <= 20; n++) {
+    const building = n % 2 === 0 ? 'Building C' : 'Building B';
+    rows.push([`CAM-${String(n).padStart(2, '0')}`, 'camera', building, '', `POE-${String(n).padStart(2, '0')}`, '', n === 3 ? 'above the main door, looks at the car park' : '']);
+  }
+  return rows.map((row) => row.join('\t')).join('\n');
+}

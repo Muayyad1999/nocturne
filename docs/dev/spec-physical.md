@@ -1496,7 +1496,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 |---|---|---|---|---|
 | `places.list` | → `{places: [{id, kind, name, short?, parent?, rank?, lab_id?, closed?, devices, worst?}], without_place, nowhere, rev, unreadable?}`, the whole tree in its order | s | narrow | 1 |
 | `places.get` | `{ref}` → the record, path, children, key and contacts that hold here (with `of`), coverage, open tickets, last look | s | thing | 1 |
-| `places.of` | `{refs? \| device_ids? \| macs?}` 2,000 at most → `{rows: [{ref?, device_id?, mac?, place?, nowhere?}], total}` in the order asked, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
+| `places.of` | `{refs? \| device_ids? \| macs?}` 2,000 at most → `{rows: [{ref?, device_id?, mac?, place?, at?, nowhere?, on?}], total}` in the order asked, `place` as in Where; `at` in words ("U41"); `on: {ref, name, port?, way: 'up'\|'either', more?, basis}` what it hangs on by what is written, `either` where nothing says which of the two is above: cheap, for other features' lists | s | narrow | 1 |
 | `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, keep_off, basis}]`, `keep_off` whether, not why | s | thing | 1 |
 | `places.summary` | `{level: 'building'\|'closet', in?}` → `[{ref, worst, lines: [{text, ref}], devices: {answers, silent, not_asked, unknown}, ports?: {up, down, unknown}, findings?, not_written?, unnamed?, tickets?}]`; a count nobody can make yet is absent | s | narrow | 1 |
 | `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
@@ -1675,7 +1675,12 @@ and everything between lights up. Esc closes it, Enter opens the card.
 **On other screens**: *Place* is a field with this picker in Add and Edit
 device, a column in the device import, and one choice for all in Discovery's
 *Add*. The line *Where* of a device's page says "Closet 2, Rack 1, U41; hangs
-on SW-CORE Gi1/0/5", or "Place not set" [Set]. The Overview says "31 of 40
+on SW-CORE Gi1/0/5", or "Place not set" [Set]. The inventory knows no places: an
+import hands the texts of that column back with the devices (`places` in the answer
+of `devices.import`), the screen shows what each of them is before anything is
+written and writes them in one step after it; a place follows the device that was
+saved, as a step with an Undo of its own. Nothing of it is offered for a device of
+a lab. The Overview says "31 of 40
 cameras have switch and building". Alerts gain *Leads to* and the photo, and a
 rule or a maintenance window may name a building; Devices the columns Place and
 Hangs on, *Place…* for the selection, *Unmanaged*; Topology draws a written and
@@ -1706,7 +1711,10 @@ why.
 list, a face is a grid of big cells, in the blocks of the real front where the
 face is checked, else in the order of the numbers. `/go`: *Scan · Find · I am
 here · Tickets*, a bar with torch, camera, scanner; over HTTPS the scanner is
-live, else it reads one photo. While scanning or testing the screen stays on
+live, else it reads one photo. *Find* comes first, with a place behind a hit
+(`go/find`, `go/place`): it answers from `places.list`, `.contents`, `.of` and, for
+an address, `locate.host`, and from `places.search` as soon as there is one; its
+field is 16 px and nothing to press is lower than 48 px. While scanning or testing the screen stays on
 where the browser can. What is typed stands in 16 px, or the phone zooms in. A
 phone reaches a server, or the desktop through its phone door
 (`access.phone_door`); with neither, the button says what would make it so.

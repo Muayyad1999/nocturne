@@ -19,7 +19,8 @@ Legend.tsx        the key: the three confidences, the four sources, the node kin
 Warnings.tsx      the band above the canvas: the backend's own caveats, and the age
 Inspector.tsx     one node (with `topology.neighbors`) or one link (leading with how it is known)
 PathPanel.tsx     two ends, the hops, and the sentence that says where the data ran out
-HostPanel.tsx     `locate.host`: the port it decided on, the sightings it dismissed, the reasoning
+HostPanel.tsx     `locate.host`: the port it decided on, the sightings it dismissed, the reasoning;
+                  the building is said by `pages/places/at/FoundPlace`
 ExportDialog.tsx  the five formats, with the text on screen before it is saved
 ManualLinks.tsx   the links a person drew: list, draw, edit, delete
 ```

@@ -216,8 +216,10 @@ never put back without a word.
 | `/places/p/:id` | a place: on top what one needs at its door, also what the places above it say; the tabs *Now*, *Things*, *History*, *About* |
 | `/places/without`, `/places/nowhere` | what has no place yet, and what needs none |
 | `/places/set` | *Set buildings* |
+| `/places/paste` | *Paste a list*; `?in=place:…` for all of it, `?list=…` for one that waits |
 | `/places/history` | every step, filtered by who, what and since when |
 | `/places/review` | what disagrees; offered as soon as `review.list` is there |
+| `/go/find`, `/go/p/:id` | the phone: *Find*, and a place as one needs it at its door |
 | Settings → Places | fields of one's own, the Site, when a mark fades, how long a step can be taken back, the letter keys |
 
 **Set buildings.** One row a switch. Type a building, Enter: the next row is
@@ -240,6 +242,51 @@ made and was made by now, with the other rows or by somebody else, is that one; 
 sheet keeps what was chosen, so after an Undo it is made again. Measured in a browser against the real
 server by `ui/tests/places-screens.spec.ts`, which fails above a minute: forty
 switches in two buildings, keyboard alone and mouse alone.
+
+**Paste a list.** A text or a file, and then its rows with what becomes of each:
+the counts, each question once with an answer for all the rows it is about, over
+each column what it was taken for, and the new places with their kinds, open where
+a kind was guessed. First there are only the rows somebody has to look at, then all
+of them. A cell is put right in its place (Enter), a row left out (Delete), both by
+keyboard alone. *Write 36, leave 4* is one step and one Undo; what is left waits for
+its hour, is offered by this page (*Go on*), and goes back as CSV. The list's id is
+in the address, so a page that is loaded again shows it. Did somebody write
+meanwhile, the list is read again and nothing is written until one has looked at it
+(`conflict`). A cell that reads like a password says so and shows nothing of it, and
+cannot be put right here. A long list comes in parts of 500 rows.
+
+**On other screens** (`ui/src/pages/places/at`, one line in each of theirs; nothing
+at all in a build without `places.of`):
+
+* *Place* is a field in Add and Edit device and one choice for all in Discovery's
+  *Add*. The device is written first, its place after it as a step with its own
+  Undo; where that fails, the form stays with what was chosen.
+* A device import has the column `place` (or `building`): a name, or the way to it
+  (`Building B / Closet 2A`). The inventory only hands the texts back with the
+  devices (`devices.import`: `places: [{device_id, name, place}]`), for it knows no
+  places; the screen shows beforehand which place that is and which is made, and
+  writes them all in one step afterwards. A name that several places have is said
+  and left.
+* Devices has the columns *Place* and *Hangs on* and *Place…* for the selection; a
+  dash is "not written", "not read" is another thing. A device's page has the line
+  *Where*.
+* The found card of Topology says the building: from `places.where` in the build
+  that answers it, until then the written place of the switch it was found on, with
+  a warning where more than one address is on that port, for then a switch nobody can
+  read may stand between them, in another building.
+* A simulated device gets none of this: it stands in no building. *Place…* leaves
+  it out of a selection and says so, an import does not hand it back.
+
+**The phone** (`ui/src/go`, outside the shell, from 360 px): a bar below with the
+pages this build can do (`*/page.ts`, `bar`), one main button above it, back leads
+one layer up, letters of 16 px, nothing one presses lower than 48 px. *Find* looks
+through places and things as they are written, by name, model, address and the words
+of the way, and answers in the row: where it is, what it hangs on, [Set] where nobody
+wrote it. What is an address is looked for on the network too (`locate.host`). A
+place shows notices, key, hours, rules, breaker, whom to call as the main button,
+what does not answer, what is in it and its things. Without a connection a strip says
+that what stands there is from before. At a width of a phone the pages of Places
+offer *Find, large*.
 
 **Keys.** `?` shows the letters that work where the focus is; they can be
 switched off in the settings. In the tree: arrows, `N` new, `E` or F2 the
@@ -287,7 +334,7 @@ seconds or as soon as the window is behind another.
 | `places.forget` | `{ref, what: 'name' \| 'notes' \| 'sits' \| 'field:…'}` → `{instead, steps, kept_in?}` | arrange | thing |
 | `places.list` | `{}` → `{places, without_place, nowhere, rev, unreadable?}`, the whole tree in its order | see | narrow |
 | `places.get` | `{ref}` → a place, or anything else that has a name: record, path, children, what holds here, coverage, state | see | thing |
-| `places.of` | `{refs? \| device_ids? \| macs?}`, 2,000 at most → `{rows, total}` in the order asked; cheap, for a column of another list | see | narrow |
+| `places.of` | `{refs? \| device_ids? \| macs?}`, 2,000 at most → `{rows, total}` in the order asked; cheap, for a column of another list; besides the place, `at` ("U41", "above the door") and `on`, what a thing hangs on | see | narrow |
 | `places.contents` | `{ref? \| tray?, deep?, kinds?, q?, limit?, cursor?}` → `{rows, next?, total}` | see | thing |
 | `places.summary` | `{level: 'building' \| 'closet', in?, limit?, cursor?}` → `{rows, next?, total}`, trouble first | see | narrow |
 | `places.contacts` | `{q?, limit?, cursor?}` → `{rows, next?, total}` | field | narrow |
@@ -309,6 +356,14 @@ nothing anybody else sees and nothing of the record.
 The assistant reaches none of them: all fifteen are on the never-reachable list
 (`nocturne-assistant/src/tools/boundary.rs`). Those that only read move to the
 allowed list together with the tool that looks places up.
+
+`on` of `places.of` is `{ref, name, port?, way, more?, basis}`: the other end of a
+written cable, past panels and jacks. `way: 'up'` where the record says which of the
+two is above (an unmanaged switch hangs on a managed one, a camera on any switch, and
+of two of a kind the one that was written without a port on the one whose port was
+named), and then `more` counts further ones; `'either'`
+where nothing says it, and then it is said as a cable that joins them, never as
+"hangs on".
 
 ## Settings
 

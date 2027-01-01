@@ -12,7 +12,7 @@ import { Way } from '../shared/Way';
 import styles from './at.module.css';
 import { useWhere } from './useWhere';
 import { OnWhat } from './Where';
-import { fromBuilding, onText, whereText } from './words';
+import { onText, shortWay, whereText } from './words';
 
 interface Row {
   id: string;
@@ -42,7 +42,7 @@ export function usePlaceColumns<T extends Row>(devices: readonly T[]): TableColu
       {
         id: 'place',
         header: 'Place',
-        width: 170,
+        width: 190,
         compare: (a, b) => byText(whereText(rows?.get(a.id)), whereText(rows?.get(b.id))),
         cell: (device) => {
           if (!rows) return unread;
@@ -54,7 +54,7 @@ export function usePlaceColumns<T extends Row>(devices: readonly T[]): TableColu
             <Tooltip content={`${whole}. ${knownText(row.place.basis)}`}>
               <span className={styles.cell}>
                 <span className={styles.text}>
-                  <Way names={fromBuilding(row)} />
+                  <Way names={shortWay(row)} />
                 </span>
               </span>
             </Tooltip>

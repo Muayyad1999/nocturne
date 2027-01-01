@@ -34,6 +34,9 @@ Owned paths: `ui/src/pages/devices/`, `ui/src/pages/settings/`,
 - **Columns.** Model and OS version are collected *facts*, so they are
   `defaultHidden` and one click away in the column chooser: before a device
   has been collected from they are a wall of em dashes.
+- **Place and Hangs on** are columns, a field, a bulk action and the line *Where* that
+  `pages/places/at` draws: one line each here. They are not there in a build without
+  places, and `docs/dev/features/places.md` says what they do.
 - **Test connection needs a saved device.** `devices.test` takes a device id,
   so the Add drawer's button is "Save and test connection" and says so; after
   the save the drawer becomes the Edit drawer for the new device.

@@ -268,6 +268,9 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   const add = page.getByRole('dialog', { name: 'Add 1 find to the inventory' });
   await add.getByLabel('Site').fill('HQ');
   await add.getByLabel('Role').fill('access');
+  // One place for all of them, which is made when it is not there yet.
+  await add.getByRole('combobox', { name: 'Place' }).fill('Building B');
+  await add.getByRole('combobox', { name: 'Place' }).press('Enter');
   const preview = add.getByRole('table', { name: 'What would be created' });
   const console1 = preview.locator(`tr[data-row="${SSH_CONSOLE}"]`);
   await expect(console1).toContainText('Will be added');
@@ -298,6 +301,8 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   const fromScan = devices.filter((device) => device.address.startsWith('127.211.'));
   expect(fromScan).toHaveLength(1);
   expect(fromScan[0]).toMatchObject({ address: SSH_CONSOLE, site: 'HQ', role: 'access', transport: 'none' });
+  const placed = await rpc<{ rows: { place?: { path: { name: string }[] } }[] }>('places.of', { device_ids: [fromScan[0]?.id] });
+  expect(placed.rows[0]?.place?.path.map((part) => part.name)).toEqual(['Building B']);
   expect(fromScan[0]?.monitor).toMatchObject({ enabled: false, icmp: true });
   expect(fromScan[0]?.lab ?? null).toBeNull();
   expect(fromScan[0]?.notes).toContain('Added by discovery.');

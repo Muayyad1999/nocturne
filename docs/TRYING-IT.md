@@ -183,8 +183,13 @@ and health over SNMP** and type its community; *Save and test SNMP* then says
 what the switch calls itself. SNMP has to be switched on in the switch's own web
 page first, and that page also says which community may read.
 
-**A switch without management** has no address, so there is nothing to add. Put
-it on the map: **Topology → Links drawn by hand** draws it on the port of the
+**A switch without management** has no address, so there is nothing to add to
+Devices. Write it down instead: **Places → Set buildings**, the line at the
+bottom, takes its name, its ports, its building and what it hangs on. Is there a
+list already, in a workbook or a text, copy it and paste it in **Places → Paste a
+list**: switches, cameras, buildings and what hangs on what, in any order of
+columns. Nothing is written before you have seen what each row becomes. To see it
+on the map as well, **Topology → Links drawn by hand** draws it on the port of the
 managed switch it hangs on, and that port is what can be watched.
 
 Two things worth knowing before you do:

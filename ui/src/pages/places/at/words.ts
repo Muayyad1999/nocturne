@@ -15,6 +15,13 @@ export function fromBuilding(row: OfRow): string[] {
   return path.slice(from < 0 ? -1 : from).map((part) => part.name);
 }
 
+/** For a column: the building and the closet. Which floor that is, is in the title. */
+export function shortWay(row: OfRow): string[] {
+  const way = fromBuilding(row);
+  const [first, last] = [way[0], way.at(-1)];
+  return way.length > 2 && first && last ? [first, '…', last] : way;
+}
+
 export const onText = (on: HangsOn): string => [on.name, on.port].filter(Boolean).join(' ');
 
 /** Why it is said so, for the title of the value. */

@@ -7,18 +7,19 @@
   font-size: var(--fs-16);
 }
 
-/* Messages stand above the bar, and a field that is smaller than this makes the phone zoom in. */
+/*
+ * Messages stand above the bar. What is pressed is as large as a thumb, also in
+ * the dialogs that are made for a desk; a field with smaller letters than these
+ * makes the phone zoom in.
+ */
 :global(html[data-go]) {
   --statusbar-height: 72px;
+  --control-sm: 48px;
+  --control-md: 48px;
 }
 
 :global(html[data-go]) :is(input, textarea, select) {
-  min-height: 48px;
   font-size: 16px;
-}
-
-:global(html[data-go]) button {
-  min-height: 48px;
 }
 
 .top {

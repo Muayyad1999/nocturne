@@ -32,12 +32,16 @@ export function Makes({
     <section className={styles.makes} aria-label="What it makes">
       {makes.length > 0 && <p>It makes {listed(makes, 8)}.</p>}
       {places.length > 0 && (
-        <ul className={styles.tree} aria-label="New places">
-          {places.slice(0, SHOWN).map((place) => (
-            <NewOne key={place.key} place={place} disabled={disabled} onKind={onKind} />
-          ))}
-          {places.length > SHOWN && <li className={styles.quiet}>and {plural(places.length - SHOWN, 'more place', 'more places')}</li>}
-        </ul>
+        // Somebody has to look where a kind was guessed; where the list says it, the rows are what counts.
+        <details key={reading.id} open={places.some((place) => place.guessed)}>
+          <summary>{plural(places.length, 'new place')}, and what each of them is</summary>
+          <ul className={styles.tree} aria-label="New places">
+            {places.slice(0, SHOWN).map((place) => (
+              <NewOne key={place.key} place={place} disabled={disabled} onKind={onKind} />
+            ))}
+            {places.length > SHOWN && <li className={styles.quiet}>and {plural(places.length - SHOWN, 'more place', 'more places')}</li>}
+          </ul>
+        </details>
       )}
       {sites.length > 0 && (
         <p className={styles.quiet}>
@@ -65,14 +69,16 @@ function NewOne({ place, disabled, onKind }: { place: NewPlace; disabled: boolea
           in {place.path}
         </span>
       )}
-      <Select
-        size="sm"
-        aria-label={`${place.name} is`}
-        disabled={disabled}
-        value={place.kind}
-        options={PLACE_KIND_ORDER.map((kind) => ({ value: kind, label: PLACE_KINDS[kind].label }))}
-        onChange={(event) => onKind(place.key, event.target.value as PlaceKind)}
-      />
+      <span className={styles.newKind}>
+        <Select
+          size="sm"
+          aria-label={`${place.name} is`}
+          disabled={disabled}
+          value={place.kind}
+          options={PLACE_KIND_ORDER.map((kind) => ({ value: kind, label: PLACE_KINDS[kind].label }))}
+          onChange={(event) => onKind(place.key, event.target.value as PlaceKind)}
+        />
+      </span>
       <span className={styles.quiet}>{plural(place.rows, 'row')}</span>
     </li>
   );

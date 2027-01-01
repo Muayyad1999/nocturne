@@ -1,0 +1,247 @@
+/**
+ * A list somebody kept in a workbook, pasted: what it would do, one answer for
+ * all rows alike, writing it in one step and taking it back. Then *Place* in
+ * the screens that are about devices, and the phone in front of a closet.
+ * Against a real engine.
+ */
+
+import { expect, test, type Page } from '@playwright/test';
+import { goTo, openApp, watchConsole, type ConsoleWatch } from './support/app';
+import { startBackend, type Backend } from './support/backend';
+import { type Campus, listOfTheAttics, seedCampus } from './support/places';
+import { rpcFor, type Rpc } from './support/seed';
+
+test.describe.configure({ timeout: 120_000 });
+
+interface OfRow {
+  ref?: string;
+  place?: { path: { name: string }[] };
+  on?: { name: string; port?: string; way: string };
+}
+interface ThingRow {
+  ref: string;
+  name: string;
+  kind: string;
+  place?: { name: string };
+}
+
+let backend: Backend;
+let rpc: Rpc;
+let campus: Campus;
+let console: ConsoleWatch;
+
+test.beforeEach(async ({ page, request }) => {
+  backend = await startBackend({ uiDir: 'dist' });
+  rpc = rpcFor(request, backend);
+  campus = await seedCampus(rpc);
+  console = watchConsole(page);
+});
+test.afterEach(async () => {
+  await backend?.stop();
+});
+
+const things = async () => (await rpc<{ rows: ThingRow[] }>('places.contents', { limit: 500 })).rows;
+const named = async (name: string) => (await things()).find((row) => row.name === name);
+const of = async (params: object) => (await rpc<{ rows: OfRow[] }>('places.of', params)).rows[0];
+const way = (row: OfRow | undefined) => row?.place?.path.map((part) => part.name).join(' / ');
+const steps = async () => (await rpc<{ rows: { title: string }[] }>('places.history', {})).rows;
+const id = (tmp: string) => (campus.places[tmp] ?? '').replace('place:', '');
+const toast = (page: Page, text: string | RegExp) => page.getByRole('region', { name: /notifications/i }).getByText(text).first();
+const pick = async (page: Page, text: string) => {
+  const field = page.getByRole('combobox', { name: 'Place' });
+  await field.fill(text);
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await field.press('Enter');
+};
+/** Whatever can be read or pressed and stands out of the page on the right. */
+const outside = (page: Page) =>
+  page.evaluate(() => {
+    const edge = document.documentElement.clientWidth;
+    return [...document.querySelectorAll<HTMLElement>('button, input, a, h1, h2, h3, p')]
+      .filter((one) => one.offsetParent !== null && !one.closest('table'))
+      .filter((one) => one.getBoundingClientRect().right > edge + 1)
+      .map((one) => one.outerHTML.slice(0, 120));
+  });
+
+test('forty rows are read, answered once and written by keyboard alone, and Undo takes all of it back', async ({ page }) => {
+  await openApp(page, '/places/paste', { backend });
+  const before = (await steps()).length;
+  await expect(page.getByRole('textbox', { name: 'The list' })).toBeFocused();
+  await page.getByRole('textbox', { name: 'The list' }).fill(listOfTheAttics());
+  const began = Date.now();
+  await page.keyboard.press('ControlOrMeta+Enter');
+
+  // Two name a switch there is none of, and two cameras hang on those two.
+  await expect(page.getByRole('heading', { name: '36 new, 1 question' })).toBeVisible();
+  await expect(page.getByRole('grid').locator('tbody tr')).toHaveCount(4);
+  const answer = page.getByRole('button', { name: /Write “core” down as a new switch/ });
+  for (let n = 0; n < 40 && !(await answer.evaluate((one) => one === document.activeElement)); n++) await page.keyboard.press('Tab');
+  await expect(answer).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Write 40' })).toBeEnabled();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(toast(page, '40 rows are written')).toBeVisible();
+  const took = Date.now() - began;
+  test.info().annotations.push({ type: 'time', description: `a list of forty: ${took} ms` });
+  expect(took).toBeLessThan(60_000);
+
+  // The building of a camera is where its row said, and behind it is the switch nobody can read.
+  const camera = await named('CAM-03');
+  expect(camera?.place?.name).toBe('Building B');
+  expect((await of({ refs: [camera?.ref] }))?.on).toMatchObject({ name: 'POE-03', way: 'up' });
+  const box = await named('POE-03');
+  expect(way(await of({ refs: [box?.ref] }))).toBe('HQ / Building B / Attic 3');
+  expect((await of({ refs: [box?.ref] }))?.on).toMatchObject({ name: 'SW-03', way: 'up' });
+  expect(await steps()).toHaveLength(before + 1);
+
+  await page.getByRole('button', { name: 'Undo' }).first().click();
+  await expect(toast(page, 'Taken back')).toBeVisible();
+  expect((await things()).filter((row) => /^(CAM|POE)-/.test(row.name))).toEqual([]);
+  expect(console.messages).toEqual([]);
+});
+
+test('what is left open waits for its hour, and the same list can be gone on with', async ({ page }) => {
+  await openApp(page, '/places/paste', { backend });
+  await page.getByRole('textbox', { name: 'The list' }).fill(listOfTheAttics());
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await page.getByRole('button', { name: 'Write 36, leave 4' }).click();
+  await expect(toast(page, '36 rows are written')).toBeVisible();
+  expect(await named('POE-01')).toBeDefined();
+  expect(await named('POE-19')).toBeUndefined();
+
+  await openApp(page, '/places', { backend });
+  await page.getByRole('link', { name: /^Paste/ }).first().click();
+  const waits = page.getByRole('list', { name: 'Lists that wait' });
+  await expect(waits).toContainText('4 rows with a question');
+  await waits.getByRole('button', { name: 'Go on' }).click();
+  await page.getByRole('textbox', { name: /Another/ }).or(page.getByRole('combobox', { name: /Another/ })).first().fill('SW-20');
+  await page.getByRole('button', { name: 'Take it' }).click();
+  await page.getByRole('button', { name: 'Write 4' }).click();
+  await expect(toast(page, '4 rows are written')).toBeVisible();
+  const box = await named('POE-19');
+  expect((await of({ refs: [box?.ref] }))?.on).toMatchObject({ name: 'SW-20' });
+  // Nothing of the first thirty-six was written a second time.
+  expect((await things()).filter((row) => /^POE-/.test(row.name))).toHaveLength(20);
+  expect(console.messages).toEqual([]);
+});
+
+test('a column with passwords is held back: not on the page, not in the record', async ({ page }) => {
+  await openApp(page, '/places/paste', { backend });
+  await page.getByRole('textbox', { name: 'The list' }).fill('Name\tType\tBuilding\tPassword\nCAM-90\tcamera\tBuilding B\tnot-a-real-9Kq7\n');
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await page.getByRole('button', { name: /^Show all/ }).click();
+  await expect(page.getByRole('grid')).toContainText('CAM-90');
+  expect(await page.content()).not.toContain('not-a-real-9Kq7');
+  await page.getByRole('button', { name: 'Write 1' }).click();
+  await expect(toast(page, /written/)).toBeVisible();
+  for (const answer of [await things(), await steps(), await rpc('audit.list', {}).catch(() => null)]) {
+    expect(JSON.stringify(answer)).not.toContain('not-a-real-9Kq7');
+  }
+  expect(console.messages).toEqual([]);
+});
+
+test('Devices says where each one is, and puts a selection into a place', async ({ page }) => {
+  await rpc('places.apply', { title: 'Uplink', ops: [{ op: 'cable.connect', a: 'SW-15 Gi1/0/48', b: 'SW-01 Gi1/0/7' }] });
+  await openApp(page, '/devices', { backend });
+  const row = (name: string) => page.getByRole('table', { name: 'Devices' }).locator('tbody tr').filter({ hasText: name });
+  await expect(row('SW-01')).toContainText('Building B / … / Closet 2A');
+  await expect(row('SW-15')).toContainText('SW-01');
+  for (const name of ['SW-15', 'SW-16']) await row(name).getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Place…' }).click();
+  await pick(page, 'Closet 2B');
+  await page.getByRole('dialog').getByRole('button', { name: /^(Put|Move)/ }).click();
+  await expect(row('SW-16')).toContainText('Closet 2B');
+  expect(way(await of({ device_ids: [campus.devices['SW-15']] }))).toBe('HQ / Building B / Floor 2 / Closet 2B');
+  expect(console.messages).toEqual([]);
+});
+
+test('a device’s page says where it is and what it hangs on, and sets a place that is not set', async ({ page }) => {
+  await rpc('places.apply', { title: 'Uplink', ops: [{ op: 'cable.connect', a: 'SW-04 Gi1/0/48', b: 'SW-01 Gi1/0/7' }] });
+  await openApp(page, `/devices/${campus.devices['SW-20']}`, { backend });
+  await expect(page.getByText('Place not set')).toBeVisible();
+  await page.getByRole('button', { name: 'Set the place' }).click();
+  await pick(page, 'Closet 2A');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Place not set')).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Building B / Floor 2 / Closet 2A' })).toBeVisible();
+  await goTo(page, `/devices/${campus.devices['SW-04']}`);
+  await expect(page.getByRole('link', { name: /^SW-01/ })).toBeVisible();
+  await page.getByRole('link', { name: 'Building B / Floor 2 / Closet 2B' }).click();
+  await expect(page.getByRole('heading', { name: 'Closet 2B' }).first()).toBeVisible();
+  expect(console.messages).toEqual([]);
+});
+
+test('a device is added with its place, and a list of devices with a place for each', async ({ page }) => {
+  await openApp(page, '/devices', { backend });
+  await page.getByRole('button', { name: 'Add device' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add device' });
+  await form.getByRole('textbox', { name: 'Name', exact: true }).fill('SW-41');
+  await form.getByRole('textbox', { name: 'Address' }).fill('10.20.0.51');
+  await pick(page, 'Building D');
+  await form.getByRole('button', { name: 'Add device' }).click();
+  await expect(form).toBeHidden();
+  expect(way(await of({ device_ids: [(await rpc<{ id: string }>('devices.get', { id: 'SW-41' })).id] }))).toMatch(/Building D$/);
+
+  await page.getByRole('button', { name: 'Import' }).first().click();
+  await page
+    .getByRole('textbox', { name: 'Devices to import' })
+    .fill('name,address,place\nSW-42,10.20.0.52,Building B / Floor 2 / Closet 2A\nSW-43,10.20.0.53,Building E\nSW-44,10.20.0.54,Building E\n');
+  await expect(page.getByText(/Makes 1 place: .*Building E/)).toBeVisible();
+  const before = (await steps()).length;
+  await page.getByRole('button', { name: 'Import 3 devices' }).click();
+  await expect(toast(page, '3 devices are in their places')).toBeVisible();
+  expect(await steps()).toHaveLength(before + 1);
+  const ids = await Promise.all(['SW-42', 'SW-43', 'SW-44'].map(async (name) => (await rpc<{ id: string }>('devices.get', { id: name })).id));
+  const rows = (await rpc<{ rows: OfRow[] }>('places.of', { device_ids: ids })).rows;
+  expect(rows.map(way).map((one) => one?.split(' / ').at(-1))).toEqual(['Closet 2A', 'Building E', 'Building E']);
+  expect(console.messages).toEqual([]);
+});
+
+test('on a telephone one finds the switch behind a camera and its closet, and writes down where a thing is', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await rpc('places.apply', {
+    title: 'A camera',
+    ops: [
+      { op: 'gear.save', tmp: 'cam', kind: 'camera', name: 'CAM-01', place: campus.places.b },
+      { op: 'cable.connect', a: 'tmp:cam', b: 'ATTIC-B 3' },
+    ],
+  });
+  await openApp(page, '/places', { backend, navCollapsed: true });
+  await page.getByRole('link', { name: /Find, large/ }).click();
+  const field = page.getByRole('searchbox');
+  await expect(field).toBeFocused();
+  await field.fill('cam-01');
+  await expect(page.getByRole('listitem').filter({ hasText: 'CAM-01' })).toContainText('Hangs on ATTIC-B');
+  await field.fill('attic');
+  const box = page.getByRole('listitem').filter({ hasText: 'ATTIC-B' });
+  await expect(box).toContainText('Closet 2A');
+  expect(await outside(page)).toEqual([]);
+  await box.getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'Closet 2A' })).toBeVisible();
+  await expect(page.getByText('K 114, at the porter')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Call Sara Lindt' })).toHaveAttribute('href', /^tel:\+491515550100$/);
+  expect(await outside(page)).toEqual([]);
+
+  await goTo(page, '/go/find?q=sw-20');
+  await page.getByRole('button', { name: 'Set' }).click();
+  await pick(page, 'Closet 2B');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listitem').filter({ hasText: 'SW-20' })).toContainText('Closet 2B');
+  // Everything one presses there is as large as a thumb.
+  const low = await page.locator('button:visible, a:visible').evaluateAll((all) => all.filter((one) => one.getBoundingClientRect().height < 44).map((one) => one.outerHTML.slice(0, 90)));
+  expect(low).toEqual([]);
+  expect(console.messages).toEqual([]);
+});
+
+test('a list is read and written on a telephone too, where a row is a block', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page, `/places/paste?in=place:${id('c')}`, { backend, navCollapsed: true });
+  await page.getByRole('textbox', { name: 'The list' }).fill('Name\tType\tUplink\nPOE-50\tunmanaged switch\tSW-08\n');
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await expect(page.getByRole('button', { name: 'Write 1' })).toBeVisible();
+  expect(await outside(page)).toEqual([]);
+  await page.getByRole('button', { name: 'Write 1' }).click();
+  await expect(toast(page, '1 row is written')).toBeVisible();
+  expect((await named('POE-50'))?.place?.name).toBe('Building C');
+  expect(console.messages).toEqual([]);
+});

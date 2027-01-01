@@ -226,7 +226,7 @@ const LOOK_WORDS: Partial<Record<RowStatus, string>> = {
   differs: 'Different',
   same: 'The same',
   left: 'Left out',
-  skipped: 'No rows',
+  skipped: 'Not of the table',
 };
 
 /** What the list is about, where it all is, and how it was cut into cells. */

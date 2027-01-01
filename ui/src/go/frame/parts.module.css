@@ -75,6 +75,12 @@ a.row:active {
   font-size: var(--fs-14);
 }
 
+.way {
+  margin-bottom: var(--sp-12);
+  color: var(--text-3);
+  font-size: var(--fs-14);
+}
+
 .notice {
   display: flex;
   gap: var(--sp-8);
