@@ -215,6 +215,19 @@ describe('a pasted list', () => {
     expect((byName('button', 'Write 3, leave 4') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('shows that it is written when another window wrote it, and does not offer it again and again', async () => {
+    await open();
+    await readIt();
+    apply = () => {
+      throw new RpcError('invalid', 'Nothing of this list would be written.');
+    };
+    list = listOfSwitches({ step: 7, hash: undefined, counts: { ...NO_COUNTS, same: 3, ask: 4, skipped: 1 } });
+    click(byName('button', 'Write 3, leave 4'));
+    await calm();
+    expect(document.body.textContent).toContain('What could be written is written');
+    expect(document.body.textContent).not.toContain('Somebody wrote something');
+  });
+
   it('is not read again under the eyes of whoever looks at it when somebody else writes', async () => {
     await open();
     await readIt();

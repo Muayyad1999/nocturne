@@ -210,7 +210,8 @@
   max-width: 100%;
 }
 
-.answer button {
+/* Two classes, or the height of a small button wins and a long answer stands out of its frame. */
+.answers .answer button {
   max-width: 100%;
   height: auto;
   min-height: var(--control-sm);
@@ -227,6 +228,7 @@
 }
 
 .freeText {
+  align-items: center;
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--sp-4);

@@ -13,6 +13,7 @@ import type { RpcError } from '@/api/errors';
 import { useEvent } from '@/api/hooks';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
+import { isBehindTheVault } from '@/app/wayBackIn';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
@@ -86,10 +87,11 @@ export function PastePage() {
         late: () => void list.again(),
       },
     );
-    const code = outcome.is === 'failed' ? outcome.error.code : null;
-    const isStale = code === 'conflict';
-    // Written, refused because something changed, or gone: it stands otherwise now.
-    if (code === null || isStale || code === 'not_found') await list.again();
+    const failure = outcome.is === 'failed' ? outcome.error : null;
+    const isStale = failure?.code === 'conflict' && !isBehindTheVault(failure);
+    // Written, refused because something changed, written in another window
+    // (`invalid`: nothing is left of it), or gone: it stands otherwise now.
+    if (failure === null || ['conflict', 'invalid', 'not_found'].includes(failure.code)) await list.again();
     setOvertaken(isStale);
     setWriting(false);
   };
