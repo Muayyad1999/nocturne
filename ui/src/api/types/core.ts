@@ -88,7 +88,7 @@ export interface Facts {
 /** What Nocturne knows about a device, updated by monitoring and collection. */
 export interface DeviceState {
   device_id: string;
-  /** `null` until the first check — not "down". */
+  /** `null` until the first check, and while this machine cannot ask the device — not "down". */
   reachable?: boolean | null;
   rtt_ms?: number | null;
   last_seen?: number | null;

@@ -18,7 +18,7 @@ Scanning is intrusive on someone else's network. Nothing scans unless a user
 |---|---|
 | `discovery.suggest` | → `{networks: [{cidr, interface, hosts, address, too_large, needs_allow_public}], gateways: [..], local, max_hosts}` — the workstation's own connected subnets, as starting points, smallest first (local access only; server mode returns the server's). Left out: loopback, interfaces that are down, a block of this machine's own address and no other (a VPN's `/32`), and IPv6 networks wider than any scan may cover |
 | `discovery.scan` | `ScanRequest` → `{job_id, scan_id}` |
-| `discovery.scans` | `{limit?: 50 (≤ 500)}` → `[{id, kind: sweep\|crawl, targets, note, job_id, started_at, finished_at?, state: running\|finished\|cancelled\|failed, error?, planned, probed, found, identified, new, probes_sent, allow_public, devices_read?, devices_failed?}]`, newest first |
+| `discovery.scans` | `{limit?: 50 (≤ 500)}` → `[{id, kind: sweep\|crawl, targets, note, job_id, started_at, finished_at?, state: running\|finished\|cancelled\|failed, error?, planned, probed, found, identified, new, probes_sent, no_echo?, allow_public, devices_read?, devices_failed?}]`, newest first |
 | `discovery.scan_get` | `{scan_id, only_new?, query?, limit?: 1000 (≤ 5000), cursor?}` → `{scan, hosts: [Found], total}` (also while running — hosts appear as they answer; event `discovery.found`). `cursor` is the number of finds already received, as a decimal string; `total` counts what matched the filters before paging, and a page shorter than `limit` is the last. `only_new` keeps the finds that are *new* (see below). `query` is words that must all appear in a find: in its address, any of its names (its own, reverse DNS, the inventory's, its neighbour's), who told us about it, its hardware, device type, ports or banners |
 | `discovery.preview` | the params of `discovery.add` → `{scan_id, rows: [{address, name, profile, transport, site, role, tags, monitor, monitor_snmp, snmp_credential_id?, snmp_port?, credential_id?, status: new\|skip, reason?, evidence}], new, skipped}` — exactly what `discovery.add` would do, creating nothing |
 | `discovery.add` | `{scan_id, addresses: [..] \| all: true, defaults: {site?, role?, tags?, credential_id?, transport?: ssh\|telnet\|none, monitor?: bool}}` → `{created: [device_id], skipped: [{address, reason}]}` |
@@ -38,7 +38,7 @@ struct ScanRequest {                               // #[serde(default)]
     resolve_names: bool,             // reverse DNS — default true
     max_hosts: u32,                  // default 4096, hard cap 65536
     rate: u32,                       // probes per second, default 500
-    concurrency: u32,                // addresses in flight, default 64
+    concurrency: u32,                // addresses in flight, default 64, on Windows 400
     timeout_ms: u64,                 // per probe, default 800
     snmp_port: u16,                  // default 161
     allow_public: bool,              // see Behaviour
@@ -91,6 +91,9 @@ more than its finds when there were more of them than it may probe;
 was stopped; `devices_read` and `devices_failed` are a crawl's coverage — what
 a device that could not be read knows is missing from the finds. A device that
 showed none of the tables asked for was not read, though a login worked.
+`no_echo` is why this machine could not send the echo requests that were asked
+for, to some or all of the addresses: what answers nothing else is missing from
+a sweep's finds, and stands among a crawl's without an answer.
 
 ## Behaviour
 
@@ -112,6 +115,18 @@ showed none of the tables asked for was not read, though a login worked.
   for what answered → MAC from the workstation's neighbour table + OUI
   vendor. Each step failing is normal; the record says what is known and how.
   A scan with no echo requests, no ports and no SNMP credential is refused.
+* A machine that can send no echo request at all (every way is closed to this
+  program: `ProbeError::Unsupported`) is no empty network. The first address
+  shows it, for IPv4 and IPv6 apart; from then on none is tried and none is
+  counted in `probes_sent`, the job log says why, once, the scan keeps the
+  reason in `no_echo`, and the search goes on with its ports and SNMP. Nothing
+  found that way is said to have ignored an echo request. Where echo requests
+  were the only way the scan had, it fails with the reason, and what the
+  neighbour table knew is kept with it; a crawl has read its devices all the
+  same, and the addresses they named are reported as sent nothing (an
+  `address` line of evidence, no `alive` one). An address this machine may not send
+  to (a firewall's rule, a broadcast address) is not told from one that does
+  not answer.
 * On a segment this machine is attached to, a host that ignores every probe
   still answers ARP: one that the neighbour table has an answer from is a find
   as well, `via: "arp"`. Not so an entry somebody typed in, nor an address
@@ -240,14 +255,21 @@ Events:
 Settings (section `discovery`), the leash on every scan — a request may ask
 for less and never for more (only a longer timeout: that sends nothing more),
 and each value is brought into range when it is read: `max_hosts` 4096
-(≤ 65536), `rate` 500 (≤ 20000), `concurrency` 64 (≤ 512), `timeout_ms` 800
-(50–30000), `ports` `"22,23,80,443,161,8291"` (`""`: none), `allow_public` false,
-`never_scan` [], `keep_scans` 20 (≤ 200), `max_crawl_depth` 3 (≤ 8).
+(≤ 65536), `rate` 500 (≤ 20000), `concurrency` 64, on Windows 400 (≤ 512),
+`timeout_ms` 800 (50–30000), `ports` `"22,23,80,443,161,8291"` (`""`: none),
+`allow_public` false, `never_scan` [], `keep_scans` 20 (≤ 200),
+`max_crawl_depth` 3 (≤ 8).
 `settings.set` refuses (`invalid`) what a scan could not read: a value of the
 wrong kind, a `never_scan` entry that is no address or block, ports that are
 no ports. Should the section hold such a value all the same, no scan starts
 and none is pruned until it is put right: a leash that cannot be read is not
-the same as none.
+the same as none. At 500 probes a second that each wait 800 ms, 400 are out at
+any moment: that is as many addresses at a time as the rate can use, and on
+Windows no more than that holds a search back. Elsewhere each probe is a socket
+of this process, of which a system may allow as few as 256. A `concurrency`
+somebody has set stays, on every system. Of names, one scan asks the resolver
+for at most 64 at a time, however many addresses it probes together: that is
+one machine, and no rate holds these questions back.
 
 ## Tests
 
