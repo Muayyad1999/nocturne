@@ -236,6 +236,15 @@ async fn a_text_with_a_command_in_it_is_not_typed() {
             r#"/interface set ether1 comment="$[/system reboot]""#,
             r#"/interface set ether1 comment="\$[/system reboot]""#,
         ),
+        (
+            "linux",
+            Habits {
+                prompts: ["ops@srv:~$ "; 2],
+                ..Habits::utf8()
+            },
+            "grep !?reboot? /etc/hosts",
+            "grep reboot /etc/hosts",
+        ),
         // The console completes the word, and what follows is a text to it.
         ("cisco_ios", Habits::ios(), "bann motd #", "bandwidth 1000"),
         ("arista_eos", Habits::ios(), "bann motd", "bandwidth 1000"),
@@ -305,6 +314,46 @@ async fn a_question_in_a_text_is_not_answered_where_the_console_draws_its_prompt
     );
     // What comes back is the answer, without the echo.
     assert_eq!(result.lines[0].output, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_that_reads_like_the_command_is_answered_or_ends_in_an_error() {
+    let habits = Habits {
+        asks: Some("clear it [confirm]"),
+        ..Habits::ios()
+    };
+    let line = "clear it [confirm] now";
+    let (mut asked, seen) = session("cisco_ios", habits.clone()).await;
+    // The device has ended the line of the echo: what comes now is its own.
+    let result = asked.configure(&lines(&[line])).await.unwrap();
+    assert!(result.ok(), "{result:?}");
+    assert_eq!(
+        String::from_utf8(typed(&seen).0).unwrap(),
+        format!("configure terminal\n{line}\n\nend\n")
+    );
+
+    // One that shows nothing of what is typed: this may be its question or
+    // an echo cut off. Nothing is typed on a guess, and nobody waits for ever.
+    let (mut session, seen) = session_as(
+        profile("{}"),
+        Habits {
+            mute: true,
+            ..habits
+        },
+    )
+    .await;
+    let stuck = session
+        .configure(&lines(&[line]))
+        .await
+        .expect_err("an end");
+    assert!(
+        matches!(&stuck, DriverError::Timeout { last_output, .. } if last_output.contains("clear it [confirm]")),
+        "{stuck:?}"
+    );
+    assert_eq!(
+        String::from_utf8(typed(&seen).0).unwrap(),
+        format!("configure terminal\n{line}\n")
+    );
 }
 
 #[tokio::test(start_paused = true)]

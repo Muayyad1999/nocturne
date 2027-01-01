@@ -60,6 +60,10 @@ pub struct Typing {
     /// console puts something else in its place, and runs what follows it if
     /// that is a command (`$[…]`). Behind a backslash it is text.
     pub evaluates: Option<char>,
+    /// The sign a shell puts an earlier command in the place of, out of a
+    /// history nobody here has read (`!reload`, `!?reload?`), quoted or not.
+    /// Before a blank, a `=` and at the end of a line it is text.
+    pub recalls: Option<char>,
     /// The longest line the console takes; what is typed beyond it is lost.
     pub longest_line: usize,
     /// The kinds of `banner` (`motd`, `login`) whose text this console reads
@@ -78,6 +82,7 @@ impl Default for Typing {
             byte_escapes: false,
             separator: None,
             evaluates: None,
+            recalls: None,
             longest_line: 253,
             banners: Vec::new(),
         }
@@ -342,8 +347,11 @@ impl Typing {
                 }
                 out.push('\n');
             }
-            // The text of a banner is read as text.
-            let separator = self.separator.filter(|_| banners && !banner);
+            // The text of a banner is read as text, but not before its first
+            // line has been read as a command.
+            let separator = self
+                .separator
+                .filter(|_| banners && (index == 0 || !banner));
             out.push_str(&self.row(row, (rows > 1).then_some(index + 1), separator)?);
         }
         Ok(out)
@@ -401,11 +409,14 @@ impl Typing {
                 }));
             }
             if self.characters == Characters::Ascii && !ch.is_ascii() {
-                let problem = letter_problem(ch, letter, row, row_text, seven_bits(ch));
+                let problem = |effect| letter_problem(ch, letter, row, row_text, effect);
                 return Err(Box::new(if self.byte_escapes {
-                    as_bytes(problem, ch, quoted)
+                    // The one console with such escapes (RouterOS) makes no
+                    // key of a letter, it drops it.
+                    let effect = "would leave this one out without a word".into();
+                    as_bytes(problem(effect), ch, quoted)
                 } else {
-                    problem
+                    problem(seven_bits(ch))
                 }));
             }
             if is_odd_blank(ch) {
@@ -431,6 +442,14 @@ impl Typing {
             if separator == Some(ch) {
                 return Err(command(
                     "ends the command there, and what follows would be run as the next one",
+                    None,
+                ));
+            }
+            if self.recalls == Some(ch)
+                && !matches!(row_text.chars().nth(letter), None | Some(' ' | '='))
+            {
+                return Err(command(
+                    "puts an earlier command in its place, which would be run with the rest of the line",
                     None,
                 ));
             }
@@ -628,7 +647,11 @@ impl Typing {
                 }
             }
         }
-        for (at, sign) in [("separator", self.separator), ("evaluates", self.evaluates)] {
+        for (at, sign) in [
+            ("separator", self.separator),
+            ("evaluates", self.evaluates),
+            ("recalls", self.recalls),
+        ] {
             if let Some(sign) = sign
                 && !(sign.is_ascii_punctuation() && !matches!(sign, '"' | '\\'))
             {
@@ -1064,6 +1087,12 @@ mod tests {
                 .ends_with(r"Write `\D9\85` instead, which it reads as this letter."),
             "{meem}"
         );
+        // It makes no key of such a letter: what it does is worse to find.
+        assert!(
+            meem.to_string()
+                .contains("and would leave this one out without a word."),
+            "{meem}"
+        );
         // Without quotation marks a backslash is none of it.
         let bare = refused(&typing, "set comment=\u{645}");
         assert_eq!(bare.instead, None);
@@ -1292,9 +1321,15 @@ mod tests {
         for text in [
             // Of a read each part is judged on its own.
             ("show clock ; show version", false),
-            ("banner motd #a ; b\nc ; d#", true),
+            ("banner motd #\na ; b\nc ; d#", true),
         ] {
             assert!(nxos().check(text.0, text.1).is_ok(), "{text:?}");
+        }
+
+        // The line that begins a banner is a command line like any other.
+        for text in ["banner motd #a ; b#", "banner motd #a ; b\nc#"] {
+            let problem = refused(&nxos(), text);
+            assert_eq!((problem.reason, problem.letter), (Reason::Command, 16));
         }
 
         // Quotation marks do not make a text of it on RouterOS.
@@ -1330,6 +1365,35 @@ mod tests {
                 .check("/ip address set [find interface=$port] disabled=yes", true)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_sign_that_brings_an_earlier_command_back_is_no_text() {
+        let shell = Typing {
+            help_key: None,
+            recalls: Some('!'),
+            ..Typing::default()
+        };
+        for (line, letter) in [
+            ("grep !?reboot? /etc/hosts", 6),
+            ("echo done!!", 10),
+            ("echo \"stop!now\"", 11),
+            ("echo 'a!'", 8),
+        ] {
+            // Whoever asks: a command that reads runs it just as well.
+            for config in [false, true] {
+                let problem = *shell.keys(line, config).expect_err(line);
+                assert_eq!(
+                    (problem.reason, problem.letter),
+                    (Reason::Command, letter),
+                    "{line}"
+                );
+                assert!(problem.to_string().contains("an earlier command"));
+            }
+        }
+        for line in ["[ ! -f /etc/x ]", "test a != b", "echo done!"] {
+            assert_eq!(shell.keys(line, false).unwrap(), line);
+        }
     }
 
     #[test]
@@ -1406,6 +1470,13 @@ mod tests {
                     ..Typing::default()
                 },
                 "evaluates",
+            ),
+            (
+                Typing {
+                    recalls: Some(' '),
+                    ..Typing::default()
+                },
+                "recalls",
             ),
             (
                 Typing {

@@ -285,10 +285,9 @@ For each target, over one CLI session:
    but on IOS syntax the device would refuse a line of it for a QoS reason
    (the refusals of step 5, followed from the prediction): the warning names
    the line, because a rollback refused half way leaves the device half way
-   back.
-   A rollback line that cannot be typed is left out of it, with its section if
-   it opens one: a warning names it, somebody would have to put it back by
-   hand, and the risk is never `low`.
+   back. A rollback line that cannot be typed is left out of it, with its
+   section if it opens one: a warning names it, somebody would have to put it
+   back by hand, and the risk is never `low`.
 5. Classify every command with the platform policy. A `Dangerous` command
    (`reload`, `erase`, …) is refused outright at planning: the pipeline
    configures, it does not operate. On IOS syntax, commands a device would
@@ -595,6 +594,9 @@ are refused while somebody can still do something about it (`src/typed.rs`):
   configuration. Of an undo, which nobody can edit, a command that cannot be
   typed is left out and named in a warning, and the risk is at least
   `medium`; if nothing would be left, the undo is refused.
+* A rollback that is worked out from what the device holds, after a change that
+  stopped half way, leaves such a command out as well: the others are sent, a
+  failed `rollback` step names it, and the device does not count as rolled back.
 * `changes.approve`, `changes.apply` and `changes.assistant_apply` refuse a
   stored plan with a line (rollback included) that cannot be typed:
   `conflict`, "Plan … again". Plans are kept, and one may be older than this
@@ -607,7 +609,7 @@ take it for the Enter key. Write the description in Latin letters. The line:
 
 | Field | Meaning |
 |---|---|
-| `reason` | `key`, `tab`, `break`, `letter`, `hidden`, `help`, `command` (a sign that makes a command of what follows it: `;` on NX-OS, `$` between quotation marks on RouterOS), `long`, `banner` |
+| `reason` | `key`, `tab`, `break`, `letter`, `hidden`, `help`, `command` (a sign that makes a command of what follows it: `;` on NX-OS, `$` between quotation marks on RouterOS, `!` in a shell), `long`, `banner` |
 | `index` | The line, from 0, in the lines (or the configuration) as given. Absent when the line was worked out. |
 | `letter` | Where in the line, from 1, blanks in front not counted. For `long`, the first letter that would be lost. |
 | `character`, `code` | `^U` and `U+0015`; the letter itself and its number. Empty for `long`. |

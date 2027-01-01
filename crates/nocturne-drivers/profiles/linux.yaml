@@ -74,6 +74,12 @@ cli:
     # A shell has no help key: `?` is a letter (and a pattern).
     help_key: null
     help_as: null
+    # bash(1), "HISTORY EXPANSION": "! Start a history substitution, except
+    # when followed by a blank, newline, carriage return, =, or ( (when the
+    # extglob shell option is enabled using the shopt builtin)"; zsh and tcsh
+    # have the same. Tried in bash 5.2: `grep !?reboot? /etc/hosts`, which
+    # looks like a read, runs what it finds in the history of the account.
+    recalls: '!'
     # termios(3) (https://man7.org/linux/man-pages/man3/termios.3.html): "The
     # maximum line length is 4096 chars (including the terminating newline
     # character); lines longer than 4096 chars are truncated."

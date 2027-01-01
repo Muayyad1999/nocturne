@@ -382,6 +382,38 @@ async fn a_way_back_that_cannot_be_typed_is_said_before_the_approval_and_never_l
     );
 }
 
+#[tokio::test]
+async fn a_line_that_cannot_be_typed_does_not_keep_the_others_from_being_put_back() {
+    let lab = with_a_letter_on_the_device().await;
+    lab.fake("SW1")
+        .with(|state| state.reject.push("storm-control".into()));
+    let change = planned(
+        &lab.app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": [
+            "ntp server 192.0.2.77",
+            "interface GigabitEthernet0/2",
+            "description till 4",
+            "storm-control broadcast level 1",
+        ]}),
+        json!({}),
+    )
+    .await;
+    let done = apply(&lab.app, &change).await;
+    assert_ne!(target_state(&done), "applied", "{done:#}");
+    // Refused half way, so the way back is worked out from what the device
+    // holds: all of it but the one line.
+    let now = lab.fake("SW1").running_config();
+    assert!(!now.contains("192.0.2.77"), "{now}");
+    let steps = done["targets"][0]["result"]["steps"].to_string();
+    assert!(
+        steps.contains("cannot put this back on `SW1`") && steps.contains("description caf\u{e9}"),
+        "{steps}"
+    );
+    // And nobody is told that the device is as it was.
+    assert_ne!(target_state(&done), "rolled_back", "{done:#}");
+}
+
 /// `SW1` with a console on which Ctrl+V makes the next key a letter.
 async fn quoting() -> Lab {
     let profile = verified_profile()

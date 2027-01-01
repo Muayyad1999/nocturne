@@ -39,6 +39,11 @@ pub struct Habits {
     pub prompts: [&'static str; 2],
     /// Every letter draws the whole line again, the prompt in front of it.
     pub redraws: bool,
+    /// What it asks after every command in configuration mode, and waits for
+    /// an Enter.
+    pub asks: Option<&'static str>,
+    /// Nothing that is typed is shown, not even the end of the line.
+    pub mute: bool,
     /// The letters a line holds; what is typed beyond them is dropped.
     pub longest: usize,
 }
@@ -56,6 +61,8 @@ impl Habits {
             blank_completes: false,
             prompts: ["SW1#", "SW1(config)#"],
             redraws: false,
+            asks: None,
+            mute: false,
             longest: 253,
         }
     }
@@ -138,6 +145,8 @@ pub struct Console {
     /// The letter before this one makes a help key text.
     escaped: bool,
     config: bool,
+    /// It has asked, and the next line is the answer.
+    asked: bool,
     /// Inside a banner: the letter that ends it.
     banner: Option<u8>,
     /// Hand the output over a few bytes at a time.
@@ -160,6 +169,7 @@ pub fn console(habits: Habits) -> (Console, Arc<Mutex<Seen>>) {
         quoted: false,
         escaped: false,
         config: false,
+        asked: false,
         banner: None,
         dribble: false,
     };
@@ -203,6 +213,9 @@ impl Console {
         }
         self.line.insert(self.cursor, byte);
         self.cursor += 1;
+        if self.habits.mute {
+            return;
+        }
         if self.habits.redraws {
             // In one piece: a prompt that came alone would be taken for the end
             // of the answer.
@@ -240,7 +253,9 @@ impl Console {
         let line = std::mem::take(&mut self.line);
         self.cursor = 0;
         self.escaped = false;
-        self.emit(b"\r\n");
+        if !self.habits.mute {
+            self.emit(b"\r\n");
+        }
         let text = String::from_utf8_lossy(&line).into_owned();
         if let Some(end) = self.banner {
             // Free text: every line belongs to the one command until the
@@ -257,7 +272,7 @@ impl Console {
             }
             return;
         }
-        if text.trim().is_empty() {
+        if std::mem::take(&mut self.asked) || text.trim().is_empty() {
             self.prompt();
             return;
         }
@@ -275,6 +290,13 @@ impl Console {
                     && !rest.as_bytes()[1..].contains(&end)
                 {
                     self.banner = Some(end);
+                    return;
+                }
+                if self.config
+                    && let Some(question) = self.habits.asks
+                {
+                    self.asked = true;
+                    self.emit(question.as_bytes());
                     return;
                 }
             }

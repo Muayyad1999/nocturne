@@ -7300,8 +7300,8 @@ interface GigabitEthernet0/1
     }
 
     #[test]
-    fn a_shaper_or_a_policy_that_is_too_small_for_a_moment_is_said_too() {
-        let running = "policy-map WAN\n class VOICE\n  bandwidth 9000\npolicy-map BIG\n class VOICE\n  bandwidth 20000\npolicy-map SHAPE\n class class-default\n  shape average 10000000\n  service-policy WAN\ninterface Gi0/1\n bandwidth 10000\n service-policy output WAN\ninterface Gi0/2\n service-policy output SHAPE\n";
+    fn a_shaper_a_speed_or_a_policy_that_does_not_fit_for_a_moment_is_said_too() {
+        let running = "policy-map WAN\n class VOICE\n  bandwidth 9000\npolicy-map BIG\n class VOICE\n  bandwidth 20000\npolicy-map SHAPE\n class class-default\n  shape average 10000000\n  service-policy WAN\ninterface Gi0/1\n bandwidth 10000\n service-policy output WAN\ninterface Gi0/2\n service-policy output SHAPE\ninterface Gi0/3\n speed 100\n service-policy output BIG\n";
         let for_a_moment = |lines: &[&str]| {
             let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
             qos_over_on_the_way(running, &lines)
@@ -7316,6 +7316,12 @@ interface GigabitEthernet0/1
             .as_deref(),
             Some(
                 "after `shape average 5000000` `policy-map WAN / class VOICE / bandwidth 9000` needs 9000 kbit/s where `policy-map SHAPE / class class-default / shape average 5000000` leaves 4950"
+            )
+        );
+        assert_eq!(
+            for_a_moment(&["interface Gi0/3", "speed 10", "speed 100"]).as_deref(),
+            Some(
+                "after `speed 10` `policy-map BIG / class VOICE / bandwidth 20000` needs 20000 kbit/s where `interface Gi0/3 / speed 10` leaves 9900"
             )
         );
         assert_eq!(
