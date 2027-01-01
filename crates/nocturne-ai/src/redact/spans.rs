@@ -5,6 +5,7 @@
 //! Nothing is replaced here.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -57,12 +58,17 @@ fn settle(text: &str, mut found: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
+/// A rule that asks for `.` to match a line end as well.
+static OVER_LINES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\(\?[a-zA-Z]*s").expect("the flag compiles"));
+
 /// What `rule` finds in `text`, line by line.
 fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usize>)) {
     let secret = rule
         .capture_names()
         .position(|name| name == Some("secret"))
         .unwrap_or(0);
+    let over_lines = OVER_LINES.is_match(rule.as_str());
     let mut slots = rule.capture_locations();
     let mut at = 0;
     while at <= text.len() {
@@ -89,7 +95,10 @@ fn by_rule(rule: &Regex, sure: Sure, text: &str, found: &mut dyn FnMut(Range<usi
                 continue;
             }
         }
-        if text[start..end].contains('\n') {
+        // `"([^"]*)"` from the quote that closes one value to the one that
+        // opens another is no value. A rule that says it reads over the ends
+        // of lines (`(?s)`, for a banner) means it.
+        if !over_lines && text[start..end].contains('\n') {
             at = next_line(text, start);
             continue;
         }

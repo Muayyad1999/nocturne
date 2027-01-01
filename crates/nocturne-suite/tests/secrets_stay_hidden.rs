@@ -54,7 +54,9 @@ fn configuration(entries: &[Entry], name: &str) -> String {
 /// The ids of every device type Nocturne ships.
 async fn device_types(app: &App) -> Vec<String> {
     let types = ask(app, "profiles.list", Value::Null).await;
-    let types = types.as_array().expect("a list of device types");
+    let types = types["profiles"]
+        .as_array()
+        .expect("a list of device types");
     let ids = types.iter().filter_map(|entry| entry["id"].as_str());
     ids.map(str::to_string).collect()
 }

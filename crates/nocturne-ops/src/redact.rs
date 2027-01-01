@@ -1228,6 +1228,7 @@ mod tests {
             .into_iter()
             .filter(|entry| entry.is_one_line())
             .collect();
+        let redactor = of_every_type();
         hold(
             "a session log",
             &one_line,

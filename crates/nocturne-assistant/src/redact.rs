@@ -17,6 +17,8 @@
 //! chat), so the model can still reason about two devices sharing a key. The
 //! table holds the secrets themselves and lives only in the vault.
 
+use std::collections::HashSet;
+
 use nocturne_ai::Redactor;
 use nocturne_ai::redact::{RedactionTable, Restored};
 use nocturne_app::error::AppResult;
@@ -204,13 +206,16 @@ impl ChatRedactor {
     /// chat has given a placeholder to.
     fn hidden_anywhere(&self) -> Vec<String> {
         // Cloned so that a `remember` from another turn cannot deadlock here.
-        let mut values = self.known.lock().clone();
-        for (_, value) in self.redactor.export().entries {
-            if scrubbable_anywhere(&value) && !values.contains(&value) {
-                values.push(value);
-            }
-        }
-        values
+        let known = self.known.lock().clone();
+        let table = self.redactor.export().entries;
+        // Both are long in a long chat, and this is asked for every answer.
+        let held: HashSet<&str> = known.iter().map(String::as_str).collect();
+        let seen: Vec<String> = table
+            .into_iter()
+            .map(|(_, value)| value)
+            .filter(|value| scrubbable_anywhere(value) && !held.contains(value.as_str()))
+            .collect();
+        known.iter().cloned().chain(seen).collect()
     }
 
     fn hide(&self, text: &str, values: &[String]) -> String {

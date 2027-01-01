@@ -169,7 +169,7 @@ config:
     - '\bsupplicant .*(?:encrypted-)?secret "?(?P<secret>[^"\s]+)'
     - '\bkey-(?:string|value) "?(?P<secret>[^"\s]+)'
     - '\bencrypted-key "?(?P<secret>[^"\s]+)'
-    - '\bauthentication-key "?(?P<secret>[^"\s]+)'
+    - '\bauthentication-key "?(?P<secret>\d*[^"\s\d][^"\s]*)'
 
 policy:
   # Default-deny, and written from nothing: only commands that display

@@ -10,6 +10,8 @@
 // Each crate that includes this uses the part its redactor needs.
 #![allow(dead_code)]
 
+use std::collections::HashSet;
+
 const CORPUS: &str = include_str!("corpus.txt");
 const ORDINARY: &str = include_str!("ordinary.txt");
 const LOST: &str = include_str!("lost.txt");
@@ -318,7 +320,8 @@ pub fn hold(
 }
 
 /// As [`hold`], with all the entries in one text for each place: for a
-/// redactor that takes long to make, or that reads a whole text at a time.
+/// redactor whose rules take long, as those of every device type do, and for
+/// what only a long text shows.
 pub fn hold_together(
     name: &str,
     entries: &[Entry],
@@ -329,34 +332,37 @@ pub fn hold_together(
     for place in places {
         // What stands between two entries belongs to neither.
         const BETWEEN: &str = "\nhostname CORE\n";
-        let here = |text: fn(&Entry) -> &str| -> String {
-            entries
-                .iter()
-                .filter_map(|entry| Some(entry.at(*place, text(entry))? + BETWEEN))
-                .collect()
-        };
-        let shown = redact(&here(|entry| &entry.text));
+        let text: String = entries
+            .iter()
+            .filter_map(|entry| Some(entry.at(*place, &entry.text)? + BETWEEN))
+            .collect();
+        let shown = redact(&text);
+        let whole = holes(&shown);
+        let lines: HashSet<&str> = whole.lines().collect();
         for entry in entries {
-            if entry.at(*place, "").is_none() {
+            let Some(expected) = entry.at(*place, &entry.hidden) else {
                 continue;
-            }
+            };
             if let Some(piece) = entry.values.iter().find_map(|value| {
                 // A PIN of four digits is a port somewhere else.
                 survivor(value, &shown).filter(|_| value.len() >= PIECE)
             }) {
-                wrong.push(format!("SHOWN `{piece}` {place:?} of {:?}", entry.text));
+                wrong.push(format!(
+                    "SHOWN `{piece}` [{}] {place:?}\n    in  {:?}",
+                    entry.platform, entry.text
+                ));
+            }
+            // A key over several lines has its own way of being hidden.
+            if entry.values.iter().any(|value| value.contains('\n')) {
+                continue;
+            }
+            for line in expected.lines().filter(|line| !lines.contains(line)) {
+                wrong.push(format!(
+                    "LOST [{}] {place:?}\n    want {line:?}",
+                    entry.platform
+                ));
             }
         }
-        // A key over several lines has its own way of being hidden.
-        let keys = |line: &&str| !line.contains("-----") && !line.trim().is_empty();
-        let hidden = here(|entry| &entry.hidden);
-        let shown = holes(&shown);
-        let (want, got): (Vec<&str>, Vec<&str>) = (
-            hidden.lines().filter(keys).collect(),
-            shown.lines().filter(keys).collect(),
-        );
-        let lost = want.iter().filter(|line| !got.contains(line)).take(20);
-        wrong.extend(lost.map(|line| format!("LOST {place:?}\n    want {line:?}")));
     }
     report(name, entries.len() * places.len(), &wrong);
 }

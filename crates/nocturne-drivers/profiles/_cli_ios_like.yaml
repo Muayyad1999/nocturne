@@ -114,7 +114,7 @@ config:
     - '\b(?:radius|tacacs)\S* .*?\bkey(?: \d)? "?(?P<secret>\S+)'
     - '\bserver-private .*?\bkey(?: \d)? (?P<secret>\S+)'
     - '^\s*(?:pac )?key(?: \d)? (?P<secret>\d*[^\d\s]\S*)\s*$'
-    - '\b(?:server-key|shared-key|isakmp key|pre-share key|nhrp authentication)(?: \d)? (?P<secret>\S+)'
+    - '(?:^|[^\w-])(?:server-key|shared-key|isakmp key|pre-share key|nhrp authentication)(?: \d)? (?P<secret>\S+)'
     - '\bpre-shared-key (?:(?:local|remote|hex) )*(?:\d )?(?P<secret>\S+)\s*$'
     - '\bpre-shared-key (?:address|hostname) .*?\bkey(?: \d)? (?P<secret>\S+)'
     - '\bkey-(?:octet-)?string(?: (?:\d|password6?|encrypted|clear))? (?P<secret>\S+)'

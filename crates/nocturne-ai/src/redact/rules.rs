@@ -774,6 +774,11 @@ const WITH_MORE: &[&str] = &[
     "pass-phrase",
     "key-value",
     "encrypted-key",
+    "enc",
+    "udp-port",
+    "password6",
+    "auth-pass",
+    "priv-pass",
 ];
 
 /// What stands behind a password on the same line, and is no part of it.

@@ -66,7 +66,9 @@ mod secrets;
 
 #[cfg(test)]
 mod tests {
-    use super::secrets::{PLACES, Wanted, corpus, corpus_of, hold, leaves_ordinary_lines};
+    use super::secrets::{
+        PLACES, Wanted, corpus, corpus_of, hold, hold_together, leaves_ordinary_lines,
+    };
     use super::*;
     use nocturne_drivers::profile::Registry;
     use pretty_assertions::assert_eq;
@@ -87,13 +89,9 @@ mod tests {
     #[test]
     fn a_configuration_of_any_maker_is_shown_without_its_secrets_and_whole_otherwise() {
         let all = Redaction::with_patterns(patterns(None));
-        hold(
-            "every device type's rules",
-            &corpus(),
-            PLACES,
-            Wanted::Exact,
-            |text| all.text(text),
-        );
+        hold_together("every device type's rules", &corpus(), PLACES, |text| {
+            all.text(text)
+        });
         leaves_ordinary_lines("every device type's rules", |text| all.text(text));
         for id in [
             "cisco_ios",
@@ -108,6 +106,23 @@ mod tests {
             let own = Redaction::with_patterns(patterns(Some(id)));
             hold(id, &corpus_of(id), PLACES, Wanted::Exact, |text| {
                 own.text(text)
+            });
+        }
+    }
+
+    /// A collection that quotes what a command printed asks the device type's
+    /// own patterns and nothing else (`Platform::secrets_in`).
+    #[test]
+    fn a_device_type_finds_the_secrets_of_its_own_commands_without_help() {
+        let (registry, _) = Registry::builtin();
+        for platform in registry.platforms() {
+            let id = platform.profile.id.as_str();
+            hold(id, &corpus_of(id), PLACES, Wanted::NoValue, |text| {
+                let mut shown = text.to_string();
+                for found in platform.secrets_in(text) {
+                    shown = shown.replace(found.value, "<hidden>");
+                }
+                shown
             });
         }
     }
