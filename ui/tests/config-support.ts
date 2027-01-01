@@ -26,6 +26,9 @@ export interface Stage {
   stop: () => Promise<void>;
 }
 
+/** The running lab, so each test can stop the one before it (only eight may run). */
+let running: string | null = null;
+
 /** The interface as it is now, served by an engine on an empty data directory. */
 export async function startStage(): Promise<Stage> {
   // Built outside `ui/dist`: the server crate embeds that directory, so
@@ -36,6 +39,9 @@ export async function startStage(): Promise<Stage> {
     timeout: 240_000,
   });
   const backend = await startBackend({ uiDir });
+  // One process runs several files of tests, each with an engine of its own:
+  // this one has never heard of the lab the file before left running.
+  running = null;
   return {
     backend,
     stop: async () => {
@@ -50,9 +56,6 @@ export interface Lab {
   /** Inventory ids by node name. */
   devices: Record<string, string>;
 }
-
-/** The running lab, so each test can stop the one before it (only eight may run). */
-let running: string | null = null;
 
 /** A lab with simulated IOS switches, started, and the inventory ids of its nodes. */
 export async function startLab(rpc: Rpc, name: string, nodes: string[]): Promise<Lab> {
