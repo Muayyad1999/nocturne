@@ -327,7 +327,9 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
             let login = match target.auth {
                 Auth::V3 { privacy: None, .. } => "",
                 Auth::V3 { .. } => "it may expect another privacy method or passphrase, ",
-                _ => "it may expect another community, ",
+                Auth::V1 { .. } => "it may expect another community, ",
+                // An old agent drops a question of a version it does not know.
+                _ => "it may expect another community or know version 1 only, ",
             };
             let way = match device.jump_device_id {
                 Some(_) => {

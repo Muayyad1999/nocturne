@@ -38,10 +38,10 @@ export const TRANSPORT_LABEL: Record<Transport, string> = {
 
 /** The transports a person may choose for a device: `sim` belongs to a lab. */
 export const TRANSPORT_OPTIONS: readonly { value: Transport; label: string; hint: string }[] = [
-  { value: 'ssh', label: 'SSH', hint: 'The usual way. Port 22 unless you say otherwise.' },
+  { value: 'ssh', label: 'SSH', hint: 'The usual way, on port 22 unless you say otherwise. For a switch that only has a web page, choose Monitor only.' },
   { value: 'telnet', label: 'Telnet', hint: 'Unencrypted. Port 23 unless you say otherwise.' },
   { value: 'serial', label: 'Serial console', hint: 'The address is the port name (COM3, /dev/ttyUSB0); the port field is the baud rate.' },
-  { value: 'none', label: 'Monitor only', hint: 'Nocturne never logs in to it. It pings it and, switched on below, reads it over SNMP.' },
+  { value: 'none', label: 'Monitor only', hint: 'For a device without a command line, such as a switch that only has a web page. Nocturne never logs in to it: it pings it and, switched on below, reads it over SNMP.' },
 ];
 
 /** The default TCP port of a transport, for the port field's placeholder. */

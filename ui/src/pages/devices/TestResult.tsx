@@ -66,6 +66,16 @@ function causeOf(result: ConnectionTest): Cause | null {
   }
   // Over SSH the login is part of connecting, so that is where it breaks off.
   if (error.code === 'auth') return { stage: 'login', hint: STAGE_HINT.login };
+  // Refused here, before anything was sent: the address is not what is wrong.
+  if (result.failed_at === 'connect' && error.code === 'unauthorized') {
+    return {
+      stage: null,
+      hint: 'The device was not tried. If it only has a web page, there is nothing to log in to: choose “Monitor only” as its connection.',
+    };
+  }
+  if (result.failed_at === 'connect' && error.code === 'invalid') {
+    return { stage: null, hint: 'The device was not tried.' };
+  }
   return null;
 }
 
@@ -117,7 +127,7 @@ export function TestResult({ result, login = true, ...rest }: TestResultProps) {
       {result.snmp && (
         <SnmpResult
           snmp={result.snmp}
-          loggedIn={login && result.ok}
+          loggedInTo={login && result.ok ? (result.profile ?? null) : null}
           // One lock, one button: the login above has it when it waits too.
           offerUnlock={!(login && result.error && isBehindTheVault(result.error))}
           {...rest}
@@ -295,8 +305,8 @@ function snmpHeadline(snmp: SnmpAnswer) {
 
 interface SnmpResultProps extends Omit<TestResultProps, 'result' | 'login'> {
   snmp: SnmpAnswer;
-  /** The command line has already said what kind of device it is. */
-  loggedIn: boolean;
+  /** What the command line says it is, when there was a login. */
+  loggedInTo: string | null;
   /** Whether the way to unlock the vault belongs here, when that is what it waits for. */
   offerUnlock: boolean;
 }
@@ -304,7 +314,7 @@ interface SnmpResultProps extends Omit<TestResultProps, 'result' | 'login'> {
 /** What came of asking it over SNMP with the login it is monitored with. */
 function SnmpResult({
   snmp,
-  loggedIn,
+  loggedInTo,
   offerUnlock,
   profile,
   profileName,
@@ -313,8 +323,9 @@ function SnmpResult({
   onPing,
 }: SnmpResultProps) {
   const silent = snmp.error?.code === 'timeout';
-  const type = loggedIn ? null : (snmp.detection?.profile_id ?? null);
-  const typeName = type ? (profileName?.(type) ?? type) : null;
+  const named = (id: string) => profileName?.(id) ?? id;
+  const described = snmp.detection?.profile_id ?? null;
+  const type = loggedInTo ? null : described;
   const tone = snmp.ok ? (snmp.warnings.length > 0 ? 'warn' : 'ok') : 'crit';
 
   return (
@@ -372,14 +383,21 @@ function SnmpResult({
         </div>
       )}
 
-      {typeName && (
+      {loggedInTo && described && described !== loggedInTo && (
+        <p className={styles.hint}>
+          That is the description of {named(described)}, and the login was to {named(loggedInTo)}. Two
+          devices may share this address, or the device type is not the right one.
+        </p>
+      )}
+
+      {type && (
         <div className={styles.offer}>
           <p className={styles.hint}>
             {profile === type
-              ? `That is ${typeName}, the device type chosen for it.`
-              : `Nocturne knows this description: it is that of ${typeName}.`}
+              ? `That is ${named(type)}, the device type chosen for it.`
+              : `Nocturne knows this description: it is that of ${named(type)}${profile ? `, and not of ${named(profile)}, which is chosen for it` : ''}.`}
           </p>
-          {type && profile !== type && onUseProfile && (
+          {profile !== type && onUseProfile && (
             <Button size="sm" onClick={() => onUseProfile(type)}>
               Use this device type
             </Button>

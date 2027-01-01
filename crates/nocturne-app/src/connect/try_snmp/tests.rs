@@ -276,6 +276,7 @@ async fn silence_is_told_as_silence_and_does_not_spoil_the_login() {
         said.contains(&format!("127.0.0.1:{port}")) && said.contains("another community"),
         "{said}"
     );
+    assert!(said.contains("version 1 only"), "an old switch: {said}");
     assert_eq!(answer["error"], answer["snmp"]["error"]);
 
     // Version 3 refuses a user it does not know, so without privacy silence

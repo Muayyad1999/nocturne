@@ -327,6 +327,24 @@ describe('a device that is logged in to', () => {
 });
 
 describe('an open form', () => {
+  it('says which device is listed at the address already, and never that it is its own', async () => {
+    const known = deviceRow({ id: 'known', name: 'PoE-SW-05', address: '10.1.0.5' });
+    await show({ devices: [known, deviceRow({ id: 'practice', name: 'R1', address: '10.1.0.9', lab: { lab_id: 'l', node: 'R1' } })] });
+    await type('Address', ' 10.1.0.5 ');
+    expect(document.body.textContent).toContain('“PoE-SW-05” is listed at this address already.');
+    expect([...document.querySelectorAll('a')].find((link) => link.textContent === 'Look at it')?.getAttribute('href')).toBe(
+      '/devices/known',
+    );
+    // One of a lab is in no one's way, and neither is the next address.
+    await type('Address', '10.1.0.9');
+    expect(document.body.textContent).not.toContain('at this address already');
+    act(() => root?.unmount());
+
+    root = createRoot(host as HTMLElement);
+    await show({ device: known, devices: [known] });
+    expect(document.body.textContent).not.toContain('at this address already');
+  });
+
   it('is not put back by a poll, and takes what was changed elsewhere in the rest', async () => {
     const device = deviceRow({ site: 'HQ', role: 'access' });
     await show({ device, devices: [device] });

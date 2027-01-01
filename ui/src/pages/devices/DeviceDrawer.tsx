@@ -203,6 +203,11 @@ function OpenDrawer({
     create.isPending || update.isPending || createCredential.isPending || snmp.saving;
   const monitorOnly = form.transport === 'none';
   const serial = form.transport === 'serial';
+  // Said and not refused: two sites behind jump hosts may use the same addresses.
+  const typedAddress = form.address.trim();
+  const sameAddress = devices.find(
+    ({ id, address, lab }) => id !== stored?.id && !lab && typedAddress !== '' && address === typedAddress,
+  );
   // Logins that were typed and are not in the vault yet. They are kept with the
   // device, or they would be lost without a word, and a test waits for them.
   const loginTyped = !monitorOnly && Boolean(newLogin?.username || newLogin?.password);
@@ -408,7 +413,18 @@ function OpenDrawer({
             <Field
               label={serial ? 'Serial port' : 'Address'}
               required={!simulated}
-              hint={serial ? 'COM3 or /dev/ttyUSB0' : 'Hostname or IP address'}
+              hint={
+                sameAddress ? (
+                  <>
+                    “{sameAddress.name}” is listed at this address already.{' '}
+                    {!editing && <Link to={`/devices/${encodeURIComponent(sameAddress.id)}`}>Look at it</Link>}
+                  </>
+                ) : serial ? (
+                  'COM3 or /dev/ttyUSB0'
+                ) : (
+                  'Hostname or IP address'
+                )
+              }
               error={said('address')}
             >
               <Input

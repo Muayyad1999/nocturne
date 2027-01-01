@@ -134,7 +134,7 @@ never come.
 
 | `error.code` | What happened |
 |---|---|
-| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a version 3 login with privacy it says that the privacy method or passphrase may be another: net-snmp's agent cannot read such a question and drops it. Of a device behind a jump host it adds that SNMP does not go through one |
+| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a question in version 2c it says that an old agent may know version 1 only, which it meets with the same silence. Of a version 3 login with privacy it says that the privacy method or passphrase may be another: net-snmp's agent cannot read such a question and drops it. Of a device behind a jump host it adds that SNMP does not go through one |
 | `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that |
 | `unauthorized`, `details.reason` is `vault_locked` | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
 | `unavailable` | The question could not be sent, or the answer was something else than an answer to it |
@@ -185,6 +185,11 @@ One form for adding and editing, for every kind of device. Under the switch
 * **SNMP on with nothing to ask with is stopped**, at the field, and only when
   saving would make it so: a device that already was that way can still be given
   another site, and is told about.
+* **Somebody who knows an address and a web page** is told under *Connection* that
+  *Monitor only* is the choice for it; after that an address is all the form needs.
+* **An address that is in the inventory already** is said where it is typed, with
+  the name of that device and the way to it, and is not refused: two sites behind
+  jump hosts may use the same addresses.
 * **Nothing out of sight keeps a device from being saved.** What is wrong in a
   field that is not there or is switched off is held against nobody, and the
   setting that is stored stays. A refusal by the engine about such a field is
@@ -218,12 +223,16 @@ A test works on a stored device. When something was changed, or a login is being
 typed, the button says that it saves first (*Save and test SNMP*).
 
 A device that answered is worth more than "ok". When its description is one a
-device type knows, that type is offered; when it is listed under its address, the
-name it gives itself is. After silence there is *Ping it*, which tells a switch
+device type knows, that type is offered, beside the one that was chosen when that is
+another; when it is listed under its address, the name it gives itself is. When
+the login found one kind of device and the description is that of another, both
+are named and nothing is offered: which of them is right is not known here. After silence there is *Ping it*, which tells a switch
 that is off from a community that is wrong. What is not the device's doing is put
 right from the answer: a refused host key leads to its question, and a locked
 vault has *Unlock the vault…*, once, also when the login and SNMP both wait for
-it (`spec-way-back-in.md`). Every answer stands below the end of
+it (`spec-way-back-in.md`). Where nothing was sent because of how the device is set
+up here (no login, a camera), it says that the device was not tried, and not that the
+address may be wrong. Every answer stands below the end of
 a long form, so it is brought into sight whole once it has arrived, and in one
 step for somebody who asked the system for less motion.
 
