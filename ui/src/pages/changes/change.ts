@@ -197,8 +197,9 @@ export function canCancel(state: ChangeState): boolean {
 
 /**
  * The devices an undo can be asked for: the ones the change left changed, or
- * may have (its own rollback failed, or a dead-man switch was left to fire),
- * with a backup of what they had before. None on an undo: the engine does not
+ * may have (its own rollback failed, a dead-man switch was left to fire, or it
+ * failed once sending had begun: the engine's step `apply` is there), with a
+ * backup of what they had before. None on an undo: the engine does not
  * undo an undo (to have the change back, it is planned again). The engine's
  * own rule (`rollback::undo_of`).
  */
@@ -210,7 +211,9 @@ export function rollbackCandidates(change: Change): string[] {
         target.result?.before_version_id != null &&
         (target.result.state === 'applied' ||
           target.result.state === 'rollback_failed' ||
-          target.result.state === 'guard_fired'),
+          target.result.state === 'guard_fired' ||
+          (target.result.state === 'failed' &&
+            target.result.steps.some((step) => step.name === 'apply'))),
     )
     .map((target) => target.device_id);
 }
@@ -411,7 +414,8 @@ export function stepper(result: TargetResult | undefined, options: { guard?: boo
   if (!running) return rows;
 
   const reported = new Set(steps.map((step) => step.name));
-  const failed = steps.some((step) => !step.ok);
+  // A snapshot that could not read everything only leaves a check out.
+  const failed = steps.some((step) => !step.ok && step.name !== 'snapshot');
   const upcoming = APPLY_STEPS.filter((name) => {
     if (reported.has(name)) return false;
     if (name === 'arm guard' || name === 'disarm guard') return options.guard === true;

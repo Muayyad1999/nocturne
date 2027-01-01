@@ -128,6 +128,11 @@ pub enum Intent {
         /// `false`: `config` must be present (additive).
         #[serde(default)]
         exact: bool,
+        /// What the device kept apart from `config` when it printed it (the
+        /// VLANs of a switch), as an undo goes back to that too. `None` where
+        /// `config` is all there is to say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        apart: Option<String>,
     },
 }
 
@@ -160,11 +165,17 @@ pub struct Plan {
     /// The running-config backup the plan was computed against.
     pub base_version_id: i64,
     pub base_sha256: String,
+    /// What the device keeps apart from the configuration it prints (the
+    /// VLANs of a switch), as it was read for this plan and written the way
+    /// the configuration would have it. `None` where the change is not about
+    /// that, or the device prints it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apart: Option<String>,
     /// sha256 of the predicted configuration (empty when it could not be predicted).
     pub predicted_sha256: String,
     /// The dead-man switch that will be armed, if any.
     pub guard: Option<GuardPlan>,
-    /// sha256 over device, commands, rollback, base_sha256 and options.
+    /// sha256 over device, commands, rollback, base_sha256, `apart` and options.
     pub plan_hash: String,
     pub planned_at: i64,
     /// The device type the plan was computed for.
@@ -234,6 +245,13 @@ pub struct GuardPlan {
     pub arm: Vec<String>,
     pub disarm: Vec<String>,
     pub effect: String,
+}
+
+impl GuardPlan {
+    /// When the switch fires, armed at `armed_at` (ms).
+    pub fn fires_at(&self, armed_at: i64) -> i64 {
+        armed_at.saturating_add(i64::from(self.minutes).saturating_mul(60_000))
+    }
 }
 
 /// How the change is applied.
@@ -332,6 +350,8 @@ pub struct TargetResult {
     pub sent: Vec<CommandOutput>,
     /// Index into `plan.commands` of the line the device rejected.
     pub failed_line: Option<usize>,
+    /// What went wrong, and what a person has to do about it. On an `applied`
+    /// device: what is left to do, where it could not be saved.
     pub error: Option<String>,
     pub before_version_id: Option<i64>,
     pub after_version_id: Option<i64>,
@@ -356,7 +376,11 @@ pub enum TargetState {
     RolledBack,
     RollbackFailed,
     Skipped,
-    /// The device could not be reached again and its dead-man switch will fire.
+    /// The device's dead-man switch will fire and take the change away: the
+    /// device could not be reached again, or would not cancel it, or Nocturne
+    /// was closed in the middle. Also where it may fire over nothing: the
+    /// session died while it was being armed, and the device could not be
+    /// asked again.
     GuardFired,
 }
 

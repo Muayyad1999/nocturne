@@ -23,6 +23,7 @@ use nocturne_drivers::model::{Direction, Interface, Kind, Neighbor, QosClass, Ro
 use regex::Regex;
 use std::sync::LazyLock;
 
+use crate::apart;
 use crate::compare;
 use crate::model::{Check, Intent, Plan, Verify};
 use crate::redact::Hider;
@@ -106,7 +107,8 @@ pub fn exact_configuration(intent: &Intent) -> Option<String> {
         Intent::Intended {
             config,
             exact: true,
-        } => Some(config.clone()),
+            apart,
+        } => Some(apart::whole(config, apart.as_deref())),
         _ => None,
     }
 }
@@ -875,14 +877,24 @@ mod tests {
         assert_eq!(
             exact_configuration(&Intent::Intended {
                 config: config.clone(),
-                exact: true
+                exact: true,
+                apart: None
             }),
             Some(config.clone())
         );
         assert_eq!(
             exact_configuration(&Intent::Intended {
+                config: config.clone(),
+                exact: true,
+                apart: Some("vlan 30\n".into())
+            }),
+            Some("hostname SW1\nvlan 30\n".into())
+        );
+        assert_eq!(
+            exact_configuration(&Intent::Intended {
                 config,
-                exact: false
+                exact: false,
+                apart: None
             }),
             None,
             "an additive configuration says what must be present, not all there is"
