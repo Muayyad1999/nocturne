@@ -43,16 +43,16 @@ vendor: MikroTik
 os: RouterOS
 description: >-
   MikroTik RouterOS 6 and 7 (hEX, hAP, RB, CCR, CRS, CHR). Reads interfaces,
-  addresses, VLANs, neighbours, bridge hosts, ARP, routes, health, the
+  addresses, VLANs and the ports of a bridge that carry them, neighbours,
+  bridge hosts, ARP, routes, DHCP leases and address pools, health, the
   RouterBOARD inventory and the counters of simple and tree queues;
   configuration is read with `/export terse`.
 ntc_platform: mikrotik_routeros
 # Every kind below is checked against output recorded from real RouterOS
-# devices (tests/profiles/mikrotik_routeros/captures/). Three steps are the
-# exception and are covered by hand-written captures, because no recording of
-# them exists: `/ip address print detail`, `/ipv6 address print detail` and
-# `/system health print`. Each of them only adds to rows another, recorded,
-# step has already made.
+# devices (tests/profiles/mikrotik_routeros/captures/). One step is the
+# exception and is covered by a hand-written capture, because neither a CHR nor
+# the recordings of others have a sensor: `/system health print`. It only adds
+# to rows another, recorded, step has already made.
 maturity: verified
 # The queue statistics are the exception to the paragraph above: no recording
 # of them from a real device exists yet. Their steps are tested against the
@@ -96,8 +96,7 @@ cli:
     password_prompt: '(?i)^\s*password:\s*$'
     failure: '(?i)(?:login failed|invalid (?:user ?name|password)|access denied|incorrect login)'
     # Console login options: no colour, no terminal detection (and so no
-    # paging), a wide and tall terminal so that long listings are not wrapped
-    # in the middle of a `key=value` pair.
+    # paging), a wide and tall terminal so that fewer lines are broken.
     username_suffix: '+ct511w4098h'
   # Nothing to send: there is no RouterOS command that turns paging off for
   # the session. It is a property of the terminal, set at login.
@@ -109,6 +108,9 @@ cli:
     key: 'd'
   # RouterOS sends a bare carriage return; a line feed leaves the line unsent.
   newline: "\r"
+  # A line longer than the terminal goes on in the next one: properties at a
+  # blank or behind the comma of a list, a comment wherever the edge falls.
+  wraps_lines: true
   exit: quit
   errors:
     # The parser's own complaints, with the position it stopped at.
@@ -222,9 +224,11 @@ collect:
       parser: colon
       map:
         hostname: name
-    # Boards only: CHR and x86 answer `routerboard: no` and have no serial.
+    # Boards only. A CHR or an x86 has no serial: RouterOS 6 answers
+    # `routerboard: no` there, and RouterOS 7 does not know the menu.
     - command: /system routerboard print
       parser: colon
+      none_if: &no_board ['^routerboard: no$', '^bad command name routerboard\b']
       when: "routerboard == 'yes'"
       map:
         serial: serial_number
@@ -239,31 +243,43 @@ collect:
       parser: kv
       map:
         name: name
-        description: comment
+        # RouterOS 7 writes warnings of its own where the comment stands, on a
+        # line before it. None of them is what somebody wrote there.
+        description: >-
+          comments | reject('matching',
+            '^(?:No IPv4 address!|PPTP connections are considered unsafe, it is suggested to use a more modern VPN protocol instead)$')
+          | join(' ')
         # X is the only flag that means "switched off"; D (dynamic),
         # R (running), S (slave) and P (passthrough) say something else.
         admin_up: "'X' not in flags"
         oper_up: "'R' in flags"
         # `mtu=auto` on a bridge: the figure that counts is the actual one.
         mtu: actual_mtu or mtu
-        mac: mac_address | mac
+        # `(invalid)` for an interface that has none yet, and zeros.
+        mac: >-
+          mac_address | mac
+          if mac_address is matching('^(?i:[0-9a-f]{2}(?::[0-9a-f]{2}){5})$') and mac_address != '00:00:00:00:00:00'
+          else none
         kind: type
-    # The addresses, which the interface listing does not carry. A disabled
-    # or invalid address is configured but not on the wire.
+    # The addresses, which the interface listing does not carry. One that is
+    # switched off (X), or on an interface that is (I), is configured and not
+    # on the wire: the router does not answer on it, and it is not free.
     - command: /ip address print detail
       parser: kv
-      when: "'X' not in flags and 'I' not in flags"
       map:
         name: actual_interface or interface
-        ipv4: "[address] if address else []"
+        ipv4: "[address] if address and 'X' not in flags and 'I' not in flags else []"
+        addresses_off: &address_off "[address] if address and ('X' in flags or 'I' in flags) else []"
       merge_on: name
       optional: true
+    # RouterOS 6 without the ipv6 package does not know the menu.
     - command: /ipv6 address print detail
       parser: kv
-      when: "'X' not in flags and 'I' not in flags"
+      none_if: ['^bad command name address\b']
       map:
         name: actual_interface or interface
-        ipv6: "[address] if address else []"
+        ipv6: "[address] if address and 'X' not in flags and 'I' not in flags else []"
+        addresses_off: *address_off
       merge_on: name
       optional: true
     # A VLAN is an interface of its own on RouterOS; this is its tag.
@@ -275,11 +291,27 @@ collect:
       merge_on: name
       optional: true
 
+    # The VLAN a bridge puts frames without a tag into, for a bridge that
+    # looks at tags at all: `pvid` is printed for a port of any other one too,
+    # and means nothing there.
+    - command: /interface bridge port print detail
+      parser: kv
+      with: &bridges
+        bridges: {command: /interface bridge print detail, parser: kv, by: name}
+      when: &port_of_a_filtering_bridge "'X' not in flags and bridges[bridge].vlan_filtering == 'yes'"
+      map:
+        name: interface
+        vlan: pvid
+        mode: >-
+          'access' if frame_types == 'admit-only-untagged-and-priority-tagged'
+          else ('trunk' if frame_types == 'admit-only-vlan-tagged' else none)
+      merge_on: name
+      optional: true
+
   neighbors:
-    # RouterOS keeps one neighbour table. It is filled by MNDP and, when
-    # they are enabled on the interface, by LLDP and CDP as well; the
-    # listing does not say which protocol found an entry, so `protocol` says
-    # where the entry came from (the neighbour table) rather than guessing.
+    # RouterOS keeps one neighbour table, filled by MNDP, CDP and LLDP.
+    # RouterOS 7 says which of them found an entry; RouterOS 6 does not, and
+    # then nothing is said here either.
     - command: /ip neighbor print detail
       parser: kv
       map:
@@ -288,10 +320,16 @@ collect:
         local_interface: interface | regex_search('^([^,]+)')
         device: identity
         remote_interface: interface_name
-        platform: "((platform or '') ~ ' ' ~ (board or '')) | trim"
+        # A switch heard by LLDP has neither platform nor board; what it is, it
+        # says in the first line of its description.
+        platform: >-
+          ((platform or '') ~ ' ' ~ (board or '')) | trim
+          or system_description | regex_search('^(.*?)\s*(?:\\\\r|\\\\n|$)')
+        version: version
+        uptime_s: uptime | duration
         address: address or address4 or address6
         capabilities: system_caps
-        protocol: "'mndp'"
+        protocol: discovered_by
 
   vlans:
     - command: /interface vlan print detail
@@ -300,13 +338,48 @@ collect:
         id: vlan_id
         name: name
         status: "'disabled' if 'X' in flags else ('active' if 'R' in flags else 'inactive')"
-        # The interface the tag is carried on. Which bridge ports carry it
-        # is a question for `/interface bridge vlan`, which this profile
-        # does not read yet.
+        # The interface the tag is carried on.
         interfaces: "[interface] if interface else []"
+        parent: interface
+        tagged: "[interface] if interface else none"
+    # Which ports of a bridge carry it. An entry is for one VLAN or for many
+    # (`vlan-ids=100-103,110`), a VLAN can be in several entries, and the table
+    # is only used by a bridge that filters by it.
+    - command: /interface bridge vlan print detail
+      parser: kv
+      # RouterOS before 6.41 has no such table.
+      none_if: ['^bad command name vlan\b']
+      with: *bridges
+      when: *port_of_a_filtering_bridge
+      each: vlan_ids | numbers
+      map:
+        id: item
+        parent: bridge
+        status: "'active'"
+        interfaces: (tagged ~ ',' ~ untagged) | parts
+        tagged: tagged | parts
+        untagged: untagged | parts
+      merge_on: id, parent
+      or_add: true
+    # A port is in the VLAN of its `pvid` without being listed above.
+    - command: /interface bridge port print detail
+      parser: kv
+      with: *bridges
+      when: *port_of_a_filtering_bridge
+      map:
+        id: pvid
+        parent: bridge
+        status: "'active'"
+        interfaces: "[interface]"
+        untagged: "[interface]"
+      merge_on: id, parent
+      or_add: true
+      optional: true
 
   mac_table:
-    - command: /interface bridge host print terse without-paging
+    # `detail` and not `terse`: in a terse listing RouterOS 7 leaves out the
+    # backslashes of a name that has letters outside ASCII.
+    - command: /interface bridge host print detail without-paging
       parser: kv
       # L is one of the bridge's own addresses, X a disabled entry and I an
       # invalid one: none of them is a host learned behind a port.
@@ -318,11 +391,12 @@ collect:
         kind: "'dynamic' if 'D' in flags else 'static'"
 
   arp:
-    - command: /ip arp print terse without-paging
+    - command: /ip arp print detail without-paging
       parser: kv
-      # An entry without a MAC address is an address that never answered,
-      # and an invalid one is stale.
-      when: "mac_address and 'I' not in flags"
+      # An entry without a MAC address is an address that never answered, an
+      # invalid one (I) is stale or on an interface that is off, and one that
+      # is switched off (X; RouterOS 6 marks it XI) is not used.
+      when: "mac_address and 'I' not in flags and 'X' not in flags"
       map:
         ip: address
         mac: mac_address | mac
@@ -331,35 +405,115 @@ collect:
   routes:
     - command: /ip route print detail
       parser: kv
-      map:
-        prefix: dst_address
+      # RouterOS 7 lists a route once for each next hop. RouterOS 6 lists it
+      # once, with all of them in `gateway` and, in the same order, how each is
+      # doing in `gateway-status`.
+      each: &next_hops >-
+        gateway | parts if gateway_status else [gateway]
+      map: &route
+        # A disabled blackhole of RouterOS 7 is printed as
+        # `dst-address=172.26.0.0/16 blackhole`, and a link's own network as
+        # `dst-address=fe80::%vlan 40 staff/64`.
+        prefix: >-
+          (dst_address | regex_search('^([^%\s]+)') or '')
+          ~ (dst_address | regex_search('^[^%]*%.*(/\d+)') or '')
         # The flag letters name the source of the route. RouterOS 6 writes
         # connected and static in capitals (ADC, A S), RouterOS 7 writes
-        # every protocol in lower case (DAc, As, DAb); B, U and P are route
-        # types (blackhole, unreachable, prohibit), not protocols.
+        # every protocol in lower case (DAc, As, DAb); B, U and P are what a
+        # route does (blackhole, unreachable, prohibit), not protocols.
         protocol: >-
           'connected' if 'C' in flags or 'c' in flags
           else 'static' if 'S' in flags or 's' in flags
-          else 'bgp' if 'b' in flags
+          else 'bgp' if 'b' in flags or 'y' in flags
           else 'ospf' if 'o' in flags
           else 'rip' if 'r' in flags
+          else 'isis' if 'i' in flags
           else 'dhcp' if 'd' in flags
+          else 'slaac' if 'g' in flags
           else 'vpn' if 'v' in flags
-          else 'modem' if 'm' in flags
+          else ('mme' if gateway_status else 'modem') if 'm' in flags
           else none
-        # A gateway is either an address or, for a connected route, the
-        # interface itself.
+        # RouterOS 6 has a property for it, RouterOS 7 a bare word behind
+        # whichever property comes before.
+        action: >-
+          type if type in ['blackhole', 'unreachable', 'prohibit']
+          else ('blackhole' if [dst_address, routing_table, pref_src] | select('matching', '\sblackhole$') | list else none)
+        disabled: "'X' in flags"
+        # A next hop of RouterOS 6 that does not answer is not used, although
+        # the route is.
+        active: >-
+          'A' in flags and not (gateway_status | parts)[at] is matching('\s(?:unreachable|inactive)(?:\s|$)')
+        # A gateway is an address, an address on an interface
+        # (`10.99.0.2%link-r5`), or the interface itself.
         next_hop: >-
-          gateway if gateway is matching('^\d{1,3}(\.\d{1,3}){3}$|^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*$')
-          else none
+          item | regex_search('^(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(?:%.*)?$')
         interface: >-
-          gateway if gateway and not gateway is matching('^\d{1,3}(\.\d{1,3}){3}$|^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*$')
-          else (immediate_gw | regex_search('%(\S+)$')
-                or gateway_status | regex_search('(?:via|reachable)\s+(?:\S+\s+)?(\S+)\s*$'))
+          item | regex_search('^[^%]*%(.+)$')
+          or (none if not item or item is matching('^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)$') else item)
+          or immediate_gw | regex_search('^[^%]*%([^%]+)$')
+          or (gateway_status | parts)[at]
+             | regex_search('\s(?:reachable|recursive)\s+(?:via\s+)?(?:\d+(?:\.\d+){3}\s+)?(.+)$')
         distance: distance
         # v6 marks a table with `routing-mark`, v7 with `routing-table`;
         # `main` is the ordinary table and is not worth recording.
-        vrf: "routing_mark or (routing_table if routing_table and routing_table != 'main' else none)"
+        vrf: >-
+          routing_mark
+          or routing_table | regex_replace('\s+blackhole$', '') | regex_replace('^main$', '')
+    - command: /ipv6 route print detail
+      parser: kv
+      # RouterOS 6 without the ipv6 package does not know the menu.
+      none_if: ['^bad command name route\b']
+      each: *next_hops
+      map: *route
+
+  leases:
+    - command: /ip dhcp-server lease print detail without-paging
+      parser: kv
+      none_if: &no_dhcp ['^bad command name dhcp-server\b']
+      with:
+        servers: {command: /ip dhcp-server print detail, parser: kv, by: name}
+      map:
+        # A reservation may name a pool instead of an address; what the client
+        # has got out of it is then the active one.
+        address: "address if address is matching('^\\d+(\\.\\d+){3}$') else active_address"
+        pool: >-
+          address if address and not address is matching('^\d+(\.\d+){3}$')
+          else (servers[active_server or server].address_pool if 'D' in flags else none)
+        mac: (active_mac_address or mac_address) | mac
+        client_id: active_client_id or client_id
+        name: host_name
+        comment: comment
+        # D is a lease the server made by itself, which is gone with its time.
+        # Any other was written down by somebody.
+        reserved: "'D' not in flags"
+        state: >-
+          'active' if status == 'bound'
+          else 'offered' if status in ['offered', 'testing', 'authorizing']
+          else 'busy' if status == 'busy'
+          else ('reserved' if 'D' not in flags else 'expired')
+        disabled: "'X' in flags"
+        blocked: "'B' in flags"
+        expires_in_s: expires_after | duration
+        server: active_server or server
+        interface: servers[active_server or server].interface
+
+  address_pools:
+    - command: /ip pool print detail
+      parser: kv
+      map:
+        name: name
+        ranges: ranges | parts
+        next_pool: "next_pool if next_pool != 'none' else none"
+    - command: /ip dhcp-server print detail
+      parser: kv
+      none_if: *no_dhcp
+      # A server that only knows reservations has no pool.
+      when: "'X' not in flags and 'I' not in flags and address_pool and address_pool != 'static-only'"
+      map:
+        name: address_pool
+        interfaces: "[interface]"
+      merge_on: name
+      optional: true
 
   health:
     - command: /system resource print
@@ -383,9 +537,10 @@ collect:
   inventory:
     # RouterOS has no field-replaceable modules to list; what it does have
     # is the board itself, with the serial number and firmware that support
-    # asks for. CHR and x86 answer `routerboard: no` and contribute nothing.
+    # asks for. A CHR or an x86 has none.
     - command: /system routerboard print
       parser: colon
+      none_if: *no_board
       when: "routerboard == 'yes'"
       map:
         name: "'routerboard'"

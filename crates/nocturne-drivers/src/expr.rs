@@ -16,6 +16,8 @@
 //! | `cidr(mask)` | `"10.0.0.1" \| cidr("255.255.255.0")` | `"10.0.0.1/24"` |
 //! | `bytes` | `"64.0MiB" \| bytes` | `67108864` |
 //! | `format_each(t)` | `addrs \| format_each("{local}/{prefixlen}")` | `["10.0.0.1/24", …]` |
+//! | `parts` | `"ether1, ether2" \| parts` | `["ether1", "ether2"]` |
+//! | `numbers` | `"100-103,110" \| numbers` | `[100, 101, 102, 103, 110]` |
 //! | `regex_search(p)` | `"up (connected)" \| regex_search("\\((\\w+)\\)")` | `"connected"` |
 //! | `regex_replace(p, r)` | `"Gi0/1," \| regex_replace(",$", "")` | `"Gi0/1"` |
 //!
@@ -70,6 +72,15 @@ impl Expressions {
                 .unwrap_or_default()
         });
         env.add_filter("format_each", format_each);
+        env.add_filter("parts", |value: Value| -> Vec<String> {
+            let text = text(&value);
+            let parts = text.split(',').map(str::trim);
+            parts
+                .filter(|part| !part.is_empty())
+                .map(String::from)
+                .collect()
+        });
+        env.add_filter("numbers", |value: Value| numbers(&text(&value)));
         env.add_filter("regex_search", |value: Value, pattern: String| {
             regex_search(&text(&value), &pattern)
         });
@@ -299,6 +310,37 @@ fn format_each(items: Value, template: String) -> Result<Value, Error> {
         formatted.push(out);
     }
     Ok(Value::from(formatted))
+}
+
+/// The most numbers a list of ranges stands for: every VLAN there is.
+const NUMBERS_LIMIT: u64 = 4096;
+
+/// `100-103,110` written out. A list with anything else in it is an error, and
+/// so is one of more than [`NUMBERS_LIMIT`]: half a list would pass for all.
+fn numbers(text: &str) -> Result<Vec<u64>, Error> {
+    let mut all = Vec::new();
+    for part in text
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        let (from, to) = part.split_once('-').unwrap_or((part, part));
+        let range = from.trim().parse::<u64>().ok().zip(to.trim().parse().ok());
+        let Some((from, to)) = range.filter(|(from, to)| from <= to) else {
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!("numbers: `{part}` is neither a number nor a range of them"),
+            ));
+        };
+        if to - from >= NUMBERS_LIMIT - all.len() as u64 {
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!("numbers: `{part}` makes more than {NUMBERS_LIMIT} of them"),
+            ));
+        }
+        all.extend(from..=to);
+    }
+    Ok(all)
 }
 
 fn regex_search(text: &str, pattern: &str) -> Result<Value, Error> {

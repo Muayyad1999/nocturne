@@ -206,7 +206,7 @@ fn find_word(text: &str, word: &str) -> Vec<Range<usize>> {
 /// A pattern as the text it is made of: an escape that stands for a kind of
 /// character or for a place (`\b`, `\s`) becomes a gap, an escaped character
 /// itself. `\bwireless\b` holds the word `wireless`, not `bwireless`.
-fn literal(pattern: &str) -> String {
+pub(crate) fn literal(pattern: &str) -> String {
     let mut text = String::with_capacity(pattern.len());
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {

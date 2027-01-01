@@ -38,95 +38,212 @@ pub fn field_name(raw: &str) -> String {
     }
 }
 
+/// What a listing says, and what of it could not be placed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub rows: Vec<Row>,
+    /// Lines, as the device printed them, that are no part of any row: an item
+    /// in a form this parser does not know, or text outside of all items.
+    pub unread: Vec<String>,
+}
+
+/// RouterOS `print detail` / `print terse` listings, as rows alone. See
+/// [`read_kv`], which also says what it could not read.
+pub fn parse_kv(output: &str) -> Vec<Row> {
+    read_kv(output).rows
+}
+
 /// RouterOS `print detail` / `print terse` listings.
 ///
-/// Each item starts with its index and optional flag letters, followed by
-/// `key=value` pairs that may wrap over several lines; a `;;;` introduces a
-/// comment, which may itself run over several lines. Rows get `index`,
-/// `flags` and `comment` in addition to the device's own properties (with
-/// `-` turned into `_`).
+/// Each item is an index, its flag letters in a column each, and `key=value`
+/// properties. Rows get `index`, `flags`, `comment` and `comments` (its lines,
+/// one by one: RouterOS puts a warning of its own on the line before what
+/// somebody wrote) in addition to the device's own properties (with `-` turned
+/// into `_`).
 ///
-/// RouterOS 7 lists items that cannot be edited (dynamic routes, for one)
-/// without an index: those rows have an empty `index`. Its flag letters may
-/// be lower-case (`DAc`, `As`) and include `+`. Log lines echoed into the
-/// session (`17:20:06 echo: system,error …`) and the `Flags:` / `Columns:`
-/// legend are not part of any item.
-pub fn parse_kv(output: &str) -> Vec<Row> {
+/// The layout decides what a line is, not its words, because a comment or a
+/// name can hold anything (recorded from RouterOS 6.49.17 and 7.16.2):
+///
+/// ```text
+/// Flags: X - disabled, A - active, D - dynamic, …
+///  2   S  ;;; backup default
+///         ;;; a second line somebody typed
+///         dst-address=0.0.0.0/0 gateway=10.40.0.99 distance=200
+/// 106  C address=10.30.0.200 interface=vlan30-students
+/// ```
+///
+/// * The index ends in the second column, or begins in the first one if it has
+///   three digits; then what follows on this line moves to the right, and the
+///   lines below it do not. RouterOS 7 lists what cannot be edited (dynamic
+///   routes) without an index, which is an empty `index`.
+/// * Flag letters may all be lower-case: an inactive static route is `s`.
+/// * The comment and the properties begin in the same column. The console cuts
+///   a comment longer than itself wherever its edge falls and goes on in the
+///   first column. Properties it breaks at a blank, which stays at the end of
+///   the line, or else behind a comma or wherever its edge is, and goes on in
+///   their column. Where no blank was, none is put in.
+/// * A blank line ends an item. None is ever printed inside a comment.
+/// * A quoted value holds quotes as they are (`host-name="lab "A" pc"`): it
+///   ends where a quote is followed by the next property or by nothing.
+/// * Of a property that stands there twice the first counts: the texts other
+///   machines chose (a host's name, a neighbour's description) come after the
+///   router's own words. Only where the comment is the first property, as
+///   `terse` has it, and bare, the last counts.
+///
+/// Log lines echoed into the session (`17:20:06 echo: system,error …`) and the
+/// `Flags:` / `Columns:` legend are not part of any item.
+pub fn read_kv(output: &str) -> Listing {
+    let mut listing = Listing::default();
     let mut items: Vec<Item> = Vec::new();
     // A comment met before the item it belongs to (table-style listings).
     let mut pending_comment = String::new();
+    // RouterOS ends every row of properties with a blank. Without one, this
+    // text has lost the blanks at the ends of its lines on the way here.
+    let exact = output.lines().any(|line| line.ends_with(' '));
     for line in output.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || is_legend(trimmed) || is_log_echo(trimmed) {
+        if trimmed.is_empty() {
+            if let Some(item) = items.last_mut() {
+                item.in_comment = false;
+            }
             continue;
         }
-        // While an item has shown only its comment, everything up to its
-        // first property still belongs to that comment.
-        let in_comment = items
-            .last()
-            .is_some_and(|item| item.body.is_empty() && !item.comment.is_empty());
-        if !in_comment && let Some(mut item) = Item::start(trimmed) {
-            if !pending_comment.is_empty() && item.comment.is_empty() {
-                item.comment = std::mem::take(&mut pending_comment);
-            }
-            items.push(item);
+        if is_log_echo(trimmed) {
             continue;
         }
-        match items.last_mut() {
-            Some(item) if in_comment && !starts_with_pair(trimmed) => {
-                item.comment.push(' ');
-                item.comment
-                    .push_str(trimmed.trim_start_matches(";;;").trim());
+        if let Some(item) = items.last_mut().filter(|item| item.in_comment) {
+            item.comment_line(line, exact);
+            continue;
+        }
+        if indent(line) <= 1 && is_legend(trimmed) {
+            continue;
+        }
+        match Head::of(line, items.last()) {
+            Head::Item(mut item) => {
+                if !pending_comment.is_empty() && item.comments.is_empty() {
+                    item.comments.push(std::mem::take(&mut pending_comment));
+                }
+                items.push(*item);
             }
-            // A comment on a line of its own announces the next item.
-            _ if trimmed.starts_with(";;;") => {
-                pending_comment = trimmed.trim_start_matches(";;;").trim().to_string();
-            }
-            Some(item) => item.push(trimmed),
-            None => {}
+            Head::Unknown => listing.unread.push(line.trim_end().to_string()),
+            Head::None => match items.last_mut() {
+                // A comment on a line of its own announces the next item.
+                _ if trimmed.starts_with(";;;") => {
+                    pending_comment = comment_text(trimmed).to_string();
+                }
+                // Left of where the item's properties begin there are none.
+                Some(item) if !exact || indent(line) >= item.column => item.push(line, exact),
+                _ => listing.unread.push(line.trim_end().to_string()),
+            },
         }
     }
 
-    items
-        .into_iter()
-        .filter_map(|item| {
-            let pairs = scan_pairs(&item.body);
-            // No property at all: a stray number or legend fragment, not an item.
-            if pairs.is_empty() {
-                return None;
+    for item in items {
+        let Scanned { pairs, rest } = scan_pairs(&item.body);
+        // No property at all: a number on a line of its own, or a comment
+        // without the item it is about.
+        if pairs.is_empty() {
+            if !item.body.trim().is_empty() || !item.comments.is_empty() {
+                listing.unread.push(item.head);
             }
-            let mut row = Row::new();
-            row.insert("index".into(), Value::String(item.index));
-            row.insert("flags".into(), Value::String(item.flags));
-            for (key, value) in pairs {
-                row.insert(field_name(&key), Value::String(value));
+            continue;
+        }
+        if let Some(rest) = rest {
+            listing.unread.push(rest);
+        }
+        let last_counts = pairs[0].0 == "comment" && !pairs[0].2;
+        let mut row = Row::new();
+        row.insert("index".into(), Value::String(item.index));
+        row.insert("flags".into(), Value::String(item.flags));
+        for (key, value, _) in pairs {
+            let name = field_name(&key);
+            let value = Value::String(letters(&value));
+            // `index` and `flags` are ours: no property is called so.
+            if last_counts || !row.contains_key(&name) {
+                row.insert(name, value);
             }
-            if !item.comment.is_empty() && !row.contains_key("comment") {
-                row.insert("comment".into(), Value::String(item.comment));
-            }
-            Some(row)
-        })
-        .collect()
+        }
+        // Behind `;;;` RouterOS writes the text itself, letters and
+        // backslashes as they are: there is nothing to turn back.
+        let comments: Vec<&str> = item.comments.iter().map(|line| line.trim()).collect();
+        let comment = comments.join(" ");
+        if !comment.is_empty() && !row.contains_key("comment") {
+            row.insert("comment".into(), Value::String(comment));
+        }
+        let lines = match row.get("comment") {
+            Some(_) if comments.is_empty() => row.get("comment").cloned().into_iter().collect(),
+            _ => comments.into_iter().map(Value::from).collect(),
+        };
+        row.insert("comments".into(), Value::Array(lines));
+        listing.rows.push(row);
+    }
+    listing
 }
 
-/// The first line of a listing that begins like an item — an index, then
-/// text — without being one [`parse_kv`] reads: a row of a table, which is
-/// what RouterOS prints where `detail` is left out or not honoured.
+/// Letters outside ASCII that RouterOS wrote as the bytes of their UTF-8, in a
+/// property: `jisr-\D8\AC\D8\B3\D8\B1` → `jisr-جسر`.
+///
+/// A backslash itself it writes as it is, so `C:\temp`, `\\server` and a byte
+/// that spells no letter (`caf\E9`) stay as they are printed. A name somebody
+/// typed with a backslash and the numbers of a letter behind it cannot be told
+/// from that letter.
+pub fn letters(text: &str) -> String {
+    if !text.contains('\\') {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let escape = |at: usize| -> Option<u8> {
+        let [b'\\', high, low] = *bytes.get(at..at + 3)? else {
+            return None;
+        };
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        };
+        Some(digit(high)? * 16 + digit(low)?)
+    };
+    let mut read = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut kept = 0;
+    while at < bytes.len() {
+        let mut letter = Vec::with_capacity(4);
+        while letter.len() < 4 {
+            let Some(byte) = escape(at + 3 * letter.len()).filter(|byte| *byte >= 0x80) else {
+                break;
+            };
+            letter.push(byte);
+            if std::str::from_utf8(&letter).is_ok() {
+                break;
+            }
+        }
+        match std::str::from_utf8(&letter) {
+            Ok(spelled) if !spelled.is_empty() => {
+                read.push_str(&text[kept..at]);
+                read.push_str(spelled);
+                at += 3 * letter.len();
+                kept = at;
+            }
+            _ => at += 1,
+        }
+    }
+    read.push_str(&text[kept..]);
+    read
+}
+
+/// The first line of a listing that is no part of any row [`read_kv`] reads: a
+/// row of a table, which is what RouterOS prints where `detail` is left out or
+/// not honoured.
 ///
 /// For a listing that gave no rows. Such a listing is not an empty one: the
 /// device has items and this parser cannot read them, and passing that off
 /// as "nothing there" would be an answer nobody gave.
-pub fn kv_unread_item(output: &str) -> Option<&str> {
-    output.lines().map(str::trim).find(|line| {
-        if line.is_empty() || is_legend(line) || is_log_echo(line) {
-            return false;
-        }
+pub fn kv_unread_item(output: &str) -> Option<String> {
+    let listing = read_kv(output);
+    let mut lines = listing.unread.into_iter();
+    lines.find(|line| {
         let (index, rest) = split_word(line);
-        if index.is_empty() || !index.chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-        let (_, rest) = split_flags(rest);
-        !rest.is_empty() && !rest.starts_with(";;;") && !starts_with_pair(rest)
+        !index.is_empty() && index.chars().all(|c| c.is_ascii_digit()) && !rest.is_empty()
     })
 }
 
@@ -146,62 +263,123 @@ pub fn kv_other_text(output: &str) -> Option<&str> {
 struct Item {
     index: String,
     flags: String,
+    /// Its first line, to name it by if nothing can be read from it.
+    head: String,
+    /// Where its comment and its properties begin on the lines after the first.
+    column: usize,
     /// The `key=value` text, joined over wrapped lines.
     body: String,
-    comment: String,
+    /// The lines of its comment.
+    comments: Vec<String>,
+    /// It has shown a comment and no property yet.
+    in_comment: bool,
+    /// How many bytes its last line had.
+    width: usize,
 }
 
+/// The narrowest console there is has 80 columns, and RouterOS breaks a line at
+/// the last one but one. A shorter line did not end at the edge.
+const NARROWEST_CUT: usize = 79;
+
 impl Item {
-    /// Recognise the first line of an item: `7 DRS ;;; comment`,
-    /// `0 R name="ether1" …`, or without an index `DAc dst-address=…`.
-    fn start(line: &str) -> Option<Item> {
-        let (first, rest) = split_word(line);
-        let (index, rest) = if first.chars().all(|c| c.is_ascii_digit()) {
-            (first, rest)
-        } else {
-            ("", line)
-        };
-        let (flags, rest) = split_flags(rest);
-        let begins_item = rest.starts_with(";;;") || starts_with_pair(rest);
-        let recognised = if index.is_empty() {
-            // Without an index, only flag letters tell an item from a wrapped line.
-            !flags.is_empty() && begins_item
-        } else {
-            begins_item || rest.is_empty()
-        };
-        if !recognised {
-            return None;
+    /// A line after the first one, while the item has shown only its comment.
+    fn comment_line(&mut self, line: &str, exact: bool) {
+        let text = line.trim_start();
+        let begins = indent(line) == self.column;
+        if begins && starts_with_pair(text) {
+            self.in_comment = false;
+            self.push(line, exact);
+            return;
         }
-        let mut item = Item {
-            index: index.to_string(),
-            flags,
-            body: String::new(),
-            comment: String::new(),
-        };
-        item.push(rest);
-        Some(item)
+        if begins && text.starts_with(";;;") {
+            self.comments.push(comment_text(text).to_string());
+        } else if let Some(comment) = self.comments.last_mut() {
+            // Before RouterOS 6.49 what somebody typed on several lines was
+            // printed on several lines, without a sign.
+            if self.width < NARROWEST_CUT {
+                comment.truncate(comment.trim_end().len());
+                comment.push(' ');
+                comment.push_str(text);
+            } else {
+                comment.push_str(line);
+            }
+        }
+        self.width = line.len();
     }
 
-    /// Add a line (or the rest of the first line): properties, and a `;;;` remark if it has one.
-    fn push(&mut self, text: &str) {
-        let (text, remark) = match text.split_once(";;;") {
-            Some((before, after)) => (before, Some(after.trim())),
-            None => (text, None),
-        };
-        if let Some(remark) = remark {
-            if !self.comment.is_empty() {
-                self.comment.push(' ');
-            }
-            self.comment.push_str(remark);
+    /// Another line of properties.
+    fn push(&mut self, line: &str, exact: bool) {
+        let cut = self.body.ends_with([' ', ',']) || (exact && self.width >= NARROWEST_CUT);
+        if !self.body.is_empty() && !cut {
+            self.body.push(' ');
         }
-        let text = text.trim();
-        if !text.is_empty() {
-            if !self.body.is_empty() {
-                self.body.push(' ');
-            }
-            self.body.push_str(text);
-        }
+        self.body.push_str(line.trim_start());
+        self.width = line.len();
     }
+}
+
+/// What a line is that may be the first of an item.
+enum Head {
+    Item(Box<Item>),
+    /// It is numbered like an item and goes on like none.
+    Unknown,
+    /// It belongs to what came before it.
+    None,
+}
+
+impl Head {
+    /// `7 DRS ;;; comment`, `0 R name="ether1" …`, or without an index
+    /// `   DAc   dst-address=…`.
+    fn of(line: &str, before: Option<&Item>) -> Head {
+        let at = indent(line);
+        let text = line.trim_start();
+        let (first, rest) = split_word(text);
+        let numbered = at <= 1 && first.chars().all(|c| c.is_ascii_digit());
+        let (index, rest) = if numbered { (first, rest) } else { ("", text) };
+        let (flags, rest) = split_flags(rest);
+        let begins = rest.starts_with(";;;") || starts_with_pair(rest);
+        if numbered {
+            if !begins && !rest.is_empty() {
+                return Head::Unknown;
+            }
+        } else {
+            // Without an index, only flags in the column before the properties
+            // tell an item from a wrapped line; and a word is no flags.
+            let flagged = flags
+                .chars()
+                .any(|c| c.is_ascii_uppercase() || matches!(c, '*' | '+'));
+            if !flagged || !begins || before.is_some_and(|item| at >= item.column) {
+                return Head::None;
+            }
+        }
+        let shift = index.len().saturating_sub(2);
+        let comment = rest.starts_with(";;;");
+        Head::Item(Box::new(Item {
+            index: index.to_string(),
+            flags,
+            head: line.trim_end().to_string(),
+            column: (line.len() - rest.len()).saturating_sub(shift),
+            body: if comment { "" } else { rest }.to_string(),
+            comments: comment
+                .then(|| comment_text(rest).to_string())
+                .into_iter()
+                .collect(),
+            in_comment: comment,
+            width: line.len(),
+        }))
+    }
+}
+
+/// How many blanks a line begins with.
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// What is behind the `;;;` in front of a comment. A comment may begin with
+/// one of its own.
+fn comment_text(text: &str) -> &str {
+    let text = text.strip_prefix(";;;").unwrap_or(text);
+    text.strip_prefix(' ').unwrap_or(text)
 }
 
 fn split_word(text: &str) -> (&str, &str) {
@@ -212,22 +390,18 @@ fn split_word(text: &str) -> (&str, &str) {
     }
 }
 
-/// Split leading flag letters (`R`, `XS`, `D S`, `DAc`, `As+`) from the rest of the line.
+/// Split leading flag letters (`R`, `XS`, `D S`, `DAc`, `As +`, `s`) from the
+/// rest of the line: words of letters, in front of a comment or a property.
 fn split_flags(text: &str) -> (String, &str) {
     let mut flags = String::new();
     let mut rest = text.trim_start();
     loop {
         let (word, after) = split_word(rest);
-        // Flag letters come in short groups and always include a capital;
-        // that keeps ordinary lower-case words from being taken for flags.
         let is_flags = !word.is_empty()
-            && word.len() <= 6
+            && word.len() <= 8
             && word
                 .chars()
-                .all(|c| c.is_ascii_alphabetic() || matches!(c, '*' | '+'))
-            && word
-                .chars()
-                .any(|c| c.is_ascii_uppercase() || matches!(c, '*' | '+'));
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, '*' | '+'));
         if !is_flags {
             return (flags, rest);
         }
@@ -281,55 +455,69 @@ pub(crate) fn is_log_echo(line: &str) -> bool {
         })
 }
 
-/// Scan `key=value` pairs. Values may be quoted (with `\"` escapes) or bare;
-/// a bare value runs until the next ` key=` so that terse listings with
-/// spaces in a value survive.
-fn scan_pairs(text: &str) -> Vec<(String, String)> {
-    let bytes = text.as_bytes();
+/// The properties of an item: name, value, and whether the value was quoted.
+struct Scanned {
+    pairs: Vec<(String, String, bool)>,
+    /// Text between or in front of them that is no property.
+    rest: Option<String>,
+}
+
+/// Scan `key=value` pairs. A value runs until the next ` key=`, so that one
+/// with blanks in it survives; a quoted one until the quote in front of that,
+/// because RouterOS does not mark the quotes inside.
+fn scan_pairs(text: &str) -> Scanned {
     let mut pairs = Vec::new();
-    let mut position = 0;
-    while position < bytes.len() {
-        // Find the next "key=".
-        let Some(equals) = text[position..].find('=').map(|offset| position + offset) else {
-            break;
-        };
-        let key_start = text[position..equals]
-            .rfind(char::is_whitespace)
-            .map_or(position, |offset| position + offset + 1);
-        let key = &text[key_start..equals];
-        if !is_key(key) {
-            position = equals + 1;
-            continue;
-        }
+    let mut rest = None;
+    // What stands in front of the first property, if it is not one.
+    let first = if starts_with_pair(text) {
+        Some(text.len() - text.trim_start().len())
+    } else {
+        next_key_start(text, 0)
+    };
+    let skipped = text[..first.unwrap_or(text.len())].trim();
+    if !skipped.is_empty() {
+        rest = Some(skipped.to_string());
+    }
+    let Some(mut position) = first else {
+        return Scanned { pairs, rest };
+    };
+    while let Some(equals) = text[position..].find('=').map(|offset| position + offset) {
+        let key = text[position..equals].trim().to_string();
         let value_start = equals + 1;
-        if bytes.get(value_start) == Some(&b'"') {
-            let mut value = String::new();
-            let mut index = value_start + 1;
-            let mut escaped = false;
-            let mut end = bytes.len();
-            for (offset, ch) in text[index..].char_indices() {
-                if escaped {
-                    value.push(ch);
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    end = index + offset + 1;
-                    break;
-                } else {
-                    value.push(ch);
-                }
-            }
-            index = end;
-            pairs.push((key.to_string(), value));
-            position = index;
+        let end = if text[value_start..].starts_with('"') {
+            closing_quote(text, value_start + 1)
         } else {
-            let end = next_key_start(text, value_start).unwrap_or(text.len());
-            pairs.push((key.to_string(), text[value_start..end].trim().to_string()));
-            position = end;
+            None
+        };
+        match end {
+            Some(quote) => {
+                // Older releases marked the quotes inside.
+                let value = text[value_start + 1..quote].replace("\\\"", "\"");
+                pairs.push((key, value, true));
+                position = quote + 1;
+            }
+            None => {
+                let end = next_key_start(text, value_start).unwrap_or(text.len());
+                let value = text[value_start..end].trim();
+                pairs.push((key, value.to_string(), false));
+                position = end;
+            }
         }
     }
-    pairs
+    Scanned { pairs, rest }
+}
+
+/// The quote that ends a quoted value: the first with the next property behind
+/// it, or nothing.
+fn closing_quote(text: &str, from: usize) -> Option<usize> {
+    text[from..]
+        .match_indices('"')
+        .map(|(offset, _)| from + offset)
+        .find(|quote| {
+            let after = &text[quote + 1..];
+            after.trim().is_empty()
+                || (after.starts_with(char::is_whitespace) && starts_with_pair(after))
+        })
 }
 
 /// Byte offset where the next ` key=` begins at or after `from`.
@@ -616,13 +804,16 @@ mod tests {
         let table = "Flags: X - disabled, I - invalid \n #   NAME    PARENT  PACKET-MARK  BYTES  PACKETS  DROPPED\n 0   wan-up  ether1  all          1000   10       1\n 1 X old     global  legacy       0      0        0\n";
         assert_eq!(parse_kv(table), Vec::<Row>::new());
         assert_eq!(
-            kv_unread_item(table),
+            kv_unread_item(table).as_deref(),
             Some("0   wan-up  ether1  all          1000   10       1")
         );
         // RouterOS 7 names the columns first.
         let v7 =
             "Columns: NAME, PARENT, BYTES\n#  NAME    PARENT  BYTES\n0  wan-up  ether1  1000\n";
-        assert_eq!(kv_unread_item(v7), Some("0  wan-up  ether1  1000"));
+        assert_eq!(
+            kv_unread_item(v7).as_deref(),
+            Some("0  wan-up  ether1  1000")
+        );
 
         // An empty listing, and one in the form the parser reads, have none.
         for readable in [

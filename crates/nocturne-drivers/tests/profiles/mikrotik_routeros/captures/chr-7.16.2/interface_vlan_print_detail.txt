@@ -1,0 +1,6 @@
+Flags: X - disabled, R - running 
+ 0 X name="v,lan=5 x="0" \ab" mtu=1500 mac-address=00:00:00:00:00:00 arp=enabled arp-timeout=auto loop-protect=default loop-protect-status=off loop-protect-send-interval=5s loop-protect-disable-time=5m vlan-id=50 interface=br-campus use-service-tag=no mvrp=no 
+
+ 1 R name="vlan 40 staff" mtu=1500 l2mtu=65531 mac-address=FE:E9:34:C8:86:32 arp=enabled arp-timeout=auto loop-protect=default loop-protect-status=off loop-protect-send-interval=5s loop-protect-disable-time=5m vlan-id=40 interface=br-campus use-service-tag=no mvrp=no 
+
+ 2 R name="vlan30-students" mtu=1500 l2mtu=65531 mac-address=FE:E9:34:C8:86:32 arp=enabled arp-timeout=auto loop-protect=default loop-protect-status=off loop-protect-send-interval=5s loop-protect-disable-time=5m vlan-id=30 interface=br-campus use-service-tag=no mvrp=no 

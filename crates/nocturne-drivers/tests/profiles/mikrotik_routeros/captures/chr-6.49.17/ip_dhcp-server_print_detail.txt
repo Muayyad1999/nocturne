@@ -1,0 +1,6 @@
+Flags: D - dynamic, X - disabled, I - invalid 
+ 0    name="dhcp30" interface=vlan30-students lease-time=1h address-pool=pool30 authoritative=yes use-radius=no lease-script="" 
+
+ 1    name="dhcp40" interface=vlan 40 staff lease-time=10m address-pool=pool40 authoritative=yes use-radius=no lease-script="" 
+
+ 2    name="dhcp3" interface=ether1 lease-time=2h address-pool=pool3 authoritative=yes use-radius=no lease-script="" 

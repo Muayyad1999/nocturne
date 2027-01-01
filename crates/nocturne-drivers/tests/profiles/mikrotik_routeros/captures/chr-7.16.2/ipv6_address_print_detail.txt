@@ -1,0 +1,156 @@
+Flags: X - disabled, I - invalid, D - dynamic; G - global, L - link-local; S - slave; d - deprecated 
+ 0 D    address=::1/128 from-pool="" interface=lo actual-interface=lo eui-64=no advertise=no no-dad=no 
+
+ 1 DL   address=fe80::5054:ff:fed5:102/64 from-pool="" interface=ether1 actual-interface=ether1 eui-64=no advertise=no no-dad=no 
+
+ 2 DL   address=fe80::50dd:5eff:feb2:9fda/64 from-pool="" interface=jisr-\D8\AC\D8\B3\D8\B1 actual-interface=jisr-\D8\AC\D8\B3\D8\B1 eui-64=no advertise=no no-dad=no 
+
+ 3 DL   address=fe80::2:ad5:63/64 from-pool="" interface=link-r5 actual-interface=link-r5 eui-64=no advertise=no no-dad=no 
+
+ 4 DL   address=fe80::fce9:34ff:fec8:8632/64 from-pool="" interface=br-campus actual-interface=br-campus eui-64=no advertise=no no-dad=no 
+
+ 5 DL   address=fe80::fce9:34ff:fec8:8632/64 from-pool="" interface=vlan 40 staff actual-interface=vlan 40 staff eui-64=no advertise=no no-dad=no 
+
+ 6 DL   address=fe80::fce9:34ff:fec8:8632/64 from-pool="" interface=vlan30-students actual-interface=vlan30-students eui-64=no advertise=no no-dad=no 
+
+ 7  G   address=2001:db8:30::1/64 from-pool="" interface=vlan30-students actual-interface=vlan30-students eui-64=no advertise=yes no-dad=no 
+
+ 8 XG   address=2001:db8:31::1/64 from-pool="" interface=vlan30-students actual-interface=vlan30-students eui-64=no advertise=yes no-dad=no 
+
+ 9 DL   address=fe80::1813:7bff:fee4:7367/64 from-pool="" interface=b\D9\83$x "q" = y actual-interface=b\D9\83$x "q" = y eui-64=no advertise=no no-dad=no 
+
+10 DL   address=fe80::f4ad:cff:fef7:ab08/64 from-pool="" interface=d-letters actual-interface=d-letters eui-64=no advertise=no no-dad=no 
+
+11 DL   address=fe80::80a6:68ff:fe64:edcb/64 from-pool="" interface=d-letters1 actual-interface=d-letters1 eui-64=no advertise=no no-dad=no 
+
+12 DL   address=fe80::a8fe:f3ff:fe2e:ad30/64 from-pool="" interface=d-space0 actual-interface=d-space0 eui-64=no advertise=no no-dad=no 
+
+13 DL   address=fe80::5058:f8ff:fe08:d82/64 from-pool="" interface=d-space1 actual-interface=d-space1 eui-64=no advertise=no no-dad=no 
+
+14 DL   address=fe80::b443:2ff:fe2c:9391/64 from-pool="" interface=d-space2 actual-interface=d-space2 eui-64=no advertise=no no-dad=no 
+
+15 DL   address=fe80::980d:74ff:fea0:7802/64 from-pool="" interface=d-space3 actual-interface=d-space3 eui-64=no advertise=no no-dad=no 
+
+16 DL   address=fe80::3c23:27ff:fe6a:2d5e/64 from-pool="" interface=d-two actual-interface=d-two eui-64=no advertise=no no-dad=no 
+
+17 DL   address=fe80::c033:1bff:fe9a:3ecd/64 from-pool="" interface=vx0-of-the-building-0 actual-interface=vx0-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+18 DL   address=fe80::9cbf:d2ff:fee5:60c4/64 from-pool="" interface=vx1-of-the-building-1 actual-interface=vx1-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+19 DL   address=fe80::20e1:78ff:fe1a:7dd4/64 from-pool="" interface=vx2-of-the-building-2 actual-interface=vx2-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+20 DL   address=fe80::7c1f:71ff:fe86:a15b/64 from-pool="" interface=vx3-of-the-building-3 actual-interface=vx3-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+21 DL   address=fe80::3424:6bff:feef:c2c4/64 from-pool="" interface=vx4-of-the-building-4 actual-interface=vx4-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+22 DL   address=fe80::9c44:96ff:febb:efe5/64 from-pool="" interface=vx5-of-the-building-5 actual-interface=vx5-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+23 DL   address=fe80::b868:7fff:fe0c:68dd/64 from-pool="" interface=vx6-of-the-building-6 actual-interface=vx6-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+24 DL   address=fe80::74d1:f0ff:fe29:c6ce/64 from-pool="" interface=vx7-of-the-building-0 actual-interface=vx7-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+25 DL   address=fe80::acaf:6ff:feb3:1019/64 from-pool="" interface=vx8-of-the-building-1 actual-interface=vx8-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+26 DL   address=fe80::781d:6bff:fe9f:8175/64 from-pool="" interface=vx9-of-the-building-2 actual-interface=vx9-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+27 DL   address=fe80::f8c5:97ff:fe12:ab7c/64 from-pool="" interface=vx10-of-the-building-3 actual-interface=vx10-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+28 DL   address=fe80::c825:c9ff:fe36:a02b/64 from-pool="" interface=vx11-of-the-building-4 actual-interface=vx11-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+29 DL   address=fe80::982d:71ff:fec0:d3ea/64 from-pool="" interface=vx12-of-the-building-5 actual-interface=vx12-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+30 DL   address=fe80::181f:69ff:febf:2667/64 from-pool="" interface=vx13-of-the-building-6 actual-interface=vx13-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+31 DL   address=fe80::a808:9aff:fe36:2594/64 from-pool="" interface=vx14-of-the-building-0 actual-interface=vx14-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+32 DL   address=fe80::fa:fcff:fef7:a403/64 from-pool="" interface=vx15-of-the-building-1 actual-interface=vx15-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+33 DL   address=fe80::f0b1:ebff:feb3:a09b/64 from-pool="" interface=vx16-of-the-building-2 actual-interface=vx16-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+34 DL   address=fe80::8851:12ff:fe00:207b/64 from-pool="" interface=vx17-of-the-building-3 actual-interface=vx17-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+35 DL   address=fe80::3cd3:afff:fe8d:15a9/64 from-pool="" interface=vx18-of-the-building-4 actual-interface=vx18-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+36 DL   address=fe80::b42c:dfff:fe98:f3f7/64 from-pool="" interface=vx19-of-the-building-5 actual-interface=vx19-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+37 DL   address=fe80::9cd5:7eff:fe20:f8e4/64 from-pool="" interface=vx20-of-the-building-6 actual-interface=vx20-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+38 DL   address=fe80::ccb6:58ff:fe5f:a99c/64 from-pool="" interface=vx21-of-the-building-0 actual-interface=vx21-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+39 DL   address=fe80::d0db:f2ff:fe26:d7d/64 from-pool="" interface=vx22-of-the-building-1 actual-interface=vx22-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+40 DL   address=fe80::c498:f0ff:feb9:396a/64 from-pool="" interface=vx23-of-the-building-2 actual-interface=vx23-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+41 DL   address=fe80::ac8a:32ff:fe14:24b/64 from-pool="" interface=vx24-of-the-building-3 actual-interface=vx24-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+42 DL   address=fe80::3ced:8fff:fe1d:ad5/64 from-pool="" interface=vx25-of-the-building-4 actual-interface=vx25-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+43 DL   address=fe80::4cbc:b9ff:fe87:1a3f/64 from-pool="" interface=vx26-of-the-building-5 actual-interface=vx26-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+44 DL   address=fe80::709e:ffff:fe21:5bdf/64 from-pool="" interface=vx27-of-the-building-6 actual-interface=vx27-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+45 DL   address=fe80::e9:9cff:fe33:ab54/64 from-pool="" interface=vx28-of-the-building-0 actual-interface=vx28-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+46 DL   address=fe80::f0a8:afff:fe92:32cb/64 from-pool="" interface=vx29-of-the-building-1 actual-interface=vx29-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+47 DL   address=fe80::2476:eeff:fe89:34b3/64 from-pool="" interface=vx30-of-the-building-2 actual-interface=vx30-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+48 DL   address=fe80::acbe:c0ff:fee9:c15c/64 from-pool="" interface=vx31-of-the-building-3 actual-interface=vx31-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+49 DL   address=fe80::cc75:d1ff:fec7:1bb9/64 from-pool="" interface=vx32-of-the-building-4 actual-interface=vx32-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+50 DL   address=fe80::9049:c6ff:fe06:59ca/64 from-pool="" interface=vx33-of-the-building-5 actual-interface=vx33-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+51 DL   address=fe80::38b8:23ff:fe0b:8640/64 from-pool="" interface=vx34-of-the-building-6 actual-interface=vx34-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+52 DL   address=fe80::204c:7bff:fe9a:60ab/64 from-pool="" interface=vx35-of-the-building-0 actual-interface=vx35-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+53 DL   address=fe80::78c6:cbff:fed0:8988/64 from-pool="" interface=vx36-of-the-building-1 actual-interface=vx36-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+54 DL   address=fe80::28d6:e0ff:fef3:4787/64 from-pool="" interface=vx37-of-the-building-2 actual-interface=vx37-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+55 DL   address=fe80::5488:77ff:fe72:f1bc/64 from-pool="" interface=vx38-of-the-building-3 actual-interface=vx38-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+56 DL   address=fe80::78e1:f9ff:fe53:162c/64 from-pool="" interface=vx39-of-the-building-4 actual-interface=vx39-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+57 DL   address=fe80::5087:a4ff:fe14:6db3/64 from-pool="" interface=vx40-of-the-building-5 actual-interface=vx40-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+58 DL   address=fe80::9c6b:74ff:fece:f058/64 from-pool="" interface=vx41-of-the-building-6 actual-interface=vx41-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+59 DL   address=fe80::cc34:d8ff:febe:52c0/64 from-pool="" interface=vx42-of-the-building-0 actual-interface=vx42-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+60 DL   address=fe80::6406:c4ff:fe01:2c0b/64 from-pool="" interface=vx43-of-the-building-1 actual-interface=vx43-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+61 DL   address=fe80::b0d9:2aff:fe1f:1aa6/64 from-pool="" interface=vx44-of-the-building-2 actual-interface=vx44-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+62 DL   address=fe80::d4a1:1bff:fe5c:1139/64 from-pool="" interface=vx45-of-the-building-3 actual-interface=vx45-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+63 DL   address=fe80::ac83:dfff:fe91:d2fd/64 from-pool="" interface=vx46-of-the-building-4 actual-interface=vx46-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+64 DL   address=fe80::e8e6:69ff:fe91:f035/64 from-pool="" interface=vx47-of-the-building-5 actual-interface=vx47-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+65 DL   address=fe80::f0b4:bff:fe07:78bb/64 from-pool="" interface=vx48-of-the-building-6 actual-interface=vx48-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+66 DL   address=fe80::bc0b:71ff:fe78:563f/64 from-pool="" interface=vx49-of-the-building-0 actual-interface=vx49-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+67 DL   address=fe80::24eb:5dff:fe37:6763/64 from-pool="" interface=vx50-of-the-building-1 actual-interface=vx50-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+68 DL   address=fe80::542f:ddff:fee3:7ecf/64 from-pool="" interface=vx51-of-the-building-2 actual-interface=vx51-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+69 DL   address=fe80::b466:5bff:fee2:850d/64 from-pool="" interface=vx52-of-the-building-3 actual-interface=vx52-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+70 DL   address=fe80::f89d:2ff:fe2c:4932/64 from-pool="" interface=vx53-of-the-building-4 actual-interface=vx53-of-the-building-4 eui-64=no advertise=no no-dad=no 
+
+71 DL   address=fe80::6449:b6ff:fead:533d/64 from-pool="" interface=vx54-of-the-building-5 actual-interface=vx54-of-the-building-5 eui-64=no advertise=no no-dad=no 
+
+72 DL   address=fe80::842b:f9ff:fe4c:b251/64 from-pool="" interface=vx55-of-the-building-6 actual-interface=vx55-of-the-building-6 eui-64=no advertise=no no-dad=no 
+
+73 DL   address=fe80::3cb2:1aff:feb7:a6e5/64 from-pool="" interface=vx56-of-the-building-0 actual-interface=vx56-of-the-building-0 eui-64=no advertise=no no-dad=no 
+
+74 DL   address=fe80::383d:9cff:fee0:22d9/64 from-pool="" interface=vx57-of-the-building-1 actual-interface=vx57-of-the-building-1 eui-64=no advertise=no no-dad=no 
+
+75 DL   address=fe80::bceb:33ff:fe22:f58/64 from-pool="" interface=vx58-of-the-building-2 actual-interface=vx58-of-the-building-2 eui-64=no advertise=no no-dad=no 
+
+76 DL   address=fe80::f412:bcff:fe56:4042/64 from-pool="" interface=vx59-of-the-building-3 actual-interface=vx59-of-the-building-3 eui-64=no advertise=no no-dad=no 
+
+77 DL   address=fe80::d0f2:54ff:fef0:b240/64 from-pool="" interface=odd,name w, commas actual-interface=odd,name w, commas eui-64=no advertise=no no-dad=no 

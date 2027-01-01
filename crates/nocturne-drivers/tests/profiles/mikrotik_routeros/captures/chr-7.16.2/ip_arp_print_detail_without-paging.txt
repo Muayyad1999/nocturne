@@ -1,0 +1,254 @@
+Flags: X - disabled, I - invalid, H - dhcp, D - dynamic, P - published; C - complete 
+ 0  C ;;; static one
+      address=10.30.0.70 mac-address=02:AA:30:00:00:70 interface=vlan30-students published=no status="permanent" 
+
+ 1 X  address=10.30.0.71 mac-address=02:AA:30:00:00:71 interface=vlan30-students published=no 
+
+ 2  C address=10.60.0.70 mac-address=02:AA:30:00:00:72 interface=jisr-\D8\AC\D8\B3\D8\B1 published=no status="permanent" 
+
+ 3 I  address=10.50.0.70 mac-address=02:AA:30:00:00:73 interface=v,lan=5 x="0" \ab published=no 
+
+ 4 D  address=10.40.0.97 interface=vlan 40 staff published=no status="failed" 
+
+ 5 DC address=10.213.1.1 mac-address=86:72:E7:23:F2:60 interface=ether1 published=no status="reachable" 
+
+ 6  C address=10.30.0.100 mac-address=02:AA:31:00:00:00 interface=vlan30-students published=no status="permanent" 
+
+ 7  C address=10.30.0.101 mac-address=02:AA:31:00:00:01 interface=vlan30-students published=no status="permanent" 
+
+ 8  C address=10.30.0.102 mac-address=02:AA:31:00:00:02 interface=vlan30-students published=no status="permanent" 
+
+ 9  C address=10.30.0.103 mac-address=02:AA:31:00:00:03 interface=vlan30-students published=no status="permanent" 
+
+10  C address=10.30.0.104 mac-address=02:AA:31:00:00:04 interface=vlan30-students published=no status="permanent" 
+
+11  C address=10.30.0.105 mac-address=02:AA:31:00:00:05 interface=vlan30-students published=no status="permanent" 
+
+12  C address=10.30.0.106 mac-address=02:AA:31:00:00:06 interface=vlan30-students published=no status="permanent" 
+
+13  C address=10.30.0.107 mac-address=02:AA:31:00:00:07 interface=vlan30-students published=no status="permanent" 
+
+14  C address=10.30.0.108 mac-address=02:AA:31:00:00:08 interface=vlan30-students published=no status="permanent" 
+
+15  C address=10.30.0.109 mac-address=02:AA:31:00:00:09 interface=vlan30-students published=no status="permanent" 
+
+16  C address=10.30.0.110 mac-address=02:AA:31:00:00:0A interface=vlan30-students published=no status="permanent" 
+
+17  C address=10.30.0.111 mac-address=02:AA:31:00:00:0B interface=vlan30-students published=no status="permanent" 
+
+18  C address=10.30.0.112 mac-address=02:AA:31:00:00:0C interface=vlan30-students published=no status="permanent" 
+
+19  C address=10.30.0.113 mac-address=02:AA:31:00:00:0D interface=vlan30-students published=no status="permanent" 
+
+20  C address=10.30.0.114 mac-address=02:AA:31:00:00:0E interface=vlan30-students published=no status="permanent" 
+
+21  C address=10.30.0.115 mac-address=02:AA:31:00:00:0F interface=vlan30-students published=no status="permanent" 
+
+22  C address=10.30.0.116 mac-address=02:AA:31:00:00:10 interface=vlan30-students published=no status="permanent" 
+
+23  C address=10.30.0.117 mac-address=02:AA:31:00:00:11 interface=vlan30-students published=no status="permanent" 
+
+24  C address=10.30.0.118 mac-address=02:AA:31:00:00:12 interface=vlan30-students published=no status="permanent" 
+
+25  C address=10.30.0.119 mac-address=02:AA:31:00:00:13 interface=vlan30-students published=no status="permanent" 
+
+26  C address=10.30.0.120 mac-address=02:AA:31:00:00:14 interface=vlan30-students published=no status="permanent" 
+
+27  C address=10.30.0.121 mac-address=02:AA:31:00:00:15 interface=vlan30-students published=no status="permanent" 
+
+28  C address=10.30.0.122 mac-address=02:AA:31:00:00:16 interface=vlan30-students published=no status="permanent" 
+
+29  C address=10.30.0.123 mac-address=02:AA:31:00:00:17 interface=vlan30-students published=no status="permanent" 
+
+30  C address=10.30.0.124 mac-address=02:AA:31:00:00:18 interface=vlan30-students published=no status="permanent" 
+
+31  C address=10.30.0.125 mac-address=02:AA:31:00:00:19 interface=vlan30-students published=no status="permanent" 
+
+32  C address=10.30.0.126 mac-address=02:AA:31:00:00:1A interface=vlan30-students published=no status="permanent" 
+
+33  C address=10.30.0.127 mac-address=02:AA:31:00:00:1B interface=vlan30-students published=no status="permanent" 
+
+34  C address=10.30.0.128 mac-address=02:AA:31:00:00:1C interface=vlan30-students published=no status="permanent" 
+
+35  C address=10.30.0.129 mac-address=02:AA:31:00:00:1D interface=vlan30-students published=no status="permanent" 
+
+36  C address=10.30.0.130 mac-address=02:AA:31:00:00:1E interface=vlan30-students published=no status="permanent" 
+
+37  C address=10.30.0.131 mac-address=02:AA:31:00:00:1F interface=vlan30-students published=no status="permanent" 
+
+38  C address=10.30.0.132 mac-address=02:AA:31:00:00:20 interface=vlan30-students published=no status="permanent" 
+
+39  C address=10.30.0.133 mac-address=02:AA:31:00:00:21 interface=vlan30-students published=no status="permanent" 
+
+40  C address=10.30.0.134 mac-address=02:AA:31:00:00:22 interface=vlan30-students published=no status="permanent" 
+
+41  C address=10.30.0.135 mac-address=02:AA:31:00:00:23 interface=vlan30-students published=no status="permanent" 
+
+42  C address=10.30.0.136 mac-address=02:AA:31:00:00:24 interface=vlan30-students published=no status="permanent" 
+
+43  C address=10.30.0.137 mac-address=02:AA:31:00:00:25 interface=vlan30-students published=no status="permanent" 
+
+44  C address=10.30.0.138 mac-address=02:AA:31:00:00:26 interface=vlan30-students published=no status="permanent" 
+
+45  C address=10.30.0.139 mac-address=02:AA:31:00:00:27 interface=vlan30-students published=no status="permanent" 
+
+46  C address=10.30.0.140 mac-address=02:AA:31:00:00:28 interface=vlan30-students published=no status="permanent" 
+
+47  C address=10.30.0.141 mac-address=02:AA:31:00:00:29 interface=vlan30-students published=no status="permanent" 
+
+48  C address=10.30.0.142 mac-address=02:AA:31:00:00:2A interface=vlan30-students published=no status="permanent" 
+
+49  C address=10.30.0.143 mac-address=02:AA:31:00:00:2B interface=vlan30-students published=no status="permanent" 
+
+50  C address=10.30.0.144 mac-address=02:AA:31:00:00:2C interface=vlan30-students published=no status="permanent" 
+
+51  C address=10.30.0.145 mac-address=02:AA:31:00:00:2D interface=vlan30-students published=no status="permanent" 
+
+52  C address=10.30.0.146 mac-address=02:AA:31:00:00:2E interface=vlan30-students published=no status="permanent" 
+
+53  C address=10.30.0.147 mac-address=02:AA:31:00:00:2F interface=vlan30-students published=no status="permanent" 
+
+54  C address=10.30.0.148 mac-address=02:AA:31:00:00:30 interface=vlan30-students published=no status="permanent" 
+
+55  C address=10.30.0.149 mac-address=02:AA:31:00:00:31 interface=vlan30-students published=no status="permanent" 
+
+56  C address=10.30.0.150 mac-address=02:AA:31:00:00:32 interface=vlan30-students published=no status="permanent" 
+
+57  C address=10.30.0.151 mac-address=02:AA:31:00:00:33 interface=vlan30-students published=no status="permanent" 
+
+58  C address=10.30.0.152 mac-address=02:AA:31:00:00:34 interface=vlan30-students published=no status="permanent" 
+
+59  C address=10.30.0.153 mac-address=02:AA:31:00:00:35 interface=vlan30-students published=no status="permanent" 
+
+60  C address=10.30.0.154 mac-address=02:AA:31:00:00:36 interface=vlan30-students published=no status="permanent" 
+
+61  C address=10.30.0.155 mac-address=02:AA:31:00:00:37 interface=vlan30-students published=no status="permanent" 
+
+62  C address=10.30.0.156 mac-address=02:AA:31:00:00:38 interface=vlan30-students published=no status="permanent" 
+
+63  C address=10.30.0.157 mac-address=02:AA:31:00:00:39 interface=vlan30-students published=no status="permanent" 
+
+64  C address=10.30.0.158 mac-address=02:AA:31:00:00:3A interface=vlan30-students published=no status="permanent" 
+
+65  C address=10.30.0.159 mac-address=02:AA:31:00:00:3B interface=vlan30-students published=no status="permanent" 
+
+66  C address=10.30.0.160 mac-address=02:AA:31:00:00:3C interface=vlan30-students published=no status="permanent" 
+
+67  C address=10.30.0.161 mac-address=02:AA:31:00:00:3D interface=vlan30-students published=no status="permanent" 
+
+68  C address=10.30.0.162 mac-address=02:AA:31:00:00:3E interface=vlan30-students published=no status="permanent" 
+
+69  C address=10.30.0.163 mac-address=02:AA:31:00:00:3F interface=vlan30-students published=no status="permanent" 
+
+70  C address=10.30.0.164 mac-address=02:AA:31:00:00:40 interface=vlan30-students published=no status="permanent" 
+
+71  C address=10.30.0.165 mac-address=02:AA:31:00:00:41 interface=vlan30-students published=no status="permanent" 
+
+72  C address=10.30.0.166 mac-address=02:AA:31:00:00:42 interface=vlan30-students published=no status="permanent" 
+
+73  C address=10.30.0.167 mac-address=02:AA:31:00:00:43 interface=vlan30-students published=no status="permanent" 
+
+74  C address=10.30.0.168 mac-address=02:AA:31:00:00:44 interface=vlan30-students published=no status="permanent" 
+
+75  C address=10.30.0.169 mac-address=02:AA:31:00:00:45 interface=vlan30-students published=no status="permanent" 
+
+76  C address=10.30.0.170 mac-address=02:AA:31:00:00:46 interface=vlan30-students published=no status="permanent" 
+
+77  C address=10.30.0.171 mac-address=02:AA:31:00:00:47 interface=vlan30-students published=no status="permanent" 
+
+78  C address=10.30.0.172 mac-address=02:AA:31:00:00:48 interface=vlan30-students published=no status="permanent" 
+
+79  C address=10.30.0.173 mac-address=02:AA:31:00:00:49 interface=vlan30-students published=no status="permanent" 
+
+80  C address=10.30.0.174 mac-address=02:AA:31:00:00:4A interface=vlan30-students published=no status="permanent" 
+
+81  C address=10.30.0.175 mac-address=02:AA:31:00:00:4B interface=vlan30-students published=no status="permanent" 
+
+82  C address=10.30.0.176 mac-address=02:AA:31:00:00:4C interface=vlan30-students published=no status="permanent" 
+
+83  C address=10.30.0.177 mac-address=02:AA:31:00:00:4D interface=vlan30-students published=no status="permanent" 
+
+84  C address=10.30.0.178 mac-address=02:AA:31:00:00:4E interface=vlan30-students published=no status="permanent" 
+
+85  C address=10.30.0.179 mac-address=02:AA:31:00:00:4F interface=vlan30-students published=no status="permanent" 
+
+86  C address=10.30.0.180 mac-address=02:AA:31:00:00:50 interface=vlan30-students published=no status="permanent" 
+
+87  C address=10.30.0.181 mac-address=02:AA:31:00:00:51 interface=vlan30-students published=no status="permanent" 
+
+88  C address=10.30.0.182 mac-address=02:AA:31:00:00:52 interface=vlan30-students published=no status="permanent" 
+
+89  C address=10.30.0.183 mac-address=02:AA:31:00:00:53 interface=vlan30-students published=no status="permanent" 
+
+90  C address=10.30.0.184 mac-address=02:AA:31:00:00:54 interface=vlan30-students published=no status="permanent" 
+
+91  C address=10.30.0.185 mac-address=02:AA:31:00:00:55 interface=vlan30-students published=no status="permanent" 
+
+92  C address=10.30.0.186 mac-address=02:AA:31:00:00:56 interface=vlan30-students published=no status="permanent" 
+
+93  C address=10.30.0.187 mac-address=02:AA:31:00:00:57 interface=vlan30-students published=no status="permanent" 
+
+94  C address=10.30.0.188 mac-address=02:AA:31:00:00:58 interface=vlan30-students published=no status="permanent" 
+
+95  C address=10.30.0.189 mac-address=02:AA:31:00:00:59 interface=vlan30-students published=no status="permanent" 
+
+96  C address=10.30.0.190 mac-address=02:AA:31:00:00:5A interface=vlan30-students published=no status="permanent" 
+
+97  C address=10.30.0.191 mac-address=02:AA:31:00:00:5B interface=vlan30-students published=no status="permanent" 
+
+98  C address=10.30.0.192 mac-address=02:AA:31:00:00:5C interface=vlan30-students published=no status="permanent" 
+
+99  C address=10.30.0.193 mac-address=02:AA:31:00:00:5D interface=vlan30-students published=no status="permanent" 
+
+100  C address=10.30.0.194 mac-address=02:AA:31:00:00:5E interface=vlan30-students published=no status="permanent" 
+
+101  C address=10.30.0.195 mac-address=02:AA:31:00:00:5F interface=vlan30-students published=no status="permanent" 
+
+102  C address=10.30.0.196 mac-address=02:AA:31:00:00:60 interface=vlan30-students published=no status="permanent" 
+
+103  C address=10.30.0.197 mac-address=02:AA:31:00:00:61 interface=vlan30-students published=no status="permanent" 
+
+104  C address=10.30.0.198 mac-address=02:AA:31:00:00:62 interface=vlan30-students published=no status="permanent" 
+
+105  C address=10.30.0.199 mac-address=02:AA:31:00:00:63 interface=vlan30-students published=no status="permanent" 
+
+106  C ;;; item one hundred and six
+      address=10.30.0.200 mac-address=02:AA:31:00:00:64 interface=vlan30-students published=no status="permanent" 
+
+107  C ;;; word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word w
+ord word end
+      address=10.30.0.201 mac-address=02:AA:31:00:00:65 interface=vlan30-students published=no status="permanent" 
+
+108  C address=10.30.0.202 mac-address=02:AA:31:00:00:66 interface=vlan30-students published=no status="permanent" 
+
+109  C address=10.30.0.203 mac-address=02:AA:31:00:00:67 interface=vlan30-students published=no status="permanent" 
+
+110  C address=10.30.0.204 mac-address=02:AA:31:00:00:68 interface=vlan30-students published=no status="permanent" 
+
+111  C address=10.30.0.205 mac-address=02:AA:31:00:00:69 interface=vlan30-students published=no status="permanent" 
+
+112  C address=10.30.0.206 mac-address=02:AA:31:00:00:6A interface=vlan30-students published=no status="permanent" 
+
+113  C address=10.30.0.207 mac-address=02:AA:31:00:00:6B interface=vlan30-students published=no status="permanent" 
+
+114  C address=10.30.0.208 mac-address=02:AA:31:00:00:6C interface=vlan30-students published=no status="permanent" 
+
+115  C address=10.30.0.209 mac-address=02:AA:31:00:00:6D interface=vlan30-students published=no status="permanent" 
+
+116 D  address=10.213.1.107 interface=ether1 published=no status="failed" 
+
+117 D  address=10.213.1.104 interface=ether1 published=no status="failed" 
+
+118 D  address=10.213.1.105 interface=ether1 published=no status="failed" 
+
+119 D  address=10.213.1.110 interface=ether1 published=no status="failed" 
+
+120 D  address=10.213.1.108 interface=ether1 published=no status="failed" 
+
+121 D  address=10.213.1.109 interface=ether1 published=no status="failed" 
+
+122 D  address=10.213.1.103 interface=ether1 published=no status="failed" 
+
+123 D  address=10.213.1.106 interface=ether1 published=no status="failed" 
+
+124 D  address=10.213.1.102 interface=ether1 published=no status="failed" 
