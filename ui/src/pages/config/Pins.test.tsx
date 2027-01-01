@@ -17,6 +17,7 @@ interface Asked {
 }
 const pinned = vi.fn<(params: Asked) => void>();
 const unpinned = vi.fn<(params: Asked) => void>();
+const restored = vi.fn<(params: { version_id: number }) => void>();
 /** Whether the engine refuses what it is asked. */
 let refuses = false;
 
@@ -38,7 +39,7 @@ vi.mock('./data', () => {
         return refuses ? Promise.reject(new Error('no')) : Promise.resolve();
       },
     }),
-    useRestore: () => ({ ...idle, mutate: () => undefined }),
+    useRestore: () => ({ ...idle, mutate: (params: { version_id: number }) => restored(params) }),
   };
 });
 vi.mock('./ConfigView', () => ({ default: () => null }));
@@ -80,6 +81,7 @@ beforeEach(() => {
   refuses = false;
   pinned.mockReset();
   unpinned.mockReset();
+  restored.mockReset();
   useToasts.setState({ toasts: [] });
   host = document.createElement('div');
   document.body.append(host);
@@ -210,6 +212,14 @@ describe('a pinned version', () => {
     await press('Unpin', dialog()!);
     expect(unpinned).toHaveBeenCalledExactlyOnceWith({ version_id: 300, reason: FOR_CHANGE });
   });
+
+  it('stays with its change when the question is answered with Cancel', async () => {
+    show(version({ pin_reasons: [FOR_CHANGE], changes: [CHANGE] }));
+    await choose('Unpin it from its change…');
+    await press('Cancel', dialog()!);
+    expect(dialog()).toBeNull();
+    expect(unpinned).not.toHaveBeenCalled();
+  });
 });
 
 describe('a version taken for a change that no longer keeps it', () => {
@@ -218,5 +228,19 @@ describe('a version taken for a change that no longer keeps it', () => {
     expect(facts()).toContain('TakenBefore “Guest VLAN”');
     expect(facts()).not.toContain('Kept for');
     expect(facts()).not.toContain('Pinned');
+  });
+});
+
+describe('restoring a version', () => {
+  it('drafts a change only once that is what somebody wants', async () => {
+    show(version());
+    await press('Restore this version…');
+    expect(dialog()?.textContent).toContain('Nothing is sent to the device');
+    await press('Cancel', dialog()!);
+    expect(restored).not.toHaveBeenCalled();
+
+    await press('Restore this version…');
+    await press('Draft the change', dialog()!);
+    expect(restored).toHaveBeenCalledExactlyOnceWith({ version_id: 300 });
   });
 });
