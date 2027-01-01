@@ -1,7 +1,8 @@
 # Nocturne
 
 **The NOC that never sleeps.** One desktop application for the daily work of
-a network engineer — and a headless server with the same features for a team.
+a network engineer — and a headless server with the same features, used from
+a browser.
 
 Nocturne talks to routers, switches, firewalls and servers over SSH, Telnet,
 serial and SNMP; shows what is up and what is wrong; keeps every
@@ -32,8 +33,8 @@ test counts that passed on the machine that wrote it.
 | **Automation** | Run a command on fifty devices and compare; configuration templates; playbooks; schedules; Ansible inventory and playbook interoperability | yes |
 | **Topology** | Built from what devices report; automatic layout; path tracing; "which port is this host on"; export to SVG, draw.io, Mermaid | yes |
 | **IPAM** | Prefixes, addresses and VLANs synchronised from the network; free space, conflicts, VLSM | yes |
-| **Lab** | A Packet-Tracer-style simulator: drag devices, cable them, open consoles, trace packets hop by hop; every lab device works with every other feature | yes |
-| **Design** | Requirements in ("120 users, voice, guest Wi-Fi, two uplinks"), a complete design out — topology, addressing plan, device configurations — proven by booting it in the lab | yes, in the Lab screen |
+| **Lab** | A Packet-Tracer-style simulator: drag devices, cable them, open consoles; every lab device works with every other feature | yes; following a packet hop by hop works in the engine, its screen is being built |
+| **Design** | Requirements in ("120 users, voice, guest Wi-Fi, two uplinks"), a complete design out — topology, addressing plan, device configurations — proven by booting it in the lab | the engine is; its screen is being built |
 | **Assistant** | Claude, any OpenAI-compatible API, or a local model (Ollama, LM Studio). It reads the network through the same policy-checked paths as you do and drafts changes for your approval; secrets are redacted before a model sees anything | yes |
 | **Toolbox** | Subnet/VLSM calculators, MAC lookup, converters, ping, traceroute, port scan, DNS, WHOIS, TLS and HTTP checks, TFTP server | yes |
 | **Operations** | Overview, incidents with timelines, shift handover, reports, runbook notes, audit trail | yes |

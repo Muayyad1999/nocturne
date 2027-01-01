@@ -1,6 +1,6 @@
 [package]
 name = "nocturne-transport"
-description = "Interactive device transports: SSH, Telnet, serial console and local shell."
+description = "Interactive device transports: SSH, Telnet, serial console and local shell; and signing in over HTTP and RTSP."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,13 @@ tracing.workspace = true
 serde.workspace = true
 # TCP keep-alive on the sockets we open (OpenSSH's `TCPKeepAlive yes`).
 socket2.workspace = true
+# Signing in over HTTP and RTSP (`digest/`): the two hashes, `Basic`, a nonce of
+# our own, and passwords that are overwritten when they are dropped.
+md-5.workspace = true
+sha2.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
 
 # SFTP subsystem client (runs over a russh channel stream).
 russh-sftp = "3.0.1"
