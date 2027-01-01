@@ -110,10 +110,7 @@ pub(crate) fn redact_window(
     window: Range<usize>,
     extra_rules: &[String],
 ) -> Redaction {
-    let redactor = Redactor::with_rules(extra_rules).unwrap_or_else(|err| {
-        tracing::debug!(%err, "a profile's secret pattern does not compile; using the built-in rules");
-        Redactor::new()
-    });
+    let redactor = Redactor::with_usable(extra_rules);
     let window = window.start.min(lines.len())..window.end.min(lines.len());
     let key = key_lines(lines);
 

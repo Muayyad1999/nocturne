@@ -51,14 +51,8 @@ impl ChatRedactor {
                 }
             }
         }
-        // A profile with a broken pattern must not disable redaction: fall
-        // back to the built-in rules alone.
-        let redactor = Redactor::with_rules(&patterns).unwrap_or_else(|err| {
-            tracing::warn!(%err, "a device type's secret pattern does not compile; using the built-in rules only");
-            Redactor::new()
-        });
         let this = ChatRedactor {
-            redactor,
+            redactor: Redactor::with_usable(&patterns),
             known: Mutex::new(Vec::new()),
         };
         match load_table(app, chat_id) {

@@ -302,6 +302,8 @@ struct Walk<'a> {
     context: Map<String, Value>,
     vars: Map<String, Value>,
     cli: Option<Cli>,
+    /// The device type its session was opened as, once there was one.
+    driven_as: Option<String>,
     lines: Vec<String>,
     steps: Vec<StepResult>,
     cap: usize,
@@ -328,7 +330,9 @@ impl Walk<'_> {
 
     async fn session(&mut self) -> AppResult<&mut Cli> {
         if self.cli.is_none() {
-            self.cli = Some(connect::cli(self.app, &self.device.id, CliOptions::default()).await?);
+            let cli = connect::cli(self.app, &self.device.id, CliOptions::default()).await?;
+            self.driven_as = Some(cli.platform.profile.id.clone());
+            self.cli = Some(cli);
         }
         Ok(self.cli.as_mut().expect("just opened"))
     }
@@ -615,6 +619,7 @@ async fn run_on_device(
         context: context.value.as_object().cloned().unwrap_or_default(),
         vars: vars.clone(),
         cli: None,
+        driven_as: None,
         lines: Vec::new(),
         steps: Vec::new(),
         cap,
@@ -712,6 +717,7 @@ async fn run_on_device(
     let lines = walk.lines.clone();
     (
         DeviceResult {
+            device_type: walk.driven_as,
             steps: walk.steps,
             error,
             ..DeviceResult::default()

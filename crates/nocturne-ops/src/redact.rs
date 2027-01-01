@@ -96,21 +96,8 @@ impl EvidenceRedactor {
     }
 
     fn with(patterns: &[String], known: Vec<Zeroizing<String>>) -> EvidenceRedactor {
-        // A pattern that does not compile is left out, and said: one device
-        // type's mistake must not switch redaction off for all of them.
-        let (usable, broken): (Vec<&String>, Vec<&String>) = patterns
-            .iter()
-            .partition(|pattern| Regex::new(pattern).is_ok());
-        if !broken.is_empty() {
-            tracing::warn!(
-                count = broken.len(),
-                "a device type's secret pattern does not compile; evidence is redacted without it"
-            );
-        }
         EvidenceRedactor {
-            // Every pattern here compiled a moment ago; the engine's own
-            // rules are what is left if it disagrees.
-            redactor: Redactor::with_rules(&usable).unwrap_or_default(),
+            redactor: Redactor::with_usable(patterns),
             known,
         }
     }

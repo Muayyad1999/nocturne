@@ -34,12 +34,9 @@ impl Redaction {
         Redaction::with_patterns(patterns)
     }
 
-    fn with_patterns(mut patterns: Vec<String>) -> Redaction {
-        // Profiles are only loaded when their patterns compile. Should one not,
-        // drop that one pattern rather than every profile rule with it.
-        patterns.retain(|pattern| regex::Regex::new(pattern).is_ok());
+    fn with_patterns(patterns: Vec<String>) -> Redaction {
         Redaction {
-            redactor: Redactor::with_rules(&patterns).unwrap_or_default(),
+            redactor: Redactor::with_usable(&patterns),
         }
     }
 

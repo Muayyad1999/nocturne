@@ -144,6 +144,11 @@ pub struct Run {
 pub struct DeviceResult {
     pub device_id: String,
     pub name: String,
+    /// The device type it was driven as. Its rules say what is a secret in
+    /// what it printed, also when the device has become another type since.
+    /// Absent when nobody knew it, and on what earlier versions stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_type: Option<String>,
     pub state: DeviceState,
     /// `state == ok`, kept because the contract names it.
     pub ok: bool,

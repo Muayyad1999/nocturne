@@ -710,6 +710,7 @@ export interface Schedule {
   last_run_at?: number;
   last_job_id?: string;
   last_ok?: boolean;
+  /** Why it failed; beside `last_ok: true`, for how many devices it did not work: "6 of 40 failed". */
   last_error?: string;
   /** `null` while the schedule is disabled. */
   next_run_at?: number;

@@ -91,12 +91,11 @@ fn rules<'a>(patterns: impl IntoIterator<Item = &'a String>) -> Redactor {
     let mut usable: Vec<String> = Vec::new();
     for pattern in patterns {
         let per_line = format!("(?mR){pattern}");
-        // One pattern that does not compile must not switch the others off.
-        if !usable.contains(&per_line) && Regex::new(&per_line).is_ok() {
+        if !usable.contains(&per_line) {
             usable.push(per_line);
         }
     }
-    Redactor::with_rules(&usable).unwrap_or_default()
+    Redactor::with_usable(&usable)
 }
 
 fn patterns_of(app: &App, profile_ids: &[String]) -> Vec<String> {

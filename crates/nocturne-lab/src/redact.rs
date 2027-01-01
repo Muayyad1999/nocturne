@@ -67,14 +67,10 @@ impl Redaction {
         Redaction::with_patterns(patterns)
     }
 
-    fn with_patterns(mut patterns: Vec<String>) -> Redaction {
-        let redactor = Redactor::with_rules(&patterns).unwrap_or_else(|_| {
-            // A profile is only loaded when its patterns compile. Should one
-            // not, that one pattern is dropped, never the others with it.
-            patterns.retain(|pattern| Redactor::with_rules(std::slice::from_ref(pattern)).is_ok());
-            Redactor::with_rules(&patterns).unwrap_or_default()
-        });
-        Redaction { redactor }
+    fn with_patterns(patterns: Vec<String>) -> Redaction {
+        Redaction {
+            redactor: Redactor::with_usable(&patterns),
+        }
     }
 
     /// For the configurations of a lab's nodes: the profile its network

@@ -46,9 +46,20 @@ static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
 /// Names of columns whose value is a secret whatever it looks like.
 static SECRET_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(?:^|_)(?:password|passwd|passphrase|psk|secret|(?:encryption|auth|private|shared)_key|(?:get|set|trap)_community)$|^key$",
+        r"(?i)(?:^|[_ .-])(?:password|passwd|passphrase|psk|secret|(?:encryption|auth|priv|private|pre-?shared|shared|secret|md5)[_ -]?key|(?:api|access|auth)[_ -]?token|(?:get|set|trap|snmp|ro|rw)[_ -]?community)$|^key$",
     )
     .expect("the columns' pattern compiles")
+});
+
+/// A column that is an SNMP community's name or a BGP route's communities,
+/// which are numbers and a few fixed words.
+static COMMUNITY_COLUMN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^community$").expect("the column's pattern compiles"));
+static OF_A_ROUTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:(?:\S+:)?\d+(?::\d+)*|internet|local-as|no-(?:advertise|export|peer)|graceful-shutdown|blackhole|none|additive|[\s,])+$",
+    )
+    .expect("the pattern of a route's communities compiles")
 });
 
 // ------------------------------------------------------------------- rules
@@ -89,14 +100,12 @@ impl Rules {
                         .is_none_or(|types| types.contains(&platform.profile.id))
                 }) {
                     for pattern in &platform.profile.config.secrets {
-                        // One pattern that does not compile costs itself and
-                        // not the others.
-                        if !patterns.contains(&pattern.as_str()) && Regex::new(pattern).is_ok() {
+                        if !patterns.contains(&pattern.as_str()) {
                             patterns.push(pattern);
                         }
                     }
                 }
-                Redactor::with_rules(&patterns).unwrap_or_default()
+                Redactor::with_usable(&patterns)
             })
             .anew()
     }
@@ -117,19 +126,31 @@ impl Hidden {
         }
     }
 
-    /// With the rules of the types these devices are. One that is gone, or
-    /// whose type nobody knows, may be any: then it is every rule there is.
-    pub fn for_devices<'a>(app: &App, devices: impl IntoIterator<Item = &'a str>) -> Hidden {
+    /// With the rules of the types these devices were when they answered and of
+    /// those they are now: a switch that was first taken for another make
+    /// answered as what it is, and the run was read by what it was taken for.
+    /// A result that does not say what its device was (an earlier version
+    /// stored it), or names a type that is gone, may be of any: then it is
+    /// every rule there is.
+    pub fn for_results(app: &App, results: &[DeviceResult]) -> Hidden {
+        let registry = profiles::registry(app);
         let mut types: Vec<String> = Vec::new();
-        for id in devices {
-            let platform = inventory::get(app, id)
-                .ok()
-                .and_then(|device| known_platform(app, &device));
-            let Some(platform) = platform else {
+        for result in results {
+            let Some(then) = &result.device_type else {
                 return Hidden::everywhere(app);
             };
-            if !types.contains(&platform.profile.id) {
-                types.push(platform.profile.id.clone());
+            if registry.get(then).is_none() {
+                return Hidden::everywhere(app);
+            }
+            // A device that is no longer in the inventory is what it was.
+            let now = inventory::get(app, &result.device_id)
+                .ok()
+                .and_then(|device| known_platform(app, &device))
+                .map(|platform| platform.profile.id.clone());
+            for id in std::iter::once(then.clone()).chain(now) {
+                if !types.contains(&id) {
+                    types.push(id);
+                }
             }
         }
         if types.is_empty() {
@@ -173,7 +194,8 @@ impl Hidden {
         self.redactor.redact(&quoted.join("`"))
     }
 
-    /// The head of a run: its name is usually its commands.
+    /// The head of a run, when its results are not at hand: its name is usually
+    /// its commands.
     pub fn run(&self, run: &mut Run) {
         run.name = self.said(&run.name);
         for command in &mut run.commands {
@@ -181,12 +203,26 @@ impl Hidden {
         }
     }
 
-    /// Every text of these results.
+    /// A run with its results.
+    ///
+    /// The head is read first, so that its values have the numbers they have
+    /// in every other answer about this run, and once more at the end: that
+    /// `… | include Cedar-88` names a community only the answer shows.
+    pub fn whole(&self, run: &mut Run, results: &mut [DeviceResult]) {
+        self.run(run);
+        let of_all = self.results(results);
+        for text in std::iter::once(&mut run.name).chain(&mut run.commands) {
+            self.without(text, &of_all);
+        }
+    }
+
+    /// Every text of these results. Answers what their outputs turned out to
+    /// hold.
     ///
     /// The outputs come first: beside `snmp-server community` a word is a
     /// community, and only by having read it there is it known in a column of
     /// a table and in the middle of an error.
-    pub fn results(&self, results: &mut [DeviceResult]) {
+    fn results(&self, results: &mut [DeviceResult]) -> OfAll {
         for result in results.iter_mut() {
             for output in outputs(result) {
                 self.printed(&mut output.output);
@@ -194,75 +230,99 @@ impl Hidden {
         }
         // Taken once: a run over the whole network has thousands.
         let table: HashMap<u32, String> = self.redactor.export().entries.into_iter().collect();
-        for result in results {
-            let known = Known::from(&table, result);
-            self.rest_of(result, &known);
+        let of_each: Vec<Known> = results
+            .iter()
+            .map(|result| Known::from(&table, result))
+            .collect();
+        let of_all = OfAll::from(&of_each);
+        for (result, known) in results.iter_mut().zip(&of_each) {
+            self.rest_of(result, known, &of_all);
         }
+        of_all
     }
 
-    fn rest_of(&self, result: &mut DeviceResult, known: &Known) {
+    fn rest_of(&self, result: &mut DeviceResult, known: &Known, of_all: &OfAll) {
         for output in outputs(result) {
-            known.in_printed(&mut output.output);
-            self.told(&mut output.command, known);
+            of_all.marks.replace(&mut output.output);
+            // A command reads the same on every device it was sent to and in
+            // the head of the run, or nobody could ask for its comparison.
+            output.command = self.redactor.redact(&output.command);
+            self.without(&mut output.command, of_all);
             if let Some(error) = &mut output.error {
-                self.told(error, known);
+                self.told(error, known, of_all);
             }
             for row in output.parsed.iter_mut().flatten() {
-                self.row(None, row, known);
+                self.row(None, row, known, of_all);
             }
         }
         for text in [&mut result.error, &mut result.reason]
             .into_iter()
             .flatten()
         {
-            self.told(text, known);
+            self.told(text, known, of_all);
         }
         for step in &mut result.steps {
-            self.told(&mut step.name, known);
-            self.told(&mut step.detail, known);
+            self.told(&mut step.name, known, of_all);
+            self.told(&mut step.detail, known, of_all);
         }
     }
 
-    fn told(&self, text: &mut String, known: &Known) {
+    fn told(&self, text: &mut String, known: &Known, of_all: &OfAll) {
         if text.is_empty() {
             return;
         }
         let mut told = self.said(text);
-        for value in &known.in_sentences {
-            if told.contains(value.as_str()) {
-                told = self.redactor.redact_value(&told, value);
+        of_all.marks.replace(&mut told);
+        *text = self.without_words(told, &known.in_sentences);
+    }
+
+    /// `text` without anything any output of the run turned out to hold.
+    fn without(&self, text: &mut String, of_all: &OfAll) {
+        *text = self.without_words(std::mem::take(text), &of_all.in_sentences);
+    }
+
+    fn without_words(&self, mut text: String, words: &[String]) -> String {
+        for value in words {
+            if text.contains(value.as_str()) {
+                text = self.redactor.redact_value(&text, value);
             }
         }
-        *text = told;
+        text
     }
 
     /// One value of a parsed table, in the column `column`.
-    fn row(&self, column: Option<&str>, value: &mut Value, known: &Known) {
+    fn row(&self, column: Option<&str>, value: &mut Value, known: &Known, of_all: &OfAll) {
         match value {
             Value::String(text) => {
-                if let Some(hidden) = self.cell(column, text, known) {
+                if let Some(hidden) = self.cell(column, text, known, of_all) {
                     *text = hidden;
                 }
             }
             Value::Array(items) => {
                 for item in items {
-                    self.row(column, item, known);
+                    self.row(column, item, known, of_all);
                 }
             }
             Value::Object(map) => {
                 for (column, item) in map.iter_mut() {
-                    self.row(Some(column), item, known);
+                    self.row(Some(column), item, known, of_all);
                 }
             }
             _ => {}
         }
     }
 
-    fn cell(&self, column: Option<&str>, text: &str, known: &Known) -> Option<String> {
+    fn cell(
+        &self,
+        column: Option<&str>,
+        text: &str,
+        known: &Known,
+        of_all: &OfAll,
+    ) -> Option<String> {
         if text.is_empty() {
             return None;
         }
-        if column.is_some_and(|column| SECRET_COLUMN.is_match(column)) {
+        if column.is_some_and(|column| names_a_secret(column, text)) {
             let nothing = ["off", "on", "none", "no", "yes", "-"];
             if nothing.contains(&text.to_ascii_lowercase().as_str()) || is_masked(text) {
                 return None;
@@ -278,9 +338,14 @@ impl Hidden {
         if text.contains(' ') {
             told = self.redactor.redact(text);
         }
-        known.in_printed(&mut told);
+        of_all.marks.replace(&mut told);
         (told != text).then_some(told)
     }
+}
+
+fn names_a_secret(column: &str, text: &str) -> bool {
+    SECRET_COLUMN.is_match(column)
+        || (COMMUNITY_COLUMN.is_match(column) && !OF_A_ROUTE.is_match(text))
 }
 
 /// `line` with every hidden value taken for the same one. `None` when there is
@@ -309,10 +374,9 @@ fn is_masked(text: &str) -> bool {
 /// nothing beside them says what they are.
 #[derive(Default)]
 struct Known {
-    /// Told from every other word wherever they stand.
-    anywhere: Option<Regex>,
-    /// The same with what stands for them.
-    placeholders: HashMap<String, String>,
+    /// Told from every other word wherever they stand, with what stands for
+    /// them.
+    marks: HashMap<String, String>,
     /// In a sentence about this device, longest first: a shorter one may be
     /// the beginning of a longer one.
     in_sentences: Vec<String>,
@@ -353,7 +417,7 @@ impl Known {
                     .filter(|line| line.len() >= 20 && !line.starts_with("-----"))
                 {
                     known
-                        .placeholders
+                        .marks
                         .insert(line.to_string(), placeholder.to_string());
                 }
                 continue;
@@ -366,40 +430,99 @@ impl Known {
                     known.in_sentences.push(value.clone());
                 }
                 if stands_out(value) {
-                    known
-                        .placeholders
-                        .insert(value.clone(), placeholder.to_string());
+                    known.marks.insert(value.clone(), placeholder.to_string());
                 }
             }
         }
-        known
-            .in_sentences
-            .sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        if !known.placeholders.is_empty() {
-            let mut values: Vec<&String> = known.placeholders.keys().collect();
-            values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-            let any: Vec<String> = values.iter().map(|value| regex::escape(value)).collect();
-            known.anywhere = RegexBuilder::new(&any.join("|"))
-                // Literals; the limit is for what people write.
-                .size_limit(64 << 20)
-                .build()
-                .ok();
-        }
+        longest_first(&mut known.in_sentences);
         known
     }
+}
 
-    /// In what a device printed, where no rule recognised it: a community in
-    /// a line of the log, a key in an error.
-    fn in_printed(&self, text: &mut String) {
-        let Some(anywhere) = &self.anywhere else {
+fn longest_first(values: &mut Vec<String>) {
+    values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    values.dedup();
+}
+
+/// What the outputs of all devices of a run turned out to hold. The community
+/// of one stands in the log of another that refused it.
+struct OfAll {
+    marks: Marks,
+    /// For the commands, which are the same for all of them.
+    in_sentences: Vec<String>,
+}
+
+impl OfAll {
+    fn from(of_each: &[Known]) -> OfAll {
+        let mut in_sentences: Vec<String> = of_each
+            .iter()
+            .flat_map(|known| known.in_sentences.iter().cloned())
+            .collect();
+        longest_first(&mut in_sentences);
+        let marks = of_each
+            .iter()
+            .flat_map(|known| &known.marks)
+            .map(|(value, placeholder)| (value.clone(), placeholder.clone()))
+            .collect();
+        OfAll {
+            // Literals; the limit is for what people write.
+            marks: Marks::new(marks, 64 << 20),
+            in_sentences,
+        }
+    }
+}
+
+/// Values told from every other word, looked for where no rule recognised
+/// them: a community in a line of the log, a key in an error.
+struct Marks {
+    placeholders: HashMap<String, String>,
+    /// Longest first, so that one that contains another is found whole.
+    values: Vec<String>,
+    /// All of them in one pass over the text. `None` when they are too many
+    /// for one pattern: then each is looked for by itself, which is slow and
+    /// finds the same.
+    together: Option<Regex>,
+}
+
+impl Marks {
+    fn new(placeholders: HashMap<String, String>, limit: usize) -> Marks {
+        let mut values: Vec<String> = placeholders.keys().cloned().collect();
+        longest_first(&mut values);
+        let any: Vec<String> = values.iter().map(|value| regex::escape(value)).collect();
+        let together = RegexBuilder::new(&any.join("|"))
+            .size_limit(limit)
+            .build()
+            .inspect_err(|err| {
+                tracing::debug!(values = values.len(), %err, "hidden values are looked for one by one");
+            })
+            .ok();
+        Marks {
+            placeholders,
+            values,
+            together,
+        }
+    }
+
+    fn replace(&self, text: &mut String) {
+        if self.values.is_empty() {
             return;
-        };
-        if anywhere.is_match(text) {
-            *text = anywhere
-                .replace_all(text, |found: &regex::Captures<'_>| {
-                    self.placeholders[&found[0]].as_str()
-                })
-                .into_owned();
+        }
+        match &self.together {
+            Some(any) if any.is_match(text) => {
+                *text = any
+                    .replace_all(text, |found: &regex::Captures<'_>| {
+                        self.placeholders[&found[0]].as_str()
+                    })
+                    .into_owned();
+            }
+            Some(_) => {}
+            None => {
+                for value in &self.values {
+                    if text.contains(value.as_str()) {
+                        *text = text.replace(value.as_str(), &self.placeholders[value]);
+                    }
+                }
+            }
         }
     }
 }
@@ -447,6 +570,17 @@ pub fn audit_unredacted<'a>(
     }
 }
 
+/// The same for a run in which only the head holds something: a password typed
+/// into a command that no device was asked or answered.
+pub fn audit_unredacted_head(app: &App, run_id: &str, method: &str) {
+    app.audit(
+        "config.view_unredacted",
+        None,
+        "Viewed the unredacted commands of an automation run",
+        json!({"run_id": run_id, "method": method}),
+    );
+}
+
 /// A command that was copied out of an answer in which its secret was hidden.
 pub fn refuse_placeholders<'a>(commands: impl IntoIterator<Item = &'a String>) -> AppResult<()> {
     for command in commands {
@@ -472,35 +606,19 @@ pub fn written_down(app: &App, text: &str) -> String {
     without_numbers(&Hidden::everywhere(app).said(text))
 }
 
-/// What may be written down about how a device fared: `result` without its
-/// outputs, and with no secret in the rest. They were read for it, on a thread
-/// of its own, because they may be long.
-pub async fn outcome(app: &App, result: &DeviceResult) -> DeviceResult {
-    if result.error.is_none() && result.reason.is_none() {
-        return DeviceResult {
-            outputs: Vec::new(),
-            steps: Vec::new(),
-            ..result.clone()
-        };
-    }
+/// The error of `result` as it may be written down. Its outputs are read for
+/// it, on a thread of its own, because they may be long.
+pub async fn told_error(app: &App, result: &DeviceResult) -> Option<String> {
+    result.error.as_ref()?;
     let (app, mut whole) = (app.clone(), result.clone());
-    let device = result.device_id.clone();
-    let told = tokio::task::spawn_blocking(move || {
-        let hidden = Hidden::for_devices(&app, [device.as_str()]);
+    tokio::task::spawn_blocking(move || {
+        let hidden = Hidden::for_results(&app, std::slice::from_ref(&whole));
         hidden.results(std::slice::from_mut(&mut whole));
-        whole.error = whole.error.as_deref().map(without_numbers);
-        whole.reason = whole.reason.as_deref().map(without_numbers);
-        whole.outputs = Vec::new();
-        whole.steps = Vec::new();
-        whole
+        whole.error.as_deref().map(without_numbers)
     })
-    .await;
-    told.unwrap_or_else(|_| DeviceResult {
-        error: Some("the reason could not be read without its secrets; the run has it".into()),
-        reason: None,
-        outputs: Vec::new(),
-        steps: Vec::new(),
-        ..result.clone()
+    .await
+    .unwrap_or_else(|_| {
+        Some("the reason could not be read without its secrets; the run has it".into())
     })
 }
 
@@ -727,6 +845,72 @@ mod tests {
                 "LINE": "password <secret:1>", "KEY": "off",
             })
         );
+    }
+
+    #[test]
+    fn values_too_many_for_one_pattern_are_found_one_by_one() {
+        let values = [
+            "Cedar-Fallow-88",
+            "Cedar-Fallow-88-north",
+            "Maple.Hollow.31",
+        ];
+        let placeholders: HashMap<String, String> = values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (value.to_string(), format!("<secret:{}>", index + 1)))
+            .collect();
+        let text = "Cedar-Fallow-88-north, Maple.Hollow.31, Cedar-Fallow-88, MapleXHollowX31";
+        for (limit, one_pattern) in [(64 << 20, true), (1, false)] {
+            let marks = Marks::new(placeholders.clone(), limit);
+            assert_eq!(marks.together.is_some(), one_pattern);
+            let mut read = text.to_string();
+            marks.replace(&mut read);
+            assert_eq!(read, "<secret:2>, <secret:3>, <secret:1>, MapleXHollowX31");
+        }
+    }
+
+    #[test]
+    fn a_column_that_names_a_secret_is_hidden_whatever_stands_in_it() {
+        let app = app();
+        let hidden = Hidden::everywhere(&app);
+        let mut result = answer("nothing to see\n");
+        result.outputs[0].parsed = Some(vec![json!({
+            "password": "a1", "KEY": "b2", "PRESHARED_KEY": "c3", "SECRET_KEY": "d4",
+            "community": "walnut", "PRIV_KEY": "e5",
+            "PUBLIC_KEY": "f6", "LACP_KEY": "0x8", "POSTURE_TOKEN": "Healthy",
+        })]);
+        let routes = ["65000:120 no-export", "RT:65000:1", "1", "internet"];
+        let mut of_routes = result.clone();
+        of_routes.outputs[0].parsed = Some(
+            routes
+                .iter()
+                .map(|route| json!({"COMMUNITY": route}))
+                .collect(),
+        );
+        hidden.results(std::slice::from_mut(&mut result));
+        let row = &result.outputs[0].parsed.as_ref().expect("rows")[0];
+        for column in [
+            "password",
+            "KEY",
+            "PRESHARED_KEY",
+            "SECRET_KEY",
+            "community",
+            "PRIV_KEY",
+        ] {
+            let cell = row[column].as_str().expect("a cell");
+            assert!(cell.starts_with('<'), "{column}: {cell}");
+        }
+        for (column, shown) in [
+            ("PUBLIC_KEY", "f6"),
+            ("LACP_KEY", "0x8"),
+            ("POSTURE_TOKEN", "Healthy"),
+        ] {
+            assert_eq!(row[column], shown);
+        }
+        // The communities of a route are not one.
+        let before = of_routes.clone();
+        hidden.results(std::slice::from_mut(&mut of_routes));
+        assert_eq!(of_routes, before);
     }
 
     #[test]

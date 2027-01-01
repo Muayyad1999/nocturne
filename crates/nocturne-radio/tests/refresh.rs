@@ -272,6 +272,12 @@ async fn a_device_that_cannot_be_reached_is_said_to_have_failed_and_not_to_have_
     assert_eq!(entry["state"], "failed");
     assert_eq!(entry["error"], result["failed"][0]["error"]);
 
+    // Asked alone, it makes the whole reading one that failed. What came of
+    // it is kept all the same.
+    let alone = refresh(&lab.app, json!({"device_ids": [gone["id"]]})).await;
+    let alone = alone.result.expect("a result, and not only that it failed");
+    assert_eq!(alone["failed"], result["failed"]);
+
     // Nor is it said to be unknown where another radio names it: its
     // interfaces were read once, and one has the address of that master.
     let interfaces = vec![json!({"name": "radio1", "mac": C})];
@@ -505,8 +511,8 @@ async fn a_refresh_that_is_cancelled_takes_its_reading_with_it() {
 
 #[tokio::test(start_paused = true)]
 async fn a_reading_that_somebody_stopped_is_not_passed_off_as_one_that_worked() {
-    // The core ends such a job like any other, without the devices whose
-    // turn had not come.
+    // The core ends such a job as cancelled, with what came of the devices it
+    // had read by then.
     let stop_the_reading = async |lab: &Lab| {
         let started = call(&lab.app, "radio.links.refresh", json!({})).await;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
