@@ -1,0 +1,16 @@
+[
+ {
+  "name": "a station says it is as wide as it is set to",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "Some(assoc) => (\"up\", Some(assoc.channel), Some(assoc.width)),",
+  "new": "Some(assoc) => (\"up\", Some(assoc.channel), self.radio_settings(*radio).map(|s| s.width)),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root that can never be understood hides the others",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                Look::Never => {}",
+  "new": "                Look::Never => { search.look_again_at = earlier(search.look_again_at, Some(since)); search.find = None; }",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
