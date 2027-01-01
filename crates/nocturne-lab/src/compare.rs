@@ -496,9 +496,11 @@ fn why_route(
                 .iter()
                 .filter(|route| !ours.iter().any(|own| own.next_hop == route.next_hop))
                 .map(|route| {
-                    down(&route.interface)
-                        .map(|name| format!("{name} is down in the lab"))
-                        .or_else(|| why_not_learned(route, lab))
+                    // Who is not there says more than the port that is down
+                    // because of it.
+                    why_not_learned(route, lab).or_else(|| {
+                        down(&route.interface).map(|name| format!("{name} is down in the lab"))
+                    })
                 });
             let first = reasons.next()??;
             reasons.all(|reason| reason.is_some()).then_some(first)
