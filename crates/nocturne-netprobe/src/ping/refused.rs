@@ -17,16 +17,32 @@ use crate::ProbeError;
 /// at once; the time is for the one thing that does not show by itself, a host that has become
 /// reachable and answers with more than it was sent.
 const KEPT: Duration = Duration::from_secs(5 * 60);
+/// So often in a row the program has to have said it. Once may be chance: a host that was away
+/// for a moment between the two questions. What it says cannot tell them apart, because Windows
+/// says it in its own language.
+const SURE: u32 = 2;
 /// More addresses than anybody watches at once. Past that the program is asked each time.
 const MOST: usize = 10_000;
 
 /// To where, and from which address where one was chosen: a firewall may judge by either.
 type Path = (IpAddr, Option<IpAddr>);
 
-/// The echoes the `ping` program could not send either, and when it said so.
+/// The echoes the `ping` program did not bring out either.
 #[derive(Default)]
 pub(super) struct Refused {
-    since: Mutex<HashMap<Path, Instant>>,
+    said: Mutex<HashMap<Path, Said>>,
+}
+
+#[derive(Clone, Copy)]
+struct Said {
+    times: u32,
+    last: Instant,
+}
+
+impl Said {
+    fn holds(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last) < KEPT
+    }
 }
 
 impl Refused {
@@ -44,14 +60,16 @@ impl Refused {
         if refused && self.knows(path, Instant::now()) {
             return Err(unclear);
         }
-        match program.await {
-            Ok(reply) => Ok(reply),
-            Err(ProbeError::Permission(_)) if refused => {
+        let answered = program.await;
+        match &answered {
+            Ok(_) | Err(ProbeError::Timeout) => self.forget(echo),
+            Err(ProbeError::Permission(_) | ProbeError::Unreachable(_)) if refused => {
                 self.keep(path, Instant::now());
-                Err(unclear)
             }
-            Err(_) => Err(unclear),
+            // Not asked at all, or not understood.
+            Err(_) => {}
         }
+        answered.map_err(|_| unclear)
     }
 
     /// An echo got out: whatever held it back is gone.
@@ -62,21 +80,26 @@ impl Refused {
     fn knows(&self, path: Path, now: Instant) -> bool {
         self.lock()
             .get(&path)
-            .is_some_and(|since| now.saturating_duration_since(*since) < KEPT)
+            .is_some_and(|said| said.times >= SURE && said.holds(now))
     }
 
     fn keep(&self, path: Path, now: Instant) {
-        let mut since = self.lock();
-        if since.len() >= MOST {
-            since.retain(|_, since| now.saturating_duration_since(*since) < KEPT);
+        let mut all = self.lock();
+        if all.len() >= MOST {
+            all.retain(|_, said| said.holds(now));
         }
-        if since.len() < MOST {
-            since.insert(path, now);
+        if all.len() < MOST || all.contains_key(&path) {
+            let said = all.entry(path).or_insert(Said {
+                times: 0,
+                last: now,
+            });
+            said.times += 1;
+            said.last = now;
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Path, Instant>> {
-        self.since.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Path, Said>> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -85,6 +108,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::ping::{Method, Pinger};
 
     fn echo_to(target: &str) -> Echo {
         Echo {
@@ -136,44 +160,86 @@ mod tests {
 
     #[tokio::test]
     async fn an_echo_a_firewall_refuses_does_not_start_the_program_every_time() {
-        let refused = Refused::default();
-        let started = Cell::new(0);
-        let program = || async {
-            started.set(started.get() + 1);
-            Err(ProbeError::Permission("transmit failed".into()))
-        };
-        // A round of monitoring: three echoes a minute to each device.
-        let devices: Vec<Echo> = (1..=240)
-            .map(|last| echo_to(&format!("10.0.0.{last}")))
-            .collect();
-        for _ in 0..3 {
-            for echo in &devices {
-                let answer = refused.settled(echo, refusal(), program()).await;
-                assert_eq!(answer.unwrap_err().to_string(), refusal().to_string());
+        // In English Windows is understood; in any other language its sentence is only passed on.
+        let languages: [fn() -> ProbeError; 2] = [
+            || ProbeError::Permission("general failure".into()),
+            || ProbeError::Unreachable("Allgemeiner Fehler".into()),
+        ];
+        for said in languages {
+            let refused = Refused::default();
+            let started = Cell::new(0);
+            let program = || async {
+                started.set(started.get() + 1);
+                Err(said())
+            };
+            // Five minutes of monitoring: three echoes a minute to each device.
+            let devices: Vec<Echo> = (1..=240)
+                .map(|last| echo_to(&format!("10.0.0.{last}")))
+                .collect();
+            for _ in 0..15 {
+                for echo in &devices {
+                    let answer = refused.settled(echo, refusal(), program()).await;
+                    assert_eq!(answer.unwrap_err().to_string(), refusal().to_string());
+                }
             }
+            assert_eq!(started.get(), 480, "twice for each address");
+
+            // Another source is another question for a firewall.
+            let elsewhere = Echo {
+                source: Some("10.9.9.9".parse().unwrap()),
+                ..devices[0]
+            };
+            let _ = refused.settled(&elsewhere, refusal(), program()).await;
+            assert_eq!(started.get(), 481);
+
+            // One that got out ends it for that address and for no other.
+            refused.forget(&devices[0]);
+            let _ = refused.settled(&devices[0], refusal(), program()).await;
+            let _ = refused.settled(&devices[1], refusal(), program()).await;
+            assert_eq!(started.get(), 482);
+
+            // A reply that did arrive is no refusal, whatever was known before it.
+            let arrived = ProbeError::protocol("more data than the echo request carried");
+            let answer = refused
+                .settled(&devices[1], arrived, async { Ok(reply()) })
+                .await;
+            assert_eq!(answer.unwrap(), reply());
         }
-        assert_eq!(started.get(), 240, "once for each address");
+    }
 
-        // Another source is another question for a firewall.
-        let elsewhere = Echo {
-            source: Some("10.9.9.9".parse().unwrap()),
-            ..devices[0]
-        };
-        let _ = refused.settled(&elsewhere, refusal(), program()).await;
-        assert_eq!(started.get(), 241);
+    #[tokio::test]
+    async fn a_host_that_was_away_for_a_moment_is_asked_again() {
+        let echo = echo_to("192.0.2.1");
+        let away = || async { Err(ProbeError::Unreachable("host unreachable".into())) };
+        for between in [Ok(reply()), Err(ProbeError::Timeout)] {
+            let refused = Refused::default();
+            // It sends more back than it was sent, so Windows calls every reply a failure.
+            let _ = refused.settled(&echo, refusal(), away()).await;
+            let _ = refused.settled(&echo, refusal(), async { between }).await;
+            let _ = refused.settled(&echo, refusal(), away()).await;
+            let answer = refused
+                .settled(&echo, refusal(), async { Ok(reply()) })
+                .await;
+            assert!(answer.is_ok(), "{answer:?}");
+        }
+    }
 
-        // A reply that did arrive is no refusal, whatever was known before it.
-        let arrived = ProbeError::protocol("more data than the echo request carried");
-        let answer = refused
-            .settled(&devices[0], arrived, async { Ok(reply()) })
-            .await;
-        assert_eq!(answer.unwrap(), reply());
-
-        // One that got out ends it for that address.
-        refused.forget(&devices[0]);
-        let _ = refused.settled(&devices[0], refusal(), program()).await;
-        let _ = refused.settled(&devices[1], refusal(), program()).await;
-        assert_eq!(started.get(), 242);
+    #[tokio::test]
+    async fn an_echo_that_gets_out_ends_what_was_remembered() {
+        let pinger = Pinger::new();
+        if pinger.method() == Method::SystemCommand {
+            eprintln!("skipping: only the ping program is open to this process");
+            return;
+        }
+        let refused = &pinger.inner.refused;
+        let here: IpAddr = "127.0.0.1".parse().unwrap();
+        for _ in 0..SURE {
+            refused.keep((here, None), Instant::now());
+        }
+        assert!(refused.knows((here, None), Instant::now()));
+        let reply = pinger.ping_once(here, Duration::from_secs(2), 32).await;
+        assert!(reply.is_ok(), "{reply:?}");
+        assert!(!refused.knows((here, None), Instant::now()));
     }
 
     #[test]
@@ -182,17 +248,21 @@ mod tests {
         let now = Instant::now();
         let path = |index: u32| (IpAddr::from(index.to_be_bytes()), None);
         refused.keep(path(1), now);
+        assert!(!refused.knows(path(1), now));
+        refused.keep(path(1), now);
         assert!(refused.knows(path(1), now + KEPT - Duration::from_secs(1)));
         assert!(!refused.knows(path(1), now + KEPT));
-        assert!(!refused.knows(path(2), now));
+        // The program is asked again then, and once is enough to go on.
+        refused.keep(path(1), now + KEPT);
+        assert!(refused.knows(path(1), now + KEPT));
 
         for index in 2..=MOST as u32 + 5 {
             refused.keep(path(index), now);
         }
         assert_eq!(refused.lock().len(), MOST);
-        // The old ones make room once their time is over.
+        // Those whose time is over make room.
         refused.keep(path(u32::MAX), now + KEPT);
-        assert!(refused.knows(path(u32::MAX), now + KEPT));
-        assert_eq!(refused.lock().len(), 1);
+        assert!(refused.lock().contains_key(&path(u32::MAX)));
+        assert_eq!(refused.lock().len(), 2);
     }
 }
