@@ -429,7 +429,7 @@ async fn a_port_is_called_what_its_switch_calls_it() {
             },
         );
     let _agent = network.host("10.0.0.3", &mib).await;
-    let outcome = snmp::collect(&app, &shed, json!(null)).await;
+    let outcome = snmp::collect(&app, &shed, json!([])).await;
     assert_eq!(outcome["error"], Value::Null, "{outcome}");
 
     let found = app
@@ -525,11 +525,20 @@ async fn a_cable_keeps_its_id_when_its_port_gets_another_spelling() {
     };
     // Before its interfaces were read, and after.
     heard("Eth0");
+    let called = |drawn: &Value| {
+        let link = &drawn["links"][0];
+        let end = if link["a"]["node"] == json!(shed) {
+            "a"
+        } else {
+            "b"
+        };
+        link[end]["interface"].clone()
+    };
     let before = graph(&app, json!({})).await;
-    assert_eq!(before["links"][0]["a"]["interface"], "Ethernet0");
+    assert_eq!(called(&before), "Ethernet0");
     heard("eth0");
     let after = graph(&app, json!({})).await;
-    assert_eq!(after["links"][0]["a"]["interface"], "eth0");
+    assert_eq!(called(&after), "eth0");
     assert_eq!(before["links"][0]["id"], after["links"][0]["id"]);
 }
 
@@ -605,7 +614,7 @@ async fn a_switch_read_by_line_and_one_read_over_snmp_share_one_cable_with_two_n
         .neighbour(&[0, 8, 1], &uplink("Gi1/0/1"));
     let agent = network.host("10.0.0.2", &mib).await;
     by_line(&[("Gi1/0/1", "8")]);
-    let outcome = snmp::collect(&app, &gate, json!(null)).await;
+    let outcome = snmp::collect(&app, &gate, json!([])).await;
     assert_eq!(outcome["error"], Value::Null, "{outcome}");
 
     let one = (
@@ -714,12 +723,16 @@ async fn a_camera_behind_a_switch_nobody_manages_is_on_the_port_together_with_ot
         site.gate.1.show(&mib);
         site.collect().await;
         let found = site.locate(CAMERA).await;
-        let (device, port, _) = answer(&found);
-        assert_eq!((device.as_str(), port.as_str()), ("SW-GATE", "port7"));
+        let best = answer(&found);
+        assert_eq!((best.0.as_str(), best.1.as_str()), ("SW-GATE", "port7"));
         let how = said(&found);
         let together = format!("on this port together with {others} other MAC address");
         assert!(how.contains(&together), "{how}");
-        assert_eq!(found["locations"][0]["together_with"], others, "{found}");
+        let there = port(&found, "SW-GATE", "port7");
+        assert_eq!(there["together_with"], others, "{found}");
+        // On the way there it is not said: that is no place to look.
+        let on_core = port(&found, "SW-CORE", "port1");
+        assert_eq!(on_core["together_with"], Value::Null, "{found}");
         assert!(how.contains("no table says which"), "{how}");
         // It is the port, however many there are, and there is nothing that
         // somebody could collect to find a better one.
@@ -732,7 +745,8 @@ async fn a_camera_behind_a_switch_nobody_manages_is_on_the_port_together_with_ot
     site.collect().await;
     let found = site.locate(CAMERA).await;
     assert!(!said(&found).contains("together"));
-    assert_eq!(found["locations"][0]["together_with"], Value::Null);
+    let there = port(&found, "SW-GATE", "port7");
+    assert_eq!(there["together_with"], Value::Null, "{found}");
 }
 
 #[tokio::test]
