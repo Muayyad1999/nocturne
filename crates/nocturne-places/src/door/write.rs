@@ -131,8 +131,7 @@ fn write_records(tx: &Transaction<'_>, step: i64, records: &[Record]) -> rusqlit
     for record in records.iter().filter(|record| record.had_slot) {
         clear.execute(params![record.kind, record.id])?;
     }
-    let mut delete =
-        tx.prepare_cached("DELETE FROM places_record WHERE kind = ?1 AND id = ?2")?;
+    let mut delete = tx.prepare_cached("DELETE FROM places_record WHERE kind = ?1 AND id = ?2")?;
     let mut write = tx.prepare_cached(
         "INSERT INTO places_record (kind, id, rev, slot, body) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (kind, id) DO UPDATE SET
@@ -184,10 +183,7 @@ fn write_ends(tx: &Transaction<'_>, changes: &[Change]) -> rusqlite::Result<()> 
     Ok(())
 }
 
-fn write_given(
-    tx: &Transaction<'_>,
-    given: &[(Entry, Option<Given>)],
-) -> rusqlite::Result<()> {
+fn write_given(tx: &Transaction<'_>, given: &[(Entry, Option<Given>)]) -> rusqlite::Result<()> {
     for (entry, given) in given {
         let (table, column, whose) = match entry.register {
             Register::Code => ("places_code", "code", "ref"),

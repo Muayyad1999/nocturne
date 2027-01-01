@@ -13,7 +13,14 @@ async fn a_renamed_room_is_found_by_its_old_name() {
     world
         .write(json!([{"op": "place.save", "ref": "Closet 2A", "name": "Riser West", "number": "2.17"}]))
         .await;
-    for typed in ["Riser West", "riser-west", "closet 2a", "Closet 2A", "2.17", of.as_str()] {
+    for typed in [
+        "Riser West",
+        "riser-west",
+        "closet 2a",
+        "Closet 2A",
+        "2.17",
+        of.as_str(),
+    ] {
         assert_eq!(world.get(typed).await["ref"], of, "{typed}");
     }
     assert_eq!(world.get("Closet 2A").await["name"], "Riser West");
@@ -48,7 +55,10 @@ async fn a_device_is_found_by_the_name_and_the_address_it_had() {
         .ask("devices.update", json!({"id": id, "name": "SW-NEW"}))
         .await;
     until("its new name is known here", || async {
-        world.rpc("places.get", json!({"ref": "sw-new"})).await.is_ok()
+        world
+            .rpc("places.get", json!({"ref": "sw-new"}))
+            .await
+            .is_ok()
     })
     .await;
     let of = format!("gear:dev:{id}");
@@ -128,7 +138,9 @@ async fn a_name_that_leads_nowhere_offers_what_is_nearly_like_it() {
     let details = err.details.expect("what is near");
     assert_eq!(details["near"][0]["name"], "Boiler room");
     // Another number is another room and no slip of the finger.
-    let err = world.refused("places.get", json!({"ref": "Closet 2B"})).await;
+    let err = world
+        .refused("places.get", json!({"ref": "Closet 2B"}))
+        .await;
     assert_eq!(
         err.details.and_then(|details| details.get("near").cloned()),
         None

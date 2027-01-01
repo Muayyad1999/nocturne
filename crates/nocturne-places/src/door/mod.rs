@@ -209,7 +209,10 @@ pub(crate) async fn through<M: Make>(
             prepared.also = before.also;
             return Ok((before.applied, prepared));
         }
-        if picture::now(app)?.records.step != prepared.base.records.step {
+        let now = picture::now(app)?;
+        if now.records.step != prepared.base.records.step
+            || !sites::read_as_before(&now, &prepared.sites.writes)
+        {
             tries += 1;
             if tries < AGAIN {
                 drop(writing);
@@ -255,11 +258,7 @@ fn may_be_written(app: &App, request: &Request, prepared: &Prepared) -> AppResul
 }
 
 /// `conflict`, with what, who and when.
-pub(crate) fn changed_since(
-    app: &App,
-    moved: &[Ref],
-    prepared: &Prepared,
-) -> AppResult<AppError> {
+pub(crate) fn changed_since(app: &App, moved: &[Ref], prepared: &Prepared) -> AppResult<AppError> {
     let rows = moved
         .iter()
         .map(|of| moved_row(app, of, prepared))

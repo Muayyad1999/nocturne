@@ -183,7 +183,9 @@ ups), *fills units without using them up* (blank, manager, brush, shelf),
   along, a device deleted from the inventory too. The logins Nocturne uses
   itself are not among them: those are under Credentials and never shown.
 
-The nine uses that are there from the start, each to be changed:
+The `use` of a port or a thing is one of those in the settings, by its id or its
+name; any other word is stopped. The nine that are there from the start, each to
+be changed:
 
 | Use | Addresses | May sleep | Moves about | Expects power |
 |---|---|---|---|---|
@@ -246,16 +248,18 @@ The nine uses that are there from the start, each to be changed:
   place, never a floor; where that name is not unique, "Branch 014 / Main".
   Beside the tick stands what selects by that text: "12 of 40 devices get Site
   *Building B*; 2 alert rules and 1 grant select by it", and only when nothing
-  does is it ticked beforehand. A Site written here is remembered as such and
+  does is it ticked beforehand. Ticked by hand it also fills the empty Site of a
+  device that stands at that place already. A Site written here is remembered as such and
   follows the place; one a person typed is never touched, and Review names a
   contradiction once a site.
 
 ### Storage
 
 * **Tables**, each a step of `SCHEMA` in the core's `store.rs`: `places_record
-  (kind, id, rev, body)`; `places_end (socket, cable, line, end)` with a unique
-  index on the socket; `places_step (id, at, by, title, how, ticket, once,
-  ops_hash, undone_by, body)`, `once` unique, with every row before and after,
+  (kind, id, rev, slot, body)`, `slot` unique: what only one record may have (a
+  name under its parent, a device); `places_end (socket, cable, line, end)` with a unique
+  index on the socket; `places_step (id, at, stored_at, by, title, how, ticket, run,
+  once, ops_hash, undoes, undone_by, head, body)`, `once` unique, with every row before and after,
   compressed; `places_step_ref`, `places_code`, `places_number`, `places_run`
   (port tests, closet runs, the window each one opened).
 * **Seen**: `places_seen_device` (last reading, last name, model and serial),
@@ -287,9 +291,10 @@ one Undo, one audit line and one event.
 
 ```ts
 places.apply { ops: [Op], reading?: { id, change?: [{n, ops: [Op]}], leave?: [n] } /* of places.read, instead of ops */,
-    title?, dry_run?, hash?, skip_stopped?, ticket?, run?, at?, clock?, once?, whys?: {[i]: text} }
- -> { step?, hash, counts: {new, changed, same, stopped}, ops: [{ i, status, ref?, problems?: [Problem] }],
-      touches?: ["2 alert rules select by Site Building B"] }
+    title?, dry_run?, hash?, skip_stopped?, ticket?, run?, at?, clock?, once?, whys?: {[i]: text}, fill_site? }
+ -> { step?, hash, counts: {new, changed, same, stopped}, ops: [{ i, n? /* row of the reading */, status, ref?, problems?: [Problem] }],
+      sites?: [{text, devices, of, fill}] /* the Site it fills, see Identity */,
+      touches?: ["2 alert rules select by Site Building B"], again? /* done before with this `once` */ }
 Problem { level: 'stop'|'reason'|'look', code, text, offers?: [{label, op}] }   // 'reason': passes with a typed why, kept with it
 ```
 
@@ -1426,17 +1431,18 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 
 | Method | Parameters → result | R | Reach | D |
 |---|---|---|---|---|
-| `places.list` | → `{places: [{id, kind, name, short?, parent?, rank, lab_id?, closed?, devices, worst?}], without_place, nowhere, rev}`, the whole tree | s | narrow | 1 |
+| `places.list` | → `{places: [{id, kind, name, short?, parent?, rank?, lab_id?, closed?, devices, worst?}], without_place, nowhere, rev, unreadable?}`, the whole tree in its order | s | narrow | 1 |
 | `places.get` | `{ref}` → the record, path, children, key and contacts that hold here (with `of`), coverage, open tickets, last look | s | thing | 1 |
-| `places.of` | `{refs? \| device_ids? \| macs?}` → `[{ref, place?, basis}]`, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
-| `places.contents` | `{ref, deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, basis}]` | s | thing | 1 |
+| `places.of` | `{refs? \| device_ids? \| macs?}` 2,000 at most → `{rows: [{ref?, device_id?, mac?, place?, nowhere?}], total}` in the order asked, `place` as in Where: cheap, for other features' lists | s | narrow | 1 |
+| `places.contents` | `{ref? \| tray?: 'without_place'\|'nowhere', deep?, kinds?, q?}` → `[{ref, kind, name, place, at?, model?, state, word?, basis}]` | s | thing | 1 |
 | `places.summary` | `{level: 'building'\|'closet', in?}` → `[{ref, worst, lines: [{text, ref}], devices: {answers, silent, not_asked, unknown}, ports?: {up, down, unknown}, findings?, not_written?, unnamed?, tickets?}]`; a count nobody can make yet is absent | s | narrow | 1 |
 | `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
 | `places.apply`, `.undo`, `.read` | "One door"; another person's step: `a` | by op, d, d | thing | 1 |
-| `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
-| `places.history` | `{ref?, step?, by?, since?, kinds?}` → `[{at, by, title, how, refs, step?, can_undo}]`; of one step also its rows before and after | s | narrow | 1 |
-| `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views and what their screens show | s | own | 1 |
-| `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec" stands there instead | a | thing | 1 |
+| `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
+| `places.history` | `{ref?, step?, by?, since?, kinds?}` → rows `{step, at, by, title, how, refs, count, undoes?, undone_by?, can_undo, why_not?}`; of one step also `changes`: its rows before and after | s | narrow | 1 |
+| `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views, what their screens show, and `recent`, the last places they put something in | s | own | 1 |
+| `places.contacts` | `{q?}` → `[{ref, name, phone?, private?, doors, rev}]`, by name, or a number with any gaps | f | narrow | 1 |
+| `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec 2026" stands there instead → `{instead, steps, kept_in?}`: where it still stands, because the audit trail is never rewritten | a | thing | 1 |
 | `places.secret.set`, `.names`, `.show` | `{ref, name?, text, wifi?}`, `text: null` takes it away → as `apply`; `{ref}` → `[{name, wifi, changed_at, by, of?}]`, never a text; `{ref, name?}` → `{text, hide_at, of?, scan?}`, 30 s, written down with what and which | d, s, f | thing | 1 |
 | `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs, written, seen, leans, since, story, offers: [Offer]}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
 | `review.settle` | `{keys, do, story?, why?, until?, dry_run?}` → as `apply`; 20 at once, more are shown first | d | thing | 1 |

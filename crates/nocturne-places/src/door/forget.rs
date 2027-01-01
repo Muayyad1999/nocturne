@@ -646,7 +646,10 @@ impl Erase {
     }
 
     fn is_in(&self, text: &str) -> bool {
-        self.stood.texts.iter().any(|one| found_in(text, one).is_some())
+        self.stood
+            .texts
+            .iter()
+            .any(|one| found_in(text, one).is_some())
     }
 
     /// A sentence without any of them.

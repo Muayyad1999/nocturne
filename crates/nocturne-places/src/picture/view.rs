@@ -4,6 +4,7 @@
 //! What a person wrote comes first, and what others say is used where nobody
 //! wrote anything.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -212,11 +213,12 @@ impl<'a> View<'a> {
     /// Every place under a place, each after the one it is in.
     pub fn below(&self, of: &Ref) -> Vec<Ref> {
         let mut below: Vec<Ref> = Vec::new();
+        let mut seen = HashSet::new();
         let mut open = self.children(Some(of));
         open.reverse();
         while let Some(place) = open.pop() {
             // A ring, which the records cannot have and a draft can.
-            if place == *of || below.contains(&place) {
+            if place == *of || !seen.insert(place.clone()) {
                 continue;
             }
             let mut children = self.children(Some(&place));

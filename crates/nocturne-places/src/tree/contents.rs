@@ -237,10 +237,7 @@ pub fn contents(app: &App, params: &ContentsParams) -> AppResult<Rows<ThingRow>>
     let (rows, next) = page.cut(&all, Ref::to_string);
     let now = now_ms();
     Ok(Rows {
-        rows: rows
-            .iter()
-            .map(|of| ThingRow::of(&view, of, now))
-            .collect(),
+        rows: rows.iter().map(|of| ThingRow::of(&view, of, now)).collect(),
         next,
         total: all.len(),
     })

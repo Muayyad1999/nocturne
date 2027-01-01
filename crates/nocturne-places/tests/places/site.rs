@@ -1,5 +1,6 @@
 //! The inventory's Site: filled where it is empty, never written over.
 
+use nocturne_app::App;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -8,9 +9,11 @@ use crate::common::{World, text};
 /// Somebody else's feature whose list names Sites.
 fn with_alert_rules(selects: &'static str) -> World {
     World::with(|builder| {
-        builder.router.add("alerts.rules.list", move |_, _: Value| async move {
-            Ok(json!([{"id": "r1", "name": "Silent", "match": {"site": selects}}]))
-        });
+        builder
+            .router
+            .add("alerts.rules.list", move |_, _: Value| async move {
+                Ok(json!([{"id": "r1", "name": "Silent", "match": {"site": selects}}]))
+            });
     })
 }
 
@@ -69,7 +72,10 @@ async fn a_filled_site_is_never_rewritten() {
 
     // From here on somebody typed that one too.
     world
-        .ask("devices.update", json!({"id": filled, "site": "B, second floor"}))
+        .ask(
+            "devices.update",
+            json!({"id": filled, "site": "B, second floor"}),
+        )
         .await;
     crate::common::until("the new Site is known here", || async {
         // The picture hears of the inventory by its event.
@@ -129,7 +135,9 @@ async fn a_site_that_a_rule_selects_by_is_filled_only_if_somebody_says_so() {
         world.titles(json!({"limit": 1})).await,
         ["Filled the Site of 1 device"]
     );
-    world.ask("places.undo", json!({"step": done["step"]})).await;
+    world
+        .ask("places.undo", json!({"step": done["step"]}))
+        .await;
     assert_eq!(world.site(&id).await, "");
     assert_eq!(world.path("SW-1").await, "Building B / Closet 2A");
 }
@@ -183,4 +191,36 @@ async fn a_thing_that_is_no_device_has_no_site() {
         .preview(json!([{"op": "gear.save", "name": "ATTIC-B", "place": "Building B"}]))
         .await;
     assert_eq!(shown.get("sites"), None);
+}
+
+#[tokio::test]
+async fn a_site_typed_while_a_step_is_being_made_stays() {
+    // Who selects by a Site is asked while the step is made, outside the lock:
+    // the moment in which somebody else can type one.
+    let world = World::with(|builder| {
+        builder
+            .router
+            .add("alerts.rules.list", |app: App, _: Value| async move {
+                let all = app.rpc("devices.list", json!({})).await?;
+                for device in all.as_array().into_iter().flatten() {
+                    if device["site"] == "" {
+                        app.rpc(
+                            "devices.update",
+                            json!({"id": device["id"], "site": "Campus North"}),
+                        )
+                        .await?;
+                    }
+                }
+                Ok(json!([]))
+            });
+    });
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    let done = world
+        .ask("places.set", json!({"things": ["SW-1"], "to": "Closet 2A"}))
+        .await;
+    assert_eq!(done["counts"]["changed"], 0, "{done}");
+    assert_eq!(done["sites_filled"], 0, "{done}");
+    assert_eq!(world.site(&id).await, "Campus North");
+    assert_eq!(world.path("SW-1").await, "Building B / Closet 2A");
 }

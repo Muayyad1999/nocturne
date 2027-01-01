@@ -56,16 +56,12 @@ pub fn init(builder: &mut AppBuilder) {
     out::add(
         builder,
         mark("places.contents", Reach::Thing, &["ref"]),
-        |app: App, _: Caller, params: ContentsParams| async move {
-            contents::contents(&app, &params)
-        },
+        |app: App, _: Caller, params: ContentsParams| async move { contents::contents(&app, &params) },
     );
     out::add(
         builder,
         mark("places.summary", Reach::Narrow, &["in"]),
-        |app: App, _: Caller, params: SummaryParams| async move {
-            summary::summary(&app, &params)
-        },
+        |app: App, _: Caller, params: SummaryParams| async move { summary::summary(&app, &params) },
     );
 }
 
@@ -130,7 +126,11 @@ pub fn basis_of(view: &View<'_>, of: &Ref) -> Basis {
         }
         // A port of a thing is there because the thing has it.
         None if of.is(RefKind::Port) && view.device(of).is_none() => Basis::Follows {
-            because: format!("{} has it", of.gear_of_port().map_or_else(|| "a thing".into(), |gear| view.name(&gear))),
+            because: format!(
+                "{} has it",
+                of.gear_of_port()
+                    .map_or_else(|| "a thing".into(), |gear| view.name(&gear))
+            ),
         },
         None => Basis::Follows {
             because: "it is in the inventory".into(),
