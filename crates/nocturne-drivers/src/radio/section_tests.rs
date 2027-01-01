@@ -4,8 +4,10 @@
 //! No radio has been recorded. The stack of `ROUTER` is written from
 //! RouterOS's manual as `docs/dev/spec-radio.md` quotes it, and what it prints
 //! here was written for these tests. Its guard was tried on a real RouterOS
-//! 7.16.2 and 6.49.17 (Cloud Hosted Router, 1 January 2027, with a change of
-//! the router's name for the rollback): it armed, ran once and left its mark.
+//! 7.16.2 (Cloud Hosted Router, 1 January 2027), with a change of the router's
+//! name for the rollback: it armed, was read back, ran once and left its mark.
+//! On 6.49.17 only an entry without a rollback line was, and how that version
+//! prints the clock and a next run.
 //! `BRIDGE` has the words of the simulator's radio. They show
 //! that the section can say what both need said, and nothing about a device.
 

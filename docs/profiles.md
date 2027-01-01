@@ -879,8 +879,8 @@ right and are not on RouterOS:
 
 * **When the first run is.** An entry with `start-time=startup` runs a whole
   number of intervals after the *router* started, which can be a second after
-  it was armed. Without a start time it runs one interval after it was added,
-  and goes on doing so after a reboot.
+  it was armed. Without a start time it runs one interval after it was added
+  (seen on 7.16 and 6.49), and a reboot does not move it (seen on 6.49).
 * **Whether the mark is there before the revert ran.** RouterOS 7 logs a new
   scheduler entry with its whole script, so a body with
   `:log info "{name} ran"` in it leaves its mark by being armed. Write the mark
