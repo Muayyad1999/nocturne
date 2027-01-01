@@ -120,7 +120,7 @@ is a distribution decision rather than a licence check in the code.
 
 | Crate | Status | Tests | How it was checked |
 |---|---|---|---|
-| `nocturne-isp` | **done** | 58 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. 38 of the tests go through `App::rpc`. |
+| `nocturne-isp` | **done** | 208 | Subscribers, tariffs, subscriptions, invoices, payments, credit notes, arrears ageing, revenue, usage against what was sold, oversubscription and margin per megabit. Plans are counted in whole days of the business's calendar; no day is on two bills; a run names everybody it leaves out; bills can be rounded per currency. Held against a separate reckoning over 10,000 random histories in the past and 10,000 around today, and against books of the version before. |
 
 What has been checked about it, specifically:
 
