@@ -7,7 +7,7 @@
 //! the assistant) reads it back from here. The previous generation is kept so
 //! that "what changed since last time" can be answered.
 
-use std::sync::atomic::Ordering;
+use std::collections::HashSet;
 
 use nocturne_drivers::collect::Collector;
 pub use nocturne_drivers::collect::{Problem, ProblemCode, Snapshot, StepReport};
@@ -77,11 +77,16 @@ pub fn typed<T: DeserializeOwned>(stored: &Stored) -> Vec<T> {
     stored.typed()
 }
 
-/// Counts up with everything that is stored or dropped here, for whoever keeps
-/// what it worked out from all the tables and wants to know when to do that
-/// again.
-pub(crate) fn generation(app: &App) -> u64 {
-    app.store().collected.load(Ordering::Acquire)
+/// The devices whose ARP table was stored or dropped since this was asked
+/// last. For the one place that keeps what stands in all of them
+/// (`logins::address`): whoever else took them would leave it with old ones.
+pub(crate) fn changed_arp(app: &App) -> HashSet<String> {
+    std::mem::take(&mut *app.store().changed_arp.lock())
+}
+
+fn arp_changed(app: &App, device_id: &str) {
+    let store = app.store();
+    store.changed_arp.lock().insert(device_id.to_string());
 }
 
 fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> AppResult<Stored> {
@@ -99,7 +104,9 @@ fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> A
             .put(&previous_collection(kind), device_id, &current)?;
     }
     app.store().put(&collection(kind), device_id, &stored)?;
-    app.store().collected.fetch_add(1, Ordering::AcqRel);
+    if kind == Kind::Arp {
+        arp_changed(app, device_id);
+    }
     if kind == Kind::Facts
         && let Some(facts) = stored.typed::<Facts>().into_iter().next()
     {
@@ -188,7 +195,7 @@ pub fn forget(app: &App, device_id: &str) -> AppResult<()> {
         app.store().delete(&collection(kind), device_id)?;
         app.store().delete(&previous_collection(kind), device_id)?;
     }
-    app.store().collected.fetch_add(1, Ordering::AcqRel);
+    arp_changed(app, device_id);
     Ok(())
 }
 

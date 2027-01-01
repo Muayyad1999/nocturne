@@ -74,6 +74,25 @@ async fn another_certificate_stops_every_sign_in() {
     assert_eq!((&now["word"], &now["tries"]), (&json!("worked"), &json!(0)));
 }
 
+/// Whoever stands in between could open any port: one nobody has seen before
+/// is not taken for the device while the other is undecided.
+#[tokio::test]
+async fn a_new_port_is_not_taken_for_the_device_while_somebody_has_to_decide() {
+    let (app, fake, device, login, _) = changed().await;
+    poll(&app, &fake, &device, &login).await.err().unwrap();
+    let other = Fake::start(Ways::default()).await;
+    let err = by_hand(&app, &other, &device, json!({})).await.unwrap_err();
+    assert_eq!((err.code, reason(&err)), ("certificate", "certificate"));
+    assert_eq!(err.details.unwrap()["port"], fake.port());
+    assert_eq!(other.heard().len(), 0);
+    let list = rpc(&app, "certificates.list", json!({})).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+
+    rpc(&app, "certificates.forget", json!({"device_id": device.id})).await;
+    let tried = by_hand(&app, &other, &device, json!({})).await.unwrap();
+    assert_eq!(tried["ended"], "worked");
+}
+
 #[tokio::test]
 async fn exactly_the_certificate_that_was_looked_at_is_trusted() {
     let (app, fake, device, login, _) = changed().await;

@@ -18,10 +18,9 @@
 //! (`nocturne.db.schema-<n>`), so the build that wrote it can still be
 //! pointed at it; the copy an upgrade makes replaces the earlier ones.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -129,8 +128,8 @@ const COARSE_RES_S: i64 = 3_600;
 pub struct Store {
     conn: Mutex<Connection>,
     series_cache: Mutex<HashMap<(String, String, String), i64>>,
-    /// See [`crate::collect::generation`].
-    pub(crate) collected: AtomicU64,
+    /// See [`crate::collect::changed_arp`].
+    pub(crate) changed_arp: Mutex<HashSet<String>>,
 }
 
 /// One entry of the log stream.
@@ -243,7 +242,7 @@ impl Store {
         Ok(Store {
             conn: Mutex::new(conn),
             series_cache: Mutex::new(HashMap::new()),
-            collected: AtomicU64::new(0),
+            changed_arp: Mutex::default(),
         })
     }
 

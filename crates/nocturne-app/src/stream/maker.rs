@@ -147,8 +147,10 @@ pub(crate) async fn tries_left(
     if left.is_none() && locked.is_none() {
         return Ok(None);
     }
-    let locked_s = unlock_s.filter(|_| locked != Some(false));
-    logins::told(app, &visitor.device, left, locked_s)?;
+    // Where it has no word for it, no try left is the word. That it says how
+    // long a lock would last is none.
+    let locked = locked.or((left == Some(0)).then_some(true));
+    logins::told(app, visitor, left, locked, unlock_s)?;
     Ok(locked)
 }
 

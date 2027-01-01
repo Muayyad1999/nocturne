@@ -136,7 +136,7 @@ function Known({
     errorToast: 'The count stays as it is',
   });
   // Only where waiting does not help: a count that ends by itself is not to be talked away.
-  const neverEnds = login.lock?.forgets_s === 0 && login.tries > 0;
+  const neverEnds = login.lock?.forgets_s === 0 && (login.tries > 0 || !login.may_try);
 
   const facts: KeyValueItem[] = [
     { label: 'Login', value: login.credential_id === null ? 'Typed by hand' : (name ?? 'A stored login') },
@@ -312,7 +312,11 @@ function TryIt({ device, credentials, first, state }: TryItProps) {
           </Field>
           <Field
             label="Port"
-            hint="Left empty: the usual one."
+            hint={
+              way === 'rtsp'
+                ? 'Left empty: the one it answered at before, or else the usual one.'
+                : 'Left empty: as it answered before, or else the usual one. A port typed here is asked over HTTPS.'
+            }
             error={wrongPort ? 'A number from 1 to 65535.' : undefined}
           >
             <Input mono inputMode="numeric" value={port} onChange={(event) => setPort(event.target.value)} />
@@ -412,6 +416,7 @@ interface StoppedProps {
 
 /** Nothing that holds the login left Nocturne. After anything else it may have arrived (`full` is said by both). */
 const NOT_SENT = [
+  'login_busy',
   'login_count',
   'login_locked',
   'login_stopped',

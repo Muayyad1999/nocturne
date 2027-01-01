@@ -79,8 +79,24 @@ async fn no_more_questions_at_once_than_its_file_allows() {
     device.profile = "quick_camera".into();
     fake.takes(Duration::from_millis(150));
     let before = fake.heard().len();
-    let all = (0..5).map(|_| poll(&app, &fake, &device, &login));
-    for said in futures::future::join_all(all).await {
+    let all = || (0..5).map(|_| poll(&app, &fake, &device, &login));
+    // While three tries are assumed, two questions and a stream at the moment
+    // the password is changed could be all three.
+    for said in futures::future::join_all(all()).await {
+        said.unwrap();
+    }
+    assert_eq!(at_once(&fake.heard()[before..]), 1);
+
+    let lock = logins::Lock {
+        enabled: true,
+        tries: Some(5),
+        minutes: Some(5),
+        forgets_s: None,
+        read_at: 1,
+    };
+    logins::lock_was_read(&app, &device.id, lock).unwrap();
+    let before = fake.heard().len();
+    for said in futures::future::join_all(all()).await {
         said.unwrap();
     }
     assert_eq!(at_once(&fake.heard()[before..]), 2);

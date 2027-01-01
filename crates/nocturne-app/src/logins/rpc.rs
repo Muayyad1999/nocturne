@@ -220,6 +220,9 @@ fn forget(app: &App, params: &ForgetParams) -> AppResult<Vec<LoginState>> {
             changed(app, &id, list, word);
         }
     }
+    if params.unlocked {
+        ledger.unlocked_at(app, &device)?;
+    }
     ledger.settled.notify_waiters();
     app.audit(
         "login.forget",
@@ -437,7 +440,10 @@ async fn try_once(app: &App, params: TryParams) -> AppResult<Tried> {
                     None => "there was no usable answer, and it counts",
                 }
             ),
-            json!({"credential_id": credential_id, "way": way, "ended": ended}),
+            json!({
+                "credential_id": credential_id, "way": way, "ended": ended,
+                "reached": reach, "this_one": params.this_one,
+            }),
         );
     };
     let key = login.key.clone();

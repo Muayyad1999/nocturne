@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 const MINUTE: i64 = 60_000;
+/// No lock we know of lasts longer, whatever a device says.
+pub(super) const DAY: i64 = 24 * 60 * MINUTE;
 /// Tries assumed until the device's own number was read, whatever a manual
 /// says: the number can be set, and somebody may have set it to three.
 pub(super) const ASSUMED_TRIES: u32 = 3;
@@ -108,6 +110,8 @@ pub(super) enum Went {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Try {
     pub id: u64,
+    /// When it was made, and once it ended, when that was: the device counts
+    /// it from about then.
     pub at: i64,
     pub key: Key,
     /// Where it was sent, so that it is found again when the same device is
@@ -144,8 +148,11 @@ impl Login {
         }
     }
 
+    /// The last that was heard of it is that it works. One that was refused
+    /// since is not, also when somebody lifted the stop: until the device
+    /// takes it again every no counts.
     fn is_good(&self) -> bool {
-        self.worked_at.is_some() && !self.stopped
+        self.word == Word::Worked && !self.stopped
     }
 }
 
@@ -207,6 +214,11 @@ impl Book {
             .iter_mut()
             .find(|login| login.key == *key)
             .expect("it was put there above")
+    }
+
+    /// Whether anything here is of a time that matters.
+    pub fn goes_by_the_clock(&self) -> bool {
+        !self.tries.is_empty() || self.told.is_some() || self.locked_until.is_some()
     }
 
     pub fn worked(&mut self, key: &Key, now: i64) {
@@ -380,7 +392,8 @@ impl View<'_> {
     }
 
     /// What the device said of the tries that are left, as long as it can
-    /// still be true, less those that were made since.
+    /// still be true, less those that were made since. One that ended in the
+    /// same millisecond is taken for a later one.
     fn told(&self) -> Option<(u32, i64)> {
         let told = self
             .books()
@@ -389,15 +402,17 @@ impl View<'_> {
         if self.memory().is_some_and(|m| told.at + m <= self.now) {
             return None;
         }
-        let since = self.counted().iter().filter(|t| t.at > told.at).count() as u32;
-        Some((told.left.saturating_sub(since), told.at))
+        let counted = self.counted();
+        let since = counted.iter().filter(|t| !is_open(t) && t.at >= told.at);
+        Some((told.left.saturating_sub(since.count() as u32), told.at))
     }
 
     /// Tries left before the lock: what the device said, or what follows from
     /// its own number. Nothing where only the assumption speaks.
     pub fn tries_left(&self) -> Option<u32> {
+        let open = self.counted().iter().filter(|t| is_open(t)).count() as u32;
         if let Some((left, _)) = self.told() {
-            return Some(left);
+            return Some(left.saturating_sub(open));
         }
         let limit = self.lock().and(self.limit())?;
         Some(limit.saturating_sub(self.ours()))
@@ -418,11 +433,23 @@ impl View<'_> {
         Some(i64::from(self.limit()?) - 1 - ended)
     }
 
+    /// How many wrong tries can still come of those that are on their way. A
+    /// stream may be asked twice over its one connection, when the device says
+    /// that the nonce was used up.
+    fn on_their_way(&self) -> i64 {
+        let costs = |t: &&Try| match t.went {
+            Went::Open { stream: true } => 2,
+            Went::Open { stream: false } => 1,
+            _ => 0,
+        };
+        self.counted().iter().map(costs).sum()
+    }
+
     /// Whether two more wrong tries would still leave one. Where they would
     /// not, nothing may be signed of which a no can mean two things.
     pub fn has_two(&self) -> bool {
-        let open = self.counted().iter().filter(|t| is_open(t)).count() as i64;
-        self.room().is_none_or(|room| room - open >= 2)
+        self.room()
+            .is_none_or(|room| room - self.on_their_way() >= 2)
     }
 
     /// May this login be offered now?
@@ -449,21 +476,15 @@ impl View<'_> {
             }
         }
 
-        let (mut streams, mut others) = (0, 0);
-        for t in self.counted() {
-            match t.went {
-                Went::Open { stream: true } => streams += 1,
-                Went::Open { stream: false } => others += 1,
-                _ => {}
-            }
-        }
-        let open = streams + others;
+        let on_their_way = |stream: bool| {
+            let is = |t: &&&Try| t.went == Went::Open { stream };
+            self.counted().iter().filter(is).count()
+        };
+        let streams = on_their_way(true);
+        let open = streams + on_their_way(false);
         let room = self.room();
         let good = login.is_some_and(Login::is_good);
-        // Of a login that works here, also where it only worked until now: its
-        // password may be the one that was changed.
-        let worked_here = login.is_some_and(|login| login.worked_at.is_some());
-        let another_works = !worked_here
+        let another_works = !good
             && self
                 .books()
                 .flat_map(|book| &book.logins)
@@ -473,7 +494,7 @@ impl View<'_> {
             // Its very first wrong try is always there for a login that
             // works: were it not, a device that locks at once could not be
             // asked anything.
-            room >= needs || (good && self.ours() == open as u32)
+            room >= needs || (good && self.ours() as usize == open)
         });
         if !enough {
             return Answer::No(self.count(needs, another_works));
@@ -482,13 +503,23 @@ impl View<'_> {
             // Until it is known to be right one is sent and no other.
             return if open == 0 { Answer::Go } else { Answer::Wait };
         }
+        if open == 0 {
+            return Answer::Go;
+        }
         let fresh =
             login.is_some_and(|login| login.worked_at.is_some_and(|at| at + FRESH > self.now));
-        let fits = room.is_none_or(|room| open < room);
+        // All that are on their way can come back as wrong tries: this is the
+        // moment somebody changes the password at the device.
+        let held = self.on_their_way();
+        let fits = |more: i64| room.is_none_or(|room| held + more <= room);
         let goes = match turn {
-            Turn::Now => true,
-            Turn::Stream => streams == 0 && (fresh || fits),
-            Turn::Question => open == 0 || fresh && fits,
+            // It does not wait for the sake of the count either, where the
+            // login worked a moment ago: a dome must stop moving.
+            Turn::Now => fresh || fits(1),
+            Turn::Stream => streams == 0 && fits(1),
+            // And leaves one for a picture or a stop, which wait for no
+            // question.
+            Turn::Question => fresh && fits(2),
         };
         if goes { Answer::Go } else { Answer::Wait }
     }
@@ -517,10 +548,10 @@ impl View<'_> {
         }
     }
 
-    /// Whether the count stands in the way for good: the device never forgets,
-    /// and no login can show it a right password any more.
+    /// Whether waiting changes nothing: the device says that it never forgets
+    /// a wrong try.
     pub fn never_ends(&self) -> bool {
-        self.memory().is_none() && self.room().is_some_and(|room| room < 1)
+        self.memory().is_none()
     }
 }
 
@@ -554,26 +585,23 @@ pub(super) fn not_from_tomorrow(book: &mut Book, now: i64) {
         login.at = login.at.min(now);
         login.worked_at = login.worked_at.map(|at| at.min(now));
     }
-    // No lock we know of lasts longer than a day.
-    book.locked_until = book
-        .locked_until
-        .map(|until| until.min(now + 24 * 60 * MINUTE));
+    book.locked_until = book.locked_until.map(|until| until.min(now + DAY));
 }
 
 /// Anything that does not count any more. A device that never forgets keeps
-/// all of them.
+/// all of them, and one that locks for longer than a day those of that time.
 pub(super) fn prune(book: &mut Book, now: i64) {
     let forever = book
         .lock
         .as_ref()
         .is_some_and(|lock| lock.forgets_s == Some(0));
     if !forever {
-        let longest = book
-            .lock
-            .as_ref()
-            .and_then(|lock| lock.forgets_s)
-            .map_or(0, |s| i64::from(s) * 1000)
-            .max(24 * 60 * MINUTE);
+        let lock = book.lock.as_ref();
+        let forgets = lock.and_then(|lock| lock.forgets_s).unwrap_or(0);
+        let locks = lock.and_then(|lock| lock.minutes).unwrap_or(0);
+        let longest = (i64::from(forgets) * 1000)
+            .max(i64::from(locks) * MINUTE)
+            .max(DAY);
         book.tries.retain(|t| is_open(t) || t.at > now - longest);
     }
 }

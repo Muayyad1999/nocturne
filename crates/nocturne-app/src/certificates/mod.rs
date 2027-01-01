@@ -151,6 +151,9 @@ pub(crate) fn judge(app: &App, device: &Device, port: u16, presented: &Presented
     let id = id(&device.id, port);
     let refusals = app.state::<Refusals>();
     let Some(known) = known(app, &device.id, port)? else {
+        // Nobody can say of a port that is new whose it is, while somebody is
+        // still to say whether this is the device at all.
+        undecided(app, device, port)?;
         remember(app, &device.id, port, presented)?;
         changed(app, &device.id, port);
         return Ok(());

@@ -98,22 +98,44 @@ pub(super) struct SignedIn<'r> {
     pub now: i64,
 }
 
-/// Are two entries of the list one device? `None` when nothing says so or
-/// says otherwise.
-pub(super) fn same(one: &Known, other: &Known) -> Option<bool> {
-    if let (Some(one), Some(other)) = (&one.mac, &other.mac) {
-        return Some(one == other);
-    }
-    let mut differ = false;
-    for (way, realm) in one.names().filter(|(_, realm)| names_one_device(realm)) {
-        for (theirs, name) in other.names().filter(|(_, realm)| names_one_device(realm)) {
-            if realm == name {
-                return Some(true);
-            }
-            differ |= way == theirs;
+/// By what one device is told from the others. Worked out once for a look at
+/// all of them: there are two thousand, and every sign-in looks.
+pub(super) struct Marks<'k> {
+    mac: Option<&'k str>,
+    /// Its names for itself that are those of one device.
+    names: Vec<(Way, &'k str)>,
+}
+
+impl<'k> Marks<'k> {
+    pub fn of(known: &'k Known) -> Marks<'k> {
+        Marks {
+            mac: known.mac.as_deref(),
+            names: known
+                .names()
+                .filter(|(_, realm)| names_one_device(realm))
+                .map(|(way, realm)| (*way, realm.as_str()))
+                .collect(),
         }
     }
-    differ.then_some(false)
+
+    /// Is this entry of the list the same device? `None` when nothing says so
+    /// or says otherwise.
+    pub fn same(&self, other: &Known) -> Option<bool> {
+        if let (Some(one), Some(other)) = (self.mac, other.mac.as_deref()) {
+            return Some(one == other);
+        }
+        if self.names.is_empty() {
+            return None;
+        }
+        let known = |realm: &str| self.names.iter().any(|(_, name)| *name == realm);
+        if other.names().any(|(_, realm)| known(realm)) {
+            return Some(true);
+        }
+        let differ = other.names().any(|(way, realm)| {
+            self.names.iter().any(|(ours, _)| ours == way) && names_one_device(realm)
+        });
+        differ.then_some(false)
+    }
 }
 
 /// An address and the network it is in. A lab has the same addresses as the
@@ -127,15 +149,17 @@ pub(super) fn host(device: &Device) -> String {
     )
 }
 
-/// Which MAC address each network last showed for each address: every ARP
-/// table there is, made into one. A poller asks for it at every sign-in, so it
-/// is worked out again only when a table changed.
+/// Which MAC address every switch and router last showed for each address. A
+/// poller asks for it at every sign-in, and two hundred switches have hundreds
+/// of thousands of entries: only the tables that were read anew since are
+/// looked at again.
 #[derive(Default)]
-pub(super) struct Tables(Mutex<Option<Index>>);
+pub(super) struct Tables(Mutex<Option<HashMap<String, Table>>>);
 
-struct Index {
-    stamp: u64,
-    shown: HashMap<(Option<String>, IpAddr), (String, i64)>,
+struct Table {
+    network: Option<String>,
+    at: i64,
+    shown: HashMap<IpAddr, String>,
 }
 
 impl Tables {
@@ -143,46 +167,60 @@ impl Tables {
     /// this device, and when.
     pub fn shown(&self, app: &App, device: &Device, now: i64) -> Option<(String, i64)> {
         let address: IpAddr = canonical_host(&device.address).parse().ok()?;
-        let stamp = collect::generation(app);
-        let mut index = self.0.lock();
-        if index.as_ref().is_none_or(|index| index.stamp != stamp) {
-            *index = Some(Index {
-                stamp,
-                shown: read(app),
-            });
-        }
-        index
-            .as_ref()?
-            .shown
-            .get(&(device.network(), address))
-            .filter(|(_, at)| at + TABLE_GOOD_FOR > now)
-            .cloned()
+        let mut tables = self.0.lock();
+        // Taken before they are read: one that is stored meanwhile is read
+        // once more the next time.
+        let changed = collect::changed_arp(app);
+        let tables = match &mut *tables {
+            Some(tables) => {
+                for whose in changed {
+                    match collect::latest(app, &whose, Kind::Arp) {
+                        Ok(Some(table)) => read(app, &table, tables),
+                        // Gone, or not to be read: no word of it is used.
+                        _ => drop(tables.remove(&whose)),
+                    }
+                }
+                tables
+            }
+            none => {
+                let mut all = HashMap::new();
+                // Not to be read now: looked at again the next time.
+                for table in collect::latest_all(app, Kind::Arp).ok()? {
+                    read(app, &table, &mut all);
+                }
+                none.insert(all)
+            }
+        };
+        let network = device.network();
+        tables
+            .values()
+            .filter(|table| table.at + TABLE_GOOD_FOR > now && table.network == network)
+            .filter_map(|table| Some((table.at, table.shown.get(&address)?)))
+            .max()
+            .map(|(at, mac)| (mac.clone(), at))
     }
 }
 
-fn read(app: &App) -> HashMap<(Option<String>, IpAddr), (String, i64)> {
-    let mut shown: HashMap<_, (String, i64)> = HashMap::new();
-    for table in collect::latest_all(app, Kind::Arp).unwrap_or_default() {
-        // The table of a lab speaks of the devices of that lab.
-        let Ok(whose) = inventory::get(app, &table.device_id) else {
-            continue;
-        };
-        for entry in table.typed::<ArpEntry>() {
-            let mac = plain_mac(&entry.mac);
-            let Ok(ip) = entry.ip.parse::<IpAddr>() else {
-                continue;
-            };
-            // An entry without one is a question nobody answered.
-            if mac.len() != 12 {
-                continue;
-            }
-            let place = shown.entry((whose.network(), ip)).or_default();
-            if place.1 < table.collected_at {
-                *place = (mac, table.collected_at);
-            }
+fn read(app: &App, table: &collect::Stored, tables: &mut HashMap<String, Table>) {
+    // The table of a lab speaks of the devices of that lab.
+    let Ok(whose) = inventory::get(app, &table.device_id) else {
+        tables.remove(&table.device_id);
+        return;
+    };
+    let mut shown = HashMap::new();
+    for entry in table.typed::<ArpEntry>() {
+        let mac = plain_mac(&entry.mac);
+        // An entry without one is a question nobody answered.
+        if let (Ok(ip), 12) = (entry.ip.parse::<IpAddr>(), mac.len()) {
+            shown.entry(ip).or_insert(mac);
         }
     }
-    shown
+    let table_read = Table {
+        network: whose.network(),
+        at: table.collected_at,
+        shown,
+    };
+    tables.insert(table.device_id.clone(), table_read);
 }
 
 /// Only the digits: every maker writes them in another way.

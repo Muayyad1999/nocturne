@@ -925,6 +925,163 @@ async fn the_ledger_holds_no_secret() {
     assert!(read > 0, "the ledger is in none of the files");
 }
 
+/// The password was changed at the device, and a person lifted the stop without
+/// knowing. From then on it is a login like any other: what this device says
+/// to it counts, whatever it says.
+#[tokio::test]
+async fn a_login_that_was_refused_is_not_trusted_because_the_stop_was_lifted() {
+    let (app, fake, device, login) = guarded(5, "uniview_camera").await;
+    worked_once(&app, &fake, &device).await;
+    fake.camera().misbehave(&[Fault::Refuses]);
+    a_minute_later(&app, &device);
+    poll(&app, &fake, &device, &login).await.err().unwrap();
+    app.rpc("logins.forget", json!({"device_id": device.id}))
+        .await
+        .unwrap();
+    fake.camera().misbehave(&[]);
+    fake.does(Does::Forbids);
+    poll(&app, &fake, &device, &login).await.unwrap();
+    let now = state_of(&app, &device).await;
+    assert_eq!((&now["stopped"], &now["tries"]), (&json!(true), &json!(2)));
+}
+
+/// It was unlocked at the device before the time was over, and says so; and no
+/// word of a device shuts anybody out for a hundred years.
+#[tokio::test]
+async fn a_lock_ends_when_the_device_says_so_and_lasts_a_day_at_most() {
+    let (app, fake, gate, _) = guarded(9, "hikvision_camera").await;
+    let answer = "<DeviceInfo><deviceName>gate</deviceName><model>X1</model></DeviceInfo>";
+    fake.says(answer);
+    let ages = says(0, "locked").replace("600", "4294967295");
+    fake.tells_everybody("/ISAPI/Security/userCheck", &ages);
+    let err = by_hand(&app, &fake, &gate, json!({})).await.unwrap_err();
+    assert_eq!(reason(&err), "login_locked");
+    let until = state_of(&app, &gate).await["locked_until"].as_i64();
+    assert!(until.unwrap() <= now_ms() + 24 * 60 * 60_000);
+
+    // Without a time it is the one of the manual.
+    let no_time = says(0, "locked").replace("600", "");
+    fake.tells_everybody("/ISAPI/Security/userCheck", &no_time);
+    by_hand(&app, &fake, &gate, json!({})).await.unwrap_err();
+    let until = state_of(&app, &gate).await["locked_until"].as_i64();
+    let minutes = (until.unwrap() - now_ms() + 30_000) / 60_000;
+    assert_eq!(minutes, 30);
+
+    fake.tells_everybody("/ISAPI/Security/userCheck", &says(5, "unlock"));
+    worked_once(&app, &fake, &gate).await;
+}
+
+/// Waiting does not help where nothing is ever forgotten, also while one try
+/// is left that is kept for the login that works, and also for tries of an
+/// entry that is not in the list any more.
+#[tokio::test]
+async fn whoever_unlocked_a_device_that_never_forgets_can_say_so() {
+    let (app, fake, gate, login) = guarded(9, "uniview_camera").await;
+    lock_was_read(&app, &gate.id, lock(3, Some(0))).unwrap();
+    worked_once(&app, &fake, &gate).await;
+    by_hand(&app, &fake, &gate, wrong(0)).await.unwrap();
+    let err = by_hand(&app, &fake, &gate, wrong(1)).await.unwrap_err();
+    assert!(err.message.contains("never forgets"), "{}", err.message);
+    let unlocked = |device: &Device| json!({"device_id": device.id, "unlocked": true});
+    app.rpc("logins.forget", unlocked(&gate)).await.unwrap();
+    by_hand(&app, &fake, &gate, wrong(2)).await.unwrap();
+
+    app.rpc("devices.delete", json!({"ids": [gate.id]}))
+        .await
+        .unwrap();
+    let again = device(&app, "gate", "uniview_camera", Some(&login)).await;
+    lock_was_read(&app, &again.id, lock(3, Some(0))).unwrap();
+    assert_eq!(state_of(&app, &again).await["tries"], 1);
+    app.rpc("logins.forget", unlocked(&again)).await.unwrap();
+    assert_eq!(state_of(&app, &again).await["tries"], 0);
+}
+
+/// The other try hangs. That is no reason to ask in clear, which is what a
+/// person is offered where nobody answers over HTTPS.
+#[tokio::test(start_paused = true)]
+async fn a_try_that_waits_for_another_one_says_that() {
+    let (app, _fake, device, login) = guarded(5, "uniview_camera").await;
+    let visitor = visitor(&app, &device, By::Hand);
+    let offered = from_vault(&app, &login, List::Device).unwrap();
+    let first = place(&app, &visitor, &offered, None).await.unwrap();
+    let err = place(&app, &visitor, &offered, None).await.err().unwrap();
+    assert_eq!((err.code, reason(&err)), ("timeout", "login_busy"));
+    drop(first);
+    place(&app, &visitor, &offered, None).await.unwrap();
+}
+
+/// A device that was allowed to be told the password could call itself by it,
+/// and what it calls itself is kept.
+#[tokio::test]
+async fn a_name_with_our_password_in_it_is_not_kept() {
+    let (app, _fake, device, login) = guarded(5, "uniview_camera").await;
+    let visitor = visitor(&app, &device, By::Hand);
+    let offered = from_vault(&app, &login, List::Device).unwrap();
+    let reach = Reach {
+        tls: true,
+        port: 443,
+    };
+    for (name, kept) in [(format!("Login to {PASSWORD}"), false), (REALM.into(), true)] {
+        let mut place = place(&app, &visitor, &offered, Some(&name)).await.unwrap();
+        place.leaves();
+        place.worked(Some(&name), reach);
+        let books: Vec<Value> = app.store().list(LOGINS).unwrap();
+        assert_eq!(books[0].to_string().contains(&name), kept, "{books:?}");
+    }
+}
+
+/// A newer build wrote it, or the disk did. The program starts, and the
+/// device waits for a person.
+#[tokio::test]
+async fn a_book_that_cannot_be_read_keeps_nobody_from_working() {
+    let folder = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Ways::default()).await;
+    let (gate, yard, login) = {
+        let app = app_at(folder.path());
+        let login = credential(&app, "cameras", PASSWORD).await;
+        let gate = device(&app, "gate", "uniview_camera", Some(&login)).await;
+        let yard = device(&app, "yard", "uniview_camera", Some(&login)).await;
+        for device in [&gate, &yard] {
+            worked_once(&app, &fake, device).await;
+        }
+        let mut book: Value = app.store().require(LOGINS, &gate.id, "book").unwrap();
+        book["logins"][0]["word"] = json!("a word of next year");
+        app.store().put(LOGINS, &gate.id, &book).unwrap();
+        (gate, yard, login)
+    };
+    let app = app_at(folder.path());
+    let err = poll(&app, &fake, &gate, &login).await.err().unwrap();
+    assert_eq!(reason(&err), "first_sign_in");
+    poll(&app, &fake, &yard, &login).await.unwrap();
+    worked_once(&app, &fake, &gate).await;
+}
+
+/// Of several tables the newest is believed, and a switch that is gone says
+/// nothing any more.
+#[tokio::test]
+async fn the_newest_table_says_who_has_an_address() {
+    let (app, _fake, gate, _) = guarded(5, "uniview_camera").await;
+    let one = device(&app, "one", "cisco_ios", None).await;
+    let two = device(&app, "two", "cisco_ios", None).await;
+    let shown = || {
+        let ledger = app.state::<Ledger>();
+        let shown = ledger.tables.shown(&app, &gate, now_ms());
+        shown.map(|(mac, _)| mac)
+    };
+    assert_eq!(shown(), None);
+    for (switch, mac) in [(&one, "00005e005301"), (&two, "00005e005302")] {
+        a_switch_shows(&app, switch, "127.0.0.1", mac).await;
+        assert_eq!(shown().as_deref(), Some(mac));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    app.rpc("devices.delete", json!({"ids": [two.id]}))
+        .await
+        .unwrap();
+    assert_eq!(shown().as_deref(), Some("00005e005301"));
+    a_switch_shows(&app, &one, "192.0.2.9", "00005e005301").await;
+    assert_eq!(shown(), None);
+}
+
 /// What the device did not say it remembers for is waited for long enough, and
 /// not for ever.
 mod arithmetic {
@@ -1097,6 +1254,177 @@ mod arithmetic {
         assert_eq!(asks(Turn::Stream), Answer::Wait);
         // Also the stop: two that go at once could be two wrong tries.
         assert_eq!(asks(Turn::Now), Answer::Wait);
+    }
+
+    /// Its password was changed at the device, and another login works there
+    /// now: the one that is left belongs to that one.
+    #[test]
+    fn a_login_that_worked_once_cannot_use_up_the_try_of_one_that_works() {
+        let mut book = Book::default();
+        for version in [1, 2] {
+            let mut key = key(version);
+            key.credential_id = Some(format!("vault {version}"));
+            book.worked(&key, 0);
+        }
+        let (old, good) = (book.logins[0].key.clone(), book.logins[1].key.clone());
+        let mut refused = tried(1, MINUTE, 1, Went::Refused);
+        refused.key = old.clone();
+        book.tries.push(refused);
+        book.refused(&old, Word::RefusedOrLocked, MINUTE);
+        let asks = |key: &Key| view(&book, 2 * MINUTE).ask(key, By::Hand, Turn::Question);
+        assert!(
+            matches!(asks(&old), Answer::No(Why::Count { kept: true, .. })),
+            "{:?}",
+            asks(&old)
+        );
+        assert_eq!(asks(&good), Answer::Go);
+    }
+
+    /// It said so itself, because others tried. The login that works here may
+    /// be used all the same, and must not wait for an answer nobody gives.
+    #[test]
+    fn a_login_that_works_is_used_when_the_device_says_one_is_left() {
+        let mut book = Book::default();
+        book.worked(&key(1), 0);
+        book.told = Some(Told { left: 1, at: 0 });
+        for turn in [Turn::Question, Turn::Stream, Turn::Now] {
+            let answer = view(&book, 5 * MINUTE).ask(&key(1), By::Itself, turn);
+            assert_eq!(answer, Answer::Go, "{turn:?}");
+        }
+        let answer = view(&book, 5 * MINUTE).ask(&key(2), By::Hand, Turn::Question);
+        assert!(matches!(answer, Answer::No(_)), "{answer:?}");
+    }
+
+    /// A try that was on its way when the device said how many are left, and
+    /// was refused afterwards, is not among those it spoke of.
+    #[test]
+    fn what_was_refused_since_is_taken_off_what_the_device_said() {
+        let mut book = Book::default();
+        book.told = Some(Told { left: 3, at: 10 });
+        assert_eq!(view(&book, 20).tries_left(), Some(3));
+        book.tries.push(tried(1, 10, 1, Went::Refused));
+        assert_eq!(view(&book, 20).tries_left(), Some(2));
+        assert_eq!(
+            view(&book, 20).ask(&key(9), By::Hand, Turn::Question),
+            Answer::Go
+        );
+        book.tries.push(tried(2, 15, 1, Went::Unsure));
+        assert!(matches!(
+            view(&book, 20).ask(&key(9), By::Hand, Turn::Question),
+            Answer::No(_)
+        ));
+    }
+
+    /// Two questions, a stream that opens and a stop, all at once: nobody waits
+    /// for the stop, and the questions leave room for the picture.
+    #[test]
+    fn a_question_leaves_room_for_a_picture_and_a_stop() {
+        let mut book = Book::default();
+        book.worked(&key(1), 0);
+        let question = Went::Open { stream: false };
+        book.tries.push(tried(1, 1, 1, question));
+        let asks = |book: &Book, now, turn| view(book, now).ask(&key(1), By::Using, turn);
+        assert_eq!(asks(&book, 2, Turn::Question), Answer::Wait);
+        assert_eq!(asks(&book, 2, Turn::Stream), Answer::Go);
+        assert_eq!(asks(&book, 2, Turn::Now), Answer::Go);
+        book.tries.push(tried(2, 1, 1, Went::Open { stream: true }));
+        assert_eq!(asks(&book, 2, Turn::Stream), Answer::Wait);
+        assert_eq!(asks(&book, 2, Turn::Now), Answer::Go);
+        // Not a moment ago: then the three could be the lock.
+        assert_eq!(asks(&book, 2 * MINUTE, Turn::Now), Answer::Wait);
+    }
+
+    /// Everything at once, for days: questions, streams that are asked twice,
+    /// two logins, passwords that change at the device while others are on
+    /// their way, stops that somebody lifts again and again. The device never
+    /// hears the wrong try that would lock it.
+    #[test]
+    fn whatever_happens_the_last_try_is_never_sent() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        for limit in [2_u32, 3, 5, 9] {
+            let mut book = Book::default();
+            if limit != ASSUMED_TRIES {
+                book.lock = Some(Lock {
+                    enabled: true,
+                    tries: Some(limit),
+                    minutes: None,
+                    forgets_s: Some(1800),
+                    read_at: 0,
+                });
+            }
+            let (mut now, mut next, mut right, mut sent) = (0_i64, 1, 1_u64, 0);
+            // What the device counted, by its own clock.
+            let mut counted: Vec<i64> = Vec::new();
+            for _ in 0..40_000 {
+                now += random(20_000) as i64;
+                let login = key(1 + random(2));
+                // Both are entries of their own.
+                let login = Key {
+                    credential_id: Some(login.version.to_string()),
+                    ..login
+                };
+                match random(20) {
+                    0 => right = random(3),
+                    1 => book.logins.iter_mut().for_each(|login| login.stopped = false),
+                    2 => now += 10 * MINUTE,
+                    3..11 => {
+                        let stream = random(3) == 0;
+                        let turn = if stream { Turn::Stream } else { Turn::Question };
+                        let by = [By::Hand, By::Using, By::Itself][random(3) as usize];
+                        if view(&book, now).ask(&login, by, turn) != Answer::Go {
+                            continue;
+                        }
+                        sent += 1;
+                        let twice = stream && view(&book, now).has_two();
+                        book.tries.push(Try {
+                            key: login,
+                            // Twice: kept where it is not looked at.
+                            host: if twice { "twice" } else { "once" }.into(),
+                            ..tried(next, now, 0, Went::Open { stream })
+                        });
+                        next += 1;
+                    }
+                    _ => {
+                        let open: Vec<u64> = book.tries.iter().filter(|t| is_open(t)).map(|t| t.id).collect();
+                        if open.is_empty() {
+                            continue;
+                        }
+                        let id = open[random(open.len() as u64) as usize];
+                        let at = book.tries.iter().position(|t| t.id == id).unwrap();
+                        let ended = book.tries[at].clone();
+                        if ended.key.version == right {
+                            book.tries.remove(at);
+                            book.worked(&ended.key, now);
+                            continue;
+                        }
+                        counted.push(now);
+                        (book.tries[at].went, book.tries[at].at) = (Went::Refused, now);
+                        if ended.host == "twice" {
+                            counted.push(now);
+                            next += 1;
+                            book.tries.push(Try { key: ended.key.clone(), ..tried(next, now, 0, Went::Unsure) });
+                            next += 1;
+                        }
+                        // Now and then nobody hears the answer.
+                        if random(4) == 0 {
+                            book.tries[at].went = Went::Unsure;
+                        } else {
+                            book.refused(&ended.key, Word::RefusedOrLocked, now);
+                        }
+                    }
+                }
+                prune(&mut book, now);
+                counted.retain(|at| at + 30 * MINUTE > now);
+                assert!((counted.len() as u32) < limit, "{counted:?} at {now} with {limit}: {book:#?}");
+            }
+            assert!(sent > 2_000, "only {sent} were sent with {limit}");
+        }
     }
 
     /// The program ran with a clock that was ahead, and was started again with
