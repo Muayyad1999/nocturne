@@ -288,6 +288,43 @@ async fn a_backup_in_which_nothing_was_backed_up_has_failed() {
     assert_eq!(result["failed"][0]["name"], "SW1");
 }
 
+/// The devices that need no stored password go on; the others are refused.
+#[tokio::test]
+async fn a_backup_the_vault_was_locked_under_is_no_success_and_says_why() {
+    let lab = lab(&["SW1", "SW2", "SW3"]).await;
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("SW1"), "credential_id": ""}),
+        )
+        .await
+        .expect("SW1 asks for no password");
+    lab.app
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("a master password");
+    lab.app
+        .rpc("vault.lock", json!({}))
+        .await
+        .expect("the vault is locked");
+
+    let job = backup(&lab, json!({})).await.expect("the job starts");
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (
+            JobState::Failed,
+            Some(
+                "2 of 3 failed: the credential vault is locked; enter the master password to continue"
+            )
+        )
+    );
+    let result = job.result.expect("the result is kept");
+    assert_eq!(result["backed_up"], 1, "{result}");
+}
+
 #[tokio::test]
 async fn a_device_type_without_a_configuration_command_is_skipped_not_failed() {
     let lab = lab(&["SW1"]).await;

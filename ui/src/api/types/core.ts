@@ -1180,8 +1180,10 @@ export interface Job {
   /**
    * The devices it did not work for, each once. Where that is all of them the
    * job ends as `failed` and keeps its `result`; where it is some, the state
-   * stays and `message` says "6 of 40 failed". Empty for a change, which says
-   * itself how each device ended. Absent from a recorded job of before.
+   * stays and `message` says "6 of 40 failed", unless the vault was locked
+   * under it: then it is `failed` too, and `error` says so. Empty for a change,
+   * which says itself how each device ended. Absent from a recorded job of
+   * before.
    */
   failed?: string[];
   done: number;

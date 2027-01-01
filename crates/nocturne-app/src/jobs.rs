@@ -149,6 +149,8 @@ impl JobSpec {
 
 struct Running {
     job: Job,
+    /// How many of `job.failed` were refused because the vault is locked.
+    locked_out: usize,
     cancel: CancellationToken,
     announced_at: i64,
 }
@@ -220,15 +222,6 @@ impl JobCtx {
         self.app.publish("jobs.changed", &snapshot);
     }
 
-    /// Change the record without announcing it: for what the next
-    /// announcement carries anyway.
-    fn record(&self, change: impl FnOnce(&mut Job)) {
-        let state = self.app.state::<JobsState>();
-        if let Some(entry) = state.running.lock().get_mut(&self.id) {
-            change(&mut entry.job);
-        }
-    }
-
     pub fn set_total(&self, total: u64) {
         self.update(false, |job| job.total = total);
     }
@@ -291,16 +284,31 @@ impl JobCtx {
     /// A log line about one device. `error` says that the job failed for this
     /// device; a step that went wrong where the rest was done is a `warn`.
     pub fn device(&self, device_id: &str, level: &str, message: impl Into<String>) {
+        let message = message.into();
         if level == "error" {
-            // Counted here and not from the log, which loses its middle.
-            self.record(|job| {
-                let counted = !JUDGES_ITS_OWN_DEVICES.contains(&job.kind.as_str());
-                if counted && !job.failed.iter().any(|known| known == device_id) {
-                    job.failed.push(device_id.to_string());
-                }
-            });
+            self.count_failed(device_id, &message);
         }
-        self.line(level, Some(device_id), message.into());
+        self.line(level, Some(device_id), message);
+    }
+
+    /// Counted as the lines come and not from the log, which loses its middle.
+    fn count_failed(&self, device_id: &str, message: &str) {
+        let state = self.app.state::<JobsState>();
+        let mut running = state.running.lock();
+        let Some(entry) = running.get_mut(&self.id) else {
+            return;
+        };
+        let job = &mut entry.job;
+        if JUDGES_ITS_OWN_DEVICES.contains(&job.kind.as_str())
+            || job.failed.iter().any(|known| known == device_id)
+        {
+            return;
+        }
+        job.failed.push(device_id.to_string());
+        // The words and not the code: a run puts the name of the device first.
+        if message.contains(&AppError::vault_locked().message) {
+            entry.locked_out += 1;
+        }
     }
 
     /// Run `work` for every item with at most `concurrency` at a time,
@@ -384,6 +392,7 @@ where
         job.id.clone(),
         Running {
             job: job.clone(),
+            locked_out: 0,
             cancel: cancel.clone(),
             announced_at: now_ms(),
         },
@@ -431,7 +440,16 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
                 // The work ran to its end and did nothing. Schedules, tasks
                 // and triggers go by this word.
                 job.state = JobState::Failed;
-                job.error = Some(nothing_worked(job, failed));
+                job.error = Some(nothing_worked(job, failed, entry.locked_out));
+            } else if entry.locked_out > 0 {
+                // Stopped half way, by one thing that has nothing to do with
+                // the devices: whoever unlocks the vault has to start it again.
+                job.state = JobState::Failed;
+                job.error = Some(behind_the_lock(
+                    format!("{failed} of {} failed", asked.len()),
+                    failed,
+                    entry.locked_out,
+                ));
             } else {
                 job.state = JobState::Succeeded;
                 if failed > 0 {
@@ -457,7 +475,7 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
 
 /// The error of a job that failed for every device it was for. With one
 /// device that is what went wrong with it, in its own words.
-fn nothing_worked(job: &Job, failed: usize) -> String {
+fn nothing_worked(job: &Job, failed: usize, locked_out: usize) -> String {
     let only = match failed {
         1 => job.log.iter().rev().find(|line| {
             line.level == "error" && line.device_id.as_ref() == job.device_ids.first()
@@ -466,7 +484,18 @@ fn nothing_worked(job: &Job, failed: usize) -> String {
     };
     match only {
         Some(line) => line.message.clone(),
-        None => format!("all {failed} failed"),
+        None => behind_the_lock(format!("all {failed} failed"), failed, locked_out),
+    }
+}
+
+/// `how_many`, with the locked vault named as the reason, once for all the
+/// devices it kept out.
+fn behind_the_lock(how_many: String, failed: usize, locked_out: usize) -> String {
+    let reason = AppError::vault_locked().message;
+    match locked_out {
+        0 => how_many,
+        _ if locked_out >= failed => format!("{how_many}: {reason}"),
+        _ => format!("{how_many}, {locked_out} of them because {reason}"),
     }
 }
 
@@ -846,6 +875,54 @@ mod tests {
         // A job over addresses has no devices to have failed for.
         let sweep = run_over(&app, "probe.sweep", 0, 0).await;
         assert_eq!((sweep.state, sweep.error), (JobState::Succeeded, None));
+    }
+
+    /// Somebody locks the vault in the middle: the rest is refused for one
+    /// reason, which is no device's fault.
+    #[tokio::test]
+    async fn a_job_the_vault_was_locked_under_has_failed_and_names_the_lock_once() {
+        let app = app();
+        let run = |devices: usize, silent: usize, refused: usize| {
+            let ids: Vec<String> = (1..=devices).map(|n| format!("sw{n}")).collect();
+            let job = start(
+                &app,
+                JobSpec::new("config.backup", "Back up").devices(&ids),
+                move |ctx| async move {
+                    for (index, id) in ids.iter().enumerate() {
+                        if index < silent {
+                            ctx.device(id, "error", "did not answer");
+                        } else if index < silent + refused {
+                            let locked = AppError::vault_locked().message;
+                            // As a run says it, with the name first.
+                            ctx.device(id, "error", format!("{id} failed: {locked}"));
+                        }
+                    }
+                    Ok(json!({"devices": ids.len()}))
+                },
+            );
+            let app = app.clone();
+            async move { wait(&app, &job.id).await.unwrap() }
+        };
+        const LOCKED: &str =
+            "the credential vault is locked; enter the master password to continue";
+
+        // More devices than the log has lines for.
+        let most = run(600, 0, 588).await;
+        assert_eq!(most.state, JobState::Failed);
+        assert_eq!(most.error, Some(format!("588 of 600 failed: {LOCKED}")));
+        assert_eq!(most.failed.len(), 588);
+        assert_eq!(most.result, Some(json!({"devices": 600})));
+
+        let all = run(3, 0, 3).await;
+        assert_eq!(all.error, Some(format!("all 3 failed: {LOCKED}")));
+
+        // The lock is not blamed for a device that did not answer.
+        let both = run(10, 2, 5).await;
+        assert_eq!(both.state, JobState::Failed);
+        assert_eq!(
+            both.error,
+            Some(format!("7 of 10 failed, 5 of them because {LOCKED}"))
+        );
     }
 
     #[tokio::test]
