@@ -1,0 +1,16 @@
+[
+ {
+  "name": "what a device repeats of us is kept",
+  "file": "crates/nocturne-app/src/stream/http.rs",
+  "old": "        if secrets.are_in(&text) {",
+  "new": "        if false && secrets.are_in(&text) {",
+  "test": "cargo test -p nocturne-app --lib -- stream::"
+ },
+ {
+  "name": "a try without an answer is not in the audit",
+  "file": "crates/nocturne-app/src/logins/rpc.rs",
+  "old": "            if counted() > before {",
+  "new": "            if false && counted() > before {",
+  "test": "cargo test -p nocturne-app --lib -- logins::"
+ }
+]
