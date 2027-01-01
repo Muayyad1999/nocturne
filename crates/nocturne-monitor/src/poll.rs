@@ -860,8 +860,14 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
             let mut up = 0;
             let mut down = 0;
             let mut failed = 0;
+            let mut cancelled = 0;
             for (id, result) in ids.iter().zip(&results) {
                 match result {
+                    // Nothing the device did: it is no failure of its own.
+                    Err(error) if error.code == "cancelled" => {
+                        cancelled += 1;
+                        ctx.device(id, "warn", "not polled: cancelled first");
+                    }
                     Ok(poll) if poll.ok => {
                         up += 1;
                         ctx.device(id, "info", format!("`{}` answered", poll.device));
@@ -884,7 +890,12 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                     }
                 }
             }
-            Ok(json!({"polled": results.len(), "up": up, "down": down, "failed": failed}))
+            let polled = results.len() - cancelled;
+            let result = json!({"polled": polled, "up": up, "down": down, "failed": failed});
+            if cancelled > 0 {
+                return ctx.cut_short(result);
+            }
+            Ok(result)
         },
     );
     Ok(jobs::started(&job))

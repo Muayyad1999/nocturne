@@ -7,9 +7,13 @@
 //! the assistant) reads it back from here. The previous generation is kept so
 //! that "what changed since last time" can be answered.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use nocturne_drivers::collect::Collector;
 pub use nocturne_drivers::collect::{Problem, ProblemCode, Snapshot, StepReport};
 use nocturne_drivers::model::{Facts, Kind};
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -343,10 +347,14 @@ pub fn init(builder: &mut AppBuilder) {
             .devices(&ids)
             .origin(params.origin.as_deref().unwrap_or("user"));
         let job = jobs::start(&app, spec, move |ctx| async move {
+            let begun = Arc::new(Mutex::new(HashSet::new()));
+            let noted = begun.clone();
             let outcomes = ctx
                 .for_each(ids.clone(), 4, move |ctx, id| {
                     let kinds = kinds.clone();
+                    let noted = noted.clone();
                     async move {
+                        noted.lock().insert(id.clone());
                         let app = ctx.app().clone();
                         let name = inventory::get(&app, &id)
                             .map(|device| device.name)
@@ -391,11 +399,35 @@ pub fn init(builder: &mut AppBuilder) {
                     }
                 })
                 .await;
-            let devices: Vec<DeviceOutcome> = outcomes.into_iter().filter_map(Result::ok).collect();
+            // Each of them ends well, whatever became of the device: the only
+            // error there is says that the job was cancelled first.
+            let mut devices = Vec::new();
+            let (mut not_asked, mut interrupted) = (Vec::new(), Vec::new());
+            for (id, outcome) in ids.iter().zip(outcomes) {
+                match outcome {
+                    Ok(outcome) => devices.push(outcome),
+                    Err(_) if begun.lock().contains(id) => {
+                        ctx.device(id, "warn", "cancelled while it was being read");
+                        interrupted.push(id.clone());
+                    }
+                    Err(_) => {
+                        ctx.device(id, "warn", "not asked: cancelled before its turn");
+                        not_asked.push(id.clone());
+                    }
+                }
+            }
             let failed = devices
                 .iter()
                 .filter(|device| device.error.is_some())
                 .count();
+            if !not_asked.is_empty() || !interrupted.is_empty() {
+                return ctx.cut_short(json!({
+                    "devices": devices,
+                    "failed": failed,
+                    "interrupted": interrupted,
+                    "not_asked": not_asked,
+                }));
+            }
             Ok(json!({"devices": devices, "failed": failed}))
         });
         Ok(jobs::started(&job))
@@ -907,5 +939,48 @@ mod tests {
             app.rpc("collect.run", json!({})).await.unwrap_err().code,
             "invalid"
         );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_collection_is_cancelled_and_names_who_was_not_asked() {
+        let lab = lab(builder(), &["SW1", "SW2", "SW3", "SW4", "SW5", "SW6"]).await;
+        let app = &lab.app;
+        // Somebody else is at work on four of them, and four are read at a
+        // time: with SW1 done, those four wait and SW6 has not had its turn.
+        let mut busy = Vec::new();
+        for name in ["SW2", "SW3", "SW4", "SW5"] {
+            let cli = connect::cli(app, &lab.id(name), CliOptions::default()).await;
+            busy.push(cli.unwrap());
+        }
+        let started = app
+            .rpc(
+                "collect.run",
+                json!({"device_ids": lab.ids(), "kinds": ["vlans"]}),
+            )
+            .await
+            .unwrap();
+        let job_id = started["job_id"].as_str().unwrap();
+        while jobs::get(app, job_id).unwrap().done == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        app.rpc("jobs.cancel", json!({"id": job_id})).await.unwrap();
+        let job = jobs::wait(app, job_id).await.unwrap();
+
+        assert_eq!(job.state, jobs::JobState::Cancelled);
+        assert!(job.failed.is_empty(), "nobody failed: {:?}", job.failed);
+        let result = job.result.expect("what was read is still said");
+        assert_eq!(result["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(result["devices"][0]["name"], "SW1");
+        assert_eq!(result["not_asked"], json!([lab.id("SW6")]));
+        assert_eq!(
+            result["interrupted"],
+            json!([lab.id("SW2"), lab.id("SW3"), lab.id("SW4"), lab.id("SW5")])
+        );
+        assert!(job.log.iter().any(|line| {
+            line.device_id == Some(lab.id("SW6")) && line.message.starts_with("not asked")
+        }));
+        for cli in busy {
+            cli.close().await;
+        }
     }
 }

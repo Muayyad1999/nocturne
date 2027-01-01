@@ -669,6 +669,10 @@ export interface CollectDeviceOutcome {
 export interface CollectRunResult {
   devices: CollectDeviceOutcome[];
   failed: number;
+  /** Device ids, only when it was cancelled: what was being read just then, and is not stored. */
+  interrupted?: string[];
+  /** Device ids, only when it was cancelled: whose turn had not come. */
+  not_asked?: string[];
 }
 
 /** Payload of the `collect.updated` event. */

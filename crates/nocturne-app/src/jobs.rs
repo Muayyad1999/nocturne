@@ -151,6 +151,8 @@ struct Running {
     job: Job,
     /// How many of `job.failed` were refused because the vault is locked.
     locked_out: usize,
+    /// The work ended early because it was cancelled, with a result all the same.
+    cut_short: bool,
     cancel: CancellationToken,
     announced_at: i64,
 }
@@ -311,6 +313,19 @@ impl JobCtx {
         }
     }
 
+    /// End the job as cancelled and keep `result`, which says how far it came.
+    ///
+    /// For the work to say, because only it knows: a cancel that arrives with
+    /// the last device cut nothing short, and what runs until it is cancelled
+    /// (a server, a listener) ends well that way.
+    pub fn cut_short(&self, result: Value) -> AppResult<Value> {
+        let state = self.app.state::<JobsState>();
+        if let Some(entry) = state.running.lock().get_mut(&self.id) {
+            entry.cut_short = true;
+        }
+        Ok(result)
+    }
+
     /// Run `work` for every item with at most `concurrency` at a time,
     /// advancing the job after each. Results come back in input order; items
     /// not started because the job was cancelled are `Err(cancelled)`.
@@ -393,6 +408,7 @@ where
         Running {
             job: job.clone(),
             locked_out: 0,
+            cut_short: false,
             cancel: cancel.clone(),
             announced_at: now_ms(),
         },
@@ -430,6 +446,10 @@ fn finish(app: &App, id: &str, outcome: AppResult<Value>, was_cancelled: bool) {
     let job = &mut entry.job;
     job.finished_at = Some(now_ms());
     match outcome {
+        Ok(result) if entry.cut_short => {
+            job.state = JobState::Cancelled;
+            job.result = (!result.is_null()).then_some(result);
+        }
         Ok(result) => {
             // Kept whatever became of the devices: it says for each what
             // went wrong.
