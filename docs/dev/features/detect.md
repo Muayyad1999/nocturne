@@ -121,13 +121,14 @@ A device the change skipped or never reached (target state `skipped` or
 still `applying` it explains every device it names, including ones it has
 finished with or not yet reached: the summary carries no time per device,
 so "the pipeline has left this one" cannot be told from "it is on it now",
-and the definition leans towards not accusing. A device the change lost and left to its
-dead-man switch (target state `guard_fired`) is explained for an hour
-longer after the change, and no longer before it: the switch — a timed
-reload, a commit that undoes itself — fires up to its minutes after the
+and the definition leans towards not accusing. A device the change left to its
+dead-man switch (target state `guard_fired`, or `rollback_failed`, which
+leaves the switch armed because it is the way back that is left) is explained
+for an hour longer after the change, and no longer before it: the switch — a
+timed reload, a commit that undoes itself — fires up to its minutes after the
 change has been written up as failed, a device that reloads takes minutes
-more to say so, and the summary does not carry the minutes (the default is
-ten). Without this the pipeline's own safety net is reported as an
+more to say so, and the summary carries neither the minutes (the default is
+ten) nor whether a failed rollback had a switch. Without this the pipeline's own safety net is reported as an
 unplanned restart.
 
 The time of a syslog line is the time it was received, so the window needs

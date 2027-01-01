@@ -433,6 +433,44 @@ fn the_awkward_ones_still_boot() {
     }
 }
 
+/// A switch has VLAN 1 under a name of its own, and refuses it another.
+#[test]
+fn a_name_asked_for_vlan_1_is_in_no_configuration_and_the_design_says_so() {
+    let mut requirements = Requirements {
+        sites: vec![Site {
+            vlans: vec![VlanReq {
+                name: "Office".into(),
+                purpose: Purpose::Users,
+                hosts: 20,
+                id: Some(1),
+            }],
+            ..site(0)
+        }],
+        ..Requirements::default()
+    };
+    let design = generate(&requirements).expect("a design");
+    boot(&design, "office in VLAN 1");
+    let said = design.warnings.join("\n");
+    assert!(
+        said.contains("\"Office\" is its name in this plan and not on the switches"),
+        "{said}"
+    );
+
+    requirements.sites = vec![site(20)];
+    requirements.addressing.mgmt_vlan = 1;
+    let design = generate(&requirements).expect("a design");
+    boot(&design, "management in VLAN 1");
+    let said = design.warnings.join("\n");
+    assert!(
+        said.contains("so the configurations give it none"),
+        "{said}"
+    );
+    for node in &design.lab.nodes {
+        let config = node.startup_config.as_deref().unwrap_or_default();
+        assert!(!config.contains("MGMT\n"), "{}: {config}", node.name);
+    }
+}
+
 /// Several thousand pseudo-random requirements: no panic, no hang, and any
 /// design that does come out is internally consistent.
 #[test]

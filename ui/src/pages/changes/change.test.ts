@@ -15,6 +15,7 @@ import {
   stepper,
   undoNotices,
 } from './change';
+import { describeOutcome } from './useChangeJob';
 
 function steps(...entries: [string, boolean][]): Step[] {
   return entries.map(([name, ok], index) => ({ name, ok, detail: `${name} detail`, at: index }));
@@ -84,6 +85,15 @@ describe('stepper', () => {
     ]);
   });
 
+  it('goes on to the change when the snapshot before it could not read everything', () => {
+    const rows = stepper(
+      result('applying', ['connect', true], ['snapshot', false], ['backup', true]),
+      { guard: true },
+    );
+    expect(rows.some((row) => row.name === 'rollback')).toBe(false);
+    expect(rows.find((row) => row.status === 'running')?.name).not.toBe('rollback');
+  });
+
   it('shows only what happened once the device has stopped', () => {
     const rows = stepper(result('applied', ['connect', true], ['apply', true], ['verify', true]), {});
     expect(rows.map((row) => row.name)).toEqual(['connect', 'apply', 'verify']);
@@ -125,6 +135,38 @@ describe('the states of a change', () => {
   });
 });
 
+describe('describeOutcome', () => {
+  const applied = (error?: string): Change => ({
+    id: 'c',
+    title: 't',
+    description: '',
+    origin: 'user',
+    state: 'applied',
+    targets: [
+      {
+        device_id: 'd0',
+        intent: { type: 'lines', lines: ['x'] },
+        result: { ...result('applied', ['save', error === undefined]), error },
+      },
+    ],
+    options: {},
+    created_at: 0,
+    updated_at: 0,
+    created_by: 'user',
+  });
+
+  it('does not call a change that could not be saved plainly done', () => {
+    expect(describeOutcome(applied())).toEqual({
+      title: 'Applied and verified on 1 device',
+      tone: 'ok',
+    });
+    expect(describeOutcome(applied('it could not be saved'))).toMatchObject({
+      tone: 'warn',
+      detail: 'it could not be saved',
+    });
+  });
+});
+
 describe('rollbackCandidates', () => {
   const change = (...results: (TargetResult | undefined)[]): Change => ({
     id: 'c',
@@ -155,6 +197,12 @@ describe('rollbackCandidates', () => {
     const fired = { ...result('guard_fired', ['guard', true]), before_version_id: 8 };
     const skipped = { ...result('skipped'), before_version_id: 9 };
     expect(rollbackCandidates(change(failed, fired, skipped))).toEqual(['d0', 'd1']);
+  });
+
+  it('offers a device that failed once sending had begun, and not one that failed before', () => {
+    const cutOff = { ...result('failed', ['apply', false]), before_version_id: 7 };
+    const drifted = { ...result('failed', ['drift check', false]), before_version_id: 8 };
+    expect(rollbackCandidates(change(cutOff, drifted))).toEqual(['d0']);
   });
 
   it('offers nothing on an undo, which the engine does not undo in turn', () => {

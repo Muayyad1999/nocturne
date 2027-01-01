@@ -168,8 +168,9 @@ export function DeviceCard({
                   )}
                   {result?.state === 'guard_fired' && (
                     <p className={styles.callout} data-tone="crit">
-                      <TriangleAlert size={14} aria-hidden /> {name} went silent during the change.
-                      Its dead-man switch is armed and will undo everything that was not saved.
+                      <TriangleAlert size={14} aria-hidden /> {name} was left to its dead-man
+                      switch: when it fires, it undoes everything that was not saved. When that is,
+                      and what to do until then, is said above.
                     </p>
                   )}
                   {result && result.verification.length > 0 && (
@@ -178,6 +179,17 @@ export function DeviceCard({
                       <Checks checks={result.verification} label={`Checks on ${name}`} />
                     </>
                   )}
+                </div>
+              )}
+
+              {plan.warnings.length > 0 && (
+                <div className={styles.block}>
+                  <h4 className={styles.blockTitle}>Read before you approve</h4>
+                  <ul className={styles.reasons} data-testid="plan-warnings">
+                    {plan.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -247,17 +259,6 @@ export function DeviceCard({
                 </div>
               )}
 
-              {plan.warnings.length > 0 && (
-                <div className={styles.block}>
-                  <h4 className={styles.blockTitle}>Read before you approve</h4>
-                  <ul className={styles.reasons} data-testid="plan-warnings">
-                    {plan.warnings.map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
               <div className={styles.block}>
                 <h4 className={styles.blockTitle}>Dead-man switch</h4>
                 {plan.guard ? (
@@ -286,7 +287,8 @@ export function DeviceCard({
                     <TriangleAlert size={14} aria-hidden /> None will be armed for this change: if
                     it cuts Nocturne off, {name} keeps the new configuration until somebody reaches
                     it another way. Nocturne arms one when the risk is high or when the change asks
-                    for it — and when a device type has none at all, the plan says so above.
+                    for it — and when a device type has none at all, or the device has nothing saved
+                    to come back with, the plan says so above.
                   </p>
                 )}
               </div>
