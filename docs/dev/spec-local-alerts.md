@@ -177,7 +177,7 @@ read or write, the kind families: URL kinds, e-mail, screen),
 struct Alert { /* … */ screens: Vec<String> }   // always present; [] when none
 ```
 
-`screens` is set **once**, by `announce_if_due`
+`screens` is set by `announce_if_due`
 (`crates/nocturne-monitor/src/alerts.rs`), in the same store transaction in
 which it sets `notified_at` — at the raise, at a later sighting or
 evaluation, or on the scheduler's pass that pays a notice held back: all
@@ -197,10 +197,13 @@ the windows — `announce_if_due` takes the rule's channels as well, and
 `announce_owed` reads those (`rule_channels`) before its transaction rather
 than after it.
 
-* It is never changed afterwards — not when the rule or a channel is
+* None is ever taken away afterwards — not when the rule or a channel is
   edited, not when a later sighting changes the alert's severity — so the
   screens that heard the firing notice are the ones that hear its resolved
-  notice, as the people who got an e-mail get the second one.
+  notice, as the people who got an e-mail get the second one. One thing adds
+  to them: an alert that rings again after monitoring was switched off
+  ("Monitoring switched off", below) reaches the screens a new one would
+  reach then as well.
 * An alert raised with its own list of channels (`alerts.raise {notify:
   [...]}`) reaches the screens only through a screen channel on that list.
   This changes one sentence of the monitor's contract — "An alert raised for
@@ -217,7 +220,8 @@ than after it.
 
 ```rust
 struct Summary { open, by_severity, newest, on_screens: OnScreens,
-                 monitoring_off: Option<MonitoringOff> }
+                 monitoring_off: Option<MonitoringOff>,
+                 monitoring_on_again_at: Option<i64> }
 struct OnScreens { firing: u64, worst: Option<Severity> }
 struct MonitoringOff { last_look_at: Option<i64> }
 ```
@@ -237,6 +241,11 @@ read from what those left behind, not from the moment somebody pressed the
 switch: that is not when the last device was asked, and an installation that
 starts switched off never saw it. A moment still to come, written while the
 computer's clock was wrong, is left out.
+
+`monitoring_on_again_at` is when monitoring was last switched on again, while it
+is on; `null` while it is off, and where it never was. Until the scheduler has
+seen the switch, which takes it a second, the answer is the present moment. A
+screen repeats no alert of a rule that was announced before it.
 
 ### Two people who acknowledge one alert (contract)
 
@@ -475,9 +484,17 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
   ended, so each screen watches `snoozed_until` in engine time. **Silence
   here** stops it on this screen only.
 * **The cap.** After the last slot the strip says "Sound stopped after the
-  channel's 10 rings; still firing, not acknowledged". The signs stay.
+  channel's 10 rings; still firing, not acknowledged" — or "Sound stopped after
+  2 of the channel's 10 rings here; …" where the others passed in silence: a
+  mute, quiet hours, a computer that slept. It never counts a ring nobody could
+  hear. The signs stay.
 * **While monitoring is switched off** for the whole installation, the alerts
-  of its rules are not repeated ("Monitoring switched off", below).
+  of its rules are not repeated, and one that still holds afterwards rings from
+  the start ("Monitoring switched off", below).
+* **One notice, one count.** What a screen remembers of an alert — the slots it
+  is done with, how often it rang — belongs to one notice (`notified_at`). An
+  alert announced once more starts from nothing: slot 0, its line in the bell,
+  its name read out, its words spoken, its system notification.
 * **Bursts.** Everything due within 2 s is one sound — the worst severity's
   — and one spoken line, for the alerts as they are when it plays. At most 12
   sounds start in a minute — and one for something worse than all of those: a
@@ -503,9 +520,31 @@ say that it is over, nor that it still holds. The first evaluation after it is
 switched on again decides.
 
 * **A rule's alerts are not repeated** meanwhile: each ring would say "it is
-  still so". Their slots pass in silence, and after the switch they go on with
-  the next one. The notice itself still sounds, once — one the engine owed, or
-  one that waited for a click — because it was true when it went out.
+  still so". Their slots pass in silence. The notice itself still sounds, once —
+  one the engine owed, or one that waited for a click — because it was true when
+  it went out.
+* **What still holds afterwards rings again, as a new one would.** Nobody was
+  told of anything while nobody looked, and silence after switching on would
+  read as "all well". Not at the switch but at the first look that finds the
+  alert still holding, which for a service checked once an hour is its own next
+  run: until then it stays silent, whatever its slots say. At that look the
+  engine sets `notified_at` to this moment, so that the slots start anew, and
+  publishes `alerts.changed` with `notification: "firing"`
+  (`alerts::ring_again_if_due`). Many at once are one sound and one count, as
+  ever. A reading between a rule's two thresholds is such a look too, though it
+  counts no sighting.
+  * An alert somebody has acknowledged stays silent, and so does one the look
+    finds over, which ends as any other does.
+  * What keeps a first notice back — a maintenance window, a snooze, a lab
+    device — keeps this one back, and it comes at the first look after that.
+  * Once for each time monitoring is switched on again. The moment is stored
+    (`monitor_switch`), so closing the application in between loses nothing.
+  * **On screens only.** An e-mail or a message that was sent still says what is
+    so, and is not sent a second time.
+  * Somebody who chose **Silence here** for it chose until it resolves, and that
+    screen stays silent.
+  * An alert nothing looks at again — a configuration that was changed — is not
+    found to hold by any look, and does not ring again.
 * **What a rule did not raise rings as always**: log rules, detections,
   findings, scripts (`rule_id` is `null`) do not wait for monitoring.
 * **It is said wherever alerts are shown**: "Monitoring is switched off:
@@ -653,7 +692,10 @@ Speech uses the platform's own synthesis, through the Web Speech API
   not answer a question nobody has read, nor take it away. An alert that has
   resolved meanwhile leaves only Close. In Monitoring (a row's menu, the
   drawer, a device's page) and on the Overview the same sentence comes as a
-  question with the same two answers, which a press beside it does not close;
+  question with the same two answers, which a press beside it does not close
+  and which answers to nothing in its first half second either
+  (`confirm({unexpected: true})`): the second press of Enter would take away the
+  name nobody has read;
   the drawer also names who has the alert beside when, and offers **Put mine on
   top** there.
   This screen stops ringing when the engine has answered, not only when its
@@ -1007,7 +1049,7 @@ is on.
 | `alerts.list`, `alerts.get`, `alerts.raise`, … | `Alert.screens` |
 | `alerts.ack` | takes `author` and `seen: {at} \| null`; `conflict` with `details: {by, at, note}` when another acknowledgement stands than the one that was seen |
 | `alerts.list`, `alerts.get`, … | `Alert.acked_by` |
-| `alerts.summary` | `on_screens: {firing, worst}`; `monitoring_off: {last_look_at} \| null` |
+| `alerts.summary` | `on_screens: {firing, worst}`; `monitoring_off: {last_look_at} \| null`; `monitoring_on_again_at` |
 | event `alerts.changed` | same shape; `alert.screens` |
 | event `notify.screen_tested` | new: `{channel_id, name}` |
 | audit | `alert.rule.screens_added`, once, at the first start that changes a rule; `alert.ack` gains `author` and `instead_of`; `alert.ack_refused` is new |
@@ -1066,6 +1108,7 @@ export interface ScreenSettings {
 // Alert gains:             screens: string[]; acked_by: string | null;
 // AlertSummary gains:      on_screens: { firing: number; worst: Severity | null };
 //                          monitoring_off: { last_look_at: number | null } | null;
+//                          monitoring_on_again_at: number | null;
 
 /** `alerts.ack`. */
 export interface AlertAckParams {
@@ -1387,7 +1430,13 @@ With the last delivery, in `acknowledging.rs`:
 `a_name_or_a_note_that_is_too_long_is_refused_by_its_field_and_nothing_is_kept_of_it`; and in
 `nobody_looks.rs`:
 `switched_off_it_says_since_when_nothing_was_looked_at_and_ends_no_alert`
-(with the real scheduler running, an hour off and on again) and
+(with the real scheduler running, an hour off and on again),
+`what_still_holds_when_monitoring_is_on_again_rings_once_more_at_the_first_look_that_finds_it`
+(and neither at the switch, nor for a poll that set out before it, nor what is
+acknowledged or over, nor by e-mail or webhook),
+`what_keeps_a_notice_back_keeps_this_one_back_too_and_it_comes_when_that_has_ended`,
+`a_reading_between_the_two_thresholds_still_holds_and_rings_too`,
+`the_scheduler_sees_the_switch_and_rings_what_its_own_first_poll_still_finds` and
 `the_last_look_is_a_service_checks_run_where_that_came_later_and_unknown_where_there_was_none`.
 
 ### Desktop shell (delivery 5)
@@ -1809,6 +1858,10 @@ And what this review settled:
 26. **With monitoring off, only what a rule raised stops repeating.** A
     detection or a log rule goes on working then, so its alert is as true as
     before. The engine ends nothing and the screens say since when.
+27. **What still holds once monitoring is on again rings as a new alert
+    does**, at the first look that finds it and on screens only. Going on with
+    the next slot, or staying silent once the slots were over, told nobody of
+    what is still broken, and silence reads as good news.
 
 ## Open
 

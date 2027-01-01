@@ -101,6 +101,11 @@ async fn the_last_look_is_a_service_checks_run_where_that_came_later_and_unknown
     assert_eq!(off(&harness).await, json!({"last_look_at": ran}));
 }
 
+/// Since when monitoring is on again, as every screen reads it.
+async fn on_again(harness: &Harness) -> Value {
+    harness.rpc("alerts.summary", json!({})).await["monitoring_on_again_at"].clone()
+}
+
 /// Every firing notice published since the last call: whose, and from when
 /// its repeats count.
 fn rung(events: &mut tokio::sync::broadcast::Receiver<nocturne_app::Event>) -> Vec<(Value, Value)> {
@@ -306,14 +311,23 @@ async fn the_scheduler_sees_the_switch_and_rings_what_its_own_first_poll_still_f
     tokio::time::sleep(Duration::from_secs(3_600)).await;
     let mut events = harness.app.subscribe();
     let on_at = harness.now();
+    assert_eq!(on_again(&harness).await, Value::Null, "it is off");
     switch(&harness, true).await;
+    // What screens hold back a repeat by, from the moment of the switch on.
+    assert_eq!(on_again(&harness).await, json!(on_at));
     tokio::time::sleep(Duration::from_secs(300)).await;
+    let since = on_again(&harness).await.as_i64().unwrap();
+    assert!(
+        (on_at..=on_at + 1_000).contains(&since),
+        "{}",
+        since - on_at
+    );
     let rung = rung(&mut events);
     assert_eq!(rung.len(), 1, "{rung:?}");
     assert_eq!(rung[0].0, json!(device));
     let notified = rung[0].1.as_i64().unwrap();
     assert!(
-        (on_at..on_at + 70_000).contains(&notified),
+        (since..on_at + 70_000).contains(&notified),
         "{}",
         notified - on_at
     );

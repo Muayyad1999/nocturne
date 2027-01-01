@@ -1439,7 +1439,7 @@ describe('what goes wrong around it', () => {
     const next = firing();
     both.announce(next);
     await pass(1_000);
-    storage.setItem(HEARD_KEY, JSON.stringify({ [next.id]: { slot: 0, rang: 1, at: Date.now() } }));
+    storage.setItem(HEARD_KEY, JSON.stringify({ [next.id]: { of: next.notified_at, slot: 0, rang: 1, at: Date.now() } }));
     await pass(3_000);
     expect(both.frequencies()).toEqual([]);
   });

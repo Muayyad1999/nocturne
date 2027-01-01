@@ -190,7 +190,8 @@ read's cadence and its series cap (see QoS).
 With `enabled` off nothing is polled, checked or evaluated: open alerts stay
 open — nobody looked, so nobody can say they are over — every screen that shows
 them says since when, and the first evaluation after it is switched on again
-decides.
+decides: what it finds over ends, and what still holds and nobody has
+acknowledged rings on the screens again (Notifications).
 
 **Reading the series never writes one.** `Store::series_id` creates the
 row it is asked about, which is right for a poll writing a sample and
@@ -571,7 +572,7 @@ until the check's own next run, on its own schedule.
 | `checks.run_now` | `{id? , ids?, device_id?}` → `{ran, checks: [{check_id, name, kind, status, previous, changed, code, message, rtt_ms, facts} \| {check_id, name, kind, skipped, error} \| {check_id, name, kind, error}]}` — runs inline, bounded by `concurrency`, at most 50. `ran` counts the checks that ran and were recorded. A check that is not being watched is not run: `skipped` is `disabled`, `monitoring_off` or `checks_off` and `error` says which switch. A check edited or deleted while it ran has `error` alone. |
 | `checks.history` | `{id, since?, until?, limit?}` → `{current: CheckState, events: [{at, status, previous, held_s?, code, message}], events_total, truncated, summary: {up_s, warning_s, down_s, cannot_run_s, unknown_s, measured_s, availability_pct?, down_count, last_down_at?, last_down_for_s?}, series}` — `events` is the newest `limit` changes in the window, oldest first; `summary` is computed from all `events_total` of them |
 | `checks.kinds` | → what a form can offer: each kind with its default timeout and whether it sees certificates |
-| `alerts.summary` | → `{open, by_severity, newest, on_screens: {firing, worst}, monitoring_off: {last_look_at} \| null}` — every open alert is counted, however many there are (`alerts.list` gives at most 2,000). `on_screens.firing` counts the open alerts in state `firing` (snoozed ones included: a snooze silences, it does not answer) whose `screens` holds at least one screen channel that exists and is switched on now; `worst` is the highest severity among them, `null` when there are none. It is what the desktop's tray and badge show, so a channel switched off takes its alerts out at once (Notifications, *Screen channels*). `monitoring_off` is set while `monitoring.enabled` is `false`, and only then; `last_look_at` is the latest poll of a device or run of a service check, `null` when there never was one |
+| `alerts.summary` | → `{open, by_severity, newest, on_screens: {firing, worst}, monitoring_off: {last_look_at} \| null, monitoring_on_again_at}` — every open alert is counted, however many there are (`alerts.list` gives at most 2,000). `on_screens.firing` counts the open alerts in state `firing` (snoozed ones included: a snooze silences, it does not answer) whose `screens` holds at least one screen channel that exists and is switched on now; `worst` is the highest severity among them, `null` when there are none. It is what the desktop's tray and badge show, so a channel switched off takes its alerts out at once (Notifications, *Screen channels*). `monitoring_off` is set while `monitoring.enabled` is `false`, and only then; `last_look_at` is the latest poll of a device or run of a service check, `null` when there never was one. `monitoring_on_again_at` is when it was last switched on again, while it is on, and `null` where it never was off: a rule's alert announced before then has not been found to hold since, and no screen repeats it |
 | `maintenance.list` / `.save` / `.delete` | windows that mute alerts: `{id, name, scope, starts_at, ends_at, recurring?: weekly}` |
 | `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?, locked: bool, held: n}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or why an open vault does not give its secret, or `null` — always `null` for a screen channel. `locked`: its URL or its password is in a locked vault, so nothing is sent to it until that is opened; never for a screen channel. `held` is how many notices would go out then. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made; `unauthorized` with `details.reason: "vault_locked"` at once, with no attempt, when the channel waits for the vault. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
 
@@ -768,6 +769,18 @@ never the record:
   pass does not announce it a few seconds earlier on yesterday's knowledge.
   An alert raised since the start, an alert no rule owns and an alert about
   a device nothing polls do not wait.
+* **a rule's alert that still holds when monitoring is switched on again**
+  for the whole installation rings on the screens as a new one would: at the
+  first look that finds it holding — a sighting, or a reading between the two
+  thresholds — `notified_at` becomes that moment, from which the repeats
+  count, `screens` gains those a new alert would reach now, and
+  `alerts.changed` carries `notification: "firing"`
+  (`alerts::ring_again_if_due`). Not one that is acknowledged; not while a
+  window, a snooze or `notify_for_lab` would hold back a first notice; once
+  for each time it is switched on; and never by e-mail or webhook, whose
+  message still stands. The scheduler writes down that it has seen monitoring
+  off, and when on again (collection `monitor_switch`, one document), before
+  it asks the first device. `monitor.poll_now` while it is off rings nothing.
 * the resolved notice goes out exactly when the firing notice did
   (`notified_at` is set), whatever window or snooze covers the alert by then:
   it closes an incident people already have open in a chat or a pager. An
@@ -952,7 +965,7 @@ e-mail, screen.
   that are switched on and whose `min_severity` admits the alert's severity
   then, the highest `min_severity` first, then by name ignoring case, then
   by id (`notify::screens_for`). The channels are read before that
-  transaction, beside the windows. It never changes afterwards — not when
+  transaction, beside the windows. None is taken away afterwards — not when
   the rule or a channel is edited, not when a later sighting changes the
   severity — so the screens that heard the firing notice hear the resolved
   one. An alert never announced (a window, a snooze, a lab alert while

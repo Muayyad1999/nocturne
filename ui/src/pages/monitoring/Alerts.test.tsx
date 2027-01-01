@@ -11,6 +11,7 @@ import type { Alert } from '@/api/types/monitor';
 import { LocalAlerts } from '@/app/LocalAlerts';
 import { fakeActivation, fakeAudio } from '@/app/LocalAlerts/fakes.fixture';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
+import { UNREAD_MS } from '@/design/Dialog';
 import { useToasts } from '@/design/Toast/toasts';
 import { AlertsTab } from './Alerts';
 import { engine } from './engine.fixture';
@@ -223,8 +224,11 @@ it('two people take one alert: the second is told about the first before anythin
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) document.body.dispatchEvent(new PointerEvent(type, { bubbles: true }));
   });
   expect(question()).toContain('Sara acknowledged this');
+  const later = performance.now() + UNREAD_MS;
+  const now = vi.spyOn(performance, 'now').mockReturnValue(later);
   // The drawer behind it has a Close of its own.
   await press([...dialog('Already acknowledged')!.querySelectorAll('button')].find((found) => words(found) === 'Close'));
+  now.mockRestore();
   expect(question()).toBe('');
   expect(engine.asked('alerts.ack')).toHaveLength(1);
   const drawer = () => words(dialog('The cooling has stopped'));

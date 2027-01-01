@@ -18,7 +18,7 @@ export const NOTE_MAX = 2_000;
 
 /** A name as `alerts.ack` takes it. Operations keeps one of any length, and the alert must not wait for a shorter one. */
 export function fittingAuthor(name: string): string {
-  return [...name.trim()].slice(0, AUTHOR_MAX).join('').trim();
+  return [...name].slice(0, AUTHOR_MAX).join('');
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -70,7 +70,7 @@ export async function acknowledgeAsSeen(
   alert: Pick<Alert, 'id' | 'acked_at'>,
   { note, author }: { note?: string; author: string },
 ): Promise<Alert | null> {
-  const who = fittingAuthor(author);
+  const who = fittingAuthor(author.trim());
   let seen: NonNullable<AlertAckParams['seen']> | null = alert.acked_at === null ? null : { at: alert.acked_at };
   for (;;) {
     try {
