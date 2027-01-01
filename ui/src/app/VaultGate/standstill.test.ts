@@ -4,7 +4,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import type { AiStatus } from '@/api/types/ai';
 import type { Credential } from '@/api/types/core';
+import type { Forwarder } from '@/api/types/logs';
 import type { ChannelRow } from '@/api/types/monitor';
 import { standsStill, standstillOf } from './standstill';
 
@@ -30,7 +32,14 @@ function channel(patch: Partial<ChannelRow>): ChannelRow {
   return { id: 'n1', name: 'Night shift', kind: 'slack', enabled: true, locked: true, held: 0, ...patch } as ChannelRow;
 }
 
-const said = (credentials?: Credential[], channels?: ChannelRow[]) => standsStill(standstillOf(credentials, channels));
+const forwarder = (patch: Partial<Forwarder>): Forwarder =>
+  ({ id: 'f1', name: 'SIEM', kind: 'https_json', enabled: true, has_secret: true, ...patch }) as Forwarder;
+
+const assistant = (configured: boolean): AiStatus => ({ configured }) as AiStatus;
+
+/** Everything else was looked at, and there is none. */
+const said = (credentials?: Credential[], channels?: ChannelRow[], more = { forwarders: [forwarder({ enabled: false })], assistant: assistant(false) }) =>
+  standsStill(standstillOf({ credentials, channels, ...more }));
 
 describe('what stands still while the vault is locked', () => {
   it('is the logins, SNMP and the channels whose secrets are behind the lock', () => {
@@ -54,6 +63,23 @@ describe('what stands still while the vault is locked', () => {
     ];
     expect(said([], channels)).toBe('2 notification channels send nothing (3 notices wait)');
     expect(said([], [channel({ held: 1 })])).toBe('1 notification channel sends nothing (1 notice waits)');
+  });
+
+  it('is also what nobody looks for: the forwarders whose URL is in the vault, and the assistant', () => {
+    const forwarders = [
+      forwarder({}),
+      forwarder({ id: 'f2', enabled: false }),
+      forwarder({ id: 'f3', kind: 'syslog_udp', has_secret: false }),
+    ];
+    expect(said([credential({ has_password: true })], [], { forwarders, assistant: assistant(true) })).toBe(
+      'devices cannot be logged in to, 1 log forwarder sends nothing, and the assistant takes no message',
+    );
+    expect(said([], [], { forwarders: [forwarder({}), forwarder({ id: 'f4' })], assistant: assistant(false) })).toBe(
+      '2 log forwarders send nothing',
+    );
+    expect(standsStill(standstillOf({ credentials: [], channels: [], forwarders: [] }))).toBe(
+      'nothing that needs a stored password can run',
+    );
   });
 
   it('claims nothing that was not looked at, and does not pretend that nothing is affected', () => {

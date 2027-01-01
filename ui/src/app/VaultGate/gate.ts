@@ -10,7 +10,9 @@
 
 import { create } from 'zustand';
 import { useRpc } from '@/api/hooks';
+import type { AiStatus } from '@/api/types/ai';
 import type { Credential, VaultStatus } from '@/api/types/core';
+import type { Forwarder } from '@/api/types/logs';
 import type { ChannelRow } from '@/api/types/monitor';
 import { storageKey } from '@/lib/storage';
 import { standsStill, standstillOf } from './standstill';
@@ -81,5 +83,14 @@ export function useStandstill(): string {
   const channels = useRpc<ChannelRow[]>('notify.channels.list', undefined, {
     invalidateOn: ['monitor.status_changed', 'alerts.changed'],
   });
-  return standsStill(standstillOf(credentials.data, channels.data));
+  const forwarders = useRpc<Forwarder[]>('logs.forward.list', undefined, { invalidateOn: ['logs.status_changed'] });
+  const assistant = useRpc<AiStatus>('ai.status', undefined, { invalidateOn: ['ai.providers.changed'] });
+  return standsStill(
+    standstillOf({
+      credentials: credentials.data,
+      channels: channels.data,
+      forwarders: forwarders.data,
+      assistant: assistant.data,
+    }),
+  );
 }

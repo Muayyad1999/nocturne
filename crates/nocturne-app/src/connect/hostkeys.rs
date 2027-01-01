@@ -315,6 +315,10 @@ impl HostKeyVerifier for StoreVerifier {
     async fn verify(&self, host: &str, port: u16, key: &PresentedKey) -> Result<(), String> {
         let app = &self.app;
         let policy = connection_settings(app).host_key_policy;
+        // From here on it has its one spelling, in what is announced and in
+        // the error as well: an interface puts a refusal, the question about
+        // it and the decision together by the name of the host.
+        let host = &canonical_host(host);
         let id = known_host_id(host, port);
         let known: Option<KnownHost> = app
             .store()
@@ -323,7 +327,7 @@ impl HostKeyVerifier for StoreVerifier {
         let now = now_ms();
         let remember = |first_seen: i64| {
             let record = KnownHost {
-                host: canonical_host(host),
+                host: host.clone(),
                 port,
                 algorithm: key.algorithm.clone(),
                 fingerprint: key.fingerprint.clone(),
@@ -609,7 +613,7 @@ fn forget(app: &App, params: HostParams) -> AppResult<bool> {
         );
     }
     if removed || settled {
-        changed(app, params.host.trim(), params.port);
+        changed(app, &canonical_host(&params.host), params.port);
     }
     Ok(removed)
 }
@@ -945,9 +949,34 @@ mod tests {
         assert_eq!(listed.len(), 1, "{listed:#?}");
         assert_eq!(listed[0]["devices"].as_array().unwrap().len(), 1);
         assert_eq!(listed[0]["devices"][0]["name"], "V6-1");
+
+        // The interface finds the question by the host of the failure, and
+        // puts it away by that of the decision.
+        let mut events = app.subscribe();
+        shows(app, "2001:DB8:0:0::10", &key("wrong"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused(app).await[0]["host"], "2001:db8::10");
         trust(app, "2001:0DB8::10", &key("wrong")).await;
         shows(app, "2001:db8::10", &key("wrong")).await.unwrap();
         assert!(refused(app).await.is_empty());
+        app.rpc("hostkeys.forget", json!({"host": "2001:DB8::0:10"}))
+            .await
+            .unwrap();
+        let told: Vec<(String, Value)> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| event.topic.contains("host"))
+            .map(|event| (event.topic, event.payload["host"].clone()))
+            .collect();
+        let one = json!("2001:db8::10");
+        assert_eq!(
+            told,
+            [
+                ("connect.host_key_changed".to_string(), one.clone()),
+                ("hostkeys.changed".to_string(), one.clone()),
+                ("hostkeys.changed".to_string(), one),
+            ]
+        );
+        shows(app, "2001:DB8::10", &key("wrong")).await.unwrap();
         let known = app.rpc("hostkeys.list", Value::Null).await.unwrap();
         assert_eq!(known.as_array().unwrap().len(), 1, "{known:#}");
         assert_eq!(known[0]["host"], "2001:db8::10");

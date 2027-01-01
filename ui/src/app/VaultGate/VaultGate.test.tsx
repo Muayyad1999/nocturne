@@ -140,6 +140,8 @@ beforeEach(() => {
     },
     'credentials.list': () => [{ id: 'c1', has_password: true, snmp: { has_community: true } }],
     'notify.channels.list': () => [{ id: 'n1', enabled: true, locked: true, held: 1 }],
+    'logs.forward.list': () => [{ id: 'f1', kind: 'https_json', enabled: true, has_secret: true }],
+    'ai.status': () => ({ configured: true }),
     'alerts.list': () => [],
   };
   useToasts.setState({ toasts: [], history: [], unread: 0 });
@@ -159,7 +161,7 @@ describe('a locked vault', () => {
     await open();
     expect(gate()?.textContent).toContain('Unlock Nocturne');
     expect(gate()?.textContent).toContain(
-      'Until it is entered, devices cannot be logged in to, SNMP is not read, and 1 notification channel sends nothing (1 notice waits).',
+      'Until it is entered, devices cannot be logged in to, SNMP is not read, 1 notification channel sends nothing (1 notice waits), 1 log forwarder sends nothing, and the assistant takes no message.',
     );
     expect(document.activeElement).toBe(field());
     expect(field().type).toBe('password');
@@ -261,7 +263,7 @@ describe('carrying on without it', () => {
     await settle();
     expect(gate()).toBeNull();
     expect(band()?.textContent).toContain(
-      'The vault is locked: devices cannot be logged in to, SNMP is not read, and 1 notification channel sends nothing (1 notice waits).',
+      'The vault is locked: devices cannot be logged in to, SNMP is not read, 1 notification channel sends nothing (1 notice waits), 1 log forwarder sends nothing, and the assistant takes no message.',
     );
     expect(useCommands.getState().commands['vault.unlock']).toBeDefined();
 
