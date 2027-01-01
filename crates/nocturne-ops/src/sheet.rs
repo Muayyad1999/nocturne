@@ -781,14 +781,20 @@ impl Composer {
                     // is not the time at which it answered again.
                     Some(_) if down.goes_on => {
                         tone = Tone::Warn;
-                        let (on, back): (Vec<&Event>, Vec<&Event>) =
-                            mine.iter().partition(|event| work.outlasted_by(event));
-                        if !back.is_empty() {
-                            say = say.words(if many { " were" } else { " was" });
-                            say = self.all_of(say.words(" down. "), &on);
+                        // One of eleven is not all of them.
+                        let on: Vec<&str> = mine
+                            .iter()
+                            .filter(|event| work.outlasted_by(event))
+                            .flat_map(|event| &event.devices)
+                            .filter(|part| part.to == Some(work.until))
+                            .map(|part| part.device.name.as_str())
+                            .collect();
+                        let all: usize = mine.iter().map(|event| event.devices.len()).sum();
+                        if on.len() < all {
+                            say = say.words(" were down. ").words(text::names(&on, NAMES));
                         }
                         say = say
-                            .words(if several(&on) { " were" } else { " was" })
+                            .words(if on.len() == 1 { " was" } else { " were" })
                             .words(" still down when it ended");
                     }
                     Some(to) => {
@@ -2475,7 +2481,21 @@ mod tests {
             assert!(whole.contains(&line.to_string()), "{line}\n{whole:#?}");
         }
 
-        // Of two things in one window only one went on after it.
+        // Of two that went down together only one went on after it.
+        let mut both = inside(json!({"goes_on": true}));
+        both["devices"] = json!([
+            part("SW1", from, Some(until)),
+            part("SW2", from, Some(from + MINUTE)),
+        ]);
+        let together = sheet(json!([both]), true);
+        let line = "23:00–00:00: Clean the fibre, agreed 23:00 to 00:00. SW1 and SW2 were down. \
+                    SW1 was still down when it ended";
+        assert!(
+            together.iter().any(|said| said.starts_with(line)),
+            "{line}\n{together:#?}"
+        );
+
+        // And so of two things in one window.
         let mut other = event("SW2", from, from + MINUTE, json!({}));
         other["planned"] = slot.clone();
         let two = sheet(json!([other, inside(json!({"goes_on": true}))]), true);
