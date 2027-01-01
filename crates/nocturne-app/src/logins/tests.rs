@@ -904,17 +904,24 @@ async fn the_ledger_holds_no_secret() {
     for secret in [PASSWORD, "Typed-by-hand-1", "somebody-else"] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
-    // Nor does the file they are in.
+    // Nor do the files they are in. The one with the index of the log of
+    // writes holds page numbers only, and Windows lets nobody read it while
+    // the database is open.
+    let mut read = 0;
     for file in std::fs::read_dir(folder.path()).unwrap() {
         let file = file.unwrap();
-        if file.file_type().unwrap().is_file() {
-            let bytes = std::fs::read(file.path()).unwrap();
-            for secret in [PASSWORD, "Typed-by-hand-1", "somebody-else"] {
-                let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
-                assert!(!found, "{secret} in {:?}", file.path());
-            }
+        let name = file.file_name().to_string_lossy().into_owned();
+        if !file.file_type().unwrap().is_file() || name.ends_with("-shm") {
+            continue;
         }
+        let bytes = std::fs::read(file.path()).unwrap();
+        let holds = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+        for secret in [PASSWORD, "Typed-by-hand-1", "somebody-else"] {
+            assert!(!holds(secret), "{secret} in {name}");
+        }
+        read += usize::from(holds(&login));
     }
+    assert!(read > 0, "the ledger is in none of the files");
 }
 
 /// What the device did not say it remembers for is waited for long enough, and
