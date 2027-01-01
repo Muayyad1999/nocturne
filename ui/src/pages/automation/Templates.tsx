@@ -384,7 +384,13 @@ function TemplateEditor({
       unsaved.current = false;
     };
   }, [unsaved, written, kept]);
-  const saveNow = () =>
+  // The button is switched off a moment after the press, and the second click
+  // of a double one can be there first: a new template, which has no id yet,
+  // was then two.
+  const saving = useRef(false);
+  const saveNow = () => {
+    if (saving.current) return;
+    saving.current = true;
     save.mutate(
       {
         ...(template === undefined ? {} : { id: template.id }),
@@ -397,8 +403,12 @@ function TemplateEditor({
           setKept(written);
           onSaved(answer);
         },
+        onSettled: () => {
+          saving.current = false;
+        },
       },
     );
+  };
 
   const problems = validation.data?.problems ?? [];
 

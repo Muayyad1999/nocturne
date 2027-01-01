@@ -399,7 +399,8 @@ test.describe('templates', () => {
     await page.getByRole('button', { name: 'Declare server as a variable' }).click();
     const value = page.getByRole('textbox', { name: 'server', exact: true });
     await value.fill('192.0.2.9');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    // Both clicks come before the button can be drawn as busy.
+    await page.getByRole('button', { name: 'Save', exact: true }).dblclick();
 
     // A new template can be applied after its first save, with the value
     // that was typed for it.
