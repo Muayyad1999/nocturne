@@ -1,0 +1,142 @@
+[
+ {
+  "name": "an address under no interface is dropped without a word",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                        } else if merged > 0 {",
+  "new": "                        } else if false {",
+  "test": "cargo test -p nocturne-drivers --lib an_entry_that_belongs_to_nothing"
+ },
+ {
+  "name": "a disabled route reads as one that is on",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "        disabled: \"'X' in flags\"\n        # A next hop of RouterOS 6",
+  "new": "        disabled: \"false\"\n        # A next hop of RouterOS 6",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "the interface behind the % is left in no field",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "          item | regex_search('^[^%]*%(.+)$')\n          or (none",
+  "new": "          (none",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "only the first of several gateways is read",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "        gateway | parts if gateway_status else [gateway]",
+  "new": "        \"[(gateway | parts) | first] if gateway_status else [gateway]\"",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a blackhole of 7 is not told from a route without a next hop",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "select('matching', '\\sblackhole$')",
+  "new": "select('matching', '\\snothing$')",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "addresses that are switched off are not kept",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "&address_off \"[address] if address and ('X' in flags or 'I' in flags) else []\"",
+  "new": "&address_off \"[address] if address and 'Z' in flags else []\"",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a name keeps its bytes in hex",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": "            let value = Value::String(letters(&value));",
+  "new": "            let value = Value::String(value.clone());",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a line that is part of no item is dropped without a word",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": "            Head::Unknown => listing.unread.push(line.trim_end().to_string()),",
+  "new": "            Head::Unknown => {}",
+  "test": "cargo test -p nocturne-drivers --lib parse::"
+ },
+ {
+  "name": "a blank is put where the console cut a word",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": "        if !self.body.is_empty() && !cut {",
+  "new": "        if !self.body.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a letter cut by a packet is two broken ones",
+  "file": "crates/nocturne-drivers/src/term.rs",
+  "old": "                            self.held = data[bad..].to_vec();\n                            break;",
+  "new": "                            text.push(char::REPLACEMENT_CHARACTER);\n                            break;",
+  "test": "cargo test -p nocturne-drivers --lib term::"
+ },
+ {
+  "name": "a list the router does not have is a failure",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "            .any(|found| self.names_its_list(found.as_str()))",
+  "new": "            .any(|_| false)",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a firewall rule out of its hours changes the configuration",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "            Some((_, _)) if remark.is_match(plain) => {}\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib a_rule_that_is_out_of_its_hours"
+ },
+ {
+  "name": "a path follows a route that is switched off",
+  "file": "crates/nocturne-topology/src/path.rs",
+  "old": "    for route in routes.iter().filter(|route| route.in_use()) {",
+  "new": "    for route in routes.iter() {",
+  "test": "cargo test -p nocturne-topology --lib "
+ },
+ {
+  "name": "a path goes on through a blackhole",
+  "file": "crates/nocturne-topology/src/path.rs",
+  "old": "        if let Some(what) = discarding(route.action) {",
+  "new": "        if let Some(what) = discarding(RouteAction::Forward) {",
+  "test": "cargo test -p nocturne-topology --lib "
+ },
+ {
+  "name": "a route that is no longer used counts as there",
+  "file": "crates/nocturne-changes/src/verify.rs",
+  "old": "routes.iter().filter(|route| route.in_use());",
+  "new": "routes.iter().filter(|_| true);",
+  "test": "cargo test -p nocturne-changes --lib verify::"
+ },
+ {
+  "name": "a default route that is off is a default route",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "        if defaults.iter().any(|route| route.in_use()) {",
+  "new": "        if !defaults.is_empty() {",
+  "test": "cargo test -p nocturne-insights --lib no_default_route"
+ },
+ {
+  "name": "the connection test shows the host name in hex",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "Some(nocturne_drivers::parse::letters(session.hostname()))",
+  "new": "Some(session.hostname().to_string())",
+  "test": "cargo test -p nocturne-app --lib a_real_router_is_read_whole"
+ },
+ {
+  "name": "a crawl looks for the next hop of a route that is off",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "routes.into_iter().filter(|route| !route.disabled)",
+  "new": "routes.into_iter()",
+  "test": "cargo test -p nocturne-discovery --lib the_next_hop_of_a_route_that_is_switched_off"
+ },
+ {
+  "name": "a port of a bridge that looks at no tags is in a VLAN",
+  "file": "crates/nocturne-drivers/profiles/mikrotik_routeros.yaml",
+  "old": "&port_of_a_filtering_bridge \"'X' not in flags and bridges[bridge].vlan_filtering == 'yes'\"",
+  "new": "&port_of_a_filtering_bridge \"'X' not in flags\"",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "the assistant shows a route that is off like any other",
+  "file": "crates/nocturne-assistant/src/tools/data.rs",
+  "old": "        (Some(true), _) => Some(\"switched off\"),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-assistant --lib tools::data"
+ }
+]
