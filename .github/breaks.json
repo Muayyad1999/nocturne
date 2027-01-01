@@ -1,0 +1,128 @@
+[
+ {
+  "name": "every sign of a family counts",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "if !best.iter().any(|(family, _)| *family == claim.family) {",
+  "new": "if best.len() < 99 {",
+  "test": "cargo test -p nocturne-identify --test engine ten_answers"
+ },
+ {
+  "name": "what does not fit lowers nothing",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "word: if excluded { lower(word) } else { word },",
+  "new": "word: if excluded { word } else { word },",
+  "test": "cargo test -p nocturne-identify --test hold what_excludes"
+ },
+ {
+  "name": "habits speak against an answer",
+  "file": "crates/nocturne-identify/src/identity.rs",
+  "old": "        self <= Strength::C\n",
+  "new": "        self <= Strength::E\n",
+  "test": "cargo test -p nocturne-identify --test engine what_does_not_fit"
+ },
+ {
+  "name": "age counts for nothing",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "    now.saturating_sub(claim.seen.at) <= FRESH_MS\n",
+  "new": "    now.saturating_sub(claim.seen.at) <= i64::MAX - FRESH_MS\n",
+  "test": "cargo test -p nocturne-identify --test engine what_was_seen_this_week"
+ },
+ {
+  "name": "a list holds whether or not it calls the thing connected",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "if !holds(seen, field, &all.values) =>",
+  "new": "if false && !holds(seen, field, &all.values) =>",
+  "test": "cargo test -p nocturne-identify --test engine a_list_from_before"
+ },
+ {
+  "name": "another list's word holds for this one",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "        other.field == field\n            && other.via == seen.via\n",
+  "new": "        other.field == field\n",
+  "test": "cargo test -p nocturne-identify --test engine a_list_from_before"
+ },
+ {
+  "name": "a key on two addresses joins",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "        if with_mac.len() > 1 {",
+  "new": "        if with_mac.len() > 100 {",
+  "test": "cargo test -p nocturne-identify --test join"
+ },
+ {
+  "name": "simulated and real share their keys",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "        .map_or(String::new(), |lab| format!(\"lab {lab}/\"));",
+  "new": "        .map_or(String::new(), |_| String::new());",
+  "test": "cargo test -p nocturne-identify --test join what_is_simulated"
+ },
+ {
+  "name": "a private address joins for ever",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "        } else if is_fresh {",
+  "new": "        } else if is_fresh || true {",
+  "test": "cargo test -p nocturne-identify --test join a_private_address"
+ },
+ {
+  "name": "any answer to a search is mine",
+  "file": "crates/nocturne-identify/src/finder/mod.rs",
+  "old": "                return Err(Unread::ToSomebodyElse);",
+  "new": "                continue;",
+  "test": "cargo test -p nocturne-identify --test finders somebody_elses"
+ },
+ {
+  "name": "one byte of a question is another",
+  "file": "crates/nocturne-identify/data/asks.yaml",
+  "old": "    head: '01000000'\n",
+  "new": "    head: '01000001'\n",
+  "test": "cargo test -p nocturne-identify --test finders a_finder_builds"
+ },
+ {
+  "name": "a set of kinds chooses a device type",
+  "file": "crates/nocturne-identify/src/device_type.rs",
+  "old": "        [one] if one_kind => Some(one.id.clone()),",
+  "new": "        [one, ..] if one_kind || true => Some(one.id.clone()),",
+  "test": "cargo test -p nocturne-identify --test device_type a_set_of_kinds"
+ },
+ {
+  "name": "a registered maker says what it is",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "(question == Question::Kind && e >= 2)",
+  "new": "(question == Question::Kind && e >= 1)",
+  "test": "cargo test -p nocturne-identify --test engine a_registered_maker_alone"
+ },
+ {
+  "name": "a missing licence text is no mistake",
+  "file": "crates/nocturne-identify/src/packs/check.rs",
+  "old": "if node.get(\"licence\").is_some() && !has_licence(&id) {",
+  "new": "if node.get(\"licence\").is_some() && !has_licence(&id) && id.is_empty() {",
+  "test": "cargo test -p nocturne-identify --test packs_own every_copied_list"
+ },
+ {
+  "name": "a name and its longer form are a choice",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "whole.key.about(one.key) == Fit::More)",
+  "new": "whole.key.about(one.key) == Fit::More && false)",
+  "test": "cargo test -p nocturne-identify --test engine a_name_and_its_longer_form"
+ },
+ {
+  "name": "two rules on one trace are told twice",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "    if !list.iter().any(same) {",
+  "new": "    if !list.iter().any(same) || list.len() < 99 {",
+  "test": "cargo test -p nocturne-identify --test engine ten_answers"
+ },
+ {
+  "name": "what a device wrote turns the line round",
+  "file": "crates/nocturne-identify/src/spelling.rs",
+  "old": "if unseen(letter) { '\\u{fffd}' } else { letter }",
+  "new": "letter",
+  "test": "cargo test -p nocturne-identify --test hold nothing_a_device_says"
+ },
+ {
+  "name": "a flood of evidence is looked at whole, oldest first",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "b.at.cmp(&a.at).then_with(|| in_order(a, b))",
+  "new": "a.at.cmp(&b.at).then_with(|| in_order(a, b))",
+  "test": "cargo test -p nocturne-identify --test hold a_flood"
+ }
+]
