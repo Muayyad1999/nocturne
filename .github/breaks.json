@@ -1,0 +1,100 @@
+[
+ {
+  "name": "the feature is not registered",
+  "file": "crates/nocturne-suite/src/lib.rs",
+  "old": "    nocturne_radio::init(builder);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-suite --lib every_feature_registers_its_methods"
+ },
+ {
+  "name": "the boundary forgets that a tool may not read the radios",
+  "file": "crates/nocturne-assistant/src/tools/boundary.rs",
+  "old": "            \"radio.links.refresh\",\n",
+  "new": "",
+  "test": "cargo test -p nocturne-suite --test radio nothing_about_a_radio"
+ },
+ {
+  "name": "a schedule may read the radios",
+  "file": "crates/nocturne-automation/src/schedules.rs",
+  "old": "    \"config.backup\",\n    \"compliance.run\",",
+  "new": "    \"radio.links.refresh\",\n    \"config.backup\",\n    \"compliance.run\",",
+  "test": "cargo test -p nocturne-suite --test radio nothing_about_a_radio"
+ },
+ {
+  "name": "a gap names the method it did without",
+  "file": "crates/nocturne-radio/src/calls.rs",
+  "old": "            Gap::Absent(method) => method.without(),",
+  "new": "            Gap::Absent(method) => format!(\"`{}` is not in this build\", method.name()),",
+  "test": "cargo test -p nocturne-suite --test radio a_link_is_found"
+ },
+ {
+  "name": "something is said to be missing of devices that are never asked",
+  "file": "crates/nocturne-radio/src/list.rs",
+  "old": "        Err(_) if covered.iter().all(|it| it.state == ReadState::Unsupported) => {}\n",
+  "new": "",
+  "test": "cargo test -p nocturne-suite --test radio without_a_device_type"
+ },
+ {
+  "name": "a link outlives the devices of a deleted lab",
+  "file": "crates/nocturne-radio/src/state.rs",
+  "old": "            \"devices.changed\" => self.inventory = true,",
+  "new": "            \"devices.changed\" => {}",
+  "test": "cargo test -p nocturne-suite --test radio a_link_is_found"
+ },
+ {
+  "name": "an empty list is not laid on the device types",
+  "file": "ui/src/pages/monitoring/radio/coverage.ts",
+  "old": "  if (typesRead === false && counts.unsupported === devices.length) {",
+  "new": "  if (false as boolean) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/coverage.test.ts"
+ },
+ {
+  "name": "the page promises a reading that nobody does",
+  "file": "ui/src/pages/monitoring/radio/coverage.ts",
+  "old": "        counts.never > 0\n          ? byItself\n",
+  "new": "        counts.never > 0\n          ? true\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/coverage.test.ts"
+ },
+ {
+  "name": "the page waits for a method that this build lacks",
+  "file": "ui/src/pages/monitoring/radio/index.tsx",
+  "old": "useHasMethod('radio.links')",
+  "new": "useHasMethod('radio.status')",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a reading is offered that would be refused",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "        {canRead && types.any !== false && (",
+  "new": "        {canRead && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a week nobody recorded is shown as hours nobody read",
+  "file": "ui/src/pages/monitoring/radio/Evidence.tsx",
+  "old": "useHasMethod('monitor.radio') !== false",
+  "new": "true",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "a step is called the next one where none can be asked for",
+  "file": "ui/src/pages/monitoring/radio/LinkPage.tsx",
+  "old": "{(plans || detail.proofs.length > 0) && <Ladder",
+  "new": "{<Ladder",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinkPage.test.tsx"
+ },
+ {
+  "name": "every way is called unknown where nobody works one out",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "useHasMethod('changes.reach') !== false || end.manageable !== 'yes'",
+  "new": "true",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ },
+ {
+  "name": "a link nobody can change is said to be controlled",
+  "file": "ui/src/pages/monitoring/radio/LinksTab.tsx",
+  "old": "  if (!plans) {\n",
+  "new": "  if (!plans && false) {\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring/radio/LinksTab.test.tsx"
+ }
+]
